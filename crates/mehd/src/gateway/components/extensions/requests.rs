@@ -59,12 +59,13 @@ impl DeviceRelay for CheckExtension {
 }
 
 pub async fn get_extensions(gateway: Gateway, by: Caller, _: GetExtensions) -> Result<Extensions> {
-    gateway.with(|core| Ok(Shown::of(&core.view(), &by).list()))
+    gateway.with(|core| Ok(Shown::of_all(&core.view(), &by).list()))
 }
 
 pub async fn get_extension(gateway: Gateway, by: Caller, asked: GetExtension) -> Result<Page> {
     gateway.with(|core| {
-        let page = Shown::of(&core.view(), &by).page(asked.extension);
+        let id = asked.extension;
+        let page = Shown::of_one(&core.view(), &by, id.as_str()).page(id);
         Ok(page.ok_or(CantSet::Gone("extension"))?)
     })
 }
@@ -125,7 +126,7 @@ pub async fn add_extension(
         if agreed == Agreed::Yes {
             return Ok(None);
         }
-        let another = Shown::of(&core.view(), &caller).another(&extension);
+        let another = Shown::of_one(&core.view(), &caller, &extension).another(&extension);
         another.map(Some).ok_or_else(|| refused(CHANGED))
     })
 }

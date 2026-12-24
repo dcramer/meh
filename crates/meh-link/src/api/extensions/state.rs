@@ -2,9 +2,10 @@ use super::{Check, ExtensionThere, RunsOn, setting_up};
 use crate::{
     api::{Index, WorkerInfo},
     place,
+    shared::Facts,
 };
 use meh_proto::{
-    extension::{Fix, Kept, Lack, Works, ours_in, ready_tag},
+    extension::{Fix, Lack, Works, ready_tag},
     id::{DeviceId, ThreadId},
     readable::if_known,
     thread,
@@ -73,6 +74,8 @@ pub struct ExtensionState {
     pub runs_on: Option<RunsOn>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_setup: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mark: String,
 }
 
 impl ExtensionOn {
@@ -126,15 +129,16 @@ impl ExtensionOn {
 
 impl ExtensionState {
     pub(in crate::api) fn of(index: &Index, id: &str) -> Self {
-        let kept = index.state.extensions.get(id);
-        let Some(kept) = kept.filter(|kept| kept.runs_on_devices()) else {
+        let its = index.state.about(id);
+        let Some(facts) = its.filter(|its| its.runs_on_devices) else {
             return Self::default();
         };
         let workers = index.workers.iter().filter(|(device, _)| {
             let its = index.state.devices.get(device);
             its.is_some_and(|its| !its.no_threads)
         });
-        let on = workers.map(|(device, info)| (*device, on_device(index, id, kept, *device, info)));
+        let on =
+            workers.map(|(device, info)| (*device, on_device(index, id, &facts, *device, info)));
         let mut on: BTreeMap<_, _> = on.collect();
         for (device, setting_up) in setting_up::set_up_by(index, id) {
             let its = on.get_mut(&device);
@@ -156,6 +160,7 @@ impl ExtensionState {
             needs_setup: works_nowhere.is_some() || lacks_where_picked,
             runs_on: Some(runs_on),
             on,
+            mark: String::new(),
         }
     }
 
@@ -173,13 +178,13 @@ impl ExtensionState {
 fn on_device(
     index: &Index,
     id: &str,
-    kept: &Kept,
+    facts: &Facts,
     device: DeviceId,
     info: &WorkerInfo,
 ) -> OnDevice {
-    let ours = ours_in(&kept.manifest).ok();
-    let needs = ours.as_ref().and_then(|ours| ours.server.platform);
-    if let Some(needs) = needs.filter(|needs| !info.system.is_empty() && !needs.fits(&info.system))
+    if let Some(needs) = facts
+        .needs
+        .filter(|needs| !info.system.is_empty() && !needs.fits(&info.system))
     {
         let why = needs.words().to_owned();
         return ExtensionOn::CantRun { why }.into();
@@ -190,7 +195,7 @@ fn on_device(
     if !index.state.has_on(id) {
         return OnDevice::default();
     }
-    if ours.is_some_and(|ours| !ours.server.has_to_be_checked()) {
+    if !facts.has_to_be_checked {
         return ExtensionOn::READY.into();
     }
     if info.extensions.checked.is_none() && info.tags.contains(&ready_tag(id)) {

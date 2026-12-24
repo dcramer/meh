@@ -160,12 +160,12 @@ fn is_off_on(agent: Harness, place: &str) -> String {
 
 pub fn is_chosen_by_what_it_says(index: &Index, id: DeviceId) -> bool {
     let state = &index.state;
-    let mut all = state.extensions.keys().map(|its| state.runs_on(its));
+    let mut all = state.extension_ids().map(|its| state.runs_on(its));
     all.any(|runs_on| chosen_as(state, None, runs_on, id) == Known::NotYet)
 }
 
 pub fn forget_where_its_not_chosen(state: &State, id: DeviceId, info: &mut WorkerInfo) {
-    let all = state.extensions.keys();
+    let all = state.extension_ids();
     let all = all.filter(|its| !is_chosen_as(state, Some(info), its, id));
     for extension in all.cloned().collect::<Vec<_>>() {
         info.tags.remove(&ready_tag(&extension));
@@ -180,7 +180,7 @@ pub fn forget_where_its_not_chosen(state: &State, id: DeviceId, info: &mut Worke
 }
 
 pub fn not_chosen(index: &Index, id: DeviceId) -> BTreeSet<String> {
-    let all = index.state.extensions.keys();
+    let all = index.state.extension_ids();
     let its = all.filter(|extension| !is_chosen(index, extension, id));
     its.cloned().collect()
 }
@@ -192,10 +192,9 @@ pub fn checked(
     let info = index.workers.get(&device);
     let all = info.and_then(|info| info.extensions.checked.as_ref());
     all.into_iter().flatten().filter(move |(id, its)| {
-        let kept = index.state.extensions.get(*id);
         index.state.has_on(id)
             && is_chosen(index, id, device)
-            && kept.is_some_and(|it| it.installation == its.installation)
+            && index.state.installation(id) == its.installation
     })
 }
 
@@ -427,7 +426,7 @@ fn matching_as(index: &Index, on: &Where, counts: Counts) -> Vec<DeviceId> {
 
 pub fn wanted_by(tag: &str, state: &State) -> Option<String> {
     let name = tags_which(tag)?;
-    let mut ids = state.extensions.keys();
+    let mut ids = state.extension_ids();
     ids.find(|id| name_of(id) == name).cloned()
 }
 

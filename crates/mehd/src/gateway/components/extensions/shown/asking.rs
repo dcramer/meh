@@ -76,7 +76,7 @@ impl Offered {
     }
 }
 
-impl Shown<'_> {
+impl Shown {
     pub(super) fn adds(&self, it: &Offered) -> Option<Button> {
         let (settings, name) = (&self.index.state, &it.listed.name);
         let asks = Question {

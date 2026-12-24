@@ -7,7 +7,7 @@ use meh_client::{
     tabs::Tab,
     views::{CHANGE, FILE, what_opens},
 };
-use meh_proto::{extension::ours_in, id::ThreadId};
+use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
 
 impl Side {
@@ -36,16 +36,10 @@ impl Shell {
             return self.failed("Couldn't open that", &why, cx);
         }
         let state = &self.hub.read(cx).index.state;
-        let opens = |manifest: &str| {
-            let ours = ours_in(manifest).ok();
-            ours.is_some_and(|ours| {
-                ours.panel
-                    .is_some_and(|its| its.opens.as_deref() == Some(what))
-            })
-        };
-        let all = state.extensions.iter();
-        let removed = all.filter(|(id, kept)| !state.shows(id) && opens(&kept.manifest));
-        let removed: Vec<_> = removed.map(|(id, _)| state.extension_name(id)).collect();
+        let all = state.about_each();
+        let removed =
+            all.filter(|(id, its)| !state.shows(id) && its.opens.as_deref() == Some(what));
+        let removed: Vec<_> = removed.map(|(_, its)| its.name.clone()).collect();
         for name in removed {
             let how = "Add it in Settings, under Extensions.";
             self.failed(format!("{name} was removed"), how, cx);

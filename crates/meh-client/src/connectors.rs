@@ -15,10 +15,10 @@ use meh_link::{
         Index,
         connectors::{self as api, ConnectorState, Needs, OfferFrom, Trouble},
     },
-    shared::{Connector, McpServer, State, UsedIn, Whose},
+    shared::{AccountFacts, Connector, McpServer, State, UsedIn, Whose},
 };
 use meh_proto::{
-    extension::{Account, ExtensionId},
+    extension::ExtensionId,
     id::{ConnectorId, DeviceId, ProjectId},
 };
 pub use page::{FailedOn, failed_on, scopes};
@@ -111,12 +111,11 @@ fn all_for(index: &Index, project: ProjectId) -> Vec<InAProject> {
         let is_on = its.connectors.contains(id);
         (row.id, row.name, row.leads_to, row.site, is_on)
     });
-    let extensions = state.extensions.iter();
-    let extensions = extensions.filter(|(id, kept)| kept.brings_tools() && state.has_on(id));
-    let extensions = extensions.filter_map(|(id, kept)| {
+    let extensions = state.about_each().filter(|(id, _)| state.has_on(id));
+    let extensions = extensions.filter_map(|(id, its)| {
         let whose = Whose::Extension(id.parse().ok()?);
-        let leads_to = match &kept.service {
-            Some(service) => LeadsTo::Host(service.host().to_owned()),
+        let leads_to = match its.tools.as_ref()?.host.clone() {
+            Some(host) => LeadsTo::Host(host),
             None => LeadsTo::Command("Extension".to_owned()),
         };
         let is_on = state.has_tools_of(project, id);
@@ -169,15 +168,15 @@ pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
     match whose {
         Whose::Connector(id) => Some(row(index, id, index.state.connectors.get(&id)?)),
         Whose::Extension(id) => {
-            let kept = index.state.extensions.get(id.as_str());
-            let kept = kept.filter(|_| index.state.has_on(id.as_str()))?;
+            let about = index.state.about(id.as_str());
+            let about = about.filter(|_| index.state.has_on(id.as_str()))?;
             let server = index.state.signs_in_to(id)?;
             let its = Connector {
                 name: index.state.extension_name(id.as_str()),
                 server,
                 used_in: UsedIn::default(),
             };
-            Some(drawn(index, whose, &its, kept.account().as_ref()))
+            Some(drawn(index, whose, &its, about.account.as_ref()))
         }
     }
 }
@@ -186,7 +185,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     drawn(index, id.into(), connector, None)
 }
 
-fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&Account>) -> Row {
+fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&AccountFacts>) -> Row {
     let state = state(index, id).cloned();
     let state = state.unwrap_or_else(|| unheard_of(index, id, connector));
     let way_in = way_in(index, connector, account, &state, now_ms());

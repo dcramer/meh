@@ -218,14 +218,24 @@ impl Bench {
         self.opened_in(self.gateway.folder())
     }
 
+    pub(super) fn all_on_disk(&self) -> Vec<u8> {
+        let copy = meh_testing::Folder::new();
+        self.copies_to(&copy);
+        std::fs::read(copy.join("gateway.db")).unwrap()
+    }
+
     fn what_a_restart_finds(&self) -> Kept {
         let copy = meh_testing::Folder::new();
+        self.copies_to(&copy);
+        Kept::by(&self.opened_in(&copy))
+    }
+
+    fn copies_to(&self, copy: &Path) {
         let database = Connection::open(self.database()).unwrap();
         let to = copy.join("gateway.db");
         database
             .execute("VACUUM INTO ?1", [to.to_str().unwrap()])
             .unwrap();
-        Kept::by(&self.opened_in(&copy))
     }
 
     fn opened_in(&self, folder: &Path) -> Gateway {
@@ -293,7 +303,7 @@ impl Bench {
             todos,
             views: _,
         } = &core.parts;
-        let states = States::of(&core.index, now_ms());
+        let states = States::said_by_the_gateway(&core.index, now_ms());
         assert_eq!(core.index.states.as_ref(), Some(&states), "none is stale");
         let database = Connection::open(self.database()).unwrap();
         let rows = |table: String| {
@@ -360,7 +370,10 @@ impl Bench {
     pub(super) fn after_a_restart(&self) -> (State, BTreeMap<ThreadId, Listed>) {
         let store = Store::open(&self.database()).unwrap();
         let settings = store.settings().unwrap();
-        (settings.state().clone(), store.threads().unwrap())
+        (
+            settings.state().clone().with_facts(),
+            store.threads().unwrap(),
+        )
     }
 
     pub(super) fn still_to_delete(&self, on: DeviceId) -> Vec<ThreadId> {

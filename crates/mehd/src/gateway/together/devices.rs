@@ -49,7 +49,7 @@ fn also_if_unsaved(core: &mut Core, news: Vec<News>, save: impl FnOnce(&mut Step
     if let Err(error) = core.save(While::ItMoves, Keep::Soon, save) {
         meh_telemetry::report!(error, "couldn't save whether a device is there");
         let mut view = core.view();
-        news.into_iter().for_each(|one| view.show(one));
+        view.show_all(news);
         follow::who_they_were(&mut view);
     }
 }

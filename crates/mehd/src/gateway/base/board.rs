@@ -24,7 +24,7 @@ pub struct Board {
 impl Board {
     pub fn new(index: Index) -> Self {
         let (news, _) = broadcast::channel(NEWS_HELD);
-        let states = Some(States::of(&index, now_ms()));
+        let states = Some(States::said_by_the_gateway(&index, now_ms()));
         let index = Index {
             states,
             holds_messages: true,
@@ -40,7 +40,13 @@ impl Board {
     }
 
     pub fn show(&mut self, news: News) {
-        self.tell_all(news.clone());
+        self.show_all(vec![news]);
+    }
+
+    pub fn show_all(&mut self, news: Vec<News>) {
+        for news in &news {
+            self.tell_all(news.clone());
+        }
         let states = self.index.states_after(&news, now_ms());
         states.into_iter().for_each(|state| self.tell_all(state));
     }

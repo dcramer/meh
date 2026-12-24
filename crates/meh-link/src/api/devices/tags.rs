@@ -1,5 +1,5 @@
 use crate::{api::Index, place, shared::Where};
-use meh_proto::{extension::Kept, id::DeviceId};
+use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,9 +19,9 @@ impl TagState {
     pub(in crate::api) fn named(index: &Index, tag: &str) -> Self {
         let state = &index.state;
         let extension = place::wanted_by(tag, state);
-        let kept = extension.and_then(|id| state.extensions.get(&id));
-        let name = kept.and_then(Kept::name);
-        let icon = kept.and_then(Kept::icon);
+        let its = extension.as_ref().and_then(|id| state.about(id));
+        let name = its.as_ref().map(|its| its.name.clone());
+        let icon = its.as_ref().and_then(|its| its.icon.clone());
         Self {
             name: name.unwrap_or_else(|| tag.to_owned()),
             icon: icon.unwrap_or_else(|| ICON.to_owned()),

@@ -104,6 +104,7 @@ test('an extension is packed again when it changes, and tested when it or what i
   assert.deepEqual(tested('extensions/browser/test/server.test.mjs'), []);
   assert.deepEqual(tested('extensions/codex/native/src/session.rs'), ['meh-codex']);
   assert.deepEqual(tested('extensions/codex/plugin.json'), ['meh-bundle', 'meh-proto']);
+  assert.deepEqual(tested('extensions/github/icon.svg'), ['meh-app', 'meh-bundle']);
   assert.deepEqual(extensionsToTest(['extensions/browser/test/server.test.mjs', 'extensions/graph/plugin.json'], false), ['browser']);
   assert.deepEqual(extensionsToTest(['crates/meh-extensions/engine/src/meh.js'], false), ['sentry']);
   assert.deepEqual(extensionsToTest(['scripts/look/sentrys_spans.mjs'], false), ['sentry'], 'also what those read');
@@ -117,9 +118,21 @@ test('meh reads its extensions only from the bundle, as it would read anybody el
   const said = (file) => readFileSync(join(root, file), 'utf8');
   const reads = filesIn('crates').filter((file) => file.endsWith('.rs') && /(\.\.|crates)\/extensions\//.test(said(file)));
   const BUILT_IN = 'crates/meh-proto/src/profile/built_in.rs';
-  assert.deepEqual(reads.sort(), ['crates/meh-bundle/src/lib.rs', BUILT_IN]);
+  const LOGOS = 'crates/meh-app/src/logos.rs';
+  assert.deepEqual(reads.sort(), [LOGOS, 'crates/meh-bundle/src/lib.rs', BUILT_IN]);
+  const drawn = [...said(LOGOS).matchAll(/ from "([^"]+)"/g)].map(([, name]) => name);
+  assert.deepEqual(drawn.sort(), ['antigravity', 'claude', 'codex', 'github'], 'the app only draws those it shows before there is a gateway');
   const its = [...said(BUILT_IN).matchAll(/extensions\/([^"]+)"/g)].map(([, file]) => file);
   assert.deepEqual(its.sort(), ['antigravity', 'claude', 'codex'].map((name) => `${name}/plugin.json`), 'the base only knows what the agents in meh say of themselves');
+});
+
+test('only the gateway has our extensions built in, and no app has the gateway', () => {
+  const builtInto = (crate) => crates.filter((folder) => {
+    const sections = readFileSync(join(folderOf(folder), 'Cargo.toml'), 'utf8').split(/^(?=\[)/m);
+    return sections.some((section) => /^\[(.*\.)?(build-)?dependencies\]/.test(section) && new RegExp(`^${crate}\\b`, 'm').test(section));
+  });
+  assert.deepEqual(builtInto('meh-bundle'), ['mehd'], 'an app asks the gateway, and a test takes it from [dev-dependencies]');
+  assert.deepEqual(builtInto('mehd'), []);
 });
 
 test('every extension in the repository is one of ours, or an example', () => {

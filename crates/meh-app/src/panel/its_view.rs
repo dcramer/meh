@@ -19,10 +19,7 @@ use meh_link::api::{
     exports::SetExport,
     views::{Clicked, Did, Inside, LookAtPage, LookAtSettings, Looked, PageOf, Saw, SettingsIn},
 };
-use meh_proto::{
-    extension::{ExtensionId, ours_in},
-    ui::View,
-};
+use meh_proto::{extension::ExtensionId, ui::View};
 use serde_json::Value;
 use std::{rc::Rc, sync::Arc, time::Duration};
 
@@ -607,9 +604,7 @@ impl Shell {
         let went_to = self.where_threads_went(cx);
         let state = &self.hub.read(cx).index.state;
         let had_a_destination = state.destinations.contains_key(&id);
-        let kept = state.extensions.get(id.as_str());
-        let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
-        let sends_threads = ours.is_some_and(|ours| ours.exports_threads());
+        let sends_threads = state.about(id.as_str()).is_some_and(|its| its.may_export);
         let was = clicked.from.clone();
         let clicks = Clicks::in_settings(settings(id, clicked.at), inside, clicked.from, action);
         self.does_then(clicks, window, cx, move |shell, ended, window, cx| {

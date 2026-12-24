@@ -37,6 +37,8 @@ pub(super) fn before_clients_said() -> u32 {
 pub struct GetIndex {
     #[serde(default)]
     pub asks_for_views: bool,
+    #[serde(default)]
+    pub asks_for_facts: bool,
     #[serde(default = "before_clients_said")]
     pub knows_extensions: u32,
 }
@@ -44,6 +46,7 @@ pub struct GetIndex {
 impl GetIndex {
     pub const OURS: Self = Self {
         asks_for_views: true,
+        asks_for_facts: true,
         knows_extensions: API,
     };
 }
@@ -54,6 +57,8 @@ endpoint!(GetIndex: GET "/v2/index" (), Member => Index);
 pub struct FollowNews {
     #[serde(default)]
     pub asks_for_views: bool,
+    #[serde(default)]
+    pub asks_for_facts: bool,
     #[serde(default = "before_clients_said")]
     pub knows_extensions: u32,
 }
@@ -61,6 +66,7 @@ pub struct FollowNews {
 impl FollowNews {
     pub const OURS: Self = Self {
         asks_for_views: true,
+        asks_for_facts: true,
         knows_extensions: API,
     };
 }

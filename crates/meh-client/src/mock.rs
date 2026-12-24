@@ -35,6 +35,7 @@ use meh_link::{
         connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
         endpoint::File,
+        extensions::GetDrawing,
         family,
         files::GetFile,
         flags::FlagEntry,
@@ -154,7 +155,10 @@ impl World {
     fn broadcast(&mut self, told: Told) {
         self.tell(&told);
         if let Told::News(news) = &told {
-            for state in self.index.states_after(news, self.clock_ms) {
+            for state in self
+                .index
+                .states_after(std::slice::from_ref(news), self.clock_ms)
+            {
                 self.index.apply(state.clone());
                 self.tell(&Told::News(state));
             }
@@ -1078,8 +1082,13 @@ impl Fake for Mock {
         Box::pin(async move { answer })
     }
 
-    fn file(&self, _: &'static str, _: Value) -> BoxFuture<Result<File, ClientError>> {
-        Box::pin(async { Err(unavailable()) })
+    fn file(&self, name: &'static str, _: Value) -> BoxFuture<Result<File, ClientError>> {
+        let is_drawn = name == GetDrawing::NAME;
+        let drawing = is_drawn.then(|| File {
+            mime: "image/png".to_owned(),
+            bytes: Bytes(keys::DRAWING.to_vec()),
+        });
+        Box::pin(async { drawing.ok_or_else(unavailable) })
     }
 
     fn passed(&self, name: &'static str, body: Value) -> Result<Pretends, ClientError> {

@@ -154,7 +154,7 @@ impl Shell {
             let shown = page.items.get(range.clone()).unwrap_or_default();
             let rows = range.zip(shown);
             rows.map(|(at, thing)| {
-                let row = Row::thing(thing, |by, usual| shell.icon_of_screens(by, usual, cx));
+                let row = Row::thing(thing, |by| shell.icon_of_screens(by, cx));
                 let row = shell.render_shown(("any-thing", at), row, cx);
                 div().w_full().child(row)
             })

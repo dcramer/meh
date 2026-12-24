@@ -3,14 +3,13 @@ use crate::{
     extensions::{Page, PageOfAccount, Pages},
     project_name,
     sidebar::{self, Place},
-    skills, words,
+    skills, views, words,
 };
 use meh_link::{
-    api::{Index, Listed},
+    api::{Index, Listed, views::Inside},
     find::{Fits, score, title_fits},
 };
 use meh_proto::{
-    extension::{Ours, ours_in},
     id::{ProjectId, ThreadId},
     thread::State,
 };
@@ -341,10 +340,8 @@ pub(super) fn name(index: &Index, place: Place) -> String {
         Place::Profile(id) => named(state.profiles.get(&id).map(|its| &its.name)),
         Place::Extension(project, _) => project_name(index, project),
         Place::PageOfAccount(id) => {
-            let kept = state.extensions.get(id.as_str());
-            let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
-            let page = ours.as_ref().and_then(Ours::page_of_its_account);
-            named(page.map(|page| &page.named.name))
+            let page = views::place(index, id.as_str(), Inside::Account);
+            named(page.map(|page| &page.name))
         }
         Place::Skills(mark) => named(skills::marked(index, mark).map(|its| its.is.name).as_ref()),
     }

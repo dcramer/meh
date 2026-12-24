@@ -4,7 +4,7 @@ mod tests;
 use super::{GITHUB, McpServer, Profile, State, Whose};
 use crate::{api::extensions::RunsOn, seen};
 use meh_proto::{
-    extension::{API, ExtensionId, is_own},
+    extension::{ExtensionId, is_own},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Harness,
@@ -155,15 +155,15 @@ impl State {
     }
 
     pub fn installation(&self, id: &str) -> Option<String> {
-        if let Some(kept) = self.extensions.get(id) {
-            return kept.installation.clone();
+        if let Some((installation, _)) = self.installed_since(id) {
+            return installation.clone();
         }
         self.extensions_gone.get(id).copied().map(installed_after)
     }
 
     pub fn is_signed_in(&self, id: ExtensionId) -> bool {
         let its = self.accounts.get(&id);
-        let is_there = self.extensions.contains_key(id.as_str());
+        let is_there = self.has_extension(id.as_str());
         is_there && its.is_some_and(|its| its.installation == self.installation(id.as_str()))
     }
 
@@ -171,48 +171,27 @@ impl State {
         if !self.extensions_off.remove(id) {
             return;
         }
-        if let Some(kept) = self.extensions.get_mut(id) {
-            kept.on_since_ms = now_ms;
+        if let Some((_, on_since_ms)) = self.installed(id) {
+            *on_since_ms = now_ms;
         }
     }
 
     pub fn signs_in_to(&self, id: ExtensionId) -> Option<McpServer> {
-        let kept = self.extensions.get(id.as_str())?;
-        let account = kept.account();
-        let is_used = kept.reads_its_account() || !kept.commands().is_empty();
-        let (url, sign_in) = match &kept.service {
-            Some(service) => {
-                let sign_in = account.is_some() && is_used || kept.needs_its_account();
-                (service.url.clone(), sign_in)
-            }
-            None => (format!("https://{}", account?.signs_in_at()), true),
-        };
+        let its = self.about(id.as_str())?.signs_in.clone()?;
         Some(McpServer::Http {
-            url,
+            url: its.url,
             secrets: BTreeMap::new(),
-            sign_in,
+            sign_in: its.is_needed,
         })
     }
 
     pub fn drawn_for(&self, id: ExtensionId) -> Option<String> {
-        let kept = self.extensions.get(id.as_str());
-        let kept = kept.filter(|_| self.has_on(id.as_str()) && self.is_signed_in(id))?;
-        let installation = kept.installation.as_deref().unwrap_or_default();
+        let is_signed_in = self.has_on(id.as_str()) && self.is_signed_in(id);
+        let its = self.installed_since(id.as_str()).filter(|_| is_signed_in);
+        let (installation, on_since_ms) = its?;
+        let installation = installation.as_deref().unwrap_or_default();
         let signed_in_ms = self.accounts.get(&id)?.since_ms;
-        Some(format!(
-            "{installation}/{signed_in_ms}/{}",
-            kept.on_since_ms
-        ))
-    }
-
-    pub fn whose_command(&self, name: &str) -> Option<ExtensionId> {
-        let all = self.extensions.iter();
-        let brings = all.filter(|(_, kept)| kept.commands().contains_key(name));
-        let first = brings.min_by_key(|(id, kept)| {
-            let is_off = !self.has_on(id);
-            (is_off, kept.on_since_ms, is_own(id), *id)
-        });
-        first?.0.parse().ok()
+        Some(format!("{installation}/{signed_in_ms}/{on_since_ms}"))
     }
 
     pub fn lends_to(&self, device: DeviceId, id: ExtensionId) -> bool {
@@ -234,8 +213,8 @@ impl State {
     }
 
     pub fn agents(&self) -> impl Iterator<Item = Harness> {
-        let all = self.extensions.iter();
-        let all = all.filter_map(|(id, kept)| kept.agent(id));
+        let all = self.about_each();
+        let all = all.filter_map(|(_, its)| Some(its.agent.as_ref()?.is));
         let others = all.filter(|of| !Harness::IN_MEH.contains(of));
         Harness::IN_MEH.into_iter().chain(others)
     }
@@ -246,12 +225,11 @@ impl State {
     }
 
     pub(super) fn is_turned_off(&self, id: &str) -> bool {
-        let kept = self.extensions.get(id);
-        self.extensions_off.contains(id) && kept.is_some_and(|kept| kept.is_known_to(API))
+        self.extensions_off.contains(id) && self.about(id).is_some_and(|its| its.is_known)
     }
 
     pub fn has_on(&self, id: &str) -> bool {
-        self.extensions.contains_key(id) && !self.extensions_off.contains(id)
+        self.has_extension(id) && !self.extensions_off.contains(id)
     }
 
     pub fn shows(&self, id: &str) -> bool {
@@ -267,7 +245,7 @@ impl State {
         if !is_own(id) {
             return self.turn_extension_off(id, now_ms);
         }
-        let was_there = self.extensions.remove(id).is_some();
+        let was_there = self.drop_extension(id);
         self.forget_extension(id, was_there, now_ms);
         Ok(())
     }
@@ -308,8 +286,8 @@ impl State {
         let device = DeviceId::made_at(now_ms);
         let gone = Stamp { ms, count, device };
         self.extensions_gone.insert(id.to_owned(), gone);
-        if let Some(kept) = self.extensions.get_mut(id) {
-            kept.installation = Some(installed_after(gone));
+        if let Some((installation, _)) = self.installed(id) {
+            *installation = Some(installed_after(gone));
         }
     }
 }

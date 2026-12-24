@@ -64,7 +64,9 @@ async fn a_worker_gets_only_whats_its_own() {
             .await
             .unwrap()
     };
-    assert_eq!(asks(app).await, gateway.index());
+    let mut whole = gateway.index();
+    whole.state.only_facts();
+    assert_eq!(asks(app).await, whole);
     let its = asks(worker).await;
     assert_eq!(its.threads.keys().collect::<Vec<_>>(), [&thread]);
     assert_eq!(its.workers.keys().collect::<Vec<_>>(), [&worker]);
@@ -108,6 +110,7 @@ async fn an_older_app_never_gets_the_two_it_brings_itself() {
         let caller = gateway.lets_in(app, &[Scope::Member]).unwrap();
         let asked = GetIndex {
             asks_for_views,
+            asks_for_facts: false,
             ..GetIndex::OURS
         };
         let index = get_index(gateway.clone(), caller, asked).await.unwrap();
@@ -120,6 +123,7 @@ async fn an_older_app_never_gets_the_two_it_brings_itself() {
         };
         let asked = FollowNews {
             asks_for_views,
+            asks_for_facts: false,
             ..FollowNews::OURS
         };
         let changed = as_asked(gateway, changed, asked);
@@ -139,6 +143,25 @@ async fn an_older_app_never_gets_the_two_it_brings_itself() {
 }
 
 #[tokio::test]
+async fn whats_made_for_an_app_is_never_kept_with_the_settings() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let app = Laptop::joins(gateway).id;
+    let caller = gateway.lets_in(app, &[Scope::Admin]).unwrap();
+    let asked = GetIndex::OURS;
+    let index = get_index(gateway.clone(), caller, asked).await.unwrap();
+    let facts = index.state.extension_facts.unwrap();
+    assert!(facts.contains_key("sentry") && index.state.extensions.is_empty());
+    let extension = "sentry".to_owned();
+    gateway.set(Change::RemoveExtension { extension }).unwrap();
+    let whole = bench.all_on_disk();
+    let has = |text: &str| whole.windows(text.len()).any(|its| its == text.as_bytes());
+    assert!(has("sentry"), "its manifest is");
+    let made = ["extension_facts", "is_experimental", "runs_on_devices"];
+    assert!(made.iter().all(|name| !has(name)));
+}
+
+#[tokio::test]
 async fn an_older_client_gets_each_extension_as_it_knows_it() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
@@ -152,6 +175,8 @@ async fn an_older_client_gets_each_extension_as_it_knows_it() {
         panic!("it's still all of it");
     };
     assert_eq!(told.state, index.state);
+
+    assert_eq!(index.state.extension_facts, None);
 
     let now = gateway.index().state;
     for (id, kept) in &index.state.extensions {

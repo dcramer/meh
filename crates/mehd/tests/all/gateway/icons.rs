@@ -159,9 +159,14 @@ async fn an_app_gets_the_drawing_of_every_agent_and_provider() {
     let remote = remote_in(Net::new().await).await;
     let (_, index) = remote.ready().await;
     let state = &index.state;
-    let shipped = state.extensions.iter();
-    let shipped = shipped.filter(|(_, its)| its.is_an_agent() || its.provider().is_some());
-    let icons = shipped.flat_map(|(_, its)| [its.icon(), its.provider_icon()]);
+    let shipped = state.about_each().map(|(_, its)| its.into_owned());
+    let shipped = shipped.filter(|its| its.agent.is_some() || its.provider.is_some());
+    let icons = shipped.flat_map(|its| {
+        [
+            its.icon.clone(),
+            its.provider.map_or(its.icon, |its| its.icon),
+        ]
+    });
     let icons: BTreeSet<_> = icons.map(Option::unwrap).collect();
     assert!(icons.len() > 4 && icons.contains("radius"));
     for icon in icons {

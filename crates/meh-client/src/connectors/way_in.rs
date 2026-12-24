@@ -4,9 +4,8 @@ use meh_link::{
         FoundServer, Index,
         connectors::{self as api, CANT_SIGN_IN, ConnectorState, Key},
     },
-    shared::{Connector, McpServer},
+    shared::{AccountFacts, Connector, McpServer},
 };
-use meh_proto::extension::Account;
 use std::collections::BTreeSet;
 
 const SIGNED_OUT: &str = "Signed out";
@@ -80,7 +79,7 @@ pub(super) fn in_the_menu(state: &ConnectorState, way: &WayIn) -> Vec<Act> {
 pub(super) fn way_in(
     index: &Index,
     connector: &Connector,
-    account: Option<&Account>,
+    account: Option<&AccountFacts>,
     state: &ConnectorState,
     now: u64,
 ) -> WayIn {
@@ -132,12 +131,12 @@ pub(super) fn way_in(
     }
 }
 
-pub(super) fn cant_sign_in(account: Option<&Account>) -> bool {
-    account.is_some_and(|account| !account.can_sign_in())
+pub(super) fn cant_sign_in(account: Option<&AccountFacts>) -> bool {
+    account.is_some_and(|account| !account.can_sign_in)
 }
 
-fn may_still_be_live(connector: &Connector, account: Option<&Account>) -> String {
-    let account_at = account.map(|account| account.signs_in_at().to_owned());
+fn may_still_be_live(connector: &Connector, account: Option<&AccountFacts>) -> String {
+    let account_at = account.map(|account| account.at.clone());
     let host = account_at.or_else(|| servers::host_alone(&connector.server));
     let place = host.unwrap_or_else(|| connector.name.clone());
     format!("Its access at {place} may still be live")
@@ -153,7 +152,7 @@ fn session_acts(state: &ConnectorState) -> Vec<Act> {
     acts.collect()
 }
 
-fn expired(state: &ConnectorState, account: Option<&Account>, who: Option<&str>) -> WayIn {
+fn expired(state: &ConnectorState, account: Option<&AccountFacts>, who: Option<&str>) -> WayIn {
     WayIn {
         about: match cant_sign_in(account) {
             true => CANT_SIGN_IN.to_owned(),

@@ -127,7 +127,6 @@ impl About {
             id: self.id,
             title: short(self.title),
             icon: short(self.icon),
-            usual_icon: String::new(),
             about: short(self.about),
             address: self.address.filter(|at| at.len() <= LONGEST_ADDRESS),
             buttons: buttons.collect(),

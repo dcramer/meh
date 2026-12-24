@@ -783,6 +783,7 @@ impl Board {
     }
 
     pub fn hears(&mut self, news: News) {
+        let news = news.at_the_door();
         let is_whole = matches!(news, News::All { .. });
         let is_deleted = match news {
             News::ThreadGone { thread }

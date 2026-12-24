@@ -1,6 +1,6 @@
 use super::endpoint::{Live, endpoint};
 use crate::pairing::Bytes;
-use meh_proto::{extension::ours_in, id::ThreadId};
+use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,8 +10,6 @@ pub struct OnScreen {
     pub title: String,
     #[serde(default)]
     pub icon: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub usual_icon: String,
     #[serde(default)]
     pub about: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -35,12 +33,6 @@ pub struct OnScreen {
 }
 
 pub const ICON_OF_SCREENS: &str = "app-window";
-
-pub fn icon_of_screens(manifest: Option<&str>) -> String {
-    let its = manifest.and_then(|manifest| ours_in(manifest).ok());
-    let icon = its.and_then(|its| Some(its.server.screens?.icon));
-    icon.unwrap_or_else(|| ICON_OF_SCREENS.to_owned())
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentIsAt {

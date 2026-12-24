@@ -2,7 +2,9 @@ use crate::local::{LocalStore, Packed, collections::TheList};
 use meh_link::api::Index;
 
 pub(super) fn get(local: &LocalStore) -> Option<(u64, Index)> {
-    local.items::<TheList>().get(&()).map(|Packed(kept)| kept)
+    let Packed((heard_ms, mut index)) = local.items::<TheList>().get(&())?;
+    index.state.only_facts();
+    Some((heard_ms, index))
 }
 
 pub(super) fn put(local: &LocalStore, heard_ms: u64, index: &Index) {
@@ -18,9 +20,23 @@ mod tests {
     use crate::mock::{Mock, Pacing, Scenario};
     use meh_link::api::profiles::{AgentSignIn, AgentSignInIs};
     use meh_proto::{
+        extension::Kept,
         id::{DeviceId, ProfileId},
         profile::Harness,
     };
+
+    #[test]
+    fn what_an_older_app_kept_is_read_without_its_manifests() {
+        let mut index = Index::default();
+        let kept = Kept::without_files(&meh_bundle::package("sentry"));
+        index.state.extensions.insert("sentry".to_owned(), kept);
+        let expected = index.state.clone().with_facts().extension_facts;
+        let local = LocalStore::memory();
+        put(&local, 1, &index);
+        let (_, kept) = get(&local).expect("it was kept");
+        assert!(kept.state.extensions.is_empty());
+        assert_eq!(kept.state.extension_facts, expected);
+    }
 
     #[tokio::test]
     async fn a_sign_ins_code_isnt_kept() {

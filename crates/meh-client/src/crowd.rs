@@ -223,7 +223,7 @@ impl Crowd {
             failed_on: *id,
             agent,
         });
-        let extensions = index.state.extensions.keys();
+        let extensions = index.state.extension_ids();
         let extensions = extensions.filter_map(|id| id.parse().ok()).take(2);
         let extensions = extensions.map(|extension| What::Extension { extension });
         let all = of(0, 1)

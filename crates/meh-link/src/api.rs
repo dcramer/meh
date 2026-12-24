@@ -57,7 +57,7 @@ pub use projects::ProjectsThere;
 pub use scope::Scope;
 pub use screen::{
     AgentIsAt, Area, Button, Choice, Frame, Held, ICON_OF_SCREENS, InTurn, Input, MouseButton,
-    MouseIs, OnScreen, Open, Picture, Pointed, Said, Shows, Takes, icon_of_screens,
+    MouseIs, OnScreen, Open, Picture, Pointed, Said, Shows, Takes,
 };
 pub use skill_sources::OffSkill;
 pub use states::States;
@@ -417,6 +417,18 @@ pub struct ConnectorSignIn {
     pub since_ms: Option<u64>,
     pub scopes: Vec<String>,
     pub can_sign_out: bool,
+}
+
+impl News {
+    #[must_use]
+    pub fn at_the_door(mut self) -> Self {
+        match &mut self {
+            Self::All { index } => index.state.only_facts(),
+            Self::State { state, .. } => state.only_facts(),
+            _ => {}
+        }
+        self
+    }
 }
 
 impl Index {

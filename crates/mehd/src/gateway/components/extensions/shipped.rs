@@ -93,7 +93,7 @@ pub(super) fn comes_with_meh(name: &str) -> bool {
 mod tests {
     use super::*;
     use meh_link::api::extensions::Yours;
-    use meh_proto::extension::{API, Account};
+    use meh_proto::extension::{API, Account, ours_in};
 
     #[test]
     fn a_client_is_filled_in_and_a_build_without_one_still_has_it() {
@@ -155,13 +155,16 @@ mod tests {
     fn a_provider_is_only_text_and_some_agent_can_use_it() {
         let kept = |offer: &Offer| Kept::without_files(&offer.package);
         let all = all(&Apps::default());
-        let agents: Vec<_> = all.iter().map(kept).filter(Kept::is_an_agent).collect();
+        let agents = all
+            .iter()
+            .filter_map(|offer| ours_in(&kept(offer).manifest).ok()?.agent);
+        let agents: Vec<_> = agents.collect();
         let providers = all.iter().filter_map(|offer| {
             let provider = kept(offer).provider()?;
             offer.package.is_all_known().unwrap();
             let runs_nothing = offer.package.files.is_empty() && offer.package.code.is_empty();
             assert!(runs_nothing || kept(offer).is_an_agent());
-            assert!(agents.iter().any(|agent| agent.may_use(&provider)));
+            assert!(agents.iter().any(|agent| agent.speaks_with(&provider)));
             Some([offer.id.clone(), kept(offer).provider_name()?])
         });
         let named = [

@@ -30,7 +30,7 @@ On purpose. Anything else that differs is a bug.
 - **Rust can't find the time zone** and takes UTC. The app tells it.
 - **Apps hear only "iPhone" as the device's name.** Apple's models are in `meh-phone/src/naming.rs`. Add new ones each autumn.
 - **A notification has at most four actions,** and an answer given there goes only to the question it showed.
-- **An icon that Rust names** needs its drawing in `Assets.xcassets/Icons`.
+- **An icon that Rust names** needs its drawing in `Assets.xcassets/Icons`, unless an extension brings it.
 
 What's typed and attached is saved in `drafts`, never sent to the gateway, and kept out of backups with the key and the outbox.
 

@@ -11,6 +11,12 @@ async fn named(net: &Net, name: &str) -> ProjectId {
     id
 }
 
+fn shown_to_an_app(net: &Net) -> Index {
+    let mut index = net.gateway.index();
+    index.state.only_facts();
+    index
+}
+
 async fn hears_of(news: &mut Stream<News>, index: &mut Index, project: ProjectId) -> usize {
     let mut whole = 0;
     let hears = async {
@@ -57,12 +63,12 @@ async fn who_reads_slowly_gets_everything_again_and_holds_up_nobody() {
     }
     let last = named(&net, "last").await;
     assert_eq!(hears_of(&mut quickly, &mut index, last).await, 0);
-    assert_eq!(index, net.gateway.index());
+    assert_eq!(index, shown_to_an_app(&net));
 
     let mut index = Index::default();
     let whole = hears_of(&mut slowly, &mut index, last).await;
     assert!(whole > 1, "it got everything again");
-    assert_eq!(index, net.gateway.index());
+    assert_eq!(index, shown_to_an_app(&net));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -91,7 +97,7 @@ async fn nothing_that_changes_while_it_connects_is_missed() {
     let name = "last".to_owned();
     change(&net.itself(), [Asks::Project { id: last, name }]).await;
     for reads in reading {
-        assert_eq!(reads.await.unwrap(), net.gateway.index().state);
+        assert_eq!(reads.await.unwrap(), shown_to_an_app(&net).state);
     }
 }
 

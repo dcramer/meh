@@ -115,7 +115,7 @@ fn star(it: &Star, cx: &App) -> Div {
     div()
         .child(icon)
         .child(name(it.name).pt(px(8.)))
-        .child(small(it.by.clone(), cx))
+        .child(small(it.by, cx))
 }
 
 fn lettering(it: &Face, cx: &App) -> Div {

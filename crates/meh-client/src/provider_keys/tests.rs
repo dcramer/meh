@@ -1,6 +1,9 @@
 use super::*;
 use meh_link::{api::provider_keys::ListedModel, shared::setting::Setting as _};
-use meh_proto::{extension::Package, profile::Account};
+use meh_proto::{
+    extension::{Kept, Package},
+    profile::Account,
+};
 use serde_json::{Value, json};
 
 const PROVIDER: &str = "acme";

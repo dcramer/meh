@@ -18,7 +18,8 @@ pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
 }
 
 pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
-    let state = extensions::with_files(view, view.index().state.clone());
+    let mut state = extensions::with_files(view, view.index().state.clone());
+    state.extension_facts = None;
     let hears_it_after_hello = |view: &View, worker| {
         !view.has_said_hello(worker) && place::is_chosen_by_what_it_says(view.index(), worker)
     };

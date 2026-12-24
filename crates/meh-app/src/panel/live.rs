@@ -31,18 +31,19 @@ impl Shell {
         }));
     }
 
-    pub(super) fn icon_of_screens(&self, by: &str, usual: &str, cx: &App) -> String {
-        let tried = self.tried(cx).filter(|its| its.extension == by);
-        let icon = tried.map_or(usual, |its| &its.icon_of_screens);
-        let icon = Some(icon).filter(|icon| !icon.is_empty());
-        icon.unwrap_or(ICON_OF_SCREENS).to_owned()
+    pub(super) fn icon_of_screens(&self, by: &str, cx: &App) -> String {
+        match self.tried(cx).filter(|its| its.extension == by) {
+            Some(tried) if tried.icon_of_screens.is_empty() => ICON_OF_SCREENS.to_owned(),
+            Some(tried) => tried.icon_of_screens.clone(),
+            None => self.hub.read(cx).index.state.icon_of_screens(by),
+        }
     }
 
     fn see_screens(&mut self, all: &[OnScreen], window: &mut Window, cx: &mut Context<Self>) {
         let all = all.iter().map(|it| {
             let icon = Some(it.icon.clone()).filter(|icon| ui::has_icon(icon));
             OnScreen {
-                icon: icon.unwrap_or_else(|| self.icon_of_screens(&it.by, &it.usual_icon, cx)),
+                icon: icon.unwrap_or_else(|| self.icon_of_screens(&it.by, cx)),
                 ..it.clone()
             }
         });

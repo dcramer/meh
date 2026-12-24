@@ -89,8 +89,6 @@ pub struct Used {
     pub by: String,
     pub id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub icon: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub about: String,
 }
 
@@ -133,7 +131,6 @@ impl Thing {
                     title: Some(in_short(title)),
                     url: None,
                     used: Some(Used {
-                        icon: String::new(),
                         by: by.clone(),
                         id: id.clone(),
                         about: in_short(about),

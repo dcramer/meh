@@ -1,4 +1,5 @@
 mod choice;
+mod rests_on;
 mod setting_up;
 pub mod shown;
 mod state;
@@ -332,24 +333,25 @@ impl Setting for KeepExtension {
             let why = format!("An extension can have {most} KB at most.");
             return Err(CantSet::because(why));
         }
-        if is_own(&self.extension) && !state.extensions.contains_key(&self.extension) {
-            let own = state.extensions.keys().filter(|id| is_own(id));
+        let is_there = state.has_extension(&self.extension);
+        if is_own(&self.extension) && !is_there {
+            let own = state.extension_ids().filter(|id| is_own(id));
             has_room(own.count(), "extensions of your own")?;
         }
         let installation = state.installation(&self.extension);
-        let had = state.extensions.get(&self.extension);
-        let on_since_ms = had.map_or(now_ms, |had| had.on_since_ms);
-        if had.is_none() {
+        let had = state.installed_since(&self.extension);
+        let on_since_ms = had.map_or(now_ms, |(_, on_since_ms)| on_since_ms);
+        if !is_there {
             state.runs_on.remove(&self.extension);
         }
         let mut kept = Kept::without_files(&self.package);
         (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
-        state.extensions.insert(self.extension.clone(), kept);
+        state.keep_extension(&self.extension, kept);
         Ok(())
     }
 
     fn describe(&self, state: &State) -> String {
-        let is_known = state.extensions.contains_key(&self.extension);
+        let is_known = state.has_extension(&self.extension);
         let did = if is_known { "changed" } else { "added" };
         format!(
             "{did} the extension {}",

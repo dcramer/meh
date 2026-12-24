@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use meh_proto::{
-    extension::{Account, ExtensionId, Kept, ours_in},
+    extension::{Account, ExtensionId, Kept},
     id::ClickId,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderName};
@@ -123,7 +123,9 @@ impl State {
             None => picked.map(|(id, its)| GoesTo::Extension {
                 id: *id,
                 its: its.clone(),
-                on_since_ms: (self.extensions.get(id.as_str())).map_or(0, |its| its.on_since_ms),
+                on_since_ms: self
+                    .installed_since(id.as_str())
+                    .map_or(0, |(_, on_since_ms)| on_since_ms),
             }),
         }
     }
@@ -138,11 +140,7 @@ impl State {
     }
 
     pub fn may_send(&self, id: ExtensionId, its: &shared::Destination) -> bool {
-        let kept = self.extensions.get(id.as_str());
-        let sends = kept.is_some_and(|kept| {
-            let ours = ours_in(&kept.manifest);
-            ours.is_ok_and(|ours| ours.exports_threads())
-        });
+        let sends = self.about(id.as_str()).is_some_and(|its| its.may_export);
         let signed_in = self.accounts.get(&id).filter(|_| self.is_signed_in(id));
         let is_theirs = signed_in.is_some_and(|now| now.since_ms == its.signed_in_ms);
         sends && is_theirs && its.installation == self.installation(id.as_str())

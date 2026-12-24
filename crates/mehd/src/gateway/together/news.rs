@@ -58,12 +58,12 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
     Ok(gateway.with(|core| {
         let mut view = core.view();
         let mut index = index_for(&mut view, &caller);
-        as_known(
-            &view,
-            &mut index.state,
-            asked.asks_for_views,
-            asked.knows_extensions,
-        );
+        let asked = FollowNews {
+            asks_for_views: asked.asks_for_views,
+            asks_for_facts: asked.asks_for_facts,
+            knows_extensions: asked.knows_extensions,
+        };
+        as_known(&view, &mut index.state, asked);
         index
     }))
 }
@@ -122,11 +122,15 @@ pub async fn follow_news(
     }))
 }
 
-fn as_known(view: &View, state: &mut State, asks_for_views: bool, knows: u32) {
-    if !asks_for_views {
+fn as_known(view: &View, state: &mut State, asked: FollowNews) {
+    if asked.asks_for_facts {
+        return state.only_facts();
+    }
+    state.extension_facts = None;
+    if !asked.asks_for_views {
         extensions::without_those_it_has(state);
     }
-    extensions::as_known_to_a_client(view, state, knows);
+    extensions::as_known_to_a_client(view, state, asked.knows_extensions);
 }
 
 fn as_asked(gateway: &Gateway, mut news: News, asked: FollowNews) -> News {
@@ -135,9 +139,9 @@ fn as_asked(gateway: &Gateway, mut news: News, asked: FollowNews) -> News {
         News::State { state, .. } => state,
         _ => return news,
     };
-    if asked != FollowNews::OURS {
-        let (views, knows) = (asked.asks_for_views, asked.knows_extensions);
-        gateway.with(|core| as_known(&core.view(), state, views, knows));
+    match asked.asks_for_facts {
+        true => state.only_facts(),
+        false => gateway.with(|core| as_known(&core.view(), state, asked)),
     }
     news
 }

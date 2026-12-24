@@ -1,11 +1,25 @@
 use super::*;
-use meh_link::api::WorkerInfo;
+use meh_client::mock::{Mock, Pacing, Scenario};
+use meh_link::{
+    api::{
+        States, WorkerInfo,
+        connectors::{ConnectorState, Trouble},
+        extensions::RunsOn,
+        updates::{Stage, Underway},
+    },
+    hardware::{self, Hardware},
+    keys::DeviceKey,
+    pairing::DeviceKind,
+    shared::{Device, GITHUB, Profile},
+};
 use meh_proto::{
     extension::{API, Package},
-    id::DeviceId,
+    id::{DeviceId, KeyId, ProfileId},
+    profile::Account,
 };
 use serde_json::json;
 use std::collections::BTreeSet;
+use tokio::runtime::Handle;
 
 fn offer(id: &str, ours: &Value) -> Offer {
     let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
@@ -24,8 +38,8 @@ fn running(offer: Offer) -> Offer {
     Offer { package, ..offer }
 }
 
-fn shown(index: &Index, offers: Vec<(Offer, Yours)>) -> Shown<'_> {
-    Shown::with(index, offers, vec![], true)
+fn shown(index: &Index, offers: Vec<(Offer, Yours)>) -> Shown {
+    Shown::with(index.all_shown_of_extensions(), offers, vec![], true)
 }
 
 fn keeps(index: &mut Index, id: &str, kept: Kept) {
@@ -160,7 +174,7 @@ fn whats_recommended_is_in_the_gateways_order_and_can_run_somewhere() {
             of("own:web", None),
         ];
         let recommended = ids.map(str::to_owned).into();
-        Shown::with(index, offers, recommended, true)
+        Shown::with(index.all_shown_of_extensions(), offers, recommended, true)
             .list()
             .to_start_with
     };
@@ -242,5 +256,168 @@ fn one_that_doesnt_work_is_still_known_by_its_name_and_says_what_it_needs() {
     ] {
         let listed = Listed::of(id, &Kept::without_files(&package));
         assert_eq!((&*listed.name, listed.stands), (name, stands), "{id}");
+    }
+}
+
+type Named<'a> = (&'a str, &'a dyn Fn(&mut Index));
+
+async fn busy() -> Index {
+    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+    let mut index = mock.link(Handle::current()).index().await.unwrap();
+    index.state.extensions.clear();
+    for name in meh_bundle::names() {
+        let kept = Kept::without_files(&meh_bundle::package(name));
+        keeps(&mut index, name, kept);
+    }
+    let agents: Vec<_> = index.state.agents().collect();
+    let key = KeyId::made_at(1);
+    let bought = Account::at_provider("openrouter", key, "sk-or-v1-4f2a");
+    let pays = |harness: Harness| [Account::on_device(harness.slug()), bought.clone()];
+    let all = agents.iter().flat_map(|of| pays(*of).map(|its| (*of, its)));
+    let profiles: Vec<_> = (100..).map(ProfileId::made_at).zip(all).collect();
+    for (id, (harness, account)) in &profiles {
+        let its = Profile {
+            name: harness.name().to_owned(),
+            harness: *harness,
+            account: account.clone(),
+            group: None,
+        };
+        index.state.profiles.insert(*id, its);
+    }
+    let mut threads = index.threads.values_mut();
+    for (id, _) in &profiles {
+        let its = threads.next().expect("a thread for each profile");
+        its.summary.profile = *id;
+        its.status.is_running = true;
+        its.summary.archived = None;
+    }
+    for its in index.workers.values_mut() {
+        its.extensions.own_commands.insert("gh".to_owned());
+    }
+    let mut connector = index.state.connectors.keys().copied();
+    let connector = connector.next().expect("a connector");
+    let projects: Vec<_> = index.state.projects.clone().into_iter().collect();
+    let used_in = &mut index.state.connectors.get_mut(&connector).unwrap().used_in;
+    used_in.turn_every(false);
+    for (id, its) in projects.iter().take(2) {
+        used_in.turn_project(*id, its, true);
+    }
+    let trouble = Trouble {
+        what: "It doesn't answer".to_owned(),
+        ..Trouble::default()
+    };
+    for id in [GITHUB, "sentry"] {
+        let its = ConnectorState {
+            also: vec![connector],
+            trouble: vec![trouble.clone()],
+            ..ConnectorState::default()
+        };
+        index.services.insert(id.to_owned(), its);
+    }
+    index
+}
+
+fn offered(index: &Index) -> Vec<(Offer, Yours)> {
+    let all = meh_bundle::names().zip([true, false].into_iter().cycle());
+    let all = all.map(|(name, wants_more)| {
+        let offer = Offer::of(meh_bundle::package(name)).unwrap();
+        let yours = match index.state.has_on(name) {
+            true => Yours::Older { wants_more },
+            false => Yours::Nothing,
+        };
+        (offer, yours)
+    });
+    all.collect()
+}
+
+fn says_the_same_from_its_part(what: &str, index: &Index) {
+    let shows = |part: Index| {
+        let recommended = meh_bundle::names().map(str::to_owned).collect();
+        Shown::with(part, offered(index), recommended, true)
+    };
+    let whole = shows(index.clone());
+    let part = shows(index.all_shown_of_extensions());
+    assert_eq!(part.list(), whole.list(), "{what}: the list");
+    for name in meh_bundle::names() {
+        let id = name.parse().unwrap();
+        let part = shows(index.all_shown_of_extension(name));
+        assert_eq!(part.page(id), whole.page(id), "{what}: {name}");
+    }
+}
+
+#[tokio::test]
+async fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
+    let index = busy().await;
+    let removal = |index: &Index| {
+        let page = Shown::with(index.clone(), vec![], vec![], true).page("claude".parse().unwrap());
+        let asks = page.unwrap().buttons.pop().unwrap().asks;
+        asks.unwrap().text
+    };
+    assert!(removal(&index).contains("2 working threads will stop"));
+    let changes: [Named; 9] = [
+        ("busy", &|_| {}),
+        ("a provider removed", &|index| {
+            index.state.extensions_off.insert("openrouter".to_owned());
+            assert!(removal(index).contains("1 working thread will stop"));
+        }),
+        ("an agent and a service removed", &|index| {
+            let off = ["claude", GITHUB].map(str::to_owned);
+            index.state.extensions_off.extend(off);
+        }),
+        ("still looking for its GPU", &|index| {
+            for its in index.workers.values_mut() {
+                its.hardware = Some(Hardware {
+                    still_looking: true,
+                    ..Hardware::default()
+                });
+            }
+            for name in meh_bundle::names() {
+                let mut without = RunsOn::EVERY;
+                without.turn_tag(hardware::TAG, false);
+                index.state.runs_on.insert(name.to_owned(), without);
+            }
+        }),
+        ("one device each", &|index| {
+            let device = *index.workers.keys().next().unwrap();
+            for name in meh_bundle::names() {
+                let only = RunsOn::only([device]);
+                index.state.runs_on.insert(name.to_owned(), only);
+            }
+        }),
+        ("all away", &|index| {
+            index
+                .workers
+                .values_mut()
+                .for_each(|its| its.online = false);
+        }),
+        ("a phone in a group", &|index| {
+            let key = DeviceKey::generate().public();
+            let mut phone = Device::new("phone".to_owned(), DeviceKind::App, key);
+            phone.group = Some("Work".to_owned());
+            let id = DeviceId::made_at(1);
+            index.state.devices.insert(id, phone);
+        }),
+        ("a computer that hasn't said anything", &|index| {
+            let key = DeviceKey::generate().public();
+            let new = Device::new("new".to_owned(), DeviceKind::Computer, key);
+            index.state.devices.insert(DeviceId::made_at(1), new);
+        }),
+        ("updated", &|index| {
+            index.underway = meh_bundle::names()
+                .map(|name| Underway {
+                    of: Of::Extension {
+                        extension: name.to_owned(),
+                    },
+                    is: Stage::Done,
+                })
+                .collect();
+        }),
+    ];
+    for (what, change) in changes {
+        let mut index = index.clone();
+        change(&mut index);
+        index.state = index.state.with_facts();
+        index.states = Some(States::said_by_the_gateway(&index, 1));
+        says_the_same_from_its_part(what, &index);
     }
 }

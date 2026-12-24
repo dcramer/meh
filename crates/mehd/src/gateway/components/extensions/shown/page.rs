@@ -23,9 +23,9 @@ use meh_proto::{
 const MOST_NAMED: usize = 3;
 const EVERYWHERE: &str = "In every project";
 
-impl Shown<'_> {
+impl Shown {
     pub(in super::super) fn page(&self, id: ExtensionId) -> Option<Page> {
-        let index = self.index;
+        let index = &self.index;
         let kept = index.state.extensions.get(id.as_str());
         let kept = kept.filter(|_| index.state.shows(id.as_str()))?;
         let listed = Listed::of(id.as_str(), kept);
@@ -70,7 +70,7 @@ impl Shown<'_> {
     fn removes(&self, extension: ExtensionId, name: &str) -> Button {
         let asks = Question {
             title: format!("Remove {name}?"),
-            text: what_removing_does(self.index, extension, now_ms()),
+            text: what_removing_does(&self.index, extension, now_ms()),
             button: "Remove".to_owned(),
             ..Question::default()
         };
@@ -97,7 +97,7 @@ impl Shown<'_> {
         let commands = kept.commands().into_keys().map(|name| {
             let its = line("terminal", format!("The {name} command"));
             Gets {
-                line: and(its, about_command(self.index, id, &name)),
+                line: and(its, about_command(&self.index, id, &name)),
                 says: where_its_command_is(state, id, &name, service),
                 button: None,
             }

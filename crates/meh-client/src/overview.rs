@@ -29,10 +29,10 @@ pub struct Made {
 }
 
 impl Row {
-    pub fn live(its: &OnScreen, icon_of: impl Fn(&str, &str) -> String) -> Self {
+    pub fn live(its: &OnScreen, icon_of: impl Fn(&str) -> String) -> Self {
         let mut tab = Tab::screen(its);
         if tab.icon.is_empty() {
-            tab.icon = icon_of(&its.by, &its.usual_icon);
+            tab.icon = icon_of(&its.by);
         }
         Self {
             tab,
@@ -41,10 +41,10 @@ impl Row {
         }
     }
 
-    pub fn thing(its: &Thing, icon_of: impl Fn(&str, &str) -> String) -> Self {
+    pub fn thing(its: &Thing, icon_of: impl Fn(&str) -> String) -> Self {
         let mut tab = Tab::thing(its);
         if let Some(used) = &its.used {
-            tab.icon = icon_of(&used.by, &used.icon);
+            tab.icon = icon_of(&used.by);
         }
         Self {
             tab,
@@ -77,7 +77,7 @@ pub fn made(
     all: &ThingPage,
     screens: &[OnScreen],
     is_above: impl Fn(&Thing) -> bool,
-    icon_of: impl Fn(&str, &str) -> String,
+    icon_of: impl Fn(&str) -> String,
 ) -> Made {
     let is_many = is_many(all.total);
     let most = if is_many { NEWEST } else { all.items.len() };
@@ -135,7 +135,7 @@ mod tests {
         }
     }
 
-    fn icon(_: &str, _: &str) -> String {
+    fn icon(_: &str) -> String {
         "smartphone".to_owned()
     }
 
@@ -159,7 +159,6 @@ mod tests {
                 by: "browser".to_owned(),
                 id: "a".to_owned(),
                 about: "before".to_owned(),
-                icon: String::new(),
             }),
             ..drawing(8)
         };

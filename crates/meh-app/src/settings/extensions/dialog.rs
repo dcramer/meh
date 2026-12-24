@@ -539,10 +539,9 @@ impl Shell {
 
     fn sign_in_line(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
-        let account = index.state.extensions.get(id.as_str())?.account()?;
+        let host = index.state.about(id.as_str())?.account.as_ref()?.at.clone();
         let whose = Whose::from(id);
         let its = connectors::row_of(index, whose)?;
-        let host = account.signs_in_at().to_owned();
         if let Some(words) = self.how_far_it_is(whose, cx) {
             let ring = ui::spinner(&look(cx));
             let cancel = ui::button("cancel-sign-in", "Cancel", Weight::Plain, cx)

@@ -238,7 +238,7 @@ impl UsedIn {
         groups: BTreeMap::new(),
     };
 
-    fn all_named(&self) -> impl Iterator<Item = ProjectId> {
+    pub(crate) fn all_named(&self) -> impl Iterator<Item = ProjectId> {
         let in_groups = self.groups.values().flat_map(|its| &its.picked);
         self.own.keys().chain(in_groups).copied()
     }
@@ -589,8 +589,8 @@ impl State {
         match whose {
             Whose::Connector(id) => Some(&self.connectors.get(&id)?.used_in),
             Whose::Extension(id) => {
-                let kept = self.extensions.get(id.as_str())?;
-                kept.brings_tools().then(|| self.tools_used_in(id.as_str()))
+                let its = self.about(id.as_str())?;
+                its.brings_tools().then(|| self.tools_used_in(id.as_str()))
             }
         }
     }

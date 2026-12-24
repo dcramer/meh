@@ -592,6 +592,10 @@ impl View<'_> {
         self.board.show(news);
     }
 
+    pub fn show_all(&mut self, news: Vec<News>) {
+        self.board.show_all(news);
+    }
+
     pub fn show_whats_due(&mut self, now_ms: u64) {
         self.board.show_whats_due(now_ms);
     }
@@ -757,7 +761,7 @@ impl Core {
         }
         self.secrets.take(secrets);
         if let Some(changed) = settings {
-            self.index.index_mut().state = changed.state.clone();
+            self.index.index_mut().state = changed.state.clone().with_facts();
             self.settings.take(changed);
         }
         let out = follow::who_is_out(&mut self.view());
@@ -772,7 +776,7 @@ impl Core {
         let has_skills = news
             .iter()
             .any(|news| matches!(news, News::SkillSources { .. }));
-        news.into_iter().for_each(|news| self.index.show(news));
+        self.index.show_all(news);
         if are_new_settings {
             self.show_settings();
             follow::settings(&mut self.view());

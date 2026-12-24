@@ -114,7 +114,6 @@ impl Waiting {
     }
 }
 
-#[derive(Default)]
 pub struct Shown {
     index: Index,
     last: u64,
@@ -136,6 +135,19 @@ struct Settings {
     may_answer: BTreeSet<DeviceId>,
     views: Option<Vec<Place>>,
     states: Option<States>,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        let mut index = Index::default();
+        index.state.only_facts();
+        Self {
+            index,
+            last: 0,
+            waiting: vec![],
+            real: Real::default(),
+        }
+    }
 }
 
 impl Deref for Shown {
@@ -260,8 +272,9 @@ impl Real {
             its.is_some_and(|its| its.concerns.contains_key(&question.about))
         });
         index.may_answer.retain(|app| is_in(app).is_some());
-        if index.views.is_some() {
-            index.views = Some(state.views(&index.drawings));
+        if let Some(views) = &mut index.views {
+            let is_there = |id: &str| state.has_extension(id) && state.shows(id);
+            views.retain(|its| is_there(&its.extension));
         }
         index.expect(state, at_ms);
         true

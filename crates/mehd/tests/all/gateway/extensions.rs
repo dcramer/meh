@@ -685,7 +685,11 @@ impl Remote {
             }
             state
         };
-        let is_heard = async || without_files(self.desk.state()) == self.net.gateway.index().state;
+        let told = || State {
+            extension_facts: None,
+            ..self.net.gateway.index().state
+        };
+        let is_heard = async || without_files(self.desk.state()) == told();
         meh_testing::until(is_heard, |is_heard| *is_heard).await;
     }
 
@@ -1318,16 +1322,16 @@ async fn a_restart_deletes_nothing_before_it_knows_which_extensions_there_are() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_app_gets_an_extensions_mark_and_not_its_files() {
+async fn an_app_gets_what_an_extension_is_and_not_its_manifest() {
     let remote = remote().await;
     let its = package("1");
     let mut news = remote.app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
-    change(&remote.app, [Asks::Extension(its.clone())]).await;
-    let has_it = |index: &Index| index.state.extensions.contains_key(TOY);
+    change(&remote.app, [Asks::Extension(its)]).await;
+    let has_it = |index: &Index| index.state.has_extension(TOY);
     until(&mut news, &mut index, has_it).await;
     for index in [index, remote.app.ask(GetIndex::OURS).await.unwrap()] {
-        let kept = &index.state.extensions[TOY];
-        assert_eq!((kept.package(), &kept.mark), (None, &its.mark()));
+        assert!(index.state.about(TOY).is_some_and(|its| its.is_known));
+        assert!(index.state.extensions.is_empty());
     }
 }

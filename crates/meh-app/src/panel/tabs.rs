@@ -392,7 +392,7 @@ enum Tried<'a> {
 }
 
 fn is_gone(index: &Index, tried: &Tried, there: Option<&Panels>, id: &str) -> bool {
-    let is_an_extension = is_own(id) || index.state.extensions.contains_key(id);
+    let is_an_extension = is_own(id) || index.state.has_extension(id);
     match tried {
         _ if !is_an_extension => {
             there.is_some_and(|there| there.tabs.iter().all(|tab| tab.id != id))

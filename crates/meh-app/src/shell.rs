@@ -163,7 +163,7 @@ impl At {
             Self::Profile(id) => state.profiles.contains_key(&id),
             Self::KeyModels(key) => state.paid_with(key).next().is_some(),
             Self::ExtensionSettings(id) => {
-                state.extensions.contains_key(id.as_str()) && state.shows(id.as_str())
+                state.has_extension(id.as_str()) && state.shows(id.as_str())
             }
             Self::Connector(_) | Self::ConnectorTools(_) => self
                 .whose()

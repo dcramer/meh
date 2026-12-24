@@ -50,7 +50,8 @@ fn could_change_any(news: &News) -> bool {
         | News::Models { .. }
         | News::GitHub { .. }
         | News::Updates { .. }
-        | News::NewestAgents { .. } => true,
+        | News::NewestAgents { .. }
+        | News::Service { .. } => true,
         News::DeviceIs { .. }
         | News::ProfileIs { .. }
         | News::ExtensionIs { .. }
@@ -67,7 +68,6 @@ fn could_change_any(news: &News) -> bool {
         | News::Icons { .. }
         | News::ConnectorTools { .. }
         | News::Connector { .. }
-        | News::Service { .. }
         | News::Todos { .. }
         | News::Pr { .. }
         | News::SkillSources { .. }
@@ -86,13 +86,20 @@ fn could_change_any(news: &News) -> bool {
     }
 }
 
+fn could_change_a_mark(news: &News) -> bool {
+    !matches!(
+        news,
+        News::Load { .. } | News::Quota { .. } | News::Models { .. } | News::NewestAgents { .. }
+    )
+}
+
 impl States {
     pub fn of(index: &Index, now_ms: u64) -> Self {
         let devices = index.state.devices.keys().chain(index.workers.keys());
         let devices = devices.filter_map(|id| Some((*id, DeviceState::of(index, *id)?)));
         let profiles = index.state.profiles.keys();
         let profiles = profiles.filter_map(|id| Some((*id, ProfileState::of(index, *id, now_ms)?)));
-        let extensions = index.state.extensions.keys();
+        let extensions = index.state.extension_ids();
         let extensions = extensions.map(|id| (id.clone(), ExtensionState::of(index, id)));
         Self {
             devices: devices.collect(),
@@ -100,6 +107,19 @@ impl States {
             extensions: extensions.collect(),
             tags: Some(TagState::all(index)),
         }
+    }
+
+    pub fn said_by_the_gateway(index: &Index, now_ms: u64) -> Self {
+        let mut all = Self::of(index, now_ms);
+        index.mark_extensions(&mut all);
+        all
+    }
+
+    fn with_marks_of(mut self, told: &Index) -> Self {
+        for (id, its) in &mut self.extensions {
+            its.mark.clone_from(&told.extension(id).mark);
+        }
+        self
     }
 
     fn becomes(&self, now: Self) -> Vec<News> {
@@ -132,23 +152,30 @@ impl Index {
 
     pub fn expect(&mut self, state: State, now_ms: u64) {
         let is_told = self.states.is_some();
-        let before = is_told.then(|| States::of(self, now_ms));
+        let now = |index: &Self| States::of(index, now_ms).with_marks_of(index);
+        let before = is_told.then(|| now(self));
         self.state = state;
-        let changes = before.map(|before| before.becomes(States::of(self, now_ms)));
+        let changes = before.map(|before| before.becomes(now(self)));
         for change in changes.into_iter().flatten() {
             self.apply(change);
         }
     }
 
-    pub fn states_after(&self, news: &News, now_ms: u64) -> Vec<News> {
-        match could_change_any(news) || extensions::could_change(self, news) {
-            true => self.states_that_changed(now_ms),
+    pub fn states_after(&self, news: &[News], now_ms: u64) -> Vec<News> {
+        let could_change =
+            |its: &News| could_change_any(its) || extensions::could_change(self, its);
+        match news.iter().any(could_change) {
+            true if news.iter().any(could_change_a_mark) => self.states_that_changed(now_ms),
+            true => self.that_differ_from(States::of(self, now_ms).with_marks_of(self)),
             false => vec![],
         }
     }
 
     pub fn states_that_changed(&self, now_ms: u64) -> Vec<News> {
-        let now = States::of(self, now_ms);
+        self.that_differ_from(States::said_by_the_gateway(self, now_ms))
+    }
+
+    fn that_differ_from(&self, now: States) -> Vec<News> {
         self.states
             .as_ref()
             .unwrap_or(&States::default())

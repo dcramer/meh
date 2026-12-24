@@ -1,11 +1,11 @@
 mod licenses;
 
 use crate::{
-    harness::{agent_icon, shown},
+    harness::agent_icon,
     look::{Colour, Look, Palette, Theme},
 };
 pub use licenses::{Group, LICENSES, Licenses, Package};
-use meh_link::{release::Channel, shared::State};
+use meh_link::release::Channel;
 use meh_proto::profile::Harness;
 use serde::Serialize;
 
@@ -13,6 +13,8 @@ pub const LICENSE: &str = concat!("Open source, ", env!("CARGO_PKG_LICENSE"));
 pub const HEADLINE: [&str; 2] = ["Mostly other", "people's work"];
 pub const THANKS: &str = "meh is a thin layer on top. Thank you.";
 pub const ALL_LICENSES: &str = "And every package, with its license";
+
+const MAKERS: [&str; 3] = ["Anthropic", "OpenAI", "Google"];
 
 pub fn changelog(of: Channel) -> &'static str {
     match of {
@@ -25,7 +27,7 @@ pub fn changelog(of: Channel) -> &'static str {
 pub struct Star {
     pub icon: String,
     pub name: &'static str,
-    pub by: String,
+    pub by: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -245,15 +247,16 @@ impl Garment {
 }
 
 pub fn credits(seen_in: &Look) -> Credits {
-    let stars = Harness::IN_MEH.map(|harness| Star {
+    let stars = Harness::IN_MEH.into_iter().zip(MAKERS);
+    let stars = stars.map(|(harness, by)| Star {
         icon: agent_icon(harness),
         name: harness.name(),
-        by: shown(&State::default(), harness).maker,
+        by,
     });
     Credits {
         headline: HEADLINE,
         thanks: THANKS,
-        starring: stars.into(),
+        starring: stars.collect(),
         crew: &CREW,
         wardrobe: WARDROBE.iter().map(|it| it.shirt(seen_in)).collect(),
         shirt: SHIRT,
@@ -267,6 +270,8 @@ pub fn credits(seen_in: &Look) -> Credits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::shown;
+    use meh_link::shared::State;
 
     #[test]
     fn only_thanks_projects_that_are_in_meh() {
@@ -348,7 +353,8 @@ mod tests {
     #[test]
     fn says_who_makes_each_star() {
         let starring = credits(&Look::of(Theme::MehDark, true)).starring;
-        let by: Vec<_> = starring.iter().map(|star| &*star.by).collect();
-        assert_eq!(by, ["Anthropic", "OpenAI", "Google"]);
+        let by: Vec<_> = starring.iter().map(|star| star.by).collect();
+        let makers = Harness::IN_MEH.map(|of| shown(&State::default(), of).maker);
+        assert_eq!(by, makers);
     }
 }

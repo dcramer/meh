@@ -8,6 +8,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Archived, Event, EventKind, samples::every_kind},
+    extension::Kept,
     id::{KeyId, MessageId, ThreadId},
     outline::Turn,
     profile::Harness,
@@ -109,6 +110,20 @@ fn a_summary_with_everything(of: &Value) -> Value {
     all
 }
 
+fn facts_of_all() -> Value {
+    let mut state = State::default();
+    let brings = |name| {
+        (
+            String::from(name),
+            Kept::without_files(&meh_bundle::package(name)),
+        )
+    };
+    let all = ["pi", "ios-simulator", "openrouter", "sentry"].map(brings);
+    state.extensions.extend(all);
+    state.only_facts();
+    json!(state.extension_facts)
+}
+
 fn index_with_everything() -> Index {
     let index = build(Scenario::SignIns, Pacing::Instant).index;
     let (thread, listed) = index
@@ -206,6 +221,7 @@ fn index_with_everything() -> Index {
     all["state"]["no_push_relay"] = json!(true);
     all["state"]["no_basic_telemetry"] = json!(true);
     all["can_share"] = json!(true);
+    all["state"]["extension_facts"] = facts_of_all();
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(
         &read,
@@ -266,6 +282,7 @@ fn index_with_everything() -> Index {
             extensions_used_in,
             extensions_off,
             extensions,
+            extension_facts,
             extensions_gone,
             accounts,
             destinations,

@@ -10,21 +10,28 @@ use meh_proto::id::DeviceId;
 use std::{
     borrow::Cow,
     collections::BTreeMap,
-    sync::{Arc, LazyLock, PoisonError, RwLock},
+    sync::{Arc, PoisonError, RwLock},
 };
 
 macro_rules! logos {
-    ($($name:literal),* $(,)?) => {
-        [$((
-            concat!("icons/", $name, ".svg"),
-            include_bytes!(concat!("../logos/", $name, ".svg")),
-        )),*]
+    ($($name:literal $(from $extension:literal)?),* $(,)?) => {
+        [$((concat!("icons/", $name, ".svg"), logos!(@$name $($extension)?))),*]
+    };
+    (@$name:literal) => {
+        include_bytes!(concat!("../logos/", $name, ".svg"))
+    };
+    (@$name:literal $extension:literal) => {
+        include_bytes!(concat!("../../../extensions/", $extension, "/icon.svg"))
     };
 }
 
-const LOGOS: [(&str, &[u8]); 9] = logos![
+const LOGOS: [(&str, &[u8]); 13] = logos![
+    "agent-antigravity" from "antigravity",
+    "agent-claude" from "claude",
+    "agent-codex" from "codex",
     "bent-line",
     "dot",
+    "github" from "github",
     "meh-face",
     "ring",
     "ring-later",
@@ -34,11 +41,7 @@ const LOGOS: [(&str, &[u8]); 9] = logos![
     "updating",
 ];
 
-static UNTIL_THEY_COME: LazyLock<BTreeMap<String, &[u8]>> = LazyLock::new(|| {
-    let all = meh_bundle::drawings().into_iter();
-    all.map(|(name, svg)| (format!("icons/{name}.svg"), svg.as_bytes()))
-        .collect()
-});
+const PUZZLE: &str = "icons/puzzle.svg";
 
 static BROUGHT: RwLock<BTreeMap<String, Arc<[u8]>>> = RwLock::new(BTreeMap::new());
 
@@ -62,23 +65,27 @@ pub fn brought(name: &str) -> Option<Arc<[u8]>> {
     brought.get(name).cloned()
 }
 
-pub struct Assets;
-
-fn here() -> impl Iterator<Item = (&'static str, &'static [u8])> {
-    let brought = UNTIL_THEY_COME.iter().map(|(name, svg)| (&**name, *svg));
-    LOGOS.into_iter().chain(brought)
+fn in_the_app(path: &str) -> Option<Cow<'static, [u8]>> {
+    match LOGOS.into_iter().find(|(name, _)| *name == path) {
+        Some((_, logo)) => Some(Cow::Borrowed(logo)),
+        None => AllAssets.load(path).ok().flatten(),
+    }
 }
+
+pub fn is_in_the_app(name: &str) -> bool {
+    in_the_app(&format!("icons/{name}.svg")).is_some()
+}
+
+pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match here().find(|(name, _)| *name == path) {
-            Some((_, logo)) => Ok(Some(Cow::Borrowed(logo))),
-            None => AllAssets.load(path),
-        }
+        let or_puzzle = || path.starts_with("icons/").then(|| in_the_app(PUZZLE))?;
+        Ok(in_the_app(path).or_else(or_puzzle))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let logos = here().filter(|(name, _)| name.starts_with(path));
+        let logos = LOGOS.into_iter().filter(|(name, _)| name.starts_with(path));
         let mut all = AllAssets.list(path)?;
         all.extend(logos.map(|(name, _)| SharedString::from(name)));
         Ok(all)
@@ -113,8 +120,16 @@ mod tests {
         let systems = System::ALL.map(|system| system.icon().to_owned());
         for name in agents.into_iter().chain(systems) {
             let path = format!("icons/{name}.svg");
-            assert!(here().any(|(logo, _)| logo == path), "{name}");
+            assert!(LOGOS.into_iter().any(|(logo, _)| logo == path), "{name}");
         }
         assert!(Assets.load("icons/server.svg").unwrap().is_some());
+    }
+
+    #[test]
+    fn one_whose_drawing_hasnt_come_is_a_puzzle_piece() {
+        let puzzle = Assets.load(PUZZLE).unwrap();
+        assert!(puzzle.is_some() && !is_in_the_app("openrouter"));
+        assert_eq!(Assets.load("icons/openrouter.svg").unwrap(), puzzle);
+        assert_eq!(Assets.load("fonts/openrouter.ttf").unwrap(), None);
     }
 }

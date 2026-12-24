@@ -3,10 +3,10 @@ mod needed;
 pub use needed::{FoundPrograms, Needed, PROGRAMS, lacking};
 
 use super::Named;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Needs {
     Mac,

@@ -231,7 +231,7 @@ impl Gateway {
         let drawings = components::extensions::drawings();
         let mut index = Index {
             views: Some(settings.state().views(&drawings)),
-            state: settings.state().clone(),
+            state: settings.state().clone().with_facts(),
             threads: store.threads()?,
             held_messages: store.read(components::threads::held_messages)?,
             held_answers: store.read(components::threads::held_answers)?,

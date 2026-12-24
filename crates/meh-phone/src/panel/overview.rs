@@ -15,7 +15,7 @@ use meh_client::{
     words::{age, sentence},
 };
 use meh_link::api::{
-    Index, OnScreen, icon_of_screens,
+    Index, OnScreen,
     threads::ThingPage,
     views::{GetPanels, Inside},
 };
@@ -237,10 +237,7 @@ impl Overview {
         let things = self.things();
         let why_no_things = things.why_not().map(|why| sentence(&why));
         let page = known(&things).or_else(|| why_no_things.as_ref().map(|_| ThingPage::default()));
-        let icon = |by: &str, _: &str| {
-            let kept = index.state.extensions.get(by);
-            icon_of_screens(kept.map(|kept| &*kept.manifest))
-        };
+        let icon = |by: &str| index.state.icon_of_screens(by);
         let shown = page
             .as_ref()
             .zip(screens)
@@ -317,10 +314,7 @@ impl Overview {
             found => found,
         };
         let why_no_things = found.why_not().map(|why| sentence(&why));
-        let icon = |by: &str, _: &str| {
-            let kept = index.state.extensions.get(by);
-            icon_of_screens(kept.map(|kept| &*kept.manifest))
-        };
+        let icon = |by: &str| index.state.icon_of_screens(by);
         let page = known(&found).or_else(|| why_no_things.as_ref().map(|_| ThingPage::default()));
         let all = page.as_ref().zip(screens).map(|(page, screens)| {
             let live = screens.iter().map(|its| Row::live(its, icon));

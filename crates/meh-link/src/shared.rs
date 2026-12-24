@@ -1,5 +1,6 @@
 pub mod advanced;
 mod asked_skill;
+mod facts;
 mod newer_command;
 mod provider_key;
 pub(crate) mod said;
@@ -19,6 +20,7 @@ use crate::{
     release::Channel,
 };
 pub use asked_skill::{AskedFor, AskedSkill, AskedSkills, SkillsFrom, SourceMark};
+pub use facts::{AccountFacts, AgentFacts, Facts, ProviderFacts, SignsIn, Tools};
 use meh_proto::{
     extension::{ExtensionId, Kept, Notes},
     hlc::Stamp,
@@ -594,6 +596,12 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub extensions: BTreeMap<String, Kept>,
+    #[serde(
+        default,
+        deserialize_with = "facts::said",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub extension_facts: Option<BTreeMap<String, Facts>>,
     #[serde(
         default,
         deserialize_with = "in_an_app::known",

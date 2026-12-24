@@ -22,7 +22,7 @@ use meh_link::{
     },
     shared::ExportTo,
 };
-use meh_proto::extension::{ExtensionId, is_experimental, ours_in};
+use meh_proto::extension::ExtensionId;
 use std::rc::Rc;
 
 const HIDDEN: &str = "••••••••";
@@ -235,13 +235,11 @@ impl Shell {
 
     fn that_send_threads(&self, chosen: To, cx: &App) -> Vec<(ExtensionId, String, bool)> {
         let state = &self.hub.read(cx).index.state;
-        let all = state.extensions.iter().filter(|(id, _)| state.shows(id));
-        let all = all.filter_map(|(id, kept)| {
-            let sends = ours_in(&kept.manifest).ok()?.exports_threads();
-            let is_marked = is_experimental(&kept.manifest);
+        let all = state.about_each().filter(|(id, _)| state.shows(id));
+        let all = all.filter_map(|(id, its)| {
             let to: ExtensionId = id.parse().ok()?;
-            let works = !kept.needs_a_newer_meh() || chosen == To::Extension(to);
-            (sends && works).then(|| (to, state.extension_name(id), is_marked))
+            let works = its.is_known || chosen == To::Extension(to);
+            (its.may_export && works).then(|| (to, its.name.clone(), its.is_experimental))
         });
         all.collect()
     }
@@ -292,8 +290,9 @@ impl Shell {
     ) -> Option<Stateful<Div>> {
         let index = &self.hub.read(cx).index;
         let it = connectors::row_of(index, id.into())?;
-        let kept = index.state.extensions.get(id.as_str())?;
-        let it = asked_in_export(it, kept.service.is_some());
+        let about = index.state.about(id.as_str())?;
+        let has_a_service = about.tools.as_ref().is_some_and(|its| its.host.is_some());
+        let it = asked_in_export(it, has_a_service);
         Some(self.way_in_row(&it, cx))
     }
 

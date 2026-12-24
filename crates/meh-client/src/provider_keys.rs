@@ -18,7 +18,6 @@ use meh_link::{
     shared::{MOST_MODELS, Profile, State},
 };
 use meh_proto::{
-    extension::Kept,
     id::{KeyId, ProfileId},
     profile::{Account, Harness},
 };
@@ -153,7 +152,7 @@ pub fn agents_on(state: &State, key: KeyId) -> Vec<Harness> {
 }
 
 fn only(state: &State, agent: Harness) -> Option<String> {
-    let makers = state.extensions.get(agent.slug())?.makers();
+    let makers = state.about(agent.slug())?.agent.as_ref()?.makers.clone();
     let makes = makers.iter().map(|maker| models_by(maker));
     let makes: Vec<_> = makes.map(str::to_owned).collect();
     (!makes.is_empty()).then(|| format!("Its {} models", words::all(&makes)))
@@ -207,16 +206,16 @@ pub struct Provider {
 }
 
 pub fn providers(state: &State) -> Vec<Provider> {
-    let all = state.extensions.iter();
-    let all = all.filter(|(id, its)| its.provider().is_some() && state.has_on(id));
+    let all = state.about_each().filter(|(id, _)| state.has_on(id));
     let all = all.filter_map(|(id, its)| {
+        let its = its.provider.as_ref()?;
         let mut agents = that_can_use(state, id);
         agents.retain(|agent| !state.agent_is_off(*agent));
         let mut used = state.profiles.values();
         (!agents.is_empty()).then(|| Provider {
             id: id.clone(),
-            name: state.provider_name(id),
-            icon: icon_of(its),
+            name: its.name.clone(),
+            icon: provider_icon(state, id),
             agents,
             has_one_already: used.any(|its| its.account.provider() == Some(id)),
         })
@@ -227,25 +226,25 @@ pub fn providers(state: &State) -> Vec<Provider> {
 }
 
 pub fn provider_icon(state: &State, id: &str) -> String {
-    let its = state.extensions.get(id);
-    its.map_or_else(|| "key".to_owned(), icon_of)
-}
-
-fn icon_of(kept: &Kept) -> String {
-    kept.provider_icon().unwrap_or_else(|| "key".to_owned())
+    let its = state.about(id);
+    let icon = its.and_then(|its| match &its.provider {
+        Some(provider) => provider.icon.clone(),
+        None => its.icon.clone(),
+    });
+    icon.unwrap_or_else(|| "key".to_owned())
 }
 
 pub fn tells_credit(state: &State, key: KeyId) -> bool {
     let its = state.paid_with(key).next();
-    let provider = its.and_then(|(_, its)| state.extensions.get(its.account.provider()?));
-    let provider = provider.and_then(Kept::provider);
-    provider.is_some_and(|its| its.credit.is_some() || its.add_credit.is_some())
+    let provider = its.and_then(|(_, its)| state.about(its.account.provider()?));
+    let provider = provider.as_ref().and_then(|its| its.provider.as_ref());
+    provider.is_some_and(|its| its.tells_credit)
 }
 
 pub fn add_credit(state: &State, key: KeyId) -> Option<String> {
     let (_, its) = state.paid_with(key).next()?;
-    let provider = state.extensions.get(its.account.provider()?)?.provider()?;
-    provider.add_credit
+    let its = state.about(its.account.provider()?)?;
+    its.provider.as_ref()?.add_credit.clone()
 }
 
 pub fn credit(left: CreditLeft) -> String {
@@ -473,10 +472,10 @@ pub struct ProviderOff {
 pub fn turning_provider_on(state: &State, key: KeyId) -> Option<ProviderOff> {
     let (_, its) = state.paid_with(key).next()?;
     let extension = its.account.provider()?.to_owned();
-    let kept = state.extensions.get(&extension)?;
+    let its = state.about(&extension)?;
     (!state.has_on(&extension)).then(|| ProviderOff {
         why: format!("{} was removed", state.extension_name(&extension)),
-        agent: kept.agent(&extension),
+        agent: its.agent.as_ref().map(|its| its.is),
         change: Change::TurnExtension {
             extension,
             on: true,

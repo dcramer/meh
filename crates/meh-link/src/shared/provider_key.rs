@@ -99,13 +99,13 @@ impl State {
     }
 
     pub fn extension_name(&self, id: &str) -> String {
-        let its = self.extensions.get(id).and_then(|kept| kept.name());
+        let its = self.about(id).map(|its| its.name.clone());
         its.unwrap_or_else(|| meh_proto::extension::name_of(id).to_owned())
     }
 
     pub fn provider_name(&self, id: &str) -> String {
-        let its = self.extensions.get(id);
-        let its = its.and_then(|kept| kept.provider_name());
+        let its = self.about(id);
+        let its = its.and_then(|its| Some(its.provider.as_ref()?.name.clone()));
         its.unwrap_or_else(|| self.extension_name(id))
     }
 
@@ -171,9 +171,7 @@ impl State {
     }
 
     pub fn ways(&self, of: Harness) -> Ways {
-        let described = || self.extensions.get(of.slug())?.agent_with_an_adapter();
-        let as_built = Ways::as_built(of);
-        as_built.unwrap_or_else(|| described().map(|its| its.ways()).unwrap_or_default())
+        self.about_agent(of).ways
     }
 
     pub fn mark_of_agent(&self, of: Harness) -> Option<String> {
@@ -194,18 +192,16 @@ impl State {
 
     pub fn pays_per_use(&self, its: &Profile) -> bool {
         let provider = its.account.provider();
-        let provider = provider.and_then(|id| self.extensions.get(id)?.provider());
-        let has_a_plan = provider.is_some_and(|its| its.limits.is_some());
+        let provider = provider.and_then(|id| self.about(id));
+        let provider = provider.as_ref().and_then(|its| its.provider.as_ref());
+        let has_a_plan = provider.is_some_and(|its| its.has_limits);
         self.ways(its.harness).pays_per_use(&its.account) && !has_a_plan
     }
 
     pub fn may_use(&self, agent: Harness, provider: &str) -> bool {
-        let provider = self.extensions.get(provider);
-        let provider = provider.and_then(|kept| kept.provider());
-        let agent = self.extensions.get(agent.slug());
-        provider
-            .zip(agent)
-            .is_some_and(|(provider, agent)| agent.may_use(&provider))
+        let provider = self.about(provider);
+        let provider = provider.as_ref().and_then(|its| its.provider.as_ref());
+        self.has_extension(agent.slug()) && provider.is_some_and(|its| its.agents.contains(&agent))
     }
 
     pub fn add_key(

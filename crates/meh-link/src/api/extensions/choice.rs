@@ -229,8 +229,8 @@ impl RunsOn {
         extension: &str,
         from: &Self,
     ) -> Result<(), CantSet> {
-        let kept = state.extensions.get(extension);
-        if !kept.ok_or(CantSet::Gone("extension"))?.runs_on_devices() {
+        let its = state.about(extension);
+        if !its.ok_or(CantSet::Gone("extension"))?.runs_on_devices {
             return Err(CantSet::because("that one runs nothing on your devices"));
         }
         self.forget_whats_said_twice();

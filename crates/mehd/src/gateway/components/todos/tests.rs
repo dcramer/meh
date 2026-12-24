@@ -644,7 +644,7 @@ fn an_extension_is_listed_while_it_needs_setup_and_stays_while_its_checked_again
             on: [(home.atlas.id, on.into())].into(),
             works_nowhere: lacks.map(str::to_owned),
             needs_setup: lacks.is_some(),
-            runs_on: None,
+            ..ExtensionState::default()
         });
         let extension = extension.to_string();
         home.shows(News::ExtensionIs { extension, state })
@@ -681,9 +681,9 @@ fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name
         };
         let state = Some(ExtensionState {
             on: [(atlas, on.into()), (laptop, ExtensionOn::READY.into())].into(),
-            works_nowhere: None,
             needs_setup,
             runs_on: Some(runs_on),
+            ..ExtensionState::default()
         });
         let extension = extension.to_string();
         home.shows_at_once([picked, News::ExtensionIs { extension, state }])

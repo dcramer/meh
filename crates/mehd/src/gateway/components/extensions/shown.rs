@@ -198,23 +198,31 @@ impl Offered {
     }
 }
 
-pub(super) struct Shown<'a> {
-    index: &'a Index,
+pub(super) struct Shown {
+    index: Index,
     offered: Vec<Offered>,
     recommended: Vec<String>,
     may_change: bool,
 }
 
-impl<'a> Shown<'a> {
-    pub(super) fn of(view: &'a View, caller: &Caller) -> Self {
-        let (state, index) = (view.mine::<State>(), view.index());
+impl Shown {
+    pub(super) fn of_all(view: &View, caller: &Caller) -> Self {
+        Self::of(view, caller, view.index().all_shown_of_extensions())
+    }
+
+    pub(super) fn of_one(view: &View, caller: &Caller, id: &str) -> Self {
+        Self::of(view, caller, view.index().all_shown_of_extension(id))
+    }
+
+    fn of(view: &View, caller: &Caller, index: Index) -> Self {
+        let state = view.mine::<State>();
         let offers = offers::now(state, &index.state, Version::own());
         let recommended = recommended(&state.offered);
         Self::with(index, offers, recommended, view.may(caller, Scope::Admin))
     }
 
     fn with(
-        index: &'a Index,
+        index: Index,
         offers: Vec<(Offer, Yours)>,
         recommended: Vec<String>,
         may_change: bool,
@@ -276,7 +284,7 @@ impl<'a> Shown<'a> {
 
     fn listed_row(&self, it: &Listed, marks: &Marks) -> Row {
         let id: Option<ExtensionId> = it.id.parse().ok();
-        let how_it_is = || devices::in_the_list(self.index, id?);
+        let how_it_is = || devices::in_the_list(&self.index, id?);
         Row {
             is_experimental: marks.marks(&it.id, it.is_experimental),
             update: self.update_of(&it.id),
@@ -298,7 +306,7 @@ impl<'a> Shown<'a> {
     }
 
     fn to_add(&self) -> impl Iterator<Item = &Offered> {
-        self.offered.iter().filter(|it| it.is_to_add(self.index))
+        self.offered.iter().filter(|it| it.is_to_add(&self.index))
     }
 
     fn updates(&self) -> impl Iterator<Item = &Offered> {
@@ -330,7 +338,7 @@ impl<'a> Shown<'a> {
         let all = ids.filter_map(|id| self.offered.iter().find(|it| it.offer.id == *id));
         let fits = |it: &&Offered| {
             let wants = it.wants();
-            it.could_run(self.index) && wants.is_some_and(|wants| wants.is_only_a_program())
+            it.could_run(&self.index) && wants.is_some_and(|wants| wants.is_only_a_program())
         };
         let all: Vec<_> = all.filter(fits).collect();
         let is_there = |it: &Offered| self.index.state.extensions.contains_key(&it.offer.id);
@@ -356,7 +364,7 @@ impl<'a> Shown<'a> {
         let Ok(id) = it.offer.id.parse() else {
             return row;
         };
-        match since_added(self.index, id) {
+        match since_added(&self.index, id) {
             SinceAdded::Checking => Row {
                 says: Some(says(Tone::Working, "Checking")),
                 ..row

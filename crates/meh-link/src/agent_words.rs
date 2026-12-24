@@ -4,11 +4,11 @@ use meh_proto::{
     profile::{Harness, PaidBy, Site},
     words,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shown {
     pub maker: String,
@@ -19,21 +19,21 @@ pub struct Shown {
     pub own_plan: OwnPlan,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Way {
     pub name: String,
     pub detail: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Key {
     pub from: String,
     pub starts: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Accounts {
     pub plan_starts: String,
@@ -42,7 +42,7 @@ pub struct Accounts {
     pub signed_in_nameless: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OwnPlan {
     pub name: String,
@@ -56,13 +56,13 @@ impl Shown {
 }
 
 pub fn shown(state: &State, of: Harness) -> Shown {
-    shown_with(state, of, state.ways(of).site)
+    state.about_agent(of).words
 }
 
 pub fn shown_with(state: &State, of: Harness, site: Option<Site>) -> Shown {
-    let as_built = match Harness::IN_MEH.contains(&of) {
-        true => agent_in(meh_bundle::manifest(of.slug())),
-        false => by_its_site(site.clone()),
+    let as_built = match of.built_in_manifest() {
+        Some(manifest) => agent_in(manifest),
+        None => by_its_site(site.clone()),
     };
     let mut all = as_built.clone();
     if let Some(kept) = state.extensions.get(of.slug()) {

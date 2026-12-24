@@ -180,19 +180,9 @@ impl Kept {
         first_that_says(&self.manifest, "icon")
     }
 
-    pub fn makers(&self) -> BTreeSet<String> {
-        let agent = ours_in(&self.manifest).ok().and_then(|ours| ours.agent);
-        agent.map(|agent| agent.makers).unwrap_or_default()
-    }
-
     pub fn runs(&self, apis: &BTreeSet<Api>, maker: Option<&str>) -> bool {
         let agent = ours_in(&self.manifest).ok().and_then(|ours| ours.agent);
         agent.is_some_and(|agent| agent.runs(apis, maker))
-    }
-
-    pub fn may_use(&self, provider: &Provider) -> bool {
-        let agent = ours_in(&self.manifest).ok().and_then(|ours| ours.agent);
-        agent.is_some_and(|agent| agent.speaks_with(provider))
     }
 
     pub fn provider(&self) -> Option<Provider> {
@@ -212,6 +202,10 @@ impl Kept {
 
     pub fn provider_icon(&self) -> Option<String> {
         its_provider_says(&self.manifest, "icon").or_else(|| self.icon())
+    }
+
+    pub fn icon_of_screens(&self) -> Option<String> {
+        Some(ours_in(&self.manifest).ok()?.server.screens?.icon)
     }
 
     pub fn is_an_agent(&self) -> bool {

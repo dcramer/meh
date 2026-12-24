@@ -141,7 +141,7 @@ Nothing outside these names an agent. One of meh's own implements the traits of 
 | **`Harness`** | `meh-proto/src/profile.rs` | Names, maker, limits, accounts it takes |
 | **`OnDevice`, `Probes`, `LiveHarness`** | `extensions/*/native/src/lib.rs` | What's true without running it, and how a runner starts it |
 | **`LiveAgent`** | `session.rs` beside it | What a running one does, and its `Capabilities` |
-| **`About`** | `meh-client/src/harness.rs` | What the apps say about it |
+| **`AgentFacts`** | `meh-link/src/shared/facts.rs` | What the gateway tells the apps about it |
 
 It also needs a drawing as the `icon.svg` of its extension, which every app gets from the gateway, a list of the options it may get, and its maker's terms in [terms.md](terms.md).
 

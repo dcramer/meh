@@ -435,7 +435,7 @@ pub fn show_each(view: &mut View) {
         })
     });
     let news: Vec<_> = gone.chain(shown).chain(left).chain(services).collect();
-    news.into_iter().for_each(|news| view.show(news));
+    view.show_all(news);
 }
 
 pub(super) fn is_tried(view: &mut View, whose: Whose, by: DeviceId, on: &[DeviceId]) {

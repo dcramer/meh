@@ -50,10 +50,10 @@ impl Shell {
         }
         let index = &self.hub.read(cx).index;
         let its = connectors::row_of(index, id.into());
-        let kept = index.state.extensions.get(id.as_str());
+        let about = index.state.about(id.as_str());
         if let Some(its) = its
             .as_ref()
-            .filter(|_| kept.is_some_and(|it| it.account().is_some()))
+            .filter(|_| about.is_some_and(|it| it.account.is_some()))
         {
             let rows = self.way_in_rows(its, cx).into_iter();
             let also = page.also_used_at.clone();

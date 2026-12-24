@@ -1,0 +1,283 @@
+#[cfg(test)]
+mod tests;
+
+use super::{ExtensionState, ExtensionsThere};
+use crate::{
+    api::{
+        Index, Listed, States, WorkerInfo,
+        devices::{DeviceState, TagState},
+        updates::Of,
+    },
+    hardware::Hardware,
+    icons::sum_of,
+    place::could_be_picked_by_tag,
+    release::Version,
+    shared::{Connector, Device, McpServer, Project, State},
+};
+use meh_proto::{
+    event::{Event, EventKind, ModelChoice},
+    extension::is_from_an_extension,
+    thread::{Status, Summary},
+};
+use std::{borrow::Cow, collections::BTreeMap};
+
+struct Said<'a> {
+    index: &'a Index,
+    states: &'a States,
+    whose_commands: BTreeMap<String, &'a str>,
+}
+
+impl Index {
+    pub fn all_shown_of_extensions(&self) -> Self {
+        let ids = self.state.extension_ids();
+        self.shown_of(ids.map(String::as_str))
+    }
+
+    pub fn all_shown_of_extension(&self, id: &str) -> Self {
+        self.shown_of([id])
+    }
+
+    fn shown_of<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let states = match &self.states {
+            Some(states) => Cow::Borrowed(states),
+            None => Cow::Owned(States::of(self, 0)),
+        };
+        let said = Said {
+            index: self,
+            states: &states,
+            whose_commands: self.state.whose_commands(),
+        };
+        let mut shown = said.of_all();
+        for id in ids {
+            said.adds_one(id, &mut shown);
+        }
+        shown
+    }
+
+    pub(in crate::api) fn mark_extensions(&self, states: &mut States) {
+        let said = Said {
+            index: self,
+            states,
+            whose_commands: self.state.whose_commands(),
+        };
+        let of_all = sum(&said.of_all());
+        let ids = states.extensions.keys();
+        let marks = ids.map(|id| {
+            let mut its = Self::default();
+            said.adds_one(id, &mut its);
+            sum(&(Version::own().to_string(), &of_all, its))
+        });
+        let marks: Vec<_> = marks.collect();
+        for (its, mark) in states.extensions.values_mut().zip(marks) {
+            its.mark = mark;
+        }
+    }
+}
+
+fn sum(of: &impl serde::Serialize) -> String {
+    let all = serde_json::to_vec(of).expect("what's shown always serializes");
+    sum_of(&all)
+}
+
+impl Said<'_> {
+    fn of_all(&self) -> Index {
+        let state = &self.index.state;
+        let devices = state.devices.iter().filter_map(|(id, its)| {
+            let runs_threads = self.index.workers.contains_key(id);
+            let named = match runs_threads {
+                true => Device::new(its.name.clone(), its.kind, its.key),
+                false => Device::new(String::new(), its.kind, its.key),
+            };
+            let shown = Device {
+                tags: its.tags.clone(),
+                group: its.group.clone(),
+                ..named
+            };
+            (runs_threads || its.group.is_some()).then_some((*id, shown))
+        });
+        let workers = self.index.workers.iter().map(|(id, its)| {
+            let tags = its.tags.iter().filter(|tag| !is_from_an_extension(tag));
+            let shown = WorkerInfo {
+                system: its.system.clone(),
+                tags: tags.cloned().collect(),
+                extensions: ExtensionsThere {
+                    own_commands: its.extensions.own_commands.clone(),
+                    ..ExtensionsThere::default()
+                },
+                hardware: its
+                    .hardware
+                    .as_ref()
+                    .filter(|its| its.still_looking)
+                    .map(|_| Hardware {
+                        still_looking: true,
+                        ..Hardware::default()
+                    }),
+                ..WorkerInfo::default()
+            };
+            (*id, shown)
+        });
+        let there = self.states.devices.iter();
+        let there = there.filter(|(id, _)| self.index.workers.contains_key(id));
+        let there = there.map(|(id, its)| {
+            let is = DeviceState {
+                is: its.is,
+                ..DeviceState::default()
+            };
+            (*id, is)
+        });
+        let tags = self.states.tags.iter().flatten();
+        let tags = tags.filter(|(tag, _)| could_be_picked_by_tag(tag));
+        let tags = tags.map(|(tag, its)| {
+            let on = TagState {
+                on: its.on.clone(),
+                ..TagState::default()
+            };
+            (tag.clone(), on)
+        });
+        Index {
+            state: State {
+                devices: devices.collect(),
+                extensions_off: state.extensions_off.clone(),
+                off_only_here: state.off_only_here.clone(),
+                extensions_gone: state.extensions_gone.clone(),
+                extension_facts: Some(BTreeMap::new()),
+                runs_on: state.runs_on.clone(),
+                ..State::default()
+            },
+            workers: workers.collect(),
+            states: Some(States {
+                devices: there.collect(),
+                tags: Some(tags.collect()),
+                ..States::default()
+            }),
+            ..Index::default()
+        }
+    }
+
+    fn adds_one(&self, id: &str, shown: &mut Index) {
+        let state = &self.index.state;
+        self.adds_facts(id, shown);
+        if let Some(kept) = state.extensions.get(id) {
+            let kept = (id.to_owned(), kept.clone());
+            shown.state.extensions.extend([kept]);
+        }
+        if let Some(its) = state.extensions_used_in.get(id) {
+            let its = (id.to_owned(), its.clone());
+            shown.state.extensions_used_in.extend([its]);
+        }
+        let accounts = state.accounts.iter().filter(|(its, _)| its.as_str() == id);
+        let accounts = accounts.map(|(id, its)| (*id, its.clone()));
+        shown.state.accounts.extend(accounts);
+        if let Some(its) = self.states.extensions.get(id) {
+            let its = ExtensionState {
+                mark: String::new(),
+                ..its.clone()
+            };
+            let states = shown.states.get_or_insert_default();
+            states.extensions.insert(id.to_owned(), its);
+        }
+        let is_its = |of: &Of| matches!(of, Of::Extension { extension } if extension == id);
+        let rows = self.index.underway.iter().filter(|row| is_its(&row.of));
+        shown.underway.extend(rows.cloned());
+        self.adds_whose_commands(id, shown);
+        self.adds_its_service(id, shown);
+        self.adds_what_works_with_it(id, shown);
+    }
+
+    fn adds_facts(&self, id: &str, shown: &mut Index) {
+        if let Some(its) = self.index.state.about(id) {
+            let all = shown.state.extension_facts.get_or_insert_default();
+            all.insert(id.to_owned(), its.into_owned());
+        }
+    }
+
+    fn adds_whose_commands(&self, id: &str, shown: &mut Index) {
+        let its = self.index.state.about(id);
+        for name in its.iter().flat_map(|its| &its.commands) {
+            if let Some(whose) = self.whose_commands.get(name) {
+                self.adds_facts(whose, shown);
+            }
+        }
+    }
+
+    fn adds_its_service(&self, id: &str, shown: &mut Index) {
+        let state = &self.index.state;
+        let Some(service) = self.index.services.get(id) else {
+            return;
+        };
+        shown.services.insert(id.to_owned(), service.clone());
+        let also = service.also.iter();
+        for (id, connector) in also.filter_map(|id| Some((*id, state.connectors.get(id)?))) {
+            let its = Connector {
+                name: connector.name.clone(),
+                server: McpServer::Http {
+                    url: String::new(),
+                    secrets: BTreeMap::new(),
+                    sign_in: false,
+                },
+                used_in: connector.used_in.clone(),
+            };
+            let named = its.used_in.all_named();
+            let named = named.filter_map(|id| Some((id, in_short(state.projects.get(&id)?))));
+            shown.state.projects.extend(named);
+            shown.state.connectors.insert(id, its);
+        }
+    }
+
+    fn adds_what_works_with_it(&self, id: &str, shown: &mut Index) {
+        let state = &self.index.state;
+        let threads = self.index.threads.iter();
+        for (thread, listed) in threads.filter(|(_, its)| its.status.is_busy()) {
+            let profile = listed.summary.profile;
+            let Some(its) = state.profiles.get(&profile) else {
+                continue;
+            };
+            let agent = its.harness.slug();
+            if agent != id && its.account.provider() != Some(id) {
+                continue;
+            }
+            shown.threads.insert(*thread, busy(listed));
+            shown.state.profiles.insert(profile, its.clone());
+            let key = its.account.provider_key();
+            let key = key.and_then(|id| Some((id, state.keys.get(&id)?.clone())));
+            shown.state.keys.extend(key);
+            for brings in [Some(agent), its.account.provider()].into_iter().flatten() {
+                self.adds_facts(brings, shown);
+            }
+        }
+    }
+}
+
+fn in_short(its: &Project) -> Project {
+    Project {
+        name: its.name.clone(),
+        is_for_chats: its.is_for_chats,
+        group: its.group.clone(),
+        ..Project::default()
+    }
+}
+
+fn busy(listed: &Listed) -> Listed {
+    let created = Event {
+        seq: 1,
+        at_ms: 0,
+        kind: EventKind::Created {
+            title: String::new(),
+            profile: listed.summary.profile,
+            choice: ModelChoice {
+                model: String::new(),
+                effort: None,
+            },
+            parent: None,
+            is_sandboxed: false,
+        },
+    };
+    let summary = Summary::start(&created).expect("a thread starts with its first event");
+    Listed {
+        status: Status {
+            is_running: true,
+            ..Status::default()
+        },
+        ..Listed::new(listed.worker, listed.project, summary)
+    }
+}

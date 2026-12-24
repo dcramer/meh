@@ -30,7 +30,7 @@ use meh_link::{
 use meh_proto::extension::ExtensionId;
 
 fn is_there(state: &State, row: &Listed) -> bool {
-    let is_kept = state.extensions.contains_key(&row.id) && state.shows(&row.id);
+    let is_kept = state.has_extension(&row.id) && state.shows(&row.id);
     is_kept || !row.opens
 }
 

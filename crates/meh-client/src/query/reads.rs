@@ -1,7 +1,6 @@
 use super::{Gets, Query, Reads, Result, Version};
 use crate::{
     connectors::state,
-    extensions::{what_a_page_rests_on, what_the_list_rests_on},
     link::BoxFuture,
     provider_keys::{ends_of, what_models_depend_on},
 };
@@ -127,8 +126,12 @@ known! {
     GetKeysCredit: |it, index| Version::newest_of(ends_of(&index.state, it.key));
     GetKeysModels: |it, index| Version::newest_of(what_models_depend_on(&index.state, it.key));
     GetLoad: |_it, _index| Version::newest();
-    GetExtension: |_it, index| Version::newest_of(what_a_page_rests_on(index));
-    GetExtensions: |_it, index| Version::newest_of(what_the_list_rests_on(index));
+    GetExtension: |it, index| Version::newest_of(&index.extension(it.extension.as_str()).mark);
+    GetExtensions: |_it, index| {
+        let all = index.state.extension_ids();
+        let marks = all.map(|id| index.extension(id).mark.clone());
+        Version::newest_of(marks.collect::<Vec<_>>())
+    };
     GetProjectGuide: |_it, _index| Version::newest();
     GetThreadUsage: |it, index| Version::newest_of(with_those_below(index, it.thread)),
         with it.thread, at most every USED_AT_MOST_EVERY_MS;

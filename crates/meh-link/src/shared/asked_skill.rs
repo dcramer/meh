@@ -149,9 +149,7 @@ impl State {
     pub fn has_source(&self, from: &SkillsFrom) -> bool {
         match from {
             SkillsFrom::Connector(Whose::Connector(id)) => self.connectors.contains_key(id),
-            SkillsFrom::Connector(Whose::Extension(id)) => {
-                self.extensions.contains_key(id.as_str())
-            }
+            SkillsFrom::Connector(Whose::Extension(id)) => self.has_extension(id.as_str()),
             SkillsFrom::Repository(repository) => self.skills.contains_key(repository),
         }
     }

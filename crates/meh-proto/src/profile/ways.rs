@@ -1,9 +1,9 @@
 use super::{Account, Harness};
-use crate::extension::Agent;
-use serde::Deserialize;
+use crate::{extension::Agent, readable::in_an_app};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaidBy {
     Subscription,
@@ -41,7 +41,7 @@ pub enum InASandbox {
     CantRun,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {
     pub name: String,
     pub hosts: Vec<String>,
@@ -49,21 +49,25 @@ pub struct Site {
     pub refuses_with: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Ends {
     WithACodeToPaste { asked_for_with: String },
     WithACodeToEnterThere,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Way {
     pub(crate) name: String,
     pub(crate) is_on_a_plan: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Ways {
+    #[serde(deserialize_with = "in_an_app::if_known")]
     pub site: Option<Site>,
+    #[serde(deserialize_with = "in_an_app::those_known")]
     pub signs_in_with: Vec<PaidBy>,
     pub(crate) takes_its_makers_key: bool,
     pub(crate) gets_keys_through_meh: bool,

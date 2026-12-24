@@ -19,7 +19,6 @@ use crate::log_error;
 use meh_extensions::{Extension, Glance};
 use meh_link::api::{
     extensions::shown::Another,
-    icon_of_screens,
     threads::StopTrial,
     views::{BeingTried, KeepTried, LookAtPanel, Saw, TriedTab, mark_of},
 };
@@ -298,7 +297,10 @@ pub async fn rehearse(gateway: &Gateway, caller: &Caller, its: &Found) -> Result
             icon: tab.icon.clone(),
             opens: it.is.panel.as_ref().and_then(|panel| panel.opens.clone()),
         }),
-        icon_of_screens: icon_of_screens(kept.as_ref().map(|kept| &*kept.manifest)),
+        icon_of_screens: kept
+            .as_ref()
+            .and_then(Kept::icon_of_screens)
+            .unwrap_or_default(),
         extension,
         is: kept,
         program: it.and_then(|it| it.program).map(|its| its.words()),

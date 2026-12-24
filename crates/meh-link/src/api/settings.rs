@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use meh_proto::{
-    extension::{self, Needs, fits, ours_in},
+    extension::{self, Needs, fits},
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::Harness,
     skills::repository_of,
@@ -446,8 +446,7 @@ impl Setting for Change {
             Self::RunExtensionOn {
                 extension, runs_on, ..
             } => {
-                let kept = state.extensions.get(extension);
-                let needs = kept.and_then(|kept| ours_in(&kept.manifest).ok()?.server.platform);
+                let needs = state.about(extension).and_then(|its| its.needs);
                 let extension = extension::name_of(extension);
                 let every = needs.map_or(EVERY_DEVICE, Needs::every);
                 let words = runs_on.words(state, every, needs.map(Needs::tag));

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const PROVIDER: &str = "openrouter";
+pub(super) const DRAWING: &[u8] = include_bytes!("openrouter.png");
 const DAY: u64 = 24 * 60 * 60 * 1000;
 const OLD: u64 = 365;
 
@@ -56,11 +57,10 @@ pub(super) fn provider(index: &mut Index) {
     for (id, its) in pretend().extensions {
         let manifest = json!({"name": id, "extensions": {"tools.meh": its}}).to_string();
         let kept = Kept::without_files(&Package::new(manifest, ""));
-        let icon = kept.icon().expect("it has one");
-        let sum = sum_of(icon.as_bytes());
-        index.drawings.insert(icon, sum);
         index.state.extensions.insert(id, kept);
     }
+    let drawing = (PROVIDER.to_owned(), sum_of(DRAWING));
+    index.drawings.extend([drawing]);
 }
 
 pub(super) fn add(

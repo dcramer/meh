@@ -1,0 +1,34 @@
+id: the-gateway-reads-manifests
+language: rust
+severity: error
+message: >-
+  An app never reads an extension's manifest or packs one in. The gateway says what's in it: ask State::about, and if it
+  lacks something, add it to Facts in meh-link/src/shared/facts.rs. The three agents in meh are read there too.
+files:
+  - 'crates/meh-app/src/**'
+  - 'crates/meh-client/src/**'
+  - 'crates/meh-desktop/src/**'
+  - 'crates/meh-phone/src/**'
+ignores:
+  - 'crates/meh-client/src/{mock,mock/**}.rs'
+  - 'crates/**/tests.rs'
+  - 'crates/**/tests/**'
+rule:
+  any:
+    - kind: use_declaration
+      regex: '\bextension::(\{[^}]*)?\b(Agent|Kept|Ours|Package|as_written|display|is_experimental|ours_in)\b'
+    - kind: scoped_identifier
+      regex: '\b(extension::(Agent|Kept|Package|as_written|display|is_experimental|ours_in)|Ways::as_built)$'
+    - kind: scoped_identifier
+      regex: '^meh_bundle::'
+    - kind: macro_invocation
+      regex: '^include_(str|bytes)!.*plugin\.json'
+    - kind: field_expression
+      regex: '\bstate\.extensions$'
+  not:
+    inside:
+      kind: mod_item
+      stopBy: end
+      has:
+        field: name
+        regex: '^tests$'

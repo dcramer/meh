@@ -7,7 +7,7 @@ use crate::{
 };
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
-    extension::Package,
+    extension::{Kept, Package},
     id::{ProfileId, ProjectId},
     thread::Summary,
 };
