@@ -13,6 +13,7 @@ mod naming;
 mod notifications;
 mod older_drafts;
 mod outside;
+mod paired;
 mod panel;
 mod phone;
 mod profiles;

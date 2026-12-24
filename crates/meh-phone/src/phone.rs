@@ -9,8 +9,9 @@ use crate::{
     models::Models,
     naming::name_to_pair_with,
     notifications::{self, Notifications},
-    older_drafts::{self, OlderDrafts},
+    older_drafts,
     outside::{FromOutside, Outside},
+    paired,
     panel::{
         self, Click, Panel,
         large::{Large, Opens as OpensThing},
@@ -53,9 +54,8 @@ use meh_client::{
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
     now_ms,
-    outbox::{Outbox, is_starting},
+    outbox::is_starting,
     overview::Row,
-    reach::nobody_answers_at,
     returning::{Place, Returning, is_a_while_ago},
     said::{self, BlockRef, Opens},
     saving::Went,
@@ -84,10 +84,9 @@ use meh_link::{
         updates::{CheckAgent, UpdateAgent},
         views::{Clicked, Did},
     },
-    client::{self, ClientError, Paired},
+    client::{ClientError, Paired},
     habitat::{HabitatKind, Wanted},
-    keys::{DeviceKey, replace_private},
-    pairing::{Code, DeviceKind, Introduction},
+    keys::DeviceKey,
     reporting,
     shared::Where,
 };
@@ -102,7 +101,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -113,7 +112,6 @@ use tokio::{
 };
 
 const EARLY: usize = 50;
-const LOCAL_BYTES: u64 = 100_000_000;
 
 const A_MINUTE: Duration = Duration::from_secs(60);
 
@@ -175,7 +173,7 @@ impl Phone {
         for old in ["sidebar.json", "arrived.json"] {
             let _ = std::fs::remove_file(home.join(old));
         }
-        let stores = stores_in(&home)?;
+        let stores = paired::stores_in(&home)?;
         let glass = Arc::<Mutex<Glass>>::default();
         let screens = Screens::seen_through(glass.clone());
         let speech = Speech::start(&home, ear.clone(), &network.handle());
@@ -384,52 +382,6 @@ async fn next<T>(following: Option<&mut Following<T>>) -> Option<T> {
     match following {
         Some(following) => following.news.recv().await,
         None => std::future::pending().await,
-    }
-}
-
-fn stores_in(home: &Path) -> io::Result<Stores> {
-    let stores = Stores::open_after(home, |outbox| older_drafts(home, outbox))?;
-    if drafts::folder(home).exists() {
-        let _ = std::fs::remove_file(older_drafts::file(home));
-    }
-    stores.local.set_most(LOCAL_BYTES);
-    Ok(stores)
-}
-
-fn older_drafts(home: &Path, outbox: &mut Outbox) -> Result<Vec<(Of, String)>, String> {
-    let file = older_drafts::file(home);
-    let mut older = OlderDrafts::load(&file).map_err(|error| error.to_string())?;
-    if older.waits_for_a_gateway() {
-        let paired = paired_with(home).ok_or("this phone isn't paired")?;
-        older.hand_over(outbox, paired.gateway)?;
-        older.save(&file).map_err(|error| error.to_string())?;
-    }
-    Ok(older.typed())
-}
-
-fn paired_with(home: &Path) -> Option<Paired> {
-    let kept = std::fs::read(paired_file(home)).ok()?;
-    serde_json::from_slice(&kept).ok()
-}
-
-fn paired_file(home: &Path) -> PathBuf {
-    home.join("paired.json")
-}
-
-fn key_file(home: &Path) -> PathBuf {
-    home.join("key")
-}
-
-fn words(error: &ClientError) -> String {
-    match error {
-        ClientError::Unreachable { address } => nobody_answers_at(std::slice::from_ref(address)),
-        other => {
-            let said = other.to_string();
-            let mut letters = said.chars();
-            letters.next().map_or(said.clone(), |first| {
-                first.to_uppercase().chain(letters).collect()
-            })
-        }
     }
 }
 
@@ -1123,19 +1075,14 @@ impl Actor {
     }
 
     fn resume(&mut self) {
-        if let Some(paired) = paired_with(&self.home).filter(|_| key_file(&self.home).exists()) {
+        if let Some(paired) = paired::with(&self.home) {
             self.connect(paired);
         }
     }
 
     fn save(&self, paired: &Paired) {
-        if self.mock.is_some() {
-            return;
-        }
-        let text = serde_json::to_vec_pretty(paired).map_err(io::Error::other);
-        let kept = text.and_then(|text| replace_private(&paired_file(&self.home), &text));
-        if let Err(error) = kept {
-            meh_telemetry::report!(error, "couldn't keep where the gateway is");
+        if self.mock.is_none() {
+            paired::keeps(&self.home, paired);
         }
     }
 
@@ -1209,7 +1156,7 @@ impl Actor {
     fn exit_mock(&mut self, id: Option<u64>) {
         self.mock = None;
         self.leaves_its_gateway();
-        let stores = match stores_in(&self.home) {
+        let stores = match paired::stores_in(&self.home) {
             Ok(stores) => stores,
             Err(error) => return self.reply(id, Err(error.to_string())),
         };
@@ -1228,7 +1175,7 @@ impl Actor {
         self.news = None;
         self.page.close();
         self.has_synced = false;
-        let key = match DeviceKey::load_or_create(&key_file(&self.home)) {
+        let key = match DeviceKey::load_or_create(&paired::key_file(&self.home)) {
             Ok(key) => key,
             Err(error) => return self.set_standing(Standing::Offline(error.to_string())),
         };
@@ -1240,7 +1187,7 @@ impl Actor {
                 self.dirty = true;
                 self.set_standing(Standing::Connecting);
             }
-            Err(error) => self.set_standing(Standing::Offline(words(&error))),
+            Err(error) => self.set_standing(Standing::Offline(paired::words(&error))),
         }
     }
 
@@ -1374,13 +1321,13 @@ impl Actor {
             Done::Paired(Ok(paired), id) => {
                 let (paired, key) = *paired;
                 self.board.forgets_what_it_knew();
-                if let Err(error) = key.replace(&key_file(&self.home)) {
+                if let Err(error) = key.replace(&paired::key_file(&self.home)) {
                     return self.reply(id, Err(format!("Couldn't keep this phone's key: {error}")));
                 }
                 self.save(&paired);
                 self.board.starts_over();
                 if older_drafts::file(&self.home).exists()
-                    && let Ok(stores) = stores_in(&self.home)
+                    && let Ok(stores) = paired::stores_in(&self.home)
                 {
                     self.board.swap_stores(stores);
                     self.copies.moves_to(self.board.local());
@@ -1445,8 +1392,7 @@ impl Actor {
                 self.folded.forget();
                 self.last.forget();
                 self.tell_drafts();
-                let _ = std::fs::remove_file(paired_file(&self.home));
-                let _ = std::fs::remove_file(key_file(&self.home));
+                paired::forgets(&self.home);
                 if let Err(error) = reporting::forget(&self.home) {
                     meh_telemetry::report!(error, "couldn't forget the diagnostics setting");
                 }
@@ -1490,7 +1436,9 @@ impl Actor {
         };
         let ear = self.ear.clone();
         self.runtime.spawn(async move {
-            let why = looks.await.unwrap_or_else(|error| Some(words(&error)));
+            let why = looks
+                .await
+                .unwrap_or_else(|error| Some(paired::words(&error)));
             if let Some(why) = why {
                 ear(json!({"heard": "trouble", "text": why}).to_string());
             }
@@ -1521,7 +1469,7 @@ impl Actor {
         self.runtime.spawn(async move {
             let said = match asked.await {
                 Ok(value) => json!({"heard": "reply", "id": id, "ok": value}),
-                Err(error) => json!({"heard": "reply", "id": id, "error": words(&error)}),
+                Err(error) => json!({"heard": "reply", "id": id, "error": paired::words(&error)}),
             };
             if id.is_some() || said.get("error").is_some() {
                 ear(said.to_string());
@@ -1767,7 +1715,7 @@ impl Actor {
                     return self.exit_mock(id);
                 }
                 let (paired, done) = (link.paired().clone(), self.done.clone());
-                let key = DeviceKey::load_or_create(&key_file(&self.home));
+                let key = DeviceKey::load_or_create(&paired::key_file(&self.home));
                 self.runtime.spawn(async move {
                     if let Ok(key) = key {
                         let gone = tokio::time::timeout(
@@ -2346,9 +2294,11 @@ impl Actor {
         self.runtime.spawn(async move {
             let bytes = asked.await;
             meh_telemetry::blocking(move || {
-                let said = bytes.map_err(|error| words(&error)).and_then(|bytes| {
-                    copied(&block, bytes, &handed).map_err(|error| error.to_string())
-                });
+                let said = bytes
+                    .map_err(|error| paired::words(&error))
+                    .and_then(|bytes| {
+                        copied(&block, bytes, &handed).map_err(|error| error.to_string())
+                    });
                 let trouble = |text| json!({"heard": "trouble", "text": text});
                 ear(said.unwrap_or_else(trouble).to_string());
             });
@@ -2364,7 +2314,7 @@ impl Actor {
         self.runtime.spawn(async move {
             let kept = match asked.await {
                 Ok(bytes) => savings::keeps(folder, &name, &bytes).map_err(|it| it.to_string()),
-                Err(error) => Err(words(&error)),
+                Err(error) => Err(paired::words(&error)),
             };
             let kept = kept.map_err(|why| format!("Couldn't save {name}: {why}"));
             let _ = done.send(Done::KeptBlock(kept));
@@ -2646,49 +2596,15 @@ impl Actor {
         }
     }
 
-    fn pair(&mut self, id: Option<u64>, link: &str, code: &str, name: String) {
-        let Some((addresses, beside)) = client::read_invitation(link) else {
-            return self.reply(
-                id,
-                Err("Paste the link from Add device on your computer".into()),
-            );
-        };
-        let typed = code.trim().to_uppercase();
-        let code = if typed.is_empty() {
-            beside
-        } else {
-            typed.parse::<Code>().ok()
-        };
-        let Some(code) = code else {
-            return self.reply(
-                id,
-                Err("A code is six letters and numbers, such as K7Q4M2".into()),
-            );
+    fn pair(&self, id: Option<u64>, link: &str, code: &str, name: String) {
+        let (addresses, code) = match paired::invited(link, code) {
+            Ok(invited) => invited,
+            Err(why) => return self.reply(id, Err(why.into())),
         };
         let done = self.done.clone();
         self.runtime.spawn(async move {
-            let key = DeviceKey::generate();
-            let device = DeviceId::made_at(now_ms());
-            for address in &addresses {
-                let introduction = Introduction {
-                    id: device,
-                    key: key.public(),
-                    name: name.clone(),
-                    kind: DeviceKind::Phone,
-                };
-                match client::pair(address, &code, false, introduction).await {
-                    Ok((paired, _)) => {
-                        let _ = done.send(Done::Paired(Ok(Box::new((paired, key))), id));
-                        return;
-                    }
-                    Err(ClientError::Unreachable { .. }) => {}
-                    Err(error) => {
-                        let _ = done.send(Done::Paired(Err(words(&error)), id));
-                        return;
-                    }
-                }
-            }
-            let _ = done.send(Done::Paired(Err(nobody_answers_at(&addresses)), id));
+            let paired = paired::pairs(addresses, code, name).await;
+            let _ = done.send(Done::Paired(paired, id));
         });
     }
 }
@@ -2698,7 +2614,7 @@ mod tests {
     use super::*;
     use meh_client::{
         local::LocalStore,
-        outbox,
+        outbox::{self, Outbox},
         pleasantries::{Moment, say},
     };
     use meh_link::{
@@ -2715,7 +2631,10 @@ mod tests {
     };
     use meh_telemetry::Uuid;
     use meh_testing::Pretend as _;
-    use std::sync::mpsc::{Receiver, channel};
+    use std::{
+        path::Path,
+        sync::mpsc::{Receiver, channel},
+    };
 
     struct Trial {
         phone: Phone,
@@ -2842,19 +2761,6 @@ mod tests {
         assert!(!trial.home.join("paired.json").exists());
     }
 
-    #[test]
-    fn a_gateway_that_doesnt_answer_sends_you_to_your_network_and_vpn() {
-        let tried = ["100.91.0.2:7433".to_owned(), "192.168.1.40:7433".to_owned()];
-        let both = nobody_answers_at(&tried);
-        assert!(
-            both.contains("100.91.0.2:7433 or 192.168.1.40:7433"),
-            "{both}"
-        );
-        for check in ["it's on", "same network", "Tailscale"] {
-            assert!(both.contains(check), "{both}");
-        }
-    }
-
     struct Bench {
         actor: Actor,
         happened: UnboundedReceiver<Happened>,
@@ -2884,7 +2790,7 @@ mod tests {
         }))
         .expect("paired");
         let link = Link::new(paired, key, runtime.handle().clone()).expect("a link");
-        let mut stores = stores_in(&home).unwrap();
+        let mut stores = paired::stores_in(&home).unwrap();
         stores.local = LocalStore::memory();
         let eye: Eye = Arc::new(|_, _| {});
         let (ears, runs) = ((ear, eye), runtime.handle().clone());
@@ -3701,7 +3607,7 @@ mod tests {
         std::fs::write(&file, old.to_string()).expect("the old file");
         let folder = outbox::folder(&bench.home);
         let waits = |home: &Path| {
-            let stores = stores_in(home).expect("the stores");
+            let stores = paired::stores_in(home).expect("the stores");
             (stores.outbox.waiting(gateway), file.exists())
         };
         let waiting = waits(&bench.home);
@@ -4332,7 +4238,7 @@ mod tests {
         let starts_again = |bench: &mut Bench| {
             let paired = bench.actor.board.link.as_ref().unwrap().paired().clone();
             bench.actor.board.finish_keeping();
-            let mut stores = stores_in(&bench.home).unwrap();
+            let mut stores = paired::stores_in(&bench.home).unwrap();
             stores.local = bench.actor.board.local().clone();
             bench.actor.board.swap_stores(stores);
             bench.actor.connect(paired);
@@ -4552,21 +4458,6 @@ mod tests {
         bench.ask(json!({"ask": "forget"}));
         assert!(bench.actor.mock.is_none());
         assert!(bench.actor.standing == Standing::Unpaired);
-    }
-
-    #[test]
-    fn what_an_older_app_kept_is_asked_for_again_if_it_cant_be_read() {
-        let home = meh_testing::Folder::new();
-        let file = older_drafts::file(&home);
-        std::fs::create_dir(&file).expect("it can't be read");
-        let mut stores = stores_in(&home).expect("the rest opens");
-        assert!(stores.drafts.couldnt_save().is_some());
-        drop(stores);
-        std::fs::remove_dir(&file).expect("it was there");
-        std::fs::write(&file, r#"{"typed":{"new":"Kept"}}"#).expect("a file");
-        let stores = stores_in(&home).expect("the stores");
-        assert_eq!(stores.drafts.text(&Of::New), "Kept");
-        assert!(!file.exists());
     }
 
     mod lock;
