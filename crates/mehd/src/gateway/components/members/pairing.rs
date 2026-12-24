@@ -3,7 +3,7 @@ use crate::{
     gateway::{
         GatewayError, Result, Step, View,
         shared::{
-            access::{is_in, not_known},
+            access::{is_in, may_answer, not_known},
             devices::another_name,
         },
     },
@@ -116,7 +116,7 @@ pub fn finish(step: &mut Step, tried: Tried, asked: FinishPairing) -> Result<Pai
         let why = "that code lets in another kind of device. Get a new one from the app";
         return Err(GatewayError::Worker(why.into()));
     }
-    let may_answer = super::may_answer(step.settings());
+    let may_answer = may_answer(step.settings());
     let is_asked_about = match by {
         Some(by) => !may_answer.contains(&by),
         None => !may_answer.is_empty(),

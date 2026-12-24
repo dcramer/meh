@@ -1,8 +1,5 @@
-use super::{
-    super::{may_answer, questions},
-    Members,
-};
-use crate::gateway::bench::at_once;
+use super::{super::questions, Members};
+use crate::gateway::{bench::at_once, shared::access::may_answer};
 use meh_link::{
     api::members::{Answer, RemoveDevice, SettleQuestion, SuspendDevice},
     concern::{Concern, Suspended},

@@ -13,7 +13,7 @@ use super::{
     },
     links::Links,
     shared::{
-        access::{Access, Caller, Moving, is_in, not_suspended},
+        access::{Access, Caller, Moving, is_in, may_answer, not_suspended},
         account,
         api::Room,
         devices::Devices,
@@ -818,7 +818,7 @@ impl Core {
         let state = Box::new(self.index.state.clone());
         self.index.show(News::State {
             questions: members::questions(&state),
-            may_answer: members::may_answer(&state),
+            may_answer: may_answer(&state),
             views: Some(state.views(&self.index.drawings)),
             state,
         });

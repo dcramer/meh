@@ -172,11 +172,32 @@ async fn a_thief_isnt_trusted_once_your_only_app_is_gone() {
     says(&laptop, removes(&laptop)).await.unwrap();
     assert!(net.is_new(&thief), "nobody said it's yours");
     let itself = says(&thief, mine(&thief)).await;
-    assert!(refusal(itself).contains("a code from your gateway"));
+    assert!(refusal(itself).contains("Connect it again with a link from meh setup code on atlas"));
 
     let laptop = net.join("laptop", DeviceKind::App).await;
     assert!(!net.is_new(&laptop), "only you can be at the gateway");
     says(&laptop, removes(&thief)).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_lost_the_app_that_could_answer_gets_back_in_as_the_refusal_says() {
+    let net = Net::new().await;
+    let lost = net.join("laptop", DeviceKind::App).await;
+    let again = net.join("laptop", DeviceKind::App).await;
+    let refused = refusal(again.ask(MakeCode::default()).await);
+    for step in [
+        "Answer it in the app on laptop.",
+        "run meh device remove with its name on atlas",
+        "connect this one again with a link from meh setup code",
+    ] {
+        assert!(refused.contains(step), "{refused}");
+    }
+
+    change(&net.itself(), [removes(&lost)]).await;
+    assert!(net.is_new(&again), "nobody said it's yours");
+    let connected = net.join("laptop", DeviceKind::App).await;
+    again.ask(Leave {}).await.unwrap();
+    connected.ask(MakeCode::default()).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

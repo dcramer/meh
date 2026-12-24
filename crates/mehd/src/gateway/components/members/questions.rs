@@ -1,11 +1,8 @@
 use meh_link::{
     api::members::{Answer, Question},
     concern::Concern,
-    pairing::DeviceKind,
     shared::State,
 };
-use meh_proto::id::DeviceId;
-use std::collections::BTreeSet;
 
 fn answers(about: Concern) -> Vec<Answer> {
     match about {
@@ -31,11 +28,4 @@ pub fn questions(settings: &State) -> Vec<Question> {
         .collect();
     all.sort_by_key(|question| question.since_ms);
     all
-}
-
-pub fn may_answer(settings: &State) -> BTreeSet<DeviceId> {
-    let may = settings.devices.iter().filter(|(_, device)| {
-        device.kind == DeviceKind::App && device.concerns.is_empty() && device.suspended.is_none()
-    });
-    may.map(|(id, _)| *id).collect()
 }
