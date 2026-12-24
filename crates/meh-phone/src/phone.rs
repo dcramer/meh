@@ -129,6 +129,7 @@ pub struct Phone {
 const LEFT: &str = "This phone left its gateway";
 const DOESNT_MANAGE: &str = "Sign in on your computer";
 const ON_YOUR_COMPUTER: &str = "Open that in meh on your computer";
+const ISNT_PAIRED: &str = "This phone isn't paired with a gateway yet";
 const ISNT_THERE: &str = "That isn't open any more";
 
 enum Done {
@@ -1460,11 +1461,15 @@ impl Actor {
         }
     }
 
-    fn asking<T: serde::Serialize + Send + 'static>(
-        &self,
-        id: Option<u64>,
-        asked: impl Future<Output = Result<T, ClientError>> + Send + 'static,
-    ) {
+    fn asking<T, F>(&self, id: Option<u64>, asks: impl FnOnce(Link) -> F)
+    where
+        T: serde::Serialize + Send + 'static,
+        F: Future<Output = Result<T, ClientError>> + Send + 'static,
+    {
+        let Some(link) = self.board.link.clone() else {
+            return self.reply(id, Err(ISNT_PAIRED.into()));
+        };
+        let asked = asks(link);
         let ear = self.ear.clone();
         self.runtime.spawn(async move {
             let said = match asked.await {
@@ -1536,197 +1541,120 @@ impl Actor {
                 WhileLocked::IsRefused => return self.reply(id, Err("meh is locked".into())),
             }
         }
+        if self.board.link.is_none() && !ask.works_without_a_gateway() {
+            return self.reply(id, Err(ISNT_PAIRED.into()));
+        }
         match ask {
-            Ask::Lock => {
-                self.lock.lock();
-                return self.reply(id, Ok(Value::Null));
-            }
-            Ask::Unlock => {
-                self.unlock();
-                return self.reply(id, Ok(Value::Null));
-            }
+            Ask::Lock => self.lock.lock(),
+            Ask::Unlock => self.unlock(),
             Ask::ChooseLock { on } => {
                 let chosen = self.lock.choose(on);
                 self.tell_lock();
                 let chosen = chosen.map_err(|error| format!("Couldn't keep that: {error}"));
                 return self.reply(id, chosen.map(|()| Value::Null));
             }
-            _ => {}
-        }
-        if let Ask::Mock { scenario, instant } = ask {
-            return self.enter_mock(id, scenario, instant);
-        }
-        if let Ask::Pair {
-            link,
-            code,
-            name,
-            model,
-        } = ask
-        {
-            return self.pair(id, &link, &code, name_to_pair_with(name, &model));
-        }
-        if let Ask::Theme { theme, dark } = ask {
-            self.look = Look::of(theme, dark);
-            self.dirty = true;
-            return self.reply(id, Ok(Value::Null));
-        }
-        if let Ask::PageSaid { said, of } = ask {
-            return match of {
-                Some(thing) => self.panels_page_said(thing, said),
-                None => self.page_said(said),
-            };
-        }
-        if let Ask::Draft { key, text, set } = ask {
-            let of = Of::keyed(&key).filter(|_| set == self.writing.set());
-            if let Some(of) = of {
-                let is_new = self.board.drafts().text(&of) != text;
-                if let Of::Thread(thread) = of
-                    && is_new
-                {
-                    self.is_written_in(thread);
-                }
-                self.board.types(&of, &text);
-            }
-            return self.reply(id, Ok(Value::Null));
-        }
-        if let Ask::Attach {
-            key,
-            name,
-            path,
-            set,
-        } = ask
-        {
-            if set != self.writing.set() {
-                let _ = std::fs::remove_file(path);
-                return self.reply(id, Ok(Value::Null));
-            }
-            return match Of::keyed(&key) {
-                Some(of) => self.attach(id, of, name, Brings::File(path)),
-                None => self.reply(id, Err("That thread isn't there any more".into())),
-            };
-        }
-        if let Ask::Detach { key, file } = ask {
-            if let Some(of) = Of::keyed(&key) {
-                self.board.detaches(&of, file);
-                self.tell(writing::attached(&self.board, &of));
-            }
-            return self.reply(id, Ok(Value::Null));
-        }
-        if let Ask::InBack = ask {
-            self.board.drafts().flush();
-            self.goes_away();
-            self.in_front = false;
-            self.lock.leaves(Moment::now());
-            self.screens.looks_away();
-            return self.reply(id, Ok(Value::Null));
-        }
-        if let Ask::MayNotify { on } = ask {
-            self.notifications.may_ring(&self.board, on);
-            return self.reply(id, Ok(Value::Null));
-        }
-        if let Ask::RegisterPush { push } = ask {
-            self.notifications.registers(&self.board, push);
-            return self.reply(id, Ok(Value::Null));
-        }
-        if let Ask::FallsAsleep = ask {
-            if !self.in_front {
-                (self.news, self.returning) = (None, None);
-                self.board.local().flush();
-            }
-            return self.reply(id, Ok(Value::Null));
-        }
-        if matches!(ask, Ask::LookAgain) {
-            if let Some(link) = &self.board.link {
-                link.look_again();
-                self.news.get_or_insert_with(|| link.follow());
-            }
-            self.board.send_what_waits();
-            return self.reply(id, Ok(Value::Null));
-        }
-        if let Ask::Zone { name, is_24_hour } = ask {
-            if let Some(on) = is_24_hour {
-                words::use_24_hour(on);
+            Ask::Mock { scenario, instant } => return self.enter_mock(id, scenario, instant),
+            Ask::Pair {
+                link,
+                code,
+                name,
+                model,
+            } => return self.pair(id, &link, &code, name_to_pair_with(name, &model)),
+            Ask::Theme { theme, dark } => {
+                self.look = Look::of(theme, dark);
                 self.dirty = true;
             }
-            let zone = TimeZone::get(&name).map_err(|error| error.to_string());
-            let told = zone.map(|zone| {
-                words::use_zone(zone);
-                self.dirty = true;
-                Value::Null
-            });
-            return self.reply(id, told);
-        }
-        if let Ask::Covered { on } = ask {
-            (self.covered, self.dirty) = (on, true);
-            self.left_unread = None;
-            return self.reply(id, Ok(Value::Null));
-        }
-        if let Ask::Chose { thread } = ask {
-            self.chooses(thread);
-            return self.reply(id, Ok(Value::Null));
-        }
-        if matches!(ask, Ask::InFront) {
-            if !self.in_front {
-                self.comes_back();
+            Ask::PageSaid { said, of } => {
+                return match of {
+                    Some(thing) => self.panels_page_said(thing, said),
+                    None => self.page_said(said),
+                };
             }
-            self.wakes();
-            (self.in_front, self.dirty) = (true, true);
-            self.lock.is_back(Moment::now());
-            self.tell_lock();
-            self.looks_again();
-            self.say_its_used();
-            return self.reply(id, Ok(Value::Null));
-        }
-        if matches!(ask, Ask::Leaving) {
-            self.board.finish_keeping();
-            let ear = self.ear.clone();
-            meh_telemetry::blocking(move || {
-                meh_telemetry::leaving();
-                ear(json!({"heard": "reply", "id": id, "ok": null}).to_string());
-            });
-            return;
-        }
-        let Some(link) = self.board.link.clone() else {
-            return self.reply(id, Err("This phone isn't paired with a gateway yet".into()));
-        };
-        match ask {
-            Ask::Pair { .. }
-            | Ask::Mock { .. }
-            | Ask::InFront
-            | Ask::InBack
-            | Ask::MayNotify { .. }
-            | Ask::RegisterPush { .. }
-            | Ask::FallsAsleep
-            | Ask::LookAgain
-            | Ask::Zone { .. }
-            | Ask::Covered { .. }
-            | Ask::Chose { .. }
-            | Ask::Leaving
-            | Ask::Lock
-            | Ask::Unlock
-            | Ask::ChooseLock { .. }
-            | Ask::Theme { .. }
-            | Ask::PageSaid { .. }
-            | Ask::Draft { .. }
-            | Ask::Attach { .. }
-            | Ask::Detach { .. } => {}
-            Ask::Forget => {
-                if self.mock.is_some() {
-                    return self.exit_mock(id);
-                }
-                let (paired, done) = (link.paired().clone(), self.done.clone());
-                let key = DeviceKey::load_or_create(&paired::key_file(&self.home));
-                self.runtime.spawn(async move {
-                    if let Ok(key) = key {
-                        let gone = tokio::time::timeout(
-                            Duration::from_secs(5),
-                            forget_this_app(paired, key),
-                        );
-                        let _ = gone.await;
+            Ask::Draft { key, text, set } => {
+                let of = Of::keyed(&key).filter(|_| set == self.writing.set());
+                if let Some(of) = of {
+                    let is_new = self.board.drafts().text(&of) != text;
+                    if let Of::Thread(thread) = of
+                        && is_new
+                    {
+                        self.is_written_in(thread);
                     }
-                    let _ = done.send(Done::Forgot(id));
-                });
+                    self.board.types(&of, &text);
+                }
             }
+            Ask::Attach { path, set, .. } if set != self.writing.set() => {
+                let _ = std::fs::remove_file(path);
+            }
+            Ask::Attach {
+                key, name, path, ..
+            } => {
+                return match Of::keyed(&key) {
+                    Some(of) => self.attach(id, of, name, Brings::File(path)),
+                    None => self.reply(id, Err("That thread isn't there any more".into())),
+                };
+            }
+            Ask::Detach { key, file } => {
+                if let Some(of) = Of::keyed(&key) {
+                    self.board.detaches(&of, file);
+                    self.tell(writing::attached(&self.board, &of));
+                }
+            }
+            Ask::InFront => {
+                if !self.in_front {
+                    self.comes_back();
+                }
+                self.wakes();
+                (self.in_front, self.dirty) = (true, true);
+                self.lock.is_back(Moment::now());
+                self.tell_lock();
+                self.looks_again();
+                self.say_its_used();
+            }
+            Ask::InBack => {
+                self.board.drafts().flush();
+                self.goes_away();
+                self.in_front = false;
+                self.lock.leaves(Moment::now());
+                self.screens.looks_away();
+            }
+            Ask::MayNotify { on } => self.notifications.may_ring(&self.board, on),
+            Ask::RegisterPush { push } => self.notifications.registers(&self.board, push),
+            Ask::FallsAsleep => {
+                if !self.in_front {
+                    (self.news, self.returning) = (None, None);
+                    self.board.local().flush();
+                }
+            }
+            Ask::LookAgain => {
+                self.wakes();
+                self.board.send_what_waits();
+            }
+            Ask::Zone { name, is_24_hour } => {
+                if let Some(on) = is_24_hour {
+                    words::use_24_hour(on);
+                    self.dirty = true;
+                }
+                match TimeZone::get(&name) {
+                    Ok(zone) => words::use_zone(zone),
+                    Err(error) => return self.reply(id, Err(error.to_string())),
+                }
+                self.dirty = true;
+            }
+            Ask::Covered { on } => {
+                (self.covered, self.dirty) = (on, true);
+                self.left_unread = None;
+            }
+            Ask::Chose { thread } => self.chooses(thread),
+            Ask::Leaving => {
+                self.board.finish_keeping();
+                let ear = self.ear.clone();
+                meh_telemetry::blocking(move || {
+                    meh_telemetry::leaving();
+                    ear(answer_to(id, Ok(Value::Null)).to_string());
+                });
+                return;
+            }
+            Ask::Forget => return self.forgets(id),
             Ask::Open { thread } => {
                 self.left_unread = None;
                 let is_brought = self.brings.take() == Some(thread);
@@ -1738,7 +1666,6 @@ impl Actor {
                 self.page.open(&self.board, thread, None);
                 self.waiting = None;
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::Close => {
                 if self.in_front && self.page.thread().is_some() {
@@ -1747,70 +1674,54 @@ impl Actor {
                 self.is_placed = true;
                 self.page.close();
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::Fold { thread } => {
                 let turned = self.folded.turn(thread);
                 self.dirty = true;
                 let turned = turned.map_err(|error| format!("Couldn't keep that: {error}"));
-                self.reply(id, turned.map(|()| Value::Null));
+                return self.reply(id, turned.map(|()| Value::Null));
             }
-            Ask::OpenLink { url } => {
-                self.open_link(&url);
-                self.reply(id, Ok(Value::Null));
-            }
-            Ask::CopyMessage => {
-                self.page.copy_message();
-                self.reply(id, Ok(Value::Null));
-            }
-            Ask::Dismiss => {
-                self.page.dismiss();
-                self.reply(id, Ok(Value::Null));
-            }
+            Ask::OpenLink { url } => self.open_link(&url),
+            Ask::CopyMessage => self.page.copy_message(),
+            Ask::Dismiss => self.page.dismiss(),
             Ask::Say {
                 thread,
                 text,
                 files,
-            } => self.say(id, thread, &text, &files),
+            } => return self.say(id, thread, &text, &files),
             Ask::Start {
                 project,
                 text,
                 files,
-            } => self.start(id, project, &text, &files),
-            Ask::Tell { thread, command } => {
-                self.does(thread, command);
-                self.reply(id, Ok(Value::Null));
-            }
+            } => return self.start(id, project, &text, &files),
+            Ask::Tell { thread, command } => self.does(thread, command),
             Ask::Compose { project } => {
                 self.starting.go_to(&self.board.index, project);
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::Pick { pick } => {
                 self.starting.pick(&self.board.index, pick);
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::FindChoices { list, typed } => {
                 let found = self.starting.find(&self.board.index, &list, &typed);
-                self.reply(id, Ok(json!(found)));
+                return self.reply(id, Ok(json!(found)));
             }
             Ask::Answer {
                 thread,
                 question,
                 text,
-            } => self.answer_from_outside(FromOutside {
-                id,
-                thread,
-                question,
-                text,
-            }),
-            Ask::Served { path, of } => self.serves(id, of, &path),
-            Ask::Frame { path, of } => self.frame(id, of, &path),
-            Ask::Jump { typed } => {
-                self.jump(&link, typed);
-                self.reply(id, Ok(Value::Null));
+            } => {
+                return self.answer_from_outside(FromOutside {
+                    id,
+                    thread,
+                    question,
+                    text,
+                });
             }
+            Ask::Served { path, of } => return self.serves(id, of, &path),
+            Ask::Frame { path, of } => return self.frame(id, of, &path),
+            Ask::Jump { typed } => self.jump(typed),
             Ask::Skills {
                 thread,
                 project,
@@ -1824,58 +1735,48 @@ impl Actor {
                 let thread = thread.map(|thread| Whose::Thread { thread });
                 let of = thread.or_else(|| project.and_then(new));
                 let menu = skills::read(&mut self.offers, &self.board, of, &text, cursor);
-                self.reply(id, Ok(menu));
+                return self.reply(id, Ok(menu));
             }
             Ask::ReviewSkill { skill } => {
-                let asked = link.ask(skill.reads());
-                self.asking(id, async move {
-                    let is = asked.await?;
-                    Ok(skills::review(&skill, &is))
+                return self.asking(id, |link| {
+                    let asked = link.ask(skill.reads());
+                    async move { Ok(skills::review(&skill, &asked.await?)) }
                 });
             }
             Ask::TurnSkillOn { skill, sum } => {
-                self.acts(id, skill.turns_on(sum), |_| Value::Null);
+                return self.acts(id, skill.turns_on(sum), |_| Value::Null);
             }
             Ask::LeaveSkillOff { skill } => {
-                self.acts(id, skill.turns_off(), |_| Value::Null);
+                return self.acts(id, skill.turns_off(), |_| Value::Null);
             }
             Ask::Usage { by, on } => {
                 self.usage.is_shown(&self.board, by, on);
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::DeviceLoad { device } => {
                 self.load.looks_at(&self.board, device);
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::LookAtKey { key } => {
                 self.keys.looks_at(&self.board, key);
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::TurnKeyAgent(turn) => {
                 let asks = keys::turns(&mut self.board, turn);
-                self.reply(id, Ok(asks.unwrap_or(Value::Null)));
+                return self.reply(id, Ok(asks.unwrap_or(Value::Null)));
             }
             Ask::TurnKeyModels { key, models, on } => {
-                self.board.change(Change::KeyModels { key, models, on });
-                self.reply(id, Ok(Value::Null));
+                self.board.change(Change::KeyModels { key, models, on })
             }
-            Ask::SeeNotifications => {
-                self.board.see_notifications();
-                self.reply(id, Ok(Value::Null));
-            }
+            Ask::SeeNotifications => self.board.see_notifications(),
             Ask::SignIn { to } => {
                 if let Some(to) = sign_ins::named(&to) {
                     self.sign_in(to);
                 }
-                self.reply(id, Ok(Value::Null));
             }
             Ask::StopSignIn => {
                 self.sign_ins.stops(&mut self.board);
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::PutOff { key } => {
                 let own = self.own();
@@ -1883,50 +1784,37 @@ impl Actor {
                 for what in whats.unwrap_or_default() {
                     self.board.put_off(what);
                 }
-                self.reply(id, Ok(Value::Null));
             }
-            Ask::ReadNotifications { ids } => {
-                self.notifications.reads(&mut self.board, ids);
-                self.reply(id, Ok(Value::Null));
-            }
-            Ask::ClearNotifications { ids } => {
-                self.board.clear_notifications(ids);
-                self.reply(id, Ok(Value::Null));
-            }
+            Ask::ReadNotifications { ids } => self.notifications.reads(&mut self.board, ids),
+            Ask::ClearNotifications { ids } => self.board.clear_notifications(ids),
             Ask::TurnSecurity { entry } => {
                 self.notifications.turns(&mut self.board, entry);
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::History { on, security } => {
                 self.notifications.shows(on, security);
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::OlderHistory => {
                 self.notifications.reaches_back();
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
             Ask::RenameProfile { profile, name } => {
-                self.board.change(RenameProfile { profile, name });
-                self.reply(id, Ok(Value::Null));
+                self.board.change(RenameProfile { profile, name })
             }
             Ask::GroupProfile { profile, group } => {
-                self.board.change(GroupProfile { profile, group });
-                self.reply(id, Ok(Value::Null));
+                self.board.change(GroupProfile { profile, group })
             }
-            Ask::RemoveProfile { profile } => {
-                self.board.change(RemoveProfile { profile });
-                self.reply(id, Ok(Value::Null));
-            }
+            Ask::RemoveProfile { profile } => self.board.change(RemoveProfile { profile }),
             Ask::GetAccounts { device } => {
                 let device_name = view::device_name(&self.board.index, device);
                 let state = self.board.index.state.clone();
-                let asked = link.ask(GetAccounts { device });
-                self.asking(id, async move {
-                    let found = asked.await?;
-                    Ok(json!({"accounts": profiles::found_accounts(&state, found, &device_name)}))
+                return self.asking(id, |link| {
+                    let asked = link.ask(GetAccounts { device });
+                    async move {
+                        let found = profiles::found_accounts(&state, asked.await?, &device_name);
+                        Ok(json!({"accounts": found}))
+                    }
                 });
             }
             Ask::InstallAgent { device, harness } => {
@@ -1935,20 +1823,20 @@ impl Actor {
                     harness,
                     again: false,
                 });
-                self.acts_unless(id, asked, |_| Value::Null);
+                return self.acts_unless(id, asked, |_| Value::Null);
             }
             Ask::CheckAgent { harness } => {
                 let asked = profiles::agent(&harness).map(|agent| CheckAgent { agent });
-                self.acts_unless(id, asked, |_| Value::Null);
+                return self.acts_unless(id, asked, |_| Value::Null);
             }
             Ask::UpdateAgent { harness } => {
                 let asked = profiles::agent(&harness).map(|agent| UpdateAgent { agent });
-                self.acts_unless(id, asked, |_| Value::Null);
+                return self.acts_unless(id, asked, |_| Value::Null);
             }
-            Ask::AddFoundProfile(found) => self.adds(id, found.adds()),
-            Ask::AddKeyProfile(its) => self.adds(id, its.adds()),
-            Ask::AddProviderProfile(its) => self.adds(id, its.adds()),
-            Ask::AddCloudProfile(its) => self.adds(id, Ok(its.adds())),
+            Ask::AddFoundProfile(found) => return self.adds(id, found.adds()),
+            Ask::AddKeyProfile(its) => return self.adds(id, its.adds()),
+            Ask::AddProviderProfile(its) => return self.adds(id, its.adds()),
+            Ask::AddCloudProfile(its) => return self.adds(id, Ok(its.adds())),
             Ask::StartAgentSignIn(to) => {
                 let asked = match to.asks(&self.board.index) {
                     Ok(asked) => asked,
@@ -1958,7 +1846,6 @@ impl Actor {
                 let said = self.sign_ins.starts(&self.board.index.state, &asked);
                 self.tell_each(said);
                 self.does_then(asked, move |began| Done::AgentSignInBegan(profile, began));
-                self.reply(id, Ok(Value::Null));
             }
             Ask::SendAgentSignInCode { code } => {
                 let Some(sends) = self.sign_ins.sends(code) else {
@@ -1967,32 +1854,26 @@ impl Actor {
                 let profile = sends.profile;
                 self.does_then(sends, move |sent| Done::CodeSent(profile, id, sent));
                 let said = self.sign_ins.said(&self.board.index.state);
-                self.tell_each(said);
+                return self.tell_each(said);
             }
-            Ask::EndAgentSignIn => {
-                self.sign_ins.ends(&mut self.board);
-                self.reply(id, Ok(Value::Null));
-            }
+            Ask::EndAgentSignIn => self.sign_ins.ends(&mut self.board),
             Ask::StartChatGptSignIn { profile } => {
                 let done = self.done.clone();
                 self.runtime.spawn(async move {
                     let door = Door::open().await.map_err(|error| error.to_string());
                     let _ = done.send(Done::DoorOpened(id, profile, door));
                 });
+                return;
             }
             Ask::FinishChatGptSignIn(back) => {
-                self.acts(id, back.finishes(), |profile| json!({"profile": profile}));
+                return self.acts(id, back.finishes(), |profile| json!({"profile": profile}));
             }
             Ask::Look(now) => {
                 self.panel.looks_at(now);
                 self.panel.follows(&self.board, self.is_looked_at());
                 self.tell_panel();
-                self.reply(id, Ok(Value::Null));
             }
-            Ask::LookAway => {
-                self.panel.looks_away();
-                self.reply(id, Ok(Value::Null));
-            }
+            Ask::LookAway => self.panel.looks_away(),
             Ask::List(now) => {
                 if self.panel.lists() != Some(now.thread) {
                     self.draws_once_its_slow();
@@ -2000,56 +1881,24 @@ impl Actor {
                 self.panel.overview.lists(now);
                 self.panel.follows(&self.board, self.is_looked_at());
                 self.dirty = true;
-                self.reply(id, Ok(Value::Null));
             }
-            Ask::ListAway => {
-                self.panel.overview.leaves();
-                self.reply(id, Ok(Value::Null));
-            }
-            Ask::OpenThing(opens) => {
-                self.open_thing(opens);
-                self.reply(id, Ok(Value::Null));
-            }
-            Ask::CloseThing => {
-                self.large = None;
-                self.reply(id, Ok(Value::Null));
-            }
+            Ask::ListAway => self.panel.overview.leaves(),
+            Ask::OpenThing(opens) => self.open_thing(opens),
+            Ask::CloseThing => self.large = None,
             Ask::OpenPage { thread, url } => {
                 self.open_link(&url);
                 self.sees(thread, &Key::Page(url));
-                self.reply(id, Ok(Value::Null));
             }
-            Ask::Click(click) => self.clicks(id, click),
-            Ask::Picture { thread, path } => {
-                let mime = files::picture(&path);
-                let (turns, done) = (self.panel.takes_turns(), self.done.clone());
-                let handed = self.handed.to_a_panel.clone();
-                self.asking(id, async move {
-                    let _turn = turns.acquire_owned().await;
-                    let linked = Linked { thread, path };
-                    let whole = files::whole(&link, linked.clone()).await;
-                    if whole.is_err() {
-                        let _ = done.send(Done::PictureFailed(thread, linked.path));
-                    }
-                    let (_, bytes) = whole?;
-                    let picture = meh_telemetry::blocking(move || handed.over(&bytes)).await;
-                    let picture = picture.map_err(io::Error::other).flatten();
-                    let picture = picture.map_err(|it| ClientError::GaveUp(it.to_string()))?;
-                    Ok(json!({"picture": picture, "mime": mime}))
-                });
-            }
+            Ask::Click(click) => return self.clicks(id, click),
+            Ask::Picture { thread, path } => return self.picture(id, Linked { thread, path }),
             Ask::SaveFile { thread, path } => {
                 let started = self.saves(Linked { thread, path });
-                self.reply(id, started.map(|()| Value::Null));
+                return self.reply(id, started.map(|()| Value::Null));
             }
-            Ask::SaveThing(its) => {
-                self.save_block(Some(its.thing), its.at());
-                self.reply(id, Ok(Value::Null));
-            }
+            Ask::SaveThing(its) => self.save_block(Some(its.thing), its.at()),
             Ask::StopSaving { saving } => {
                 self.savings.stops(saving);
                 self.tell(self.savings.said());
-                self.reply(id, Ok(Value::Null));
             }
             Ask::Watch {
                 watching,
@@ -2074,12 +1923,8 @@ impl Actor {
                 self.screens
                     .watch(&self.runtime, &live, watching, screen, eye, redraws);
                 self.sees_panel();
-                self.reply(id, Ok(Value::Null));
             }
-            Ask::Unwatch { watching } => {
-                self.screens.unwatch(watching);
-                self.reply(id, Ok(Value::Null));
-            }
+            Ask::Unwatch { watching } => self.screens.unwatch(watching),
             Ask::UseScreen {
                 thread,
                 screen: ScreenRef { by, id: its },
@@ -2088,7 +1933,6 @@ impl Actor {
                 let which = (thread, by, its);
                 let inputs = self.screens.uses(&which, inputs);
                 self.use_screen(which, inputs);
-                self.reply(id, Ok(Value::Null));
             }
             Ask::WhatIs {
                 thread,
@@ -2099,14 +1943,50 @@ impl Actor {
                 let which = (thread, by, its);
                 let inputs = self.screens.asks_about(&which, (x, y));
                 self.use_screen(which, inputs);
-                self.reply(id, Ok(Value::Null));
             }
             Ask::WriteNote { thread, text } => {
                 self.board.types(&Of::note(thread), &text);
-                self.reply(id, Ok(Value::Null));
             }
-            Ask::SendNote { thread, text } => self.send_note(id, thread, &text),
+            Ask::SendNote { thread, text } => return self.send_note(id, thread, &text),
         }
+        self.reply(id, Ok(Value::Null));
+    }
+
+    fn forgets(&mut self, id: Option<u64>) {
+        if self.mock.is_some() {
+            return self.exit_mock(id);
+        }
+        let Some(link) = &self.board.link else {
+            return self.reply(id, Err(ISNT_PAIRED.into()));
+        };
+        let (paired, done) = (link.paired().clone(), self.done.clone());
+        let key = DeviceKey::load_or_create(&paired::key_file(&self.home));
+        self.runtime.spawn(async move {
+            if let Ok(key) = key {
+                let gone =
+                    tokio::time::timeout(Duration::from_secs(5), forget_this_app(paired, key));
+                let _ = gone.await;
+            }
+            let _ = done.send(Done::Forgot(id));
+        });
+    }
+
+    fn picture(&self, id: Option<u64>, linked: Linked) {
+        let mime = files::picture(&linked.path);
+        let (turns, done) = (self.panel.takes_turns(), self.done.clone());
+        let handed = self.handed.to_a_panel.clone();
+        self.asking(id, |link| async move {
+            let _turn = turns.acquire_owned().await;
+            let whole = files::whole(&link, linked.clone()).await;
+            if whole.is_err() {
+                let _ = done.send(Done::PictureFailed(linked.thread, linked.path));
+            }
+            let (_, bytes) = whole?;
+            let picture = meh_telemetry::blocking(move || handed.over(&bytes)).await;
+            let picture = picture.map_err(io::Error::other).flatten();
+            let picture = picture.map_err(|it| ClientError::GaveUp(it.to_string()))?;
+            Ok(json!({"picture": picture, "mime": mime}))
+        });
     }
 
     fn page_of(&self, of: Option<At>) -> Option<&Conversation<ToApp>> {
@@ -2159,10 +2039,11 @@ impl Actor {
         });
     }
 
-    fn jump(&mut self, link: &Link, typed: String) {
+    fn jump(&mut self, typed: String) {
         self.looking.start(&typed);
         self.tell_found(&typed);
-        let Some(titles) = Typed::read(&self.board.index, &typed).titles() else {
+        let titles = Typed::read(&self.board.index, &typed).titles();
+        let Some((titles, link)) = titles.zip(self.board.link.as_ref()) else {
             return;
         };
         let (asked, done) = (link.ask(titles), self.done.clone());

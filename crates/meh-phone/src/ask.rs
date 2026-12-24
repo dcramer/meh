@@ -311,6 +311,32 @@ pub enum WhileLocked {
 }
 
 impl Ask {
+    pub fn works_without_a_gateway(&self) -> bool {
+        matches!(
+            self,
+            Self::Pair { .. }
+                | Self::Mock { .. }
+                | Self::InFront
+                | Self::InBack
+                | Self::MayNotify { .. }
+                | Self::RegisterPush { .. }
+                | Self::FallsAsleep
+                | Self::LookAgain
+                | Self::Zone { .. }
+                | Self::Covered { .. }
+                | Self::Chose { .. }
+                | Self::Leaving
+                | Self::Lock
+                | Self::Unlock
+                | Self::ChooseLock { .. }
+                | Self::Theme { .. }
+                | Self::PageSaid { .. }
+                | Self::Draft { .. }
+                | Self::Attach { .. }
+                | Self::Detach { .. }
+        )
+    }
+
     pub fn while_locked(&self) -> WhileLocked {
         match self {
             Self::Lock
