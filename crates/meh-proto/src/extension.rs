@@ -17,6 +17,7 @@ mod kept;
 mod notes;
 mod npm;
 mod offered;
+mod options;
 mod package;
 mod page;
 mod panel;
@@ -44,6 +45,7 @@ pub use kept::Kept;
 pub use notes::{Notes, fits, has_room, may_note};
 pub use npm::{AtNpm, NpmPackage};
 pub use offered::{OfferedModel, version_in};
+pub use options::{Choice, Options};
 pub use package::Package;
 pub use page::{Page, PageOf};
 pub use panel::Panel;
@@ -61,7 +63,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 15;
+pub const API: u32 = 16;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -83,6 +85,7 @@ const SINCE_PROGRAMS_OF_OURS: u32 = 13;
 pub const SINCE_NPM: u32 = 13;
 const SINCE_COMMANDS_AT_NPM: u32 = 14;
 const SINCE_COMMANDS_AT_GITHUB: u32 = 15;
+const SINCE_OPTIONS: u32 = 16;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -91,6 +94,7 @@ pub struct Ours {
     pub panel: Option<Panel>,
     pub page: Option<Page>,
     pub settings: Option<Settings>,
+    pub options: Options,
     pub server: AroundServer,
     pub account: Option<Account>,
     pub commands: Commands,
@@ -116,6 +120,8 @@ struct Said {
     page: Option<Page>,
     #[serde(default)]
     settings: Option<Settings>,
+    #[serde(default)]
+    options: Options,
     #[serde(default)]
     server: AroundServer,
     #[serde(default)]
@@ -161,6 +167,7 @@ impl TryFrom<Spelled> for Ours {
             mut panel,
             mut page,
             settings,
+            options,
             mut server,
             account,
             agent,
@@ -197,6 +204,7 @@ impl TryFrom<Spelled> for Ours {
             panel,
             page,
             settings,
+            options,
             server,
             account,
             commands: commands.unwrap_or_default(),
@@ -313,6 +321,7 @@ impl Ours {
                 newest_command.unwrap_or_default(),
             ),
             (self.settings_write(), "settings_writes", SINCE_WRITES),
+            (!self.options.is_empty(), "options", SINCE_OPTIONS),
             (
                 self.page_of_its_account().is_some(),
                 "a page of an account",
@@ -391,6 +400,7 @@ impl Ours {
             self.scopes.is_all_known(),
             self.server.is_all_known(),
             command::are_named(&self.commands),
+            options::are_named(&self.options),
             self.use_git_of_their_account(),
             self.agent.as_ref().map_or(Ok(()), Agent::is_all_known),
         ];

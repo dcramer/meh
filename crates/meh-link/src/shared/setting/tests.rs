@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     api::{
         connectors::{ChangeConnector, NewConnector, RemoveConnector},
-        extensions::KeepExtension,
+        extensions::{KeepExtension, TurnOption},
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
         projects::RemoveProject,
@@ -521,6 +521,56 @@ fn an_extension_goes_with_what_was_chosen_for_it_each_time_later_than_before() {
     all.does(&kept("a"));
     all.does(&removed());
     assert!(all.state.extensions_gone["own:errors"] > first);
+}
+
+#[test]
+fn an_option_is_on_only_while_its_extension_has_it_and_is_on() {
+    let mut all = All::new();
+    let manifest = json!({"extensions": {"tools.meh": {
+        "api": 16, "options": {"auto_fix": {"name": "Auto-fix pull requests"}},
+    }}});
+    let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+    all.state.extensions.insert(GITHUB.to_owned(), kept);
+    let turned = |option: &str, on| TurnOption {
+        extension: GITHUB.parse().unwrap(),
+        option: option.to_owned(),
+        on,
+    };
+    assert!(!all.state.fixes_pull_requests());
+    let why = all.refuses(&turned("other", true));
+    assert_eq!(why, CantSet::Gone("option"));
+    let words = all.does(&turned(AUTO_FIX, true));
+    assert!(
+        words.starts_with("turned on \"Auto-fix pull requests\" of "),
+        "{words}"
+    );
+    assert!(all.state.fixes_pull_requests());
+    all.does(&turned(AUTO_FIX, false));
+    assert!(!all.state.fixes_pull_requests() && all.state.options_on.is_empty());
+
+    all.does(&turned(AUTO_FIX, true));
+    let without = json!({"extensions": {"tools.meh": {"api": 16}}});
+    all.does(&KeepExtension {
+        extension: GITHUB.to_owned(),
+        package: Package::new(without.to_string(), ""),
+    });
+    assert!(all.state.options_on.is_empty(), "it has none any more");
+    all.does(&KeepExtension {
+        extension: GITHUB.to_owned(),
+        package: Package::new(manifest.to_string(), ""),
+    });
+
+    all.does(&turned(AUTO_FIX, true));
+    all.does(&Change::RemoveExtension {
+        extension: GITHUB.to_owned(),
+    });
+    let why = all.refuses(&turned(AUTO_FIX, true));
+    assert_eq!(why, CantSet::Gone("option"));
+    all.does(&Change::TurnExtension {
+        extension: GITHUB.to_owned(),
+        on: true,
+    });
+    assert!(!all.state.fixes_pull_requests(), "it begins off again");
 }
 
 #[test]

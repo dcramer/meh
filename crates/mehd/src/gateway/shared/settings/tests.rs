@@ -146,6 +146,10 @@ fn some_of_each(state: &mut State) {
     state
         .pages_pinned
         .insert("own:agent".parse().unwrap(), false);
+    let options = ["auto_fix".to_owned()].into();
+    state
+        .options_on
+        .insert("own:agent".parse().unwrap(), options);
     state.diagnostics.share = Some(true);
     state.no_updates = true;
     state.no_basic_telemetry = true;
@@ -170,6 +174,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "where one runs",
         "where it sends threads",
         "that one's page isn't pinned",
+        "which of one's options are on",
         "diagnostics",
         "updates",
         "basic telemetry",

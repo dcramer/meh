@@ -160,6 +160,49 @@ impl Setting for PinPage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnOption {
+    pub extension: ExtensionId,
+    pub option: String,
+    pub on: bool,
+}
+
+endpoint!(TurnOption: PUT "/v2/extensions/{extension}/option" (extension), Admin => ());
+
+impl TurnOption {
+    fn named(&self, state: &State) -> Option<String> {
+        let kept = state.extensions.get(self.extension.as_str())?;
+        Some(kept.options().remove(&self.option)?.name)
+    }
+}
+
+impl Setting for TurnOption {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        if !self.on {
+            if let Some(its) = state.options_on.get_mut(&self.extension) {
+                its.remove(&self.option);
+            }
+            state.options_on.retain(|_, its| !its.is_empty());
+            return Ok(());
+        }
+        let id = self.extension.as_str();
+        let is_gone = state.extensions.contains_key(id) && self.named(state).is_none();
+        if is_gone || !state.has_on(id) {
+            return Err(CantSet::Gone("option"));
+        }
+        let its = state.options_on.entry(self.extension).or_default();
+        its.insert(self.option.clone());
+        Ok(())
+    }
+
+    fn describe(&self, state: &State) -> String {
+        let did = if self.on { "turned on" } else { "turned off" };
+        let option = self.named(state).unwrap_or_else(|| self.option.clone());
+        let name = state.extension_name(self.extension.as_str());
+        format!("{did} \"{option}\" of {name}")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddExtension {
     pub from: ExtensionFrom,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -374,6 +417,15 @@ impl Setting for KeepExtension {
         (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
         let is_on = state.has_on(&self.extension);
         let was_off_in_groups = is_on && state.starts_off_in_groups(&self.extension);
+        let has = kept.options();
+        for (_, on) in state
+            .options_on
+            .iter_mut()
+            .filter(|(id, _)| id.as_str() == self.extension)
+        {
+            on.retain(|option| has.contains_key(option));
+        }
+        state.options_on.retain(|_, on| !on.is_empty());
         state.keep_extension(&self.extension, kept);
         if was_off_in_groups {
             state.stays_off_in_groups(&self.extension);

@@ -7,7 +7,7 @@ use crate::now_ms;
 use meh_link::{
     api::{
         Index,
-        extensions::shown::{Button, Does, Gets, Page, Question},
+        extensions::shown::{Button, Choice, Does, Gets, Page, Question},
         settings::Change,
         updates::UpdateCommand,
     },
@@ -64,12 +64,23 @@ impl Shown {
             also_used_at: (!also.is_empty()).then(|| words::all(&also)),
             runs_on: its,
             gets: service.map_or_else(Vec::new, |its| self.gets(id, kept, &its)),
+            options: self.options_of(kept),
             may: does.as_ref().map(|does| does.may.clone()),
             brings: does.map(|does| does.brings).unwrap_or_default(),
             once_added: once_added(index, id),
             works: works_somewhere(index, id),
             agent,
         })
+    }
+
+    fn options_of(&self, kept: &Kept) -> Vec<Choice> {
+        let all = kept.options().into_iter().filter(|_| self.may_change);
+        let all = all.map(|(option, its)| Choice {
+            option,
+            name: its.name,
+            about: its.about,
+        });
+        all.collect()
     }
 
     fn removes(&self, extension: ExtensionId, name: &str) -> Button {

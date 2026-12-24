@@ -119,6 +119,37 @@ fn settings_that_write_need_settings_and_an_older_meh_gets_them_without() {
     assert!(older.has_settings() && !ours_in(&older.manifest).unwrap().settings_write());
 }
 
+#[test]
+fn an_older_meh_gets_one_without_its_options_and_each_needs_a_name() {
+    let its = |api: u32, options: Value| {
+        let panel = json!({"name": "Toy", "icon": "box"});
+        let its = json!({"api": api, "panel": panel, "options": options});
+        Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
+    };
+    let auto_fix = || json!({"auto_fix": {"name": "Auto-fix"}});
+    for (package, why) in [
+        (its(15, auto_fix()), r#""api": 16"#),
+        (
+            its(16, json!({"Auto fix": {"name": "Auto-fix"}})),
+            "lowercase",
+        ),
+        (its(16, json!({"auto_fix": {"name": " "}})), "needs a name"),
+        (
+            its(16, json!({"auto_fix": {"name": "A", "on": true}})),
+            "on",
+        ),
+    ] {
+        let said = package.is_all_known().unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+    let package = its(16, auto_fix());
+    assert_eq!(package.is_all_known(), Ok(()));
+    let kept = Kept::without_files(&package).with_files_of(&package);
+    assert_eq!(kept.options()["auto_fix"].name, "Auto-fix");
+    let older = kept.as_known_to(15).unwrap();
+    assert!(older.is_known_to(15) && older.options().is_empty());
+}
+
 fn with_a_page_of_its_account(also: Value) -> Package {
     let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
         "client": "1", "hosts": {"acme.dev": "Bearer"}});

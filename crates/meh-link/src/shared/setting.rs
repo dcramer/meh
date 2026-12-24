@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{GITHUB, McpServer, Profile, State, Whose};
+use super::{AUTO_FIX, GITHUB, McpServer, Profile, State, Whose};
 use crate::{api::extensions::RunsOn, seen};
 use meh_proto::{
     extension::{ExtensionId, is_own},
@@ -203,6 +203,16 @@ impl State {
         self.is_turned_off(GITHUB)
     }
 
+    pub fn fixes_pull_requests(&self) -> bool {
+        self.has_option_on(GITHUB, AUTO_FIX)
+    }
+
+    pub fn has_option_on(&self, id: &str, option: &str) -> bool {
+        let its = self.options_on.iter();
+        let mut its = its.filter(|(its, _)| its.as_str() == id);
+        self.has_on(id) && its.any(|(_, on)| on.contains(option))
+    }
+
     pub fn agent_is_off(&self, agent: Harness) -> bool {
         self.is_turned_off(agent.slug())
     }
@@ -273,6 +283,7 @@ impl State {
         self.extensions_used_in.remove(id);
         self.accounts.retain(|its, _| its.as_str() != id);
         self.destinations.retain(|its, _| its.as_str() != id);
+        self.options_on.retain(|its, _| its.as_str() != id);
         let mut had_choices = false;
         for project in self.projects.values_mut() {
             had_choices |= project.choices.remove(id).is_some();

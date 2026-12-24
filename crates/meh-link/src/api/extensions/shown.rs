@@ -194,6 +194,7 @@ pub struct Page {
     pub also_used_at: Option<String>,
     pub runs_on: Option<Where>,
     pub gets: Vec<Gets>,
+    pub options: Vec<Choice>,
     pub brings: Vec<Line>,
     pub may: Option<Vec<Line>>,
     pub once_added: OnceAdded,
@@ -229,6 +230,14 @@ pub enum NextStep {
     #[default]
     #[serde(other)]
     Waits,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choice {
+    pub option: String,
+    pub name: String,
+    pub about: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

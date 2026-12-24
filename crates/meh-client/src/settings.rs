@@ -5,7 +5,7 @@ use meh_link::{
     api::{
         connectors::{ChangeConnector, RemoveConnector},
         exports::RemoveExport,
-        extensions::PinPage,
+        extensions::{PinPage, TurnOption},
         members::{
             RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, SuspendDevice, TurnScope,
         },
@@ -74,6 +74,7 @@ wanted!(
     TurnKeysAgent,
     TurnKeysModels,
     PinPage,
+    TurnOption,
 );
 
 impl Wanted {

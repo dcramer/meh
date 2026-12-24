@@ -10,7 +10,7 @@ use meh_link::{
     hardware::{self, Hardware},
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Device, GITHUB, Profile},
+    shared::{AUTO_FIX, Device, GITHUB, Profile},
 };
 use meh_proto::{
     extension::{API, Package},
@@ -257,6 +257,16 @@ fn one_that_doesnt_work_is_still_known_by_its_name_and_says_what_it_needs() {
         let listed = Listed::of(id, &Kept::without_files(&package));
         assert_eq!((&*listed.name, listed.stands), (name, stands), "{id}");
     }
+}
+
+#[tokio::test]
+async fn githubs_page_offers_auto_fix_and_others_offer_nothing() {
+    let index = busy().await;
+    let shown = shown(&index, vec![]);
+    let options = |id: &str| shown.page(id.parse().unwrap()).unwrap().options;
+    let its: Vec<_> = options(GITHUB).into_iter().map(|its| its.option).collect();
+    assert_eq!(its, [AUTO_FIX]);
+    assert_eq!(options("sentry"), []);
 }
 
 type Named<'a> = (&'a str, &'a dyn Fn(&mut Index));

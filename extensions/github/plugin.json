@@ -5,10 +5,16 @@
   "homepage": "https://github.com/",
   "extensions": {
     "tools.meh": {
-      "api": 15,
+      "api": 16,
       "name": "GitHub",
       "icon": "github",
       "display": { "experimental": true },
+      "options": {
+        "auto_fix": {
+          "name": "Auto-fix pull requests",
+          "about": "If checks fail or there are conflicts, the agent fixes them by itself. Up to 3 tries."
+        }
+      },
       "account": {
         "authorize": "https://github.com/login/oauth/authorize",
         "token": "https://github.com/login/oauth/access_token",

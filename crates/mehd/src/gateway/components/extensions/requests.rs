@@ -22,7 +22,8 @@ use meh_link::{
         extensions::{
             AccountAnswer, AccountUser, AddExtension, CheckExtension, ExtensionFrom,
             GetAccountUser, GetDrawing, GetExtension, GetExtensionPackage, GetExtensions,
-            GetOfferedExtensions, OfferedExtensions, PinPage, ReadAccount, WriteToAccount, Written,
+            GetOfferedExtensions, OfferedExtensions, PinPage, ReadAccount, TurnOption,
+            WriteToAccount, Written,
             shown::{Another, Extensions, Page},
         },
         for_worker,
@@ -40,6 +41,7 @@ pub fn routes() -> Routes {
         .on(get_offers)
         .on(add_extension)
         .on(set::<PinPage>)
+        .on(set::<TurnOption>)
         .file(get_package)
         .file(get_drawing)
         .on(read_account)

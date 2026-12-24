@@ -179,6 +179,7 @@ impl State {
 }
 
 pub const GITHUB: &str = "github";
+pub const AUTO_FIX: &str = "auto_fix";
 pub const GITHUB_IS_OFF: &str = "GitHub was removed from meh. Add it under Settings > Extensions";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -643,6 +644,12 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub pages_pinned: BTreeMap<ExtensionId, bool>,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub options_on: BTreeMap<ExtensionId, BTreeSet<String>>,
     #[serde(
         default,
         deserialize_with = "in_an_app::known",

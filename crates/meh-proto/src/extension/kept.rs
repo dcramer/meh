@@ -1,7 +1,7 @@
 use super::{
-    API, Account, Agent, Api, Commands, Ours, Package, Provider, Runs, SINCE_ACCOUNT_PAGES,
-    SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_NAMED_PROVIDERS, SINCE_NPM,
-    SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service, ours_in,
+    API, Account, Agent, Api, Commands, Options, Ours, Package, Provider, Runs,
+    SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_NAMED_PROVIDERS,
+    SINCE_NPM, SINCE_OPTIONS, SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service, ours_in,
     spelling::{
         Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
         its_provider_says,
@@ -90,6 +90,9 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
     if api < SINCE_PROGRAMS_OF_OURS && ours.agent.as_ref().is_some_and(is_in_meh) {
         leaves_out("agent", "program");
     }
+    if api < SINCE_OPTIONS {
+        all.remove("options");
+    }
     let account = all.get_mut("account");
     let commands = account.and_then(|its| its.get_mut("commands"));
     if let Some(commands) = commands.and_then(Value::as_object_mut) {
@@ -166,6 +169,10 @@ impl Kept {
 
     pub fn has_settings(&self) -> bool {
         ours_in(&self.manifest).is_ok_and(|ours| ours.settings.is_some())
+    }
+
+    pub fn options(&self) -> Options {
+        ours_in(&self.manifest).map_or_else(|_| Options::new(), |ours| ours.options)
     }
 
     pub fn reads_its_account(&self) -> bool {

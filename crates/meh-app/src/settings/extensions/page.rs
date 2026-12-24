@@ -10,7 +10,10 @@ use gpui_kit::*;
 use meh_client::connectors;
 use meh_link::api::{
     exports::GoesTo,
-    extensions::shown::{self, Button, Gets, Page, Tone},
+    extensions::{
+        TurnOption,
+        shown::{self, Button, Choice, Gets, Page, Tone},
+    },
     work::{self, Key},
 };
 use meh_proto::extension::ExtensionId;
@@ -61,6 +64,7 @@ impl Shell {
             content.push(group(rows.chain(also)));
         }
         content.extend(self.where_and_by_whom(id, page, cx));
+        content.extend(self.options_of(id, page, cx));
         content.extend(self.profiles_of(id, cx));
         content.extend(self.render_its_view(id, window, cx));
         content.extend(self.where_threads_go(id, cx));
@@ -146,6 +150,30 @@ impl Shell {
             .child(group(rows))
             .children(trouble);
         Some(rows.into_any_element())
+    }
+
+    fn options_of(
+        &self,
+        id: ExtensionId,
+        page: &Page,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let state = &self.hub.read(cx).index.state;
+        let is_on = |it: &Choice| state.has_option_on(id.as_str(), &it.option);
+        let all: Vec<_> = page.options.iter().map(|it| (it, is_on(it))).collect();
+        let rows = all.into_iter().map(|(it, on)| {
+            let turn = TurnOption {
+                extension: id,
+                option: it.option.clone(),
+                on: !on,
+            };
+            let switch = ui::switch(it.option.clone(), it.name.clone(), on, cx)
+                .on_click(cx.listener(move |shell, _, _, cx| shell.change(turn.clone(), cx)));
+            let row = Row::new(it.name.clone()).detail(it.about.clone());
+            row.control(switch).render(cx)
+        });
+        let rows: Vec<_> = rows.collect();
+        (!rows.is_empty()).then(|| group(rows).into_any_element())
     }
 
     fn what_agents_get(&self, at: usize, it: &Gets, cx: &mut Context<Self>) -> Stateful<Div> {
