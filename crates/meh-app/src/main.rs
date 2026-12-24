@@ -263,19 +263,16 @@ fn follow_openings(openings: Option<Openings>, cx: &mut App) {
     };
     cx.spawn(async move |cx| {
         while let Some(opening) = openings.next().await {
-            cx.update(|cx| shell::come_back(None, cx));
+            cx.update(|cx| {
+                shell::come_back(None, cx);
+                cx.activate(true);
+            });
             opening.answer();
         }
     })
     .detach();
 }
 
-#[cfg(target_os = "macos")]
-fn only_one() -> Option<Option<Openings>> {
-    Some(None)
-}
-
-#[cfg(not(target_os = "macos"))]
 fn only_one() -> Option<Option<Openings>> {
     use meh_desktop::claim::{Claim, claim};
     if parse_mock().is_some() {
