@@ -13,6 +13,20 @@ fn allow(folder: &Path, mode: u32) {
     std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap();
 }
 
+fn files_of(account: &Path, session: &str) -> Vec<String> {
+    let entries = std::fs::read_dir(account).into_iter().flatten().flatten();
+    let within = entries.flat_map(|entry| {
+        let (path, name) = (entry.path(), entry.file_name());
+        let its = name.to_string_lossy().contains(session);
+        match its {
+            true => vec![path.display().to_string()],
+            false if path.is_symlink() => vec![],
+            false => files_of(&path, session),
+        }
+    });
+    within.collect()
+}
+
 async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
     let bench = Bench::pretend(harness, as_it_is).await;
     let (agents, worker) = bench.start();
@@ -49,7 +63,17 @@ async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
     }
     worker.stop().await;
     drop((worker, updates));
-    agents.forget(bench.profile, &first).await.unwrap();
+    if harness == Harness::Codex {
+        let gone = agents.forget(bench.profile, std::slice::from_ref(&first));
+        assert_eq!(gone.await.unwrap(), [""; 0], "it's still open");
+    }
+    bench.stops(thread).await;
+    let forgets = std::slice::from_ref(&first);
+    for _ in 0..2 {
+        let gone = agents.forget(bench.profile, forgets).await.unwrap();
+        assert_eq!(gone, forgets, "{harness:?}");
+    }
+    assert_eq!(files_of(&bench.account, &first), [""; 0]);
     drop(agents);
 
     let (_agents, worker) = bench.start();
@@ -71,6 +95,13 @@ async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
     );
     assert_eq!(told.count(), 1);
     worker.delete(thread).await.unwrap();
+    let left = || worker.look_up(|reads| reads.sessions_left()).unwrap();
+    let all: Vec<_> = left().into_iter().map(|(_, left)| left).collect();
+    assert_eq!(all.len(), 2, "{all:?}");
+    let gone = worker.forget_sessions(bench.profile, &all).await.unwrap();
+    assert_eq!(gone, all);
+    assert_eq!(left(), []);
+    assert_eq!(files_of(&bench.account, &second), [""; 0]);
 }
 
 #[test]

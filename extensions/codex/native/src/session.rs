@@ -331,6 +331,11 @@ const NO_SHELL_SETUP: [&str; 4] = [
     "-c",
     "features.shell_snapshot=false",
 ];
+const IS_NOT_THERE: [&str; 3] = [
+    "no rollout found for thread id",
+    "thread not found",
+    "invalid thread id",
+];
 const SAYS_WHAT_SKILLS_ARE_FOR: [&str; 2] = ["-c", "features.omit_skill_descriptions=false"];
 
 pub fn spawn(
@@ -379,6 +384,16 @@ pub fn spawn(
     let mut child = command.spawn()?;
     rpc::log_errors("Codex", &mut child);
     Ok(child)
+}
+
+pub async fn forget(peer: &Peer, session: &str) -> Result<()> {
+    let asked = json!({"threadId": session});
+    match peer.request("thread/delete", asked).await {
+        Err(RpcError::Refused(_, why, _)) if IS_NOT_THERE.iter().any(|it| why.starts_with(it)) => {
+            Ok(())
+        }
+        deleted => Ok(deleted.map(drop)?),
+    }
 }
 
 pub async fn initialize(peer: &Peer, api_key: Option<&str>) -> Result<()> {

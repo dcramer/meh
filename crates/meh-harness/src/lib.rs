@@ -363,6 +363,14 @@ pub trait Probes: Send + Sync {
         sign_in: &'a SignInSpec,
         session: &'a str,
     ) -> Reply<'a, Option<Files>>;
+    fn forget<'a>(
+        &'a self,
+        _: &'a dyn Shop,
+        _: &'a SignInSpec,
+        _sessions: &'a [String],
+    ) -> Reply<'a, Option<Vec<String>>> {
+        Box::pin(async { Ok(None) })
+    }
     fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck>;
     fn stop(&self) -> Work<()>;
 }

@@ -4,7 +4,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { Refused, SESSION_GONE } from './asked.mjs';
-import { EFFORTS, apiOf, environmentFor, fileOf, settingsFor } from './settings.mjs';
+import { EFFORTS, apiOf, environmentFor, fileOf, filesOf, settingsFor } from './settings.mjs';
 
 const runs = promisify(execFile);
 const LARGEST = 16 * 1024 * 1024;
@@ -57,8 +57,7 @@ export class Probe {
   }
 
   files({ session }) {
-    const file = fileOf(this.#at.keeps_in, session);
-    return { records: file ? [file] : [], leftovers: [] };
+    return filesOf(this.#at.keeps_in, session);
   }
 
   close() {

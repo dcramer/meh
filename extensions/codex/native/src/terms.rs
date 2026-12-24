@@ -38,6 +38,7 @@ pub const RULES: Rules = &[
             "config.notify",
         ],
     ),
+    ("thread/delete", &["threadId"]),
     (
         "thread/turns/list",
         &["threadId", "limit", "cursor", "itemsView"],

@@ -53,6 +53,7 @@ impl Programs {
 
 const ONLY_ON_THE_HOST: &str = "a session in a sandbox can't be asked yet";
 const ANSWERS_WITHIN: Duration = Duration::from_secs(120);
+const FORGETS_WITHIN: Duration = Duration::from_secs(30);
 
 pub struct Agents {
     shop: OneShotShop,
@@ -194,6 +195,26 @@ impl Agents {
         });
         let brought = brought.await.map_err(|error| error.to_string())?;
         brought.map_err(|why| may_still_be_there(harness, &why))
+    }
+
+    async fn forget_files(
+        &self,
+        harness: Harness,
+        sign_in: &SignInSpec,
+        session: &str,
+    ) -> Result<(), String> {
+        let probe = self.probes.of(harness);
+        let files = probe.files_of(&self.shop, sign_in, session);
+        let files = tokio::time::timeout(FORGETS_WITHIN, files).await;
+        let files = files.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))?;
+        let (folder, session) = (self.folder(harness, sign_in), session.to_owned());
+        let deleted = meh_telemetry::blocking(move || match files {
+            Some(Files { records, leftovers }) => {
+                sessions::delete(records.into_iter().chain(leftovers))
+            }
+            None => sessions::forget(&*on_device(harness), &folder, &session),
+        });
+        deleted.await.map_err(|error| error.to_string())?
     }
 
     async fn why_unreadable(
@@ -451,25 +472,23 @@ impl Catalog for Agents {
         }
     }
 
-    fn forget<'a>(&'a self, profile: ProfileId, session: &'a str) -> Reply<'a, ()> {
+    fn forget<'a>(&'a self, profile: ProfileId, sessions: &'a [String]) -> Reply<'a, Vec<String>> {
         Box::pin(async move {
-            let signed_out = || self.signed_out.lock().unwrap().get(&profile).cloned();
-            let Some((harness, sign_in)) = self.profile(profile).ok().or_else(signed_out) else {
-                return Ok(());
-            };
+            let (harness, sign_in) = self.profile(profile)?;
             let probe = self.probes.of(harness);
-            let files = probe.files_of(&self.shop, &sign_in, session);
-            let files = tokio::time::timeout(ANSWERS_WITHIN, files).await;
-            let files = files.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))?;
-            let (folder, session) = (self.folder(harness, &sign_in), session.to_owned());
-            let usual = self.accounts(harness).settings_folder();
-            let deleted = meh_telemetry::blocking(move || {
-                if let Some(Files { records, leftovers }) = files {
-                    return sessions::delete(records.into_iter().chain(leftovers));
+            if let Some(gone) = probe.forget(&self.shop, &sign_in, sessions).await? {
+                return Ok(gone);
+            }
+            let mut gone = vec![];
+            for session in sessions {
+                match self.forget_files(harness, &sign_in, session).await {
+                    Ok(()) => gone.push(session.clone()),
+                    Err(error) => {
+                        tracing::warn!("exception.message" = %error, "couldn't delete a session's files");
+                    }
                 }
-                sessions::forget(&*on_device(harness), &usual, &folder, &session);
-            });
-            deleted.await.map_err(|error| error.to_string())
+            }
+            Ok(gone)
         })
     }
 

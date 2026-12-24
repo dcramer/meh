@@ -11,7 +11,7 @@ mod repaired;
 #[cfg(test)]
 mod saved;
 mod search;
-mod sessions;
+pub mod sessions;
 mod smaller;
 mod things;
 pub mod tidying;
@@ -116,7 +116,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 48] = [
+pub const STEPS: [Step; 49] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -203,6 +203,7 @@ pub const STEPS: [Step; 48] = [
          ) STRICT;",
     ),
     Step::Sql(sessions::STEP),
+    Step::Sql(sessions::OUTLIVE_THEIR_THREAD),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "

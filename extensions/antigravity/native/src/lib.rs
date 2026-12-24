@@ -153,8 +153,10 @@ impl Spare {
             if let Some(process) = process {
                 process.end().await;
             }
-            if let Some(session) = session {
-                sessions::forget(&OnDevice, &Accounts.settings_folder(), &settings, &session);
+            if let Some(session) = session
+                && let Err(error) = sessions::forget(&OnDevice, &settings, &session)
+            {
+                tracing::warn!("exception.message" = %error, "couldn't delete a session that was just to ask");
             }
         }
     }

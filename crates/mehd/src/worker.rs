@@ -28,6 +28,7 @@ use crate::{
         Local, Reader, Reads, SavedToolCall, Store, StoreError,
         connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
+        sessions::Left,
     },
 };
 use meh_link::{
@@ -1775,6 +1776,17 @@ impl Worker {
 
     pub async fn forget_folder(&self, thread: ThreadId, now_ms: u64) -> Result<()> {
         self.ask(thread, Command::Forget { now_ms }).await
+    }
+
+    pub async fn forget_sessions(&self, profile: ProfileId, left: &[Left]) -> Result<Vec<Left>> {
+        let sessions: Vec<_> = left.iter().map(|its| its.session.clone()).collect();
+        let gone = self.shared.catalog.forget(profile, &sessions).await;
+        let gone = gone.map_err(WorkerError::Agent)?;
+        let gone = left.iter().filter(|its| gone.contains(&its.session));
+        let gone: Vec<_> = gone.cloned().collect();
+        let forgets = |store: &mut Store| gone.iter().try_for_each(|its| store.has_forgotten(its));
+        self.shared.store.with(forgets)?;
+        Ok(gone)
     }
 
     pub(super) async fn let_go_of_some(&self, thread: ThreadId) -> Result<bool> {

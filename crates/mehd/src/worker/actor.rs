@@ -1156,13 +1156,6 @@ impl Actor {
         self.happened(ends);
         self.forget_secrets();
         self.habitat().discard().await?;
-        if matches!(self.local.lives_in, LivesIn::Host | LivesIn::Folder)
-            && let Some(session) = self.local.session.clone()
-        {
-            let (catalog, profile) = (self.shared.catalog.clone(), self.summary.profile);
-            let deleted = catalog.forget(profile, &session).await;
-            log_error("couldn't delete an agent's session", deleted);
-        }
         let delete = |store: &mut Store| store.delete(self.thread, now_ms());
         let told = self.shared.store.with(delete)?;
         self.shared.tell(told);

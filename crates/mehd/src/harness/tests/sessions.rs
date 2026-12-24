@@ -37,6 +37,7 @@ fn only_that_sessions_files_go() {
             format!("projects/-home-dana-api/{id}.jsonl"),
             format!("projects/-home-dana-api/{id}/subagents/one.jsonl"),
             format!("file-history/{id}/a@v1"),
+            format!("telemetry/1p_failed_events.{id}.0b1e6f2c.json"),
             format!("sessions/2026/04/19/rollout-2026-04-19T09-09-32-{id}.jsonl"),
             format!("antigravity-cli/conversations/{id}.db"),
             format!("antigravity-cli/brain/{id}/plan.md"),
@@ -45,13 +46,13 @@ fn only_that_sessions_files_go() {
         }
     }
     write(&folder, "history.jsonl");
-    forget(&*on_device(Harness::ClaudeCode), &folder, &folder, "019d");
-    assert_eq!(left(&folder).len(), 13);
-    forget(&*on_device(Harness::ClaudeCode), &folder, &folder, OWN);
-    forget(&*on_device(Harness::Codex), &folder, &folder, OWN);
-    forget(&*on_device(Harness::Antigravity), &folder, &folder, OWN);
+    forget(&*on_device(Harness::ClaudeCode), &folder, "019d").unwrap();
+    assert_eq!(left(&folder).len(), 15);
+    forget(&*on_device(Harness::ClaudeCode), &folder, OWN).unwrap();
+    forget(&*on_device(Harness::Codex), &folder, OWN).unwrap();
+    forget(&*on_device(Harness::Antigravity), &folder, OWN).unwrap();
     let left = left(&folder);
-    assert_eq!(left.len(), 7, "{left:?}");
+    assert_eq!(left.len(), 8, "{left:?}");
     assert!(left.iter().all(|path| !path.contains(OWN)), "{left:?}");
 }
 
@@ -154,7 +155,7 @@ fn a_session_thats_here_goes_on_whatever_is_wrong_in_the_persons_folder() {
     write(&theirs, &path);
     let own = ours.join("projects/-home-dana-api");
     allows(&own, 0o0);
-    forget(&*on_device(Harness::ClaudeCode), &theirs, &ours, OWN);
+    assert!(forget(&*on_device(Harness::ClaudeCode), &ours, OWN).is_err());
     allows(&own, 0o700);
     assert!(theirs.join(&path).is_file(), "it couldn't tell if it came");
 }
@@ -179,11 +180,11 @@ fn a_session_that_came_along_only_goes_from_mehs_own_folder() {
     let path = format!("projects/-home-dana-api/{OWN}.jsonl");
     write(&theirs, &path);
     write(&ours, &path);
-    forget(&*on_device(Harness::ClaudeCode), &theirs, &ours, OWN);
-    assert_eq!(left(&ours), [""; 0]);
-    assert_eq!(left(&theirs), [&*path], "the person's own copy");
-    forget(&*on_device(Harness::ClaudeCode), &theirs, &ours, OWN);
-    assert_eq!(left(&theirs), [""; 0], "it never came along");
+    for _ in 0..2 {
+        forget(&*on_device(Harness::ClaudeCode), &ours, OWN).unwrap();
+        assert_eq!(left(&ours), [""; 0]);
+        assert_eq!(left(&theirs), [&*path], "the person's own copy");
+    }
 }
 
 #[cfg(unix)]

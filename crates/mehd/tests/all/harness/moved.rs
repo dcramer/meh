@@ -65,6 +65,10 @@ async fn goes_on_in_mehs_own_folder(harness: Harness) {
     assert_eq!(records(&theirs, &first), none, "{harness:?}");
     assert!(!records(&bench.account, &first).is_empty(), "{harness:?}");
     worker.delete(thread).await.unwrap();
+    let left = worker.look_up(|reads| reads.sessions_left()).unwrap();
+    let left: Vec<_> = left.into_iter().map(|(_, left)| left).collect();
+    let gone = worker.forget_sessions(bench.profile, &left).await.unwrap();
+    assert_eq!((gone.len(), &gone), (1, &left), "{harness:?}");
     worker.stop().await;
     assert_eq!(records(&bench.account, &first), none, "{harness:?}");
 }

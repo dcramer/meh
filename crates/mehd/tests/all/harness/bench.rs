@@ -224,6 +224,12 @@ impl Bench {
         self.installer().ready(self.harness).unwrap().path
     }
 
+    pub async fn stops(&self, thread: ThreadId) {
+        let runners = self.runners.known.lock().unwrap().last().cloned();
+        let runtime = runners.unwrap().runtime();
+        runtime.stop_processes(&[thread], None).await.unwrap();
+    }
+
     pub fn start(&self) -> (Arc<Agents>, Worker) {
         self.start_with(Limits::default())
     }

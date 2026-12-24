@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const WORD = 'MEH_WORD';
@@ -37,8 +37,10 @@ export const environmentFor = (provider) => {
   return { ...environment, PI_OFFLINE: '1', ...(provider ? { [WORD]: provider.word } : {}) };
 };
 
+const runningIn = (keepsIn, session) => join(keepsIn, 'running', session);
+
 export const settingsFor = (session, { keeps_in: keepsIn, provider, servers = [] }) => {
-  const at = join(keepsIn, 'running', session);
+  const at = runningIn(keepsIn, session);
   rmSync(at, { recursive: true, force: true });
   mkdirSync(at, { recursive: true, mode: 0o700 });
   const write = (name, what) => writeFileSync(join(at, name), JSON.stringify(what), { mode: 0o600 });
@@ -62,10 +64,16 @@ export const sessionsIn = (keepsIn) => {
   return at;
 };
 
-export const fileOf = (keepsIn, session) => {
-  if (!ID.test(session)) return null;
+const recordsOf = (keepsIn, session) => {
+  if (!ID.test(session)) return [];
   const at = sessionsIn(keepsIn);
   const all = readdirSync(at, { recursive: true });
-  const its = all.find((name) => name.endsWith(`_${session}.jsonl`));
-  return its ? join(at, its) : null;
+  return all.filter((name) => name.endsWith(`_${session}.jsonl`)).map((name) => join(at, name));
 };
+
+export const fileOf = (keepsIn, session) => recordsOf(keepsIn, session)[0] ?? null;
+
+export const filesOf = (keepsIn, session) => ({
+  records: recordsOf(keepsIn, session),
+  leftovers: ID.test(session) ? [runningIn(keepsIn, session)].filter((path) => existsSync(path)) : [],
+});

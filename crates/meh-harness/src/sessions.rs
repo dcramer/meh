@@ -142,35 +142,28 @@ fn is_gone(path: &Path) -> io::Result<()> {
     }
 }
 
-pub fn forget(its: &dyn OnDevice, usual: &Path, folder: &Path, session: &str) {
+pub fn forget(its: &dyn OnDevice, folder: &Path, session: &str) -> Result<(), String> {
     if !is_whole(session) {
-        return;
+        return Ok(());
     }
     let search = Search::default();
-    let records = |folder| its.records(&search, folder, session);
-    let own = records(folder);
-    let is_sure = search.trouble.borrow().is_none();
-    let never_came = is_sure && own.is_empty() && usual != folder;
-    let theirs = if never_came {
-        records(usual)
-    } else {
-        Vec::new()
-    };
-    let left_in = |folder| its.leftovers(&search, folder, session);
-    let theirs_left = match theirs.is_empty() {
-        true => vec![],
-        false => left_in(usual),
-    };
-    let all = own.into_iter().chain(left_in(folder));
-    delete(all.chain(theirs).chain(theirs_left));
+    let records = its.records(&search, folder, session);
+    let leftovers = its.leftovers(&search, folder, session);
+    let deleted = delete(records.into_iter().chain(leftovers));
+    deleted.and(search.trouble())
 }
 
-pub fn delete(files: impl IntoIterator<Item = PathBuf>) {
+pub fn delete(files: impl IntoIterator<Item = PathBuf>) -> Result<(), String> {
+    let mut deleted = Ok(());
     for path in files {
-        if let Err(error) = is_gone(&path) {
-            tracing::warn!("exception.message" = %error, "couldn't delete a session's file");
+        match is_gone(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                deleted = deleted.and(Err(format!("{}: {error}", path.display())));
+            }
+            _ => {}
         }
     }
+    deleted
 }
 
 pub fn why_unreadable(its: &dyn OnDevice, folder: &Path, session: &str) -> Option<String> {

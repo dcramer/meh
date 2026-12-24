@@ -387,6 +387,10 @@ test('it answers without a session, and knows what one has heard', { skip: !prog
   const none = '00000000-0000-4000-8000-000000000000';
   await assert.rejects(probe.asks('what_it_heard', { session: none, messages: [] }), { code: 2 });
   assert.deepEqual(await probe.asks('files', { session: none }), { records: [], leftovers: [] });
+  const left = join(keeps_in, 'running', none);
+  mkdirSync(left);
+  assert.deepEqual(await probe.asks('files', { session: none }), { records: [], leftovers: [left] });
+  rmSync(left, { recursive: true });
 
   down = { status: 401, message: 'that key is no good' };
   await assert.rejects(probe.asks('ask', { text: 'name this', choice }), /that key is no good/);

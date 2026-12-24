@@ -112,8 +112,8 @@ pub trait Catalog: Send + Sync {
     fn node(&self) -> Reply<'_, PathBuf> {
         Box::pin(async { Ok("node".into()) })
     }
-    fn forget<'a>(&'a self, _: ProfileId, _session: &'a str) -> Reply<'a, ()> {
-        Box::pin(async { Ok(()) })
+    fn forget<'a>(&'a self, _: ProfileId, sessions: &'a [String]) -> Reply<'a, Vec<String>> {
+        Box::pin(async { Ok(sessions.to_vec()) })
     }
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;
     fn sign_in_words(&self, _: ThreadId, _: ProfileId, _device: &str) -> String {

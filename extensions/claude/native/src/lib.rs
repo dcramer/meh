@@ -229,7 +229,11 @@ impl meh_harness::OnDevice for OnDevice {
     fn leftovers(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
         let own = BY_SESSION.map(|kind| search.inside(&folder.join(kind)));
         let own = own.into_iter().flatten();
-        own.filter(|path| starts_with(path, session)).collect()
+        let own = own.filter(|path| starts_with(path, session));
+        let unsent = search.inside(&folder.join("telemetry"));
+        let unsent = unsent.into_iter();
+        own.chain(unsent.filter(|path| name(path).contains(session)))
+            .collect()
     }
 }
 

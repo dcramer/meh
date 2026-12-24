@@ -29,8 +29,11 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::timeout};
+
+const FORGETS_WITHIN: Duration = Duration::from_secs(30);
 
 pub const AGENT: Native = Native {
     of: Harness::Codex,
@@ -383,6 +386,50 @@ impl ProbesTrait for Probes {
         _: &'a str,
     ) -> Reply<'a, Option<Files>> {
         meh_harness::its_files_are_known()
+    }
+
+    fn forget<'a>(
+        &'a self,
+        shop: &'a dyn Shop,
+        sign_in: &'a SignInSpec,
+        sessions: &'a [String],
+    ) -> Reply<'a, Option<Vec<String>>> {
+        Box::pin(async move {
+            let program = shop.ready(Harness::Codex)?;
+            let without_a_key = SignInSpec {
+                api_key: None,
+                ..sign_in.clone()
+            };
+            let mut process = session::spawn(
+                &program.path,
+                &without_a_key,
+                &std::env::temp_dir(),
+                None,
+                &[],
+                shop.path().as_deref(),
+            )
+            .map_err(|error| format!("couldn't start Codex: {error}"))?;
+            let (stdout, stdin) = pipes(&mut process)?;
+            let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
+            let process = Process::of(&program, process);
+            let forgets = async {
+                timeout(FORGETS_WITHIN, session::initialize(&peer, None)).await??;
+                let mut gone = vec![];
+                for session in sessions {
+                    match timeout(FORGETS_WITHIN, session::forget(&peer, session)).await {
+                        Ok(Ok(())) => gone.push(session.clone()),
+                        Ok(Err(error)) => {
+                            tracing::warn!("exception.message" = %error, "Codex keeps a session");
+                        }
+                        Err(_) => tracing::warn!("Codex took too long to delete a session"),
+                    }
+                }
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(gone)
+            };
+            let gone = forgets.await.map_err(|error| error.to_string());
+            process.end().await;
+            Ok(Some(gone?))
+        })
     }
 
     fn stop(&self) -> meh_harness::Work<()> {

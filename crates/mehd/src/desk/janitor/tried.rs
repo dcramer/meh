@@ -38,6 +38,10 @@ impl<K: Eq + Hash> Tried<K> {
         times.is_some_and(|it| now.saturating_duration_since(it.last) < TRIES_AGAIN_AFTER)
     }
 
+    pub fn was_tried(&self, what: &K) -> bool {
+        self.0.contains_key(what)
+    }
+
     pub fn may_still_work(&self, what: &K, now: Instant) -> bool {
         let times = self.0.get(what);
         times.is_some_and(|it| now.saturating_duration_since(it.first) < GIVES_UP_AFTER)

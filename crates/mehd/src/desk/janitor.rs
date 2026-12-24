@@ -3,6 +3,7 @@ mod branches;
 mod cleaned;
 mod leftovers;
 mod measuring;
+mod sessions;
 mod snapshots;
 mod tried;
 mod worktrees;
@@ -10,6 +11,7 @@ mod worktrees;
 use crate::{
     desk::{Desk, extensions::Leftover},
     log_error, now_ms,
+    store::sessions::Left,
     worker::WorkerError,
 };
 pub use measuring::{Owners, Part};
@@ -38,6 +40,7 @@ enum Chore {
     DeleteWhatsLeft,
     DropMergedBranches,
     ForgetSnapshots,
+    ForgetSessions,
     NoteWhatCameBack,
     CleanChats,
     CleanRooms,
@@ -55,11 +58,12 @@ impl Chore {
         Self::FindStale,
         Self::MeasureFolders,
     ];
-    const SLOW: [Self; 10] = [
+    const SLOW: [Self; 11] = [
         Self::CleanWorktrees,
         Self::DeleteWhatsLeft,
         Self::DropMergedBranches,
         Self::ForgetSnapshots,
+        Self::ForgetSessions,
         Self::NoteWhatCameBack,
         Self::CleanChats,
         Self::CleanRooms,
@@ -93,6 +97,7 @@ impl Chore {
             Self::DeleteWhatsLeft => "couldn't delete what's left of worktrees",
             Self::DropMergedBranches => "couldn't delete merged branches",
             Self::ForgetSnapshots => "couldn't delete old snapshots",
+            Self::ForgetSessions => "couldn't delete agents' sessions",
             Self::NoteWhatCameBack => "couldn't note what came back",
             Self::CleanChats => "couldn't clean up after chats",
             Self::CleanRooms => "couldn't clean up old sandboxes",
@@ -110,6 +115,7 @@ struct Janitor {
     due: Due,
     worktrees: Tried<worktrees::Attempt>,
     extensions: Tried<Leftover>,
+    sessions: Tried<Left>,
 }
 
 impl Janitor {
@@ -122,6 +128,7 @@ impl Janitor {
             due: Due::default(),
             worktrees: Tried::default(),
             extensions: Tried::default(),
+            sessions: Tried::default(),
         }
     }
 
@@ -162,6 +169,7 @@ impl Janitor {
             Chore::DeleteWhatsLeft => desk.delete_whats_left().await,
             Chore::DropMergedBranches => desk.drop_merged_branches().await,
             Chore::ForgetSnapshots => desk.forget_snapshots(&mut self.due).await,
+            Chore::ForgetSessions => desk.forget_sessions(&mut self.sessions).await,
             Chore::NoteWhatCameBack => desk.note_what_came_back(),
             Chore::CleanChats => desk.clean_chats().await,
             Chore::CleanRooms => desk.clean_rooms().await,
