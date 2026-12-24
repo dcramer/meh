@@ -5,7 +5,7 @@ use meh_link::{
     names::{self, CONNECTS_WITHIN, Names},
     pretend, tls,
 };
-use reqwest::{Client, ClientBuilder, redirect::Policy};
+use reqwest::{Client, ClientBuilder, Response, redirect::Policy};
 use std::{ffi::OsString, fmt, net::SocketAddr, time::Duration};
 use tokio::net::TcpStream;
 use url::{Host, Url};
@@ -29,6 +29,17 @@ pub fn is_usual(url: &Url) -> bool {
         && url.username().is_empty()
         && url.password().is_none()
         && matches!(url.host(), Some(Host::Domain(_)))
+}
+
+pub async fn at_most(most: usize, mut reply: Response) -> Option<Vec<u8>> {
+    let mut bytes = vec![];
+    while let Some(chunk) = reply.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > most {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(bytes)
 }
 
 #[derive(Clone)]

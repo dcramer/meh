@@ -1,9 +1,11 @@
 use crate::{
     gateway::shared::signing_in::{comes_back_to_this_device, random},
+    internet::at_most,
     now_ms,
 };
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -16,6 +18,7 @@ const USE_PLAN: &str = "chatgpt.tokens.use.direct";
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 const SOONEST_MS: u64 = 60 * 1000;
+const LARGEST: usize = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -167,6 +170,7 @@ impl OpenAi {
 
     pub fn new(at: String, host: String) -> Self {
         let http = meh_link::tls::internet().timeout(Duration::from_secs(30));
+        let http = http.redirect(Policy::none());
         Self(Arc::new(Inner {
             http: http.build().expect("the client's settings are fixed"),
             at,
@@ -202,7 +206,7 @@ impl OpenAi {
         if !reply.status().is_success() {
             return Err(Error::Unreachable);
         }
-        let bytes = reply.bytes().await.map_err(|_| Error::Unreachable)?;
+        let bytes = at_most(LARGEST, reply).await.ok_or(Error::Unreachable)?;
         serde_json::from_slice(&bytes).map_err(|_| Error::Unreachable)
     }
 
@@ -354,7 +358,7 @@ impl OpenAi {
         let endpoints = self.endpoints().await?;
         let reply = self.post(&endpoints.token_endpoint, form(fields)).await?;
         let status = reply.status();
-        let bytes = reply.bytes().await.map_err(|_| Error::Unreachable)?;
+        let bytes = at_most(LARGEST, reply).await.ok_or(Error::Unreachable)?;
         if status.is_success() {
             return serde_json::from_slice(&bytes).map_err(|_| Error::Unreachable);
         }
@@ -392,7 +396,10 @@ impl OpenAi {
                 || audience
                     .as_array()
                     .is_some_and(|all| all.iter().any(|one| one == client));
-            let ends = claims["exp"].as_u64().unwrap_or_default() + 60;
+            let ends = claims["exp"]
+                .as_u64()
+                .unwrap_or_default()
+                .saturating_add(60);
             ours && claims["iss"] == endpoints.issuer.as_str() && ends > now_ms() / 1000
         }))
     }
@@ -403,7 +410,7 @@ fn tokens(granted: Granted, before: Option<String>) -> Result<Tokens> {
     Ok(Tokens {
         access: granted.access_token,
         refresh: refresh.ok_or_else(|| refused("ChatGPT didn't let meh stay signed in"))?,
-        ends_ms: now_ms() + granted.expires_in * 1000,
+        ends_ms: now_ms().saturating_add(granted.expires_in.saturating_mul(1000)),
     })
 }
 

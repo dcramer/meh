@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     gateway::shared::signing_in::{comes_back_to_this_device, random},
-    internet::Internet,
+    internet::{Internet, at_most},
     mcp::Token,
     now_ms,
     proxy::same_place_only,
@@ -1000,15 +1000,8 @@ async fn post(
         .map_err(|_| unreachable(&at))
 }
 
-async fn read<T: DeserializeOwned>(mut reply: reqwest::Response) -> Option<T> {
-    let mut bytes = vec![];
-    while let Some(chunk) = reply.chunk().await.ok()? {
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() > LARGEST {
-            return None;
-        }
-    }
-    serde_json::from_slice(&bytes).ok()
+async fn read<T: DeserializeOwned>(reply: reqwest::Response) -> Option<T> {
+    serde_json::from_slice(&at_most(LARGEST, reply).await?).ok()
 }
 
 fn form(fields: &[(&str, &str)]) -> String {

@@ -8,6 +8,7 @@ use aws_lc_rs::{
 use axum::{
     Json, Router,
     http::StatusCode,
+    response::{IntoResponse, Redirect},
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -39,6 +40,8 @@ struct Seen {
     is_over: bool,
     is_down: bool,
     slow: BTreeSet<String>,
+    expires_in: Option<u64>,
+    leads_on: bool,
 }
 
 #[derive(Clone)]
@@ -79,12 +82,23 @@ impl Pretend {
         let keys = json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": "AQAB"}]});
         let says = |it: Value| get(async move || Json(it.clone()));
         let (grants, ends) = (openai.clone(), openai.clone());
-        let grants = post(async move |body: String| grants.grants(&fields(&body)).await);
+        let elsewhere = post({
+            let grants = openai.clone();
+            async move |body: String| grants.grants(&fields(&body)).await
+        });
+        let grants = post(async move |body: String| {
+            let leads_on = grants.seen.lock().unwrap().leads_on;
+            match leads_on {
+                true => Redirect::temporary("/elsewhere").into_response(),
+                false => grants.grants(&fields(&body)).await.into_response(),
+            }
+        });
         let ends = post(async move |body: String| ends.revokes(&fields(&body)));
         let router = Router::new()
             .route("/.well-known/openid-configuration", says(places))
             .route("/keys", says(keys))
             .route("/token", grants)
+            .route("/elsewhere", elsewhere)
             .route("/revoke", ends);
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         openai
@@ -123,7 +137,7 @@ impl Pretend {
         let granted = json!({
             "access_token": format!("access-{number}"),
             "refresh_token": format!("refresh-{number}"),
-            "expires_in": 3600,
+            "expires_in": seen.expires_in.unwrap_or(3600),
             "id_token": self.signs(&client, &seen),
             "scope": "openid chatgpt.tokens.use.direct",
         });
@@ -690,4 +704,19 @@ async fn one_that_couldnt_be_ended_is_ended_after_a_restart_unless_thats_too_lat
     let left = async || after.core().secrets.to_end().len();
     meh_testing::until(left, |left| *left == 0).await;
     office.openai.until_revoked(&["refresh-1"]).await;
+}
+
+#[tokio::test]
+async fn a_refresh_token_is_never_sent_on_and_a_time_without_end_is_fine() {
+    let openai = Pretend::starts().await;
+    let its = OpenAi::new(openai.at.clone(), "host".into());
+    let mut session = openai.session("oaiapp_1", 1, now_ms());
+    openai.set(|seen| seen.expires_in = Some(u64::MAX));
+    its.renew(&mut session).await.unwrap();
+    assert_eq!(session.next_ms(now_ms()), Some(u64::MAX - 20 * 60 * 1000));
+
+    openai.set(|seen| seen.leads_on = true);
+    let renewed = its.renew(&mut session).await;
+    assert!(renewed.is_err());
+    assert_eq!(openai.renewals().len(), 1);
 }

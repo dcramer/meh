@@ -11,6 +11,7 @@ use crate::{
         },
         shared::sign_ins,
     },
+    internet::at_most,
     now_ms,
 };
 use meh_link::{
@@ -24,6 +25,7 @@ use reqwest::{
 };
 
 const LONGEST_REASON: usize = 200;
+const LARGEST_ANSWER: usize = 4 * 1024;
 
 pub(super) struct Sender {
     http: reqwest::Client,
@@ -112,12 +114,12 @@ impl Sender {
         })?;
         let status = said.status();
         if status.is_success() {
-            self.took(&said.bytes().await.unwrap_or_default());
+            self.took(&at_most(LARGEST_ANSWER, said).await.unwrap_or_default());
             return Ok(());
         }
         let wait = said.headers().get(RETRY_AFTER).and_then(|wait| {
             let seconds: u64 = wait.to_str().ok()?.trim().parse().ok()?;
-            Some(now_ms() + seconds * 1000)
+            Some(now_ms().saturating_add(seconds.saturating_mul(1000)))
         });
         Err(match status {
             StatusCode::TOO_MANY_REQUESTS => Trouble::ForNow {
@@ -139,7 +141,8 @@ impl Sender {
                 Trouble::WithThis(format!("some of a turn was too large for {host}"))
             }
             _ => {
-                let why = said.text().await.unwrap_or_default();
+                let why = at_most(LARGEST_ANSWER, said).await.unwrap_or_default();
+                let why = self.without_the_key(&String::from_utf8_lossy(&why));
                 let why = why.lines().next().unwrap_or_default().trim();
                 let why = &why[..why.floor_char_boundary(LONGEST_REASON)];
                 let said = format!("{host} refused a turn: {} {why}", status.as_u16());
@@ -148,12 +151,19 @@ impl Sender {
         })
     }
 
+    fn without_the_key(&self, said: &str) -> String {
+        let key = self.key.as_deref().unwrap_or_default();
+        let has_a_scheme = key.contains(' ');
+        let parts = key.split_whitespace().skip(usize::from(has_a_scheme));
+        parts.fold(said.to_owned(), |said, part| said.replace(part, "[key]"))
+    }
+
     fn took(&self, said: &[u8]) {
         let partly = Response::decode(said).ok().and_then(|said| said.partly);
         if let Some(partly) = partly.filter(|partly| partly.rejected > 0) {
             tracing::warn!(
                 rejected = partly.rejected,
-                "exception.message" = partly.why,
+                "exception.message" = self.without_the_key(&partly.why),
                 "some spans weren't taken"
             );
         }

@@ -278,13 +278,11 @@ impl Web {
         let method = message["method"].as_str().unwrap_or_default();
         let (request, token) = self.message(headers, &message)?;
         let response = request.send().await.map_err(|error| {
-            let host = error
-                .url()
-                .and_then(|url| url.host_str())
-                .unwrap_or(&self.url);
             if error.is_connect() {
-                return down(format!("couldn't reach {host}")).into();
+                let host = error.url().and_then(|url| url.host_str());
+                return down(format!("couldn't reach {}", host.unwrap_or("it"))).into();
             }
+            let error = error.without_url();
             let mut why: &dyn std::error::Error = &error;
             while let Some(deeper) = why.source() {
                 why = deeper;
@@ -424,7 +422,7 @@ fn down(why: impl Into<String>) -> Refusal {
 }
 
 fn lost(error: reqwest::Error) -> Refusal {
-    down(format!("lost the connection: {error}"))
+    down(format!("lost the connection: {}", error.without_url()))
 }
 
 async fn whole(mut response: Response, taken: &mut Taken) -> Result<Vec<u8>, Refusal> {
