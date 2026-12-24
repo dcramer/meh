@@ -22,7 +22,7 @@ use meh_proto::{
     quota::Reading,
 };
 use plan::{Token, Whose};
-use reqwest::Client;
+use reqwest::header::AUTHORIZATION;
 use serde_json::{Value, json};
 use session::{Codex, Meh, Options, Session, SessionError};
 use std::{
@@ -436,12 +436,11 @@ impl ProbesTrait for Probes {
         meh_harness::leaves_nothing_running()
     }
 
-    fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck> {
+    fn key_check(&self, key: &str) -> Option<KeyCheck> {
         Some(KeyCheck {
             company: "OpenAI",
-            asked: http
-                .get("https://api.openai.com/v1/models")
-                .bearer_auth(key),
+            url: "https://api.openai.com/v1/models",
+            headers: vec![(AUTHORIZATION, format!("Bearer {key}"))],
             refused_with: &[401],
         })
     }

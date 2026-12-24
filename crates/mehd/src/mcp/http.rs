@@ -8,6 +8,7 @@ use crate::{
     secrets::{Hears, heard},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_link::keyed::{Follows, Keyed, Sender, Unsent};
 use meh_proto::extension::name_in;
 use reqwest::{
     RequestBuilder, Response,
@@ -24,6 +25,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use url::Url;
 
 const NOT_LET_IN: &str = "it says you aren't allowed in";
 const NOT_FOR_YOU: &str = "it says your account isn't allowed to do that";
@@ -33,6 +35,7 @@ const HOLD_A_CREDENTIAL: [&str; 6] = ["auth", "cookie", "key", "password", "secr
 const TOO_SHORT_TO_BE_ONE: usize = 8;
 pub const BEARER: &str = "Bearer";
 const SESSION: &str = "Mcp-Session-Id";
+const PER_PARAMETER: &str = "mcp-param-";
 const NO_ROOM: &str = "it sent more at once than meh takes from one connector";
 const GATEWAY_LOST: &str = "the connection to your gateway was lost";
 const STOPPING: Duration = Duration::from_secs(10);
@@ -98,7 +101,7 @@ pub struct Address {
     pub hears: Option<Hears>,
     pub settings: &'static str,
     pub room: Option<Room>,
-    pub through: Option<reqwest::Client>,
+    pub through: Option<Sender>,
 }
 
 impl Address {
@@ -114,10 +117,10 @@ impl Address {
 }
 
 pub struct Web {
-    http: reqwest::Client,
-    url: String,
+    http: Sender,
+    url: Url,
     settings: &'static str,
-    has_a_secret: bool,
+    secrets: Vec<(HeaderName, String)>,
     token: Mutex<Option<Token>>,
     hears: Option<Hears>,
     session: Mutex<Option<HeaderValue>>,
@@ -126,8 +129,24 @@ pub struct Web {
     room: Option<Room>,
 }
 
+struct Asks {
+    keyed: Keyed,
+    request: RequestBuilder,
+}
+
+impl Asks {
+    fn within(self, limit: Duration) -> Self {
+        let request = self.request.timeout(limit);
+        Self { request, ..self }
+    }
+
+    async fn sends(self) -> Result<Response, Unsent> {
+        self.keyed.sends(self.request).await
+    }
+}
+
 struct Waiting {
-    stop: Option<RequestBuilder>,
+    stop: Option<Asks>,
 }
 
 impl Drop for Waiting {
@@ -135,50 +154,50 @@ impl Drop for Waiting {
         if let Some(stop) = self.stop.take()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
-            runtime.spawn(stop.send());
+            runtime.spawn(stop.sends());
         }
     }
 }
 
-pub fn same_place_only() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
-        let same = attempt
-            .previous()
-            .first()
-            .is_some_and(|from| from.origin() == attempt.url().origin());
-        if same && attempt.previous().len() < 5 {
-            attempt.follow()
-        } else {
-            attempt.stop()
-        }
-    })
+fn is_ours(header: &HeaderName) -> bool {
+    let ours = [
+        ACCEPT.as_str(),
+        CONTENT_TYPE.as_str(),
+        SESSION,
+        "mcp-method",
+        "mcp-name",
+        "mcp-protocol-version",
+    ];
+    let name = header.as_str();
+    ours.iter().any(|its| its.eq_ignore_ascii_case(name)) || name.starts_with(PER_PARAMETER)
 }
 
 impl Web {
     pub fn new(address: &Address) -> Result<Self, String> {
-        let mut headers = HeaderMap::new();
-        for (name, value) in &address.secrets {
-            let name = HeaderName::try_from(name)
-                .map_err(|_| format!("{name} can't be a header's name"))?;
-            let mut value = HeaderValue::try_from(value)
-                .map_err(|_| format!("the secret for {name} can't be sent"))?;
-            value.set_sensitive(true);
-            headers.insert(name, value);
-        }
+        let url = &address.url;
+        let url = Url::parse(url).map_err(|_| format!("{url} isn't an address"))?;
         let http = match &address.through {
-            Some(client) => client.clone(),
+            Some(sender) => sender.clone(),
             None => {
-                let client = meh_link::tls::internet()
-                    .default_headers(headers)
-                    .redirect(same_place_only());
-                client.build().map_err(|error| error.to_string())?
+                let sender = Sender::made(meh_link::tls::internet(), Follows::SameOrigin);
+                sender.map_err(|error| error.to_string())?
             }
         };
+        let mut secrets = vec![];
+        for (name, value) in &address.secrets {
+            let header = HeaderName::try_from(name)
+                .map_err(|_| format!("{name} can't be a header's name"))?;
+            http.with(&url, [(header.clone(), value.clone())])
+                .map_err(|_| format!("the secret for {name} can't be sent"))?;
+            if !is_ours(&header) {
+                secrets.push((header, value.clone()));
+            }
+        }
         Ok(Self {
             http,
-            url: address.url.clone(),
+            url,
             settings: address.settings,
-            has_a_secret: !address.secrets.is_empty(),
+            secrets,
             token: Mutex::new(address.token.clone()),
             hears: address.hears.clone(),
             session: Mutex::default(),
@@ -200,9 +219,9 @@ impl Web {
         if !self.has_a_session() || self.is_lost() {
             return;
         }
-        let ends = self.http.delete(&self.url).headers(headers);
+        let ends = self.http.client().delete(self.url.clone()).headers(headers);
         if let Ok((ends, _)) = self.let_in(ends) {
-            let _ = ends.timeout(STOPPING).send().await;
+            let _ = ends.within(STOPPING).sends().await;
         }
     }
 
@@ -242,10 +261,11 @@ impl Web {
         &self,
         headers: HeaderMap,
         message: &Value,
-    ) -> Result<(RequestBuilder, Option<Token>), Refusal> {
+    ) -> Result<(Asks, Option<Token>), Refusal> {
         let request = self
             .http
-            .post(&self.url)
+            .client()
+            .post(self.url.clone())
             .headers(headers)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
@@ -253,33 +273,27 @@ impl Web {
         self.let_in(request)
     }
 
-    fn let_in(
-        &self,
-        mut request: RequestBuilder,
-    ) -> Result<(RequestBuilder, Option<Token>), Refusal> {
+    fn let_in(&self, mut request: RequestBuilder) -> Result<(Asks, Option<Token>), Refusal> {
         let token = self.token.lock().unwrap().clone();
-        if let Some(token) = &token {
-            let said = HeaderValue::try_from(token.header());
-            let mut said = said.map_err(|_| {
-                self.tells(token, false);
-                let message = format!("{CANT_BE_SENT}. Sign in again in {}", self.settings);
-                Refusal::not_let_in(message)
-            })?;
-            said.set_sensitive(true);
-            request = request.header(AUTHORIZATION, said);
-        }
+        let signs_in = token.iter().map(|token| (AUTHORIZATION, token.header()));
+        let all = self.secrets.iter().cloned().chain(signs_in);
+        let keyed = self.http.with(&self.url, all).map_err(|_| {
+            token.iter().for_each(|token| self.tells(token, false));
+            let message = format!("{CANT_BE_SENT}. Sign in again in {}", self.settings);
+            Refusal::not_let_in(message)
+        })?;
         if let Some(session) = self.session.lock().unwrap().clone() {
             request = request.header(SESSION, session);
         }
-        Ok((request, token))
+        Ok((Asks { keyed, request }, token))
     }
 
     async fn post(&self, headers: HeaderMap, message: Value) -> Result<Response, Trouble> {
         let method = message["method"].as_str().unwrap_or_default();
         let (request, token) = self.message(headers, &message)?;
-        let response = request.send().await.map_err(|error| {
+        let response = request.sends().await.map_err(|error| {
             if error.is_connect() {
-                let host = error.url().and_then(|url| url.host_str());
+                let host = self.url.host_str();
                 return down(format!("couldn't reach {}", host.unwrap_or("it"))).into();
             }
             let error = error.without_url();
@@ -303,7 +317,7 @@ impl Web {
                         self.wasnt_let_in(token, method);
                         "Try again, or sign in again"
                     }
-                    None if self.has_a_secret => "Set its secret",
+                    None if !self.secrets.is_empty() => "Set its secret",
                     None => "Sign in or add a key",
                 };
                 let message = format!("{NOT_LET_IN}. {what} in {}", self.settings);
@@ -335,7 +349,7 @@ impl Web {
                 "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id},
             });
             let (stop, _) = self.message(headers.clone(), &stop)?;
-            waiting.stop = Some(stop.timeout(STOPPING));
+            waiting.stop = Some(stop.within(STOPPING));
         }
         let answer = self.ask(headers, method, params, id).await;
         waiting.stop = None;

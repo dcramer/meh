@@ -30,6 +30,7 @@ use crate::{
 use axum::response::Response;
 use meh_link::{
     api::{ConnectorUse, mcp::AskConnector, tools::ConnectorTools},
+    keyed::Sender,
     place,
     shared::{McpServer, State as Settings, Whose},
 };
@@ -376,7 +377,7 @@ struct Reached<'a> {
     secrets: Secrets,
     known: Known,
     service: Arc<Service>,
-    through: Option<reqwest::Client>,
+    through: Option<Sender>,
 }
 
 impl<'a> Reached<'a> {

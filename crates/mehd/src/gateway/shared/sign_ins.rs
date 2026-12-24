@@ -35,6 +35,7 @@ use meh_link::{
         connectors::{FinishSignIn, SignInStarted, SignOut, SignedOut, StartSignIn},
         work::{Key, Kind},
     },
+    keyed::Sender,
     servers::AUTHORIZATION,
     shared::{self, McpServer, Whose},
 };
@@ -248,7 +249,7 @@ pub fn user_id(view: &View, whose: Whose) -> Option<String> {
     session.user_id.filter(|_| is_its)
 }
 
-pub fn guarded(view: &View) -> Option<reqwest::Client> {
+pub fn guarded(view: &View) -> Option<Sender> {
     view.mine::<State>().services.guarded().cloned()
 }
 

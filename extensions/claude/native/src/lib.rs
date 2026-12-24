@@ -20,7 +20,7 @@ use meh_proto::{
     profile::{Account, Harness, Organization},
     quota::Reading,
 };
-use reqwest::Client;
+use reqwest::header::HeaderName;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -464,13 +464,17 @@ impl ProbesTrait for Probes {
         meh_harness::its_files_are_known()
     }
 
-    fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck> {
-        let asked = http.get("https://api.anthropic.com/v1/models");
+    fn key_check(&self, key: &str) -> Option<KeyCheck> {
         Some(KeyCheck {
             company: "Anthropic",
-            asked: asked
-                .header("x-api-key", key)
-                .header("anthropic-version", "2023-06-01"),
+            url: "https://api.anthropic.com/v1/models",
+            headers: vec![
+                (HeaderName::from_static("x-api-key"), key.to_owned()),
+                (
+                    HeaderName::from_static("anthropic-version"),
+                    "2023-06-01".to_owned(),
+                ),
+            ],
             refused_with: &[401],
         })
     }

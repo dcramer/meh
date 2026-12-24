@@ -19,6 +19,7 @@ use axum::{
     response::Response,
 };
 use meh_proto::{id::DeviceId, remote::github_repository};
+use url::Url;
 
 const NOT_LET_IN: &str =
     "GitHub doesn't accept your sign-in. Run it again, or sign in to it again in meh";
@@ -109,13 +110,16 @@ async fn git(
 ) -> Sent<reqwest::Response> {
     let token = github.token()?;
     let at = format!("{}/{repository}.git/{path}", github.site());
-    let mut ask = github.git_client().request(method, at).headers(headers);
-    ask = ask.basic_auth("x-access-token", Some(&token.0));
+    let unreachable = || Trouble::Unreachable("GitHub");
+    let site = Url::parse(github.site()).map_err(|_| unreachable())?;
+    let sender = github.git_sender();
+    let keyed = sender.with_basic(&site, "x-access-token", &token.0);
+    let keyed = keyed.map_err(|_| unreachable())?;
+    let mut ask = sender.client().request(method, at).headers(headers);
     if let Some(body) = body {
         ask = ask.body(body);
     }
-    let reply = ask.send().await;
-    let reply = reply.map_err(|_| Trouble::Unreachable("GitHub"))?;
+    let reply = keyed.sends(ask).await.map_err(|_| unreachable())?;
     github.answered_with(&token, reply.status());
     Ok(reply)
 }

@@ -16,6 +16,7 @@ use crate::{
 };
 use meh_link::{
     api::exports::{Destination, GoesTo, key_as_sent},
+    keyed,
     shared::ExportTo,
 };
 use prost::Message;
@@ -28,7 +29,7 @@ const LONGEST_REASON: usize = 200;
 const LARGEST_ANSWER: usize = 4 * 1024;
 
 pub(super) struct Sender {
-    http: reqwest::Client,
+    http: keyed::Sender,
     to: Destination,
     key: Option<String>,
     host: String,
@@ -98,19 +99,19 @@ impl Sender {
     }
 
     pub(super) async fn post(&self, body: Vec<u8>) -> Result<(), Trouble> {
-        let asks = self.http.post(self.to.address.clone());
+        let host = &self.host;
+        let key = self.to.key_in.clone().zip(self.key.clone());
+        let keyed = self.http.with(&self.to.address, key);
+        let keyed = keyed.map_err(|error| for_now(error.to_string()))?;
+        let asks = self.http.client().post(self.to.address.clone());
         let mut asks = asks.timeout(LONGEST_POST);
         for (name, value) in &self.to.headers {
             asks = asks.header(name, value);
         }
-        if let Some((name, key)) = self.to.key_in.as_ref().zip(self.key.as_ref()) {
-            asks = asks.header(name, key);
-        }
         let asks = asks
             .header(CONTENT_TYPE, "application/x-protobuf")
             .body(body);
-        let host = &self.host;
-        let said = asks.send().await.map_err(|error| {
+        let said = keyed.sends(asks).await.map_err(|error| {
             tracing::warn!("exception.message" = %error.without_url(), "couldn't send a trace");
             for_now(format!("couldn't reach {host}"))
         })?;

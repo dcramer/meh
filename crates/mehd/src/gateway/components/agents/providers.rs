@@ -34,6 +34,7 @@ use meh_link::{
         provider_keys::{GetKeysModels, KeysModel, KeysModels, ListedModel},
         work::{Key, Kind},
     },
+    keyed::{Keyed, Sender},
     shared::{Profile, State as Settings},
 };
 use meh_proto::{
@@ -42,8 +43,8 @@ use meh_proto::{
     profile::{Account, Harness, Model},
 };
 use reqwest::{
-    Client, StatusCode,
-    header::{ACCEPT, HeaderMap, HeaderName, HeaderValue},
+    StatusCode,
+    header::{ACCEPT, HeaderName},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +53,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::timeout;
+use url::Url;
 
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const EVERY: Every = Every {
@@ -79,7 +81,7 @@ pub(super) fn load(tx: &Tx) -> Stored<Lists> {
 }
 
 struct Asking {
-    http: Client,
+    http: Sender,
     provider: Provider,
     name: String,
     secret: String,
@@ -103,7 +105,7 @@ fn provider_of(settings: &Settings, id: &str) -> Result<(Provider, String)> {
     }
 }
 
-fn guarded(view: &View) -> Result<Client> {
+fn guarded(view: &View) -> Result<Sender> {
     let http = sign_ins::guarded(view);
     http.ok_or_else(|| refused("meh can't reach the internet from here"))
 }
@@ -124,21 +126,22 @@ fn asking(view: &View, key: KeyId) -> Result<Asking> {
     })
 }
 
-fn headers(place: &Place, secret: &str) -> Option<HeaderMap> {
-    let mut all = HeaderMap::from_iter([(ACCEPT, HeaderValue::from_static("application/json"))]);
-    for (name, value) in place.headers_with(secret) {
-        let mut value = HeaderValue::from_str(&value).ok()?;
-        value.set_sensitive(true);
-        all.insert(name.parse::<HeaderName>().ok()?, value);
-    }
-    Some(all)
+fn keyed(http: &Sender, place: &Place, secret: &str) -> Option<(Url, Keyed)> {
+    let at = Url::parse(place.url()).ok()?;
+    let headers = place.headers_with(secret);
+    let headers = headers.map(|(name, value)| Some((name.parse::<HeaderName>().ok()?, value)));
+    let headers: Vec<_> = headers.collect::<Option<_>>()?;
+    let keyed = http.with(&at, headers).ok()?;
+    Some((at, keyed))
 }
 
-async fn ask(http: &Client, place: &Place, secret: &str) -> Result<(StatusCode, Value)> {
+async fn ask(http: &Sender, place: &Place, secret: &str) -> Result<(StatusCode, Value)> {
     let host = place.host();
-    let headers = headers(place, secret).ok_or_else(|| refused("that isn't a key"))?;
+    let keyed = keyed(http, place, secret);
+    let (at, keyed) = keyed.ok_or_else(|| refused("that isn't a key"))?;
     let asked = async {
-        let answer = http.get(place.url()).headers(headers).send().await;
+        let asks = http.client().get(at).header(ACCEPT, "application/json");
+        let answer = keyed.sends(asks).await;
         let answer = answer.map_err(|error| {
             tracing::warn!("exception.message" = %error.without_url(), "couldn't ask a provider");
             refused(format!("couldn't reach {host}"))
@@ -157,7 +160,7 @@ async fn ask(http: &Client, place: &Place, secret: &str) -> Result<(StatusCode, 
     answer.unwrap_or_else(|_| Err(refused(format!("{host} took too long"))))
 }
 
-async fn takes(http: &Client, provider: &Provider, name: &str, secret: &str) -> Result<()> {
+async fn takes(http: &Sender, provider: &Provider, name: &str, secret: &str) -> Result<()> {
     let (status, _) = ask(http, &provider.check, secret).await?;
     match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
@@ -366,7 +369,7 @@ pub(super) fn follow(view: &mut View) {
     limits::follow(view);
 }
 
-async fn lists(http: &Client, provider: &Provider, name: &str, secret: &str) -> Result<List> {
+async fn lists(http: &Sender, provider: &Provider, name: &str, secret: &str) -> Result<List> {
     let (status, json) = ask(http, &provider.models, secret).await?;
     if !status.is_success() {
         return Err(refused(format!("{name} answered {}", status.as_u16())));

@@ -52,11 +52,15 @@ impl Inside {
             Ok(key) => key,
             Err(why) => return failed(&why),
         };
-        let real = RealOne::new(service.sent_with(&key), [key.clone()]);
         let path = uri.path_and_query().map_or("/", |path| path.as_str());
         let at = Url::parse(&format!("https://{}{path}", service.host));
-        let (Some(real), Ok(at), Some(http)) = (real, at, self.internet.client()) else {
-            return failed("meh can't reach models from here");
+        let cant = || failed("meh can't reach models from here");
+        let (Ok(at), Some(sender)) = (at, self.internet.sender()) else {
+            return cant();
+        };
+        let real = RealOne::new(sender, &at, service.sent_with(&key), [key.clone()]);
+        let Some(real) = real else {
+            return cant();
         };
         let upgrades =
             wants_a_websocket(request.headers()).then(|| hyper::upgrade::on(&mut request));
@@ -65,13 +69,12 @@ impl Inside {
         let moved = Moved::now();
         let asks = Asks {
             method: parts.method,
-            at: &at,
             headers: &parts.headers,
             body: passed_on_if_any(Body::new(body), &moved),
             to_switch_to: upgrades.is_some().then_some(WEBSOCKET),
         };
         let answer = tokio::select! {
-            answer = real.sends(http, asks) => answer,
+            answer = real.sends(asks) => answer,
             () = moved.stops_for(QUIET_FOR) => return failed(TOO_QUIET),
         };
         let answer = match answer {

@@ -174,8 +174,10 @@ impl Inside {
         let its_own = self.service.headers.iter();
         let its_own = its_own.filter_map(|(name, is)| Some((name.parse().ok()?, is.clone())));
         let signs_in = (AUTHORIZATION, format!("Bearer {key}"));
-        let real = RealOne::new(its_own.chain([signs_in]), [key.clone()]);
-        let (Some(real), Some(http)) = (real, self.internet.client()) else {
+        let sender = self.internet.sender();
+        let real = sender
+            .and_then(|sender| RealOne::new(sender, &at, its_own.chain([signs_in]), [key.clone()]));
+        let Some(real) = real else {
             return failed("meh can't reach models from here");
         };
         SHOWN_IN
@@ -184,13 +186,12 @@ impl Inside {
         let moved = Moved::now();
         let asks = Asks {
             method: parts.method,
-            at: &at,
             headers: &parts.headers,
             body: passed_on_if_any(Body::new(body), &moved),
             to_switch_to: None,
         };
         let answer = tokio::select! {
-            answer = real.sends(http, asks) => answer,
+            answer = real.sends(asks) => answer,
             () = moved.stops_for(QUIET_FOR) => return failed(TOO_QUIET),
         };
         match answer {

@@ -11,6 +11,7 @@ use axum::{
     },
     response::{IntoResponse, Response},
 };
+use meh_link::keyed::{Keyed, Sender};
 use url::Url;
 
 const MEHS_OWN: &str = "meh-";
@@ -42,8 +43,10 @@ const NEVER_BACK: [HeaderName; 9] = [
     HeaderName::from_static("strict-transport-security"),
 ];
 
-pub struct RealOne {
-    headers: Vec<(HeaderName, HeaderValue)>,
+pub struct RealOne<'a> {
+    sender: &'a Sender,
+    at: &'a Url,
+    keyed: Keyed,
     hides: Replacing,
 }
 
@@ -78,49 +81,40 @@ pub fn passed_on_if_any(body: Body, moved: &Moved) -> Option<reqwest::Body> {
 
 pub struct Asks<'a> {
     pub method: Method,
-    pub at: &'a Url,
     pub headers: &'a HeaderMap,
     pub body: Option<reqwest::Body>,
     pub to_switch_to: Option<HeaderValue>,
 }
 
-impl RealOne {
+impl<'a> RealOne<'a> {
     pub fn new(
+        sender: &'a Sender,
+        at: &'a Url,
         headers: impl IntoIterator<Item = (HeaderName, String)>,
         secrets: impl IntoIterator<Item = String>,
     ) -> Option<Self> {
-        let as_a_secret = |(name, value): (HeaderName, String)| {
-            let mut value = HeaderValue::from_str(&value).ok()?;
-            value.set_sensitive(true);
-            Some((name, value))
-        };
-        let headers = headers.into_iter().map(as_a_secret);
         Some(Self {
-            headers: headers.collect::<Option<_>>()?,
+            keyed: sender.with(at, headers).ok()?,
+            sender,
+            at,
             hides: Replacing::secrets(secrets),
         })
     }
 
-    pub async fn sends(
-        &self,
-        http: &reqwest::Client,
-        asks: Asks<'_>,
-    ) -> Result<reqwest::Response, String> {
+    pub async fn sends(&self, asks: Asks<'_>) -> Result<reqwest::Response, String> {
         let mut headers = without(asks.headers, &NEVER_THERE);
         headers.insert(ACCEPT_ENCODING, HeaderValue::from_static(PLAIN));
-        for (name, value) in &self.headers {
-            headers.insert(name, value.clone());
-        }
         if let Some(protocol) = asks.to_switch_to {
             headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
             headers.insert(UPGRADE, protocol);
         }
-        let mut ask = http.request(asks.method, asks.at.clone()).headers(headers);
+        let http = self.sender.client();
+        let mut ask = http.request(asks.method, self.at.clone()).headers(headers);
         if let Some(body) = asks.body {
             ask = ask.body(body);
         }
-        let host = asks.at.host_str().unwrap_or_default();
-        ask.send().await.map_err(|error| {
+        let host = self.at.host_str().unwrap_or_default();
+        self.keyed.sends(ask).await.map_err(|error| {
             let error = error.without_url();
             tracing::warn!("exception.message" = %error, "couldn't pass on a request with a sign-in");
             format!("couldn't reach {host}")

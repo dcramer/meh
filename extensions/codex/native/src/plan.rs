@@ -1,4 +1,5 @@
 use meh_harness::patience::answer_within;
+use meh_link::keyed::{Follows, Sender};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -198,14 +199,13 @@ async fn list(api: &str, token: &[String], version: &str) -> Result<Value, Strin
     if !token.status.success() {
         return Err("this device has no ChatGPT sign-in".to_owned());
     }
-    let http = meh_link::tls::internet()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let asked = http
-        .get(format!("{api}/models?client_version={version}"))
-        .bearer_auth(String::from_utf8_lossy(&token.stdout).trim());
-    let reply = asked.send().await;
+    let http = meh_link::tls::internet().timeout(Duration::from_secs(20));
+    let http = Sender::made(http, Follows::Never).map_err(|e| e.to_string())?;
+    let at = format!("{api}/models?client_version={version}");
+    let at = reqwest::Url::parse(&at).map_err(|e| e.to_string())?;
+    let keyed = http.with_bearer(&at, String::from_utf8_lossy(&token.stdout).trim());
+    let keyed = keyed.map_err(|e| e.to_string())?;
+    let reply = keyed.sends(http.client().get(at)).await;
     let reply = reply.map_err(|_| "couldn't reach OpenAI to see your plan's models".to_owned())?;
     let status = reply.status();
     if !status.is_success() {

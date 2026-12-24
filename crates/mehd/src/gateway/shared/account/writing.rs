@@ -11,7 +11,7 @@ use meh_link::{
 };
 use reqwest::{
     StatusCode,
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
+    header::{ACCEPT, CONTENT_TYPE},
 };
 use serde_json::Value;
 use tokio::time::timeout;
@@ -36,19 +36,19 @@ enum Sent {
 }
 
 async fn sends(
-    Asking { http, token }: &Asking,
+    Asking { http, keyed, .. }: &Asking,
     at: &Url,
     body: String,
     says: impl Fn(StatusCode),
 ) -> Sent {
     let host = at.host_str().unwrap_or_default();
     let ask = http
+        .client()
         .post(at.clone())
         .header(ACCEPT, "application/json")
         .header(CONTENT_TYPE, "application/json")
-        .header(AUTHORIZATION, token.header())
         .body(body);
-    let answer = match ask.send().await {
+    let answer = match keyed.sends(ask).await {
         Ok(answer) => answer,
         Err(error) => {
             let never_arrived = error.is_connect();

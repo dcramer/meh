@@ -14,7 +14,6 @@ use crate::{
 };
 use meh_harness::Shop;
 use meh_proto::{profile::Harness, quota::Reading};
-use reqwest::Client;
 use std::sync::Arc;
 
 pub struct Probes(pub Harness, pub Arc<dyn SessionSetup>);
@@ -160,7 +159,7 @@ impl ProbesTrait for Probes {
         meh_harness::leaves_nothing_running()
     }
 
-    fn key_check(&self, _: &Client, _: &str) -> Option<KeyCheck> {
+    fn key_check(&self, _: &str) -> Option<KeyCheck> {
         None
     }
 }

@@ -14,7 +14,7 @@ use meh_harness::{
 };
 use meh_link::release::Version;
 use meh_proto::{profile::Harness, quota::Reading};
-use reqwest::Client;
+use reqwest::header::HeaderName;
 use session::{Antigravity, Made, Meh, Options, Session, SessionError};
 use std::{
     io,
@@ -237,12 +237,11 @@ impl ProbesTrait for Probes {
         meh_harness::leaves_nothing_running()
     }
 
-    fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck> {
+    fn key_check(&self, key: &str) -> Option<KeyCheck> {
         Some(KeyCheck {
             company: "Google",
-            asked: http
-                .get("https://generativelanguage.googleapis.com/v1beta/models")
-                .header("x-goog-api-key", key),
+            url: "https://generativelanguage.googleapis.com/v1beta/models",
+            headers: vec![(HeaderName::from_static("x-goog-api-key"), key.to_owned())],
             refused_with: &[400, 401, 403],
         })
     }

@@ -2,10 +2,11 @@
 mod tests;
 
 use meh_link::{
+    keyed::{Follows, Sender},
     names::{self, CONNECTS_WITHIN, Names},
     pretend, tls,
 };
-use reqwest::{Client, ClientBuilder, Proxy, Response, redirect::Policy};
+use reqwest::{Client, ClientBuilder, Proxy, Response};
 use std::{ffi::OsString, fmt, net::SocketAddr, time::Duration};
 use tokio::net::TcpStream;
 use url::{Host, Url};
@@ -44,7 +45,7 @@ pub async fn at_most(most: usize, mut reply: Response) -> Option<Vec<u8>> {
 
 #[derive(Clone)]
 pub struct Internet {
-    client: Option<Client>,
+    sender: Option<Sender>,
     names: Option<Names>,
 }
 
@@ -95,7 +96,6 @@ pub async fn only_leads_out(name: &str) -> bool {
 fn as_meh_asks(builder: ClientBuilder) -> ClientBuilder {
     builder
         .user_agent("meh")
-        .redirect(Policy::none())
         .referer(false)
         .connect_timeout(CONNECTS_WITHIN)
         .pool_idle_timeout(STAYS_CONNECTED)
@@ -124,16 +124,16 @@ impl Internet {
     }
 
     pub fn through_a_sandboxes_door() -> Self {
-        let client = as_meh_asks(tls::internet()).build();
+        let sender = Sender::made(as_meh_asks(tls::internet()), Follows::Never);
         Self {
-            client: client.ok(),
+            sender: sender.ok(),
             names: None,
         }
     }
 
     pub fn nowhere() -> Self {
         Self {
-            client: None,
+            sender: None,
             names: None,
         }
     }
@@ -151,18 +151,22 @@ impl Internet {
                 (proxy.map(|proxy| builder.proxy(proxy)), None)
             }
         };
-        let client = builder.and_then(ClientBuilder::build);
-        if let Err(error) = &client {
+        let sender = builder.and_then(|builder| Sender::made(builder, Follows::Never));
+        if let Err(error) = &sender {
             meh_telemetry::report!(error, "couldn't get ready to ask the internet");
         }
         Self {
-            client: client.ok(),
+            sender: sender.ok(),
             names,
         }
     }
 
     pub fn client(&self) -> Option<&Client> {
-        self.client.as_ref()
+        self.sender().map(Sender::client)
+    }
+
+    pub fn sender(&self) -> Option<&Sender> {
+        self.sender.as_ref()
     }
 
     pub async fn reaches(&self, name: &str, port: u16) -> Result<TcpStream, Unreached> {
@@ -171,7 +175,7 @@ impl Internet {
     }
 
     pub fn looks_names_up_itself(&self) -> bool {
-        self.client.is_some() && self.names.is_some()
+        self.sender.is_some() && self.names.is_some()
     }
 
     pub fn lets(&self, address: SocketAddr) -> bool {

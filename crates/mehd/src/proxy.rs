@@ -59,8 +59,6 @@ mod reach;
 pub mod skills;
 mod together;
 
-pub use crate::mcp::same_place_only;
-
 const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings, under Connectors";
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const LARGEST_PAGE: usize = 8 * 1024 * 1024;

@@ -136,12 +136,22 @@ impl Site {
     }
 
     async fn connect(&self, known: Option<Era>) -> Result<Client, Refusal> {
+        self.connect_with(&[("X-Key", "hush")], known).await
+    }
+
+    async fn connect_with(
+        &self,
+        secrets: &[(&str, &str)],
+        known: Option<Era>,
+    ) -> Result<Client, Refusal> {
+        let secrets = secrets.iter();
+        let secrets = secrets.map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
         let place = Place::Web(Address {
             hears: None,
             room: None,
             through: None,
             url: self.url.clone(),
-            secrets: [("X-Key".to_owned(), "hush".to_owned())].into(),
+            secrets: secrets.collect(),
             token: None,
             settings: "Settings",
         });
@@ -737,6 +747,31 @@ async fn an_address_is_hung_up_on_and_an_older_one_is_told_too() {
                     .contains(&"notifications/cancelled".to_owned())
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn what_somebody_added_never_replaces_what_mcp_itself_says() {
+    let site = Site::that_speaks(Speaking::Old).await;
+    let added = [
+        ("Accept", "application/json"),
+        ("Content-Type", "text/plain"),
+        ("mcp-session-id", "stale"),
+        ("MCP-Protocol-Version", "1999-01-01"),
+        ("X-Key", "hush"),
+    ];
+    let _client = site.connect_with(&added, None).await.unwrap();
+    let web = site.web.lock().unwrap();
+    assert!(!web.heard.is_empty());
+    for (headers, _) in &web.heard {
+        assert_eq!(headers["accept"], "application/json, text/event-stream");
+        assert_eq!(headers["content-type"], "application/json");
+        assert_eq!(headers["x-key"], "hush");
+        assert!(
+            headers
+                .values()
+                .all(|its| its != "stale" && its != "1999-01-01")
+        );
     }
 }
 

@@ -15,11 +15,12 @@ use crate::{
 };
 use meh_link::{
     api::extensions::{AccountAnswer, AccountUser, GetAccountUser, ReadAccount},
+    keyed::{Keyed, Sender},
     shared::{State as Settings, Whose, setting::CantSet},
 };
 use meh_proto::extension::{Account, ExtensionId, Ours, ours_in};
 use reqwest::{
-    Client, Response,
+    Response,
     header::{ACCEPT, AUTHORIZATION},
 };
 use serde_json::Value;
@@ -65,7 +66,8 @@ pub fn is_still(settings: &Settings, id: ExtensionId, drawn_for: &str) -> Result
 }
 
 struct Asking {
-    http: Client,
+    http: Sender,
+    keyed: Keyed,
     token: Token,
 }
 
@@ -93,12 +95,14 @@ fn asking(view: &View, id: ExtensionId, drawn_for: &str, at: &Url) -> Result<Ask
     let value = sign_ins::token(settings, view.secrets(), Whose::Extension(id));
     let value = value.ok_or_else(|| refused("sign in again"))?;
     let http = sign_ins::guarded(view);
+    let http = http.ok_or_else(|| refused("meh can't reach the internet from here"))?;
+    let word = word.to_owned();
+    let token = Token { word, value };
+    let keyed = http.with(at, [(AUTHORIZATION, token.header())]);
     Ok(Asking {
-        http: http.ok_or_else(|| refused("meh can't reach the internet from here"))?,
-        token: Token {
-            word: word.to_owned(),
-            value,
-        },
+        keyed: keyed.map_err(|_| refused("sign in again"))?,
+        http,
+        token,
     })
 }
 
@@ -176,14 +180,13 @@ async fn page(
     room: &mut usize,
 ) -> Result<Page> {
     sign_ins::until_renewed(gateway, id.into()).await;
-    let Asking { http, token } = gateway.with(|core| asking(&core.view(), id, drawn_for, at))?;
+    let its = gateway.with(|core| asking(&core.view(), id, drawn_for, at))?;
+    let Asking { http, keyed, token } = its;
     let host = at.host_str().unwrap_or_default();
     let hidden = Hidden::new([], Some(&token));
-    let asked = http
-        .get(at.clone())
-        .header(ACCEPT, "application/json")
-        .header(AUTHORIZATION, token.header());
-    let answer = asked.send().await.map_err(|error| {
+    let asked = http.client().get(at.clone());
+    let asked = asked.header(ACCEPT, "application/json");
+    let answer = keyed.sends(asked).await.map_err(|error| {
         tracing::warn!("exception.message" = %error.without_url(), "couldn't read an account");
         refused(format!("couldn't reach {host}"))
     })?;

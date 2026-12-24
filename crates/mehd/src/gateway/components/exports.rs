@@ -20,9 +20,9 @@ use meh_link::{
         usage::TurnUsed,
         work::{Key, Kind},
     },
+    keyed::{Follows, Sender},
     shared,
 };
-use reqwest::redirect::Policy;
 use std::{collections::BTreeSet, time::Duration};
 
 pub use requests::{begins_sending, ends_sending, routes};
@@ -32,14 +32,12 @@ const LONGEST_RUN: Duration = Duration::from_secs(30 * 60);
 const LONGEST_POST: Duration = Duration::from_secs(60);
 
 pub struct State {
-    http: reqwest::Client,
+    http: Sender,
 }
 
 pub fn load() -> Result<State> {
-    let http = meh_link::tls::internet()
-        .user_agent("meh")
-        .redirect(Policy::none())
-        .build();
+    let http = meh_link::tls::internet().user_agent("meh");
+    let http = Sender::made(http, Follows::Never);
     let http = http.map_err(|error| GatewayError::Worker(error.to_string().into()))?;
     Ok(State { http })
 }

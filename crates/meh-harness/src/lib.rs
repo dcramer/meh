@@ -32,7 +32,7 @@ use meh_proto::{
 };
 use model_service::GetsToItsModels;
 use processes::Environment;
-use reqwest::{Client, RequestBuilder};
+use reqwest::header::HeaderName;
 use serde_json::Value;
 use servers::OwnSettings;
 use sessions::{Files, Search};
@@ -371,7 +371,7 @@ pub trait Probes: Send + Sync {
     ) -> Reply<'a, Option<Vec<String>>> {
         Box::pin(async { Ok(None) })
     }
-    fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck>;
+    fn key_check(&self, key: &str) -> Option<KeyCheck>;
     fn stop(&self) -> Work<()>;
 }
 
@@ -422,7 +422,8 @@ pub trait LiveHarness: Send + Sync {
 
 pub struct KeyCheck {
     pub company: &'static str,
-    pub asked: RequestBuilder,
+    pub url: &'static str,
+    pub headers: Vec<(HeaderName, String)>,
     pub refused_with: &'static [u16],
 }
 

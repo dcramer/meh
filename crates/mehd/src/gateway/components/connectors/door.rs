@@ -16,6 +16,7 @@ use axum::{
 };
 use meh_link::{
     api::door::{AskThroughDoor, FROM_THE_SERVICE, opened_for},
+    keyed::Sender,
     place,
     shared::Whose,
 };
@@ -29,7 +30,7 @@ const QUIET_FOR: Duration = Duration::from_secs(30 * 60);
 type Allowed<T> = Result<T, String>;
 
 struct Signed {
-    http: reqwest::Client,
+    http: Sender,
     token: Token,
 }
 
@@ -140,7 +141,8 @@ pub async fn carry(
         Ok(signed) => signed,
         Err(why) => return no(&why),
     };
-    let real = RealOne::new([(AUTHORIZATION, token.header())], token.as_its_sent());
+    let signs_in = [(AUTHORIZATION, token.header())];
+    let real = RealOne::new(&http, &at, signs_in, token.as_its_sent());
     let Some(real) = real else {
         return no("meh can't send that sign-in");
     };
@@ -155,7 +157,6 @@ pub async fn carry(
     let mut ends = Box::pin(ends);
     let asks = Asks {
         method,
-        at: &at,
         headers: &headers,
         body: passed_on_if_any(body, &moved),
         to_switch_to: None,
@@ -163,7 +164,7 @@ pub async fn carry(
     let answer = tokio::select! {
         biased;
         why = &mut ends => return no(&why),
-        answer = real.sends(&http, asks) => answer,
+        answer = real.sends(asks) => answer,
     };
     if let Ok(answer) = &answer {
         sign_ins::answered(&gateway, whose, &token.value, answer.status());

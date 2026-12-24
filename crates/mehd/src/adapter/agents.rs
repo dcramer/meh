@@ -15,7 +15,10 @@ use crate::{
     runner::{PlanSpec, ProgramSpec, Runtime, SessionSetup, SidecarSpec, SignInSpec, StartSession},
     search_path,
 };
-use meh_link::release::Version;
+use meh_link::{
+    keyed::{Follows, Sender},
+    release::Version,
+};
 use meh_proto::{
     content::Block,
     id::{ProfileId, ThreadId},
@@ -29,6 +32,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use url::Url;
 
 #[derive(Clone)]
 pub struct Programs {
@@ -330,21 +334,21 @@ fn may_still_be_there(of: Harness, why: &str) -> String {
 }
 
 async fn check_key(asks: &dyn Probes, key: &str) -> Result<(), String> {
-    let http = meh_link::tls::internet()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let check = asks.key_check(&http, key);
+    let http = meh_link::tls::internet().timeout(Duration::from_secs(20));
+    let http = Sender::made(http, Follows::Never).map_err(|e| e.to_string())?;
+    let check = asks.key_check(key);
     let KeyCheck {
         company,
-        asked,
+        url,
+        headers,
         refused_with,
     } = check.ok_or("this agent takes no key of its own")?;
+    let at = Url::parse(url).map_err(|e| e.to_string())?;
+    let doesnt_work = || format!("{company} says that key doesn't work");
+    let keyed = http.with(&at, headers).map_err(|_| doesnt_work())?;
     let is_refused = |status: StatusCode| refused_with.contains(&status.as_u16());
-    match asked.send().await {
-        Ok(reply) if is_refused(reply.status()) => {
-            Err(format!("{company} says that key doesn't work"))
-        }
+    match keyed.sends(http.client().get(at)).await {
+        Ok(reply) if is_refused(reply.status()) => Err(doesnt_work()),
         Ok(reply) if reply.status().is_success() || reply.status() == 403 => Ok(()),
         Ok(reply) => Err(format!(
             "{company} couldn't check that key: {}",

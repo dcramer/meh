@@ -7,14 +7,11 @@ use crate::{
     internet::{Internet, at_most},
     mcp::Token,
     now_ms,
-    proxy::same_place_only,
 };
-use base64::{
-    Engine,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_link::{
     coming_back::is_published,
+    keyed::{Follows, Sender},
     shared::{Whose, is_this_device},
 };
 use meh_proto::extension::{Account, saved_with_a_sign_in};
@@ -457,7 +454,7 @@ impl<T: Ord> Turns<T> {
 
 #[derive(Clone, Debug)]
 pub struct Services {
-    http: reqwest::Client,
+    http: Sender,
     internet: Internet,
     built_in: BuiltIn,
     turns: Turns<Whose>,
@@ -482,9 +479,9 @@ impl Services {
     }
 
     fn through(http: reqwest::ClientBuilder, internet: Internet, built_in: BuiltIn) -> Self {
-        let http = http.timeout(LONGEST).redirect(same_place_only());
+        let http = Sender::made(http.timeout(LONGEST), Follows::SameOrigin);
         Self {
-            http: http.build().expect("the client's settings are fixed"),
+            http: http.expect("the client's settings are fixed"),
             internet,
             built_in,
             turns: Turns::default(),
@@ -508,16 +505,16 @@ impl Services {
         Some(self.shared.of(at?.to_owned()).write_owned().await)
     }
 
-    pub fn guarded(&self) -> Option<&reqwest::Client> {
-        self.internet.client()
+    pub fn guarded(&self) -> Option<&Sender> {
+        self.internet.sender()
     }
 
-    fn client_for(&self, made_for: Option<&Account>) -> Result<&reqwest::Client> {
+    fn client_for(&self, made_for: Option<&Account>) -> Result<&Sender> {
         let Some(account) = made_for else {
             return Ok(&self.http);
         };
         let away = || Error::Unreachable(account.signs_in_at().to_owned());
-        self.internet.client().ok_or_else(away)
+        self.internet.sender().ok_or_else(away)
     }
 
     pub async fn begin(&self, place: Place, redirect: String) -> Result<(String, Attempt)> {
@@ -673,12 +670,12 @@ impl Services {
             word: word.to_owned(),
             value: value.to_owned(),
         };
-        let asking = self.client_for(Some(account))?.get(at.clone());
-        let asking = asking
-            .timeout(LONGEST)
-            .header(ACCEPT, "application/json")
-            .header(AUTHORIZATION, token.header());
-        let reply = asking.send().await.map_err(|_| unreachable(&at))?;
+        let http = self.client_for(Some(account))?;
+        let keyed = http.with(&at, [(AUTHORIZATION, token.header())]);
+        let keyed = keyed.map_err(|_| unreachable(&at))?;
+        let asking = http.client().get(at.clone()).timeout(LONGEST);
+        let asking = asking.header(ACCEPT, "application/json");
+        let reply = keyed.sends(asking).await.map_err(|_| unreachable(&at))?;
         if !reply.status().is_success() {
             return Err(unreachable(&at));
         }
@@ -754,14 +751,16 @@ impl Services {
         };
         let app = its.app_of(&session.client.id)?;
         let at = safe(&its.ends_at(app, ends))?;
-        let asking = self.client_for(made_for)?.delete(at.clone());
+        let http = self.client_for(made_for)?;
+        let keyed = http.with_basic(&at, &app.id, &app.secret);
+        let keyed = keyed.map_err(|_| unreachable(&at))?;
+        let asking = http.client().delete(at.clone());
         let asking = asking
             .timeout(LONGEST)
-            .basic_auth(&app.id, Some(&app.secret))
             .header(ACCEPT, "application/json")
             .header(CONTENT_TYPE, "application/json")
             .body(json!({"access_token": access}).to_string());
-        let reply = asking.send().await.map_err(|_| unreachable(&at))?;
+        let reply = keyed.sends(asking).await.map_err(|_| unreachable(&at))?;
         let is_its_app = !session.client.id.is_empty();
         match reply.status() {
             status if status.is_success() => Ok(Ended::There),
@@ -796,6 +795,7 @@ impl Services {
         }});
         let asking = self
             .http
+            .client()
             .post(server.clone())
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
@@ -904,7 +904,7 @@ impl Services {
         if let Some(scope) = scope {
             who["scope"] = scope.into();
         }
-        let post = self.http.post(safe_for(server, at)?);
+        let post = self.http.client().post(safe_for(server, at)?);
         let post = post.header(CONTENT_TYPE, "application/json");
         let reply = post.body(who.to_string()).send().await;
         let reply = reply.map_err(|_| unreachable(server))?;
@@ -916,7 +916,11 @@ impl Services {
 
     async fn get<T: DeserializeOwned>(&self, server: &Url, at: &Url) -> Result<Option<T>> {
         let at = &safe_for(server, at.as_str())?;
-        let asking = self.http.get(at.clone()).header(ACCEPT, "application/json");
+        let asking = self
+            .http
+            .client()
+            .get(at.clone())
+            .header(ACCEPT, "application/json");
         let reply = asking.send().await.map_err(|_| unreachable(at))?;
         if reply.status().is_server_error() {
             return Err(unreachable(at));
@@ -970,13 +974,14 @@ impl Services {
 }
 
 async fn post(
-    http: &reqwest::Client,
+    http: &Sender,
     client: &ClientAt,
     at: &str,
     fields: &[(&str, &str)],
 ) -> Result<reqwest::Response> {
     let at = safe(at)?;
-    let mut post = http.post(at.clone()).timeout(LONGEST);
+    let post = http.client().post(at.clone()).timeout(LONGEST);
+    let mut keyed = None;
     let mut fields = fields.to_vec();
     fields.push(("client_id", &client.id));
     match &client.secret {
@@ -987,17 +992,20 @@ async fn post(
             let quote = |text: &str| -> String {
                 url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
             };
-            let both = format!("{}:{}", quote(&client.id), quote(secret));
-            post = post.header(AUTHORIZATION, format!("Basic {}", STANDARD.encode(both)));
+            let its = http.with_basic(&at, &quote(&client.id), &quote(secret));
+            keyed = Some(its.map_err(|_| unreachable(&at))?);
         }
         None => {}
     }
-    post.header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+    let post = post
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(ACCEPT, "application/json")
-        .body(form(&fields))
-        .send()
-        .await
-        .map_err(|_| unreachable(&at))
+        .body(form(&fields));
+    let reply = match keyed {
+        Some(keyed) => keyed.sends(post).await.ok(),
+        None => post.send().await.ok(),
+    };
+    reply.ok_or_else(|| unreachable(&at))
 }
 
 async fn read<T: DeserializeOwned>(reply: reqwest::Response) -> Option<T> {
@@ -1231,7 +1239,10 @@ mod tests {
     ) -> (StatusCode, Json<Value>) {
         let asked = url::form_urlencoded::parse(asked.as_bytes());
         let asked: BTreeMap<_, _> = asked.into_owned().collect();
-        let basic = format!("Basic {}", STANDARD.encode("meh-1:s3cret"));
+        let basic = format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode("meh-1:s3cret")
+        );
         let sent = headers
             .get(AUTHORIZATION)
             .map(|sent| sent.to_str().unwrap());

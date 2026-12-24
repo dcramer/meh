@@ -10,6 +10,7 @@ pub mod find;
 pub mod habitat;
 pub mod hardware;
 pub mod icons;
+pub mod keyed;
 pub mod keys;
 pub mod large;
 pub mod listen;

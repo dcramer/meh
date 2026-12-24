@@ -5,6 +5,7 @@ use crate::{
 };
 use meh_link::{
     api::Hidden,
+    keyed::{Follows, Sender},
     shared::{GITHUB, GITHUB_IS_OFF, Whose},
 };
 use meh_proto::extension::ExtensionId;
@@ -19,6 +20,7 @@ use std::{
     },
     time::Duration,
 };
+use url::Url;
 
 const NAME: &str = "GitHub";
 const SIGNED_OUT: Trouble = Trouble::SignedOut(NAME);
@@ -95,8 +97,8 @@ struct Called {
 }
 
 struct Inner {
-    http: reqwest::Client,
-    git: reqwest::Client,
+    http: Sender,
+    git: Sender,
     renamed: Mutex<BTreeMap<String, Called>>,
     places: Places,
     token: Mutex<Result<Hidden>>,
@@ -145,14 +147,15 @@ impl GitHub {
         let http = meh_link::tls::internet()
             .timeout(Duration::from_secs(30))
             .user_agent("meh");
+        let http = Sender::made(http, Follows::AnywhereWithoutTheKey);
         let git = meh_link::tls::internet()
             .connect_timeout(Duration::from_secs(10))
-            .tcp_keepalive(Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::none());
+            .tcp_keepalive(Duration::from_secs(15));
+        let git = Sender::made(git, Follows::Never);
         Self(Arc::new(Inner {
-            git: git.build().expect("the client's settings are fixed"),
+            git: git.expect("the client's settings are fixed"),
             renamed: Mutex::default(),
-            http: http.build().expect("the client's settings are fixed"),
+            http: http.expect("the client's settings are fixed"),
             places,
             token: Mutex::new(Err(SIGNED_OUT)),
             points: Mutex::default(),
@@ -169,7 +172,7 @@ impl GitHub {
             || self.0.renamed.is_poisoned()
     }
 
-    pub fn git_client(&self) -> &reqwest::Client {
+    pub fn git_sender(&self) -> &Sender {
         &self.0.git
     }
 
@@ -284,19 +287,23 @@ impl GitHub {
         let ask = self
             .0
             .http
+            .client()
             .request(method, format!("{}{path}", self.0.places.api));
         let token = self.token();
-        let ask = match &token {
-            Ok(token) => ask.bearer_auth(&token.0),
-            Err(_) => ask,
-        };
         Asks { ask, token }
+    }
+
+    async fn sends(&self, ask: RequestBuilder, token: &Hidden) -> Result<Response> {
+        let api = Url::parse(&self.0.places.api).map_err(unreachable)?;
+        let keyed = self.0.http.with_bearer(&api, &token.0);
+        let keyed = keyed.map_err(unreachable)?;
+        keyed.sends(ask).await.map_err(unreachable)
     }
 
     pub async fn releases(&self, repository: &str) -> Result<Vec<Value>> {
         let api = &self.0.places.api;
         let url = format!("{api}/repos/{repository}/releases?per_page=30");
-        let as_nobody = self.0.http.get(url).send().await;
+        let as_nobody = self.0.http.client().get(url).send().await;
         let mut reply = as_nobody.map_err(unreachable)?;
         match reply.status().as_u16() {
             200 => {}
@@ -323,7 +330,10 @@ impl GitHub {
         if is_stopped() {
             return Err(Trouble::Limited(NAME));
         }
-        let reply = ask.send().await.map_err(unreachable)?;
+        let reply = match &token {
+            Ok(token) => self.sends(ask, token).await?,
+            Err(_) => ask.send().await.map_err(unreachable)?,
+        };
         let status = reply.status();
         if is_signed_in && let Some(points) = points(reply.headers(), status, now_ms()) {
             *self.0.page_points.lock().unwrap() = Some(points);
@@ -355,12 +365,15 @@ impl GitHub {
         if self.pace() == Pace::Stopped {
             return Err(Trouble::Limited(NAME));
         }
-        let post = self.0.http.post(format!("{}/graphql", self.0.places.api));
+        let post = self
+            .0
+            .http
+            .client()
+            .post(format!("{}/graphql", self.0.places.api));
         let post = post
-            .bearer_auth(&token.0)
             .header("content-type", "application/json")
             .body(json!({"query": query, "variables": variables}).to_string());
-        let reply = post.send().await.map_err(unreachable)?;
+        let reply = self.sends(post, &token).await?;
         let status = reply.status();
         if let Some(points) = points(reply.headers(), status, now_ms()) {
             *self.0.points.lock().unwrap() = Some(points);

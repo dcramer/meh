@@ -1,0 +1,23 @@
+id: keys-are-sent-in-one-place
+language: rust
+severity: error
+message: >-
+  A key that's put in a request like this isn't checked, and may follow it to another address. Build the request without
+  it, and let meh_link::keyed::Sender::with(...).sends(...) add it.
+files: ['crates/**', 'extensions/*/native/**']
+ignores:
+  - '**/tests.rs'
+  - '**/tests/**'
+  - 'crates/meh-link/src/client.rs'
+  - 'crates/meh-link/src/keyed.rs'
+  - 'crates/meh-testing/**'
+rule:
+  any:
+    - pattern: $ASKS.bearer_auth($$$)
+    - pattern: $ASKS.basic_auth($A, $B)
+    - pattern: $ASKS.header($NAME, $VALUE)
+  not:
+    inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
+constraints:
+  NAME:
+    regex: '(?i)^(.*::)?authorization$|^"(authorization|x-api-key|x-goog-api-key)"$'
