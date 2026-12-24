@@ -40,6 +40,10 @@ async fn batch(reports: &mut mpsc::Receiver<Report>) -> Option<Vec<Report>> {
     Some(batch)
 }
 
+fn is_hello(report: &Report) -> bool {
+    matches!(report, Report::Hello { .. })
+}
+
 async fn follow_orders(session: Session, mut orders: mpsc::Receiver<Order>) {
     while let Some(order) = orders.recv().await {
         session.take(order).await;
@@ -78,10 +82,12 @@ pub async fn stay_here(here: Here) {
         patience.connected();
         let (session, mut reports) = desk.open(Some(THREADS_AT_ONCE)).await;
         let mut following = JoinSet::new();
-        following.spawn(follow_orders(session, orders));
+        following.spawn(follow_orders(session.clone(), orders));
         let report = async {
             while let Some(batch) = batch(&mut reports).await {
+                let says_hello = batch.iter().any(is_hello);
                 match gateway.report(gateway.id(), link, batch) {
+                    Ok(true) if says_hello => session.was_heard(),
                     Ok(true) => {}
                     Ok(false) => return,
                     Err(error) => {
@@ -191,6 +197,7 @@ async fn link(
     let (session, mut reports) = desk.open(threads_at_once).await;
     let report = async {
         while let Some(reports) = batch(&mut reports).await {
+            let says_hello = reports.iter().any(is_hello);
             if !client
                 .post::<bool>("/link/reports", &Reports { link, reports })
                 .await?
@@ -198,6 +205,9 @@ async fn link(
                 break;
             }
             updates.reached_gateway();
+            if says_hello {
+                session.was_heard();
+            }
         }
         Ok(())
     };

@@ -130,6 +130,23 @@ fn is_waiting(letters: &[(Finished, u32)]) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_is_connected_once_its_gateway_has_heard_from_it() {
+    let mut apart = Apart::new().await;
+    let is_linked = |desk: &Desk| {
+        let desk = desk.clone();
+        async move || desk.is_linked()
+    };
+    let opened = apart.there.open(None).await;
+    assert!(!apart.there.is_linked(), "its gateway knows nothing yet");
+    drop(opened);
+
+    apart.links().await;
+    meh_testing::until(is_linked(&apart.there), |is| *is).await;
+    apart.goes_away().await;
+    meh_testing::until(is_linked(&apart.there), |is| !*is).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn news_waits_for_a_device_thats_off_and_comes_once_and_in_order() {
     let mut apart = Apart::new().await;
     apart.links().await;

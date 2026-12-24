@@ -163,6 +163,7 @@ struct Inner {
     has_checked: Notify,
     limits_due: limits::Due,
     linked: Notify,
+    heard: Mutex<Weak<Mutex<HashSet<ThreadId>>>>,
     cloning: tokio::sync::Mutex<()>,
     repos_stay: tokio::sync::RwLock<()>,
     making: tokio::sync::Mutex<()>,
@@ -397,6 +398,7 @@ impl Desk {
             has_checked: Notify::new(),
             limits_due: limits::Due::default(),
             linked: Notify::new(),
+            heard: Mutex::default(),
             cloning: tokio::sync::Mutex::default(),
             repos_stay: tokio::sync::RwLock::default(),
             making: tokio::sync::Mutex::default(),
@@ -497,12 +499,7 @@ impl Desk {
     }
 
     pub fn is_linked(&self) -> bool {
-        self.0
-            .watched
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|session| session.strong_count() > 0)
+        self.0.heard.lock().unwrap().strong_count() > 0
     }
 
     pub fn gateway(&self) -> Option<mpsc::Sender<Report>> {
@@ -2006,6 +2003,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn was_heard(&self) {
+        *self.desk.0.heard.lock().unwrap() = Arc::downgrade(&self.watched);
+    }
+
     pub async fn take(&self, order: Order) {
         let id = order.id;
         let session = self.clone();
