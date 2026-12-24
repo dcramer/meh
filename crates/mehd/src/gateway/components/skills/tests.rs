@@ -569,9 +569,10 @@ async fn whats_removed_goes_with_its_rows_its_job_and_its_files() {
     looking::tidies(gateway.clone(), String::new())
         .await
         .unwrap();
-    let left = |folder: &str| fs::read_dir(gateway.folder().join("skills").join(folder));
     for folder in ["copies", "newest"] {
-        assert_eq!(left(folder).unwrap().count(), 0, "{folder}");
+        let sources = fs::read_dir(gateway.folder().join("skills").join(folder)).unwrap();
+        let left = sources.flat_map(|its| fs::read_dir(its.unwrap().path()).unwrap());
+        assert_eq!(left.count(), 0, "{folder}");
     }
     let again = home.bench.opened_again();
     assert!(again.index().skill_sources.is_empty());

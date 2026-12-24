@@ -115,8 +115,12 @@ fn each_in(folder: &Path) -> io::Result<Vec<(String, fs::Metadata)>> {
     let mut found = vec![];
     for one in all {
         let one = one?;
-        if let Ok(name) = one.file_name().into_string() {
-            found.push((name, one.metadata()?));
+        let Ok(name) = one.file_name().into_string() else {
+            continue;
+        };
+        match one.metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            about => found.push((name, about?)),
         }
     }
     Ok(found)
@@ -142,6 +146,7 @@ impl Copies {
                         fs::remove_file(its.join(sum))?;
                     }
                 }
+                let _ = fs::remove_dir(its);
             }
         }
         Ok(Self { folder, there })
@@ -204,7 +209,6 @@ pub(super) fn tidy(root: &Path, gone: &[PathBuf]) -> io::Result<()> {
                     fs::remove_file(its.join(name))?;
                 }
             }
-            let _ = fs::remove_dir(its);
         }
     }
     Ok(())
@@ -259,6 +263,29 @@ mod tests {
         assert!(matches!(its.read(copies.root()), Saved::AsItWas(_)));
         assert_eq!(others.read(copies.root()), Saved::Lacks);
         assert!(!others.folder(copies.root()).exists());
+    }
+
+    #[test]
+    fn tidying_never_gets_in_the_way_of_a_copy_thats_being_written() {
+        let home = meh_testing::Folder::new();
+        let copies = Copies::load(&home).unwrap();
+        let copy = Copy::of(files(&[("SKILL.md", "one", false)])).unwrap();
+        let place = Place::approved(&from("acme/skills"), &sum_of_all(&copy.sums()));
+        let is_over = std::sync::atomic::AtomicBool::new(false);
+        let order = std::sync::atomic::Ordering::Relaxed;
+        std::thread::scope(|scope| {
+            let tidies = scope.spawn(|| {
+                while !is_over.load(order) {
+                    tidy(copies.root(), &[])?;
+                }
+                io::Result::Ok(())
+            });
+            let writes = || place.clone().write(copies.root(), &copy).map(drop);
+            let written: io::Result<()> = (0..2000).try_for_each(|_| writes());
+            is_over.store(true, order);
+            written.unwrap();
+            tidies.join().unwrap().unwrap();
+        });
     }
 
     #[test]
