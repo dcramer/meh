@@ -14,8 +14,9 @@ install it in throwaway VMs, and the person publishes it.
 3. Write `release-notes/<version>.md` and commit it. It's the release's page on GitHub, and what **Changelog** in the app opens:
    what people can do now, what changed for them and what doesn't work yet, at a high level. No list of commits.
 4. `git tag v0.2.0 && git push origin main v0.2.0`. This starts nothing.
-5. Put the next version in `Cargo.toml` and `Cargo.lock` on `main`, or a clone without the new tag makes builds that count as
-   older than the release.
+5. Put the next minor version in `Cargo.toml` and `Cargo.lock` on `main`, such as 0.3.0 after 0.2.0: nightlies are named after
+   it. If the next release turns out to only fix things, step 2 still makes it 0.2.1. Its build number is higher, so nightlies
+   update to it too.
 6. `gh workflow run release.yml -f tag=v0.2.0`, always from `main`: it's the only branch that gets the keys. It takes about an
    hour, and then waits for **Review deployments** on the run's page, which says what gets signed. Approving signs it and makes the
    draft. Without a tag

@@ -5703,7 +5703,7 @@ dependencies = [
 
 [[package]]
 name = "meh-antigravity"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "meh-harness",
  "meh-link",
@@ -5720,7 +5720,7 @@ dependencies = [
 
 [[package]]
 name = "meh-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "accesskit 0.24.1",
  "alacritty_terminal",
@@ -5769,14 +5769,14 @@ dependencies = [
 
 [[package]]
 name = "meh-bundle"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "meh-proto",
 ]
 
 [[package]]
 name = "meh-cards"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -5792,7 +5792,7 @@ dependencies = [
 
 [[package]]
 name = "meh-claude"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "meh-harness",
@@ -5807,7 +5807,7 @@ dependencies = [
 
 [[package]]
 name = "meh-client"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -5834,7 +5834,7 @@ dependencies = [
 
 [[package]]
 name = "meh-codex"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "meh-harness",
@@ -5854,7 +5854,7 @@ dependencies = [
 
 [[package]]
 name = "meh-desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "futures-core",
@@ -5878,7 +5878,7 @@ dependencies = [
 
 [[package]]
 name = "meh-extensions"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "meh-bundle",
  "meh-link",
@@ -5895,7 +5895,7 @@ dependencies = [
 
 [[package]]
 name = "meh-harness"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "libc",
@@ -5917,7 +5917,7 @@ dependencies = [
 
 [[package]]
 name = "meh-link"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -5955,11 +5955,11 @@ dependencies = [
 
 [[package]]
 name = "meh-mac-room"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "meh-pages"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5967,7 +5967,7 @@ dependencies = [
 
 [[package]]
 name = "meh-phone"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "jiff 1.1.1",
@@ -5989,7 +5989,7 @@ dependencies = [
 
 [[package]]
 name = "meh-proto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jiff 1.1.1",
  "rand 0.10.5",
@@ -6002,7 +6002,7 @@ dependencies = [
 
 [[package]]
 name = "meh-screens"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "meh-link",
@@ -6017,7 +6017,7 @@ dependencies = [
 
 [[package]]
 name = "meh-speech"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -6028,7 +6028,7 @@ dependencies = [
 
 [[package]]
 name = "meh-telemetry"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jiff 1.1.1",
  "meh-telemetry",
@@ -6047,7 +6047,7 @@ dependencies = [
 
 [[package]]
 name = "meh-testing"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -6060,7 +6060,7 @@ dependencies = [
 
 [[package]]
 name = "meh-thread"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "meh-proto",
  "meh-testing",
@@ -6071,7 +6071,7 @@ dependencies = [
 
 [[package]]
 name = "meh-version"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6079,7 +6079,7 @@ dependencies = [
 
 [[package]]
 name = "meh-video"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "libloading",
@@ -6093,7 +6093,7 @@ dependencies = [
 
 [[package]]
 name = "mehd"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
