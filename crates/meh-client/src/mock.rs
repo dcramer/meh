@@ -45,7 +45,7 @@ use meh_link::{
             ClearNotifications, FinishedUpdate, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
         },
-        profiles::{AddProfile, ProfileSource},
+        profiles::{AddProfile, GetAccounts, ProfileSource},
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
         provider_keys::{GetKeysCredit, GetKeysModels, TurnKeysAgent, TurnKeysModels},
         settings::ChangeSettings,
@@ -95,11 +95,17 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
+    time::Duration,
 };
 use tokio::{
     runtime::Handle,
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::{
+        mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+        watch,
+    },
 };
+
+const LATER: Duration = Duration::from_secs(1);
 
 struct World {
     scenario: Scenario,
@@ -245,6 +251,7 @@ struct Inner {
     paired: Paired,
     pacing: Pacing,
     ticks: AtomicU64,
+    another_answered: watch::Sender<bool>,
     world: Mutex<World>,
 }
 
@@ -256,6 +263,7 @@ impl Mock {
             paired,
             pacing,
             ticks: AtomicU64::new(1),
+            another_answered: watch::Sender::new(false),
             world: Mutex::new(World::from_seed(scenario, seed)),
         }))
     }
@@ -1002,6 +1010,27 @@ impl Mock {
         }
     }
 
+    fn finds_accounts(&self, body: Value) -> BoxFuture<Result<Value, ClientError>> {
+        let answer = parse::<GetAccounts>(body).and_then(|asked| {
+            let on = self.lock().index.state.device_name(asked.device);
+            let found = fixtures::found_on(&on).ok_or_else(unavailable)?;
+            Ok((asked.device, reply(&found)?))
+        });
+        let gateway = self.0.paired.gateway;
+        let another_answered = self.0.another_answered.clone();
+        Box::pin(async move {
+            let (device, found) = answer?;
+            if device == gateway {
+                let mut another = another_answered.subscribe();
+                let _ = another.wait_for(|has| *has).await;
+                tokio::time::sleep(LATER).await;
+            } else {
+                another_answered.send_replace(true);
+            }
+            Ok(found)
+        })
+    }
+
     fn handle_picture(&self, thread: ThreadId, blob: BlobId) -> Result<Pretends, ClientError> {
         let world = self.lock();
         Self::check_online(&world)?;
@@ -1129,6 +1158,9 @@ impl Fake for Mock {
         let waits = name == ListScreens::NAME && body["after"] == screen::AT;
         if waits || name == WaitForViews::NAME {
             return Box::pin(std::future::pending());
+        }
+        if name == GetAccounts::NAME && self.scenario() == Scenario::Accounts {
+            return self.finds_accounts(body);
         }
         let answer = self.handle_ask(name, body);
         Box::pin(async move { answer })

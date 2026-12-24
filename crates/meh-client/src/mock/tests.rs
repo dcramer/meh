@@ -42,7 +42,7 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
                 };
                 assert!(index.state.real_projects().count() > 100);
             }
-            Scenario::Typical | Scenario::Long | Scenario::SignIns => {
+            Scenario::Typical | Scenario::Long | Scenario::SignIns | Scenario::Accounts => {
                 let Told::News(News::All { index }) = first else {
                     panic!("expected initial index for {scenario}");
                 };

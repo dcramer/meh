@@ -377,4 +377,32 @@ final class ThreadTests: PhoneTests {
         phone.see(phone.named("Project"), "New thread, once the open one is archived")
         phone.shoot("archived-from-more")
     }
+
+    func testAccountsAreOnlyOfTheDeviceYouChose() {
+        let phone = Phone(paired: true, mock: "accounts")
+        phone.showSidebar()
+        phone.tap("Settings")
+        phone.tap("Profiles")
+        phone.tap("Add profile")
+        let account = { (device: String) in phone.text(saying: "Already signed in on \(device)") }
+        let choose = { (device: String) in
+            phone.tap("Switch device")
+            phone.choice(device).tap()
+            phone.shown(phone.app.staticTexts[device].firstMatch, "\(device), once you chose it")
+        }
+        phone.shown(phone.named("Switch device"), "the device it asks first")
+        choose("studio")
+        phone.see(account("studio"), "studio's account")
+        Phone.never("macbook answered late, and its account replaced studio's") {
+            account("macbook").exists || !account("studio").exists
+        }
+        phone.shoot("accounts-studio")
+        choose("home")
+        phone.leaves(account("studio"), "studio's account, once home can't say its own,")
+        XCTAssertFalse(account("macbook").exists, "home shows macbook's account")
+        phone.shoot("accounts-home")
+        choose("macbook")
+        phone.see(account("macbook"), "macbook's account, once you go back to it")
+        XCTAssertFalse(account("studio").exists, "macbook shows studio's account")
+    }
 }

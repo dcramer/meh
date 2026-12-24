@@ -12,6 +12,7 @@ use meh_link::{
         flags::{Evidence, Flag, FlagEntry, Icon},
         members::{Answer, Question},
         notifications::{FinishedUpdate, Happened, Updated},
+        profiles::SignedInAccount,
         projects::ProjectsThere,
         sign_ins::SignInTo,
         threads::{NEWEST, There},
@@ -62,10 +63,11 @@ pub enum Scenario {
     Crowd,
     Long,
     SignIns,
+    Accounts,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Typical,
         Self::Empty,
         Self::Offline,
@@ -74,6 +76,7 @@ impl Scenario {
         Self::Crowd,
         Self::Long,
         Self::SignIns,
+        Self::Accounts,
     ];
 
     pub fn name(self) -> &'static str {
@@ -86,6 +89,7 @@ impl Scenario {
             Self::Crowd => "crowd",
             Self::Long => "long",
             Self::SignIns => "sign-ins",
+            Self::Accounts => "accounts",
         }
     }
 }
@@ -411,7 +415,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     index.workers.insert(
         home_id,
         worker_info(
-            false,
+            scenario == Scenario::Accounts,
             "linux",
             &profile_ids,
             &BTreeSet::from([calc_id]),
@@ -1572,6 +1576,23 @@ fn sample_models(harness: Harness) -> Vec<Model> {
             is_older: false,
         },
     ]
+}
+
+pub fn found_on(device: &str) -> Option<Vec<SignedInAccount>> {
+    if device == "home" {
+        return None;
+    }
+    let account = Account::Subscription {
+        email: Some(format!("{device}@acme.example")),
+        plan: Some("pro".into()),
+        organization: None,
+    };
+    let [harness, ..] = Harness::IN_MEH;
+    Some(vec![SignedInAccount {
+        harness,
+        account,
+        profiles: BTreeSet::new(),
+    }])
 }
 
 fn worker_info(

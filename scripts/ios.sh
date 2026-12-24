@@ -46,7 +46,7 @@ mise ios shot <screen> <look>   build it, render one screen to target/ios-shots 
   --say words                   send these in the thread first, as if typed, then take the shot
   --name name                   the picture's name, instead of <screen>-<look>
   --size 890x626                the window's size in points, instead of an iPhone's. It must fit this screen
-  --mock [scenario]             use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins), no gateway needed
+  --mock [scenario]             use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins, accounts), no gateway needed
 USAGE
 }
 

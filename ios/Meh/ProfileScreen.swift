@@ -480,11 +480,7 @@ struct AddProfileSheet: View {
             endOAuth()
             if case .models = step, !isDone { gateway.tell(["ask": "look_at_key", "key": NSNull()]) }
         }
-        .onChange(of: deviceId) { _, next in
-            if !next.isEmpty, existing == nil {
-                loadAccounts(on: next)
-            }
-        }
+        .task(id: currentDevice?.id) { await loadAccounts(on: currentDevice?.id) }
         .onChange(of: gateway.devices.map(\.agents)) {
             if case .installing(let by) = step,
                let device = currentDevice,
@@ -874,25 +870,24 @@ struct AddProfileSheet: View {
             step = .provider
         } else if let existing, let method = existing.signInMethod, !deviceId.isEmpty {
             pickWay(method)
-        } else if existing == nil, !deviceId.isEmpty {
-            loadAccounts(on: deviceId)
         }
     }
 
-    private func loadAccounts(on device: String) {
-        Task {
-            guard let reply = try? await gateway.askObject(["ask": "get_accounts", "device": device]),
-                  let raw = reply["accounts"] as? [[String: Any]]
-            else { return }
-            foundAccounts = raw.enumerated().compactMap { index, one in
-                guard let h = one["harness"] as? String,
-                      let account = one["account"] as? [String: Any],
-                      let icon = one["icon"] as? String,
-                      let name = one["name"] as? String,
-                      let detail = one["detail"] as? String
-                else { return nil }
-                return FoundAccount(id: index, harness: h, account: account, icon: icon, name: name, detail: detail)
-            }
+    private func loadAccounts(on device: String?) async {
+        foundAccounts = []
+        guard existing == nil, let device,
+              let reply = try? await gateway.askObject(["ask": "get_accounts", "device": device]),
+              let raw = reply["accounts"] as? [[String: Any]],
+              !Task.isCancelled
+        else { return }
+        foundAccounts = raw.enumerated().compactMap { index, one in
+            guard let h = one["harness"] as? String,
+                  let account = one["account"] as? [String: Any],
+                  let icon = one["icon"] as? String,
+                  let name = one["name"] as? String,
+                  let detail = one["detail"] as? String
+            else { return nil }
+            return FoundAccount(id: index, harness: h, account: account, icon: icon, name: name, detail: detail)
         }
     }
 
