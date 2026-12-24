@@ -163,7 +163,7 @@ fn begins_alike(text: &[u8], with: &[u8]) -> bool {
 fn ends_a_host(after: &[u8], is_the_end: bool) -> Option<bool> {
     match after {
         [] | [b'\\'] => is_the_end.then_some(after.is_empty()),
-        [b'/' | b'?' | b'#' | b'"', ..] | [b'\\', b'/' | b'"' | b'\\', ..] => Some(true),
+        [b'/' | b'?' | b'#' | b'"' | b'>', ..] | [b'\\', b'/' | b'"' | b'\\', ..] => Some(true),
         _ => Some(false),
     }
 }
@@ -331,6 +331,36 @@ impl Stream for Passing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::{
+        collection::vec,
+        prelude::*,
+        sample::{Index, select},
+    };
+
+    proptest! {
+        #[test]
+        fn however_its_cut_no_secret_gets_through_and_its_length_stays(
+            parts in vec(select(vec!["key", "keyring", "ring", "ke", "y", "rin", "g", "a", " "]), 0..12),
+            cuts in vec(any::<Index>(), 0..80),
+        ) {
+            let text = parts.concat();
+            let secrets = ["key", "keyring", "ring"];
+            let replacing = Replacing::secrets(secrets.map(str::to_owned));
+            let mut cuts: Vec<_> = cuts.iter().map(|at| at.index(text.len() + 1)).collect();
+            cuts.push(text.len());
+            cuts.sort_unstable();
+            let (mut its, mut done, mut from) = (replacing.clone(), vec![], 0);
+            for to in cuts {
+                done.extend(its.more(&text.as_bytes()[from..to]));
+                from = to;
+            }
+            done.extend(its.rest());
+            prop_assert_eq!(&done, &replacing.whole(text.as_bytes()));
+            prop_assert_eq!(done.len(), text.len());
+            let done = String::from_utf8(done).unwrap();
+            prop_assert!(!secrets.iter().any(|secret| done.contains(secret)), "{}", done);
+        }
+    }
 
     fn cut_everywhere(replacing: &Replacing, text: &str) -> String {
         let whole = replacing.whole(text.as_bytes());
