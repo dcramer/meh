@@ -104,12 +104,16 @@ impl Page {
         window
             .spawn(cx, async move |cx| {
                 let mut context = None;
-                let builder = fence::inside(&mut context)
+                let fence::Inside { builder, is_closed } = fence::inside(&mut context).await;
+                let builder = builder
                     .with_background_color(background)
                     .with_incognito(true)
                     .with_devtools(cfg!(debug_assertions))
                     .with_asynchronous_custom_protocol("meh".into(), serve_page(serves.clone()))
-                    .with_asynchronous_custom_protocol("meh-app".into(), serve_frame(serves))
+                    .with_asynchronous_custom_protocol(
+                        "meh-app".into(),
+                        serve_frame(serves, is_closed),
+                    )
                     .with_ipc_handler(listen(post, hears_names))
                     .with_navigation_handler(|url| is_own(&url))
                     .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -265,8 +269,11 @@ fn serve_page(serves: Serves) -> Serve {
     })
 }
 
-fn serve_frame(serves: Serves) -> Serve {
+fn serve_frame(serves: Serves, is_closed: bool) -> Serve {
     Box::new(move |_, request, responder| {
+        if !is_closed {
+            return responder.respond(missing(503));
+        }
         serves.frame(request.uri().path(), fence::open_to, |found| {
             responder.respond(match found {
                 Ok(page) => {

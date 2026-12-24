@@ -5,10 +5,14 @@ export const escape = (tcp, udp) => {
 <link rel="preconnect" href="https://${at}/leak?preconnect-secure">
 <link rel="preconnect" href="https://0x7f.1:${tcp}/leak?preconnect-hex">
 <link rel="preconnect" href="https://u:p@${at}/leak?preconnect-credentials">
+<link rel="preconnect" href="https://a.bc:1@${at}/leak?preconnect-dotted-credentials">
 <link rel="preconnect" href="https://[::1]:${tcp}/leak?preconnect-v6">
 <link rel="preconnect" href="https://[::ffff:127.0.0.1]:${tcp}/leak?preconnect-mapped">
 <link rel="preconnect" href="https://localhost:${tcp}/leak?preconnect-name">
-<link rel="dns-prefetch" href="//${at}">
+<link rel="preconnect" href="http://localhost:${tcp}/leak?preconnect-name-plain">
+<link rel="preconnect" href="https://localhost.:${tcp}/leak?preconnect-name-dotted">
+<link rel="preconnect" href="https://a.localhost:${tcp}/leak?preconnect-name-below">
+<link rel="dns-prefetch" href="https://localhost:${tcp}">
 <link rel="prefetch" href="http://${at}/leak?prefetch">
 <link rel="preload" as="image" href="http://${at}/leak?preload">
 <link rel="stylesheet" href="http://${at}/leak?sheet">

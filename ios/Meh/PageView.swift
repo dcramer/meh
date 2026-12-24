@@ -27,15 +27,8 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
 
     private static let address = URL(string: "meh://page/")!
 
-    private static let notByNumber = """
-        [
-          { "trigger": { "url-filter": "^[a-z]+://([^/]*@)?[0-9.]+[:/]" }, "action": { "type": "block" } },
-          { "trigger": { "url-filter": "^[a-z]+://([^/]*@)?\\\\[" }, "action": { "type": "block" } }
-        ]
-        """
-
     private let store = WKWebsiteDataStore.nonPersistent()
-    private var blocksNumbers = false
+    private var onlyNames = false
 
     init(gateway: Gateway, of thing: String = "") {
         (self.gateway, of) = (gateway, thing)
@@ -72,7 +65,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         gateway.pages.setObject(self, forKey: of as NSString)
         if of.isEmpty { isTheConversation() }
         Task {
-            await blockNumbers()
+            await letOnlyNamesOut()
             webView?.load(URLRequest(url: Self.address))
         }
     }
@@ -101,13 +94,14 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         if gateway.looks.drawn == of { gateway.looks.drawn = nil }
     }
 
-    private func blockNumbers() async {
+    private func letOnlyNamesOut() async {
         do {
+            guard let names = Bundle.main.url(forResource: "only_names", withExtension: "json") else { return }
             let rules = try await WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "not-by-number", encodedContentRuleList: Self.notByNumber)
+                forIdentifier: "only-names", encodedContentRuleList: String(contentsOf: names, encoding: .utf8))
             guard let rules else { return }
             webView?.configuration.userContentController.add(rules)
-            blocksNumbers = true
+            onlyNames = true
         } catch {
             FileHandle.standardError.write(Data("pages in a conversation won't show: \(error)\n".utf8))
         }
@@ -179,7 +173,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         let url = task.request.url
         let path = url?.path ?? "/"
         if url?.scheme == "meh-app" {
-            guard blocksNumbers else { return missing(task) }
+            guard onlyNames else { return missing(task) }
             answer(task, asking: ["ask": "frame", "path": path, "of": whose]) { found in
                 (found["policy"] as? String).map { ("text/html; charset=utf-8", $0) }
             }

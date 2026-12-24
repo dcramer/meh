@@ -12,6 +12,7 @@ use tokio::{
     sync::oneshot,
 };
 
+pub const ONLY_NAMES: &str = include_str!("fence/only_names.json");
 const NOWHERE: u16 = 9;
 const LONGEST_REQUEST: usize = 8 * 1024;
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -158,6 +159,18 @@ mod tests {
         let read = page.read(&mut said).unwrap();
         let said = String::from_utf8_lossy(&said[..read]).into_owned();
         (page, said)
+    }
+
+    #[test]
+    fn no_hint_gets_out_whatever_the_rules_before_it_let_out() {
+        let rules: Vec<serde_json::Value> = serde_json::from_str(ONLY_NAMES).unwrap();
+        let hints = serde_json::json!({
+            "trigger": { "url-filter": "^https?:", "resource-type": ["ping"] },
+            "action": { "type": "block" },
+        });
+        assert_eq!(rules.last(), Some(&hints));
+        assert_eq!(rules[0]["trigger"]["url-filter"], ".*");
+        assert_eq!(rules[0]["action"]["type"], "block");
     }
 
     #[test]

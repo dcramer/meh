@@ -37,9 +37,10 @@ What's typed and attached is saved in `drafts`, never sent to the gateway, and k
 ## Pages in the conversation aren't trusted
 
 WebKit leaves ways out that a page's policy doesn't close. `PageView.swift` closes them: all network goes through
-`meh_client::fence`, a proxy that refuses every host a connector didn't name; a content rule refuses addresses that are
-numbers, since iOS goes around the proxy for those; WebRTC is deleted before scripts run; and only the main frame is
-listened to. `FrameTests` runs [`escape.mjs`](../scripts/look/escape.mjs), which tries them all. Add any other way you find.
+`meh_client::fence`, a proxy that refuses every host a connector didn't name; a content rule lets out only dotted names
+and no `preconnect` or `dns-prefetch`, since WebKit can go around the proxy for numbers, `localhost` and some lookups; WebRTC
+is deleted before scripts run; and only the main frame is listened to. `FrameTests` runs
+[`escape.mjs`](../scripts/look/escape.mjs), which tries them all. Add any other way you find.
 
 ## Building and checking it
 

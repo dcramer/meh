@@ -46,6 +46,9 @@ targetTemplates:
       - path: ../web/conversation/dist/conversation.html
         buildPhase: resources
         group: Shared
+      - path: ../crates/meh-client/src/fence/only_names.json
+        buildPhase: resources
+        group: Shared
       - path: ../crates/meh-app/fonts/Geist-Regular.ttf
         buildPhase: resources
         group: Fonts

@@ -1,3 +1,7 @@
+#[cfg(target_os = "macos")]
+#[path = "fence/mac.rs"]
+mod mac;
+
 use meh_client::fence::Fence;
 use std::{path::PathBuf, sync::LazyLock};
 use wry::{WebContext, WebViewBuilder};
@@ -19,10 +23,15 @@ pub fn open_to(domains: &[String]) {
     FENCE.open_to(domains);
 }
 
-pub fn inside(context: &mut Option<WebContext>) -> WebViewBuilder<'_> {
+pub struct Inside<'a> {
+    pub builder: WebViewBuilder<'a>,
+    pub is_closed: bool,
+}
+
+pub async fn inside(context: &mut Option<WebContext>) -> Inside<'_> {
     let builder = builder(folder::of_pages(FENCE.port()), context);
     let builder = builder.with_initialization_script_for_main_only(NO_WAYS_OUT, false);
-    closed(builder, FENCE.port())
+    closed(builder, FENCE.port()).await
 }
 
 pub fn outside(context: &mut Option<WebContext>) -> WebViewBuilder<'_> {
@@ -38,24 +47,44 @@ fn builder(folder: Option<PathBuf>, context: &mut Option<WebContext>) -> WebView
 }
 
 #[cfg(windows)]
-fn closed(builder: WebViewBuilder<'_>, port: u16) -> WebViewBuilder<'_> {
+async fn closed(builder: WebViewBuilder<'_>, port: u16) -> Inside<'_> {
     use wry::WebViewBuilderExtWindows as _;
-    builder
-        .with_additional_browser_args(browser_args(port))
-        .with_browser_accelerator_keys(false)
+    Inside {
+        builder: builder
+            .with_additional_browser_args(browser_args(port))
+            .with_browser_accelerator_keys(false),
+        is_closed: true,
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn closed(builder: WebViewBuilder<'_>, port: u16) -> WebViewBuilder<'_> {
-    builder.with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint {
+async fn closed(builder: WebViewBuilder<'_>, port: u16) -> Inside<'_> {
+    let proxy = wry::ProxyConfig::Http(wry::ProxyEndpoint {
         host: std::net::Ipv4Addr::LOCALHOST.to_string(),
         port: port.to_string(),
-    }))
+    });
+    Inside {
+        builder: builder.with_proxy_config(proxy),
+        is_closed: true,
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn closed(builder: WebViewBuilder<'_>, _: u16) -> WebViewBuilder<'_> {
-    builder
+async fn closed(builder: WebViewBuilder<'_>, port: u16) -> Inside<'_> {
+    use wry::WebViewBuilderExtMacos as _;
+    match mac::closed(port).await {
+        Ok(made) => Inside {
+            builder: builder.with_webview_configuration(made),
+            is_closed: true,
+        },
+        Err(error) => {
+            meh_telemetry::report!(error, "pages in a conversation can't be shown");
+            Inside {
+                builder,
+                is_closed: false,
+            }
+        }
+    }
 }
 
 #[cfg(any(windows, test))]

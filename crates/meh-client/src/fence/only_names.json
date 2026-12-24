@@ -1,0 +1,11 @@
+[
+  { "trigger": { "url-filter": ".*" }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "^meh:" }, "action": { "type": "ignore-previous-rules" } },
+  { "trigger": { "url-filter": "^meh-app:" }, "action": { "type": "ignore-previous-rules" } },
+  { "trigger": { "url-filter": "^about:" }, "action": { "type": "ignore-previous-rules" } },
+  { "trigger": { "url-filter": "^data:" }, "action": { "type": "ignore-previous-rules" } },
+  { "trigger": { "url-filter": "^blob:" }, "action": { "type": "ignore-previous-rules" } },
+  { "trigger": { "url-filter": "^https://[a-z0-9_.-]*\\.[a-z][a-z0-9-]*(:[0-9]+)?/" }, "action": { "type": "ignore-previous-rules" } },
+  { "trigger": { "url-filter": "^wss://[a-z0-9_.-]*\\.[a-z][a-z0-9-]*(:[0-9]+)?/" }, "action": { "type": "ignore-previous-rules" } },
+  { "trigger": { "url-filter": "^https?:", "resource-type": ["ping"] }, "action": { "type": "block" } }
+]
