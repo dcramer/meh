@@ -1351,15 +1351,18 @@ impl Shell {
         let setup = self.setup.as_ref();
         let waiting = setup.is_some_and(|setup| setup.waiting);
         let is_its_own = setup.is_some_and(|setup| setup.picked.is_none());
-        ui::button("next", label, Weight::Main, cx)
-            .when(waiting || !ready, |button| button.opacity(0.5))
+        let button = ui::button("next", label, Weight::Main, cx)
             .children(names::off(waiting || !ready))
             .children(working(waiting && is_its_own, Weight::Main, cx))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if ready {
                     shell.setup_next(window, cx);
                 }
-            }))
+            }));
+        div()
+            .flex_none()
+            .when(waiting || !ready, |its| its.opacity(0.5))
+            .child(button)
             .into_any_element()
     }
 
