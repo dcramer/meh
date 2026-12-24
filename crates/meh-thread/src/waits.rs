@@ -1,4 +1,4 @@
-use crate::{Fact, PrNews};
+use crate::{Approval, Fact, PrNews, approval::needs_another};
 use meh_proto::{
     event::{Awaited, Checks, EventKind, Wait, WaitEnd},
     id::{ThreadId, WaitId},
@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 
 pub const MOST_WAITS: usize = 8;
 const NO_CHECKS_MS: u64 = 90_000;
+const TELL_THEM: &str = "Only the person may approve it: tell them now, with the link. If you wait \
+for it again, you hear what comes next.";
 
 pub type Others = BTreeMap<ThreadId, Other>;
 
@@ -143,6 +145,7 @@ pub fn look_again_at(waits: &[Wait]) -> Option<u64> {
 pub(crate) fn over(
     waits: &[&Wait],
     mut unheard: Vec<Unheard>,
+    approvals: &[Approval],
     fact: Option<&Fact>,
     now_ms: u64,
 ) -> Vec<Over> {
@@ -154,7 +157,7 @@ pub(crate) fn over(
     let ends = waits.iter().filter_map(|wait| {
         others(wait)
             .and_then(|others| about(wait, others, &all, &mut unheard))
-            .or_else(|| has_been_built(wait, fact?))
+            .or_else(|| has_been_built(wait, approvals, fact?))
             .or_else(|| cant_be_seen(wait, fact?))
             .or_else(|| its_time_is_up(wait, now_ms))
     });
@@ -165,13 +168,21 @@ fn has_waited(since_ms: u64, looked_ms: u64) -> bool {
     looked_ms >= since_ms + NO_CHECKS_MS
 }
 
-fn has_been_built(wait: &Wait, fact: &Fact) -> Option<Over> {
-    let (Awaited::Build { of }, Fact::Built { at_ms, is, .. }) = (&wait.what, fact) else {
+fn has_been_built(wait: &Wait, approvals: &[Approval], fact: &Fact) -> Option<Over> {
+    let Fact::Built { at_ms, is } = fact else {
         return None;
     };
-    let is_over = is.is_over(has_waited(wait.id.created_ms(), *at_ms));
-    (is_over && is.of == *of)
-        .then(|| Over::happened(vec![wait.clone()], is.says(), &is.says_where()))
+    if !wait.what.is_the_build(&is.of) {
+        return None;
+    }
+    let detail = if needs_another(approvals, is) {
+        format!("{} {TELL_THEM}", is.says_where())
+    } else if is.is_over(has_waited(wait.id.created_ms(), *at_ms)) {
+        is.says_where()
+    } else {
+        return None;
+    };
+    Some(Over::happened(vec![wait.clone()], is.says(), &detail))
 }
 
 fn cant_be_seen(wait: &Wait, fact: &Fact) -> Option<Over> {

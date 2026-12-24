@@ -433,6 +433,10 @@ impl EventKind {
 }
 
 impl Awaited {
+    pub fn is_the_build(&self, one: &Watched) -> bool {
+        matches!(self, Self::Build { of } if of == one)
+    }
+
     pub fn is_on_github(&self) -> bool {
         matches!(
             self,

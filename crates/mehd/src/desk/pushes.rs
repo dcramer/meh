@@ -190,6 +190,7 @@ mod tests {
         id::ProjectId,
         known::Known,
         pr::{Check, CheckState, PrDetail},
+        watched::Ended,
     };
     use serde_json::json;
 
@@ -252,6 +253,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_thread_that_waits_for_a_run_again_isnt_told_of_the_same_approval() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let worker = desk.worker();
+        let mut state = desk.state();
+        let project = Project {
+            remote: Some("https://github.com/acme/api.git".into()),
+            ..Project::default()
+        };
+        let id = worker.project(thread).unwrap();
+        state.projects.insert(id, project);
+        desk.set_state(state);
+        let link = "https://github.com/acme/api/actions/runs/7";
+        let tools = crate::tools::Tools::new();
+        tools.connect(desk.clone());
+        let waits = async || {
+            let run = json!({"on": [link]});
+            tools.run(thread, "wait", run).await.unwrap();
+        };
+        let hears = async |approval: Option<&str>, ended| {
+            let built = Built {
+                of: Watched::of_url(link).unwrap(),
+                name: "Release v0.3.0".into(),
+                checks: vec![],
+                ended,
+                approval: approval.map(|one| vec![one.to_owned()]),
+                attempt: 1,
+            };
+            let told = desk.hears_of_a_build(now_ms(), Box::new(built)).await;
+            told.unwrap();
+            let log = worker.after(thread, 0, 1000).unwrap().into_iter();
+            let mut notes = log.filter_map(|event| match event.kind {
+                EventKind::WaitOver { note, .. } => Some(note),
+                _ => None,
+            });
+            (
+                worker.summary(thread).unwrap().waits.len(),
+                notes.next_back(),
+            )
+        };
+        let asks = |environment: &str| {
+            let asks = format!("Release v0.3.0 waits for an approval: {environment}.");
+            (0, Some(asks))
+        };
+        waits().await;
+        assert_eq!(hears(None, None).await, (1, None));
+        assert_eq!(hears(Some("release"), None).await, asks("release"));
+        hears(Some("site"), None).await;
+        waits().await;
+        let still_waits = (1, asks("release").1);
+        assert_eq!(hears(Some("release"), None).await, still_waits);
+        assert_eq!(hears(Some("site"), None).await, asks("site"));
+        waits().await;
+        assert_eq!(hears(None, None).await.0, 1);
+        assert_eq!(hears(Some("site"), None).await.0, 0);
+        waits().await;
+        assert_eq!(hears(Some("site"), None).await.0, 1);
+        let passed = (0, Some("Release v0.3.0 passed.".to_owned()));
+        assert_eq!(hears(None, Some(Ended::Passed)).await, passed);
+    }
+
+    #[tokio::test]
     async fn a_wait_for_checks_without_a_pull_request_is_for_the_last_push() {
         let folder = meh_testing::Folder::new();
         let desk = crate::no_agents::desk(&folder);
@@ -293,6 +357,8 @@ mod tests {
                 name: String::new(),
                 checks: vec![check],
                 ended: None,
+                approval: None,
+                attempt: 1,
             };
             let told = desk.hears_of_a_build(now_ms(), Box::new(built)).await;
             told.unwrap();

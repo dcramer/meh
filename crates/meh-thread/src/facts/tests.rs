@@ -5,6 +5,7 @@ use meh_proto::{
     id::{ProfileId, QuestionId, ThreadId, WaitId},
     pr::{CheckState, Dropped, Mergeable, PrId},
     thread::WaitsForYou,
+    watched::{Ended, Watched},
 };
 use serde_json::{Value, json};
 
@@ -185,6 +186,7 @@ fn decided_with(
         hold: &Hold::default(),
         waits: &waits,
         its: vec![its(known.clone())],
+        approvals: &[],
         unheard: unheard.to_vec(),
         now_ms,
     };
@@ -425,6 +427,7 @@ fn decided_of_two(waits: Vec<Wait>, seen: Vec<Seen>) -> Decided {
         hold: &Hold::default(),
         waits: &waits,
         its: vec![its(one), its(two)],
+        approvals: &[],
         unheard: vec![],
         now_ms: SOON,
     };
@@ -518,6 +521,7 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
                 known: known.clone(),
                 failure_told: told.map(str::to_owned),
             }],
+            approvals: &[],
                 unheard: vec![],
             now_ms: SOON,
         };
@@ -745,7 +749,24 @@ fn a_newer_fact_takes_the_place_of_what_it_covers() {
     let hears = |pr| Fact::PullRequests(vec![saw(pr, None)]);
     let looks = |waits| Fact::PullRequests(vec![saw(running(), Some(looked(waits)))]);
     let both = || Fact::PullRequests(vec![saw(running(), None), saw(second(running()), None)]);
+    let built = |ended| {
+        let of = Watched::of_url("https://github.com/acme/api/actions/runs/7").unwrap();
+        let is = Built {
+            of,
+            name: "Release".into(),
+            checks: vec![],
+            ended,
+            approval: None,
+            attempt: 1,
+        };
+        let (at_ms, is) = (SOON, Box::new(is));
+        Fact::Built { at_ms, is }
+    };
+    let (failed, passed_since) = (Some(Ended::Failed), Some(Ended::Passed));
     for (newer, older, replaces) in [
+        (built(failed), built(None), true),
+        (built(passed_since), built(failed), true),
+        (built(None), built(failed), false),
         (hears(passed()), hears(running()), true),
         (looks(&ids), looks(&ids[..1]), true),
         (looks(&ids[..1]), looks(&ids), false),
@@ -760,11 +781,7 @@ fn a_newer_fact_takes_the_place_of_what_it_covers() {
 
 #[test]
 fn a_wait_for_a_build_ends_with_how_it_went_and_no_other_does() {
-    use meh_proto::watched::{
-        Built,
-        Ended::{Failed, NotFound, Passed},
-        Watched,
-    };
+    use Ended::{Failed, NotFound, Passed};
     let run = |at: u64| Watched::Run {
         repository: "acme/api".into(),
         run: at,
@@ -777,6 +794,8 @@ fn a_wait_for_a_build_ends_with_how_it_went_and_no_other_does() {
             name: "Release".into(),
             checks: vec![],
             ended,
+            approval: None,
+            attempt: 1,
         });
         let fact = Fact::Built { at_ms: now_ms, is };
         let decided = decided_with(waits, &[], &running(), Some(fact), now_ms);

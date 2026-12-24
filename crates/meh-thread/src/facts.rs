@@ -1,5 +1,6 @@
 use crate::{
-    Hold, ItsPullRequest, Over, PrNews,
+    Approval, Hold, ItsPullRequest, Over, PrNews,
+    approval::now_told,
     pull_request::{hears, is_about, waits_for},
     waits::{Looked, Others, Unheard, over, over_for_its},
 };
@@ -50,7 +51,9 @@ impl Fact {
             (Self::Others { .. }, Self::Others { .. }) | (Self::GitHubIsOff, Self::GitHubIsOff) => {
                 true
             }
-            (Self::Built { is, .. }, Self::Built { is: older, .. }) => is.of == older.of,
+            (Self::Built { is, .. }, Self::Built { is: older, .. }) => {
+                is.of == older.of && (is.is_over(true) || !older.is_over(true))
+            }
             _ => false,
         }
     }
@@ -61,6 +64,7 @@ pub struct Known<'a> {
     pub hold: &'a Hold,
     pub waits: &'a [Wait],
     pub its: Vec<ItsPullRequest>,
+    pub approvals: &'a [Approval],
     pub unheard: Vec<Unheard>,
     pub now_ms: u64,
 }
@@ -76,6 +80,7 @@ pub struct Decided {
     pub events: Vec<EventKind>,
     pub its: Vec<ItsPullRequest>,
     pub over: Vec<Over>,
+    pub approvals: Option<Vec<Approval>>,
     pub news: Vec<Told>,
     pub asks_you: Option<String>,
 }
@@ -169,8 +174,16 @@ pub fn decides(thread: Known<'_>, fact: Option<&Fact>) -> Decided {
     }
     let is_over = |wait: &&Wait| !decided.over.iter().any(|over| over.waits.contains(wait));
     let left: Vec<_> = thread.waits.iter().filter(is_over).collect();
-    let rest = over(&left, thread.unheard, fact, thread.now_ms);
+    let rest = over(&left, thread.unheard, thread.approvals, fact, thread.now_ms);
     decided.over.extend(rest);
+    if let Some(Fact::Built { is, .. }) = fact
+        && thread
+            .waits
+            .iter()
+            .any(|wait| wait.what.is_the_build(&is.of))
+    {
+        decided.approvals = now_told(thread.approvals, is);
+    }
     decided
 }
 

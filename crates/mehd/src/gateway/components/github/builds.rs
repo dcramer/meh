@@ -22,7 +22,7 @@ use meh_proto::{
     event::Awaited,
     id::{DeviceId, WaitId},
     thread::Summary,
-    watched::Watched,
+    watched::{Built, Watched},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -138,7 +138,9 @@ async fn looks(gateway: Gateway, _: String) -> Did {
             return;
         }
         let built = found.values().flatten();
-        for built in built.filter(|built| built.is_over(true)) {
+        let is_told =
+            |built: &&Built| built.is_over(true) || matches!(built.of, Watched::Run { .. });
+        for built in built.filter(is_told) {
             for worker in all.get(&built.of).into_iter().flatten() {
                 let is = Box::new(built.clone());
                 let at_ms = look.asked_ms;

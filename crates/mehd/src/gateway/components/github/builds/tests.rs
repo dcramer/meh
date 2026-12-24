@@ -117,6 +117,66 @@ async fn a_device_hears_how_the_builds_went_that_its_threads_wait_for() {
 }
 
 #[tokio::test]
+async fn a_device_hears_that_a_run_waits_for_an_approval_and_asks_no_more_than_it_has_to() {
+    let mut its = Watching::begins().await;
+    let release = "/repos/acme/api/actions/runs/7";
+    let of = |run: u64| {
+        let run = format!("https://github.com/acme/api/actions/runs/{run}");
+        Watched::of_url(&run).unwrap()
+    };
+    its.github.set(|seen| {
+        let is = |title: &str, status: &str, conclusion: Option<&str>| {
+            let name = title.split(' ').next();
+            json!({
+                "name": name, "display_title": title, "run_attempt": 2,
+                "status": status, "conclusion": conclusion,
+            })
+        };
+        let runs = [
+            is("Release v0.3.0", "waiting", None),
+            is("Timer", "waiting", None),
+            is("Fork", "completed", Some("action_required")),
+            is("Test", "in_progress", None),
+            is("Unseen", "waiting", None),
+        ];
+        for (at, run) in (7..).zip(runs) {
+            let path = format!("/repos/acme/api/actions/runs/{at}");
+            seen.rest.insert(path, run);
+        }
+        let waits = |name: &str, reviewers: Value| {
+            json!({"environment": {"name": name}, "wait_timer": 30, "reviewers": reviewers})
+        };
+        let jo = json!([{"type": "User", "reviewer": {"login": "jo"}}]);
+        let both = json!([waits("release", jo), waits("later", json!([]))]);
+        let pending = format!("{release}/pending_deployments");
+        seen.rest.insert(pending, both);
+        let timer = "/repos/acme/api/actions/runs/8/pending_deployments";
+        let timer_only = json!([waits("later", json!([]))]);
+        seen.rest.insert(timer.to_owned(), timer_only);
+    });
+    its.waits_for(&[of(7), of(8), of(9), of(10), of(11)]);
+    let mut heard = vec![];
+    for _ in 7..=11 {
+        heard.push(its.hears().await);
+    }
+    heard.sort_by_key(|built| built.of.clone());
+    let says: Vec<_> = heard.iter().map(Built::says).collect();
+    assert_eq!(
+        says,
+        [
+            "Release v0.3.0 waits for an approval: release.",
+            "Timer is still running.",
+            "Fork waits for an approval.",
+            "Test is still running.",
+            "Unseen waits for an approval.",
+        ]
+    );
+    assert!(heard.iter().all(|built| built.attempt == 2));
+    assert_eq!(its.github.times("pending_deployments"), 3);
+    assert_eq!(its.github.times("/jobs"), 0);
+}
+
+#[tokio::test]
 async fn once_github_allows_no_more_it_rests_until_it_does() {
     let its = Watching::begins().await;
     its.github.set(|seen| seen.points_left = Some(0));

@@ -39,7 +39,9 @@ use meh_proto::{
     tally::Tally,
     thread::{ApplyError, Summary},
 };
-use meh_thread::{Edits, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Withdraws};
+use meh_thread::{
+    Approval, Edits, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Withdraws,
+};
 use output::{
     Output, Printed, Stays,
     letting_go::{LettingGo, makes_no_room},
@@ -282,6 +284,8 @@ pub struct Local {
     pub new_task_is_settled: bool,
     #[serde(default)]
     pub cut_offs: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals_told: Vec<Approval>,
     #[serde(default)]
     pub starts_over: bool,
     #[serde(default)]

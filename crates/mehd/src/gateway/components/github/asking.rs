@@ -523,6 +523,8 @@ fn nothing_of(of: &Watched) -> Built {
         name: String::new(),
         checks: vec![],
         ended: None,
+        approval: None,
+        attempt: 0,
     }
 }
 
@@ -568,8 +570,18 @@ async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
         (Some("completed"), _) => Some(Ended::Failed),
         _ => None,
     };
+    let approval = match (its["status"].as_str(), its["conclusion"].as_str()) {
+        (Some("waiting"), _) => {
+            match read_json(github, &format!("{path}/pending_deployments")).await {
+                Err(Trouble::Refused(_) | Trouble::NotFound(_)) => Some(vec![]),
+                waiting => Some(for_a_reviewer(&waiting?)).filter(|all| !all.is_empty()),
+            }
+        }
+        (Some("completed"), Some("action_required")) => Some(vec![]),
+        _ => None,
+    };
     let checks = match ended {
-        Some(Ended::Failed) => {
+        Some(Ended::Failed) if approval.is_none() => {
             let jobs = read_json(github, &format!("{path}/jobs?per_page=100")).await?;
             let jobs = jobs["jobs"].as_array().into_iter().flatten();
             let failed = jobs.filter(|job| job["conclusion"] == "failure");
@@ -578,11 +590,32 @@ async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
         _ => vec![],
     };
     Ok(Built {
-        name: text(&its["name"]),
+        name: name_of_a_run(&its),
         checks,
         ended,
+        approval,
+        attempt: its["run_attempt"].as_u64().unwrap_or_default(),
         ..nothing_of(of)
     })
+}
+
+fn name_of_a_run(run: &Value) -> String {
+    let (workflow, title) = (text(&run["name"]), text(&run["display_title"]));
+    if title.starts_with(&workflow) {
+        title
+    } else {
+        workflow
+    }
+}
+
+fn for_a_reviewer(waiting: &Value) -> Vec<String> {
+    let has_reviewers =
+        |one: &&Value| (one["reviewers"].as_array()).is_some_and(|all| !all.is_empty());
+    let waiting = waiting.as_array().into_iter().flatten();
+    let waiting = waiting.filter(has_reviewers);
+    waiting
+        .map(|one| text(&one["environment"]["name"]))
+        .collect()
 }
 
 fn failed_job(job: &Value) -> Check {

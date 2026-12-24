@@ -2,7 +2,7 @@ use super::{Actor, words::news_of};
 use crate::{
     now_ms,
     store::{
-        Change, SavedToolCall,
+        Change, Local, SavedToolCall,
         inbox::{Body, Id, Item, ItemChange, NewItem},
     },
     worker::{Result, WorkerError, outdated},
@@ -80,11 +80,16 @@ impl Actor {
                 hold: &self.local.hold,
                 waits,
                 its: store.with(|store| store.pull_requests(self.thread))?,
+                approvals: &self.local.approvals_told,
                 unheard: still_waiting.iter().filter_map(Item::unheard).collect(),
                 now_ms: now_ms(),
             };
             let decided = decides(known, fact);
             asks_you.clone_from(&decided.asks_you);
+            change.local = decided.approvals.clone().map(|approvals_told| Local {
+                approvals_told,
+                ..self.next_local()
+            });
             change.and(changes(decided));
         }
         let says_it_waits = self.says_it_waits(&change, &self.local.hold);

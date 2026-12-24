@@ -1,3 +1,4 @@
+mod approval;
 mod edits;
 mod facts;
 mod for_nobody;
@@ -12,6 +13,7 @@ mod stays_open;
 mod waits;
 mod worktree;
 
+pub use approval::Approval;
 pub use edits::Edits;
 pub use facts::{Decided, Fact, Known, Seen as SeenPr, Told as ToldOfPr, decides};
 pub use for_nobody::{NOBODY_ASKED, NOTHING_FOR_YOU, had_nothing_for_you};

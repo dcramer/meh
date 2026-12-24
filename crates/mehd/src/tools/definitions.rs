@@ -324,8 +324,8 @@ pub const TOOLS: &[Tool] = &[
                 Kind::List,
                 "Names of threads, checks, review, or a link to a GitHub run, commit or pull \
                  request. checks are your pull request's, or else your last push's. You hear of \
-                 each when it's over, and of threads once all are. Leave it out to wait for some \
-                 time",
+                 each when it's over, of a run also when it stops for an approval, and of threads \
+                 once all are. Leave it out to wait for some time",
             ),
             text(
                 "why",

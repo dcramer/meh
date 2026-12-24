@@ -83,6 +83,10 @@ pub struct Built {
     pub checks: Vec<Check>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<Ended>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Vec<String>>,
+    #[serde(default)]
+    pub attempt: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +100,9 @@ pub enum Ended {
 
 impl Built {
     pub fn state(&self) -> Checks {
+        if self.approval.is_some() {
+            return Checks::Pending;
+        }
         match (self.ended, &self.of) {
             (Some(Ended::Failed), _) => Checks::Failing,
             (Some(Ended::Passed), _) => Checks::Passing,
@@ -121,6 +128,13 @@ impl Built {
             (Watched::Run { .. }, name) if !name.is_empty() => name.to_owned(),
             (of, _) => of.to_string(),
         };
+        match self.approval.as_deref() {
+            Some([]) => return format!("{of} waits for an approval."),
+            Some(environments) => {
+                return format!("{of} waits for an approval: {}.", environments.join(", "));
+            }
+            None => {}
+        }
         let failed = failed_of(&self.checks);
         match (self.state(), &self.of) {
             (Checks::Failing, _) if failed.is_empty() => format!("{of} failed."),
@@ -179,6 +193,8 @@ mod tests {
                 name: name.into(),
                 checks: checks.collect(),
                 ended,
+                approval: None,
+                attempt: 0,
             };
             (built.state(), built.says())
         };
@@ -217,6 +233,31 @@ mod tests {
             says(&run, Some(Ended::Failed), &[]),
             is(Checks::Failing, "Release failed.")
         );
+    }
+
+    #[test]
+    fn a_run_that_waits_for_an_approval_isnt_over_and_says_for_what() {
+        let its = |approval: serde_json::Value| -> Built {
+            let of = serde_json::json!({"is": "run", "repository": "acme/api", "run": 7});
+            let its = serde_json::json!({
+                "of": of, "name": "Release v0.3.0", "ended": "failed", "approval": approval,
+            });
+            serde_json::from_value(its).unwrap()
+        };
+        for (approval, said) in [
+            (
+                serde_json::json!(["release", "site"]),
+                "Release v0.3.0 waits for an approval: release, site.",
+            ),
+            (
+                serde_json::json!([]),
+                "Release v0.3.0 waits for an approval.",
+            ),
+        ] {
+            let built = its(approval);
+            assert_eq!((built.is_over(true), &*built.says()), (false, said));
+        }
+        assert!(its(serde_json::Value::Null).is_over(true));
     }
 
     #[test]
