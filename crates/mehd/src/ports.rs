@@ -340,7 +340,10 @@ mod tests {
     #[tokio::test]
     async fn only_ports_of_the_block_are_listened_on_until_it_is_full() {
         let free = |first: &u16| {
-            (0..3).all(|at| TcpListener::bind((Ipv4Addr::LOCALHOST, first + at)).is_ok())
+            (*first..first + 3).all(|port| {
+                let its_own = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+                its_own.is_ok() && !is_served_everywhere(port)
+            })
         };
         let begins = rand::random_range(20_000..28_000);
         let first = (begins..29_000).step_by(3).find(free).unwrap();
