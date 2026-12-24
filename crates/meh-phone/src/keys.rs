@@ -20,7 +20,17 @@ use meh_link::{
     stops::what_turning_off_stops,
 };
 use meh_proto::id::KeyId;
+use serde::Deserialize;
 use serde_json::{Value, json};
+
+#[derive(Debug, Deserialize)]
+pub struct Turn {
+    key: KeyId,
+    harness: String,
+    on: bool,
+    #[serde(default)]
+    sure: bool,
+}
 
 #[derive(Default)]
 pub struct Keys {
@@ -61,7 +71,24 @@ impl Keys {
     }
 }
 
-pub fn turning(index: &Index, key: KeyId, agent: &str, on: bool) -> (Vec<Change>, Option<Value>) {
+pub fn turns(board: &mut Board, turn: Turn) -> Option<Value> {
+    let Turn {
+        key,
+        harness,
+        on,
+        sure,
+    } = turn;
+    let (changes, asks) = turning(&board.index, key, &harness, on);
+    let asks = asks.filter(|_| !sure);
+    if asks.is_none() {
+        for change in changes {
+            board.change(change);
+        }
+    }
+    asks
+}
+
+fn turning(index: &Index, key: KeyId, agent: &str, on: bool) -> (Vec<Change>, Option<Value>) {
     let mut all = agents(&index.state, key).into_iter();
     let its = all.find(|its| its.agent.slug() == agent);
     let Some(its) = its.filter(|its| !its.is_turned_off) else {

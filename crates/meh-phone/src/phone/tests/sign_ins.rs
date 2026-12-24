@@ -1,5 +1,6 @@
 use super::*;
 use meh_link::api::profiles::StartChatGptSignIn;
+use meh_proto::profile::Harness;
 
 #[test]
 fn an_account_set_up_on_its_device_is_looked_for_there_and_never_opens_the_sheet() {

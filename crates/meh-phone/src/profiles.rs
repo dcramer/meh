@@ -1,3 +1,5 @@
+pub mod adding;
+
 use crate::keys;
 use meh_client::{
     agents::{self, Act, Behind},

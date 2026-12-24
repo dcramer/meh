@@ -15,7 +15,7 @@ use crate::{
         large::{Large, Opens as OpensThing},
         overview::{Around as AroundList, Listing, SLOW, is_only_for_a_computer},
     },
-    profiles,
+    profiles::{self, adding},
     savings::{self, Savings},
     screens::{
         Eye, Screens, Which,
@@ -68,12 +68,10 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Hidden, InTurn, Input, News, OnScreen, Said, Scope, ScreenRef, StartThread, Whose,
+        InTurn, Input, News, OnScreen, Said, Scope, ScreenRef, StartThread, Whose,
         agents::InstallAgent,
         notifications::{PushRegistration, SayHere},
-        profiles::{
-            AddProfile, GetAccounts, GroupProfile, ProfileSource, RemoveProfile, RenameProfile,
-        },
+        profiles::{AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile},
         screen::FollowScreen,
         settings::Change,
         sign_ins::SignInTo,
@@ -96,7 +94,6 @@ use meh_proto::{
     event::ModelChoice,
     extension::Notes,
     id::{DeviceId, FileId, KeyId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
-    profile::{Account, Harness},
     thing::{At, Thing},
     words,
 };
@@ -333,59 +330,20 @@ enum Ask {
     UpdateAgent {
         harness: String,
     },
-    AddFoundProfile {
-        harness: String,
-        account: Account,
-        #[serde(default)]
-        group: Option<String>,
-    },
-    AddKeyProfile {
-        device: DeviceId,
-        harness: String,
-        key: String,
-        #[serde(default)]
-        profile: Option<ProfileId>,
-        #[serde(default)]
-        group: Option<String>,
-    },
-    AddProviderProfile {
-        provider: String,
-        key: String,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        agents: Vec<String>,
-        #[serde(default)]
-        profile: Option<ProfileId>,
-        #[serde(default)]
-        group: Option<String>,
-    },
+    AddFoundProfile(adding::Found),
+    AddKeyProfile(adding::WithAKey),
+    AddProviderProfile(adding::AtAProvider),
     LookAtKey {
         #[serde(default)]
         key: Option<KeyId>,
     },
-    TurnKeyAgent {
-        key: KeyId,
-        harness: String,
-        on: bool,
-        #[serde(default)]
-        sure: bool,
-    },
+    TurnKeyAgent(keys::Turn),
     TurnKeyModels {
         key: KeyId,
         models: BTreeSet<String>,
         on: bool,
     },
-    AddCloudProfile {
-        device: DeviceId,
-        project: String,
-        #[serde(default)]
-        location: String,
-        #[serde(default)]
-        profile: Option<ProfileId>,
-        #[serde(default)]
-        group: Option<String>,
-    },
+    AddCloudProfile(adding::InACloud),
     StartAgentSignIn(ToAnAgent),
     SendAgentSignInCode {
         code: String,
@@ -548,11 +506,11 @@ impl Ask {
             | Self::InstallAgent { .. }
             | Self::CheckAgent { .. }
             | Self::UpdateAgent { .. }
-            | Self::AddFoundProfile { .. }
-            | Self::AddKeyProfile { .. }
-            | Self::AddCloudProfile { .. }
-            | Self::AddProviderProfile { .. }
-            | Self::TurnKeyAgent { .. }
+            | Self::AddFoundProfile(_)
+            | Self::AddKeyProfile(_)
+            | Self::AddCloudProfile(_)
+            | Self::AddProviderProfile(_)
+            | Self::TurnKeyAgent(_)
             | Self::TurnKeyModels { .. }
             | Self::SendAgentSignInCode { .. } => WhileLocked::IsRefused,
         }
@@ -2047,6 +2005,22 @@ impl Actor {
         });
     }
 
+    fn acts_unless<A: Act>(
+        &mut self,
+        id: Option<u64>,
+        act: Result<A, String>,
+        says: impl FnOnce(&A::Answer) -> Value + Send + 'static,
+    ) {
+        match act {
+            Ok(act) => self.acts(id, act, says),
+            Err(why) => self.reply(id, Err(why)),
+        }
+    }
+
+    fn adds(&mut self, id: Option<u64>, adds: Result<AddProfile, String>) {
+        self.acts_unless(id, adds, |profile| json!({"profile": profile}));
+    }
+
     fn does_then<A: Act>(
         &mut self,
         act: A,
@@ -2387,19 +2361,8 @@ impl Actor {
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::TurnKeyAgent {
-                key,
-                harness,
-                on,
-                sure,
-            } => {
-                let (changes, asks) = keys::turning(&self.board.index, key, &harness, on);
-                let asks = asks.filter(|_| !sure);
-                if asks.is_none() {
-                    for change in changes {
-                        self.board.change(change);
-                    }
-                }
+            Ask::TurnKeyAgent(turn) => {
+                let asks = keys::turns(&mut self.board, turn);
                 self.reply(id, Ok(asks.unwrap_or(Value::Null)));
             }
             Ask::TurnKeyModels { key, models, on } => {
@@ -2474,113 +2437,25 @@ impl Actor {
                 });
             }
             Ask::InstallAgent { device, harness } => {
-                let Ok(harness) = harness.parse::<Harness>() else {
-                    return self.reply(id, Err("not an agent meh knows".into()));
-                };
-                let asked = InstallAgent {
+                let asked = profiles::agent(&harness).map(|harness| InstallAgent {
                     device,
                     harness,
                     again: false,
-                };
-                self.acts(id, asked, |_| Value::Null);
+                });
+                self.acts_unless(id, asked, |_| Value::Null);
             }
             Ask::CheckAgent { harness } => {
-                let Ok(harness) = harness.parse::<Harness>() else {
-                    return self.reply(id, Err("not an agent meh knows".into()));
-                };
-                self.acts(id, CheckAgent { agent: harness }, |_| Value::Null);
+                let asked = profiles::agent(&harness).map(|agent| CheckAgent { agent });
+                self.acts_unless(id, asked, |_| Value::Null);
             }
             Ask::UpdateAgent { harness } => {
-                let Ok(harness) = harness.parse::<Harness>() else {
-                    return self.reply(id, Err("not an agent meh knows".into()));
-                };
-                self.acts(id, UpdateAgent { agent: harness }, |_| Value::Null);
+                let asked = profiles::agent(&harness).map(|agent| UpdateAgent { agent });
+                self.acts_unless(id, asked, |_| Value::Null);
             }
-            Ask::AddFoundProfile {
-                harness,
-                account,
-                group,
-            } => {
-                let Ok(harness) = harness.parse::<Harness>() else {
-                    return self.reply(id, Err("not an agent meh knows".into()));
-                };
-                let adds = AddProfile {
-                    id: ProfileId::made_at(now_ms()),
-                    group,
-                    from: ProfileSource::Found { harness, account },
-                };
-                self.acts(id, adds, |profile| json!({"profile": profile}));
-            }
-            Ask::AddKeyProfile {
-                device,
-                harness,
-                key,
-                profile,
-                group,
-            } => {
-                let Ok(harness) = harness.parse::<Harness>() else {
-                    return self.reply(id, Err("not an agent meh knows".into()));
-                };
-                let adds = AddProfile {
-                    id: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
-                    group,
-                    from: ProfileSource::Key {
-                        device,
-                        harness,
-                        key: Hidden(key),
-                    },
-                };
-                self.acts(id, adds, |profile| json!({"profile": profile}));
-            }
-            Ask::AddProviderProfile {
-                provider,
-                key,
-                name,
-                agents,
-                profile,
-                group,
-            } => {
-                let agents = agents.iter().map(|agent| agent.parse::<Harness>());
-                let Ok(agents) = agents.collect::<Result<_, _>>() else {
-                    return self.reply(id, Err("not an agent meh knows".into()));
-                };
-                let from = ProfileSource::Provider {
-                    provider,
-                    key: Hidden(key),
-                    name,
-                    agents,
-                };
-                let adds = AddProfile {
-                    id: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
-                    group,
-                    from,
-                };
-                self.acts(id, adds, |profile| json!({"profile": profile}));
-            }
-            Ask::AddCloudProfile {
-                device,
-                project,
-                location,
-                profile,
-                group,
-            } => {
-                let location = location.trim().to_owned();
-                let location = if location.is_empty() {
-                    "global".to_owned()
-                } else {
-                    location
-                };
-                let adds = AddProfile {
-                    id: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
-                    group,
-                    from: ProfileSource::Cloud {
-                        device,
-                        project: project.trim().to_owned(),
-                        location,
-                    },
-                };
-                self.acts(id, adds, |profile| json!({"profile": profile}));
-            }
+            Ask::AddFoundProfile(found) => self.adds(id, found.adds()),
+            Ask::AddKeyProfile(its) => self.adds(id, its.adds()),
+            Ask::AddProviderProfile(its) => self.adds(id, its.adds()),
+            Ask::AddCloudProfile(its) => self.adds(id, Ok(its.adds())),
             Ask::StartAgentSignIn(to) => {
                 let asked = match to.asks(&self.board.index) {
                     Ok(asked) => asked,
