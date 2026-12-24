@@ -287,8 +287,8 @@ async function check(changes, isStillThat = () => {}) {
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
   const tests = crates.size ? [() => testRust(chosen)] : [];
   for (const name of extensionsToTest(changes, harnesses)) tests.push(() => testExtension(name));
-  if (browser && has(CHROME)) tests.push(() => run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
-  else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
+  if (browser && succeeds(CHROME, '--version')) tests.push(() => run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
+  else if (browser) console.log('skipped the browser tests, which need a Chrome that starts. CHROME can say where it is');
   if (tests.length) await inTurn(() => together(tests.map((test) => test())));
   isStillThat();
   const left = [];

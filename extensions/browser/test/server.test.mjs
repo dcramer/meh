@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { createServer as createSite } from "node:http";
 import { createServer } from "node:net";
@@ -82,15 +82,15 @@ const pretendTools = (endpoint) => {
   });
 };
 
-const programs = () => {
+const installed = () => {
   const { extensions } = JSON.parse(readFileSync(join(import.meta.dirname, "..", "plugin.json"), "utf8"));
   const [{ program, app }] = extensions["tools.meh"].server.requires;
   const inPath = program.flatMap((name) => process.env.PATH.split(delimiter).map((folder) => join(folder, name)));
   const apps = app.map((name) => `/Applications/${name}.app/Contents/MacOS/${name}`);
-  return JSON.stringify({ [program[0]]: [...inPath, ...apps].find((path) => existsSync(path)) });
+  return { name: program[0], path: [...inPath, ...apps].find((path) => existsSync(path)) };
 };
 
-const tests = () => {
+const tests = ({ name, path }) => {
   const folder = mkdtempSync(join(tmpdir(), "meh-browser-"));
   const said = [];
   const answers = new Map();
@@ -109,7 +109,7 @@ const tests = () => {
     await new Promise((done) => listening.listen(join(folder, "screen"), done));
     const connected = new Promise((done) => listening.once("connection", done));
     server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "film.mjs", process.execPath, import.meta.filename, "tools"], {
-      env: { ...process.env, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: programs() },
+      env: { ...process.env, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: path }) },
       stdio: ["pipe", "pipe", "inherit"],
     });
     let begun = "";
@@ -437,5 +437,8 @@ const tests = () => {
 };
 
 if (process.argv[2] === "tools") pretendTools(process.argv[process.argv.indexOf("--cdp-endpoint") + 1]);
-else if (programs() === "{}") test("all of it", { skip: "needs a browser" });
-else tests();
+else {
+  const browser = installed();
+  if (browser.path && spawnSync(browser.path, ["--version"]).status === 0) tests(browser);
+  else test("all of it", { skip: "needs a browser that starts" });
+}
