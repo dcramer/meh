@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { until as comes } from "../../../scripts/until.mjs";
 
-const skip = !process.env.PATH.split(delimiter).some((folder) => existsSync(join(folder, "blender"))) && "needs Blender";
+const HAS_NUMPY = ["--background", "--factory-startup", "--python-exit-code", "1", "--python-expr", "import numpy"];
+const skip = spawnSync("blender", HAS_NUMPY).status !== 0 && "needs a Blender that has numpy";
 
 const SERVER = `
 import socket
