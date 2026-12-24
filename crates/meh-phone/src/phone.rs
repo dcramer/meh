@@ -10,6 +10,7 @@ use crate::{
     naming::name_to_pair_with,
     notifications::{self, Notifications},
     older_drafts::{self, OlderDrafts},
+    outside::{FromOutside, Outside},
     panel::{
         self, Click, Panel,
         large::{Large, Opens as OpensThing},
@@ -43,7 +44,7 @@ use meh_client::{
     conversation::{Around, Came, Conversation, Own, View, Waiting, Wants},
     copies::Copies,
     door::Door,
-    drafts::{self, Brings, Of, Written, Wrote},
+    drafts::{self, Brings, Of, Written},
     fence::Fence,
     files::{self, Linked, Opened},
     frames,
@@ -77,8 +78,8 @@ use meh_link::{
         settings::Change,
         sign_ins::SignInTo,
         threads::{
-            AnswerQuestion, ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread,
-            RestoreThread, ThreadsFound, UseScreen,
+            ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread, RestoreThread,
+            ThreadsFound, UseScreen,
         },
         updates::{CheckAgent, UpdateAgent},
         views::{Clicked, Did},
@@ -93,7 +94,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     extension::Notes,
-    id::{DeviceId, FileId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, FileId, MessageId, ProfileId, ProjectId, ThreadId},
     thing::{At, Thing},
     words,
 };
@@ -307,13 +308,6 @@ fn around(look: Look) -> Around {
     }
 }
 
-struct FromOutside {
-    id: Option<u64>,
-    thread: ThreadId,
-    question: Option<QuestionId>,
-    text: String,
-}
-
 struct Actor {
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
@@ -327,7 +321,6 @@ struct Actor {
     brings: Option<ThreadId>,
     told_new: Option<Value>,
     large: Option<Large<ToApp>>,
-    answered_early: Vec<FromOutside>,
     home: PathBuf,
     mock: Option<Mock>,
     ear: Ear,
@@ -355,7 +348,7 @@ struct Actor {
     can_dismiss: bool,
     copies: Copies,
     done: UnboundedSender<Done>,
-    outside: BTreeMap<QuestionId, u64>,
+    outside: Outside,
     dirty: bool,
     notifications: Notifications,
     in_front: bool,
@@ -481,7 +474,6 @@ impl Actor {
             brings: None,
             told_new: None,
             large: None,
-            answered_early: Vec::new(),
             savings: Savings::new(&home),
             handed: AllHanded::new(&home),
             home,
@@ -511,7 +503,7 @@ impl Actor {
             can_dismiss: false,
             copies,
             done,
-            outside: BTreeMap::new(),
+            outside: Outside::default(),
             dirty: false,
             notifications: Notifications::default(),
             in_front: false,
@@ -654,7 +646,7 @@ impl Actor {
     fn answered(&mut self, answer: &Answer) {
         let thread = answer.thread;
         self.tell(json!({"heard": "answered", "thread": thread}));
-        let id = self.outside.remove(&answer.question);
+        let id = self.outside.ended(answer.question);
         self.reply(id, Ok(Value::Null));
     }
 
@@ -662,7 +654,7 @@ impl Actor {
         if let Some(words) = &answer.typed {
             self.tell(writing::back(&Of::Thread(answer.thread), words));
         }
-        let id = self.outside.remove(&answer.question);
+        let id = self.outside.ended(answer.question);
         self.reply(id, Err(format!("{what}: {why}")));
     }
 
@@ -675,60 +667,40 @@ impl Actor {
 
     fn answer_from_outside(&mut self, answer: FromOutside) {
         if self.has_synced && self.news.is_some() {
-            return self.send_from_outside(answer, false);
+            return self.send_from_outside(&answer, false);
         }
         self.wakes();
         self.put_back(answer.thread, &answer.text);
-        self.answered_early.push(answer);
+        self.outside.waits(answer);
     }
 
     fn send_answered_early(&mut self) {
-        for answer in std::mem::take(&mut self.answered_early) {
+        for answer in self.outside.waited() {
             let of = Of::Thread(answer.thread);
             match self.board.drafts().typed(&of, &answer.text) {
                 None => self.reply(answer.id, Ok(Value::Null)),
-                Some(_) => self.send_from_outside(answer, true),
+                Some(_) => self.send_from_outside(&answer, true),
             }
         }
     }
 
-    fn send_from_outside(&mut self, answer: FromOutside, is_in_the_composer: bool) {
-        let FromOutside {
-            id,
-            thread,
-            question,
-            text,
-        } = answer;
-        let listed = self.board.index.threads.get(&thread);
-        let asks = listed.and_then(|it| it.summary.question);
-        let Some(question) = question.filter(|it| asks == Some(*it)) else {
-            if !is_in_the_composer {
-                self.put_back(thread, &text);
+    fn send_from_outside(&mut self, answer: &FromOutside, is_in_the_composer: bool) {
+        let (thread, text) = (answer.thread, &answer.text);
+        let sent = self
+            .outside
+            .sends(&mut self.board, answer, is_in_the_composer);
+        match sent {
+            Ok(()) if is_in_the_composer => {
+                self.tell_each(writing::taken(&self.board, &Of::Thread(thread), text));
             }
-            let why = "Nothing is waiting for that answer, so it's in the composer";
-            return self.reply(id, Err(why.into()));
-        };
-        let asked = AnswerQuestion {
-            thread,
-            question,
-            answer: text.clone(),
-        };
-        let of = Of::Thread(thread);
-        let typed = Wrote {
-            text: text.clone(),
-            of: is_in_the_composer.then(|| of.clone()),
-        };
-        if !self.board.answer(asked, Some(typed)) {
-            if !is_in_the_composer {
-                self.put_back(thread, &text);
+            Ok(()) => {}
+            Err(why) => {
+                if !is_in_the_composer {
+                    self.put_back(thread, text);
+                }
+                self.reply(answer.id, Err(why.into()));
             }
-            let why = "Another answer is on its way, so this one is in the composer";
-            return self.reply(id, Err(why.into()));
         }
-        if is_in_the_composer {
-            self.tell_each(writing::taken(&self.board, &of, &text));
-        }
-        self.outside.extend(id.map(|id| (question, id)));
     }
 
     fn happened(&mut self, happened: Happened) {
@@ -1189,7 +1161,6 @@ impl Actor {
         self.looking = Looking::default();
         self.copies.forget();
         self.handed.forgets();
-        self.outside.clear();
         (self.here, self.returning, self.brings) = (Here::default(), None, None);
         (self.is_placed, self.chose_ms) = (false, None);
         self.sign_ins = SignIns::default();
@@ -1200,8 +1171,7 @@ impl Actor {
         self.savings.forgets();
         self.tell(self.savings.said());
         let locked = std::mem::take(&mut self.lock.waits).into_iter();
-        let early = std::mem::take(&mut self.answered_early).into_iter();
-        let ids = locked.map(|it| it.id).chain(early.map(|it| it.id));
+        let ids = locked.map(|it| it.id).chain(self.outside.leaves());
         for id in ids.filter(Option::is_some) {
             self.reply(id, Err(LEFT.into()));
         }
@@ -2739,7 +2709,10 @@ mod tests {
         habitat::Sandboxes,
         tls::GatewayCertificate,
     };
-    use meh_proto::thread::{Summary, WaitsForYou};
+    use meh_proto::{
+        id::QuestionId,
+        thread::{Summary, WaitsForYou},
+    };
     use meh_telemetry::Uuid;
     use meh_testing::Pretend as _;
     use std::sync::mpsc::{Receiver, channel};
@@ -3124,13 +3097,18 @@ mod tests {
             bench.show(thread);
             let actor = &mut bench.actor;
             actor.notifications.shows(true, false);
-            actor.outside.insert(QuestionId::made_at(1), 1);
+            actor.outside.waits(FromOutside {
+                id: None,
+                thread,
+                question: None,
+                text: "Yes".into(),
+            });
             let paired = paired(&bench);
             leave(&mut bench, paired);
-            let actor = &bench.actor;
+            let actor = &mut bench.actor;
             assert_eq!(actor.page.thread(), None, "{at}");
             assert!(actor.notifications.history().is_none(), "{at}");
-            assert!(actor.outside.is_empty(), "{at}");
+            assert!(actor.outside.waited().is_empty(), "{at}");
             assert!(!actor.has_synced, "{at}");
         }
     }
@@ -4548,116 +4526,6 @@ mod tests {
         assert!(sign_in["device"].is_string());
     }
 
-    fn answers(thread: ThreadId, question: QuestionId, text: &str) -> Value {
-        json!({"ask": "answer", "thread": thread, "question": question, "text": text})
-    }
-
-    #[test]
-    fn an_old_notification_never_answers_what_the_thread_asks_now() {
-        let mut bench = bench();
-        let (before, now) = (QuestionId::made_at(1), QuestionId::made_at(2));
-        let thread = bench.thread(Some(now));
-        bench.ask(answers(thread, before, "Yes"));
-        assert!(!bench.actor.board.answers().is_going(now));
-        assert_eq!(bench.typed(&thread.to_string()), Some("Yes"));
-        bench.ask(json!({"ask": "answer", "thread": thread, "text": "No"}));
-        assert!(!bench.actor.board.answers().is_going(now), "it can't tell");
-    }
-
-    #[test]
-    fn an_answer_from_a_notification_that_failed_is_in_the_composer() {
-        let mut bench = bench();
-        let question = QuestionId::made_at(1);
-        let thread = bench.thread(Some(question));
-        let key = thread.to_string();
-        bench.ask(answers(thread, question, "Yes"));
-        assert_eq!(bench.typed(&key), None);
-        bench.ask(answers(thread, question, "No"));
-        assert_eq!(bench.typed(&key), Some("No"), "one at a time");
-        bench.cant_answer(thread);
-        assert_eq!(bench.typed(&key), Some("Yes\n\nNo"));
-    }
-
-    #[test]
-    fn an_answer_from_a_notification_leaves_what_you_were_writing() {
-        let mut bench = bench();
-        let question = QuestionId::made_at(1);
-        let thread = bench.thread(Some(question));
-        let key = thread.to_string();
-        bench.ask(json!({"ask": "draft", "key": key, "text": "Yes, and more"}));
-        bench.ask(answers(thread, question, "Yes"));
-        assert!(bench.actor.board.answers().is_going(question));
-        assert_eq!(bench.typed(&key), Some("Yes, and more"));
-    }
-
-    #[test]
-    fn an_answer_to_a_phone_that_sleeps_wakes_it_and_waits_until_its_back() {
-        let mut bench = bench();
-        let _inside = bench._runtime.handle().clone();
-        let question = QuestionId::made_at(1);
-        let thread = bench.thread(Some(question));
-        bench.ask(json!({"ask": "in_back"}));
-        bench.ask(json!({"ask": "falls_asleep"}));
-        bench.ask(answers(thread, question, "Yes"));
-        assert!(bench.actor.news.is_some(), "it listens again");
-        assert!(!bench.actor.board.answers().is_going(question));
-        let index = Box::new(bench.actor.board.index.clone());
-        bench.actor.told(Told::News(News::All { index }));
-        assert!(bench.actor.board.answers().is_going(question));
-    }
-
-    fn just_started() -> (Bench, ThreadId, QuestionId, Told) {
-        let mut bench = bench();
-        let question = QuestionId::made_at(1);
-        let thread = bench.thread(Some(question));
-        let index = Box::new(bench.actor.board.index.clone());
-        bench.actor.board.hears(News::All {
-            index: Box::default(),
-        });
-        bench.actor.has_synced = false;
-        bench.actor.standing = Standing::Connecting;
-        (bench, thread, question, Told::News(News::All { index }))
-    }
-
-    #[test]
-    fn an_answer_to_a_phone_that_just_started_goes_once_it_knows_the_question() {
-        let (mut bench, thread, question, all) = just_started();
-        let key = thread.to_string();
-        bench.ask(answers(thread, question, "Yes"));
-        assert!(!bench.heard().iter().any(|said| said["heard"] == "reply"));
-        let kept = bench.on_disk(&key);
-        assert_eq!(
-            kept.as_deref(),
-            Some("Yes"),
-            "it's kept if the phone stops here"
-        );
-        bench.actor.told(Told::Offline("no network".into()));
-        assert!(!bench.actor.board.answers().is_going(question));
-        bench.actor.told(all);
-        assert!(bench.actor.board.answers().is_going(question));
-        assert_eq!(bench.typed(&key), None);
-    }
-
-    #[test]
-    fn an_answer_that_waited_is_yours_to_send_if_its_no_longer_asked_or_you_changed_it() {
-        let (mut bench, thread, _, all) = just_started();
-        let key = thread.to_string();
-        bench.ask(answers(thread, QuestionId::made_at(9), "Yes"));
-        bench.actor.told(all);
-        assert_eq!(bench.typed(&key), Some("Yes"));
-        let heard = bench.heard();
-        let reply = heard.iter().find(|said| said["heard"] == "reply");
-        assert!(reply.expect("a reply")["error"].is_string());
-
-        let (mut bench, thread, question, all) = just_started();
-        let key = thread.to_string();
-        bench.ask(answers(thread, question, "Yes"));
-        bench.ask(json!({"ask": "draft", "key": key, "text": "No"}));
-        bench.actor.told(all);
-        assert!(!bench.actor.board.answers().is_going(question));
-        assert_eq!(bench.typed(&key), Some("No"));
-    }
-
     #[test]
     fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
         let mut bench = bench();
@@ -4703,6 +4571,7 @@ mod tests {
 
     mod lock;
     mod notifications;
+    mod outside;
     mod panel;
     mod sign_ins;
     mod writing;

@@ -12,6 +12,7 @@ mod models;
 mod naming;
 mod notifications;
 mod older_drafts;
+mod outside;
 mod panel;
 mod phone;
 mod profiles;
