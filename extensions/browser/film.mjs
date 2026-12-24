@@ -174,6 +174,11 @@ export const film = (link, { fits, shows, hasRoom, fails }) => {
     const made = await its.call("films", picture?.data ?? null, whole, isFullSize ? null : LEVELS[level].pixels, fits ?? null);
     if (isOver) return;
     for (const frame of made) shows({ ...frame, ...filmed });
+    const isLeftOut = made.length === 0;
+    if (isLeftOut) {
+      sharpens = SHARPENS;
+      wantsWhole ||= whole;
+    }
     const bytes = made.reduce((sum, { video }) => sum + video.length * 0.75, 0);
     if (fits) soonest = Math.min(Math.max(soonest, now) + Math.max(0, (bytes * 8000) / fits - FRAME_MS), now + WAITS_AT_MOST_MS);
     onTheWay -= 1;
