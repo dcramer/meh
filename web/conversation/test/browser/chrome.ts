@@ -10,6 +10,7 @@ type Point = { x: number; y: number };
 const isOnAMac = process.platform === "darwin";
 const HAS_A_MOUSE = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
 const DRAWS_WITH_THE_SCREEN_OFF = "--disable-backgrounding-occluded-windows";
+const KEEPS_TABS_BEHIND_AS_FAST = "--disable-renderer-backgrounding";
 const DRAWS_3D_WITHOUT_A_GPU = "--enable-unsafe-swiftshader";
 const SCROLLBARS_TAKE_ROOM = "--disable-features=OverlayScrollbar";
 const LEAVES_THE_KEYCHAIN_ALONE = "--use-mock-keychain";
@@ -290,7 +291,7 @@ export async function launch(): Promise<{ tab(): Promise<Tab>; closeTabs(): Prom
   const profile = await temporary("meh-chrome-");
   const chrome: ChildProcess = spawn(
     CHROME,
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", DRAWS_3D_WITHOUT_A_GPU, HAS_A_MOUSE, DRAWS_WITH_THE_SCREEN_OFF, SCROLLBARS_TAKE_ROOM, LEAVES_THE_KEYCHAIN_ALONE, LEAVES_GOOGLES_UPDATER_ALONE, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", DRAWS_3D_WITHOUT_A_GPU, HAS_A_MOUSE, DRAWS_WITH_THE_SCREEN_OFF, KEEPS_TABS_BEHIND_AS_FAST, SCROLLBARS_TAKE_ROOM, LEAVES_THE_KEYCHAIN_ALONE, LEAVES_GOOGLES_UPDATER_ALONE, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TMPDIR: profile.path } },
   );
   profile.usedBy(chrome);
