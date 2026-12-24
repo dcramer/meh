@@ -384,7 +384,8 @@ impl Desk {
         let runs = self.runs_of_commands();
         let runs = self.0.commands.ready(&name, &brought, &root, &runs).await?;
         let (_, now, now_opened_for) = looks()?;
-        let is_the_same = now.extension == extension && now.mark == mark;
+        let is_the_same =
+            now.extension == extension && now.mark == mark && now.command == brought.command;
         if !is_the_same || now_opened_for != opened_for {
             return Err(CHANGED.to_owned());
         }

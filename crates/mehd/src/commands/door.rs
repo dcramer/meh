@@ -96,8 +96,16 @@ enum Over {
     TheSocket,
 }
 
+struct Holds(watch::Sender<Held>);
+
+impl Drop for Holds {
+    fn drop(&mut self) {
+        self.0.send_replace(Held::Over);
+    }
+}
+
 enum After {
-    HoldsIt,
+    HoldsIt(Holds),
     Serves(String),
     Passes(TcpStream),
 }
@@ -229,10 +237,9 @@ impl Door {
             };
             let mut tunnel = TokioIo::new(tunnel);
             match after {
-                After::HoldsIt => {
+                After::HoldsIt(_held) => {
                     let mut said = [0; 64];
                     while tunnel.read(&mut said).await.is_ok_and(|read| read > 0) {}
-                    self.held.send_replace(Held::Over);
                 }
                 After::Serves(host) => {
                     self.serves(tunnel.into_inner(), Over::ATunnel(host)).await;
@@ -336,7 +343,7 @@ impl Door {
                 is_first
             });
             return is_first
-                .then_some(After::HoldsIt)
+                .then(|| After::HoldsIt(Holds(self.held.clone())))
                 .ok_or_else(|| no("that command runs already"));
         }
         match self.leads.hosts.contains(&host) {

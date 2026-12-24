@@ -359,3 +359,20 @@ async fn a_folder_thats_too_deep_for_a_socket_says_so() {
         .unwrap();
     assert!(why.contains("is too long a path"), "{why}");
 }
+
+#[tokio::test]
+async fn a_run_thats_interrupted_before_it_has_the_door_closes_it() {
+    let around = Around::default();
+    let door = Door {
+        key: String::new(),
+        outside: Outside::new(&around).unwrap(),
+        leads: leads(around),
+        over_http: Replacing::over_http([]),
+        held: watch::Sender::new(Held::NotYet),
+    };
+    let itself = format!("{ITSELF}:80").parse().unwrap();
+    let after = door.leads_to(&itself).await;
+    assert!(*door.held.borrow() == Held::Is);
+    drop(after);
+    assert!(*door.held.borrow() == Held::Over);
+}
