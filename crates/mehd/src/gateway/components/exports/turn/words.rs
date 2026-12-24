@@ -1,5 +1,6 @@
 use meh_proto::{
-    content::{Block, Data, MODEL},
+    cards::Kind,
+    content::{Block, Data},
     event::{EventKind, Step, StepKind},
     id::ThreadId,
 };
@@ -116,10 +117,9 @@ pub(super) fn meh_tool(kind: &EventKind) -> Option<(&'static str, Value, Option<
             ("user_reply", json!({"content": parts(content)}), None)
         }
         EventKind::Shown { content, .. } => {
-            let tool = match content.first() {
-                Some(Block::Image { .. }) => "image_show",
-                Some(Block::Resource { mime, .. }) if mime == MODEL => "image_show",
-                Some(Block::ResourceLink { .. }) => "page_open",
+            let tool = match content.first().map(Kind::of) {
+                Some(Kind::Picture | Kind::Model) => "image_show",
+                Some(Kind::Link) => "page_open",
                 _ => "html_show",
             };
             (tool, json!({"content": parts(content)}), None)

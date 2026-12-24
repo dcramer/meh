@@ -1,5 +1,6 @@
 use crate::{
-    content::{Block, MODEL},
+    cards,
+    content::Block,
     event::{Event, EventKind},
 };
 use serde::{Deserialize, Serialize};
@@ -64,22 +65,9 @@ pub enum Kind {
 
 impl Kind {
     pub fn of(block: &Block) -> Self {
-        let mime = match block {
-            Block::ResourceLink { .. } => return Self::Page,
-            Block::Image { .. } => return Self::Picture,
-            Block::App { .. } => return Self::Drawing,
-            Block::Structured { .. } => return Self::Table,
-            Block::Text { .. } => return Self::Text,
-            Block::Audio { .. } => return Self::File,
-            Block::Resource { mime, .. } => mime.split(';').next().unwrap_or_default(),
-        };
-        match mime {
-            "text/html" | MODEL => Self::Drawing,
-            "text/csv" => Self::Table,
-            "application/vnd.meh.chart+json" => Self::Chart,
-            mime if mime.starts_with("image/") => Self::Picture,
-            mime if mime.starts_with("text/") => Self::Text,
-            _ => Self::File,
+        match block {
+            Block::Structured { .. } => Self::Table,
+            _ => cards::Kind::of(block).thing(),
         }
     }
 

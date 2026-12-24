@@ -385,91 +385,10 @@ impl Model {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
+    use meh_testing::media::{cube, glb};
     use serde_json::{Value, json};
-
-    pub fn glb(about: &Value, binary: &[u8]) -> Vec<u8> {
-        let mut about = about.to_string().into_bytes();
-        about.resize(about.len().next_multiple_of(4), b' ');
-        let long = |bytes: &[u8]| u32::try_from(bytes.len()).unwrap().to_le_bytes();
-        let mut chunks = [&long(&about)[..], b"JSON", &about].concat();
-        if !binary.is_empty() {
-            chunks.extend([&long(binary)[..], b"BIN\0", binary].concat());
-        }
-        let whole = u32::try_from(HEADER + chunks.len()).unwrap();
-        [
-            b"glTF",
-            &2u32.to_le_bytes()[..],
-            &whole.to_le_bytes(),
-            &chunks,
-        ]
-        .concat()
-    }
-
-    pub fn cube() -> Value {
-        json!({
-            "asset": {"version": "2.0"},
-            "nodes": [{"mesh": 0}, {"name": "Camera"}],
-            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
-            "accessors": [{"count": 24}, {"count": 36}],
-            "buffers": [{"byteLength": 840}],
-        })
-    }
-
-    #[derive(Default)]
-    pub struct Builds {
-        pub about: Value,
-        binary: Vec<u8>,
-    }
-
-    impl Builds {
-        pub fn new() -> Self {
-            let about = json!({
-                "asset": {"version": "2.0"},
-                "scenes": [{"nodes": [0]}],
-                "nodes": [{"mesh": 0}],
-                "accessors": [],
-                "bufferViews": [],
-            });
-            let binary = vec![];
-            Self { about, binary }
-        }
-
-        pub fn file(&mut self, bytes: &[u8]) -> usize {
-            let start = self.binary.len().next_multiple_of(4);
-            self.binary.resize(start, 0);
-            self.binary.extend_from_slice(bytes);
-            let views = self.about["bufferViews"].as_array_mut().unwrap();
-            let its = json!({"buffer": 0, "byteOffset": start, "byteLength": bytes.len()});
-            views.push(its);
-            views.len() - 1
-        }
-
-        pub fn floats(&mut self, kind: &str, each: usize, all: &[f32]) -> usize {
-            let bytes: Vec<u8> = all.iter().flat_map(|one| one.to_le_bytes()).collect();
-            self.numbers(kind, 5126, all.len() / each, &bytes)
-        }
-
-        pub fn shorts(&mut self, kind: &str, each: usize, all: &[u16]) -> usize {
-            let bytes: Vec<u8> = all.iter().flat_map(|one| one.to_le_bytes()).collect();
-            self.numbers(kind, 5123, all.len() / each, &bytes)
-        }
-
-        fn numbers(&mut self, kind: &str, holds: u32, count: usize, bytes: &[u8]) -> usize {
-            let view = self.file(bytes);
-            let all = self.about["accessors"].as_array_mut().unwrap();
-            let its =
-                json!({"bufferView": view, "componentType": holds, "count": count, "type": kind});
-            all.push(its);
-            all.len() - 1
-        }
-
-        pub fn done(mut self) -> Vec<u8> {
-            self.about["buffers"] = json!([{"byteLength": self.binary.len()}]);
-            glb(&self.about, &self.binary)
-        }
-    }
 
     fn cube_with(what: &str, value: Value) -> Vec<u8> {
         let mut about = cube();

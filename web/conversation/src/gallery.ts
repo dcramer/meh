@@ -1,8 +1,7 @@
-import { address } from "./cards.ts";
 import { el, icon, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts, row } from "./item-view.ts";
 import type { Item, ItemOf, Picture } from "./items.ts";
-import { drawNotNow, redraw } from "./missing.ts";
+import { address, drawNotNow, redraw } from "./missing.ts";
 import { PictureView, type Trouble, apart, findsIfCleared, isPictureCleared } from "./picture.ts";
 import * as words from "./words.ts";
 

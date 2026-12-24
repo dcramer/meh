@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linePath, readChart, ticks } from "../src/chart.ts";
+import { linePath, readChart, ticks } from "../src/cards/chart.ts";
 
 test("axis numbers are round and cover the values", () => {
   assert.deepEqual(ticks(0, 43), [0, 20, 40, 60]);

@@ -20,7 +20,6 @@ pub enum Data {
 }
 
 pub const MODEL: &str = "model/gltf-binary";
-const PICTURES: &str = "image/";
 pub const INLINE_LIMIT: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,14 +207,6 @@ pub enum Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         given: Option<Box<Data>>,
     },
-}
-
-pub fn is_picture(mime: &str) -> bool {
-    mime.starts_with(PICTURES)
-}
-
-pub fn has_preview(mime: &str) -> bool {
-    is_picture(mime) || mime == MODEL
 }
 
 pub fn words(content: &[Block]) -> String {

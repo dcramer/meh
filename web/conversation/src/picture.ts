@@ -1,7 +1,6 @@
 import { thumbHashToDataURL } from "thumbhash";
-import { address } from "./cards.ts";
 import { el } from "./dom.ts";
-import { ask, blobUrl, isCleared, wasCleared } from "./missing.ts";
+import { address, ask, blobUrl, isCleared, wasCleared } from "./missing.ts";
 import type { Block, MediaIs, Size } from "./proto.ts";
 import { bytes } from "./words.ts";
 

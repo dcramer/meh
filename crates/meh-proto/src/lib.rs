@@ -1,4 +1,5 @@
 pub mod brief;
+pub mod cards;
 pub mod content;
 pub mod event;
 pub mod extension;

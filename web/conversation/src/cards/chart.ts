@@ -1,4 +1,7 @@
-import { el, make } from "./dom.ts";
+import { el, make } from "../dom.ts";
+import type { Component, Files } from "./component.ts";
+import { drawJson, drawValue } from "./data.ts";
+import { fromWords } from "./words.ts";
 
 export interface Chart {
   type: "bar" | "line";
@@ -240,3 +243,13 @@ export function linePath(values: (number | null)[], x: (i: number) => number, y:
   });
   return path;
 }
+
+export const chart: Component<Files> = {
+  draws: (block, its) =>
+    fromWords(block, its, (text) =>
+      drawJson(text, its.most, (value) => {
+        const read = readChart(value);
+        return read ? drawChart(read) : drawValue(value, its.most);
+      }),
+    ),
+};

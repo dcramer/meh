@@ -122,6 +122,27 @@ test("a viewer that doesn't answer can be tried again", async () => {
   assert.equal((await said(tab, "leaveMedia")).length, 1, "it holds up nothing else");
 });
 
+test("one that can't be read can be tried again", async () => {
+  const { tab } = await host.open("models", { before: `${NOTES} {
+    const { open } = XMLHttpRequest.prototype;
+    XMLHttpRequest.prototype.open = function (how, from) { return open.call(this, how, String(from).includes("/light/") && !window.isBack ? "/away-now" : from) };
+  }`, height: 1200 });
+  await tab.run(`${atRest} ${PRESS}`);
+  await tab.until("return document.querySelector('.media-line .link')");
+  assert.equal(await tab.run("return document.querySelectorAll('.viewed iframe').length"), 0);
+  await tab.run("window.isBack = true; document.querySelector('.media-line .link').click()");
+  await tab.until(isLive);
+});
+
+test("one that's back in view as it says goodbye starts again", async () => {
+  const { tab } = await host.open("models", { before: NOTES, height: 1200 });
+  await tab.run(`${atRest} ${PRESS}`);
+  await tab.until(isLive);
+  await tab.run("window.first = document.querySelector('.viewed iframe')");
+  await tab.inFrame("parent.postMessage({ jsonrpc: '2.0', id: 'teardown', result: {} }, '*')");
+  await tab.until("return document.querySelector('.viewed.live iframe') && document.querySelector('.viewed iframe') !== first");
+});
+
 test("one that's scrolled away while it's read stays a still", async () => {
   const { tab } = await host.open("models", { before: NOTES, height: 1200 });
   await tab.run(`window.brings = () => {}; ${atRest}

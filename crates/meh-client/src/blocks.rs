@@ -4,6 +4,7 @@ use crate::{
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD_NO_PAD};
 use meh_proto::{
+    cards::Kind,
     content::{Block, Data},
     id::ThreadId,
 };
@@ -41,7 +42,7 @@ pub fn clip(block: &Block, bytes: Vec<u8>) -> Clip {
             bytes,
         },
         Block::Resource { mime, data, .. }
-            if mime.starts_with("image/") && !matches!(data, Data::Text(_)) =>
+            if Kind::of(block) == Kind::Picture && !matches!(data, Data::Text(_)) =>
         {
             Clip::Picture {
                 mime: mime.clone(),

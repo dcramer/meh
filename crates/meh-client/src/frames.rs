@@ -1,5 +1,6 @@
 use crate::files::safe;
 use meh_proto::{
+    cards::Kind,
     content::{
         Block, Data, MODEL,
         frame::{Hosts, is_domain},
@@ -79,9 +80,7 @@ fn frame(block: &Block) -> Option<Frame<'_>> {
             mark: None,
             is_shown: false,
         }),
-        Block::Resource {
-            mime, data, looks, ..
-        } if mime.split(';').next() == Some("text/html") => Some(Frame {
+        Block::Resource { data, looks, .. } if Kind::of(block) == Kind::Html => Some(Frame {
             data,
             hosts: Hosts::default(),
             mark: looks.mark.as_deref(),

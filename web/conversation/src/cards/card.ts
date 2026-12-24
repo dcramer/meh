@@ -1,0 +1,168 @@
+import { type IconName, el, icon, iconButton } from "../dom.ts";
+import { copyButton, type Send } from "../markdown-view.ts";
+import { target } from "../markdown.ts";
+import { blobUrl, drawCleared, isCleared } from "../missing.ts";
+import type { Block, BlockRef, Data } from "../proto.ts";
+import { app } from "./app.ts";
+import { chart } from "./chart.ts";
+import { code } from "./code.ts";
+import { type Component, IN_THREAD, type Its, WHOLE } from "./component.ts";
+import { data } from "./data.ts";
+import { diff } from "./diff.ts";
+import type { Frames } from "./frames.ts";
+import { html } from "./html.ts";
+import { type Kind, isCopied, kindOf } from "./kinds.ts";
+import { model } from "./model.ts";
+import { picture } from "./picture.ts";
+import { prose } from "./prose.ts";
+import { sound } from "./sound.ts";
+import { table } from "./table.ts";
+
+const ONLY_ITS_NAME: Component = { draws: () => null };
+
+const COMPONENTS: Record<Kind, Component> = {
+  picture, model, html, app, sound, prose, table, chart, diff, data, code,
+  link: ONLY_ITS_NAME,
+  file: ONLY_ITS_NAME,
+};
+
+export interface Panel {
+  readonly hasPanel: boolean;
+  openWhole(ref: BlockRef): void;
+}
+
+export interface CardContext extends Panel {
+  send: Send;
+  frames: Frames;
+  keep(node: Element, change: () => void): void;
+}
+
+type Draws = Pick<CardContext, "send" | "frames">;
+type App = Extract<Block, { type: "app" }>;
+
+export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardContext, openItself?: () => void): HTMLElement {
+  if (block.type === "app") return appCard(block, ref, context);
+  const { send, frames } = context;
+  const name = nameOf(block);
+  const about = el("span", { class: "about" }, el("span", { class: "name" }, name), by.length > 0 && el("span", { class: "by" }, ...by));
+  const opens: Opens | null = openItself ? (context.hasPanel ? { icon: "opens", act: openItself } : null) : canOpen(block, context) ? openingOf(block, ref, context) : null;
+  const isLink = block.type === "resource_link";
+  if (isLink && opens) return cardThatOpens(opens, about);
+  if (isGone(block)) return clearedCard(block);
+  const { has, draws } = COMPONENTS[kindOf(block)];
+  const more = has === "more" ? el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => frames.unfold(ref)) }) : undefined;
+  const line = has === "line" ? el("span", { class: "media-line" }) : undefined;
+  const preview = draws(block, { ref, name, isWhole: false, most: IN_THREAD, send, frames, line, more, cleared: () => card.replaceWith(clearedCard(block)) });
+  const card = el(
+    "figure",
+    { class: `card ${block.type}`, label: name },
+    preview,
+    el(
+      "figcaption",
+      {},
+      about,
+      line,
+      el(
+        "span",
+        { class: "actions" },
+        more,
+        opens && iconButton(opens.icon, `Open ${name}`, opens.act),
+        isCopied(block) && copyButton(() => send({ call: "copyBlock", block: ref }), `Copy ${name}`),
+        !isLink && iconButton("save", `Save ${name}`, () => send({ call: "saveBlock", block: ref })),
+      ),
+    ),
+  );
+  return card;
+}
+
+function appCard(block: App, ref: BlockRef, context: CardContext): HTMLElement {
+  if (isGone(block)) return clearedCard(block);
+  const { send, frames } = context;
+  const name = nameOf(block);
+  const from = `App from ${block.server}`;
+  const { icon, act } = openingOf(block, ref, context);
+  const card = el(
+    "figure",
+    { class: "app", label: from },
+    el(
+      "figcaption",
+      {},
+      el("span", { class: "about" }, el("span", { class: "name" }, name), el("span", {}, from)),
+      el("span", { class: "actions" }, iconButton(icon, `Open ${name}`, act)),
+    ),
+    app.draws(block, { ref, name, isWhole: false, most: IN_THREAD, send, frames, cleared: () => card.replaceWith(clearedCard(block)) }),
+  );
+  return card;
+}
+
+export function drawWhole(block: Block, ref: BlockRef, { send, frames }: Draws): HTMLElement {
+  const name = nameOf(block);
+  const { draws, whole } = COMPONENTS[kindOf(block)];
+  const cleared = () => all.replaceChildren(el("div", { class: "still" }, clearedCard(block)));
+  const its: Its = { ref, name, isWhole: true, most: WHOLE, send, frames, cleared };
+  if (whole) return whole(block, its);
+  const all = el(
+    "div",
+    { class: "whole", label: name },
+    draws(block, its) ?? el("p", { class: "still" }, "meh can't show this kind of file. Save it and open it in something else."),
+  );
+  return all;
+}
+
+const filesOf = (block: Block): Data[] => (block.type === "app" ? [block.html, ...(block.given ? [block.given] : [])] : "data" in block ? [block.data] : []);
+
+function isGone(block: Block): boolean {
+  return filesOf(block).some((data) => "blob" in data && isCleared(blobUrl(data)));
+}
+
+const clearedCard = (block: Block) => drawCleared(nameOf(block), kindOf(block) === "picture" ? "noPicture" : "noFile");
+
+type Opens = { icon: IconName; act: () => void };
+
+export function cardThatOpens({ icon: shows, act }: Opens, ...what: Node[]): HTMLButtonElement {
+  return el("button", { class: "card-button", onclick: act }, ...what, icon(shows));
+}
+
+function canOpen(block: Block, context: CardContext): boolean {
+  return context.hasPanel || !!COMPONENTS[kindOf(block)].opensAnywhere || leadsTo(block) !== null;
+}
+
+const leadsTo = (block: Block) => (block.type === "resource_link" ? target(block.uri) : null);
+
+export const openingIcon = ({ hasPanel }: Panel): IconName => (hasPanel ? "panel" : "expand");
+
+function openingOf(block: Block, ref: BlockRef, context: CardContext): Opens {
+  const { send, openWhole } = context;
+  const to = leadsTo(block);
+  if (to && "url" in to) return { icon: "outside", act: () => send({ call: "openLink", url: to.url }) };
+  if (to) return { icon: "opens", act: () => send({ call: "openPanel", name: "file", detail: to.path }) };
+  return { icon: block.type === "resource_link" ? "opens" : openingIcon(context), act: () => openWhole(ref) };
+}
+
+export function nameOf(block: Block): string {
+  switch (block.type) {
+    case "image":
+      return block.name ?? "Image";
+    case "audio":
+      return "Audio";
+    case "resource_link":
+      return block.name || lastPart(block.uri);
+    case "resource":
+      return lastPart(block.uri);
+    case "app":
+      return lastPart(block.uri).replace(/\.html?$/i, "").replace(/[-_]+/g, " ").replace(/^./, (c) => c.toUpperCase());
+    case "structured":
+      return "Data";
+    case "text":
+      return "Text";
+  }
+}
+
+const lastPart = (uri: string) => {
+  const part = uri.split(/[?#]/)[0]!.replace(/\/+$/, "").split("/").pop() || uri;
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};

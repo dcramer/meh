@@ -34,10 +34,10 @@ use meh_link::{
     client::ClientError,
 };
 use meh_proto::{
+    cards::Kind,
     content::{
         Block, Data,
         frame::{Hosts, policy},
-        is_picture,
     },
     event::{Event, EventKind, Live, Step},
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
@@ -283,7 +283,7 @@ impl Serves {
             let open = self.lock();
             if let Some(unsent) = open.sending.blob(which.blob).cloned() {
                 drop(open);
-                let is_there = !is_preview || is_picture(&unsent.0);
+                let is_there = !is_preview || Kind::of_type(&unsent.0) == Kind::Picture;
                 return then(is_there.then_some(unsent).ok_or(NotShown::NoPreview));
             }
             let is_its = open.thread == Some(which.thread);

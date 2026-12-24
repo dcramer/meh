@@ -1,8 +1,8 @@
-import type { AppFrames } from "./app-frame.ts";
+import type { Frames } from "./cards/frames.ts";
 import type { Asking } from "./asking.ts";
 import type { Asks, WholeSteps } from "./asks.ts";
 import type { Block, BlockRef, Names, PullRequest, Sender } from "./proto.ts";
-import { drawCard } from "./cards.ts";
+import { drawCard } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
 import { type Item, type ItemOf, type Picture, type Turn, isTimer, needsFix } from "./items.ts";
@@ -14,7 +14,7 @@ import * as words from "./words.ts";
 
 export interface ViewContext {
   send: Send;
-  frames: AppFrames;
+  frames: Frames;
   readonly hasPanel: boolean;
   readonly names: Names;
   readonly profile: string;

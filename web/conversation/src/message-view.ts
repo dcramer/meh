@@ -1,4 +1,4 @@
-import { drawCard } from "./cards.ts";
+import { drawCard } from "./cards/card.ts";
 import { el, icon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
 import { Tiles } from "./gallery.ts";

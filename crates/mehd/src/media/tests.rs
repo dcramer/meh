@@ -1,11 +1,8 @@
-use super::{
-    model::tests::Builds,
-    picture::tests::{file, noise, picture},
-    *,
-};
+use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::ImageFormat;
-use meh_proto::content::Looks;
+use meh_proto::content::{Looks, MODEL};
+use meh_testing::media::{Builds, file, noise, picture};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

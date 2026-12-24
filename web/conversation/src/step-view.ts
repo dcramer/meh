@@ -1,4 +1,6 @@
-import { cut, drawValue } from "./cards.ts";
+import { IN_THREAD } from "./cards/component.ts";
+import { drawValue } from "./cards/data.ts";
+import { cut } from "./cards/words.ts";
 import { clock } from "./clock.ts";
 import { el, icon, patch } from "./dom.ts";
 import { TALLEST_IN_WORK_PX, Tiles } from "./gallery.ts";
@@ -219,7 +221,7 @@ function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext)
   const { send } = context;
   const code = words.exitCode(step);
   const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
-  const values = (whole?.brief?.is_gone ? [] : (whole?.result ?? [])).flatMap((block) => (block.type === "structured" ? [drawValue(block.value)] : []));
+  const values = (whole?.brief?.is_gone ? [] : (whole?.result ?? [])).flatMap((block) => (block.type === "structured" ? [drawValue(block.value, IN_THREAD)] : []));
   const files = (step.files ?? []).map((file) => {
     const open = el("button", { class: "link", title: file.path, onclick: () => send({ call: "openPanel", name: "changes", detail: file.path }) }, "Open changes");
     return el("p", { class: "edited" }, el("code", {}, file.path), ...drawParts(words.lines([file]), send), " ", open);
@@ -228,7 +230,7 @@ function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext)
   const missing = whole && words.missing(whole);
   const shown = step.action === "run" ? drawOutput(command, text, step.id, context)
     : !text ? null
-    : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text))
+    : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text, IN_THREAD))
     : drawOutput("", text, step.id, context);
   return el("div", { class: "output" }, ...files, shown, missing && el("p", {}, missing), code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
 }

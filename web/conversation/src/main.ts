@@ -1,16 +1,16 @@
 import { Aloud } from "./aloud.ts";
-import { AppFrames } from "./app-frame.ts";
 import { bringsWith, leaveAll, mediaComes } from "./arrival.ts";
 import { Asking } from "./asking.ts";
 import { Asks, WholeSteps } from "./asks.ts";
 import type { Page, Posted } from "./bridge.ts";
 import { clock, stopClock } from "./clock.ts";
-import { type Panel, drawWhole } from "./cards.ts";
+import { type Panel, drawWhole } from "./cards/card.ts";
+import { Frames } from "./cards/frames.ts";
 import { el, icon, setIcon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
-import { awaited, isPicture } from "./items.ts";
+import { awaited } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { MessageMenu } from "./message-menu.ts";
 import { messageNear } from "./message-view.ts";
@@ -26,7 +26,7 @@ import { type Does, Tray } from "./tray.ts";
 import { type Queued, type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
 import { areHere, comesFromHere, tellsWhenDrawn } from "./picture.ts";
-import { Viewer, drawWholePicture } from "./viewer.ts";
+import { Viewer } from "./viewer.ts";
 import { Waits } from "./waits.ts";
 import { type Mood, agentName } from "./words.ts";
 import { wear } from "./wear.ts";
@@ -76,7 +76,7 @@ addEventListener("unhandledrejection", (event) => broke(event.reason));
 let calls = 0;
 const waiting = new Map<number, (reply: AppReply) => void>();
 
-const frames = new AppFrames({
+const frames = new Frames({
   get look() {
     return look;
   },
@@ -582,7 +582,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     areHere([]);
     frames.clear();
     leaveAll();
-    document.body.replaceChildren(isPicture(block) ? drawWholePicture({ block, ref: at }, send) : drawWhole(block, at, { send, frames }));
+    document.body.replaceChildren(drawWhole(block, at, { send, frames }));
     tellDrawn(began);
   },
   step({ seq, step }) {

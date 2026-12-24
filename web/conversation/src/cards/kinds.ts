@@ -1,0 +1,31 @@
+import list from "../../../../crates/meh-proto/src/cards.json" with { type: "json" };
+import type { Block, Data } from "../proto.ts";
+
+export type Kind = "picture" | "model" | "html" | "app" | "sound" | "prose" | "table" | "chart" | "diff" | "data" | "code" | "link" | "file";
+
+const OF_A_BLOCK: Record<Exclude<Block["type"], "resource">, Kind> = {
+  image: "picture",
+  audio: "sound",
+  resource_link: "link",
+  app: "app",
+  structured: "data",
+  text: "prose",
+};
+
+const fits = (type: string, its: string) => (its.endsWith("/") ? type.startsWith(its) : its.startsWith("+") ? type.endsWith(its) : type === its);
+const kindBy = (is: (its: (typeof list)[number]) => boolean) => list.find(is)?.kind as Kind | undefined;
+
+export function kindOfFile(mime: string, uri: string, isWords: boolean): Kind {
+  const type = mime.split(";")[0]!.trim().toLowerCase();
+  const kind = kindBy(({ types }) => types.some((its) => fits(type, its)));
+  if (kind && kind !== "code") return kind;
+  if (!kind && !isWords) return "file";
+  const ending = /\.([^.]*)$/.exec(uri.split(/[?#]/)[0]!)?.[1]!.toLowerCase() ?? "";
+  return kindBy(({ endings }) => (endings as string[]).includes(ending)) ?? "code";
+}
+
+const isWords = (data: Data) => "text" in data || ("blob" in data && !!data.blob.text);
+
+export const kindOf = (block: Block): Kind => (block.type === "resource" ? kindOfFile(block.mime, block.uri, isWords(block.data)) : OF_A_BLOCK[block.type]);
+
+export const isCopied = (block: Block): boolean => !!list.find(({ kind }) => kind === kindOf(block))?.is_copied;

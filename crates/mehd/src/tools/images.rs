@@ -1,10 +1,10 @@
 use crate::{
     desk::{Desk, parcels::Contents},
-    media::model,
     problem::{self, Problem},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::ImageFormat;
+use meh_cards::{check, is_one};
 use meh_proto::{
     content::{Block, Data, Looks, MODEL},
     id::ThreadId,
@@ -36,14 +36,14 @@ pub async fn shown(desk: &Desk, thread: ThreadId, show: &Show) -> problem::Resul
 }
 
 fn block_of(file: Contents) -> problem::Result<Block> {
-    match model::is_one(&file.bytes) {
+    match is_one(&file.bytes) {
         true => model_in(file),
         false => image_in(file),
     }
 }
 
 fn model_in(Contents { name, bytes }: Contents) -> problem::Result<Block> {
-    model::check(&bytes).map_err(|why| Problem::usage(format!("{name} {why}")))?;
+    check(&bytes).map_err(|why| Problem::usage(format!("{name} {why}")))?;
     Ok(Block::Resource {
         uri: format!("meh://shown/{name}"),
         mime: MODEL.to_owned(),
@@ -67,7 +67,7 @@ fn image_in(Contents { name, bytes }: Contents) -> problem::Result<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::model::tests::{cube, glb};
+    use meh_testing::media::{cube, glb};
 
     #[test]
     fn a_model_is_shown_as_a_file_that_older_apps_can_save() {

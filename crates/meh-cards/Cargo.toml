@@ -1,0 +1,23 @@
+[package]
+name = "meh-cards"
+description = "Makes the preview and the lighter copy of what a card shows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+meh-proto.workspace = true
+base64.workspace = true
+image.workspace = true
+png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+thumbhash.workspace = true
+
+[dev-dependencies]
+meh-testing.workspace = true

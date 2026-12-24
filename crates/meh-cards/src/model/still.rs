@@ -4,7 +4,7 @@ use super::{
     pose::{Pose, When},
     space::{Matrix, Point, cross, dot, less, one_long},
 };
-use crate::media::{
+use crate::{
     CantMake,
     picture::{opened, shrinks::Small},
 };
@@ -29,7 +29,7 @@ const FROM_THE_SUN: f32 = 0.48;
 const SHEEN: f32 = 0.04;
 const OVER_THE_SHOULDER: Point = [0.5, 1., 1.];
 const SEEN_AT_LEAST: f32 = 0.5;
-const CAMERA: &str = include_str!("../../../../../web/conversation/src/model/camera.json");
+const CAMERA: &str = include_str!("../../../../web/conversation/src/model/camera.json");
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -622,11 +622,8 @@ pub fn still(bytes: &[u8]) -> Result<Small, CantMake> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::{
-        model::tests::Builds,
-        picture::tests::{file, picture},
-    };
     use image::ImageFormat;
+    use meh_testing::media::{Builds, file, picture};
     use serde_json::json;
 
     const CORNERS: [f32; 12] = [-1., -1., 0., 1., -1., 0., 1., 1., 0., -1., 1., 0.];
@@ -642,13 +639,6 @@ mod tests {
         built.about["materials"] = json!([{}]);
         built.coloured([0.8, 0., 0., 1.]);
         built
-    }
-
-    impl Builds {
-        fn coloured(&mut self, colour: [f32; 4]) {
-            let surface = json!({"baseColorFactor": colour});
-            self.about["materials"][0]["pbrMetallicRoughness"] = surface;
-        }
     }
 
     fn dot_at(small: &Small, x: usize, y: usize) -> [u8; 4] {

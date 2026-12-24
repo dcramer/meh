@@ -14,7 +14,8 @@ use meh_link::{
     icons::sum_of,
 };
 use meh_proto::{
-    content::{Data, has_preview, is_picture},
+    cards::Kind,
+    content::Data,
     event::Event,
     id::ThreadId,
     outline::Turn,
@@ -98,7 +99,7 @@ fn pictures_in(events: &[Event], thread: ThreadId) -> impl Iterator<Item = Which
         let (mime, Data::Blob { id, .. }, looks) = block.media()? else {
             return None;
         };
-        if !has_preview(mime) {
+        if !Kind::of_type(mime).has_preview() {
             return None;
         }
         Some(Which {
@@ -427,7 +428,7 @@ impl Copies {
         let key = which.key();
         let here = || downloads.here(&key).map(|its| (*its).clone());
         let original = || here().or_else(|| stores.pictures.get(&key));
-        let looks_the_same = |its: &Picture| is_picture(&its.mime);
+        let looks_the_same = |its: &Picture| Kind::of_type(&its.mime) == Kind::Picture;
         stores
             .preview(&key)
             .or_else(|| original().filter(looks_the_same))

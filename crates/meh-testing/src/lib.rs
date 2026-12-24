@@ -1,5 +1,6 @@
 mod disk;
 mod folder;
+pub mod media;
 mod pretend;
 mod programs;
 mod signer;

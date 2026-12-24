@@ -1,18 +1,18 @@
 mod kept;
 mod line;
-pub mod model;
-mod picture;
 
 use crate::lifted::{decoded, is_big};
 pub use kept::{Kept, Previews};
 use line::{For, Line};
+use meh_cards::{Preview, lighter, make};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::threads::Version,
     icons::sum_of,
 };
 use meh_proto::{
-    content::{Block, Data, MODEL, Size, is_picture},
+    cards::Kind,
+    content::{Block, Data, Size},
     event::EventKind,
     id::{BlobId, ThreadId},
 };
@@ -26,36 +26,6 @@ use tokio::time::{Instant, timeout_at};
 
 const A_MESSAGE_WAITS: Duration = Duration::from_secs(2);
 const MOST_UNSAVED: usize = 32;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Made {
-    pub blur: Option<String>,
-    pub preview: Preview,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Preview {
-    Itself,
-    Smaller { mime: String, bytes: Vec<u8> },
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum CantMake {
-    #[error("it's {0} megapixels")]
-    TooManyPixels(u64),
-    #[error("a side is {0} pixels")]
-    TooLong(u32),
-    #[error("it takes {0} MB to open")]
-    TooMuchMemory(u64),
-    #[error("it isn't a picture that can be opened")]
-    Unknown,
-    #[error("the model can't be drawn: {0}")]
-    Model(&'static str),
-    #[error(transparent)]
-    Png(#[from] png::DecodingError),
-    #[error(transparent)]
-    Image(#[from] image::ImageError),
-}
 
 pub struct Its {
     pub mime: String,
@@ -143,12 +113,12 @@ impl Media {
                 continue;
             };
             if !is_big(data) {
-                if looks.size.is_none() && is_picture(mime) {
+                if looks.size.is_none() && Kind::of_type(mime) == Kind::Picture {
                     looks.size = decoded(data).and_then(|bytes| Size::of_image(&bytes));
                 }
                 continue;
             }
-            let (mime, is_picture) = (mime.to_owned(), is_picture(mime));
+            let (mime, is_picture) = (mime.to_owned(), Kind::of_type(mime) == Kind::Picture);
             let whole = Arc::new(replace(data, Data::Text(String::new())));
             let its = whole.clone();
             let read = meh_telemetry::blocking(move || {
@@ -161,7 +131,7 @@ impl Media {
             };
             looks.size = size;
             looks.mark = Some(mark.clone());
-            let has_blur = looks.thumbhash.is_some() || Kind::of(&mime).is_none();
+            let has_blur = looks.thumbhash.is_some() || !Kind::of_type(&mime).has_preview();
             if has_blur || Instant::now() >= until {
                 continue;
             }
@@ -311,40 +281,6 @@ impl Media {
     pub fn tidy(&self, is_there: impl Fn(ThreadId, BlobId) -> bool) {
         self.kept.tidies(is_there);
     }
-}
-
-struct Kind {
-    preview: fn(&str, &[u8]) -> Result<Made, CantMake>,
-    lighter: fn(&[u8]) -> Option<Vec<u8>>,
-}
-
-const PICTURE: Kind = Kind {
-    preview: picture::make,
-    lighter: |_| None,
-};
-
-const IN_3D: Kind = Kind {
-    preview: |_, bytes| picture::made_of(model::still(bytes)?, None),
-    lighter: model::lighter,
-};
-
-impl Kind {
-    fn of(mime: &str) -> Option<Self> {
-        match mime {
-            MODEL => Some(IN_3D),
-            _ if is_picture(mime) => Some(PICTURE),
-            _ => None,
-        }
-    }
-}
-
-fn lighter(mime: &str, bytes: &[u8]) -> Option<Vec<u8>> {
-    (Kind::of(mime)?.lighter)(bytes)
-}
-
-fn make(mime: &str, bytes: &[u8]) -> Result<Made, CantMake> {
-    let kind = Kind::of(mime).ok_or(CantMake::Unknown)?;
-    (kind.preview)(mime, bytes)
 }
 
 #[cfg(test)]

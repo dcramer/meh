@@ -20,6 +20,14 @@ export function redrawsWith(how: typeof resize) {
 
 export const redraw = (change: () => void) => resize(change);
 
+export function address(mime: string, data: Data, mark?: string): string {
+  if ("blob" in data) return blobUrl(data, mark);
+  const type = /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : "application/octet-stream";
+  return "base64" in data
+    ? `data:${type};base64,${data.base64}`
+    : `data:${type};charset=utf-8,${encodeURIComponent(data.text)}`;
+}
+
 const fileAt = (from: string) => from.split("/").slice(2, 4).join("/");
 
 export const isCleared = (from: string) => cleared.has(fileAt(from));

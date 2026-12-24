@@ -1,0 +1,82 @@
+import { el } from "../dom.ts";
+import type { Component, Files, Its } from "./component.ts";
+import { type Need, TALLEST_IN_THREAD, Framed, fileOf } from "./framed.ts";
+import { keyOf } from "./frames.ts";
+
+const HEIGHT = { least: 40, first: 240, most: 2000 };
+const HIDES_AT_LEAST = 80;
+
+class HtmlFrame extends Framed {
+  protected title = "Preview";
+  #needs: Need[];
+  #cover: HTMLButtonElement;
+
+  constructor(block: Files, its: Its) {
+    super(its, { saysItsDrawn: false, preview: null });
+    const file = fileOf(block.data, block.mark);
+    this.#needs = file ? [{ file }] : [];
+    this.#cover = el("button", { class: "cover", hidden: true, onclick: () => its.frames.around.openWhole(its.ref) });
+    this.#cover.tabIndex = -1;
+    this.#cover.setAttribute("aria-hidden", "true");
+    this.el.append(this.#cover);
+  }
+
+  protected address(): string | null {
+    const { around } = this.its.frames;
+    const url = around.frameUrl(this.its.ref);
+    return url && `${url}#${encodeURIComponent(JSON.stringify(around.look))}`;
+  }
+
+  protected needs(): Need[] {
+    return this.#needs;
+  }
+
+  protected words(): string {
+    return "";
+  }
+
+  protected saysGoodbye(): boolean {
+    return false;
+  }
+
+  receive(data: unknown) {
+    const { method, params } = (data ?? {}) as { method?: unknown; params?: { height?: unknown; isUsed?: unknown } };
+    const { frames, isWhole, ref } = this.its;
+    const height = params?.height;
+    if (method !== "ui/notifications/size-changed" || typeof height !== "number" || !Number.isFinite(height) || isWhole) return;
+    if (params!.isUsed === true) frames.unfolded.add(keyOf(ref));
+    frames.heights.set(keyOf(ref), Math.min(Math.max(Math.ceil(height), HEIGHT.least), HEIGHT.most));
+    this.fit();
+  }
+
+  protected height(): number {
+    const { frames, more, ref } = this.its;
+    const { platform, hasPanel } = frames.around.host;
+    const most = TALLEST_IN_THREAD[platform];
+    const its = frames.heights.get(keyOf(ref));
+    const tall = its ?? HEIGHT.first;
+    const isTall = tall >= most + HIDES_AT_LEAST;
+    const isCut = isTall && !frames.unfolded.has(keyOf(ref));
+    this.el.classList.toggle("cut", isCut);
+    this.#cover.hidden = !isCut;
+    if (this.frame) {
+      this.frame.inert = isCut;
+      this.frame.style.height = isCut || !its ? `${tall}px` : "";
+    }
+    if (more) {
+      more.hidden = !isTall || !hasPanel;
+      more.textContent = isCut ? "Show all" : "Show less";
+    }
+    return isCut ? most : tall;
+  }
+
+  changed() {
+    this.post({ method: "ui/notifications/host-context-changed", params: { look: this.its.frames.around.look } });
+  }
+}
+
+export const html: Component<Files> = {
+  has: "more",
+  opensAnywhere: true,
+  draws: (block, its) => its.frames.show(new HtmlFrame(block, its)),
+};

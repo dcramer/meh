@@ -5774,6 +5774,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-cards"
+version = "0.2.1"
+dependencies = [
+ "base64 0.23.1",
+ "image",
+ "meh-proto",
+ "meh-testing",
+ "png",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "thumbhash",
+]
+
+[[package]]
 name = "meh-claude"
 version = "0.2.1"
 dependencies = [
@@ -6033,6 +6048,7 @@ version = "0.2.1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
+ "image",
  "meh-proto",
  "serde",
  "serde_json",
@@ -6093,6 +6109,7 @@ dependencies = [
  "mdns-sd",
  "meh-antigravity",
  "meh-bundle",
+ "meh-cards",
  "meh-claude",
  "meh-client",
  "meh-codex",
@@ -6106,7 +6123,6 @@ dependencies = [
  "meh-testing",
  "meh-thread",
  "percent-encoding",
- "png",
  "portable-pty",
  "prost",
  "rand 0.10.5",
@@ -6124,7 +6140,6 @@ dependencies = [
  "sysinfo 0.40.5",
  "tar",
  "thiserror 2.0.21",
- "thumbhash",
  "tokio",
  "tokio-rustls",
  "toml 1.2.3+spec-1.1.0",

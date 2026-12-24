@@ -1,4 +1,4 @@
-import { type Panel, nameOf, openingIcon } from "../cards.ts";
+import { type Panel, nameOf, openingIcon } from "../cards/card.ts";
 import { el, icon, iconButton } from "../dom.ts";
 import { standOut } from "../headline.ts";
 import type { ItemOf } from "../items.ts";

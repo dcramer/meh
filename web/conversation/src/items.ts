@@ -1,3 +1,4 @@
+import { kindOf } from "./cards/kinds.ts";
 import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
@@ -70,17 +71,8 @@ export type FileLink = Extract<Block, { type: "resource_link" }>;
 
 export const isFile = (block: Block): block is FileLink => block.type === "resource_link" && /^file:/i.test(block.uri);
 
-export type ShownPage = Extract<Block, { type: "resource" }> & { mime: `text/html${string}` | `application/xhtml${string}` };
-
-export const isPage = (block: Block): block is ShownPage => block.type === "resource" && /^(?:text\/html|application\/xhtml)/.test(block.mime);
-
-export type ShownModel = Extract<Block, { type: "resource" }> & { mime: "model/gltf-binary" };
-
-export const isModel = (block: Block): block is ShownModel => block.type === "resource" && block.mime === "model/gltf-binary";
-
-export function isPicture(block: Block): boolean {
-  return block.type === "image" || (block.type === "resource" && /^image\//.test(block.mime));
-}
+export const isPage = (block: Block): block is Extract<Block, { type: "resource" }> => kindOf(block) === "html";
+export const isPicture = (block: Block): boolean => kindOf(block) === "picture";
 
 export const isGoing = ({ state }: SubthreadNow) => state === "needs_you" || state === "working" || state === "later";
 

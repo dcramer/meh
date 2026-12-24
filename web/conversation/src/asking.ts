@@ -1,6 +1,6 @@
 import { QuestionCard } from "./asking/card.ts";
 import { SecretCard } from "./asking/secret.ts";
-import type { Panel } from "./cards.ts";
+import type { Panel } from "./cards/card.ts";
 import { el, icon } from "./dom.ts";
 import type { Ask } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";

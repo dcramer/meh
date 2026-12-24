@@ -7,7 +7,7 @@ use image::{
     ExtendedColorType, ImageEncoder,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
 };
-use meh_proto::content::Size;
+use meh_proto::{cards::plain, content::Size};
 use opened::Opened;
 use shrinks::Small;
 
@@ -24,7 +24,7 @@ const QUALITIES: [u8; 2] = [80, 60];
 const SMALLER: f64 = 0.7;
 
 pub fn make(mime: &str, bytes: &[u8]) -> Result<Made, CantMake> {
-    if mime == DRAWING {
+    if plain(mime) == DRAWING {
         return match bytes.len() <= DRAWING_BYTES {
             true => Ok(Made {
                 blur: None,

@@ -359,6 +359,8 @@ test("an app gets its input and result, and its calls go to the host and back", 
   await tab.clickInFrame("#docs");
   await tab.until("return !document.querySelector('.ask-app').hidden");
   assert.match(await tab.run(text(".ask-app")), /Open https:\/\/example\.com\/bench\?/);
+  await tab.inFrame("parent.postMessage({ jsonrpc: '2.0', id: 'nothing', method: 'resources/read' }, '*')");
+  await tab.until("return posted.some((m) => m.call === 'app' && m.method === 'resources/read')");
   assert.equal((await calls(tab)).filter((c) => c.call === "openLink").length, 0);
   await tab.run("document.querySelector('.ask-app .main').click()");
   assert.equal((await calls(tab)).filter((c) => c.call === "openLink").length, 0, "a click that was meant for the app doesn't count");
@@ -600,6 +602,27 @@ test("an app gets a big input and result that are kept apart, and makes way once
   await later.until("return document.querySelector('.gone')");
   assert.equal(await later.run("return document.querySelectorAll('iframe').length"), 0);
   assert.match(await later.run<string>("return document.querySelector('.gone').textContent"), / cleared$/);
+});
+
+test("an app hears of another theme only once it's ready", async () => {
+  const { tab } = await host.open("finished", {
+    before: `if (window === top) addEventListener("message", (event) => {
+      if (event.data?.method !== "ui/notifications/initialized" || window.isHeld) return;
+      event.stopImmediatePropagation();
+      window.isHeld = true;
+    }); else {
+      window.got = [];
+      addEventListener("message", ({ data }) => got.push(data.method));
+    }`,
+  });
+  const darker = `meh.hear({ tell: 'look', look: ${JSON.stringify(looks.meh_dark)} })`;
+  await tab.until("return window.isHeld");
+  await tab.run(darker);
+  await tab.inFrame("parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized' }, '*')");
+  await tab.untilInFrame("return got.includes('ui/notifications/tool-result')");
+  await tab.run(darker);
+  await tab.untilInFrame("return got.at(-1) === 'ui/notifications/host-context-changed'");
+  assert.deepEqual(await tab.inFrame("return got.filter(Boolean)"), ["ui/notifications/tool-input", "ui/notifications/tool-result", "ui/notifications/host-context-changed"]);
 });
 
 test("one block on its own fills the page, and an app knows it", async () => {

@@ -1,11 +1,11 @@
-import type { FromViewer, ViewerLook, ToViewer } from "../viewed-frame.ts";
+import { CARD, DRAWN, PROTOCOL } from "../cards/says.ts";
 import type { Look } from "../proto.ts";
 import { wear } from "../wear.ts";
 import { Shown } from "./shown.ts";
 
 const root = document.documentElement;
-const { look, name, isWhole } = JSON.parse(decodeURIComponent(location.hash.slice(1))) as ViewerLook;
 
+const CANT_SHOW = "This model can't be shown. Save the file to open it elsewhere.";
 const PLAY = "M4 2.5v11l9.5-5.5z";
 const PAUSE = "M4 3h3v10H4zM9 3h3v10H9z";
 
@@ -32,9 +32,22 @@ function say(words: string) {
   document.body.replaceChildren(line);
 }
 
-const tell = (told: FromViewer) => parent.postMessage(told, "*");
+type Context = { look: Look; displayMode: string };
+type Heard = { id?: number | string; method?: string; params?: unknown; result?: unknown };
+type Read = { contents: { blob: ArrayBuffer }[] };
 
-async function start(file: ArrayBuffer) {
+const waiting = new Map<number, (result: unknown) => void>();
+let asked = 0;
+
+const tell = (message: object) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+
+const ask = <T>(method: string, params: object) =>
+  new Promise<T>((done) => {
+    waiting.set(++asked, done as (result: unknown) => void);
+    tell({ id: asked, method, params });
+  });
+
+async function show(file: ArrayBuffer, name: string, isWhole: boolean) {
   const drawer = Shown.drawer();
   if (!drawer) return say("This device can't draw 3D here. Save the file to open it elsewhere.");
   try {
@@ -45,16 +58,40 @@ async function start(file: ArrayBuffer) {
     shown.fill(document.body);
   } catch (error) {
     console.error(error);
-    say("This model can't be shown. Save the file to open it elsewhere.");
+    say(CANT_SHOW);
   }
 }
 
-wear(root, look);
+let isWhole = false;
+
+async function given(result: { _meta: Record<string, { name: string; file: string }> }) {
+  const { name, file: uri } = result._meta[CARD]!;
+  const file = (await ask<Read | undefined>("resources/read", { uri }))?.contents[0]!.blob;
+  if (file) await show(file, name, isWhole);
+  else say(CANT_SHOW);
+  requestAnimationFrame(() => requestAnimationFrame(() => tell({ method: DRAWN })));
+}
+
 addEventListener("message", ({ source, data }) => {
   if (source !== parent) return;
-  if (data?.method === "ui/notifications/host-context-changed") wear(root, data.params.look as Look);
-  if (data?.method === "meh/file") {
-    void start((data as ToViewer).file).then(() => requestAnimationFrame(() => requestAnimationFrame(() => tell({ method: "meh/shown" }))));
+  const { id, method, params, result } = data as Heard;
+  if (method === undefined) {
+    waiting.get(id as number)?.(result);
+    waiting.delete(id as number);
+    return;
   }
+  if (method === "ui/resource-teardown") tell({ id, result: {} });
+  if (method === "ui/notifications/host-context-changed") wear(root, (params as Context).look);
+  if (method === "ui/notifications/tool-result") void given(params as Parameters<typeof given>[0]);
 });
-addEventListener("DOMContentLoaded", () => tell({ method: "meh/ready" }));
+
+addEventListener("DOMContentLoaded", async () => {
+  const { hostContext } = await ask<{ hostContext: Context }>("ui/initialize", {
+    protocolVersion: PROTOCOL,
+    appInfo: { name: "3D model", version: "1" },
+    appCapabilities: { experimental: { [CARD]: {} } },
+  });
+  wear(root, hostContext.look);
+  isWhole = hostContext.displayMode === "fullscreen";
+  tell({ method: "ui/notifications/initialized" });
+});

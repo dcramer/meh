@@ -1,30 +1,7 @@
 use super::*;
-use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage, load_from_memory};
+use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, load_from_memory};
+use meh_testing::media::{file, noise, picture};
 use std::io::Cursor;
-
-pub fn picture(width: u32, height: u32) -> DynamicImage {
-    let half = width / 2;
-    let one = |x, y: u32| match x < half {
-        true => Rgb([200, 40, (y % 7) as u8]),
-        false => Rgb([20, 90, 180]),
-    };
-    RgbImage::from_fn(width, height, one).into()
-}
-
-pub fn noise(width: u32, height: u32) -> DynamicImage {
-    let mut last = 7u32;
-    let mut next = || {
-        last = last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (last >> 24) as u8
-    };
-    RgbaImage::from_fn(width, height, |_, _| Rgba([next(), next(), next(), next()])).into()
-}
-
-pub fn file(picture: &DynamicImage, format: ImageFormat) -> Vec<u8> {
-    let mut bytes = Cursor::new(vec![]);
-    picture.write_to(&mut bytes, format).unwrap();
-    bytes.into_inner()
-}
 
 fn smaller(made: &Made) -> (&str, DynamicImage) {
     let Preview::Smaller { mime, bytes } = &made.preview else {
@@ -122,8 +99,10 @@ fn a_small_file_is_its_own_preview_and_still_has_a_blur() {
     assert!(made.blur.is_some());
     let wide = make("image/png", &file(&picture(1000, 600), ImageFormat::Png)).unwrap();
     assert_ne!(wide.preview, Preview::Itself);
-    let drawing = make(DRAWING, b"<svg/>").unwrap();
-    assert_eq!((drawing.blur, drawing.preview), (None, Preview::Itself));
+    for mime in [DRAWING, "Image/SVG+xml; charset=utf-8"] {
+        let drawing = make(mime, b"<svg/>").unwrap();
+        assert_eq!((drawing.blur, drawing.preview), (None, Preview::Itself));
+    }
     assert!(make(DRAWING, &vec![b' '; DRAWING_BYTES + 1]).is_err());
 }
 

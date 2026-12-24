@@ -1,0 +1,22 @@
+[
+  { "kind": "picture", "thing": "picture", "types": ["image/"], "endings": [], "has_preview": true, "is_copied": true },
+  { "kind": "model", "thing": "drawing", "types": ["model/gltf-binary"], "endings": [], "has_preview": true, "is_copied": false },
+  { "kind": "html", "thing": "drawing", "types": ["text/html", "application/xhtml+xml"], "endings": [], "has_preview": false, "is_copied": true },
+  { "kind": "app", "thing": "drawing", "types": [], "endings": [], "has_preview": false, "is_copied": false },
+  { "kind": "sound", "thing": "file", "types": ["audio/"], "endings": [], "has_preview": false, "is_copied": false },
+  { "kind": "prose", "thing": "text", "types": ["text/markdown", "text/x-markdown"], "endings": ["md", "mdx"], "has_preview": false, "is_copied": true },
+  { "kind": "table", "thing": "table", "types": ["text/csv", "application/csv", "text/tab-separated-values"], "endings": [], "has_preview": false, "is_copied": true },
+  { "kind": "chart", "thing": "chart", "types": ["application/vnd.meh.chart+json"], "endings": [], "has_preview": false, "is_copied": true },
+  { "kind": "diff", "thing": "text", "types": ["text/x-diff", "text/x-patch", "text/diff", "text/patch"], "endings": ["diff", "patch"], "has_preview": false, "is_copied": true },
+  { "kind": "data", "thing": "text", "types": ["application/json", "text/json", "+json"], "endings": [], "has_preview": false, "is_copied": true },
+  {
+    "kind": "code",
+    "thing": "text",
+    "types": ["text/", "application/xml", "+xml", "application/yaml", "+yaml", "application/toml", "application/javascript", "application/typescript", "application/x-sh"],
+    "endings": [],
+    "has_preview": false,
+    "is_copied": true
+  },
+  { "kind": "link", "thing": "page", "types": [], "endings": [], "has_preview": false, "is_copied": false },
+  { "kind": "file", "thing": "file", "types": [], "endings": [], "has_preview": false, "is_copied": false }
+]

@@ -1,5 +1,5 @@
 use super::{CHUNK_HEADER, Glb, HEADER, VERSION, chunk};
-use crate::media::picture::{self, opened};
+use crate::picture::{self, opened};
 use meh_proto::content::Size;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,11 +88,8 @@ pub fn lighter(bytes: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::{
-        model::tests::{Builds, glb},
-        picture::tests::{file, noise, picture},
-    };
     use image::{DynamicImage, ImageFormat, load_from_memory};
+    use meh_testing::media::{Builds, file, glb, noise, picture};
 
     const SHAPE: [f32; 9] = [0., 0., 0., 1., 0., 0., 0., 1., 0.];
 

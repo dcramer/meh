@@ -1,4 +1,4 @@
-import type { Panel } from "./cards.ts";
+import type { Panel } from "./cards/card.ts";
 import { el, iconButton } from "./dom.ts";
 import { nameOf } from "./gallery.ts";
 import type { Picture, Placed } from "./items.ts";

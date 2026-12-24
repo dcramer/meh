@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "extensions/*/native"]
 exclude = ["crates/meh-extensions/engine"]
-default-members = ["crates/meh-bundle", "crates/meh-client", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-harness", "crates/meh-link", "crates/meh-proto", "crates/meh-screens", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
+default-members = ["crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-harness", "crates/meh-link", "crates/meh-proto", "crates/meh-screens", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
 
 [workspace.package]
 version = "0.2.1"
@@ -70,6 +70,7 @@ debug = true
 
 [workspace.dependencies]
 meh-bundle = { path = "crates/meh-bundle" }
+meh-cards = { path = "crates/meh-cards" }
 meh-antigravity = { path = "extensions/antigravity/native" }
 meh-claude = { path = "extensions/claude/native" }
 meh-codex = { path = "extensions/codex/native" }
