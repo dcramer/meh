@@ -10,7 +10,7 @@ use meh_proto::content::frame::is_only_nearby;
 use networks::Networks;
 use std::{
     future::Future,
-    io,
+    io::{self, ErrorKind},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     pin::Pin,
     task::{Context, Poll},
@@ -227,18 +227,28 @@ pub fn for_others<A: Clone + ToString>(addresses: &[A]) -> Vec<A> {
     others
 }
 
-fn own_towards(target: IpAddr) -> Option<IpAddr> {
+fn own_towards(target: IpAddr) -> io::Result<IpAddr> {
     let any: IpAddr = match target {
         IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
         IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
     };
-    let socket = UdpSocket::bind((any, 0)).ok()?;
-    socket.connect((target, 443)).ok()?;
-    Some(socket.local_addr().ok()?.ip())
+    let socket = UdpSocket::bind((any, 0))?;
+    socket.connect((target, 443))?;
+    Ok(socket.local_addr()?.ip())
 }
 
 pub fn is_nearby(address: IpAddr) -> bool {
-    own_towards(address).is_none_or(|own| is_beside(own, address))
+    is_near(own_towards(address), address)
+}
+
+fn is_near(own: io::Result<IpAddr>, address: IpAddr) -> bool {
+    match own {
+        Ok(own) => is_beside(own, address),
+        Err(why) => !matches!(
+            why.kind(),
+            ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable
+        ),
+    }
 }
 
 fn is_beside(own: IpAddr, other: IpAddr) -> bool {
@@ -397,8 +407,12 @@ mod tests {
         assert!(beside("93.184.216.34", "93.184.216.34"));
         assert!(!beside("93.184.216.34", "93.184.216.35"));
         assert!(!beside("192.168.1.24", "8.8.8.8"));
-        assert_eq!(own_towards(LOCALHOST), Some(LOCALHOST));
+        assert_eq!(own_towards(LOCALHOST).unwrap(), LOCALHOST);
         assert!(is_nearby(LOCALHOST));
+        let public = IpAddr::from([8, 8, 8, 8]);
+        let fails = |kind: ErrorKind| is_near(Err(kind.into()), public);
+        assert!(!fails(ErrorKind::NetworkUnreachable), "nothing leads there");
+        assert!(fails(ErrorKind::PermissionDenied), "nobody can say");
     }
 
     #[test]

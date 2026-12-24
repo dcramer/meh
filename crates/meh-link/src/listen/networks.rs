@@ -46,7 +46,7 @@ impl Networks {
         });
         Self {
             all: all.collect(),
-            towards_the_internet: own_towards(THE_INTERNET.into()),
+            towards_the_internet: own_towards(THE_INTERNET.into()).ok(),
             is_a_card,
         }
     }
