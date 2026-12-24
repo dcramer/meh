@@ -77,6 +77,7 @@ impl Bench {
                 },
                 waits_for_you: false,
                 is_checking: false,
+                runs_there: true,
                 button: None,
             });
             let tags = tags.iter().map(|tag| (*tag).to_owned());

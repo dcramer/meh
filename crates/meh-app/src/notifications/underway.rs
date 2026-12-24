@@ -53,6 +53,10 @@ impl Shell {
                 At::Settings(Page::Devices),
             ),
             What::Agent(agent) => (0., page_of(&hub.index, agent)),
+            What::NewAgent(agent) => {
+                let its = agent.slug().parse().map(At::ExtensionSettings);
+                (0., its.unwrap_or(At::Settings(Page::Extensions)))
+            }
             What::Extension(_) => (0., At::Settings(Page::Extensions)),
             What::Skills(_) => (0., At::Settings(Page::Skills)),
             What::App => (0., At::Settings(Page::Devices)),

@@ -139,7 +139,7 @@ struct UpdateRow: View {
             NameAndVersion(name: update.name, version: update.version)
                 .font(.control)
                 .foregroundStyle(look.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0).layoutPriority(-1)
             HStack(spacing: 8) {
                 Text(update.status).font(.note).monospacedDigit()
                 if update.stage == .done {
@@ -148,7 +148,6 @@ struct UpdateRow: View {
                     UpdateRing(update: update)
                 }
             }
-            .fixedSize()
         }
         .lineLimit(1)
         .foregroundStyle(look.quiet)

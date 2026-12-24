@@ -117,6 +117,7 @@ impl Bench {
                 Does::SetUp => "(Set up)",
                 Does::Open(_) => "(Open)",
                 Does::CheckAgain => "(Check)",
+                Does::Install(_) => "(Try again)",
             };
             let all = [tick, &its.name, &drawn(&its.says), does];
             let all = all.into_iter().filter(|part| !part.is_empty());

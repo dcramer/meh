@@ -99,6 +99,7 @@ pub fn follow(view: &mut View, now_ms: u64) {
         since_ms: told.since_ms + waits_ms(index, *what),
         is_put_off: told.put_off_ms.is_some(),
         runs_nothing: found.get(what).is_some_and(|asks| asks.runs_nothing),
+        isnt_installed: found.get(what).is_some_and(|asks| asks.isnt_installed),
     });
     let todos: Vec<_> = todos.filter(|its| its.since_ms <= now_ms).collect();
     let is_news = index.todos != todos;

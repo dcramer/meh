@@ -208,7 +208,12 @@ impl Office {
     }
 
     async fn models(&self) -> KeysModels {
-        let asked = GetKeysModels { key: self.key() };
+        self.models_for(None).await
+    }
+
+    async fn models_for(&self, agent: Option<Harness>) -> KeysModels {
+        let key = self.key();
+        let asked = GetKeysModels { key, agent };
         let gateway = self.bench.gateway.clone();
         soon(get_models(gateway, self.caller(), asked))
             .await
@@ -303,6 +308,10 @@ async fn its_models_are_off_until_someone_turns_them_on_and_each_agent_gets_its_
         ("acme/tiny", "Tiny", of(&[])),
     ];
     assert_eq!(named, expected);
+    let only_codex = office.models_for(Some(Harness::Codex)).await;
+    let only_codex = only_codex.families.iter().flat_map(|its| &its.models);
+    let only_codex: Vec<_> = only_codex.map(|its| &*its.is.id).collect();
+    assert_eq!(only_codex, ["openai/gpt-5.5"], "though others have the key");
     let first = &its.families[0].models[0].is;
     assert_eq!(first.made_by.as_deref(), Some("Anthropic"));
     assert_eq!(first.default_effort.as_deref(), Some("high"));

@@ -77,6 +77,8 @@ pub struct KeysModels {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetKeysModels {
     pub key: KeyId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Harness>,
 }
 
 endpoint!(GetKeysModels: GET "/v2/keys/{key}/models" (key), Read => KeysModels);

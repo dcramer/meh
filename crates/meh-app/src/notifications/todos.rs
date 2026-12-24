@@ -17,7 +17,7 @@ use meh_client::{
     todos::{self, Logo, Row},
 };
 use meh_link::{
-    api::{sign_ins::SignInTo, todos::What},
+    api::{agents::InstallAgent, sign_ins::SignInTo, todos::What},
     concern::Concern,
     shared::Whose,
 };
@@ -109,6 +109,23 @@ impl Shell {
                         self.go_from_the_bell(At::Settings(Page::Devices), window, cx);
                     }
                     ready => self.update_devices(ready, cx),
+                }
+            }
+            What::FailedAgent { agent, .. } if row.isnt_installed => {
+                let index = &self.hub.read(cx).index;
+                let ready = todos::can_install_agent(index, &row.devices());
+                if ready.is_empty() {
+                    let its = agent.slug().parse().map(At::ExtensionSettings);
+                    let its = its.unwrap_or(At::Settings(Page::Extensions));
+                    return self.go_from_the_bell(its, window, cx);
+                }
+                for device in ready {
+                    let asked = InstallAgent {
+                        device,
+                        harness: agent,
+                        again: true,
+                    };
+                    self.does(asked, cx);
                 }
             }
             What::FailedAgent { agent, .. } => {

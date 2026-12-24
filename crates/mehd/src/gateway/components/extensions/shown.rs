@@ -1,3 +1,4 @@
+mod agent;
 mod asking;
 mod devices;
 mod marks;
@@ -219,7 +220,8 @@ impl Shown {
         let state = view.mine::<State>();
         let offers = offers::now(state, &index.state, Version::own());
         let recommended = recommended(&state.offered);
-        Self::with(index, offers, recommended, view.may(caller, Scope::Admin))
+        let may_change = view.may(caller, Scope::Admin);
+        Self::with(index, offers, recommended, may_change)
     }
 
     fn with(
@@ -285,7 +287,10 @@ impl Shown {
 
     fn listed_row(&self, it: &Listed, marks: &Marks) -> Row {
         let id: Option<ExtensionId> = it.id.parse().ok();
-        let how_it_is = || devices::in_the_list(&self.index, id?);
+        let how_it_is = || {
+            self.how_its_agent_is(id?)
+                .or_else(|| devices::in_the_list(&self.index, id?))
+        };
         Row {
             is_experimental: marks.marks(&it.id, it.is_experimental),
             update: self.update_of(&it.id),

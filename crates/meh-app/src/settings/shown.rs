@@ -86,6 +86,7 @@ impl Shell {
             .filter(|id| Some(*id) != extension);
         let shows_offers = at.offers_connectors() || project.is_some();
         let offers = OffersFor(self.fields.connectors.adds_to.clone());
+        let agent = self.lists_models_for();
         let board = &self.hub.read(cx).board;
         let index = &board.index;
         let shown = &mut self.fields.shown;
@@ -102,7 +103,7 @@ impl Shell {
             .are(board, device.map(|device| GetLoad { device }));
         let guide = project.map(|project| GetProjectGuide { project });
         shown.guides.are(board, guide);
-        let models = keys.iter().map(|key| GetKeysModels { key: *key });
+        let models = keys.iter().map(|key| GetKeysModels { key: *key, agent });
         shown.models.are(board, models);
         let credit = keys.iter().map(|key| GetKeysCredit { key: *key });
         shown.credit.are(board, credit);
@@ -170,7 +171,8 @@ impl Shell {
     }
 
     pub fn models_of(&self, key: KeyId) -> Shows<KeysModels> {
-        self.fields.shown.models.now(&GetKeysModels { key })
+        let agent = self.lists_models_for();
+        self.fields.shown.models.now(&GetKeysModels { key, agent })
     }
 
     pub(super) fn credit_says(&self, key: KeyId, cx: &App) -> Option<String> {
@@ -203,7 +205,7 @@ impl Shell {
         self.fields.shown.extensions.now(&GetExtensions {})
     }
 
-    pub(super) fn page_of_extension(&self, extension: ExtensionId) -> Shows<PageOfOne> {
+    pub fn page_of_extension(&self, extension: ExtensionId) -> Shows<PageOfOne> {
         let page = GetExtension { extension };
         self.fields.shown.of_extensions.now(&page)
     }

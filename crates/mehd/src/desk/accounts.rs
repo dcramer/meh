@@ -204,7 +204,7 @@ impl Desk {
         let agents = self.0.catalog.agents();
         held.described.has(of)
             && agents.is_none_or(|agents| agents.installed.contains(&of))
-            && held.chosen.get(&of) != Some(&false)
+            && (held.chosen.get(&of) != Some(&false) || held.state.wants_agent(of))
             && !held.state.agent_is_off(of)
     }
 
@@ -344,6 +344,11 @@ impl Desk {
         if !self.runs_threads(&held.state) {
             return BTreeSet::new();
         }
+        let used = |of: &Harness| held.state.wants_agent(*of) || self.is_used_here(held, *of);
+        held.state.agents_on().filter(used).collect()
+    }
+
+    fn is_used_here(&self, held: &Held, of: Harness) -> bool {
         let signed_in = |of: Harness| {
             let place = |place: &Place| place.harness == of && place.account.is_some();
             let lent = |(id, profile): (&ProfileId, &Profile)| {
@@ -370,15 +375,13 @@ impl Desk {
             let mut on = held.state.profiles_on();
             on.any(|(_, profile)| profile.harness == of)
         };
-        let used = |of: &Harness| match held.chosen.get(of) {
-            Some(is_chosen) if on_device(*of).waits_for_its_first_use() => {
-                *is_chosen && (has_a_profile(*of) || self.is_signing_in_to(held, *of))
+        match held.chosen.get(&of) {
+            Some(is_chosen) if on_device(of).waits_for_its_first_use() => {
+                *is_chosen && (has_a_profile(of) || self.is_signing_in_to(held, of))
             }
             Some(is_chosen) => *is_chosen,
-            None => !on_device(*of).waits_for_its_first_use() && signed_in(*of),
-        };
-        let on = |of: &Harness| !held.state.agent_is_off(*of);
-        held.state.agents().filter(on).filter(used).collect()
+            None => !on_device(of).waits_for_its_first_use() && signed_in(of),
+        }
     }
 
     pub(super) fn makes_places_for_added_agents(&self, held: &mut Held) {
@@ -418,12 +421,19 @@ impl Desk {
 
     pub fn used_agent(&self, harness: Harness) {
         let mut held = self.0.held.lock().unwrap();
-        if held.chosen.contains_key(&harness) {
+        let is_off = held.state.agent_is_off(harness);
+        if held.chosen.contains_key(&harness) || is_off || !self.is_used_here(&held, harness) {
             return;
         }
         held.chosen.insert(harness, true);
         let saved = self.0.worker.set_setting("agents", &held.chosen);
         log_error("couldn't save which agents are used", saved);
+    }
+
+    pub(super) fn tries_agent_again(&self, harness: Harness) {
+        if self.used_agents().contains(&harness) {
+            self.0.catalog.tries_again(harness);
+        }
     }
 
     pub(super) async fn need_agent(&self, harness: Harness) -> Result<(), String> {
@@ -1182,10 +1192,74 @@ mod tests {
         assert!(desk.knows_whats_used());
         assert_eq!(used(), [true, false]);
         desk.used_agent(pi);
+        assert_eq!(used(), [true, false], "only a first use counts");
+        desk.use_agent(pi, true);
         assert_eq!(used(), [true, true]);
         let off = &mut state.keys.get_mut(&key).unwrap().off;
         off.extend(ids);
         desk.set_state(state);
         assert_eq!(used(), [false, false]);
+    }
+
+    #[test]
+    fn an_agent_someone_asked_for_is_there_until_its_let_go_also_after_a_restart() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let pi = Harness::added("pi").unwrap();
+        let mut state = State::default();
+        for id in ["pi", "codex"] {
+            let package = Package::new(meh_bundle::manifest(id).to_owned(), "");
+            let kept = Kept::without_files(&package);
+            state.extensions.insert(id.to_owned(), kept);
+        }
+        let both = [Harness::Codex, pi];
+        let used = |desk: &Desk| {
+            let its = desk.used_agents();
+            both.map(|of| its.contains(&of))
+        };
+        let nothing = state.clone();
+        desk.set_state(state.clone());
+        assert_eq!(used(&desk), [false, false]);
+        for of in both {
+            desk.lets_go_of(of);
+        }
+        state.agents_wanted = ["pi", "codex"].map(str::to_owned).into();
+        desk.set_state(state.clone());
+        assert_eq!(used(&desk), [true, true], "it wins over what was let go");
+
+        let mut off = state.clone();
+        off.extensions_off.insert("pi".to_owned());
+        desk.set_state(off.clone());
+        assert_eq!(used(&desk), [true, false]);
+        desk.used_agent(pi);
+        desk.set_state(nothing.clone());
+        for of in both {
+            desk.used_agent(of);
+        }
+        let desk = no_agents::after_a_restart(&desk);
+        desk.set_state(nothing);
+        assert_eq!(used(&desk), [false, false], "a late install is no use");
+    }
+
+    #[test]
+    fn trying_again_what_was_asked_for_chooses_nothing_on_the_device() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let pi = Harness::added("pi").unwrap();
+        let mut state = State::default();
+        let package = Package::new(meh_bundle::manifest("pi").to_owned(), "");
+        let kept = Kept::without_files(&package);
+        state.extensions.insert("pi".to_owned(), kept);
+        state.agents_wanted.insert("pi".to_owned());
+        desk.set_state(state.clone());
+        desk.tries_agent_again(pi);
+        assert!(desk.used_agents().contains(&pi));
+        state.agents_wanted.clear();
+        desk.set_state(state.clone());
+        desk.tries_agent_again(pi);
+        assert!(desk.used_agents().is_empty(), "it was removed meanwhile");
+        let desk = no_agents::after_a_restart(&desk);
+        desk.set_state(state);
+        assert!(desk.used_agents().is_empty());
     }
 }

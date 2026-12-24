@@ -212,6 +212,11 @@ impl State {
         self.is_turned_off(agent.slug())
     }
 
+    pub fn wants_agent(&self, agent: Harness) -> bool {
+        let id = agent.slug();
+        self.agents_wanted.contains(id) && self.has_on(id)
+    }
+
     pub fn agents(&self) -> impl Iterator<Item = Harness> {
         let all = self.about_each();
         let all = all.filter_map(|(_, its)| Some(its.agent.as_ref()?.is));

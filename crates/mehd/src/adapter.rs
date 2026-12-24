@@ -103,6 +103,7 @@ pub trait Catalog: Send + Sync {
     fn install(&self, _: Harness) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
+    fn tries_again(&self, _: Harness) {}
     fn hear_newest(&self, _: BTreeMap<String, String>) {}
     fn hears_of_agents(&self, _: Described) {}
     fn update(&self, _: Harness) -> Result<(), String> {

@@ -92,6 +92,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         extensions,
         extension_facts,
         extensions_gone,
+        agents_wanted,
         runs_on,
         extensions_used_in,
         accounts,
@@ -117,7 +118,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert_eq!(*advanced, Advanced::USUAL);
     assert!(newer_commands.is_empty() && keys.is_empty());
     assert_eq!(extensions_off.iter().collect::<Vec<_>>(), ["own:quiet"]);
-    assert!(off_only_here.is_empty());
+    assert!(off_only_here.is_empty() && agents_wanted.is_empty());
     assert_eq!(extensions.keys().collect::<Vec<_>>(), ["own:notes"]);
     assert_eq!(*extension_facts, None, "they're made for clients");
     let gone: Vec<_> = extensions_gone.keys().collect();

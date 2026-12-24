@@ -1,4 +1,4 @@
-use super::{button, says, sets_up};
+use super::{agent::tries_again, button, says, sets_up};
 use meh_link::{
     api::{
         Index,
@@ -16,6 +16,7 @@ use meh_link::{
 use meh_proto::{
     extension::{ExtensionId, Needs, ours_in},
     id::{ConnectorId, DeviceId, ThreadId},
+    profile::Harness,
 };
 use std::collections::BTreeSet;
 
@@ -115,6 +116,7 @@ pub enum Does {
     SetUp,
     Open(ThreadId),
     CheckAgain,
+    Install(Harness),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +127,7 @@ pub struct Device {
     pub says: Says,
     pub does: Does,
     pub is_checking: bool,
+    pub runs_there: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -149,7 +152,10 @@ impl Where {
                 state.works_nowhere.is_some() || place::is_picked(index, id.as_str(), *device);
             let is_stuck = is_asked_for && !is_away;
             let (says, does) = on_a_device(its, is_stuck, is_away && is_on);
+            let own = index.state.devices.get(device);
+            let runs_threads = own.is_some_and(|its| !its.no_threads);
             Device {
+                runs_there: its.is.is_chosen() && runs_threads,
                 id: *device,
                 name: index.state.device_name(*device),
                 ticked: its.is.could_run().then(|| its.is.is_chosen()),
@@ -197,6 +203,7 @@ impl Device {
             name: self.name,
             says: self.says,
             is_checking: self.is_checking,
+            runs_there: self.runs_there,
         }
     }
 
@@ -209,6 +216,7 @@ impl Device {
                 let does = shown::Does::Opens { thread };
                 button("Open", format!("Open the thread on {name}"), does)
             }
+            Does::Install(agent) => tries_again(agent, self.id, name),
             Does::CheckAgain => {
                 let (device, extension) = (self.id, id.to_string());
                 let does = shown::Does::Checks(CheckExtension { device, extension });

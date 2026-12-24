@@ -27,6 +27,8 @@ pub const EVERY_DEVICE_TAKES: &str = "default";
 pub struct InstallAgent {
     pub device: DeviceId,
     pub harness: Harness,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 endpoint!(
@@ -89,6 +91,10 @@ pub struct AgentsThere {
     pub profiles: BTreeSet<ProfileId>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub refused: BTreeSet<ProfileId>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub keys_lent: BTreeSet<ProfileId>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knows_wanted: bool,
     #[serde(rename = "agents")]
     pub installed: Vec<String>,
     pub installing: Option<Vec<String>>,

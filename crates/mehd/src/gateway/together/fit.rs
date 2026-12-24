@@ -1,4 +1,4 @@
-use super::removal;
+use super::{removal, wanted_agents};
 use crate::gateway::{
     Result, Step,
     components::{connectors, exports, extensions, members, projects, skills},
@@ -6,6 +6,7 @@ use crate::gateway::{
 };
 
 pub fn fit(step: &mut Step) -> Result<()> {
+    wanted_agents::fit(step)?;
     let (before, now) = (&step.index().state, step.settings());
     let devices = went(&before.devices, &now.devices);
     let profiles = went(&before.profiles, &now.profiles);

@@ -85,7 +85,7 @@ fn put_in() -> impl Iterator<Item = &'static str> {
     agents.chain(IN_OLDER_ONES).chain(PUT_IN)
 }
 
-pub(super) fn comes_with_meh(name: &str) -> bool {
+pub fn comes_with_meh(name: &str) -> bool {
     put_in().any(|its| its == name)
 }
 

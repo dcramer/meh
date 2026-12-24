@@ -18,7 +18,7 @@ use meh_link::api::{
 };
 use meh_proto::extension::ExtensionId;
 
-const LONGEST: Pixels = px(230.);
+const LONGEST: Pixels = px(224.);
 const SHORTEST_NAME: Pixels = px(110.);
 const ICON: Pixels = px(15.);
 const ACTION: Pixels = px(66.);
@@ -44,7 +44,12 @@ fn said(says: &Says, id: impl Into<SharedString>, holes: &ui::Holes, cx: &App) -
         .items_center()
         .gap(px(7.))
         .children(mark(says.tone, cx))
-        .child(ui::quiet(words.clone(), cx).min_w_0().truncate())
+        .child(
+            ui::quiet(words.clone(), cx)
+                .min_w_0()
+                .line_height(px(18.))
+                .line_clamp(2),
+        )
         .tooltip(ui::tip(words, holes))
 }
 
@@ -103,6 +108,15 @@ impl Shell {
         rows.collect()
     }
 
+    pub fn rows_that_run_it(&self, its: &Where, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let rows = its.devices.iter().filter(|device| device.runs_there);
+        let rows = rows.map(|device| {
+            let row = self.where_row(device, device.button.as_ref(), IN_A_DIALOG, cx);
+            row.flex_none().bg(transparent_black()).px(px(0.))
+        });
+        rows.collect()
+    }
+
     fn where_row(
         &self,
         device: &OneDevice,
@@ -134,7 +148,7 @@ impl Shell {
             .child(whose)
             .children(says)
             .children(action.map(|action| {
-                let place = div().flex().flex_none().justify_end().w(ACTION);
+                let place = div().flex().flex_none().justify_end().min_w(ACTION);
                 place.child(action)
             }))
     }

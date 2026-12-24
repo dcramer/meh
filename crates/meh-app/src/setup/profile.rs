@@ -1,13 +1,16 @@
+mod agent;
+
 use crate::{
     hub::Hub,
     look::look,
     names::{self, Named as _},
     rows::{CORNER, Row, grid, group},
     settings::Unfolded,
-    setup::{Setup, Step, handoff::Handoff, listen, new_field},
+    setup::{Setup, Step, handoff::Handoff, listen, new_field, next_id},
     shell::{At, Shell},
     ui::{self, Hangs as _, Ring as _, Weight, busy, failed, field, text},
 };
+use agent::{SetsUp, could_sign_in_on};
 use gpui_kit::{component::input::InputState, *};
 use meh_client::acts::NotDone;
 use meh_client::{
@@ -16,7 +19,9 @@ use meh_client::{
     harness::{CHATGPT, PaidBy, shown},
     now_ms,
     paying::{self, KeyFrom},
-    provider_keys::{KEPT_BY_THE_GATEWAY, Provider, WHAT_MODELS_ARE_FOR, how_many_on},
+    provider_keys::{
+        KEPT_BY_THE_GATEWAY, Provider, WHAT_MODELS_ARE_FOR, how_many_listed_on, how_many_on,
+    },
     query::LiveQuery,
     sidebar::Page,
     sign_ins, words,
@@ -54,7 +59,16 @@ pub struct Adding {
     new: ProfileId,
     again: Option<ProfileId>,
     then: Vec<DeviceId>,
+    sets_up: Option<SetsUp>,
+    tried: Option<Tried>,
     stage: Stage,
+    at: u64,
+}
+
+struct Tried {
+    whose: String,
+    key: String,
+    id: ProfileId,
 }
 
 #[derive(Clone, PartialEq)]
@@ -88,6 +102,8 @@ impl ItsKey {
 }
 
 enum Stage {
+    SetUp,
+    Devices,
     Kind,
     Keys,
     Provider(ItsKey),
@@ -126,7 +142,11 @@ impl Adding {
     }
 
     pub fn is_choosing(&self) -> bool {
-        matches!(self.stage, Stage::Kind | Stage::Keys) && self.again.is_none()
+        let is_choosing = matches!(
+            self.stage,
+            Stage::Kind | Stage::Keys | Stage::SetUp | Stage::Devices
+        );
+        is_choosing && self.again.is_none()
     }
 
     pub fn is_getting_a_page(&self) -> bool {
@@ -151,7 +171,7 @@ impl Adding {
     }
 
     pub fn has_added_it(&self) -> bool {
-        matches!(self.stage, Stage::Models(_))
+        matches!(self.stage, Stage::Models(_)) && self.sets_up.is_none()
     }
 
     fn new(board: &Board, worker: DeviceId, harness: Harness) -> Self {
@@ -164,8 +184,15 @@ impl Adding {
             new: ProfileId::made_at(now_ms()),
             again: None,
             then: vec![],
+            sets_up: None,
+            tried: None,
             stage: Stage::Kind,
+            at: next_id(),
         }
+    }
+
+    fn goes_to(&mut self, stage: Stage) {
+        (self.stage, self.at) = (stage, next_id());
     }
 
     fn profile(&self) -> ProfileId {
@@ -331,7 +358,7 @@ impl Shell {
             return self.ask_for_a_cloud(window, cx);
         }
         if adding.how == How::Signing(PaidBy::Key) {
-            adding.stage = Stage::Key;
+            adding.goes_to(Stage::Key);
             let starts = shown(&self.hub.read(cx).index.state, harness).key.starts;
             let field = secret_field(starts, window, cx);
             field.update(cx, |field, cx| field.focus(window, cx));
@@ -341,7 +368,7 @@ impl Shell {
             return cx.notify();
         }
         let profile = adding.profile();
-        adding.stage = Stage::Handoff(Handoff::new(profile, harness));
+        adding.goes_to(Stage::Handoff(Handoff::new(profile, harness)));
         let field = cx.new(|cx| InputState::new(window, cx));
         listen(&field, window, cx);
         let group = self.setup.as_mut().and_then(|setup| {
@@ -389,7 +416,7 @@ impl Shell {
             (setup.field, setup.trouble) = (project, None);
         }
         if let Some(adding) = self.adding() {
-            adding.stage = Stage::AgentPlatform { location };
+            adding.goes_to(Stage::AgentPlatform { location });
         }
         cx.notify();
     }
@@ -401,14 +428,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.adding().map(|adding| adding.profile()) else {
-            return;
-        };
-        let Some(setup) = &self.setup else { return };
-        let (setup, group) = (setup.id, setup.group.clone());
+        let Some(adding) = self.adding() else { return };
+        let (id, at) = (adding.id_for(&from), adding.at);
+        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
         let adds = AddProfile { id, group, from };
         self.does_then(adds, window, cx, move |shell, added, window, cx| {
-            if shell.adds_another(setup) {
+            if !shell.is_still_at(at) {
                 return added.map_or(Ok(()), |added| added.map(drop));
             }
             match added {
@@ -423,27 +448,21 @@ impl Shell {
         });
     }
 
-    fn adds_another(&self, setup: u64) -> bool {
-        self.setup.as_ref().is_some_and(|its| its.id != setup)
+    fn is_still_at(&mut self, at: u64) -> bool {
+        self.adding().is_some_and(|adding| adding.at == at)
     }
 
     fn install_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(adding) = self.adding() else { return };
-        adding.stage = Stage::Installing;
-        let (device, harness) = (adding.worker, adding.harness);
-        let Some(setup) = self.setup.as_ref().map(|setup| setup.id) else {
-            return;
+        adding.goes_to(Stage::Installing);
+        let (device, harness, at) = (adding.worker, adding.harness, adding.at);
+        let installs = InstallAgent {
+            device,
+            harness,
+            again: false,
         };
-        let installs = InstallAgent { device, harness };
         self.does_then(installs, window, cx, move |shell, asked, _, cx| {
-            let is_waiting = !shell.adds_another(setup)
-                && matches!(
-                    shell.adding(),
-                    Some(Adding {
-                        stage: Stage::Installing,
-                        ..
-                    })
-                );
+            let is_waiting = shell.is_still_at(at);
             match asked {
                 None if is_waiting => shell.goes_back_to(Stage::Kind, None, cx),
                 None => {}
@@ -458,7 +477,7 @@ impl Shell {
 
     pub fn agent_installed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(adding) = self.adding() {
-            adding.stage = Stage::Checking;
+            adding.goes_to(Stage::Checking);
         }
         self.begin(window, cx);
     }
@@ -508,10 +527,10 @@ impl Shell {
                 Err(error) => shell.profile_failed(Stage::Kind, error, cx),
             });
         });
-        adding.stage = Stage::Browser {
+        adding.goes_to(Stage::Browser {
             url: None,
             _waiting: waiting,
-        };
+        });
         let field = cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:…"));
         listen(&field, window, cx);
         if let Some(setup) = &mut self.setup {
@@ -522,10 +541,10 @@ impl Shell {
 
     fn back_from_chatgpt(&mut self, back: String, window: &mut Window, cx: &mut Context<Self>) {
         let is_first = !setup::uses_chatgpt(&self.hub.read(cx).index.state);
-        let Some(setup) = &self.setup else { return };
-        let (setup, group) = (setup.id, setup.group.clone());
+        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
         let Some(adding) = self.adding() else { return };
-        adding.stage = Stage::Checking;
+        adding.goes_to(Stage::Checking);
+        let at = adding.at;
         let finishes = FinishChatGptSignIn {
             back: Hidden(back),
             device: adding.worker,
@@ -533,7 +552,7 @@ impl Shell {
             group,
         };
         self.does_then(finishes, window, cx, move |shell, profile, window, cx| {
-            if shell.adds_another(setup) {
+            if !shell.is_still_at(at) {
                 return profile.map_or(Ok(()), |profile| profile.map(drop));
             }
             match profile {
@@ -573,7 +592,7 @@ impl Shell {
 
     fn goes_back_to(&mut self, back: Stage, trouble: Option<String>, cx: &mut Context<Self>) {
         if let Some(adding) = self.adding() {
-            adding.stage = back;
+            adding.goes_to(adding.first_of(back));
         }
         if let Some(setup) = &mut self.setup {
             (setup.waiting, setup.trouble) = (false, trouble);
@@ -588,7 +607,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(adding) = self.adding() {
-            adding.stage = Stage::Checking;
+            adding.goes_to(Stage::Checking);
         }
         let SignedInAccount {
             harness, account, ..
@@ -623,9 +642,13 @@ impl Shell {
         if self.link(cx).is_none() {
             return;
         }
+        let may_leave_models = self.may_leave_models(cx);
         let Some(adding) = self.adding() else { return };
         match &adding.stage {
             Stage::Kind | Stage::Keys if adding.again.is_none() => {}
+            Stage::Devices => {}
+            Stage::SetUp => self.goes_on_with_its_keys(window, cx),
+            Stage::Models(_) if !may_leave_models => {}
             Stage::Models(id) => {
                 let id = *id;
                 self.use_profile(id, window, cx);
@@ -682,6 +705,9 @@ impl Shell {
     }
 
     fn use_profile(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agent_being_set_up().is_some() {
+            return self.waits_for_devices(cx);
+        }
         let adding = self.adding();
         let is_new = adding.as_ref().is_some_and(|adding| adding.again.is_none());
         let then = adding.map(|adding| std::mem::take(&mut adding.then));
@@ -732,10 +758,10 @@ impl Shell {
     fn pick_an_account_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_handoff(cx);
         if let Some(adding) = self.adding() {
-            adding.stage = match adding.stage {
+            adding.goes_to(adding.first_of(match adding.stage {
                 Stage::Provider(_) | Stage::Key => Stage::Keys,
                 _ => Stage::Kind,
-            };
+            }));
         }
         if let Some(setup) = &mut self.setup {
             (setup.trouble, setup.waiting) = (None, false);
@@ -759,6 +785,8 @@ impl Shell {
         let ready = !typed.read(cx).value().trim().is_empty();
         let sign_in = format!("Sign in to {agent} on {device}");
         match &adding.stage {
+            Stage::SetUp => self.render_set_up_agent(cx),
+            Stage::Devices => self.render_where_it_installs(cx),
             Stage::Kind | Stage::Keys if adding.again.is_some() => {
                 let again = self.next_button("Try again", true, cx);
                 (sign_in, vec![self.foot(None, vec![again], cx)])
@@ -857,7 +885,8 @@ impl Shell {
         let Step::Profile(adding) = &self.setup.as_ref()?.step else {
             return None;
         };
-        let can = adding.is_new() && !matches!(adding.stage, Stage::Kind | Stage::Models(_));
+        let is_first = matches!(adding.stage, Stage::Kind | Stage::SetUp | Stage::Devices);
+        let can = adding.is_new() && !is_first && !adding.has_added_it();
         can.then(|| {
             ui::button("accounts", "Back", Weight::Quiet, cx)
                 .on_click(
@@ -868,8 +897,28 @@ impl Shell {
     }
 
     fn render_kind(&self, adding: &Adding, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let state = &self.hub.read(cx).index.state;
         let on = self.agents_that_run(adding, cx);
+        let agents: Vec<_> = on.keys().copied().collect();
+        let keys = paying::keys(&self.hub.read(cx).index.state, &agents);
+        let mut ways = self.ways(adding, &on, cx);
+        if !keys.is_empty() {
+            let open = cx.listener(|shell, _, _, cx| shell.shows(Stage::Keys, cx));
+            let row = Row::new("API key").detail(paying::whose_keys(&keys));
+            ways.push(row.opens("keys", open).render(cx));
+        }
+        let mut content = vec![group(ways)];
+        content.extend(self.group_of_new(cx));
+        content.push(self.foot(None, vec![], cx));
+        content
+    }
+
+    fn ways(
+        &self,
+        adding: &Adding,
+        on: &BTreeMap<Harness, DeviceId>,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let state = &self.hub.read(cx).index.state;
         let agents: Vec<_> = on.keys().copied().collect();
         let device = self.hub.read(cx).device_name(adding.here_on);
         let here = adding.here.now().here().cloned().unwrap_or_default();
@@ -883,11 +932,11 @@ impl Shell {
         let plans = paying::plans(state, &agents)
             .into_iter()
             .map(|(agent, by, way)| (How::Signing(by), agent, way.name, way.detail));
-        let keys = paying::keys(state, &agents);
         let ways = here.chain(plans).enumerate();
         let ways = ways.map(|(at, (how, agent, name, detail))| {
             let worker = on[&agent];
             let begin = cx.listener(move |shell, _, window, cx| {
+                shell.asks_for_the_agent(cx);
                 if let Some(adding) = shell.adding() {
                     (adding.how, adding.harness, adding.worker) = (how.clone(), agent, worker);
                 }
@@ -901,24 +950,22 @@ impl Shell {
                 .opens(("way", at), begin)
                 .render(cx)
         });
-        let mut ways: Vec<_> = ways.collect();
-        if !keys.is_empty() {
-            let open = cx.listener(|shell, _, _, cx| shell.shows(Stage::Keys, cx));
-            let row = Row::new("API key").detail(paying::whose_keys(&keys));
-            ways.push(row.opens("keys", open).render(cx));
-        }
-        let mut content = vec![group(ways)];
-        content.extend(self.group_of_new(cx));
-        content.push(self.foot(None, vec![], cx));
-        content
+        ways.collect()
     }
 
     fn agents_that_run(&self, adding: &Adding, cx: &App) -> BTreeMap<Harness, DeviceId> {
         let index = &self.hub.read(cx).index;
-        let is_there = |id: &DeviceId| index.device(*id).is_online();
-        let others = index.workers.keys().copied().filter(is_there);
-        let devices: Vec<_> = std::iter::once(adding.worker).chain(others).collect();
-        let all = index.state.agents().filter_map(|agent| {
+        let only = adding.sets_up.map(|its| its.agent());
+        let is_there = |id: &DeviceId| match only {
+            Some(agent) => could_sign_in_on(index, *id, agent),
+            None => index.device(*id).is_online(),
+        };
+        let first = std::iter::once(adding.worker);
+        let devices = first.chain(index.workers.keys().copied());
+        let devices: Vec<_> = devices.filter(is_there).collect();
+        let all = index.state.agents();
+        let all = all.filter(|agent| only.is_none_or(|only| only == *agent));
+        let all = all.filter_map(|agent| {
             let mut devices = devices.iter().copied();
             let on = devices.find(|id| place::runs_agent(index, *id, agent))?;
             Some((agent, on))
@@ -927,7 +974,6 @@ impl Shell {
     }
 
     fn render_keys(&self, adding: &Adding, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let look = look(cx);
         let on = self.agents_that_run(adding, cx);
         let agents: Vec<_> = on.keys().copied().collect();
         let keys = paying::keys(&self.hub.read(cx).index.state, &agents);
@@ -938,32 +984,48 @@ impl Shell {
             };
             let name = SharedString::from(from.name().to_owned());
             let runs = ui::quiet(paying::names(from.agents()), cx).truncate();
-            let tile = div()
-                .id(SharedString::from(format!("key-of-{}", from.id())))
-                .role(Role::Link)
-                .named(name.clone())
-                .relative()
-                .tab_index(0)
-                .size_full()
-                .min_h(px(60.))
-                .px(px(16.))
-                .py(px(10.))
+            let shown = div()
                 .flex()
                 .flex_col()
-                .justify_center()
                 .gap(px(1.))
-                .cursor_pointer()
-                .hover(|style| style.bg(look.raise_2))
-                .ring(look.focus)
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-                .child(runs)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.asks_for_a_key(from.clone(), device, window, cx);
-                }));
-            div().bg(look.panel).overflow_hidden().child(tile)
+                .child(runs);
+            self.key_tile(from, device, px(60.), shown, cx)
         });
         let tiles = tiles.collect();
         vec![grid(tiles, 2), self.foot(None, vec![], cx)]
+    }
+
+    fn key_tile(
+        &self,
+        from: KeyFrom,
+        device: Option<DeviceId>,
+        height: Pixels,
+        shown: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let look = look(cx);
+        let tile = div()
+            .id(SharedString::from(format!("key-of-{}", from.id())))
+            .role(Role::Link)
+            .named(from.name().to_owned())
+            .relative()
+            .tab_index(0)
+            .size_full()
+            .min_h(height)
+            .px(px(16.))
+            .py(px(10.))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|style| style.bg(look.raise_2))
+            .ring(look.focus)
+            .child(shown)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.asks_for_a_key(from.clone(), device, window, cx);
+            }));
+        div().bg(look.panel).overflow_hidden().child(tile)
     }
 
     fn asks_for_a_key(
@@ -974,6 +1036,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.trouble_is_over();
+        self.asks_for_the_agent(cx);
+        let only = self.lists_models_for();
         let Some(adding) = self.adding() else { return };
         let its = match from {
             KeyFrom::Maker(agent, _) => {
@@ -990,7 +1054,9 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.field = key;
         }
-        let agents = its.agents.iter().copied().collect();
+        let agents = its.agents.iter().copied();
+        let agents = agents.filter(|agent| only.is_none_or(|only| only == *agent));
+        let agents = agents.collect();
         self.shows(Stage::Provider(ItsKey { its, name, agents }), cx);
     }
 
@@ -1030,7 +1096,11 @@ impl Shell {
         let mut content: Vec<_> = name.into_iter().collect();
         content.push(field("API key", &setup.field, cx));
         content.push(kept_by_the_gateway(cx));
-        content.push(agents.into_any_element());
+        content.extend(
+            self.lists_models_for()
+                .is_none()
+                .then(|| agents.into_any_element()),
+        );
         content.push(self.foot(lacks, vec![next], cx));
         content
     }
@@ -1063,7 +1133,10 @@ impl Shell {
         };
         let hub = self.hub.read(cx);
         let key = self.key_being_added(cx);
-        let on = key.map(|key| how_many_on(&hub.index.state, key));
+        let on = key.map(|key| match self.lists_models_for() {
+            Some(_) => how_many_listed_on(&hub.index.state, key, &self.models_of(key)),
+            None => how_many_on(&hub.index.state, key),
+        });
         let name = key.map(|key| hub.index.state.key_name(key));
         let typed = setup.field.read(cx).value().trim().to_owned();
         let models = match key {
@@ -1080,7 +1153,10 @@ impl Shell {
         let search = ui::input(&setup.field).cleanable();
         let search = names::field("Search models", search.aria_label("Search models"));
         let on = on.map(|on| ui::quiet(on, cx).into_any_element());
-        let done = self.next_button("Done", true, cx);
+        let done = match self.lists_models_for() {
+            Some(_) => self.next_button("Next", self.may_leave_models(cx), cx),
+            None => self.next_button("Done", true, cx),
+        };
         let content = vec![
             ui::quiet(WHAT_MODELS_ARE_FOR, cx)
                 .mt(px(-10.))
@@ -1094,7 +1170,7 @@ impl Shell {
 
     fn shows(&mut self, stage: Stage, cx: &mut Context<Self>) {
         if let Some(adding) = self.adding() {
-            adding.stage = stage;
+            adding.goes_to(stage);
         }
         cx.notify();
     }
@@ -1120,4 +1196,50 @@ fn secret_field(
     let field = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(starts));
     listen(&field, window, cx);
     field
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Adding, Stage};
+    use meh_client::board::{Board, Stores};
+    use meh_link::api::{Hidden, profiles::ProfileSource};
+    use meh_proto::{id::DeviceId, profile::Harness};
+    use std::collections::BTreeSet;
+
+    fn adding() -> Adding {
+        let board = Board::new(Stores::memory()).0;
+        Adding::new(&board, DeviceId::made_at(1), Harness::Codex)
+    }
+
+    fn key_of(provider: &str, key: &str) -> ProfileSource {
+        ProfileSource::Provider {
+            provider: provider.to_owned(),
+            key: Hidden(key.to_owned()),
+            name: None,
+            agents: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn an_answer_only_counts_at_the_step_that_asked() {
+        let mut adding = adding();
+        adding.goes_to(Stage::Key);
+        let asked = adding.at;
+        adding.goes_to(Stage::Keys);
+        assert_ne!(adding.at, asked, "Back leaves the step");
+        adding.goes_to(Stage::Key);
+        assert_ne!(adding.at, asked, "it's another provider's key by now");
+    }
+
+    #[test]
+    fn a_key_tried_again_is_the_same_profile_and_nothing_else_is() {
+        let mut adding = adding();
+        let its_own = adding.profile();
+        let first = adding.id_for(&key_of("openrouter", "sk-1"));
+        assert_eq!(adding.id_for(&key_of("openrouter", "sk-1")), first);
+        assert_ne!(adding.id_for(&key_of("radius", "sk-1")), first);
+        assert_ne!(adding.id_for(&key_of("openrouter", "sk-2")), first);
+        assert_eq!(adding.profile(), its_own, "a sign-in is no key's profile");
+        assert_ne!(its_own, first);
+    }
 }

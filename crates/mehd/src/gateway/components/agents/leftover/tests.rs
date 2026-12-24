@@ -13,6 +13,7 @@ use meh_link::{
         members::{RemoveDevice, ReplaceDevice},
         order::What,
         profiles::{AddProfile, GetAccounts, ProfileSource, RemoveProfile, SignInToAgent},
+        settings::Change,
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
@@ -182,6 +183,25 @@ async fn a_device_that_was_off_removes_it_once_its_back() {
 }
 
 #[tokio::test]
+async fn one_thats_asked_for_again_is_let_go_of_nowhere() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let off = join(gateway, 2);
+    let profile = add(gateway, 1);
+    Linked::that_has(gateway, off, &[profile]).leaves(gateway);
+    remove(gateway, profile);
+    assert_eq!(noted(gateway), [off]);
+    let extension = CODEX.slug().to_owned();
+    gateway.set(Change::WantAgent { extension }).unwrap();
+    assert!(noted(gateway).is_empty(), "also of one that's off");
+    let gateway = &bench.opened_again();
+    let mut back = Linked::that_has(gateway, off, &[]);
+    assert!(back.told() == 0);
+    back.says(gateway, has(&[]));
+    assert!(back.told() == 0);
+}
+
+#[tokio::test]
 async fn an_agent_stays_when_its_unclear_why_it_has_no_profile() {
     let given = |info: &mut WorkerInfo| {
         let versions = info.agents.versions.values_mut();
@@ -286,7 +306,11 @@ async fn an_agent_someone_sets_up_again_stays() {
     type Asks = fn(Gateway, Caller, DeviceId) -> JoinHandle<()>;
     let installs: Asks = |gateway, caller, device| {
         let harness = CODEX;
-        let asked = InstallAgent { device, harness };
+        let asked = InstallAgent {
+            device,
+            harness,
+            again: false,
+        };
         tokio::spawn(async move { drop(adding::install(gateway, caller, asked).await) })
     };
     let signs_in: Asks = |gateway, caller, device| {

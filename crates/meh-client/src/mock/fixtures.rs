@@ -1127,6 +1127,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                 since_ms: now.saturating_sub(5 * MINUTE),
                 is_put_off: false,
                 runs_nothing: false,
+                isnt_installed: false,
             })
             .into();
     }
@@ -1251,6 +1252,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             since_ms: now.saturating_sub(4 * MINUTE),
             is_put_off: false,
             runs_nothing: false,
+            isnt_installed: false,
         });
         index.questions.push(Question {
             device: studio_id,
@@ -1296,6 +1298,7 @@ fn updating(index: &mut Index, devices: [DeviceId; 2], now: u64) -> Vec<Finished
         of,
         is,
         version: version.map(str::to_owned),
+        installs: false,
     });
     index.underway = rows.into();
     let sending = UpdateState {

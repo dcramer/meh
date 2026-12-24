@@ -43,6 +43,7 @@ pub struct Underway {
     pub of: Of,
     pub is: Stage,
     pub version: Option<String>,
+    pub installs: bool,
 }
 
 impl Stage {
@@ -78,5 +79,6 @@ mod tests {
         assert_eq!((&said[1].of, &said[1].is), (&x(), &Stage::Unknown));
         assert_eq!((&said[2].of, &said[2].is), (&x(), &Stage::Going));
         assert_eq!(said[2].version, None, "an older gateway doesn't say");
+        assert!(!said[2].installs);
     }
 }

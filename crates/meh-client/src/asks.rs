@@ -308,6 +308,7 @@ mod tests {
             since_ms: 5,
             is_put_off: true,
             runs_nothing,
+            isnt_installed: false,
         };
         index.todos = vec![wanted(false)];
         assert_eq!(run_nothing(&index), [], "it still runs others");

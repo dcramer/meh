@@ -38,7 +38,7 @@ impl Keys {
     pub fn looks_at(&mut self, board: &Board, key: Option<KeyId>) {
         self.shown = key.map(|key| Shown {
             key,
-            models: board.shows(GetKeysModels { key }),
+            models: board.shows(GetKeysModels { key, agent: None }),
             credit: board.shows(GetKeysCredit { key }),
         });
         self.told = Value::Null;

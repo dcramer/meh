@@ -2,16 +2,21 @@ use crate::gateway::shared::finished::{Finished, version_people_know};
 use meh_link::{
     api::{
         Index, WorkerInfo,
+        agents::Presence,
         devices::{DeviceIs, DeviceState},
         notifications::Updated,
         skill_sources::{SkillIsNow, SkillSource},
         updates::{Of, Stage, Underway, UpdateState, Updates, Updating},
     },
+    place,
     release::Version,
     shared::SkillsFrom,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 const DONE_STAYS_MS: u64 = 5 * 1000;
 
@@ -29,6 +34,7 @@ struct Had {
     agents: BTreeMap<(DeviceId, Harness), String>,
     extensions: BTreeMap<String, String>,
     skills: BTreeMap<SkillsFrom, InUse>,
+    installing: BTreeSet<(DeviceId, Harness)>,
 }
 
 #[derive(Default)]
@@ -36,6 +42,7 @@ pub struct Following {
     had: Option<Had>,
     done: BTreeMap<Of, Option<String>>,
     clears_ms: Option<u64>,
+    installed: BTreeMap<Of, u64>,
 }
 
 fn agents<'a>(index: &'a Index, info: &'a WorkerInfo) -> impl Iterator<Item = (Harness, &'a str)> {
@@ -163,6 +170,21 @@ impl Had {
         finished
     }
 
+    fn installs(&mut self, index: &Index) -> Vec<Of> {
+        let now = installing(index).collect();
+        let before = std::mem::replace(&mut self.installing, now);
+        for its in &self.installing {
+            self.agents.remove(its);
+        }
+        let is_there = |(id, agent): &(DeviceId, Harness)| {
+            let info = index.workers.get(id);
+            let info = info.filter(|_| index.device(*id).is_online());
+            info.is_some_and(|info| Presence::of(info, *agent) == Presence::Here)
+        };
+        let done = before.into_iter().filter(is_there);
+        done.map(|(on, agent)| Of::Agent { agent, on }).collect()
+    }
+
     fn follow(&mut self, index: &Index, updates: &Updates) -> Vec<Finished> {
         let mut finished = self.releases(index, updates);
         finished.extend(self.agents(index));
@@ -212,31 +234,48 @@ impl Following {
             self.done.clear();
         }
         let is_first = self.had.is_none();
-        let mut finished = self.had.get_or_insert_default().follow(index, updates);
+        let had = self.had.get_or_insert_default();
+        let installed = had.installs(index);
+        let mut finished = had.follow(index, updates);
         if is_first {
             finished.clear();
         }
         let mut rows = now(index, updates);
         self.done.extend(finished.iter().filter_map(row_of));
+        let until = now_ms + DONE_STAYS_MS;
+        self.installed
+            .extend(installed.into_iter().map(|of| (of, until)));
+        let isnt_going = |of: &Of| !rows.iter().any(|row| row.of == *of);
         self.done
-            .retain(|of, _| !rows.iter().any(|row| row.of == *of) && is_there(index, of));
+            .retain(|of, _| isnt_going(of) && is_there(index, of));
+        self.installed.retain(|of, until| {
+            let is_updated = self.done.contains_key(of);
+            *until > now_ms && isnt_going(of) && !is_updated && is_wanted(index, of)
+        });
         self.clears_ms = match rows.iter().any(is_going) || self.done.is_empty() {
             true => None,
             false => self
                 .clears_ms
                 .filter(|at| *at > now_ms && finished.is_empty())
-                .or(Some(now_ms + DONE_STAYS_MS)),
+                .or(Some(until)),
         };
         rows.extend(self.done.iter().map(|(of, version)| Underway {
             of: of.clone(),
             is: Stage::Done,
             version: version.clone(),
+            installs: false,
+        }));
+        rows.extend(self.installed.keys().map(|of| Underway {
+            of: of.clone(),
+            is: Stage::Done,
+            version: None,
+            installs: true,
         }));
         (rows, finished)
     }
 
     pub fn clears_in(&self, now_ms: u64) -> Option<Duration> {
-        let at = self.clears_ms?;
+        let at = self.clears_ms.iter().chain(self.installed.values()).min()?;
         Some(Duration::from_millis(at.saturating_sub(now_ms)))
     }
 }
@@ -248,6 +287,10 @@ fn is_there(index: &Index, of: &Of) -> bool {
         Of::Skills { from } => index.state.has_source(from),
         Of::Unknown => true,
     }
+}
+
+fn is_wanted(index: &Index, of: &Of) -> bool {
+    matches!(of, Of::Agent { agent, on } if place::should_have(index, *on, *agent))
 }
 
 fn is_going(row: &Underway) -> bool {
@@ -264,6 +307,7 @@ fn devices_now(index: &Index, updates: &Updates) -> Vec<Underway> {
             of: Of::Device { device: *id },
             is,
             version: version.map(str::to_owned),
+            installs: false,
         })
     });
     let mut rows: Vec<_> = devices.collect();
@@ -290,10 +334,23 @@ fn agents_now(index: &Index) -> Vec<Underway> {
                     None => Stage::Going,
                 },
                 version: Some(next.version.clone()),
+                installs: false,
             });
         }
     }
     rows
+}
+
+fn installing(index: &Index) -> impl Iterator<Item = (DeviceId, Harness)> {
+    let online = index.workers.iter();
+    let online = online.filter(|(id, _)| index.device(**id).is_online());
+    online.flat_map(move |(id, info)| {
+        let its = index.state.agents_on().filter(|agent| {
+            let is_coming = Presence::of(info, *agent).is_on_its_way();
+            is_coming && place::should_have(index, *id, *agent)
+        });
+        its.map(|agent| (*id, agent))
+    })
 }
 
 fn skills_now(index: &Index) -> impl Iterator<Item = Underway> {
@@ -304,7 +361,7 @@ fn skills_now(index: &Index) -> impl Iterator<Item = Underway> {
             from: its.from.clone(),
         },
         is: Stage::Going,
-        version: None,
+        ..Underway::default()
     })
 }
 
@@ -312,6 +369,12 @@ fn now(index: &Index, updates: &Updates) -> Vec<Underway> {
     let mut rows = devices_now(index, updates);
     rows.extend(agents_now(index));
     rows.extend(skills_now(index));
+    rows.extend(installing(index).map(|(on, agent)| Underway {
+        of: Of::Agent { agent, on },
+        is: Stage::Going,
+        version: None,
+        installs: true,
+    }));
     rows
 }
 
@@ -712,6 +775,78 @@ mod tests {
         group.has_codex(on, "0.150.0", None);
         assert_eq!(group.after(5), []);
         assert_eq!(group.follows().1, [], "an older one is no update");
+    }
+
+    #[test]
+    fn one_thats_asked_for_installs_and_only_a_device_seen_at_it_is_done() {
+        let mut group = Group::new();
+        let package = Package::new(meh_bundle::manifest("codex"), "");
+        let kept = Kept::without_files(&package);
+        let state = &mut group.index.state;
+        state.extensions.insert("codex".to_owned(), kept);
+        let agent = Harness::Codex;
+        let on = group.gateway;
+        let is_coming = |group: &mut Group, id| {
+            let its = &mut group.at(id).agents;
+            its.installing = Some(vec![agent.name().to_owned()]);
+            (its.installed, its.versions) = (vec![], BTreeMap::new());
+        };
+        let has_it = |group: &mut Group, id, version: &str| {
+            let its = &mut group.at(id).agents;
+            its.installing = Some(vec![]);
+            its.installed = vec![agent.name().to_owned()];
+            group.has_codex(id, version, None);
+        };
+        let installs = |group: &mut Group| {
+            let (rows, finished) = {
+                let Group {
+                    index,
+                    updates,
+                    following,
+                    now_ms,
+                    ..
+                } = group;
+                following.follow(index, updates, *now_ms)
+            };
+            assert_eq!(finished, [], "it's no update");
+            assert!(rows.iter().all(|row| row.installs));
+            rows.into_iter().map(|row| row.is).collect::<Vec<_>>()
+        };
+        has_it(&mut group, on, "0.150.0");
+        group.shows();
+        is_coming(&mut group, on);
+        assert_eq!(installs(&mut group), [], "nobody asked for it");
+        group.index.state.agents_wanted.insert("codex".to_owned());
+        assert_eq!(installs(&mut group), [Stage::Going]);
+        has_it(&mut group, on, "0.151.0");
+        assert_eq!(installs(&mut group), [Stage::Done]);
+        assert_eq!(group.after(5), []);
+
+        group.at(on).online = false;
+        assert_eq!(installs(&mut group), []);
+        group.at(on).online = true;
+        assert_eq!(installs(&mut group), [], "it came back with it");
+
+        let attic = group.adds(DeviceId::made_at(7), "attic");
+        is_coming(&mut group, attic);
+        assert_eq!(installs(&mut group), [Stage::Going]);
+        has_it(&mut group, attic, "0.151.0");
+        assert_eq!(installs(&mut group), [Stage::Done]);
+        group.index.state.agents_wanted.clear();
+        assert_eq!(installs(&mut group), [], "it was removed");
+
+        group.index.state.agents_wanted.insert("codex".to_owned());
+        is_coming(&mut group, attic);
+        is_coming(&mut group, on);
+        assert_eq!(installs(&mut group), [Stage::Going, Stage::Going]);
+        has_it(&mut group, attic, "0.151.0");
+        assert_eq!(installs(&mut group), [Stage::Going, Stage::Done]);
+        let clears = group.following.clears_in(group.now_ms);
+        assert_eq!(clears, Some(Duration::from_secs(5)));
+        group.now_ms += 5000;
+        assert_eq!(installs(&mut group), [Stage::Going], "the other goes on");
+        group.index.state.devices.get_mut(&on).unwrap().no_threads = true;
+        assert_eq!(installs(&mut group), [], "it runs no threads");
     }
 
     #[test]

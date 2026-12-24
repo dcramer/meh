@@ -518,6 +518,10 @@ impl Catalog for Agents {
         Box::pin(async move { self.shop.programs.need(harness).await.map(drop) })
     }
 
+    fn tries_again(&self, harness: Harness) {
+        self.shop.programs.installer.tries_again(harness);
+    }
+
     fn hears_of_agents(&self, described: Described) {
         let programs = described.programs();
         *self.described.lock().unwrap() = described;

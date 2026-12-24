@@ -125,6 +125,9 @@ fn some_of_each(state: &mut State) {
     state.extensions_off.insert("own:off".into());
     let package = extension::Kept::without_files(&extension::Package::new("{}", "code"));
     state.extensions.insert("own:off".into(), package);
+    let package = extension::Kept::without_files(&extension::Package::new("{}", "agent"));
+    state.extensions.insert("own:agent".into(), package);
+    state.agents_wanted.insert("own:agent".into());
     state.extensions_gone.insert("own:gone".into(), stamp);
     let own = DeviceId::made_at(1);
     let mut but_one = RunsOn::EVERY;
@@ -159,6 +162,8 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "skills",
         "an extension",
         "one that's gone",
+        "one that's an agent",
+        "which agents are wanted",
         "where one runs",
         "where it sends threads",
         "diagnostics",

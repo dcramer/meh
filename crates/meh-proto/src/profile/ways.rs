@@ -97,6 +97,10 @@ impl Ways {
         !self.signs_in_with.is_empty()
     }
 
+    pub fn takes_only_keys(&self) -> bool {
+        self.site.is_none() && !self.has_its_own_sign_in() && self.set_up_there.is_empty()
+    }
+
     pub fn takes(&self, account: &Account) -> bool {
         match account {
             Account::Provider { .. } => true,

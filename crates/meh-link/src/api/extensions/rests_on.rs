@@ -5,21 +5,26 @@ use super::{ExtensionState, ExtensionsThere};
 use crate::{
     api::{
         Index, Listed, States, WorkerInfo,
+        agents::{AgentsThere, ModelsOf},
         devices::{DeviceState, TagState},
-        updates::Of,
+        updates::{Of, Stage, Underway, UpdateThere},
     },
     hardware::Hardware,
     icons::sum_of,
     place::could_be_picked_by_tag,
     release::Version,
-    shared::{Connector, Device, McpServer, Project, State},
+    shared::{Connector, Device, McpServer, Project, ProviderKey, State},
 };
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
     extension::is_from_an_extension,
+    id::ProfileId,
     thread::{Status, Summary},
 };
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 struct Said<'a> {
     index: &'a Index,
@@ -91,6 +96,7 @@ impl Said<'_> {
             let shown = Device {
                 tags: its.tags.clone(),
                 group: its.group.clone(),
+                no_threads: its.no_threads,
                 ..named
             };
             (runs_threads || its.group.is_some()).then_some((*id, shown))
@@ -98,6 +104,7 @@ impl Said<'_> {
         let workers = self.index.workers.iter().map(|(id, its)| {
             let tags = its.tags.iter().filter(|tag| !is_from_an_extension(tag));
             let shown = WorkerInfo {
+                online: its.online,
                 system: its.system.clone(),
                 tags: tags.cloned().collect(),
                 extensions: ExtensionsThere {
@@ -112,6 +119,14 @@ impl Said<'_> {
                         still_looking: true,
                         ..Hardware::default()
                     }),
+                agents: AgentsThere {
+                    knows_wanted: its.agents.knows_wanted,
+                    ..AgentsThere::default()
+                },
+                update: UpdateThere {
+                    release: its.update.release.clone(),
+                    ..UpdateThere::default()
+                },
                 ..WorkerInfo::default()
             };
             (*id, shown)
@@ -134,6 +149,13 @@ impl Said<'_> {
             };
             (tag.clone(), on)
         });
+        let updating = self.index.underway.iter();
+        let updating = updating.filter(|its| matches!(its.of, Of::Device { .. }));
+        let updating = updating.filter(|its| its.is.goes_on()).map(|its| Underway {
+            of: its.of.clone(),
+            is: Stage::Going,
+            ..Underway::default()
+        });
         Index {
             state: State {
                 devices: devices.collect(),
@@ -145,6 +167,7 @@ impl Said<'_> {
                 ..State::default()
             },
             workers: workers.collect(),
+            underway: updating.collect(),
             states: Some(States {
                 devices: there.collect(),
                 tags: Some(tags.collect()),
@@ -181,6 +204,7 @@ impl Said<'_> {
         shown.underway.extend(rows.cloned());
         self.adds_whose_commands(id, shown);
         self.adds_its_service(id, shown);
+        self.adds_its_agent(id, shown);
         self.adds_what_works_with_it(id, shown);
     }
 
@@ -221,6 +245,71 @@ impl Said<'_> {
             let named = named.filter_map(|id| Some((id, in_short(state.projects.get(&id)?))));
             shown.state.projects.extend(named);
             shown.state.connectors.insert(id, its);
+        }
+    }
+
+    fn adds_its_agent(&self, id: &str, shown: &mut Index) {
+        let state = &self.index.state;
+        let kept = state.extensions.get(id);
+        let Some(agent) = kept.and_then(|kept| kept.agent(id)) else {
+            return;
+        };
+        let could_pay = state.profiles.iter().filter(|(_, its)| {
+            let provider = its.account.provider();
+            its.harness == agent || provider.is_some_and(|its| state.may_use(agent, its))
+        });
+        for (profile, its) in could_pay {
+            shown.state.profiles.insert(*profile, its.clone());
+            let key = its.account.provider_key();
+            if let Some((id, key)) = key.and_then(|id| Some((id, state.keys.get(&id)?))) {
+                let off = key.off.clone();
+                let models = BTreeSet::new();
+                shown.state.keys.insert(id, ProviderKey { models, off });
+            }
+            if let Some(brings) = its.account.provider() {
+                self.adds_facts(brings, shown);
+            }
+            if its.harness == agent
+                && let Some(on) = self.index.models.get(profile)
+            {
+                let all = on.all.iter().take(1).cloned().collect();
+                let said_by = BTreeSet::new();
+                shown.models.insert(*profile, ModelsOf { said_by, all });
+            }
+        }
+        let wanted = state.agents_wanted.get(id);
+        shown.state.agents_wanted.extend(wanted.cloned());
+        let its = |all: &[String]| -> Vec<String> {
+            let its = all.iter().filter(|name| *name == agent.reported_as());
+            its.cloned().collect()
+        };
+        for (device, info) in &self.index.workers {
+            let there = &mut shown.workers.entry(*device).or_default();
+            let of_profiles = |all: &BTreeSet<ProfileId>| -> Vec<ProfileId> {
+                let all = all.iter().copied();
+                let is_its = |id: &ProfileId| {
+                    let profile = state.profiles.get(id);
+                    profile.is_some_and(|profile| profile.harness == agent)
+                };
+                all.filter(is_its).collect()
+            };
+            let inside = of_profiles(&info.habitats.signed_in_for_sandboxes);
+            there.habitats.signed_in_for_sandboxes.extend(inside);
+            let (has, all) = (&info.agents, &mut there.agents);
+            all.profiles.extend(of_profiles(&has.profiles));
+            all.refused.extend(of_profiles(&has.refused));
+            all.keys_lent.extend(of_profiles(&has.keys_lent));
+            all.installed.extend(its(&has.installed));
+            if let Some(coming) = &has.installing {
+                let all = all.installing.get_or_insert_default();
+                all.extend(its(coming));
+            }
+            let failure = has.failed_agents.as_ref();
+            let failure = failure.and_then(|all| all.get(agent.reported_as()));
+            if let Some(failure) = failure {
+                let all = all.failed_agents.get_or_insert_default();
+                all.insert(agent.reported_as().to_owned(), failure.clone());
+            }
         }
     }
 

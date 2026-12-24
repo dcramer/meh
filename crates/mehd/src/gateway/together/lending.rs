@@ -1,3 +1,4 @@
+use super::threads::starts_what_waits;
 use crate::{
     gateway::{View, components::agents, shared::sign_ins},
     harness::has_an_adapter,
@@ -7,7 +8,7 @@ use crate::{
     },
 };
 use meh_link::{
-    api::{Lent, order::Lend},
+    api::{Lent, News, order::Lend},
     place,
     shared::Profile,
 };
@@ -18,13 +19,36 @@ use meh_proto::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn lend(view: &mut View) {
+    let mut changed = vec![];
     for worker in view.linked() {
-        let lent = has_a_use_for(view, worker);
+        let profiles = could_use(view, worker);
+        let lent = has_a_use_for(view, worker, &profiles);
+        changed.extend(says_which_keys(view, worker, &profiles, &lent));
         view.lend(worker, lent);
+    }
+    if !changed.is_empty() {
+        view.show_all(changed);
+        starts_what_waits(view);
     }
 }
 
-fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
+type Its<'a> = [(&'a ProfileId, &'a Profile)];
+
+fn says_which_keys(view: &View, worker: DeviceId, its: &Its, lent: &Lend) -> Option<News> {
+    let info = view.index().workers.get(&worker)?;
+    let is_lent = |name: &String| !is_chatgpt(name) && lent.lent.0.contains_key(name);
+    let its = its.iter();
+    let its = its.filter(|(id, profile)| key_of(**id, profile).is_some_and(|its| is_lent(&its)));
+    let keys: BTreeSet<_> = its.map(|(id, _)| **id).collect();
+    if info.agents.keys_lent == keys {
+        return None;
+    }
+    let mut info = Box::new(info.clone());
+    info.agents.keys_lent = keys;
+    Some(News::Worker { worker, info })
+}
+
+fn could_use<'a>(view: &'a View, worker: DeviceId) -> Vec<(&'a ProfileId, &'a Profile)> {
     let index = view.index();
     let links = view.links_as(worker);
     let knows = |extension: &str| {
@@ -36,11 +60,16 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
         its.is_none_or(|its| its.provider_known_to(links.knows_extensions).is_some())
     };
     let profiles = index.state.profiles.iter();
-    let profiles: Vec<_> = profiles
+    profiles
         .filter(|(id, _)| place::could_run(index, worker, **id))
         .filter(|(_, its)| Harness::IN_MEH.contains(&its.harness) || knows(its.harness.slug()))
         .filter(|(_, its)| its.account.provider().is_none_or(knows_provider))
-        .collect();
+        .collect()
+}
+
+fn has_a_use_for(view: &View, worker: DeviceId, profiles: &Its) -> Lend {
+    let index = view.index();
+    let links = view.links_as(worker);
     let keys = profiles.iter();
     let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
     let knows_providers = links.knows_providers();
@@ -76,7 +105,7 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     let offers = offers.collect();
     let all = keys.chain(theirs);
     let mut lent: BTreeMap<_, _> = all.filter_map(held).collect();
-    lent.extend(as_older_ones_look_for_them(view, &profiles));
+    lent.extend(as_older_ones_look_for_them(view, profiles));
     Lend {
         lent: Lent(lent),
         signed_in_ms: signed_in_ms.collect(),
@@ -84,10 +113,7 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     }
 }
 
-fn as_older_ones_look_for_them(
-    view: &View,
-    its: &[(&ProfileId, &Profile)],
-) -> BTreeMap<String, String> {
+fn as_older_ones_look_for_them(view: &View, its: &Its) -> BTreeMap<String, String> {
     let name = |profile: &Profile| {
         let has_a_key = matches!(profile.account, Account::ApiKey { .. });
         account_name(profile).filter(|_| has_a_key)
@@ -109,8 +135,9 @@ fn as_older_ones_look_for_them(
 mod tests {
     use super::*;
     use crate::gateway::{
+        Gateway,
         base::secrets::SecretId,
-        bench::{Adds, Bench, summary},
+        bench::{Adds, Bench, Worker, summary},
     };
     use meh_link::{
         api::{
@@ -126,6 +153,13 @@ mod tests {
         id::{KeyId, ProjectId, ThreadId},
         profile::Harness,
     };
+
+    fn lends(gateway: &Gateway, to: DeviceId) -> Lend {
+        gateway.with(|core| {
+            let view = core.view();
+            has_a_use_for(&view, to, &could_use(&view, to))
+        })
+    }
 
     #[test]
     fn a_device_isnt_lent_a_key_for_saying_it_has_the_account() {
@@ -188,8 +222,10 @@ mod tests {
             let thread = ThreadId::made_at(1);
             (thread, (project, summary(*id)))
         });
+        let mut info = WorkerInfo::default();
+        info.agents.keys_lent.insert(claimed[0].0);
         let hello = Report::Hello {
-            info: WorkerInfo::default(),
+            info,
             threads: threads.collect(),
             projects: BTreeMap::new(),
             profiles: claimed.clone().into(),
@@ -202,10 +238,64 @@ mod tests {
         assert_eq!((key, chatgpt), (None, None));
         let person = person.expect("it's signed in there itself");
         assert_eq!(person.group.as_deref(), Some("Work"));
-        assert_eq!(
-            gateway.with(|core| has_a_use_for(&core.view(), worker)),
-            Lend::nothing()
-        );
+        assert_eq!(lends(gateway, worker), Lend::nothing());
+        let info = &gateway.index().workers[&worker];
+        assert!(info.agents.keys_lent.is_empty(), "only the gateway says so");
+    }
+
+    #[test]
+    fn a_device_shows_which_keys_it_gets_and_never_a_chatgpt_plan() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let key = KeyId::made_at(1);
+        let secret = "sk-or-one-4f2a";
+        let chatgpt = Account::ChatGpt {
+            id: "oaiapp_1".into(),
+            email: None,
+        };
+        let accounts = [
+            (Harness::Codex, Account::key("sk-one-4f2a")),
+            (Harness::Codex, chatgpt),
+            (
+                Harness::added("pi").unwrap(),
+                Account::at_provider("openrouter", key, secret),
+            ),
+        ];
+        let [own, plan, pi] = [1, 2, 3].map(ProfileId::made_at);
+        let its = [own, plan, pi].into_iter().zip(accounts);
+        let its = its.map(|(id, (harness, account))| {
+            let profile = Profile {
+                name: format!("{id}"),
+                harness,
+                account,
+                group: None,
+            };
+            (id, profile)
+        });
+        let its: Vec<_> = its.collect();
+        bench
+            .edits(|state| state.add_key(key, its).unwrap())
+            .unwrap();
+        bench.is_given(&SecretId::Provider { key }, secret).unwrap();
+        let mut forge = Worker::joins(gateway, 5);
+        let info = WorkerInfo::default();
+        forge.reports(gateway, Report::Info { info });
+        let shown = || {
+            let index = gateway.index();
+            index.workers[&forge.id].agents.keys_lent.clone()
+        };
+        assert_eq!(shown(), [pi].into(), "it has no other key yet");
+        let its_own = SecretId::Key { profile: own };
+        bench.is_given(&its_own, "sk-one-4f2a").unwrap();
+        gateway.with(|core| lend(&mut core.view()));
+        assert_eq!(shown(), [own, pi].into());
+        let older = Links {
+            knows_extensions: SINCE_AGENTS,
+            ..Links::OURS
+        };
+        forge.comes_back_as(gateway, older);
+        let its = &gateway.index().workers[&forge.id];
+        assert_eq!(its.agents.keys_lent, [own].into(), "it can't know Pi");
     }
 
     #[test]
@@ -231,7 +321,7 @@ mod tests {
                 ..Links::OURS
             };
             let _link = gateway.links_as(own, links);
-            let lent = gateway.with(|core| has_a_use_for(&core.view(), own)).lent.0;
+            let lent = lends(gateway, own).lent.0;
             lent.into_values().collect::<Vec<_>>()
         };
         assert_eq!(lent_to(SINCE_AGENTS - 1), [""; 0]);
@@ -268,7 +358,7 @@ mod tests {
                 ..Links::OURS
             };
             let _link = gateway.links_as(gateway.id(), links);
-            let lent = gateway.with(|core| has_a_use_for(&core.view(), gateway.id()));
+            let lent = lends(gateway, gateway.id());
             let offers: Vec<_> = lent.offers.into_keys().collect();
             assert!(lent.lent.0.keys().eq(&offers));
             lent.lent.0.into_values().collect::<BTreeSet<_>>()
@@ -302,7 +392,7 @@ mod tests {
         let its: Vec<_> = its.collect();
         let _link = gateway.links_as(gateway.id(), Links::OURS);
         let offered = || {
-            let lent = gateway.with(|core| has_a_use_for(&core.view(), gateway.id()));
+            let lent = lends(gateway, gateway.id());
             assert_eq!(lent.lent.0[&provider_key(key)], secret);
             lent.offers.into_keys().collect::<Vec<_>>()
         };
@@ -324,7 +414,7 @@ mod tests {
             ..Links::OURS
         };
         let _older = gateway.links_as(gateway.id(), before_added_agents);
-        let lent = gateway.with(|core| has_a_use_for(&core.view(), gateway.id()));
+        let lent = lends(gateway, gateway.id());
         assert!(lent.lent.0.is_empty() && lent.offers.is_empty());
     }
 
@@ -345,12 +435,7 @@ mod tests {
             bench.is_given(&SecretId::Key { profile }, key).unwrap();
             profile_key(profile)
         };
-        let lent = || {
-            gateway
-                .with(|core| has_a_use_for(&core.view(), gateway.id()))
-                .lent
-                .0
-        };
+        let lent = || lends(gateway, gateway.id()).lent.0;
         let older = "codex-key-4f2a";
         let first = adds(1, "sk-one-4f2a");
         let shared = adds(2, "sk-one-4f2a");
@@ -387,10 +472,7 @@ mod tests {
             let its = SecretId::Key { profile: id };
             bench.is_given(&its, key).unwrap();
         }
-        let lent = gateway
-            .with(|core| has_a_use_for(&core.view(), gateway.id()))
-            .lent
-            .0;
+        let lent = lends(gateway, gateway.id()).lent.0;
         assert_eq!(lent.into_values().collect::<Vec<_>>(), ["sk-one-4f2a"]);
     }
 }

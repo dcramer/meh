@@ -23,6 +23,7 @@ pub(crate) const MEH: &str = "meh-face";
 pub enum What {
     Device(DeviceId),
     Agent(Harness),
+    NewAgent(Harness),
     Extension(String),
     Skills(SkillsFrom),
     App,
@@ -35,6 +36,7 @@ pub struct Row {
     pub name: String,
     pub version: Option<String>,
     pub shows: Shows,
+    pub on: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +50,7 @@ impl fmt::Display for What {
         match self {
             Self::Device(device) => write!(out, "{device}"),
             Self::Agent(agent) => write!(out, "agent-{}", agent.slug()),
+            Self::NewAgent(agent) => write!(out, "new-agent-{}", agent.slug()),
             Self::Extension(extension) => write!(out, "extension-{extension}"),
             Self::Skills(from) => write!(out, "skills-{from}"),
             Self::App => write!(out, "app"),
@@ -64,6 +67,9 @@ impl Row {
     }
 
     pub fn status(&self) -> String {
+        if let Some(on) = &self.on {
+            return on.clone();
+        }
         match self.shows {
             Shows::Ready | Shows::Waiting => WAITS.to_owned(),
             Shows::Sending(percent) => format!("{percent}%"),
@@ -115,14 +121,23 @@ fn shows(stage: &Stage) -> Option<Shows> {
     }
 }
 
+fn device_of(row: &Underway) -> Option<DeviceId> {
+    match row.of {
+        Of::Agent { on, .. } => Some(on),
+        _ => None,
+    }
+}
+
 fn agents(index: &Index) -> Vec<Row> {
-    let mut all = BTreeMap::<Harness, Vec<(Shows, &Underway)>>::new();
+    let mut all = BTreeMap::<(Harness, bool), Vec<(Shows, &Underway)>>::new();
     for row in &index.underway {
         if let (Of::Agent { agent, .. }, Some(shows)) = (&row.of, shows(&row.is)) {
-            all.entry(*agent).or_default().push((shows, row));
+            all.entry((*agent, row.installs))
+                .or_default()
+                .push((shows, row));
         }
     }
-    let rows = all.into_iter().filter_map(|(agent, on)| {
+    let rows = all.into_iter().filter_map(|((agent, installs), on)| {
         let rank = |shows: &Shows| match shows {
             Shows::Updated => 2,
             Shows::Waiting | Shows::Ready => 1,
@@ -130,6 +145,21 @@ fn agents(index: &Index) -> Vec<Row> {
         };
         let shows = on.iter().map(|(shows, _)| *shows).min_by_key(rank)?;
         let there = on.iter().filter(|(its, _)| *its == shows);
+        if installs {
+            let there: Vec<_> = there.filter_map(|(_, row)| device_of(row)).collect();
+            let does = match shows {
+                Shows::Updated => "Installed",
+                _ => "Installing",
+            };
+            return Some(Row {
+                what: What::NewAgent(agent),
+                logo: Logo::Agent(agent),
+                name: format!("{does} {}", agent.name()),
+                version: None,
+                shows,
+                on: Some(todos::which(index, &there)),
+            });
+        }
         let versions = there.filter_map(|(_, row)| row.version.as_ref());
         let newest = versions.max_by_key(|version| version.parse::<Version>().ok());
         Some(Row {
@@ -138,6 +168,7 @@ fn agents(index: &Index) -> Vec<Row> {
             name: agent.name().to_owned(),
             version: newest.cloned(),
             shows,
+            on: None,
         })
     });
     rows.collect()
@@ -165,6 +196,7 @@ fn all_of(index: &Index) -> Vec<Row> {
                     Stage::Going => how_far(index, *device),
                     _ => shows,
                 },
+                on: None,
             }),
             Of::Extension { extension } => others.push(Row {
                 what: What::Extension(extension.clone()),
@@ -172,6 +204,7 @@ fn all_of(index: &Index) -> Vec<Row> {
                 name: index.state.extension_name(extension),
                 version,
                 shows,
+                on: None,
             }),
             Of::Skills { from } => others.push(Row {
                 what: What::Skills(from.clone()),
@@ -179,6 +212,7 @@ fn all_of(index: &Index) -> Vec<Row> {
                 name: source_name(index, from),
                 version,
                 shows,
+                on: None,
             }),
             Of::Agent { .. } | Of::Unknown => {}
         }
@@ -196,6 +230,7 @@ pub fn rows(current: Option<&Index>, app_goes_to: Option<Version>) -> Vec<Row> {
         name: "This app".to_owned(),
         version: Some(version.name()),
         shows: Shows::Restarting,
+        on: None,
     }));
     rows
 }
@@ -218,6 +253,7 @@ mod tests {
                 of: Of::Device { device },
                 is: is.clone(),
                 version: Some("0.4.4".into()),
+                installs: false,
             });
             let is = sending.map(|percent| Updating::Sending {
                 version: "0.4.4".into(),
@@ -277,6 +313,46 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_that_installs_is_one_row_that_says_where() {
+        let mut index = Index::default();
+        let ids = [("atlas", 1), ("forge", 2)].map(|(name, at)| {
+            let id = DeviceId::made_at(at);
+            let key = DeviceKey::generate().public();
+            let its = Device::new(name.into(), DeviceKind::Computer, key);
+            index.state.devices.insert(id, its);
+            id
+        });
+        let mut says = |stages: [Stage; 2]| {
+            let all = ids.into_iter().zip(stages);
+            let all = all.map(|(on, is)| Underway {
+                of: Of::Agent {
+                    agent: Harness::Codex,
+                    on,
+                },
+                is,
+                version: Some("0.99.0".into()),
+                installs: true,
+            });
+            index.underway = all.collect();
+            let rows = rows(Some(&index), None);
+            assert_eq!(rows.len(), 1);
+            (rows[0].name.clone(), rows[0].status(), rows[0].aloud())
+        };
+        let said = |name: &str, on: &str| (name.into(), on.into(), format!("{name}, {on}"));
+        let (going, done) = (Stage::Going, Stage::Done);
+        let both = says([going.clone(), going.clone()]);
+        assert_eq!(both, said("Installing Codex", "2 devices"));
+        assert_eq!(
+            says([done.clone(), going]),
+            said("Installing Codex", "forge")
+        );
+        assert_eq!(
+            says([done.clone(), done]),
+            said("Installed Codex", "2 devices")
+        );
+    }
+
+    #[test]
     fn an_agent_is_one_row_with_the_newest_version_it_goes_to() {
         let mut index = Index::default();
         let names = ["atlas", "forge", "attic"];
@@ -295,6 +371,7 @@ mod tests {
                 of: Of::Agent { agent, on },
                 is,
                 version: Some(version.into()),
+                installs: false,
             });
             index.underway = all.collect();
             let rows = rows(Some(&index), None);
@@ -350,6 +427,7 @@ mod tests {
                 of,
                 is,
                 version: None,
+                installs: false,
             });
         }
         let rows = rows(Some(&index), None);

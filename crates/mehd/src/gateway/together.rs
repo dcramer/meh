@@ -22,5 +22,6 @@ pub mod start;
 pub mod threads;
 pub mod tidying;
 mod views;
+mod wanted_agents;
 pub mod wanted_skills;
 pub mod work;

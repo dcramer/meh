@@ -576,6 +576,12 @@ impl Installer {
         Ok(())
     }
 
+    pub fn tries_again(&self, of: Harness) {
+        self.now
+            .send_if_modified(|now| now.failed.remove(&of).is_some());
+        self.has_news.notify_one();
+    }
+
     pub async fn has_news(&self) {
         self.has_news.notified().await;
     }
@@ -1112,6 +1118,7 @@ pub(crate) mod tests {
         pub lags_on: std::sync::Mutex<Option<&'static str>>,
         says: std::sync::Mutex<Option<Version>>,
         pub lists: std::sync::Mutex<BTreeMap<String, Value>>,
+        pub holds: tokio::sync::Mutex<()>,
     }
 
     impl Npm {
@@ -1127,6 +1134,7 @@ pub(crate) mod tests {
                 lags_on: None.into(),
                 says: None.into(),
                 lists: std::sync::Mutex::default(),
+                holds: tokio::sync::Mutex::default(),
             });
             let app = Router::new()
                 .route("/{package}/{version}", get(Self::list))
@@ -1247,6 +1255,7 @@ pub(crate) mod tests {
             let lags = lags_on.is_some_and(|its| name == format!("{its}.json"));
             let version = if lags { "1.5.98" } else { GOOGLES };
             npm.asked.lock().unwrap().push(name);
+            drop(npm.holds.lock().await);
             let whole = digest::digest(&digest::SHA512, &antigravity(GOOGLES));
             let forged = *npm.forged.lock().unwrap();
             let sum = if forged {
@@ -1772,6 +1781,24 @@ pub(crate) mod tests {
         bench.hears(CODEX, Version::new(0, 202, 0));
         installer.update(CODEX, false, false).await.unwrap();
         assert_eq!(bench.need().await.version, Some(NEWER), "it was asked once");
+    }
+
+    #[tokio::test]
+    async fn only_someone_who_tries_again_clears_why_it_failed() {
+        let bench = Bench::new().await;
+        let installer = &bench.installer;
+        let has_failed = || installer.now().failed.contains_key(&CODEX);
+        *bench.npm.forged.lock().unwrap() = true;
+        assert!(installer.need(CODEX).await.is_err());
+        assert!(has_failed());
+        installer.expect(&[CODEX].into());
+        assert!(has_failed(), "its own next try says nothing new");
+        installer.tries_again(CODEX);
+        assert!(!has_failed());
+        assert!(installer.now().installing.contains(&CODEX));
+        installer.has_news().await;
+        installer.keep_only(&BTreeSet::new(), false, &[]).await;
+        assert!(bench.folders().is_empty(), "it was removed meanwhile");
     }
 
     #[tokio::test]

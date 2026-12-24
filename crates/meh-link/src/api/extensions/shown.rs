@@ -1,8 +1,8 @@
 use super::{AddExtension, CheckExtension};
-use crate::api::{threads::LetTrialRun, views::KeepTried};
+use crate::api::{agents::InstallAgent, threads::LetTrialRun, views::KeepTried};
 use meh_proto::{
     extension::ExtensionId,
-    id::{ConnectorId, DeviceId, ThreadId},
+    id::{ConnectorId, DeviceId, KeyId, ProfileId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -104,6 +104,7 @@ pub enum Does {
         extension: ExtensionId,
     },
     Checks(CheckExtension),
+    Installs(InstallAgent),
     ChecksTools {
         extension: ExtensionId,
     },
@@ -131,6 +132,7 @@ pub struct Question {
     pub text: String,
     pub is_experimental: bool,
     pub button: String,
+    pub adds_an_agent: bool,
     pub extensions: Vec<Asked>,
 }
 
@@ -193,6 +195,37 @@ pub struct Page {
     pub may: Option<Vec<Line>>,
     pub once_added: OnceAdded,
     pub works: bool,
+    pub agent: Option<ItsAgent>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ItsAgent {
+    pub pays_with: String,
+    pub needs: Option<Says>,
+    pub keys: Vec<YourKey>,
+    pub next: NextStep,
+    pub installs: Option<Says>,
+    pub starts_with: Option<ProfileId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct YourKey {
+    pub key: KeyId,
+    pub is_on: bool,
+    pub lacks_a_model: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum NextStep {
+    Models {
+        key: KeyId,
+    },
+    Installs,
+    #[default]
+    #[serde(other)]
+    Waits,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +257,8 @@ pub struct OneDevice {
     pub waits_for_you: bool,
     #[serde(default)]
     pub is_checking: bool,
+    #[serde(default)]
+    pub runs_there: bool,
     #[serde(default)]
     pub button: Option<Button>,
 }

@@ -125,6 +125,7 @@ fn what_one_extension_is_marks_only_that_one() {
             of: Of::Extension { extension },
             is: Stage::Done,
             version: None,
+            installs: false,
         });
     };
     assert_eq!(marked_anew(&index, updates), only(TOY));

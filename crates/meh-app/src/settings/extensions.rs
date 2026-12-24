@@ -11,7 +11,7 @@ use crate::{
     look::look,
     names::Named as _,
     over::then,
-    rows::{Head, Row, section},
+    rows::{Head, Row, needs_you, section},
     settings::warnings::{self, Warnings},
     shell::{At, Shell},
     ui::{self, Weight},
@@ -114,9 +114,11 @@ impl Shell {
     fn how_it_stands(&self, it: &Listed, cx: &App) -> Option<Stateful<Div>> {
         let Says { tone, words } = it.says.clone()?;
         let tone = match tone {
-            Tone::Working => return Some(self.works_on_it(&it.id, words, cx)),
+            Tone::Working => {
+                return Some(self.sign_of(&it.id, words, ui::spinner(&look(cx))));
+            }
+            Tone::NeedsYou => return Some(self.sign_of(&it.id, words, needs_you(cx))),
             Tone::Failed => warnings::Tone::Failed,
-            Tone::NeedsYou => warnings::Tone::NeedsYou,
             Tone::Note | Tone::Done => warnings::Tone::Note,
         };
         let mut warnings = Warnings::default();
@@ -124,14 +126,14 @@ impl Shell {
         self.warning(&it.id, warnings, cx)
     }
 
-    fn works_on_it(&self, id: &str, words: String, cx: &App) -> Stateful<Div> {
+    fn sign_of(&self, id: &str, words: String, sign: impl IntoElement) -> Stateful<Div> {
         div()
-            .id(SharedString::from(format!("works-on-{id}")))
+            .id(SharedString::from(format!("how-it-stands-{id}")))
             .role(Role::Image)
             .named(words.clone())
             .flex_none()
             .tooltip(ui::tip(words, &self.holes))
-            .child(ui::spinner(&look(cx)))
+            .child(sign)
     }
 
     pub fn change_agents(

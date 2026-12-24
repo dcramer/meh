@@ -58,6 +58,7 @@ const SKILLS: &str = "skills";
 const ASKED_SKILLS: &str = "asked_skills";
 const NEWER_COMMAND: &str = "newer_command";
 const EXTENSION: &str = "extension";
+const AGENTS_WANTED: &str = "agents_wanted";
 const RUNS_ON: &str = "extension_runs_on";
 const USED_IN: &str = "extension_used_in";
 const ACCOUNT: &str = "account";
@@ -258,8 +259,18 @@ impl Settings {
                 None => tracing::error!(kind, id, "can't read what's gone"),
             }
         }
+        settings.forgets_wanted_agents_that_went();
         settings.state.share_connectors();
         Ok(settings)
+    }
+
+    fn forgets_wanted_agents_that_went(&mut self) {
+        let mut wanted = std::mem::take(&mut self.state.agents_wanted);
+        wanted.retain(|id| {
+            let unread = (EXTENSION.to_owned(), id.clone());
+            self.state.has_on(id) || self.unread.contains_key(&unread)
+        });
+        self.state.agents_wanted = wanted;
     }
 
     fn read(&mut self, kind: &str, id: &str, json: &str) -> Option<()> {
@@ -294,6 +305,10 @@ impl Settings {
                     .extend(package.map(|it| (id.to_owned(), it)));
                 let gone = gone.map(|stamp| (id.to_owned(), stamp));
                 state.extensions_gone.extend(gone);
+                Some(())
+            }
+            AGENTS_WANTED => {
+                state.agents_wanted = parse(json).ok()?;
                 Some(())
             }
             RUNS_ON => put(&mut state.runs_on, id, json),
@@ -552,6 +567,8 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .then(|| only(BASIC_TELEMETRY, json(&BasicTelemetry { off: true })));
     let is_set = state.diagnostics != Diagnostics::default();
     let diagnostics = is_set.then(|| only(DIAGNOSTICS, json(&state.diagnostics)));
+    let agents_wanted =
+        (!state.agents_wanted.is_empty()).then(|| only(AGENTS_WANTED, json(&state.agents_wanted)));
     let export = state.export.as_ref().map(|it| only(EXPORT, json(it)));
     let is_set = state.advanced != Advanced::default();
     let advanced = is_set.then(|| only(ADVANCED, json(&state.advanced)));
@@ -568,6 +585,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(USED_IN, &state.extensions_used_in, json))
         .chain(of(ACCOUNT, &state.accounts, json))
         .chain(of(DESTINATION, &state.destinations, json))
+        .chain(agents_wanted)
         .chain(updates)
         .chain(push_relay)
         .chain(basic_telemetry)

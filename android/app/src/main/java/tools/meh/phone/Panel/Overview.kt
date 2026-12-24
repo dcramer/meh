@@ -196,7 +196,7 @@ private fun ListRow(
 }
 
 @Composable
-private fun SharesItsRoom(modifier: Modifier, nameAndAbout: @Composable () -> Unit) {
+internal fun SharesItsRoom(modifier: Modifier, atTheEnd: Boolean = false, nameAndAbout: @Composable () -> Unit) {
     Layout(nameAndAbout, modifier) { parts, limits ->
         val gap = 12.dp.roundToPx()
         val name = parts.first()
@@ -210,7 +210,7 @@ private fun SharesItsRoom(modifier: Modifier, nameAndAbout: @Composable () -> Un
         val height = maxOf(named.height, about?.height ?: 0)
         layout(limits.maxWidth, height) {
             named.placeRelative(0, (height - named.height) / 2)
-            about?.placeRelative(named.width + gap, (height - about.height) / 2)
+            about?.placeRelative(if (atTheEnd) limits.maxWidth - about.width else named.width + gap, (height - about.height) / 2)
         }
     }
 }

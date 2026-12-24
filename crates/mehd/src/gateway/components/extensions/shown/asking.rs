@@ -1,4 +1,4 @@
-use super::{super::keeping::CHANGED, Listed, Offered, Shown, button, permissions::Wants};
+use super::{super::keeping::CHANGED, Kind, Listed, Offered, Shown, button, permissions::Wants};
 use crate::gateway::{View, shared::access::Caller};
 use meh_link::{
     api::{
@@ -84,6 +84,7 @@ impl Shown {
             text: format!("{}.", it.listed.about),
             is_experimental: it.listed.is_experimental,
             button: "Add".to_owned(),
+            adds_an_agent: it.listed.kind == Kind::Agent,
             extensions: vec![it.asked(settings, false)?],
         };
         let each = vec![it.adds(settings)];
@@ -199,6 +200,7 @@ pub fn asks_of_a_trial(
             is_experimental: listed.is_experimental,
             button: keeps.to_owned(),
             extensions,
+            ..Question::default()
         }),
         ..button(
             "Keep it",

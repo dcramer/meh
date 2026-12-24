@@ -410,6 +410,7 @@ async fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
                     },
                     is: Stage::Done,
                     version: None,
+                    installs: false,
                 })
                 .collect();
         }),

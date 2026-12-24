@@ -599,6 +599,10 @@ pub fn float(
     cx: &App,
 ) -> Div {
     let popup = motion::arrive(popup, opened, motion::QUICK, cx);
+    still(popup, holes)
+}
+
+pub fn still(popup: impl IntoElement, holes: &Holes) -> Div {
     div().relative().child(holes.record()).child(popup)
 }
 

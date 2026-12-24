@@ -78,7 +78,7 @@ use {
     stage::Stage,
 };
 
-const TO_ADD_A_PROFILE: Pixels = px(540.);
+pub const TO_ADD_A_PROFILE: Size<Pixels> = size(px(520.), px(540.));
 const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(5);
 const MOST_UNANSWERED: usize = 3;
 
@@ -444,6 +444,10 @@ impl Setup {
             _ => Moved::No,
         }
     }
+}
+
+pub fn top_of_a_setup(window: Size<Pixels>) -> Pixels {
+    (window.height * 0.14).min(px(120.))
 }
 
 pub fn online(hub: &Hub) -> Vec<DeviceId> {
@@ -1272,32 +1276,43 @@ impl Shell {
         };
         let foot = content.pop();
         let size = window.viewport_size();
-        let top = (size.height * 0.14).min(px(120.));
+        let top = top_of_a_setup(size);
         let keeps_its_size = matches!(&setup.step, Step::Profile(it) if it.is_new());
         let most = size.height - top - px(24.);
         let dialog = ui::popup(cx)
             .id("setup-dialog")
             .role(Role::Dialog)
             .aria_label(title.clone())
-            .w(px(520.).min(size.width - px(40.)))
+            .w(TO_ADD_A_PROFILE.width.min(size.width - px(40.)))
             .max_h(most)
             .when(keeps_its_size, |dialog| {
-                dialog.h(TO_ADD_A_PROFILE.min(most))
+                dialog.h(TO_ADD_A_PROFILE.height.min(most))
             })
             .overflow_y_scroll()
             .p(px(20.))
             .gap(px(18.))
             .child(
                 div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .child(div().min_w_0().child(title))
+                    .children(self.how_far_it_is_installed(cx)),
             )
             .children(content)
             .children(trouble)
             .children(foot.map(|foot| div().mt_auto().child(foot)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        let dialog = ui::float(dialog, "setup-dialog", &self.holes, cx);
+        let is_there_already =
+            matches!(&setup.step, Step::Profile(it) if it.follows_its_question());
+        let dialog = match is_there_already {
+            true => ui::still(dialog, &self.holes),
+            false => ui::float(dialog, "setup-dialog", &self.holes, cx),
+        };
         let shade = ui::shade(cx)
             .id("shade")
             .flex()
@@ -1323,7 +1338,11 @@ impl Shell {
     ) -> AnyElement {
         let closable = self.setup.as_ref().is_some_and(Setup::closable);
         let cancel = closable.then(|| {
-            ui::button("close-setup", "Cancel", Weight::Quiet, cx)
+            let words = match self.setup.as_ref().map(|setup| &setup.step) {
+                Some(Step::Profile(adding)) => adding.leaves_with(),
+                _ => "Cancel",
+            };
+            ui::button("close-setup", words, Weight::Quiet, cx)
                 .text_color(look(cx).quiet)
                 .on_click(cx.listener(|shell, _, window, cx| shell.close_setup(window, cx)))
         });

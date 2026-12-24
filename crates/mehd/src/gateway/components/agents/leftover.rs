@@ -13,7 +13,7 @@ use crate::gateway::{
 };
 use meh_link::{
     api::{OwnSignIn, WorkerCommand, WorkerInfo, agents::Presence, for_worker, order},
-    shared::Profile,
+    shared::{self, Profile},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -96,14 +96,13 @@ fn has_a_profile(profiles: &BTreeMap<ProfileId, Profile>, of: Harness) -> bool {
     profiles.values().any(|profile| profile.harness == of)
 }
 
-fn without_whats_not_mehs(
-    mut notes: Notes,
-    info: &WorkerInfo,
-    profiles: &BTreeMap<ProfileId, Profile>,
-) -> Notes {
+fn without_whats_not_mehs(mut notes: Notes, info: &WorkerInfo, settings: &shared::State) -> Notes {
     notes.retain(|of, note| {
+        if settings.wants_agent(*of) {
+            return false;
+        }
         let is_unsure = note.was_signed_out && !is_sure_whose_it_was(info, *of);
-        has_a_profile(profiles, *of)
+        has_a_profile(&settings.profiles, *of)
             || match Presence::of(info, *of) {
                 Presence::Here => is_unsure || has_a_copy_of_mehs_own(info, *of),
                 Presence::Absent => false,
@@ -140,6 +139,18 @@ pub(super) fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileI
     for device in devices {
         put(step, *device, Notes::new())?;
     }
+    let noted: Vec<_> = step
+        .mine::<State>()
+        .leftover
+        .noted
+        .keys()
+        .copied()
+        .collect();
+    for device in noted.iter().filter(|id| !devices.contains(id)) {
+        let mut notes = step.mine::<State>().leftover.of(*device);
+        notes.retain(|of, _| !step.settings().wants_agent(*of));
+        put(step, *device, notes)?;
+    }
     let before = step.index();
     let gone = profiles
         .iter()
@@ -159,7 +170,7 @@ pub(super) fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileI
                 notes.entry(*of).or_insert_with(since);
             }
         }
-        let notes = without_whats_not_mehs(notes, info, &step.settings().profiles);
+        let notes = without_whats_not_mehs(notes, info, step.settings());
         put(step, *worker, notes)?;
     }
     Ok(())
@@ -223,7 +234,7 @@ pub(super) fn heard(step: &mut Step, worker: DeviceId, now: &WorkerInfo) -> Resu
     let noted = step.mine::<State>().leftover.of(worker);
     let profiles = &step.index().state.profiles;
     let notes = follow_its_sign_ins(&noted, profiles, before, now);
-    let notes = without_whats_not_mehs(notes, now, &step.settings().profiles);
+    let notes = without_whats_not_mehs(notes, now, step.settings());
     let told = step.mine::<State>().leftover.told.get(&worker);
     let is_gone =
         |of: &&Harness| !notes.contains_key(of) && Presence::of(now, **of) == Presence::Absent;
@@ -248,7 +259,8 @@ fn audit(step: &Step, worker: DeviceId, of: Harness) -> Result<()> {
 
 fn goes_away(harness: Harness) -> WorkerCommand {
     let on = false;
-    for_worker::UseAgent { harness, on }.into()
+    let again = false;
+    for_worker::UseAgent { harness, on, again }.into()
 }
 
 pub(super) fn is_linked_anew(view: &mut View, worker: DeviceId) {

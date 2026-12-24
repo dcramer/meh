@@ -2666,7 +2666,12 @@ impl Actor {
                 let Ok(harness) = harness.parse::<Harness>() else {
                     return self.reply(id, Err("not an agent meh knows".into()));
                 };
-                self.acts(id, InstallAgent { device, harness }, |_| Value::Null);
+                let asked = InstallAgent {
+                    device,
+                    harness,
+                    again: false,
+                };
+                self.acts(id, asked, |_| Value::Null);
             }
             Ask::CheckAgent { harness } => {
                 let Ok(harness) = harness.parse::<Harness>() else {

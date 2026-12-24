@@ -37,6 +37,7 @@ pub struct Row {
     pub logo: Logo,
     pub words: String,
     pub button: &'static str,
+    pub isnt_installed: bool,
 }
 
 impl Row {
@@ -79,6 +80,7 @@ enum Kind {
     Connector(Whose),
     FailedUpdate,
     FailedAgent(Harness),
+    FailedInstall(Harness),
     Outdated,
     Extension,
     Skills(SourceMark),
@@ -111,6 +113,7 @@ impl Kind {
             Self::Connector(connector) => format!("connector-{connector}"),
             Self::FailedUpdate => "failed-update".to_owned(),
             Self::FailedAgent(agent) => format!("failed-{}", agent.slug()),
+            Self::FailedInstall(agent) => format!("not-installed-{}", agent.slug()),
             Self::Outdated => "outdated".to_owned(),
             Self::Extension => "extension".to_owned(),
             Self::Skills(from) => format!("skills-{}", String::from(from)),
@@ -138,13 +141,22 @@ fn of_updates(devices: &[DeviceId], names: &[String]) -> (Logo, String) {
     }
 }
 
-fn of_agent(index: &Index, agent: Harness, devices: &[DeviceId]) -> (Logo, String) {
-    let who = match devices {
+pub(crate) fn which(index: &Index, devices: &[DeviceId]) -> String {
+    match devices {
         [only] => index.state.device_name(*only),
         several => words::count(several.len() as u64, "device"),
-    };
-    let words = format!("{who} didn't update {}", agent.name());
+    }
+}
+
+fn of_agent(index: &Index, agent: Harness, devices: &[DeviceId], didnt: &str) -> (Logo, String) {
+    let who = which(index, devices);
+    let words = format!("{who} didn't {didnt} {}", agent.name());
     (Logo::Agent(agent), words)
+}
+
+pub fn can_install_agent(index: &Index, devices: &[DeviceId]) -> Vec<DeviceId> {
+    let is_online = |id: &DeviceId| index.device(*id).is_online();
+    devices.iter().copied().filter(is_online).collect()
 }
 
 pub fn can_update_agent(index: &Index, agent: Harness, devices: &[DeviceId]) -> Vec<DeviceId> {
@@ -238,6 +250,7 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
         logo: Logo::Warning,
         words: String::new(),
         button: "Review",
+        isnt_installed: matches!(kind, Kind::FailedInstall(_)),
     };
     let (devices, is_one) = (row.devices(), row.whats.len() == 1);
     let names = devices.iter().map(|id| match *id == own {
@@ -270,7 +283,14 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
                 true => "Review",
                 false => "Try again",
             };
-            (Some(of_agent(index, agent, &devices)), button)
+            (Some(of_agent(index, agent, &devices, "update")), button)
+        }
+        Kind::FailedInstall(agent) => {
+            let button = match can_install_agent(index, &devices).is_empty() {
+                true => "Review",
+                false => "Try again",
+            };
+            (Some(of_agent(index, agent, &devices, "install")), button)
         }
         Kind::Outdated if !can_update => (of(Concern::Outdated), "Review"),
         Kind::Outdated if is_one => (of(Concern::Outdated), "Update"),
@@ -302,6 +322,7 @@ pub fn rows(index: &Index, own: DeviceId) -> Vec<Row> {
                 let mut same = index.state.with_the_same_key(id);
                 Kind::Profile(same.pop_first().unwrap_or(id))
             }
+            Kind::FailedAgent(agent) if its.isnt_installed => Kind::FailedInstall(agent),
             kind => kind,
         };
         kinds.entry(kind).or_default().push(its.what);

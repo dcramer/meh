@@ -43,6 +43,8 @@ pub struct Todo {
     pub is_put_off: bool,
     #[serde(default)]
     pub runs_nothing: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isnt_installed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

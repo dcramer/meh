@@ -4,9 +4,10 @@ use super::{
     habitats::{says, uses_sandboxes},
     *,
 };
-use crate::gateway::{Keep, While};
+use crate::gateway::{Keep, While, base::secrets::SecretId};
 use meh_link::api::{
     Starting,
+    mcp::Links,
     members::{RemoveDevice, ReplaceDevice, ResumeDevice, SuspendDevice},
     profiles::RemoveProfile,
     projects::RemoveProject,
@@ -16,6 +17,7 @@ use meh_link::{
     habitat::{HabitatKind, Sandboxes},
     hardware::Hardware,
 };
+use meh_proto::extension::SINCE_AGENTS;
 use std::collections::BTreeSet;
 
 const HASNT_STARTED: &str = "this thread hasn't started yet";
@@ -401,6 +403,48 @@ async fn it_waits_for_a_device_that_is_signed_in_while_another_is_there() {
     assert!(queue.home.far.wasnt_asked(is_a_start));
     queue.near_is_back();
     start_comes(&mut queue.home.near).await;
+}
+
+#[tokio::test]
+async fn it_waits_for_a_key_only_as_long_as_its_device_gets_it() {
+    let mut queue = Queue::while_all_are_off();
+    let (profile, near) = (queue.home.start.profile, queue.home.near.id);
+    let secret = "sk-one-4f2a";
+    let bench = &queue.home.bench;
+    let added = bench.edits(|state| {
+        state.agents_wanted.insert("pi".to_owned());
+        let its = state.profiles.get_mut(&profile).unwrap();
+        its.harness = Harness::added("pi").unwrap();
+        its.account = Account::key(secret);
+    });
+    added.unwrap();
+    bench.is_given(&SecretId::Key { profile }, secret).unwrap();
+    queue.home.start.on = Where::Computer { id: near };
+    let older = Links {
+        knows_extensions: SINCE_AGENTS,
+        ..Links::OURS
+    };
+    let mut info = WorkerInfo {
+        online: true,
+        ..WorkerInfo::default()
+    };
+    info.projects.has.insert(queue.home.start.project);
+    let comes_back_as = |queue: &mut Queue, links| {
+        let home = &mut queue.home;
+        home.near.comes_back_as(&home.gateway, links);
+        let info = info.clone();
+        home.near.reports(&home.gateway, Report::Info { info });
+    };
+    comes_back_as(&mut queue, older);
+    let refused = queue.starts_it().await.map(drop);
+    assert_eq!(kind(refused), FailureKind::Other, "it can't know Pi");
+    comes_back_as(&mut queue, Links::OURS);
+    assert_eq!(queue.starts_it().await.unwrap().device, None);
+    assert_eq!(queue.why_not(), [None]);
+    comes_back_as(&mut queue, older);
+    meh_testing::comes_to_rest().await;
+    let why = "Codex isn't signed in on gpu-2.";
+    assert_eq!(queue.why_not(), [Some(why.to_owned())]);
 }
 
 #[tokio::test]

@@ -616,6 +616,8 @@ pub struct State {
     pub extensions_used_in: BTreeMap<String, UsedIn>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions_gone: BTreeMap<String, Stamp>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub agents_wanted: BTreeSet<String>,
     #[serde(
         default,
         deserialize_with = "in_an_app::known",

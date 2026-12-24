@@ -1,6 +1,6 @@
 use super::{
     Kind, Listed, Shown, button,
-    devices::{Service, Where, once_added, works_somewhere},
+    devices::{Service, once_added, works_somewhere},
     permissions::{Wants, and, line},
 };
 use crate::now_ms;
@@ -46,7 +46,10 @@ impl Shown {
             .map(|it| self.updates_to(&[it]))
             .collect();
         buttons.push(self.removes(id, &listed.name));
-        let its = Where::of(index, id).map(|its| its.shown(id, self.may_change));
+        let its = self.where_it_runs(id);
+        let its = its.map(|its| its.shown(id, self.may_change));
+        let devices = its.as_ref().map_or(&[][..], |its| &its.devices);
+        let agent = self.its_agent(id, devices);
         Some(Page {
             name: listed.name,
             icon: listed.icon,
@@ -64,6 +67,7 @@ impl Shown {
             brings: does.map(|does| does.brings).unwrap_or_default(),
             once_added: once_added(index, id),
             works: works_somewhere(index, id),
+            agent,
         })
     }
 

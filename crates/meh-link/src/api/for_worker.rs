@@ -35,7 +35,12 @@ requests! {
         Checkout { project: ProjectId, path: String } => ();
         FindAccounts {} => WithLater<Vec<FoundAccount>>;
         FindServers {} => Vec<FoundServer>;
-        UseAgent { harness: Harness, on: bool } => ();
+        UseAgent {
+            harness: Harness,
+            on: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            again: bool,
+        } => ();
         UpdateAgent { harness: Harness } => ();
         Models { profile: ProfileId } => Vec<Model>;
         Skills {
@@ -126,9 +131,13 @@ impl WorkerCommand {
             Self::UseAgentPlatform(UseAgentPlatform { project, .. }) => {
                 format!("used Google Cloud's {project}")
             }
-            Self::UseAgent(UseAgent { harness, on: true }) => format!("added {}", harness.name()),
-            Self::UseAgent(UseAgent { harness, on: false }) => {
-                format!("removed {}", harness.name())
+            Self::UseAgent(UseAgent { harness, on, again }) => {
+                let did = match (on, again) {
+                    (false, _) => "removed",
+                    (true, false) => "added",
+                    (true, true) => "tried again to install",
+                };
+                format!("{did} {}", harness.name())
             }
             Self::UpdateAgent(UpdateAgent { harness }) => format!("updated {}", harness.name()),
             Self::Update(_) => "started a newer version of meh".into(),

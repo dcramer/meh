@@ -37,6 +37,7 @@ const EVERY: Every = Every {
     closed: Some(Duration::from_secs(6 * 60 * 60)),
 };
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
+const FIRST_LOOK: Duration = Duration::from_secs(10);
 const JUST_NOW: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(30);
 const NOT_KNOWN: &str = "couldn't find out which one is the newest";
@@ -145,7 +146,9 @@ fn used(view: &View) -> BTreeSet<Harness> {
         let mut workers = index.workers.values();
         workers.any(|info| info.agents.versions.contains_key(of.reported_as()))
     };
-    let is_used = |of: &Harness| has_a_profile.contains(of) || is_installed(of);
+    let is_used = |of: &Harness| {
+        has_a_profile.contains(of) || is_installed(of) || index.state.wants_agent(*of)
+    };
     index.state.agents_on().filter(is_used).collect()
 }
 
@@ -397,18 +400,37 @@ pub async fn check_all(gateway: &Gateway) -> BTreeMap<String, NewestAgent> {
     looks.join_all().await.into_iter().collect()
 }
 
+async fn first_look(gateway: &Gateway, of: Harness) {
+    let running = gateway.with(|core| core.view().work(|work| work.joins(&key(of))));
+    let looks = async {
+        match running {
+            Some(running) => drop(running.ends().await),
+            None => drop(look_for_added(gateway.clone(), of).await),
+        }
+    };
+    let _ = tokio::time::timeout(FIRST_LOOK, looks).await;
+}
+
 async fn find_added(
     gateway: &Gateway,
     asked: &AskForAgent,
 ) -> std::result::Result<AgentFile, String> {
     let of = asked.harness;
-    let (says, looked, sources) = gateway.with(|core| {
-        let view = core.view();
-        let agents = &view.mine::<State>().agents;
-        let says = said_by_its_extension(&view.index().state, of);
-        let looked = agents.known.get(&of).cloned();
-        (says, looked, agents.sources.clone())
-    });
+    let known = || {
+        gateway.with(|core| {
+            let view = core.view();
+            let agents = &view.mine::<State>().agents;
+            let says = said_by_its_extension(&view.index().state, of);
+            let looked = agents.known.get(&of).cloned();
+            let looked = looked.filter(|its| says.as_ref().is_some_and(|it| its.is_said_by(it)));
+            (says, looked, agents.sources.clone())
+        })
+    };
+    let (mut says, mut looked, sources) = known();
+    if looked.as_ref().is_none_or(|its| its.at_ms == 0) {
+        first_look(gateway, of).await;
+        (says, looked, _) = known();
+    }
     let says = says.ok_or_else(|| NOT_KNOWN.to_owned())?;
     let system = &*asked.system;
     let lacks = || format!("{} has none for {system}", of.name());
@@ -419,8 +441,8 @@ async fn find_added(
         .zip(on)
         .and_then(|(npm, on)| npm.package(on));
     has_one.ok_or_else(lacks)?;
-    let looked = looked.filter(|its| its.is_said_by(&says)).map(|its| its.is);
-    let is = looked.or_else(|| says.since.parse().ok());
+    let is = looked.map(|its| its.is);
+    let is = is.or_else(|| says.since.parse().ok());
     let is = is.ok_or_else(|| NOT_KNOWN.to_owned())?;
     let file = sources.file_at_npm(&says, is, system).await;
     file.map_err(|error| error.to_string())
@@ -496,7 +518,10 @@ mod tests {
         internet::Internet,
     };
     use meh_link::{
-        api::{AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand, mcp::Links},
+        api::{
+            AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand, mcp::Links,
+            settings::Change,
+        },
         build::Running,
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
@@ -721,7 +746,39 @@ mod tests {
         assert!(found.signature.is_some(), "npm signed it");
         let gone = asks(Harness::added("gone").unwrap(), "linux-x64").await;
         assert_eq!(gone.unwrap_err(), NOT_KNOWN);
-        assert_eq!(bench.npm.asked(), [its.since], "and nothing else");
+        let looked = "@earendil-works/pi-coding-agent".to_owned();
+        assert_eq!(bench.npm.asked(), [looked, its.since], "and nothing else");
+    }
+
+    #[tokio::test]
+    async fn one_someone_asked_for_is_looked_for_before_anyone_has_it() {
+        let (bench, pi) = (Bench::new().await, Harness::added("pi").unwrap());
+        assert!(!bench.used().contains(&pi));
+        let extension = pi.slug().to_owned();
+        bench.gateway.set(Change::WantAgent { extension }).unwrap();
+        assert!(bench.used().contains(&pi));
+    }
+
+    #[tokio::test]
+    async fn a_first_file_waits_a_little_for_the_look_that_runs_and_asks_npm_nothing_itself() {
+        let (bench, pi) = (Bench::new().await, Harness::added("pi").unwrap());
+        let held = bench.npm.holds.lock().await;
+        let extension = pi.slug().to_owned();
+        bench.gateway.set(Change::WantAgent { extension }).unwrap();
+        let works = tokio::spawn(bench.gateway.clone().works());
+        let asked = || {
+            let asked = bench.npm.asked().into_iter();
+            asked.filter(|its| its == PI).count()
+        };
+        meh_testing::until(async || asked(), |count| *count == 1).await;
+        tokio::time::pause();
+        tokio::join!(
+            first_look(&bench.gateway, pi),
+            first_look(&bench.gateway, pi)
+        );
+        assert_eq!(asked(), 1, "both waited for the one that runs");
+        drop(held);
+        works.abort();
     }
 
     const LONG_AGO: &str = "2025-01-01T00:00:00Z";
@@ -731,29 +788,27 @@ mod tests {
     #[tokio::test]
     async fn one_from_an_extension_takes_what_isnt_held_back() {
         let (bench, pi) = (Bench::new().await, Harness::added("pi").unwrap());
+        let _worker = bench.worker_with(pi, 2, "1.10.0");
+        let mut shipped = String::new();
+        bench.pi_is_got(|its| shipped = its["since"].as_str().unwrap().to_owned());
+        let gets = async || bench.pi_for(LINUX).await.unwrap().version;
+        assert_eq!(gets().await, shipped, "npm lists none");
         bench.pi_has(&[
             ("1.98.0", LONG_AGO),
             ("1.99.0", LONG_AGO),
             ("1.99.1", NOT_YET),
         ]);
-        let _worker = bench.worker_with(pi, 2, "1.10.0");
-        let mut shipped = String::new();
-        bench.pi_is_got(|its| shipped = its["since"].as_str().unwrap().to_owned());
-        assert_eq!(bench.pi_for(LINUX).await.unwrap().version, shipped);
-        assert_eq!(bench.looks_for(pi).await.version, "1.99.0");
-        assert_eq!(bench.pi_for(LINUX).await.unwrap().version, "1.99.0");
+        assert_eq!(gets().await, "1.99.0", "it waits for the first look");
 
         let held = [(pi, Version::new(1, 98, 5))];
         hold_agents_back(&bench.gateway, held.into());
-        assert_eq!(bench.pi_for(LINUX).await.unwrap().version, shipped);
-        assert_eq!(bench.looks_for(pi).await.version, "1.98.0");
-        assert_eq!(bench.pi_for(LINUX).await.unwrap().version, "1.98.0");
+        assert_eq!(gets().await, "1.98.0");
         hold_agents_back(&bench.gateway, BTreeMap::new());
         assert_eq!(bench.looks_for(pi).await.version, "1.99.0");
 
         bench.pi_is_got(|its| its["since"] = json!("1.98.5"));
-        let file = bench.pi_for(LINUX).await.unwrap();
-        assert_eq!(file.version, "1.98.5", "a newer extension begins anew");
+        bench.npm.lists.lock().unwrap().clear();
+        assert_eq!(gets().await, "1.98.5", "a newer extension begins anew");
     }
 
     #[tokio::test]
@@ -853,15 +908,8 @@ mod tests {
             *its = json!({"npm": "@acme/pi-${SYSTEM}", "since": "1.10.0",
                 "file": {LINUX: "pi", "darwin-arm64": "pi"}});
         });
-        let first = bench.pi_for(LINUX).await.unwrap();
-        assert_eq!(first.version, "1.10.0");
-        assert_eq!(
-            bench.looks_for(pi).await.version,
-            "1.11.0",
-            "a Mac has no 1.11.5"
-        );
         let file = bench.pi_for(LINUX).await.unwrap();
-        assert_eq!(file.version, "1.11.0");
+        assert_eq!(file.version, "1.11.0", "a Mac has no 1.11.5");
         assert!(file.signature.is_some());
         let lacks = bench.pi_for("darwin-x64").await.unwrap_err();
         assert_eq!(lacks, "Pi has none for darwin-x64");

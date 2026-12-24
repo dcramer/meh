@@ -391,6 +391,7 @@ impl Home {
                 of,
                 is,
                 version: None,
+                installs: false,
             }],
             has_nightlies: false,
             can_share: false,
@@ -557,6 +558,48 @@ fn an_agent_too_old_for_meh_shows_too_unless_someone_gave_it() {
     let what = What::FailedAgent { failed_on, agent };
     assert_eq!(is_too_old(true), []);
     assert_eq!(is_too_old(false), [(what, false)]);
+}
+
+#[test]
+fn one_someone_asked_for_shows_at_once_that_it_failed_and_goes_when_its_tried_again() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let agent = Harness::Codex;
+    let says = |why: Option<&str>, is_given, knows_wanted| {
+        let mut info = home.info(true);
+        info.agents.knows_wanted = knows_wanted;
+        let name = agent.name().to_owned();
+        let failure = |why: &str| AgentFailure {
+            why: why.into(),
+            is_outdated: false,
+            is_given,
+        };
+        info.agents.installing = Some(vec![name.clone()]);
+        let failed = why.map(|why| (name, failure(why)));
+        info.agents.failed_agents = Some(failed.into_iter().collect());
+        home.atlas.reports(gateway, Report::Info { info });
+        others(gateway)
+    };
+    let is = |why, is_given| says(why, is_given, true);
+    let failed_on = home.atlas.id;
+    let what = What::FailedAgent { failed_on, agent };
+    assert_eq!(is(Some("no network"), false), [], "nobody waits for it");
+    let extension = agent.slug().to_owned();
+    gateway.set(Change::WantAgent { extension }).unwrap();
+    assert_eq!(is(Some("no network"), false), [(what, false)]);
+    assert_eq!(is(None, false), []);
+    assert_eq!(is(Some("no network"), false), [(what, false)]);
+    assert_eq!(is(Some("no network"), true), [], "MEH_AGENTS decides");
+    let older = says(Some("no network"), false, false);
+    assert_eq!(older, [], "it can't be told to try again");
+    assert_eq!(is(Some("no network"), false), [(what, false)]);
+    let extension = agent.slug().to_owned();
+    let off = Change::TurnExtension {
+        extension,
+        on: false,
+    };
+    gateway.set(off).unwrap();
+    assert_eq!(others(gateway), [], "it was removed");
 }
 
 #[test]

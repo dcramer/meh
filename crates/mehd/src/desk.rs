@@ -83,6 +83,7 @@ use meh_link::{
         KnownProject, Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, StartThread,
         TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UpdateThere, What,
         WorkerCommand, WorkerInfo,
+        agents::AgentsThere,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
@@ -292,6 +293,10 @@ impl Desk {
         let hardware = finder.look();
         let info = WorkerInfo {
             is_getting_ready: true,
+            agents: AgentsThere {
+                knows_wanted: true,
+                ..AgentsThere::default()
+            },
             system: meh_link::pretend::system(),
             tags: tags::automatic(&hardware),
             extensions: ExtensionsThere {
@@ -1500,12 +1505,13 @@ impl Desk {
                 .await
             }
             WorkerCommand::UseAgent(agent) => answer_now(agent, |its| {
-                if its.on {
-                    self.use_agent(its.harness, true);
-                    let desk = self.clone();
-                    tokio::spawn(async move { desk.0.catalog.install(its.harness).await });
-                } else {
-                    self.lets_go_of(its.harness);
+                match (its.on, its.again) {
+                    (false, _) => self.lets_go_of(its.harness),
+                    (true, true) => self.tries_agent_again(its.harness),
+                    (true, false) => {
+                        let desk = self.clone();
+                        tokio::spawn(async move { desk.need_agent(its.harness).await });
+                    }
                 }
                 fine(())
             }),

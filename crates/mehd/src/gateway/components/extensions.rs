@@ -18,7 +18,7 @@ pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;
 #[cfg(test)]
 pub use requests::{get_offers, get_package};
-pub use shipped::{App, Apps};
+pub use shipped::{App, Apps, comes_with_meh};
 pub use shown::{Agreed, asks_of_a_trial};
 pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, look_now, put_in};
@@ -159,6 +159,7 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
         .filter(|id| state.extensions.contains_key(id))
         .collect();
     for id in not_chosen {
+        state.agents_wanted.remove(&id);
         let checks =
             |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.server.has_to_be_checked());
         if let Some(kept) = state.extensions.get_mut(&id)

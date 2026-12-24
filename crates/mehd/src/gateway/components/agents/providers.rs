@@ -512,7 +512,7 @@ fn runs(agent: &Kept, model: &ListedModel) -> bool {
 pub(super) async fn get_models(
     gateway: Gateway,
     _: Caller,
-    GetKeysModels { key }: GetKeysModels,
+    GetKeysModels { key, agent }: GetKeysModels,
 ) -> Result<KeysModels> {
     let looks = gateway.with(|core| {
         let (mut view, now) = (core.view(), now_ms());
@@ -531,7 +531,8 @@ pub(super) async fn get_models(
         let settings = &view.index().state;
         let list = view.mine::<Agents>().lists.get(&key);
         let models = list.into_iter().flat_map(|list| &list.models);
-        let agents = that_may_use(settings, key);
+        let only = agent.map(|agent| BTreeSet::from([agent]));
+        let agents = only.unwrap_or_else(|| that_may_use(settings, key));
         let models = models.filter_map(|its| {
             let run_it = agents.iter().copied().filter(|agent| {
                 let agent = settings.extensions.get(agent.slug());

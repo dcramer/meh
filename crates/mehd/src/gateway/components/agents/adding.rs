@@ -49,6 +49,7 @@ impl DeviceRelay for InstallAgent {
         UseAgent {
             harness: self.harness,
             on: true,
+            again: self.again,
         }
     }
 }
@@ -70,7 +71,9 @@ pub(super) fn is_wanted(
 }
 
 pub(super) async fn install(gateway: Gateway, caller: Caller, asked: InstallAgent) -> Result<()> {
-    is_wanted(&gateway, &caller, asked.device, asked.harness)?;
+    if !asked.again {
+        is_wanted(&gateway, &caller, asked.device, asked.harness)?;
+    }
     relayed(gateway, caller, asked).await
 }
 

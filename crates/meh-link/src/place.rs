@@ -154,6 +154,13 @@ pub fn runs_agent(index: &Index, id: DeviceId, agent: Harness) -> bool {
     why_agent_is_off(index, Some(id), agent).is_none()
 }
 
+pub fn should_have(index: &Index, id: DeviceId, agent: Harness) -> bool {
+    let device = index.state.devices.get(&id);
+    device.is_some_and(|its| its.takes_threads())
+        && index.state.wants_agent(agent)
+        && runs_agent(index, id, agent)
+}
+
 fn is_off_on(agent: Harness, place: &str) -> String {
     format!("{} is off on {place}", agent.name())
 }
@@ -521,6 +528,19 @@ pub fn could_sign_in(index: &Index, id: DeviceId, profile: ProfileId) -> bool {
         && info.is_some_and(|info| info.online && info.agents.own_sign_ins.is_some())
 }
 
+pub fn gets_its_key(index: &Index, id: DeviceId, profile: ProfileId) -> bool {
+    let its = index.state.profiles.get(&profile);
+    let info = index.workers.get(&id);
+    its.is_some_and(|its| index.state.wants_agent(its.harness))
+        && info.is_some_and(|info| {
+            let there = &info.agents;
+            info.online
+                && there.keys_lent.contains(&profile)
+                && !there.profiles.contains(&profile)
+                && !there.refused.contains(&profile)
+        })
+}
+
 pub(crate) fn sign_in_wanted(index: &Index, id: DeviceId, info: &WorkerInfo) -> Option<ProfileId> {
     let takes_threads = index.state.devices.get(&id)?.takes_threads();
     let asked = info.agents.own_sign_ins.as_ref()?;
@@ -766,7 +786,9 @@ fn choose_among(
     }
     let who = (profile, shared.harness, &shared.account);
     let signed_in = |id: &DeviceId| {
-        habitat::is_signed_in(&index.state, &index.workers[id], kind(*id), who) || is_later(*id)
+        habitat::is_signed_in(&index.state, &index.workers[id], kind(*id), who)
+            || is_later(*id)
+            || counts == Counts::WhatMayCome && gets_its_key(index, *id, profile)
     };
     let online = |id: &DeviceId| index.workers[id].takes_messages();
     if !left.iter().any(online) {
@@ -1743,6 +1765,31 @@ mod tests {
         bench.info(mac).online = false;
         let away = refused("mac is offline");
         assert_eq!(start(&bench, claude, &on(mac)), away);
+    }
+
+    #[test]
+    fn a_thread_waits_for_a_key_only_where_its_agent_was_asked_for() {
+        let mut bench = Bench::new();
+        let mac = bench.computer("mac", &[]);
+        let on = Where::Computer { id: mac };
+        let key = bench.profile("Key", None, &[]);
+        let start = |bench: &Bench| pick(&bench.index, bench.project, key, None, &on);
+        let is_missing = |bench: &Bench| start(bench).unwrap_err();
+        assert!(!is_missing(&bench).may_be_later());
+
+        let codex = Harness::Codex.slug().to_owned();
+        let kept = Kept::without_files(&Package::new("{}", ""));
+        let state = &mut bench.index.state;
+        state.extensions.insert(codex.clone(), kept);
+        state.agents_wanted.insert(codex);
+        assert!(!is_missing(&bench).may_be_later(), "it never gets the key");
+        bench.info(mac).agents.keys_lent.insert(key);
+        assert!(is_missing(&bench).may_be_later(), "it's on its way");
+        bench.info(mac).agents.refused.insert(key);
+        assert!(!is_missing(&bench).may_be_later(), "it doesn't work");
+        bench.info(mac).agents.refused.clear();
+        bench.info(mac).agents.profiles.insert(key);
+        assert_eq!(start(&bench), Ok(mac), "the device waits for its agent");
     }
 
     fn sign_ins_wanted(index: &Index) -> BTreeMap<DeviceId, ProfileId> {

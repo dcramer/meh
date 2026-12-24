@@ -90,7 +90,7 @@ fn could_change_any(news: &News) -> bool {
 fn could_change_a_mark(news: &News) -> bool {
     !matches!(
         news,
-        News::Load { .. } | News::Quota { .. } | News::Models { .. } | News::NewestAgents { .. }
+        News::Load { .. } | News::Quota { .. } | News::NewestAgents { .. }
     )
 }
 

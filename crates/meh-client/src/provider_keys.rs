@@ -426,6 +426,21 @@ pub fn how_many_on(state: &State, key: KeyId) -> String {
     }
 }
 
+pub fn how_many_listed_on(state: &State, key: KeyId, listed: &Shows<KeysModels>) -> String {
+    let on = state.keys.get(&key).map(|its| &its.models);
+    let listed = listed.here().into_iter().flat_map(|its| &its.families);
+    let mut all: Vec<_> = listed.flat_map(|family| &family.models).collect();
+    all.retain(|its| on.is_some_and(|on| on.contains(&its.is.id)));
+    format!("{} on", all.len())
+}
+
+pub fn cant_list(listed: &Shows<KeysModels>) -> bool {
+    match listed.here() {
+        Some(its) => its.families.is_empty() && its.trouble.is_some(),
+        None => matches!(listed.is(), Fresh::Failed(_)),
+    }
+}
+
 pub fn could_start_with(index: &Index, id: ProfileId) -> Option<ProfileId> {
     let state = &index.state;
     let mut all = state.with_the_same_key(id).into_iter();

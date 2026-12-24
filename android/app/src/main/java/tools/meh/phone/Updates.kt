@@ -89,12 +89,12 @@ internal fun UpdateRow(update: JSONObject) {
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(update.str("logo"), color = look.quiet)
-        NameAndVersion(update, "name", Type.control, look.text, Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(update.str("status"), style = Type.note, color = look.quiet, maxLines = 1)
-            if (stage == "done") Icon("circle-check", color = look.quiet)
-            else UpdateRing(stage, if (update.isNull("share")) null else update.getDouble("share").toFloat())
+        SharesItsRoom(Modifier.weight(1f), atTheEnd = true) {
+            NameAndVersion(update, "name", Type.control, look.text)
+            Text(update.str("status"), style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (stage == "done") Icon("circle-check", color = look.quiet)
+        else UpdateRing(stage, if (update.isNull("share")) null else update.getDouble("share").toFloat())
     }
 }
 

@@ -27,6 +27,7 @@ const MAY_FAIL_FOR_MS: u64 = 24 * 60 * 60 * 1000;
 pub(super) struct Asks {
     pub(super) newest_ms: Option<u64>,
     pub(super) runs_nothing: bool,
+    pub(super) isnt_installed: bool,
 }
 
 type Found = BTreeMap<What, Asks>;
@@ -169,6 +170,7 @@ fn of_the_devices_themselves(index: &Index, found: &mut Found) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum AgentIs {
     Failing { tries_again: bool },
+    NotInstalled,
     TryingAgain { is_asked: bool },
     LeftToYou,
     Unsure,
@@ -176,11 +178,16 @@ enum AgentIs {
 }
 
 fn agent_is(index: &Index, device: DeviceId, agent: Harness) -> AgentIs {
+    if !place::runs_agent(index, device, agent) {
+        return AgentIs::Fine;
+    }
     let state = index.device(device);
     let Some(its) = state.agent(agent).filter(|_| state.is_online()) else {
         return AgentIs::Unsure;
     };
-    let versions = index.workers.get(&device).map(|info| &info.agents.versions);
+    let there = index.workers.get(&device).map(|info| &info.agents);
+    let knows_wanted = there.is_some_and(|its| its.knows_wanted);
+    let versions = there.map(|its| &its.versions);
     let next = versions.and_then(|all| all.get(agent.reported_as())?.next.as_ref());
     let newest = index.newest_agents.get(agent.reported_as());
     let was_looked_for = newest.is_some_and(|its| its.as_of_ms > 0);
@@ -195,6 +202,11 @@ fn agent_is(index: &Index, device: DeviceId, agent: Harness) -> AgentIs {
         (Some(AgentUpdate::Soon), _) | (None, Presence::Coming) => AgentIs::Unsure,
         (None, Presence::Here) if !was_looked_for => AgentIs::Unsure,
         (None, Presence::Failed) if its.can_update => AgentIs::Failing { tries_again: true },
+        (None, Presence::Failed)
+            if place::should_have(index, device, agent) && !its.is_given && knows_wanted =>
+        {
+            AgentIs::NotInstalled
+        }
         _ => AgentIs::Fine,
     }
 }
@@ -204,7 +216,7 @@ pub(super) fn waits_ms(index: &Index, what: What) -> u64 {
         return 0;
     };
     match agent_is(index, failed_on, agent) {
-        AgentIs::Failing { tries_again: false } | AgentIs::LeftToYou => 0,
+        AgentIs::Failing { tries_again: false } | AgentIs::NotInstalled | AgentIs::LeftToYou => 0,
         _ => MAY_FAIL_FOR_MS,
     }
 }
@@ -218,12 +230,11 @@ pub(super) fn was_just_asked(index: &Index, what: What) -> bool {
 
 fn of_agents(index: &Index, found: &mut Found) {
     for failed_on in index.workers.keys().copied() {
-        let here = |agent: &Harness| place::runs_agent(index, failed_on, *agent);
-        for agent in index.state.agents().filter(here) {
-            if let AgentIs::Failing { .. } = agent_is(index, failed_on, agent) {
-                found
-                    .entry(What::FailedAgent { failed_on, agent })
-                    .or_default();
+        for agent in index.state.agents() {
+            let is = agent_is(index, failed_on, agent);
+            if matches!(is, AgentIs::Failing { .. } | AgentIs::NotInstalled) {
+                let asks = found.entry(What::FailedAgent { failed_on, agent });
+                asks.or_default().isnt_installed = is == AgentIs::NotInstalled;
             }
         }
     }

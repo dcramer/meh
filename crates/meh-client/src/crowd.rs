@@ -242,6 +242,7 @@ impl Crowd {
                     since_ms: 1,
                     is_put_off: false,
                     runs_nothing: false,
+                    isnt_installed: false,
                 });
             }
         }

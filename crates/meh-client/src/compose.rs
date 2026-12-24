@@ -417,19 +417,20 @@ fn about_its_agent(
     worker: DeviceId,
     profile: ProfileId,
     is_refused: bool,
+    waits_for_its_key: bool,
 ) -> Option<String> {
     let its = Some(index.device(worker)).filter(|its| its.is_online())?;
     let harness = index.state.profiles.get(&profile)?.harness;
     let (agent, computer) = (harness.name(), name(index, worker));
+    let is_coming = || format!("{computer} is still installing {agent}. That can take a minute.");
     match its.presence(harness) {
         Presence::Failed => {
             let why = its.agent(harness)?.why.as_ref()?;
             Some(format!("{agent} can't run on {computer} yet: {why}."))
         }
+        _ if waits_for_its_key => Some(is_coming()),
         Presence::Unknown if !is_refused => None,
-        Presence::Coming | Presence::Unknown => Some(format!(
-            "{computer} is still installing {agent}. That can take a minute."
-        )),
+        Presence::Coming | Presence::Unknown => Some(is_coming()),
         Presence::Here | Presence::ComingOrFailed | Presence::Absent => None,
     }
 }
@@ -480,11 +481,17 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start, now: u64) -> Opt
         let choice = start.choice(index, project);
         let model = choice.as_ref().map(|choice| &*choice.model);
         let refused = place::pick(index, project, profile, model, on).err();
+        let gets_its_key = |id| place::gets_its_key(index, id, profile);
+        let may_be_later = refused.as_ref().is_some_and(|why| why.may_be_later());
+        let waits_for_its_key = may_be_later && worker.is_some_and(gets_its_key);
+        let refused = refused.filter(|_| !waits_for_its_key);
         let about_its_agent = worker
             .filter(|id| place::runs(index, *id, project).is_ok())
             .filter(|id| place::can_start(index, *id, project).is_ok())
             .filter(|_| refused.is_none() || is_only_missing_a_sign_in(index, project, profile, on))
-            .and_then(|id| about_its_agent(index, id, profile, refused.is_some()));
+            .and_then(|id| {
+                about_its_agent(index, id, profile, refused.is_some(), waits_for_its_key)
+            });
         let refused = refused.map(|why| format!("{why}."));
         let is_out = || out_of_usage(index, project, start, now);
         if let Some(said) = about_its_agent.or(refused).or_else(is_out) {
@@ -1435,6 +1442,57 @@ mod tests {
         assert_eq!(said(&bench, &on_atlas).as_deref(), Some(coming));
         of(&mut bench, atlas).agents.installed = vec!["Claude Code".into()];
         assert_eq!(said(&bench, &on_atlas), None);
+    }
+
+    #[test]
+    fn one_whose_key_is_on_its_way_can_start() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        let project = bench.project;
+        let claude = add_profile(&mut bench, 1, "Claude");
+        let its = bench.index.state.profiles.get_mut(&claude).unwrap();
+        its.account = Account::key("sk-ant-4f2a");
+        let agent = Harness::ClaudeCode;
+        let mut info = WorkerInfo {
+            online: true,
+            ..WorkerInfo::default()
+        };
+        info.projects.has.insert(project);
+        info.agents.installing = Some(vec![agent.name().to_owned()]);
+        info.agents.failed_agents = Some(BTreeMap::new());
+        let atlas = add_computer(&mut bench, "atlas", info);
+        let on = Where::Computer { id: atlas };
+        let said = |bench: &Bench| {
+            let start = Start {
+                on: Some(on.clone()),
+                profile: Some(claude),
+                ..Start::default()
+            };
+            let as_picked = (project, Wanted::AS_PICKED);
+            let refused = signs_in_on(&bench.index, as_picked, claude, "", &on).err();
+            (notice(&bench.index, project, &start), refused)
+        };
+        let missing = "Claude isn't signed in on atlas";
+        assert_eq!(said(&bench).0, Some(format!("{missing}.")));
+        assert!(said(&bench).1.is_some());
+
+        let id = agent.slug().to_owned();
+        let kept = Kept::without_files(&Package::new("{}", ""));
+        bench.index.state.extensions.insert(id.clone(), kept);
+        bench.index.state.agents_wanted.insert(id);
+        assert!(said(&bench).1.is_some(), "it never gets the key");
+        let there = &mut bench.index.workers.get_mut(&atlas).unwrap().agents;
+        there.keys_lent.insert(claude);
+        let coming = "atlas is still installing Claude Code. That can take a minute.";
+        assert_eq!(said(&bench), (Some(coming.to_owned()), None));
+        for installed in [vec![agent.name().to_owned()], vec![]] {
+            let there = &mut bench.index.workers.get_mut(&atlas).unwrap().agents;
+            (there.installing, there.installed) = (Some(vec![]), installed);
+            assert_eq!(said(&bench), (Some(coming.to_owned()), None));
+        }
+        let there = &mut bench.index.workers.get_mut(&atlas).unwrap().agents;
+        there.refused.insert(claude);
+        assert_eq!(said(&bench).0, Some(format!("{missing}.")));
     }
 
     #[test]

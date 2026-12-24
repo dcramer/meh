@@ -2,7 +2,7 @@ use super::{lines::side_by_side, runs_on::ON_A_PAGE, why_not};
 use crate::{
     emblem,
     look::look,
-    rows::{Head, Row, group, section_of},
+    rows::{Head, Row, group, needs_you, section_of},
     shell::{At, Shell},
     ui::{self, Weight, sentence},
 };
@@ -10,7 +10,7 @@ use gpui_kit::*;
 use meh_client::connectors;
 use meh_link::api::{
     exports::GoesTo,
-    extensions::shown::{self, Button, Gets, Page},
+    extensions::shown::{self, Button, Gets, Page, Tone},
     work::{self, Key},
 };
 use meh_proto::extension::ExtensionId;
@@ -111,10 +111,25 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = vec![];
+        let agent = page.agent.as_ref();
+        if let Some((agent, needs)) = agent.and_then(|its| Some((its, its.needs.as_ref()?))) {
+            let words = format!("Add a {}", agent.pays_with);
+            let add = ui::button("add-what-it-needs", words, Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, window, cx| shell.set_up_agent(id, false, window, cx)),
+            );
+            let dot = (needs.tone == Tone::NeedsYou).then(|| needs_you(cx));
+            let row = Row::new(needs.words.clone()).show_some(dot);
+            rows.push(row.control(add).render(cx));
+        }
         if let Some(its) = &page.runs_on {
             let select = self.select_where(id, its, "runs-on", cx);
             let why_nowhere = its.why_nowhere.clone().unwrap_or_default();
-            let row = Row::new("Runs on").state(why_nowhere, cx);
+            let installs = agent.and_then(|its| its.installs.as_ref());
+            let installs = installs.filter(|its| its.tone == Tone::Working);
+            let installs = installs.map(|its| self.says_how_it_installs(its, cx));
+            let row = Row::new("Runs on")
+                .state(why_nowhere, cx)
+                .show_some(installs);
             rows.push(row.control(select).render(cx));
             rows.extend(self.rows_that_wait(its, ON_A_PAGE, cx));
         }

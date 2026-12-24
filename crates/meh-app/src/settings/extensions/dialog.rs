@@ -3,6 +3,7 @@ use crate::{
     look::look,
     names::{self, Named as _},
     over::{centred, scroll_bar},
+    setup::{TO_ADD_A_PROFILE, top_of_a_setup},
     shell::{At, Shell},
     ui::{self, Weight, sentence},
 };
@@ -52,6 +53,10 @@ impl Dialog {
         self.step = step;
         self.trouble = None;
         self.scroll = ScrollHandle::new();
+    }
+
+    fn adds_an_agent(&self) -> bool {
+        matches!(&self.step, Step::Add { asks, .. } if asks.adds_an_agent)
     }
 
     fn sets_up(&mut self) -> Option<&mut bool> {
@@ -234,8 +239,9 @@ impl Shell {
     }
 
     pub(in crate::settings) fn page_of_the_dialog(&self, cx: &App) -> Option<ExtensionId> {
-        let dialog = self.fields.extensions.dialog.as_ref()?;
-        let id = Some(dialog.id);
+        let dialog = self.fields.extensions.dialog.as_ref();
+        let id = dialog.map(|dialog| dialog.id);
+        let id = id.or(self.agent_being_set_up());
         id.filter(|id| self.is_there(At::ExtensionSettings(*id), cx))
     }
 
@@ -244,16 +250,20 @@ impl Shell {
     }
 
     pub fn follow_extension_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.fields.extensions.dialog.as_ref().map(|it| it.id) else {
-            return;
+        let Some(dialog) = &self.fields.extensions.dialog else {
+            return self.follow_agent_being_set_up(window, cx);
         };
+        let id = dialog.id;
+        let is_an_agent = dialog.adds_an_agent();
         let is_there = self.is_there(At::ExtensionSettings(id), cx);
         let page = self.follows_page_of(id);
         let once_added = match (page.is(), page.here()) {
             (Fresh::Now, Some(page)) => page.once_added,
-            (Fresh::Failed(_), _) => OnceAdded::Done,
+            (Fresh::Failed(_), _) if !is_an_agent => OnceAdded::Done,
             _ => OnceAdded::Waits,
         };
+        let has_its_agent =
+            page.is() == Fresh::Now && page.here().is_some_and(|page| page.agent.is_some());
         let Some(dialog) = &mut self.fields.extensions.dialog else {
             return;
         };
@@ -262,6 +272,10 @@ impl Shell {
                 is_adding: false, ..
             } => {}
             Step::Add { .. } if !is_there => {}
+            Step::Add { .. } if is_an_agent && has_its_agent => {
+                self.fields.extensions.dialog = None;
+                self.set_up_agent(id, true, window, cx);
+            }
             Step::Add { .. } => match once_added {
                 OnceAdded::SetsUp => dialog.shows(Step::SetUp { is_starting: false }),
                 OnceAdded::Waits => {}
@@ -418,8 +432,20 @@ impl Shell {
             )),
         };
         let size = window.viewport_size();
-        let height = HEIGHT.min(size.height - AROUND * 2.);
-        let top = TOP.min((size.height - height) / 2.);
+        let is_an_agent = dialog.adds_an_agent();
+        let (width, height, top, inset) = match is_an_agent {
+            true => {
+                let top = top_of_a_setup(size);
+                let height = TO_ADD_A_PROFILE.height.min(size.height - top - px(24.));
+                let width = TO_ADD_A_PROFILE.width.min(size.width - px(40.));
+                (width, height, top, px(20.))
+            }
+            false => {
+                let height = HEIGHT.min(size.height - AROUND * 2.);
+                let top = TOP.min((size.height - height) / 2.);
+                (WIDTH.min(size.width - AROUND * 2.), height, top, px(18.))
+            }
+        };
         let gutter = px(14.);
         let scroll = &dialog.scroll;
         let body = div()
@@ -449,9 +475,9 @@ impl Shell {
             .role(Role::Dialog)
             .aria_label(title.clone())
             .track_focus(&dialog.focus)
-            .w(WIDTH.min(size.width - AROUND * 2.))
+            .w(width)
             .h(height)
-            .p(px(18.))
+            .p(inset)
             .gap(px(6.))
             .child(
                 div()

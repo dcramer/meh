@@ -65,6 +65,7 @@ impl Home {
             since_ms: 5,
             is_put_off: false,
             runs_nothing: false,
+            isnt_installed: false,
         };
         self.index.todos.extend(whats.into_iter().map(todo));
     }
@@ -185,6 +186,33 @@ fn an_account_is_one_row_that_only_says_where_if_that_isnt_clear() {
         its.is_put_off = true;
     }
     assert_eq!(home.says(), on_atlas);
+}
+
+#[test]
+fn an_agent_that_isnt_there_yet_didnt_install() {
+    let mut home = Home::new(&["atlas", "forge"]);
+    let agent = Harness::Codex;
+    let [atlas, forge] = home.devices[..] else {
+        panic!("two devices");
+    };
+    home.wants([atlas, forge].map(|failed_on| What::FailedAgent { failed_on, agent }));
+    for (at, is_there) in [(atlas, true), (forge, false)] {
+        let mut info = WorkerInfo {
+            online: true,
+            ..WorkerInfo::default()
+        };
+        let its = &mut info.agents;
+        its.installing = Some(vec![agent.name().to_owned()]);
+        its.installed = vec![agent.name().to_owned(); usize::from(is_there)];
+        home.index.workers.insert(at, info);
+    }
+    home.index.todos[1].isnt_installed = true;
+    let not_installed = "forge didn't install Codex";
+    let updates = ("atlas didn't update Codex", "Review");
+    let both = said(&[updates, (not_installed, "Try again")]);
+    assert_eq!(home.says(), both);
+    home.index.workers.get_mut(&forge).unwrap().online = false;
+    assert_eq!(home.says(), said(&[updates, (not_installed, "Review")]));
 }
 
 #[test]

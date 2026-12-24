@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use meh_proto::{
-    extension::{self, Needs, fits},
+    extension::{self, Kept, Needs, fits},
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::Harness,
     skills::repository_of,
@@ -121,6 +121,9 @@ pub enum Change {
         extension: String,
         from: RunsOn,
         runs_on: RunsOn,
+    },
+    WantAgent {
+        extension: String,
     },
     AddSkills {
         repository: String,
@@ -333,6 +336,14 @@ impl Setting for Change {
                 from,
                 runs_on,
             } => runs_on.clone().choose(state, extension, from)?,
+            Self::WantAgent { extension } => {
+                let kept = state.extensions.get(extension);
+                let is_one = kept.is_some_and(Kept::is_an_agent) && state.has_on(extension);
+                if !is_one {
+                    return Err(CantSet::Gone("agent"));
+                }
+                state.agents_wanted.insert(extension.clone());
+            }
             Self::AddSkills { repository, group } => {
                 if state.skills.contains_key(repository) {
                     return Ok(());
@@ -451,6 +462,10 @@ impl Setting for Change {
                 let every = needs.map_or(EVERY_DEVICE, Needs::every);
                 let words = runs_on.words(state, every, needs.map(Needs::tag));
                 format!("changed where the extension {extension} runs: {words}")
+            }
+            Self::WantAgent { extension } => {
+                let agent = extension::name_of(extension);
+                format!("had the agent {agent} installed")
             }
             Self::AddSkills { repository, .. } => format!("added the skills of {repository}"),
             Self::RemoveSkills { repository } => format!("removed the skills of {repository}"),
