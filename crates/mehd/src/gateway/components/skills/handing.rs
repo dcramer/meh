@@ -30,7 +30,7 @@ fn uses(settings: &Settings, project: ProjectId, from: &SkillsFrom) -> bool {
             its.is_some_and(|its| its.connectors.contains(id))
         }
         SkillsFrom::Connector(Whose::Extension(id)) => {
-            settings.has_on(id.as_str()) && settings.has_tools_of(project, id.as_str())
+            settings.has_on(id.as_str()) && settings.uses(project, id.as_str())
         }
     }
 }

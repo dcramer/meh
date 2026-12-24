@@ -4,6 +4,7 @@ use super::{
 };
 use crate::harness::network::{listen, without_the_internet};
 use axum::http::request::Parts;
+use meh_link::shared::Whose;
 use meh_proto::extension::ours_in;
 use mehd::commands::{door::hold, stand_in};
 use std::{io::Write as _, ops::Deref, os::unix::fs::PermissionsExt, path::Path, process::Stdio};
@@ -534,17 +535,13 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
         })
     };
     let project = runs.remote.project;
-    let put_in = |group: Option<&str>| {
-        [Grouped::Project(project), Grouped::Device(device)].map(|of| {
-            Asks::Set(Change::Group {
-                of,
-                group: group.map(str::to_owned),
-            })
-        })
+    let used_here = |on| {
+        let whose = Whose::Extension(GITHUB.parse().unwrap());
+        [Asks::Set(Change::UseInProject { whose, project, on })]
     };
     for (what, why) in [
         ("off", "GitHub was removed from meh"),
-        ("group", "gh isn't for a device in a group"),
+        ("project", "gh is turned off for this project"),
         ("out", "GitHub is signed out in meh"),
         ("gone", ""),
     ] {
@@ -573,7 +570,7 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
         assert_eq!(heard.unwrap(), "one");
         match what {
             "off" => change(&app, [turned(false)]).await,
-            "group" => change(&app, put_in(Some("Work"))).await,
+            "project" => change(&app, used_here(false)).await,
             "out" => drop(app.ask(SignOutOfGitHub {}).await.unwrap()),
             _ => change(&app, [Asks::RemoveDevice(device)]).await,
         }
@@ -598,7 +595,7 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
                 change(&app, [turned(true)]).await;
                 sign_in(&runs.github, &app, &mut runs.news, &mut runs.index).await;
             }
-            "group" => change(&app, put_in(None).into_iter().rev()).await,
+            "project" => change(&app, used_here(true)).await,
             _ => sign_in(&runs.github, &app, &mut runs.news, &mut runs.index).await,
         }
         let may = async || {
@@ -610,7 +607,7 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_in_a_group_has_no_gh_at_all() {
+async fn a_device_in_a_group_has_no_gh_until_its_turned_on_there() {
     let runs = Runs::begins("/usr/bin/true".into()).await;
     let desk = &runs.remote.desk;
     let has_it = async || {
@@ -618,14 +615,47 @@ async fn a_device_in_a_group_has_no_gh_at_all() {
         desk.home().extensions().join("bin/gh").exists()
     };
     meh_testing::until(has_it, |has_it| *has_it).await;
-    let group = |group: Option<&str>| {
-        Asks::Set(Change::Group {
-            of: Grouped::Device(runs.remote.worker),
-            group: group.map(str::to_owned),
-        })
+    let theirs = runs.folder.join("theirs");
+    std::fs::create_dir(&theirs).unwrap();
+    let own = theirs.join(GH);
+    std::fs::write(&own, "#!/bin/sh\necho \"its own $1\"\n").unwrap();
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let app = &runs.remote.app;
+    let moves_to = async |group: &str| {
+        let moved = [
+            Grouped::Device(runs.remote.worker),
+            Grouped::Project(runs.remote.project),
+        ];
+        let moved = moved.map(|of| {
+            let group = Some(group.to_owned());
+            Asks::Set(Change::Group { of, group })
+        });
+        change(app, moved).await;
     };
-    change(&runs.remote.app, [group(Some("Work"))]).await;
+    moves_to("Work").await;
     meh_testing::until(has_it, |has_it| !has_it).await;
-    change(&runs.remote.app, [group(None)]).await;
+    let (went_well, out, _) = runs
+        .tells(&["there"], &[("PATH", theirs.to_str().unwrap())])
+        .await;
+    assert!(went_well && out == "its own there\n", "{out}");
+    let (went_well, _, error) = runs.tells(&["there"], &[]).await;
+    assert!(!went_well && error.contains("turned off for this project"));
+
+    let whose = Whose::Extension(GITHUB.parse().unwrap());
+    let state = &runs.remote.net.gateway.index().state;
+    let from = state.used_in(whose).unwrap().clone();
+    let mut used_in = from.clone();
+    used_in.turn_group("Work", true);
+    let turned_on = Change::UseIn {
+        whose,
+        from,
+        used_in,
+    };
+    change(app, [Asks::Set(turned_on)]).await;
+    meh_testing::until(has_it, |has_it| *has_it).await;
+    moves_to("Home").await;
+    meh_testing::until(has_it, |has_it| !has_it).await;
+    moves_to("Work").await;
     meh_testing::until(has_it, |has_it| *has_it).await;
 }

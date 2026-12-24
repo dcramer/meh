@@ -89,9 +89,9 @@ than the author's:
 - **Inside a [sandbox](/docs/sandbox/),** extension programs run inside the sandbox too, *except* **iOS Simulator** and **Android
   Emulator**, which always run on the host device as your user (and **Blender**, which cannot yet start inside a sandbox on
   macOS).
-- **Grouped devices:** workers assigned to any [group](/docs/profiles/#keeping-work-and-personal-apart) (such as Work) do not
-  receive extension CLI commands (such as `gh` or `sentry`) because those commands use a single gateway-wide sign-in rather than a
-  group-scoped one.
+- **Grouped devices:** a worker in a [group](/docs/profiles/#keeping-work-and-personal-apart) (such as Work) only receives the CLI
+  commands of extensions that are used in that group. GitHub's `gh` is off in every group until you turn it on there or for a
+  project, because its sign-in reaches every repository you can access.
 
 ## Making your own<a id="making-one" />
 

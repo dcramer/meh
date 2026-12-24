@@ -252,6 +252,22 @@ async fn a_run_ends_with_what_it_was_opened_for() {
     assert_eq!(runs.gets(THINGS).await, refused(CHANGED));
 
     let runs = Runs::begins().await;
+    runs.acme.says(THINGS, 200, None, "all");
+    let gateway = &runs.bench.gateway;
+    let project = gateway.index().threads[&runs.asks.thread].project;
+    let turns = |on| {
+        let whose = runs.acme.id.into();
+        let change = Change::UseInProject { whose, project, on };
+        gateway.set(change).unwrap();
+    };
+    turns(false);
+    let why = "acme is turned off for this project in meh. Change that under Settings > Extensions";
+    assert_eq!(runs.gets(THINGS).await, refused(why));
+    assert!(runs.acme.asked().is_empty());
+    turns(true);
+    assert_eq!(runs.gets(THINGS).await, (200, "all".to_owned()));
+
+    let runs = Runs::begins().await;
     runs.acme.signs_out().await;
     assert_eq!(
         runs.gets(THINGS).await,

@@ -18,8 +18,8 @@ events, alerts, and dashboards:
 - **MCP tools and skills:** connects agents to [Sentry's remote MCP server](https://mcp.sentry.dev/) through your gateway and
   exposes Sentry's skills (enable individual skills under **Settings > Skills**).
 - **`sentry` CLI:** meh downloads a hash-verified copy of Sentry's CLI (Linux and macOS) for agents to run locally, routing
-  authentication through your gateway. Workers assigned to a [group](/docs/profiles/#keeping-work-and-personal-apart) don't
-  receive the `sentry` command because it uses a single gateway-wide sign-in.
+  authentication through your gateway. If you turn Sentry off for a [group](/docs/profiles/#keeping-work-and-personal-apart), its
+  workers don't receive the `sentry` command either.
 - **Over time page:** adds an **Over time** usage and activity overview page inside Settings.
 
 ## Your threads as traces

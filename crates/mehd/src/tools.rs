@@ -742,7 +742,7 @@ impl HostCall for Arc<Tools> {
         })
     }
 
-    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Run, String>> {
+    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Option<Run>, String>> {
         let desk = self.desk().cloned();
         Box::pin(async move {
             let desk = desk.map_err(|problem| problem.to_string())?;

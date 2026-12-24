@@ -514,7 +514,7 @@ fn an_older_device_hears_what_it_can_read_and_never_more() {
     state.spell_out_where_its_used();
     let read = serde_json::to_value(its(&state)).unwrap();
     assert!(read.get("mixed").is_none(), "{read}");
-    let has = |name| state.has_tools_of(project(name), "own:acme");
+    let has = |name| state.uses(project(name), "own:acme");
     assert_eq!(ALL.map(has), [false, false, true, false, false]);
 }
 
@@ -551,13 +551,75 @@ fn extension(all: &mut All, id: &str, server: Value) -> ExtensionId {
 }
 
 #[test]
+fn one_with_only_a_command_is_off_in_every_group_until_its_turned_on_there() {
+    let mut all = All::new();
+    let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
+    let account = json!({
+        "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
+        "client": "c", "scopes": ["all"], "hosts": {"acme.dev": "Bearer"},
+        "commands": {"acme": {"version": "1.2.3", "get": get}},
+    });
+    let ours = json!({"api": 11, "name": "Acme", "account": account});
+    let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
+    let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+    all.state.extensions.insert("own:acme".to_owned(), kept);
+    let id: ExtensionId = "own:acme".parse().unwrap();
+    let has = |all: &All| {
+        let names = ALL.into_iter();
+        let names = names.filter(|name| all.state.uses(project(name), "own:acme"));
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(has(&all), [CALC, CHATS]);
+    let its = || Grouped::Project(project(CALC));
+    all.put_in(its(), Some("Home")).unwrap();
+    assert_eq!(has(&all), [CHATS], "also in a new group");
+
+    all.put_in(its(), None).unwrap();
+    all.turns(id, Group("Work"), true).unwrap();
+    assert_eq!(has(&all), ALL);
+    all.put_in(its(), Some("Home")).unwrap();
+    assert_eq!(has(&all), [WEB, API, CHATS, WORK_CHATS], "each on its own");
+    all.turns(id, Group("Home"), true).unwrap();
+    assert_eq!(has(&all), ALL);
+    let gone = RemoveProject {
+        project: project(API),
+    };
+    all.does(&gone).unwrap();
+    assert_eq!(has(&all), [WEB, CALC, CHATS, WORK_CHATS], "it's still on");
+
+    let used_in = all.state.used_in(id.into()).unwrap();
+    let mut said = serde_json::to_value(used_in).unwrap();
+    assert_eq!(
+        serde_json::from_value::<UsedIn>(said.clone()).unwrap(),
+        *used_in
+    );
+    let before_it = said["mixed"].as_object_mut().unwrap();
+    before_it.remove("besides_groups").unwrap();
+    let before_it: UsedIn = serde_json::from_value(said).unwrap();
+    assert!(!before_it.has_projects_in(Some(&"Another".to_owned())));
+    assert_eq!(used_in.words(&all.state), "Chats and all projects");
+
+    all.turns(id, Group("Work"), false).unwrap();
+    let words = |all: &All| all.state.used_in(id.into()).unwrap().words(&all.state);
+    assert_eq!(words(&all), "Chats and all projects, not Work");
+    all.turns(id, Group("Home"), false).unwrap();
+    assert!(all.state.extensions_used_in.is_empty(), "as it started");
+
+    all.turns(id, Projects, false).unwrap();
+    all.turns(id, Chats, true).unwrap();
+    assert_eq!(has(&all), [CHATS]);
+    all.turns(id, Projects, true).unwrap();
+    assert_eq!(has(&all), [WEB, CALC, CHATS, WORK_CHATS], "all is all");
+}
+
+#[test]
 fn an_extensions_tools_follow_the_same_rule_and_the_extension_stays_on() {
     let mut all = All::new();
     let server = json!({"acme": {"type": "http", "url": "https://mcp.acme.dev/mcp"}});
     let id = extension(&mut all, "own:acme", server);
     let has = |all: &All| {
         let names = ALL.into_iter();
-        let names = names.filter(|name| all.state.has_tools_of(project(name), "own:acme"));
+        let names = names.filter(|name| all.state.uses(project(name), "own:acme"));
         names.collect::<Vec<_>>()
     };
     assert_eq!(has(&all), ALL);
@@ -578,7 +640,7 @@ fn an_extensions_tools_follow_the_same_rule_and_the_extension_stays_on() {
 
     let panel = extension(&mut all, "own:panel", json!({}));
     let without_tools = all.turns(panel, Chats, false);
-    assert_eq!(without_tools, Err(CantSet::Gone("extension with tools")));
+    assert_eq!(without_tools, Err(CantSet::Gone("extension")));
 }
 
 #[test]

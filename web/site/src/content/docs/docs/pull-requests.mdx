@@ -50,9 +50,10 @@ repo's workflow pushes directly to `main`, agents can do that and wait for check
 - **Protect your main branch on GitHub.** In a worktree, meh tells agents when they may push to `main`, but GitHub branch
   protection is what actually enforces it. (In a [sandbox](/docs/sandbox/), meh enforces that an agent can only push its own
   branch in its own repository.)
-- **What `gh` can reach:** in a worktree on an ungrouped worker, agents can use `gh` with your GitHub sign-in across every
-  repository you can access. Workers in a [group](/docs/profiles/#keeping-work-and-personal-apart) (so a work worker can't touch
-  personal repositories) and threads in a [sandbox](/docs/sandbox/) don't get `gh`.
+- **What `gh` can reach:** in a worktree, agents can use `gh` with your GitHub sign-in across every repository you can access.
+  Workers in a [group](/docs/profiles/#keeping-work-and-personal-apart) don't get meh's `gh` until you turn GitHub on for that
+  group or one of its projects, and threads in a [sandbox](/docs/sandbox/) never do. A `gh` that a worker
+  has itself keeps its own sign-in.
 - **Confirm sign-in prompts carefully.** Only approve GitHub's OAuth screen when you just clicked **Sign in** yourself.
 - **Signing out** revokes meh's OAuth grant on GitHub itself, ending access on every gateway that used that GitHub sign-in (meh
   retries for up to 24 hours; if revocation fails, it warns you so you can revoke it in
@@ -63,7 +64,8 @@ repo's workflow pushes directly to `main`, agents can do that and wait for check
 
 In a **worktree**, meh's own clones, fetches, and `pr_open` pushes go through the gateway using your GitHub sign-in, restricted to
 that worker's projects and its threads' `meh/` branches. Commands an agent runs directly (`git push`) and any SSH or non-GitHub
-remote use the device's own Git sign-in, while `gh` routes through the gateway (ungrouped workers only).
+remote use the device's own Git sign-in, while `gh` routes through the gateway (in a group, only
+where GitHub is turned on).
 
 In a **sandbox**, agents have no `gh`, and both `pr_open` and `git push` route through the gateway with meh's GitHub sign-in,
 strictly limited to that thread's branch in its own repository.

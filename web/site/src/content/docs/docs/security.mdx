@@ -51,8 +51,8 @@ instructions without asking. How far a tricked agent gets depends on where it ru
 
 - **On a dedicated worker:** it can do anything your user can on that machine, use the worker's key to start subthreads or write
   to other threads in its projects, read any API or local connector keys lent to that worker, and push to its threads' `meh/`
-  branches. Unless the worker is in a group, it can also use `gh` with your GitHub sign-in across every repository you can reach
-  (and any Git sign-in already on that device always works).
+  branches. Unless the worker is in a group without GitHub, it can also use `gh` with your GitHub sign-in across every repository
+  you can reach (and any Git sign-in already on that device always works).
 - **On a computer that also has the desktop app or a script key:** it can read that client's key, which has full access to change
   settings, start threads, and open terminals on any of your devices, including the gateway, which holds every key.
 - **On the gateway itself:** if the gateway runs threads in a project that the tricked agent can write to, it can reach every key
@@ -65,8 +65,8 @@ Device tags and worktrees prevent accidental mistakes. They don't contain a tric
 - **Run agents where there's little to take:** a dedicated machine, a virtual machine, or a separate OS user. Keep only the
   desktop app on the computer you use daily. This helps the most.
 - **Turn off [Run threads](/docs/placement/#a-device-that-runs-no-threads) on the gateway** (on its page in **Settings > Devices**) if you have another worker for threads.
-- **Put workers in a [group](/docs/profiles/#keeping-work-and-personal-apart),** so each worker only gets its own projects and
-  never gets your shared `gh` sign-in.
+- **Put workers in a [group](/docs/profiles/#keeping-work-and-personal-apart),** so each worker only gets its own projects,
+  and your shared `gh` sign-in only where you turn GitHub on.
 - **Try the [sandbox](/docs/sandbox/)** on Mac or Linux to wall agents off from your files, keys and local network.
 - **Keep untrusted code off your workers,** use least-privilege API keys, and protect your main branch on GitHub.
 

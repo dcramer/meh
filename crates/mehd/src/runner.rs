@@ -78,7 +78,11 @@ pub trait HostCall: Send + Sync {
     ) -> Work<Result<Value, Refusal>> {
         Box::pin(async { Err("there's no such server".into()) })
     }
-    fn run_command(&self, _thread: ThreadId, _asked: AskToRun) -> Work<Result<Run, String>> {
+    fn run_command(
+        &self,
+        _thread: ThreadId,
+        _asked: AskToRun,
+    ) -> Work<Result<Option<Run>, String>> {
         Box::pin(async { Err("there's no such command".into()) })
     }
     fn call_done(&self, _thread: ThreadId, _call_id: CallId) {}

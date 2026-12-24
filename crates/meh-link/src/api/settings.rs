@@ -223,7 +223,7 @@ fn group_in(state: &State, typed: Option<&String>) -> Result<Option<String>, Can
 fn used_in_now(state: &State, whose: Whose) -> Result<&UsedIn, CantSet> {
     let what = match whose {
         Whose::Connector(_) => "connector",
-        Whose::Extension(_) => "extension with tools",
+        Whose::Extension(_) => "extension",
     };
     state.used_in(whose).ok_or(CantSet::Gone(what))
 }
@@ -527,7 +527,7 @@ impl Setting for Change {
 fn tools_of(state: &State, whose: Whose) -> String {
     match whose {
         Whose::Connector(id) => format!("the connector {}", state.connector_name(id)),
-        Whose::Extension(id) => format!("the tools of {id}"),
+        Whose::Extension(id) => format!("the extension {id}"),
     }
 }
 

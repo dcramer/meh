@@ -3,6 +3,7 @@ use axum::{
     body::{Body, Bytes},
     response::{IntoResponse, Response},
 };
+use meh_link::api::door::is_off_there;
 use meh_proto::id::ThreadId;
 use mehd::{
     commands::{AskToRun, Run},
@@ -82,7 +83,7 @@ impl Commanding {
         let its = format!("{}-", self.name);
         let desk = &self.remote.desk;
         let wanted = async || {
-            let mut all = commands_wanted(&desk.state()).into_iter();
+            let mut all = commands_wanted(&desk.state(), desk.own()).into_iter();
             all.find(|(_, root)| root.starts_with(&its))
         };
         let wanted = meh_testing::until(wanted, Option::is_some).await;
@@ -120,7 +121,8 @@ impl Commanding {
             name: self.name.to_owned(),
             ..AskToRun::default()
         };
-        self.remote.desk.run_command(self.thread, asked).await
+        let run = self.remote.desk.run_command(self.thread, asked).await?;
+        run.ok_or_else(|| is_off_there(self.name))
     }
 
     pub async fn tells(&self, args: &[&str], own: &[(&str, &str)]) -> (bool, String, String) {

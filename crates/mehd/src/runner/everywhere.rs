@@ -93,7 +93,7 @@ impl HostCall for OnlyFor {
         }
     }
 
-    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Run, String>> {
+    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Option<Run>, String>> {
         drop(asked);
         let why = match self.is_it(thread) {
             true => NO_COMMANDS,

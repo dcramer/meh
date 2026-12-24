@@ -159,8 +159,12 @@ impl Facts {
         }
     }
 
-    pub fn brings_tools(&self) -> bool {
-        self.tools.is_some()
+    pub fn starts_off_in_groups(&self) -> bool {
+        self.tools.is_none() && !self.commands.is_empty()
+    }
+
+    pub fn is_used_in_projects(&self) -> bool {
+        self.tools.is_some() || !self.commands.is_empty()
     }
 }
 

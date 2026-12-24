@@ -189,18 +189,19 @@ fn whats_on(source: &Source) -> String {
 fn extensions(index: &Index, project: ProjectId) -> impl Iterator<Item = ExtensionId> {
     let all = index.state.about_each();
     let its = index.state.projects.get(&project);
-    let on =
-        all.filter(move |(id, _)| index.state.has_on(id) && index.state.has_tools_of(project, id));
+    let on = all.filter(move |(id, _)| index.state.has_on(id) && index.state.uses(project, id));
     on.filter_map(move |(id, about)| {
         let id: ExtensionId = id.parse().ok()?;
-        let tools = about.tools.as_ref()?;
-        let has_its_account = !tools.needs_account || index.state.is_signed_in(id);
-        let brings_tools = tools.runs_a_program || has_its_account;
+        let is_signed_in = index.state.is_signed_in(id);
+        let tools = about.tools.as_ref();
+        let brings_tools =
+            tools.is_some_and(|its| its.runs_a_program || !its.needs_account || is_signed_in);
+        let brings_commands = !about.commands.is_empty() && is_signed_in;
         let used_in = index.state.used_in(id.into());
         let differs = used_in
             .zip(its)
             .is_some_and(|(used_in, its)| used_in.differs_in(project, its));
-        (brings_tools && !differs).then_some(id)
+        ((brings_tools || brings_commands) && !differs).then_some(id)
     })
 }
 

@@ -1,7 +1,7 @@
 use crate::shared::State;
 use meh_proto::{
     extension::{Commands, ExtensionId, ours_in},
-    id::{DeviceId, ThreadId},
+    id::{ProjectId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 
@@ -30,9 +30,15 @@ impl AskThroughDoor {
     }
 }
 
+pub fn is_off_there(command: &str) -> String {
+    format!(
+        "{command} is turned off for this project in meh. Change that under Settings > Extensions"
+    )
+}
+
 pub fn opened_for(
     state: &State,
-    device: DeviceId,
+    project: ProjectId,
     id: ExtensionId,
     command: &str,
 ) -> Result<String, String> {
@@ -40,10 +46,8 @@ pub fn opened_for(
     let kept = kept.ok_or_else(|| format!("{command} was removed from meh"))?;
     ours_in(&kept.manifest)?;
     let name = state.extension_name(id.as_str());
-    if !state.lends_to(device, id) {
-        return Err(format!(
-            "{command} isn't for a device in a group, since it reaches past the group's projects"
-        ));
+    if state.has_on(id.as_str()) && !state.uses(project, id.as_str()) {
+        return Err(is_off_there(command));
     }
     match state.drawn_for(id) {
         Some(opened_for) => Ok(opened_for),

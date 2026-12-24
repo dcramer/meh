@@ -3,6 +3,7 @@ use crate::{
     commands::{Around, AskToRun, METHOD, PAST_THE_DOOR, Run, door::hold, proxies, stand_in},
     problem::{Problem, Result},
 };
+use meh_link::api::door::is_off_there;
 use rustix::io::{FdFlags, fcntl_setfd};
 use serde_json::json;
 use std::{
@@ -14,7 +15,8 @@ const IS_SLOW_AFTER: Duration = Duration::from_secs(3);
 
 pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
     if args.iter().take(SIGNS_GIT_IN.len()).eq(SIGNS_GIT_IN) {
-        return signs_git_in_by_its_own(&name, &args);
+        let why = format!("this device has no {name} of its own to sign git in");
+        return runs_its_own(&name, &args, why);
     }
     let thread = Thread::of_this_process().ok_or_else(outside)?;
     let around = Around::of(|name| std::env::var(name).ok());
@@ -23,28 +25,27 @@ pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
         around,
     });
     let (tell, told) = mpsc::channel::<()>();
+    let its = name.clone();
     let says = std::thread::spawn(move || {
         if told.recv_timeout(IS_SLOW_AFTER) == Err(mpsc::RecvTimeoutError::Timeout) {
-            eprintln!("meh is getting {name}…");
+            eprintln!("meh is getting {its}…");
         }
     });
     let asked = thread.ask(METHOD, asked);
     drop(tell);
     let _ = says.join();
-    let run: Run = serde_json::from_value(asked?).map_err(std::io::Error::other)?;
+    let run: Option<Run> = serde_json::from_value(asked?).map_err(std::io::Error::other)?;
+    let Some(run) = run else {
+        return runs_its_own(&name, &args, is_off_there(&name));
+    };
     let held = hold(run.port, &run.key)?;
     fcntl_setfd(&held, FdFlags::empty()).map_err(std::io::Error::from)?;
     Err(started(run, args).exec().into())
 }
 
-fn signs_git_in_by_its_own(name: &str, args: &[OsString]) -> Result<()> {
+fn runs_its_own(name: &str, args: &[OsString], or_why: String) -> Result<()> {
     let path = std::env::var("PATH").unwrap_or_default();
-    let its = stand_in::somebodys_own(&path, name);
-    let its = its.ok_or_else(|| {
-        Problem::usage(format!(
-            "this device has no {name} of its own to sign git in"
-        ))
-    })?;
+    let its = stand_in::somebodys_own(&path, name).ok_or_else(|| Problem::usage(or_why))?;
     Err(Command::new(its).args(args).exec().into())
 }
 

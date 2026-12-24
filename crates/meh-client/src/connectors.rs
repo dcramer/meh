@@ -114,11 +114,15 @@ fn all_for(index: &Index, project: ProjectId) -> Vec<InAProject> {
     let extensions = state.about_each().filter(|(id, _)| state.has_on(id));
     let extensions = extensions.filter_map(|(id, its)| {
         let whose = Whose::Extension(id.parse().ok()?);
-        let leads_to = match its.tools.as_ref()?.host.clone() {
+        if !its.is_used_in_projects() {
+            return None;
+        }
+        let host = its.tools.as_ref().and_then(|tools| tools.host.clone());
+        let leads_to = match host {
             Some(host) => LeadsTo::Host(host),
             None => LeadsTo::Command("Extension".to_owned()),
         };
-        let is_on = state.has_tools_of(project, id);
+        let is_on = state.uses(project, id);
         let name = state.extension_name(id);
         Some((whose, name, leads_to, None, is_on))
     });

@@ -6,8 +6,11 @@ use super::{
     said::{all_but, but_not, some_of},
     setting::CantSet,
 };
-use crate::{place, servers::as_agents_know};
-use meh_proto::id::{ConnectorId, ProjectId};
+use crate::{
+    place::{self, may_run},
+    servers::as_agents_know,
+};
+use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +22,7 @@ pub struct UsedIn {
     pub chats: bool,
     pub projects: bool,
     chats_stay_off: bool,
+    groups_stay_off: bool,
     own: BTreeMap<ProjectId, bool>,
     groups: BTreeMap<String, InGroup>,
 }
@@ -56,6 +60,8 @@ struct Mixed {
     projects: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     chats_stay_off: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    besides_groups: Option<InGroup>,
     #[serde(default)]
     own: BTreeMap<ProjectId, bool>,
     #[serde(default)]
@@ -111,10 +117,13 @@ fn picked(own: &BTreeMap<ProjectId, bool>) -> impl Iterator<Item = ProjectId> {
 impl From<Said> for UsedIn {
     fn from(said: Said) -> Self {
         if let Some(its) = said.mixed {
+            let groups_stay_off = its.besides_groups.is_some();
+            let outside = its.besides_groups.unwrap_or_default();
             return Self {
-                chats: its.chats,
-                projects: its.projects,
+                chats: outside.chats.unwrap_or(its.chats),
+                projects: outside.projects.unwrap_or(its.projects),
                 chats_stay_off: its.chats_stay_off,
+                groups_stay_off,
                 own: its.own,
                 groups: its.groups,
             };
@@ -149,9 +158,10 @@ impl From<Said> for UsedIn {
 impl From<UsedIn> for Said {
     fn from(it: UsedIn) -> Self {
         let is_limited = !it.chats && !it.projects && picked(&it.own).next().is_none();
+        let is_plain = !it.chats_stay_off && !it.groups_stay_off;
         let mut groups = it.groups.iter();
         let (group, chats, projects, own) = match (groups.next(), groups.next()) {
-            (None, _) if !it.chats_stay_off => (None, it.chats, it.projects, it.own),
+            (None, _) if is_plain => (None, it.chats, it.projects, it.own),
             (
                 Some((
                     group,
@@ -162,12 +172,17 @@ impl From<UsedIn> for Said {
                     },
                 )),
                 None,
-            ) if is_limited && !it.chats_stay_off => {
+            ) if is_limited && is_plain => {
                 let picked = picked.iter().map(|project| (*project, true));
                 let own = picked.chain(it.own).collect();
                 (Some(group.clone()), *chats, *projects, own)
             }
             _ => {
+                let besides_groups = it.groups_stay_off.then(|| InGroup {
+                    chats: Some(it.chats),
+                    projects: Some(it.projects),
+                    picked: BTreeSet::new(),
+                });
                 return Self {
                     group: None,
                     project: None,
@@ -175,9 +190,10 @@ impl From<UsedIn> for Said {
                     projects: false,
                     own: BTreeMap::new(),
                     mixed: Some(Mixed {
-                        chats: it.chats,
-                        projects: it.projects,
+                        chats: it.chats && !it.groups_stay_off,
+                        projects: it.projects && !it.groups_stay_off,
                         chats_stay_off: it.chats_stay_off,
+                        besides_groups,
                         own: it.own,
                         groups: it.groups,
                     }),
@@ -226,6 +242,16 @@ impl UsedIn {
         chats: true,
         projects: true,
         chats_stay_off: false,
+        groups_stay_off: false,
+        own: BTreeMap::new(),
+        groups: BTreeMap::new(),
+    };
+
+    const OUTSIDE_GROUPS: Self = Self {
+        chats: true,
+        projects: true,
+        chats_stay_off: false,
+        groups_stay_off: true,
         own: BTreeMap::new(),
         groups: BTreeMap::new(),
     };
@@ -234,6 +260,7 @@ impl UsedIn {
         chats: false,
         projects: false,
         chats_stay_off: false,
+        groups_stay_off: false,
         own: BTreeMap::new(),
         groups: BTreeMap::new(),
     };
@@ -253,13 +280,23 @@ impl UsedIn {
     }
 
     pub fn has_chats_in(&self, group: Option<&String>) -> bool {
-        let its = group.and_then(|group| self.groups.get(group));
-        its.and_then(|its| its.chats).unwrap_or(self.chats)
+        let Some(group) = group else {
+            return self.chats;
+        };
+        let its = self.groups.get(group).and_then(|its| its.chats);
+        its.unwrap_or(self.has_by_default_in_groups(self.chats))
     }
 
     pub fn has_projects_in(&self, group: Option<&String>) -> bool {
-        let its = group.and_then(|group| self.groups.get(group));
-        its.and_then(|its| its.projects).unwrap_or(self.projects)
+        let Some(group) = group else {
+            return self.projects;
+        };
+        let its = self.groups.get(group).and_then(|its| its.projects);
+        its.unwrap_or(self.has_by_default_in_groups(self.projects))
+    }
+
+    fn has_by_default_in_groups(&self, outside: bool) -> bool {
+        outside && !self.groups_stay_off
     }
 
     fn own_of(&self, id: ProjectId, group: Option<&String>) -> Option<bool> {
@@ -324,6 +361,7 @@ impl UsedIn {
         self.chats = on && !stay_off;
         self.chats_stay_off = !on && stay_off;
         self.projects = on;
+        self.groups_stay_off = self.groups_stay_off && !on;
         self.forget_whats_said_twice();
     }
 
@@ -334,17 +372,23 @@ impl UsedIn {
     }
 
     pub fn turn_chats_in(&mut self, group: &str, on: bool) {
+        let by_default = self.has_by_default_in_groups(self.chats);
         let its = self.groups.entry(group.to_owned()).or_default();
-        let is_said = its.projects.is_some() || self.chats != on;
+        let is_said = its.projects.is_some() || by_default != on;
         its.chats = is_said.then_some(on);
         self.forget_whats_said_twice();
     }
 
     pub fn turn_group(&mut self, group: &str, on: bool) {
+        let by_default = self.has_by_default_in_groups(self.projects);
+        let with_chats = match self.projects {
+            true => self.chats,
+            false => !self.chats_stay_off,
+        };
         let its = self.groups.entry(group.to_owned()).or_default();
-        (its.chats, its.projects) = match (on, self.projects) {
+        (its.chats, its.projects) = match (on, by_default) {
             (true, true) => (None, None),
-            (true, false) => (Some(!self.chats_stay_off), Some(true)),
+            (true, false) => (Some(with_chats), Some(true)),
             (false, true) => (Some(false), Some(false)),
             (false, false) => (its.chats.filter(|on| !on), None),
         };
@@ -364,13 +408,19 @@ impl UsedIn {
 
     fn forget_whats_said_twice(&mut self) {
         let (chats, projects) = (self.chats, self.projects);
+        let stay_off = self.groups_stay_off;
         self.groups.retain(|_, its| {
-            let is_as_usual = its.chats.is_none_or(|on| on && chats)
-                && its.projects.is_none_or(|on| on && projects);
+            let is_as_usual = match stay_off {
+                true => !its.has_a_kind_on(),
+                false => {
+                    its.chats.is_none_or(|on| on && chats)
+                        && its.projects.is_none_or(|on| on && projects)
+                }
+            };
             !is_as_usual
         });
         let mut groups = self.groups.values();
-        if projects && !groups.any(|its| its.projects == Some(false)) {
+        if projects && !stay_off && !groups.any(|its| its.projects == Some(false)) {
             self.own.retain(|_, on| !*on);
         }
     }
@@ -506,15 +556,19 @@ impl UsedIn {
     fn said(&self, state: &State, on: bool) -> Vec<String> {
         let chats = on && self.chats && !self.projects;
         let chats = chats.then(|| "Chats".to_owned());
-        let groups = self.groups.iter().filter_map(|(group, its)| {
-            let differs = |kind: Option<bool>, all: bool| kind == Some(on) && all != on;
-            let has_chats = self.has_chats_in(Some(group));
+        let mut groups: BTreeSet<_> = self.groups.keys().cloned().collect();
+        if self.groups_stay_off {
+            groups.extend(place::groups(state));
+        }
+        let groups = groups.into_iter().filter_map(|group| {
+            let has_projects = self.has_projects_in(Some(&group));
+            let has_chats = self.has_chats_in(Some(&group));
             match (
-                differs(its.projects, self.projects),
-                differs(its.chats, self.chats),
+                has_projects == on && self.projects != on,
+                has_chats == on && self.chats != on,
             ) {
-                (true, true) => Some(group.clone()),
-                (true, false) if has_chats == on => Some(group.clone()),
+                (true, true) => Some(group),
+                (true, false) if has_chats == on => Some(group),
                 (true, false) => Some(format!("projects in {group}")),
                 (false, true) => Some(format!("chats in {group}")),
                 (false, false) => None,
@@ -590,19 +644,36 @@ impl State {
             Whose::Connector(id) => Some(&self.connectors.get(&id)?.used_in),
             Whose::Extension(id) => {
                 let its = self.about(id.as_str())?;
-                its.brings_tools().then(|| self.tools_used_in(id.as_str()))
+                its.is_used_in_projects()
+                    .then(|| self.extension_used_in(id.as_str()))
             }
         }
     }
 
-    fn tools_used_in(&self, extension: &str) -> &UsedIn {
-        const EVERYWHERE: &UsedIn = &UsedIn::EVERYWHERE;
-        self.extensions_used_in.get(extension).unwrap_or(EVERYWHERE)
+    fn extension_used_in(&self, extension: &str) -> &UsedIn {
+        let chosen = self.extensions_used_in.get(extension);
+        chosen.unwrap_or_else(|| self.where_it_starts(extension))
     }
 
-    pub fn has_tools_of(&self, project: ProjectId, extension: &str) -> bool {
+    fn where_it_starts(&self, extension: &str) -> &'static UsedIn {
+        let its = self.about(extension);
+        match its.is_some_and(|its| its.starts_off_in_groups()) {
+            true => const { &UsedIn::OUTSIDE_GROUPS },
+            false => const { &UsedIn::EVERYWHERE },
+        }
+    }
+
+    pub fn uses(&self, project: ProjectId, extension: &str) -> bool {
         let its = self.projects.get(&project);
-        its.is_some_and(|its| self.tools_used_in(extension).includes(project, its))
+        its.is_some_and(|its| self.extension_used_in(extension).includes(project, its))
+    }
+
+    pub fn is_used_on(&self, device: DeviceId, extension: &str) -> bool {
+        let Some(device) = self.devices.get(&device) else {
+            return false;
+        };
+        let mut all = self.projects.iter();
+        all.any(|(id, its)| may_run(device, its).is_ok() && self.uses(*id, extension))
     }
 
     pub fn connectors_only_for(&self, project: ProjectId) -> impl Iterator<Item = ConnectorId> {
@@ -619,8 +690,9 @@ impl State {
                 its.picked.remove(&project);
             }
         }
-        self.extensions_used_in
-            .retain(|_, used_in| *used_in != UsedIn::EVERYWHERE);
+        let mut all = std::mem::take(&mut self.extensions_used_in);
+        all.retain(|id, used_in| used_in != self.where_it_starts(id));
+        self.extensions_used_in = all;
     }
 
     pub(crate) fn use_in(&mut self, whose: Whose, used_in: UsedIn) -> Result<(), CantSet> {
@@ -632,7 +704,7 @@ impl State {
                     .entry(id)
                     .and_modify(|its| its.used_in = used_in);
             }
-            Whose::Extension(id) if used_in == UsedIn::EVERYWHERE => {
+            Whose::Extension(id) if used_in == *self.where_it_starts(id.as_str()) => {
                 self.extensions_used_in.remove(id.as_str());
             }
             Whose::Extension(id) => {

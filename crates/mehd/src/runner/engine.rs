@@ -1147,7 +1147,7 @@ impl Engine {
         self: &Arc<Self>,
         thread: ThreadId,
         asked: AskToRun,
-    ) -> Result<Run, String> {
+    ) -> Result<Option<Run>, String> {
         let (run_id, after_seq) = self.session_for_thread(thread);
         let call_id = MessageId::made_at(now_ms()).to_string();
         let info = PendingCallInfo {

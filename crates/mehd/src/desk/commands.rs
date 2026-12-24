@@ -355,8 +355,9 @@ impl Commands {
     }
 }
 
-pub fn all_wanted(state: &State) -> BTreeSet<(String, String)> {
+pub fn all_wanted(state: &State, device: DeviceId) -> BTreeSet<(String, String)> {
     let all = all_brought(state).into_iter();
+    let all = all.filter(|(_, its)| state.is_used_on(device, its.extension.as_str()));
     let all = all.filter_map(|(name, its)| {
         let folder = folder_of(state, its.extension.as_str());
         Some((folder, named(&name, &its.command, its.from.as_ref()?)))
@@ -375,10 +376,11 @@ impl Whose {
         let mut whose = Self::default();
         for (name, its) in all_brought(state) {
             let is_mehs = !is_own(its.extension.as_str());
-            let goes_first = is_mehs && opened_for(state, device, its.extension, &name).is_ok();
+            let is_used = state.is_used_on(device, its.extension.as_str());
+            let goes_first = is_mehs && is_used && state.drawn_for(its.extension).is_some();
             if !goes_first && stand_in::somebodys_own(path, &name).is_some() {
                 whose.theirs.insert(name);
-            } else if state.lends_to(device, its.extension) {
+            } else if is_used {
                 whose.ours.insert(name);
             }
         }
@@ -402,10 +404,11 @@ impl Desk {
 
     pub(super) fn has_commands_that_need_node(&self) -> bool {
         let state = self.state();
-        all_brought(&state).into_iter().any(|(name, its)| {
+        all_brought(&state).into_values().any(|its| {
             let needs_node =
                 matches!(&its.from, Some(From::Npm(npm)) if !npm.is_made_for_a_system());
-            needs_node && opened_for(&state, self.own(), its.extension, &name).is_ok()
+            let is_used = state.is_used_on(self.own(), its.extension.as_str());
+            needs_node && is_used && state.drawn_for(its.extension).is_some()
         })
     }
 
@@ -445,13 +448,26 @@ impl Desk {
         self.stand_ins()
     }
 
-    pub async fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Result<Run, String> {
+    pub async fn run_command(
+        &self,
+        thread: ThreadId,
+        asked: AskToRun,
+    ) -> Result<Option<Run>, String> {
         let AskToRun { name, around } = asked;
+        let project = self.0.worker.project(thread).map_err(say)?;
+        let is_off = |state: &State| {
+            let brought = all_brought(state).remove(&name);
+            let its = brought.map(|its| its.extension);
+            its.is_some_and(|id| state.has_on(id.as_str()) && !state.uses(project, id.as_str()))
+        };
+        if is_off(&self.state()) {
+            return Ok(None);
+        }
         let looks = || {
             let state = self.state();
             let brought = all_brought(&state).remove(&name);
             let brought = brought.ok_or_else(|| format!("{name} was removed from meh"))?;
-            let opened_for = opened_for(&state, self.own(), brought.extension, &name)?;
+            let opened_for = opened_for(&state, project, brought.extension, &name)?;
             Ok::<_, String>((state, brought, opened_for))
         };
         let (state, brought, opened_for) = looks()?;
@@ -502,12 +518,12 @@ impl Desk {
         let into = files.clone();
         let written = meh_telemetry::blocking(move || writes(&into, its)).await;
         written.map_err(say)?.map_err(say)?;
-        Ok(Run {
+        Ok(Some(Run {
             program,
             environment: brought.command.env(&filled_in),
             port,
             key,
-        })
+        }))
     }
 }
 
@@ -516,8 +532,13 @@ mod tests {
     use super::*;
     use crate::install::tests::{Shop, SignedBy};
     use flate2::{Compression, write::GzEncoder};
-    use meh_link::shared::SignedIn;
+    use meh_link::{
+        keys::DeviceKey,
+        pairing::DeviceKind,
+        shared::{Device, Project, SignedIn, UsedIn},
+    };
     use meh_proto::extension::{Kept, Package};
+    use meh_proto::id::ProjectId;
     use serde_json::{Map, json};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;
@@ -603,6 +624,26 @@ mod tests {
             let (ours, theirs) = (named(ours), named(theirs));
             assert_eq!(whose, Whose { ours, theirs });
         };
+        is(&state, &[], &[]);
+        let key = DeviceKey::generate().public();
+        let mut its = Device::new("atlas".to_owned(), DeviceKind::Computer, key);
+        its.group = Some("Work".to_owned());
+        state.devices.insert(device, its);
+        let of_the_group = Project {
+            group: Some("Work".to_owned()),
+            ..Project::default()
+        };
+        state.projects.insert(ProjectId::made_at(1), of_the_group);
+        state
+            .projects
+            .insert(ProjectId::made_at(2), Project::default());
+        is(&state, &[], &[]);
+        assert_eq!(all_wanted(&state, device), BTreeSet::new());
+        let turned_on = |id: &str| (id.to_owned(), UsedIn::default());
+        state.extensions_used_in.extend([turned_on("acme")]);
+        is(&state, &["acme"], &[]);
+        assert_eq!(all_wanted(&state, device).len(), 1);
+        state.extensions_used_in.extend([turned_on("own:git")]);
         is(&state, &["acme", "git"], &[]);
         for name in ["acme", "git"] {
             let theirs = folder.join(name);

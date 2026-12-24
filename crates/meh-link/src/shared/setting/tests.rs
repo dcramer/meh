@@ -674,20 +674,6 @@ fn the_first_that_brings_a_command_keeps_it() {
 }
 
 #[test]
-fn a_device_in_a_group_isnt_lent_your_way_into_github() {
-    let mut all = All::new();
-    let lent = |state: &State, device: DeviceId| {
-        ["github", "sentry", "own:github"].map(|id| state.lends_to(device, id.parse().unwrap()))
-    };
-    assert_eq!(lent(&all.state, all.device), [true; 3]);
-    let its = all.state.devices.get_mut(&all.device).unwrap();
-    its.group = Some("Work".to_owned());
-    assert_eq!(lent(&all.state, all.device), [false, true, true]);
-    let unknown = DeviceId::made_at(9);
-    assert_eq!(lent(&all.state, unknown), [false, true, true]);
-}
-
-#[test]
 fn two_people_who_change_different_things_both_keep_theirs() {
     let mut all = All::new();
     let project = all.project;

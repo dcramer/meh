@@ -136,10 +136,16 @@ fn where_its_tools_are(
     kept: &Kept,
     service: &Service,
 ) -> &'static str {
-    let waits = kept.needs_its_account() && service.wants_sign_in.is_some();
+    match kept.needs_its_account() && service.wants_sign_in.is_some() {
+        true => "",
+        false => where_its_used(state, id),
+    }
+}
+
+fn where_its_used(state: &State, id: ExtensionId) -> &'static str {
     match state.used_in(id.into()) == Some(&UsedIn::default()) {
-        true if !waits => EVERYWHERE,
-        _ => "",
+        true => EVERYWHERE,
+        false => "",
     }
 }
 
@@ -172,14 +178,8 @@ fn where_its_command_is(state: &State, id: ExtensionId, name: &str, its: &Servic
             format!("{} brings it", state.extension_name(another.as_str()))
         }
         _ if its.wants_sign_in.is_some() => String::new(),
-        _ if id.as_str() == GITHUB && is_grouped(state) => "Not in groups".to_owned(),
-        _ => EVERYWHERE.to_owned(),
+        _ => where_its_used(state, id).to_owned(),
     }
-}
-
-fn is_grouped(state: &State) -> bool {
-    let mut devices = state.devices.values();
-    devices.any(|its| its.group.is_some())
 }
 
 fn what_removing_does(index: &Index, id: ExtensionId, now_ms: u64) -> String {
@@ -320,21 +320,14 @@ mod tests {
         is(&mut index, id, WayIn::NotSignedIn);
         assert_eq!(says(&index, id), "", "nobody can use it yet");
         index.services.insert(id.to_string(), signed_in());
-        assert_eq!(says(&index, id), "In every project");
+        assert_eq!(says(&index, id), "", "where it's used says it");
+        let mut everywhere = index.clone();
+        let used_in = &mut everywhere.state.extensions_used_in;
+        used_in.insert(id.to_string(), UsedIn::default());
+        assert_eq!(says(&everywhere, id), "In every project");
         let mut removed = index.clone();
         removed.state.extensions_off.insert(id.to_string());
         assert!(Service::of(&removed, id).is_none());
-        for (group, where_it_is) in [(None, "In every project"), (Some("Work"), "Not in groups")] {
-            let mut index = index.clone();
-            let github = brings_acme(&mut index, GITHUB, 1, None);
-            index.state.extensions_off.insert("own:b".to_owned());
-            index.services.insert(github.to_string(), signed_in());
-            let key = DeviceKey::generate().public();
-            let mut device = Device::new("atlas".to_owned(), DeviceKind::Computer, key);
-            device.group = group.map(str::to_owned);
-            index.state.devices.insert(DeviceId::made_at(1), device);
-            assert_eq!(says(&index, github), where_it_is);
-        }
         is(&mut index, id, WayIn::Expired { who: None });
         assert_eq!(says(&index, id), "");
         let later = brings_acme(&mut index, "own:a", 2, None);

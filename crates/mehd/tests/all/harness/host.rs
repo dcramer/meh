@@ -128,7 +128,7 @@ impl HostCall for Meh {
         };
         Box::pin(async { Ok(answer) })
     }
-    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Run, String>> {
+    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Option<Run>, String>> {
         let folder = self.2.lock().unwrap().clone().unwrap();
         Box::pin(async move {
             let program = folder.join(&asked.name);
@@ -146,12 +146,12 @@ impl HostCall for Meh {
                 around: asked.around,
             };
             let Opened { port, key } = door::open(leads, None, ()).await?;
-            Ok(Run {
+            Ok(Some(Run {
                 program: program.to_string_lossy().into_owned(),
                 environment: BTreeMap::from([("ACME_BY".to_owned(), thread.to_string())]),
                 port,
                 key,
-            })
+            }))
         })
     }
     fn call(

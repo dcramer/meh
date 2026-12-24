@@ -42,9 +42,9 @@ fn may(view: &View, worker: DeviceId, asked: &AskThroughDoor) -> Allowed<String>
         url,
         ..
     } = asked;
-    runs_there(view, worker, *thread)?;
+    let project = runs_there(view, worker, *thread)?;
     let settings = &view.index().state;
-    let now = opened_for(settings, worker, *id, command)?;
+    let now = opened_for(settings, project, *id, command)?;
     if !place::is_chosen(view.index(), id.as_str(), worker) {
         return Err(format!("{command} isn't for this device in meh"));
     }

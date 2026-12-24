@@ -117,7 +117,7 @@ pub fn services_in(state: &State, project: ProjectId) -> impl Iterator<Item = Se
 
 fn is_used_in(state: &State, project: ProjectId, serving: &Serving) -> bool {
     let its = serving.source.extension();
-    its.is_none_or(|id| state.has_tools_of(project, id))
+    its.is_none_or(|id| state.uses(project, id))
 }
 
 fn has_its_account(state: &State, service: &Serving) -> bool {

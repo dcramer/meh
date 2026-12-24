@@ -95,7 +95,7 @@ impl Desk {
         let worker = self.worker();
         Ok(Used {
             code: code.chain(newest).collect(),
-            commands: commands::all_wanted(state),
+            commands: commands::all_wanted(state, self.own()),
             folders,
             threads: texts(worker.look_up(|reads| reads.open())?),
             without_a_worktree: texts(worker.look_up(|reads| reads.open_without_a_folder())?),

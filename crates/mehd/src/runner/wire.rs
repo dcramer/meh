@@ -722,7 +722,7 @@ pub enum HostRequest {
 pub enum HostReply {
     Tool { value: Value },
     Server { result: Result<Value, WireRefusal> },
-    Command { result: Result<Run, String> },
+    Command { result: Result<Option<Run>, String> },
     Error { message: String },
 }
 
