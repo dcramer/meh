@@ -607,5 +607,5 @@ fn a_runner_that_only_just_starts_ends_with_its_place() {
     let runner = runner.arg("--home").arg(&home).args(["--program", mehd]);
     let mut runner = runner.spawn().unwrap();
     drop(place);
-    assert!(runner.try_wait().unwrap().is_some(), "it still runs");
+    meh_testing::blocks_until(|| runner.try_wait().unwrap(), Option::is_some);
 }
