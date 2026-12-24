@@ -32,6 +32,7 @@ use crate::{
     usage::Usage,
     view,
     writing::{self, Writing},
+    you::You,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
@@ -49,14 +50,12 @@ use meh_client::{
     fence::Fence,
     files::{self, Linked, Opened},
     frames,
-    here::Here,
     link::{Following, Link, Network, Told, forget_this_app, needs_a_newer_mehd},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
     now_ms,
     outbox::is_starting,
     overview::Row,
-    returning::{Place, Returning, is_a_while_ago},
     said::{self, BlockRef, Opens},
     saving::Went,
     search::{Looking, Typed},
@@ -311,13 +310,7 @@ struct Actor {
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
     folded: Folded,
-    last: Last,
-    here: Here,
-    returning: Option<Returning>,
-    is_placed: bool,
-    was_seen: bool,
-    chose_ms: Option<u64>,
-    brings: Option<ThreadId>,
+    you: You,
     told_new: Option<Value>,
     large: Option<Large<ToApp>>,
     home: PathBuf,
@@ -350,9 +343,6 @@ struct Actor {
     outside: Outside,
     dirty: bool,
     notifications: Notifications,
-    in_front: bool,
-    covered: bool,
-    left_unread: Option<ThreadId>,
     look: Look,
     sign_ins: SignIns,
     savings: Savings,
@@ -418,13 +408,7 @@ impl Actor {
             fence: Arc::new(Mutex::new(Fence::raise())),
             lock: Lock::load(lock::file(&home)),
             folded: Folded::load(folded::file(&home)),
-            last: Last::load(last::file(&home)),
-            here: Here::default(),
-            returning: None,
-            is_placed: false,
-            was_seen: false,
-            chose_ms: None,
-            brings: None,
+            you: You::were_in(Last::load(last::file(&home))),
             told_new: None,
             large: None,
             savings: Savings::new(&home),
@@ -459,9 +443,6 @@ impl Actor {
             outside: Outside::default(),
             dirty: false,
             notifications: Notifications::default(),
-            in_front: false,
-            covered: false,
-            left_unread: None,
             look: Look::of(Theme::System, true),
             sign_ins: SignIns::default(),
         };
@@ -543,7 +524,7 @@ impl Actor {
     }
 
     fn is_looked_at(&self) -> bool {
-        self.in_front && !self.is_locked()
+        self.you.is_in_front() && !self.is_locked()
     }
 
     fn tell_lock(&mut self) {
@@ -693,7 +674,7 @@ impl Actor {
         used.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             let locks = after(self.lock.locks_in(Moment::now()));
-            let settles = after(self.here.says_in(Instant::now()));
+            let settles = after(self.you.says_in(Instant::now()));
             tokio::select! {
                 asked = asks.recv() => match asked {
                     Some(asked) => self.ask(asked),
@@ -712,7 +693,7 @@ impl Actor {
                 Some(it) = outcomes.came.recv() => self.page.came(it, &self.board),
                 it = comes(self.large.as_mut()) => self.came_for_the_panel(it),
                 _ = tick.tick(), if self.dirty => self.flush(),
-                _ = used.tick(), if self.in_front => self.a_minute_passes(),
+                _ = used.tick(), if self.you.is_in_front() => self.a_minute_passes(),
                 () = locks => {}
                 () = settles => {}
             }
@@ -831,70 +812,22 @@ impl Actor {
     }
 
     fn says_where_you_are(&mut self) {
-        let is_looked_at = self.is_looked_at();
-        self.was_seen |= is_looked_at;
-        let is_seen = is_looked_at && !self.covered;
-        let now = Instant::now();
-        self.here.shows(self.page.thread().filter(|_| is_seen), now);
-        if let Some(thread) = self.here.says(now) {
-            self.last.is_used(now_ms());
+        let (open, is_looked_at) = (self.page.thread(), self.is_looked_at());
+        let now = (Instant::now(), now_ms());
+        if let Some(thread) = self.you.says(open, is_looked_at, now) {
             self.board.says(SayHere {
                 thread: Some(thread),
             });
         }
     }
 
-    fn chooses(&mut self, thread: Option<ThreadId>) {
-        (self.chose_ms, self.returning, self.brings) = (Some(now_ms()), None, None);
-        if let Some(thread) = thread {
-            self.here.chooses(thread);
-        }
-    }
-
-    fn is_written_in(&mut self, thread: ThreadId) {
-        self.here.is_written_in(thread);
-        self.returning = None;
-    }
-
-    fn comes_back(&mut self) {
-        self.here.comes_back();
-        let chose = self.chose_ms;
-        let has_chosen = chose.is_some_and(|at_ms| !is_a_while_ago(at_ms, now_ms()));
-        if has_chosen || self.returning.is_some() {
-            return;
-        }
-        let left = self.last.left();
-        self.returning = left.and_then(|left| Returning::after(left, now_ms()));
-        if self.returning.is_some() {
-            self.news = None;
-        }
-    }
-
-    fn goes_away(&mut self) {
-        if !std::mem::take(&mut self.was_seen) {
-            return;
-        }
-        (self.chose_ms, self.returning) = (None, None);
-        if self.mock.is_none() {
-            let (index, open) = (&self.board.index, self.page.thread());
-            self.last.leaves(index, open, self.covered, now_ms());
-        }
-    }
-
     fn finds_your_place(&mut self) {
-        let is_ready = self.is_looked_at() && self.is_placed;
-        let Some(own) = self.own().filter(|_| is_ready) else {
+        let Some(own) = self.own().filter(|_| self.is_looked_at()) else {
             return;
         };
         let (from, now) = (self.page.thread(), Instant::now());
-        let to = Returning::goes_to(&mut self.returning, &self.board, own, from, now);
-        let Some(to) = to else { return };
-        let (thread, project) = match to {
-            Place::Thread(thread) => (Some(thread), None),
-            Place::New(project) => (None, Some(project)),
-        };
-        self.brings = thread;
-        self.tell(json!({"heard": "went_on", "thread": thread, "project": project, "from": from}));
+        let went = self.you.finds_your_place(&self.board, own, from, now);
+        self.tell_each(went);
     }
 
     fn flush(&mut self) {
@@ -922,7 +855,7 @@ impl Actor {
             self.notifications.history(),
             self.sign_ins.in_browser(),
             self.has_synced,
-            &self.last,
+            self.you.last(),
         );
         self.tell(view);
         let starting = self.starting.news(&self.board.index);
@@ -1050,9 +983,8 @@ impl Actor {
     }
 
     fn read_open(&mut self) {
-        let is_seen = self.is_looked_at() && !self.covered && self.standing == Standing::Online;
-        let open = self.page.thread().filter(|_| is_seen);
-        if let Some(thread) = open.filter(|thread| self.left_unread != Some(*thread)) {
+        let is_looked_at = self.is_looked_at() && self.standing == Standing::Online;
+        if let Some(thread) = self.you.reads(self.page.thread(), is_looked_at) {
             self.board.read(thread);
         }
     }
@@ -1109,8 +1041,7 @@ impl Actor {
         self.looking = Looking::default();
         self.copies.forget();
         self.handed.forgets();
-        (self.here, self.returning, self.brings) = (Here::default(), None, None);
-        (self.is_placed, self.chose_ms) = (false, None);
+        self.you.leaves_its_gateway();
         self.sign_ins = SignIns::default();
         self.offers = Offers::default();
         self.notifications.closes();
@@ -1142,7 +1073,7 @@ impl Actor {
         self.leaves_its_gateway();
         self.lock.turns_into(Lock::memory());
         self.folded = Folded::default();
-        self.last = Last::default();
+        self.you.remembers(Last::default());
         self.board.swap_stores(Stores::memory());
         self.copies.moves_to(self.board.local());
         let link = mock.link(self.runtime.clone());
@@ -1165,7 +1096,7 @@ impl Actor {
         self.copies.moves_to(self.board.local());
         self.lock.turns_into(Lock::load(lock::file(&self.home)));
         self.folded = Folded::load(folded::file(&self.home));
-        self.last = Last::load(last::file(&self.home));
+        self.you.remembers(Last::load(last::file(&self.home)));
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
         self.resume();
@@ -1217,9 +1148,7 @@ impl Actor {
                 match &news {
                     News::All { .. } => {
                         self.has_synced = true;
-                        if let Some(returning) = &mut self.returning {
-                            returning.has_a_fresh_list();
-                        }
+                        self.you.has_a_fresh_list();
                         self.set_standing(Standing::Online);
                     }
                     News::Alert { .. } | News::SignInAlert { .. } => {
@@ -1391,7 +1320,7 @@ impl Actor {
                 self.board.forgets();
                 self.lock.forget();
                 self.folded.forget();
-                self.last.forget();
+                self.you.forgets();
                 self.tell_drafts();
                 paired::forgets(&self.home);
                 if let Err(error) = reporting::forget(&self.home) {
@@ -1577,7 +1506,7 @@ impl Actor {
                     if let Of::Thread(thread) = of
                         && is_new
                     {
-                        self.is_written_in(thread);
+                        self.you.is_written_in(thread);
                     }
                     self.board.types(&of, &text);
                 }
@@ -1600,11 +1529,11 @@ impl Actor {
                 }
             }
             Ask::InFront => {
-                if !self.in_front {
-                    self.comes_back();
+                if self.you.comes_to_front(now_ms()) {
+                    self.news = None;
                 }
                 self.wakes();
-                (self.in_front, self.dirty) = (true, true);
+                self.dirty = true;
                 self.lock.is_back(Moment::now());
                 self.tell_lock();
                 self.looks_again();
@@ -1612,16 +1541,17 @@ impl Actor {
             }
             Ask::InBack => {
                 self.board.drafts().flush();
-                self.goes_away();
-                self.in_front = false;
+                let (index, open) = (&self.board.index, self.page.thread());
+                self.you
+                    .goes_to_back(index, open, self.mock.is_none(), now_ms());
                 self.lock.leaves(Moment::now());
                 self.screens.looks_away();
             }
             Ask::MayNotify { on } => self.notifications.may_ring(&self.board, on),
             Ask::RegisterPush { push } => self.notifications.registers(&self.board, push),
             Ask::FallsAsleep => {
-                if !self.in_front {
-                    (self.news, self.returning) = (None, None);
+                if self.you.falls_asleep() {
+                    self.news = None;
                     self.board.local().flush();
                 }
             }
@@ -1641,10 +1571,10 @@ impl Actor {
                 self.dirty = true;
             }
             Ask::Covered { on } => {
-                (self.covered, self.dirty) = (on, true);
-                self.left_unread = None;
+                self.you.covers(on);
+                self.dirty = true;
             }
-            Ask::Chose { thread } => self.chooses(thread),
+            Ask::Chose { thread } => self.you.chooses(thread, now_ms()),
             Ask::Leaving => {
                 self.board.finish_keeping();
                 let ear = self.ear.clone();
@@ -1656,22 +1586,13 @@ impl Actor {
             }
             Ask::Forget => return self.forgets(id),
             Ask::Open { thread } => {
-                self.left_unread = None;
-                let is_brought = self.brings.take() == Some(thread);
-                let is_new = self.page.thread() != Some(thread);
-                let was_placed = std::mem::replace(&mut self.is_placed, true);
-                if self.in_front && was_placed && is_new && !is_brought {
-                    self.chooses(Some(thread));
-                }
+                self.you.opens(thread, self.page.thread(), now_ms());
                 self.page.open(&self.board, thread, None);
                 self.waiting = None;
                 self.dirty = true;
             }
             Ask::Close => {
-                if self.in_front && self.page.thread().is_some() {
-                    self.chooses(None);
-                }
-                self.is_placed = true;
+                self.you.closes(self.page.thread(), now_ms());
                 self.page.close();
                 self.dirty = true;
             }
@@ -2148,17 +2069,14 @@ impl Actor {
             Wants::CopyBlock(block) => self.copy_block(of, block),
             Wants::SaveBlock(block) => self.save_block(of, block),
             Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
-            Wants::Place(_) => self.here.is_scrolled(Instant::now()),
-            Wants::Pressed | Wants::Key { .. } => {
-                self.here.is_used();
-                self.returning = None;
-            }
+            Wants::Place(_) => self.you.scrolls(Instant::now()),
+            Wants::Pressed | Wants::Key { .. } => self.you.uses(),
             Wants::Released(_) | Wants::Closable | Wants::System { .. } | Wants::Entered => {}
         }
     }
 
     fn go(&mut self, thread: ThreadId) {
-        self.chooses(Some(thread));
+        self.you.chooses(Some(thread), now_ms());
         self.tell(json!({"heard": "go", "thread": thread}));
     }
 
@@ -2314,7 +2232,7 @@ impl Actor {
                 return;
             }
             Does::Unread => {
-                self.left_unread = Some(thread);
+                self.you.leaves_unread(thread);
                 MarkUnread { thread }.into()
             }
             Does::Archive => {
@@ -2408,10 +2326,10 @@ impl Actor {
         let asks = listed.is_some_and(|listed| listed.summary.question.is_some());
         if files.is_empty() && asks {
             let replied = self.page.reply(&self.board, text);
-            self.is_written_in(thread);
+            self.you.is_written_in(thread);
             return self.reply(id, replied.map(|()| json!({"answered": true})));
         }
-        self.is_written_in(thread);
+        self.you.is_written_in(thread);
         let of = Of::Thread(thread);
         let written = match self.board.drafts().written(&of, text, files) {
             Ok(written) => written,
@@ -3085,237 +3003,6 @@ mod tests {
         assert_eq!(clock(), "05:01", "a zone it doesn't know changes nothing");
     }
 
-    fn went_elsewhere(bench: &mut Bench, thread: ThreadId, at_ms: u64) {
-        let last_here = Some(LastHere {
-            thread,
-            device: DeviceId::made_at(77),
-            at_ms,
-        });
-        bench.actor.told(Told::News(News::LastHere { last_here }));
-    }
-
-    fn was_away(bench: &mut Bench, minutes: u64) {
-        bench.ask(json!({"ask": "in_back"}));
-        let kept = json!({
-            "thread": bench.actor.page.thread(), "is_covered": bench.actor.covered,
-            "left_ms": now_ms() - minutes * 60_000, "used_ms": 1,
-        });
-        let file = last::file(&bench.home);
-        std::fs::write(&file, kept.to_string()).unwrap();
-        bench.actor.last = Last::load(file);
-        bench.heard();
-    }
-
-    fn reconnects(bench: &mut Bench) {
-        let index = Box::new(Index::clone(&bench.actor.board.index));
-        bench.actor.told(Told::News(News::All { index }));
-    }
-
-    fn went_on(bench: &mut Bench) -> Option<(Value, Value)> {
-        bench.flush();
-        let heard = bench.heard().into_iter();
-        let mut went = heard.filter(|said| said["heard"] == "went_on");
-        went.next()
-            .map(|said| (said["thread"].clone(), said["from"].clone()))
-    }
-
-    fn follows(bench: &mut Bench) -> Option<(Value, Value)> {
-        reconnects(bench);
-        went_on(bench)
-    }
-
-    fn with_two_threads() -> (Bench, ThreadId, ThreadId) {
-        let mut bench = bench();
-        let (own, other) = (bench.thread(None), ThreadId::made_at(5));
-        let listed = bench.actor.board.index.threads[&own].clone();
-        let index = &mut bench.actor.board.index;
-        index.beneath(|index| index.threads.insert(other, listed));
-        bench.ask(json!({"ask": "open", "thread": own}));
-        bench.ask(json!({"ask": "in_front"}));
-        went_elsewhere(&mut bench, other, 2);
-        (bench, own, other)
-    }
-
-    #[test]
-    fn a_phone_opens_what_you_used_elsewhere_once_you_were_away_for_a_while() {
-        let (mut bench, own, other) = with_two_threads();
-        let went = Some((json!(other), json!(own)));
-        assert_eq!(follows(&mut bench), None, "you're using it");
-        was_away(&mut bench, 29);
-        bench.ask(json!({"ask": "in_front"}));
-        assert_eq!(follows(&mut bench), None, "you were just here");
-
-        was_away(&mut bench, 31);
-        bench.ask(json!({"ask": "in_front"}));
-        assert_eq!(went_on(&mut bench), None, "its list is an old one");
-        assert_eq!(follows(&mut bench), went);
-        assert_eq!(follows(&mut bench), None, "once");
-        bench.ask(json!({"ask": "open", "thread": other}));
-        let later = Instant::now() + Duration::from_secs(60);
-        assert_eq!(bench.actor.here.says_in(later), None, "it opened it itself");
-        bench.ask(json!({"ask": "chose", "thread": other}));
-        assert!(bench.actor.here.says_in(later).is_some(), "you did too");
-        bench.ask(json!({"ask": "open", "thread": own}));
-
-        was_away(&mut bench, 31);
-        bench.ask(json!({"ask": "draft", "key": own, "text": "Half a rep"}));
-        bench.ask(json!({"ask": "in_front"}));
-        assert_eq!(follows(&mut bench), None, "you were writing");
-    }
-
-    #[test]
-    fn a_phone_stays_where_you_chose_to_go() {
-        let (mut bench, own, other) = with_two_threads();
-        let same = json!({"ask": "chose", "thread": own});
-        let link = json!({"ask": "open_link", "url": format!("meh://thread/{own}")});
-        for (chosen, at) in [
-            (same.clone(), "a notification of the open thread"),
-            (link, "a link to it"),
-            (json!({"ask": "close"}), "the settings"),
-            (json!({"ask": "open", "thread": other}), "another thread"),
-        ] {
-            bench.ask(json!({"ask": "open", "thread": own}));
-            was_away(&mut bench, 31);
-            bench.ask(json!({"ask": "in_front"}));
-            bench.ask(chosen);
-            assert_eq!(follows(&mut bench), None, "{at}");
-        }
-
-        bench.ask(json!({"ask": "open", "thread": own}));
-        was_away(&mut bench, 31);
-        bench.ask(same);
-        bench.ask(json!({"ask": "in_front"}));
-        assert_eq!(
-            follows(&mut bench),
-            None,
-            "you tapped before it was in front"
-        );
-
-        was_away(&mut bench, 31);
-        bench.ask(json!({"ask": "in_front"}));
-        assert!(follows(&mut bench).is_some(), "that was the last time");
-
-        was_away(&mut bench, 31);
-        bench.actor.chooses(Some(own));
-        bench.actor.chose_ms = Some(now_ms() - 31 * 60_000);
-        bench.ask(json!({"ask": "in_front"}));
-        assert!(follows(&mut bench).is_some(), "you never unlocked it then");
-    }
-
-    #[test]
-    fn a_screen_thats_made_again_isnt_your_choice() {
-        let (mut bench, _, other) = with_two_threads();
-        bench.ask(json!({"ask": "close"}));
-        was_away(&mut bench, 31);
-        bench.ask(json!({"ask": "in_front"}));
-        bench.ask(json!({"ask": "close"}));
-        assert_eq!(follows(&mut bench), Some((json!(other), Value::Null)));
-
-        was_away(&mut bench, 31);
-        bench.ask(json!({"ask": "in_front"}));
-        bench.ask(json!({"ask": "chose"}));
-        bench.ask(json!({"ask": "close"}));
-        assert_eq!(follows(&mut bench), None, "you went to the settings");
-    }
-
-    #[test]
-    fn a_locked_phone_follows_you_once_its_unlocked() {
-        let (mut bench, own, other) = with_two_threads();
-        bench.ask(json!({"ask": "choose_lock", "on": true}));
-        was_away(&mut bench, 31);
-        bench.ask(json!({"ask": "lock"}));
-        bench.ask(json!({"ask": "in_front"}));
-        assert_eq!(follows(&mut bench), None);
-        bench.ask(json!({"ask": "in_back"}));
-        bench.ask(json!({"ask": "unlock"}));
-        bench.ask(json!({"ask": "in_front"}));
-        let went = Some((json!(other), json!(own)));
-        assert_eq!(
-            went_on(&mut bench),
-            went,
-            "asking for your face isn't leaving"
-        );
-    }
-
-    #[test]
-    fn leaving_the_demo_brings_back_when_you_left() {
-        let (mut bench, own, _) = with_two_threads();
-        bench.ask(json!({"ask": "in_back"}));
-        let left = bench.actor.last.left();
-        assert!(left.is_some());
-        bench.actor.enter_mock(None, None, true);
-        assert_eq!(bench.actor.last.left(), None);
-        bench.actor.exit_mock(None);
-        assert_eq!(bench.actor.last.left(), left);
-        assert_eq!(bench.actor.last.thread(), Some(own));
-    }
-
-    #[test]
-    fn a_phone_that_was_closed_opens_the_thread_it_had() {
-        let mut bench = bench();
-        let thread = bench.thread(None);
-        bench.ask(json!({"ask": "open", "thread": thread}));
-        bench.ask(json!({"ask": "in_front"}));
-        bench.ask(json!({"ask": "in_back"}));
-        bench.actor.last = Last::load(last::file(&bench.home));
-        let last = |bench: &mut Bench| {
-            bench.flush();
-            let mut heard = bench.heard().into_iter();
-            heard.find(|said| said["heard"] == "view").expect("a view")["last"].clone()
-        };
-        let is = json!({"thread": thread, "covered": false});
-        assert_eq!(last(&mut bench), is);
-        bench
-            .actor
-            .board
-            .index
-            .beneath(|index| index.threads.clear());
-        let is_gone = json!({"thread": null, "covered": false});
-        assert_eq!(last(&mut bench), is_gone, "a new thread, then");
-        bench.actor.last.forget();
-        assert_eq!(last(&mut bench), Value::Null, "you were never here");
-    }
-
-    #[test]
-    fn a_phone_opens_a_new_thread_once_the_one_it_had_was_archived() {
-        let (mut bench, own, _) = with_two_threads();
-        bench
-            .actor
-            .told(Told::News(News::LastHere { last_here: None }));
-        was_away(&mut bench, 31);
-        let project = bench.actor.board.index.threads[&own].project;
-        let index = &mut bench.actor.board.index;
-        index.beneath(|index| {
-            let shared = meh_link::shared::Project::default();
-            index.state.projects.insert(project, shared);
-            let summary = &mut index.threads.get_mut(&own).unwrap().summary;
-            summary.archived = Some(meh_proto::event::Archived::Merged);
-        });
-        bench.ask(json!({"ask": "in_front"}));
-        reconnects(&mut bench);
-        bench.flush();
-        let went = json!({"heard": "went_on", "thread": null, "project": project, "from": own});
-        assert!(bench.heard().contains(&went));
-        bench.ask(json!({"ask": "close"}));
-        bench.ask(json!({"ask": "in_back"}));
-        assert_eq!(bench.actor.last.thread(), None, "it doesn't open it again");
-    }
-
-    #[test]
-    fn the_gateway_knows_when_the_phone_sleeps() {
-        let mut bench = bench();
-        bench.ask(json!({"ask": "in_front"}));
-        assert!(bench.actor.news.is_some());
-        bench.ask(json!({"ask": "falls_asleep"}));
-        assert!(bench.actor.news.is_some(), "it came back in time");
-        bench.ask(json!({"ask": "in_back"}));
-        assert!(bench.actor.news.is_some(), "it still rings for a while");
-        bench.ask(json!({"ask": "falls_asleep"}));
-        assert!(bench.actor.news.is_none());
-        bench.ask(json!({"ask": "in_front"}));
-        assert!(bench.actor.news.is_some());
-    }
-
     #[test]
     fn skills_come_from_the_gateway_for_a_new_thread_and_for_an_open_one() {
         let mut bench = bench();
@@ -3499,30 +3186,6 @@ mod tests {
         assert_eq!(bench.on_disk("new").as_deref(), Some("Then this"));
         Outbox::open(folder).forget_all();
         assert_eq!(waits(&bench.home).0, 0, "it's taken over only once");
-    }
-
-    #[test]
-    fn a_thread_you_see_is_read_once_and_one_behind_the_sidebar_isnt() {
-        let mut bench = bench();
-        let thread = bench.thread(None);
-        bench.show(thread);
-        let is_read = |bench: &mut Bench, seq| {
-            bench.actor.board.index.beneath(|index| {
-                let listed = index.threads.get_mut(&thread);
-                listed.expect("it's there").summary.unread = Some(seq);
-            });
-            bench.flush();
-            !bench.is_unread(thread)
-        };
-        assert!(!is_read(&mut bench, 1), "the app isn't in front");
-        bench.ask(json!({"ask": "covered", "on": true}));
-        bench.ask(json!({"ask": "in_front"}));
-        assert!(!is_read(&mut bench, 1), "the sidebar is over it");
-        bench.ask(json!({"ask": "covered", "on": false}));
-        assert!(is_read(&mut bench, 1));
-        assert!(is_read(&mut bench, 4), "what came since");
-        bench.ask(json!({"ask": "in_back"}));
-        assert!(!is_read(&mut bench, 5));
     }
 
     #[test]
@@ -3999,34 +3662,6 @@ mod tests {
     }
 
     #[test]
-    fn an_open_thread_you_mark_as_unread_stays_so_until_you_come_back_to_it() {
-        let mut bench = bench();
-        let thread = showing(&mut bench, &json!([]));
-        bench.actor.standing = Standing::Online;
-        bench.ask(json!({"ask": "in_front"}));
-        let marks = |bench: &mut Bench, what: &str| {
-            bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": what}}));
-            bench.flush();
-        };
-        marks(&mut bench, "unread");
-        assert!(bench.is_unread(thread));
-        let shown = &viewed(&mut bench)["threads"][thread.to_string()];
-        assert_eq!(
-            shown["marks"],
-            json!({"do": "read", "words": "Mark as read"})
-        );
-        marks(&mut bench, "read");
-        assert!(!bench.is_unread(thread));
-        marks(&mut bench, "unread");
-        bench.ask(json!({"ask": "covered", "on": true}));
-        bench.flush();
-        assert!(bench.is_unread(thread));
-        bench.ask(json!({"ask": "covered", "on": false}));
-        bench.flush();
-        assert!(!bench.is_unread(thread));
-    }
-
-    #[test]
     fn stopping_a_thread_sends_a_stop_command_and_reports_if_that_fails() {
         let mut bench = bench();
         let thread = showing(&mut bench, &json!([]));
@@ -4155,7 +3790,7 @@ mod tests {
     fn what_an_agent_has_open_is_followed_while_you_see_its_card() {
         let mut bench = bench();
         showing(&mut bench, &json!([]));
-        bench.actor.in_front = true;
+        bench.actor.you.comes_to_front(now_ms());
         bench.actor.settle();
         assert_eq!(bench.actor.screens.of(), None);
 
@@ -4347,4 +3982,5 @@ mod tests {
     mod panel;
     mod sign_ins;
     mod writing;
+    mod you;
 }

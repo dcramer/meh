@@ -27,6 +27,7 @@ mod todos;
 mod usage;
 mod view;
 mod writing;
+mod you;
 
 pub use phone::{Ear, Phone};
 pub use screens::Eye;
