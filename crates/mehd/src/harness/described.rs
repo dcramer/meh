@@ -3,7 +3,11 @@ use meh_proto::{
     extension::{Agent, Installed, Provider},
     profile::{Account, Harness},
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Described(Arc<BTreeMap<Harness, Agent>>);
@@ -52,6 +56,12 @@ impl Described {
     pub fn that_run_as_it_is(&self) -> impl Iterator<Item = Harness> {
         let all = self.0.iter().filter(|(_, its)| its.local.is_some());
         all.map(|(of, _)| *of)
+    }
+
+    pub fn folders_of_the_person(&self) -> BTreeSet<PathBuf> {
+        let all = NATIVE.iter().map(|its| its.of);
+        let all = all.chain(self.that_run_as_it_is());
+        all.map(|of| self.accounts(of).settings_folder()).collect()
     }
 
     pub fn programs(&self) -> BTreeMap<Harness, Installed> {

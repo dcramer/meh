@@ -1549,6 +1549,8 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
                 stays_bytes: 0,
             };
             taken.extensions.insert("ios-simulator".to_owned(), phone);
+            taken.sessions_bytes = 700_000_000;
+            taken.output_bytes = 400_000_000;
             ThreadLoad {
                 thread,
                 cpu_percent: Some((11 / (i + 1)) as u8),
@@ -1582,9 +1584,11 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
         threads,
         own: Some(Own {
             repositories_bytes: 160_000_000,
-            conversations_bytes: 950_000_000,
+            conversations_bytes: 3_000_000_000,
+            output_bytes: 2_700_000_000,
+            sessions_bytes: 6_100_000_000,
             agents_bytes: 1_500_000_000,
-            accounts_bytes: 230_000_000,
+            accounts_bytes: 6_330_000_000,
             updates_bytes: 750_000_000,
             other_bytes: 20_000_000,
             ..Own::default()

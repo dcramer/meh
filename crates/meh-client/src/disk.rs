@@ -70,13 +70,23 @@ pub fn breakdown(index: &Index, report: &LoadReport) -> Breakdown {
         Part::new("Files", files, "What was sent to threads"),
         Part::new(
             "Conversations",
-            own.conversations_bytes,
-            "Threads and their output",
+            own.conversations_bytes.saturating_sub(own.output_bytes),
+            "Messages and steps",
+        ),
+        Part::new(
+            "Output",
+            own.output_bytes,
+            "What steps returned, and pictures",
+        ),
+        Part::new(
+            "Agent sessions",
+            own.sessions_bytes,
+            "What agents keep per thread",
         ),
         Part::new("Agents", own.agents_bytes, "The agents that meh installed"),
         Part::new(
             "Accounts",
-            own.accounts_bytes,
+            own.accounts_bytes.saturating_sub(own.sessions_bytes),
             "What agents keep per account",
         ),
         Part::new(
@@ -131,12 +141,12 @@ pub(crate) fn how_it_is(listed: &Listed, now_ms: u64) -> String {
     }
 }
 
-pub(crate) fn when_it_goes(its: &ThreadLoad, now_ms: u64) -> String {
-    match its.goes_at_ms {
-        None => "Stays".to_owned(),
-        Some(at_ms) if at_ms <= now_ms => "Goes next".to_owned(),
-        Some(at_ms) => format!("Goes in {}", span(at_ms - now_ms)),
-    }
+pub(crate) fn when_it_goes(its: &ThreadLoad, now_ms: u64) -> Option<String> {
+    let at_ms = its.goes_at_ms?;
+    Some(match at_ms <= now_ms {
+        true => "worktree goes next".to_owned(),
+        false => format!("worktree goes in {}", span(at_ms - now_ms)),
+    })
 }
 
 fn because(why: Why) -> &'static str {
@@ -267,9 +277,11 @@ mod tests {
         let own = Own {
             worktrees_bytes: 10 * GB,
             conversations_bytes: 5 * GB,
+            output_bytes: 4 * GB,
+            sessions_bytes: 8 * GB,
             agents_bytes: 7 * GB,
             updates_bytes: 3 * GB,
-            accounts_bytes: 2 * GB,
+            accounts_bytes: 10 * GB,
             repositories_bytes: 400_000,
             other_bytes: GB / 2,
         };
@@ -279,20 +291,20 @@ mod tests {
             ..LoadReport::default()
         };
         let wanted = [
-            "Used by meh 85 GB",
+            "Used by meh 93 GB",
             "Worktrees 60 GB",
+            "Agent sessions 8.0 GB",
             "Agents 7.0 GB",
             "A 6.0 GB",
-            "Conversations 5.0 GB",
-            "Updates 3.0 GB",
-            "Other 3.5 GB",
+            "Output 4.0 GB",
+            "Other 7.5 GB",
         ];
         assert_eq!(told(&report), wanted);
         let other = breakdown(&with_extensions(Index::default()), &report)
             .parts
             .pop()
             .unwrap();
-        let holds = "Accounts 2.0 GB, B 1.0 GB and 500 MB of small things";
+        let holds = "Updates 3.0 GB, Accounts 2.0 GB, Conversations 1.0 GB, B 1.0 GB and 500 MB of small things";
         assert_eq!(other.holds, holds);
 
         report.own = None;
@@ -316,9 +328,14 @@ mod tests {
         });
         let pinned = bench.thread("Main work", |it| it.last_active_ms = NOW - HOUR);
         let gb = |size| Taken::by_a_worktree(size * GB);
+        let with_a_record = Taken {
+            sessions_bytes: GB,
+            output_bytes: GB,
+            ..gb(1)
+        };
         let report = LoadReport {
             threads: vec![
-                load(pinned, gb(1), None),
+                load(pinned, with_a_record, None),
                 load(done, gb(30), Some(NOW + 21 * HOUR)),
                 load(old, gb(5), Some(NOW - HOUR)),
                 load(ThreadId::made_at(9), gb(90), None),
@@ -329,11 +346,14 @@ mod tests {
         let said: Vec<_> = big.iter().map(|it| (&*it.about, &*it.says)).collect();
         let wanted = [
             (
-                "api-server, finished 3 hours ago",
-                "Goes in 21 hours, 30 GB",
+                "api-server, worktree goes in 21 hours, finished 3 hours ago",
+                "30 GB",
             ),
-            ("api-server, archived 2 hours ago", "Goes next, 5.0 GB"),
-            ("api-server, finished 1 hour ago", "Stays, 1.0 GB"),
+            (
+                "api-server, worktree goes next, archived 2 hours ago",
+                "5.0 GB",
+            ),
+            ("api-server, finished 1 hour ago", "3.0 GB"),
         ];
         assert_eq!(said, wanted);
     }

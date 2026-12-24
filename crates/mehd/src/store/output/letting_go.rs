@@ -1,4 +1,4 @@
-use super::{Output, Result as Outcome, packing::what_stays};
+use super::{FILE, Output, Result as Outcome, WAITS, packing::what_stays};
 use crate::{
     log_error,
     store::{Result, Store, StoreError, read_summary},
@@ -8,9 +8,12 @@ use meh_proto::{
     thread::Summary,
 };
 use meh_thread::{Due, makes_room, may_let_go, may_make_room};
-use rusqlite::{CachedStatement, Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{
+    CachedStatement, Connection, OpenFlags, OptionalExtension, TransactionBehavior, params,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::Path,
     time::Instant,
 };
 
@@ -42,6 +45,30 @@ impl Part {
     }
 }
 
+fn sizes(db: &Connection, after: i64) -> Outcome<BTreeMap<ThreadId, u64>> {
+    let mut query = db.prepare_cached(
+        "SELECT thread, sum(bytes) FROM (
+             SELECT thread, length(packed) AS bytes FROM printed
+             UNION ALL SELECT thread, length(bytes) FROM files WHERE seq > ?1
+         ) GROUP BY thread",
+    )?;
+    let sizes = query.query_map([after], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    let sizes = sizes.collect::<rusqlite::Result<Vec<_>>>()?;
+    let sizes = sizes.into_iter();
+    let read = |(thread, bytes): (String, i64)| Some((thread.parse().ok()?, bytes.cast_unsigned()));
+    Ok(sizes.filter_map(read).collect())
+}
+
+pub fn sizes_in(home: &Path) -> Outcome<BTreeMap<ThreadId, u64>> {
+    let as_it_is = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let db = Connection::open_with_flags(home.join(FILE), as_it_is)?;
+    db.busy_timeout(WAITS)?;
+    db.pragma_update(None, "query_only", true)?;
+    sizes(&db, WITH_ITS_MESSAGE - 1)
+}
+
 impl Output {
     pub fn has_any(&self, thread: ThreadId) -> Outcome<bool> {
         let mut query = self.db()?.prepare_cached(
@@ -50,23 +77,6 @@ impl Output {
         )?;
         let its = params![thread.to_string(), WITH_ITS_MESSAGE];
         Ok(query.query_row(its, |row| row.get(0))?)
-    }
-
-    fn sizes(&self) -> Outcome<BTreeMap<ThreadId, u64>> {
-        let mut query = self.db()?.prepare_cached(
-            "SELECT thread, sum(bytes) FROM (
-                 SELECT thread, length(packed) AS bytes FROM printed
-                 UNION ALL SELECT thread, length(bytes) FROM files WHERE seq > ?1
-             ) GROUP BY thread",
-        )?;
-        let sizes = query.query_map([WITH_ITS_MESSAGE], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        let sizes = sizes.collect::<rusqlite::Result<Vec<_>>>()?;
-        let sizes = sizes.into_iter();
-        let read =
-            |(thread, bytes): (String, i64)| Some((thread.parse().ok()?, bytes.cast_unsigned()));
-        Ok(sizes.filter_map(read).collect())
     }
 
     pub fn some_of(&self, thread: ThreadId, but: Option<&BTreeSet<BlobId>>) -> Outcome<Part> {
@@ -196,7 +206,10 @@ impl Store {
         if most.is_none() && begun.is_empty() {
             return Ok(begun);
         }
-        let sizes = log_error("couldn't measure what threads printed", self.output.sizes());
+        let sizes = log_error(
+            "couldn't measure what threads printed",
+            self.output.db().and_then(|db| sizes(db, WITH_ITS_MESSAGE)),
+        );
         let Some(sizes) = sizes else {
             return Ok(vec![]);
         };

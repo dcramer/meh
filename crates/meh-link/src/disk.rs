@@ -16,6 +16,8 @@ pub struct Held {
 pub struct Taken {
     pub worktree_bytes: u64,
     pub files_bytes: u64,
+    pub output_bytes: u64,
+    pub sessions_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worked_in_ms: Option<u64>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -31,6 +33,14 @@ impl Taken {
     }
 
     pub fn all_bytes(&self) -> u64 {
+        self.temporary_bytes() + self.record_bytes()
+    }
+
+    pub fn record_bytes(&self) -> u64 {
+        self.output_bytes + self.sessions_bytes
+    }
+
+    pub fn temporary_bytes(&self) -> u64 {
         let stays = self.extensions.values().map(|its| its.stays_bytes);
         self.goes_bytes() + self.files_bytes + stays.sum::<u64>()
     }
@@ -56,9 +66,9 @@ impl Taken {
         });
         Self {
             worktree_bytes: 0,
-            files_bytes: self.files_bytes,
             worked_in_ms: None,
             extensions: stays.collect(),
+            ..*self
         }
     }
 }
@@ -69,6 +79,8 @@ pub struct Own {
     pub worktrees_bytes: u64,
     pub repositories_bytes: u64,
     pub conversations_bytes: u64,
+    pub output_bytes: u64,
+    pub sessions_bytes: u64,
     pub agents_bytes: u64,
     pub accounts_bytes: u64,
     pub updates_bytes: u64,
@@ -109,6 +121,8 @@ mod tests {
         let taken = Taken {
             worktree_bytes: 100,
             files_bytes: 10,
+            output_bytes: 1_000,
+            sessions_bytes: 2_000,
             worked_in_ms: None,
             extensions: [
                 ("phone".into(), held(20, 0)),
@@ -116,9 +130,10 @@ mod tests {
             ]
             .into(),
         };
-        assert_eq!((taken.all_bytes(), taken.goes_bytes()), (134, 121));
+        let sizes = |its: &Taken| (its.all_bytes(), its.temporary_bytes(), its.goes_bytes());
+        assert_eq!(sizes(&taken), (3_134, 134, 121));
         let after = taken.once_cleaned_up();
-        assert_eq!((after.all_bytes(), after.goes_bytes()), (13, 0));
+        assert_eq!(sizes(&after), (3_013, 13, 0));
         assert_eq!(after.extensions.keys().collect::<Vec<_>>(), ["browser"]);
     }
 }

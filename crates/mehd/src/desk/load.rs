@@ -84,8 +84,8 @@ impl Desk {
 
     fn says_whats_taken(&self) {
         let sizes = self.folder_sizes().unwrap_or_default();
-        let all_bytes = sizes.values().map(Taken::all_bytes).sum();
-        self.set_info(|info| info.threads.disk_bytes = all_bytes);
+        let bytes = sizes.values().map(Taken::temporary_bytes).sum();
+        self.set_info(|info| info.threads.disk_bytes = bytes);
     }
 
     pub(super) fn is_worked_in_since(&self, thread: ThreadId, at_ms: u64) {

@@ -123,7 +123,11 @@ pub fn lines(index: &Index, report: &LoadReport, what: Short, now_ms: u64) -> Ve
         let listed = named.get(its.thread)?;
         let project = project_name(index, listed.project);
         let about = match what {
-            Short::Disk => format!("{project}, {}", disk::how_it_is(listed, now_ms)),
+            Short::Disk => {
+                let how = Some(disk::how_it_is(listed, now_ms));
+                let words = [Some(project), disk::when_it_goes(its, now_ms), how];
+                words.into_iter().flatten().collect::<Vec<_>>().join(", ")
+            }
             _ if listed.summary.archived.is_some() => format!("{project}, archived"),
             _ => project,
         };
@@ -134,10 +138,7 @@ pub fn lines(index: &Index, report: &LoadReport, what: Short, now_ms: u64) -> Ve
             says: match what {
                 Short::Cpu => format!("{}%", uses(its)),
                 Short::Memory => memory_size(its.memory_bytes),
-                Short::Disk => {
-                    let size = bytes(its.taken.all_bytes());
-                    format!("{}, {size}", disk::when_it_goes(its, now_ms))
-                }
+                Short::Disk => bytes(its.taken.all_bytes()),
             },
         })
     });

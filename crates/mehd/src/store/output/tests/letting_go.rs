@@ -288,6 +288,8 @@ fn what_someone_pasted_or_attached_stays_and_the_picture_they_sent_goes() {
     assert!(is_whole(&store, said[0]) && is_whole(&store, blobs(&answer)[0]));
     assert_eq!(store.blob(said[1], old.thread).unwrap(), None);
     assert_eq!(lets_go(&mut store, GOES), 0, "that's all");
+    let takes = crate::store::output::letting_go::sizes_in(&old.folder).unwrap();
+    assert!(takes[&old.thread] > 0, "what stays takes space too");
     assert_eq!(count(&store.db, "commands"), 3);
 
     store.delete(old.thread, GOES).unwrap();

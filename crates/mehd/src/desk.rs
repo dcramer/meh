@@ -835,6 +835,11 @@ impl Desk {
         Places::of_the_agents(&self.0.user, own, &held.checkouts)
     }
 
+    fn folders_of_the_person(&self) -> BTreeSet<PathBuf> {
+        let held = self.0.held.lock().unwrap();
+        held.described.folders_of_the_person()
+    }
+
     fn known_folders(&self) -> Result<KnownFolders, String> {
         let own = self.0.home.repositories();
         Ok(KnownFolders {

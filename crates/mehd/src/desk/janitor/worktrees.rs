@@ -60,7 +60,7 @@ impl Desk {
         let advanced = self.worker().advanced();
         let (limit, stays_ms) = (advanced.temporary, advanced.finished_stays_ms());
         let sizes = self.folder_sizes().unwrap_or_default();
-        let mut all_bytes = sizes.values().map(Taken::all_bytes).sum();
+        let mut all_bytes = sizes.values().map(Taken::temporary_bytes).sum();
         let mut is_short = self.is_short(limit, all_bytes).await?;
         let size = |thread| sizes.get(&thread).map_or(0, Taken::goes_bytes);
         let mut folders = self.folders_there(size).await?;

@@ -3,7 +3,7 @@ mod counted;
 pub mod inbox;
 mod ledger;
 pub mod news;
-mod output;
+pub mod output;
 mod ports;
 pub mod pull_requests;
 mod reads;
@@ -11,6 +11,7 @@ mod repaired;
 #[cfg(test)]
 mod saved;
 mod search;
+mod sessions;
 mod smaller;
 mod things;
 pub mod tidying;
@@ -115,7 +116,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 47] = [
+pub const STEPS: [Step; 48] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -201,6 +202,7 @@ pub const STEPS: [Step; 47] = [
              PRIMARY KEY (thread, seq)
          ) STRICT;",
     ),
+    Step::Sql(sessions::STEP),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "
@@ -513,6 +515,7 @@ impl Store {
                 serde_json::to_string(&local)?
             ],
         )?;
+        sessions::note(&tx, thread, &local)?;
         insert_event(&tx, thread, &created)?;
         search::note(&tx, thread, &created)?;
         let rest = Change {
@@ -1190,6 +1193,7 @@ fn write_local(db: &Connection, thread: ThreadId, local: &Local) -> Result<Local
         "UPDATE threads SET local = ?2 WHERE id = ?1",
         params![thread.to_string(), serde_json::to_string(&local)?],
     )?;
+    sessions::note(db, thread, &local)?;
     Ok(local)
 }
 

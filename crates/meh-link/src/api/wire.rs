@@ -179,12 +179,13 @@ fn asks() -> Vec<Value> {
             "memory": {T: 1},
             "cpu": {T: 4},
             "taken": {T: {
-                "worktree_bytes": 2, "files_bytes": 3,
+                "worktree_bytes": 2, "files_bytes": 3, "output_bytes": 6, "sessions_bytes": 7,
                 "extensions": {"toy": {"goes_bytes": 4, "stays_bytes": 5}}
             }},
             "own": {
                 "worktrees_bytes": 1, "repositories_bytes": 2, "conversations_bytes": 3,
-                "agents_bytes": 4, "accounts_bytes": 5, "updates_bytes": 6, "other_bytes": 7
+                "agents_bytes": 4, "accounts_bytes": 5, "updates_bytes": 6, "other_bytes": 7,
+                "output_bytes": 8, "sessions_bytes": 9
             },
             "cleaned": [{
                 "thread": T, "at_ms": 900_000, "why": "low_disk", "bytes": 6,
