@@ -1,7 +1,7 @@
 pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
-    components::{connectors, github, threads::described, updates},
+    components::{connectors, github, programs, threads::described},
     moving,
     shared::{
         access,
@@ -364,7 +364,7 @@ async fn agent(
     State(gateway): State<Gateway>,
     Query(asked): Query<AskForAgent>,
 ) -> Result<Json<AgentFile>> {
-    updates::agent_file(&gateway, asked).await.map(Json)
+    programs::agent_file(&gateway, asked).await.map(Json)
 }
 
 async fn database(State(gateway): State<Gateway>, Caller(worker): Caller) -> Result<Response> {

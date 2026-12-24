@@ -1,6 +1,5 @@
 mod drawings;
 mod keeping;
-mod newer_commands;
 mod offers;
 mod requests;
 mod shipped;
@@ -14,7 +13,6 @@ pub use drawings::sums as drawings;
 #[cfg(test)]
 pub use keeping::put_files;
 pub use keeping::{fit, is_yours, keep_tried};
-pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;
 #[cfg(test)]
 pub use requests::{get_offers, get_package};
@@ -23,15 +21,10 @@ pub use shown::{Agreed, asks_of_a_trial};
 pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, look_now, put_in};
 
-use crate::{
-    gateway::{Result, View, base::Tx},
-    install::npm::Registry,
-};
+use crate::gateway::{Result, View, base::Tx};
 use meh_link::{
     api::{Index, devices::BEFORE_CLIENTS_SAID},
-    place,
-    release::Version,
-    shared,
+    place, shared,
 };
 use meh_proto::{
     extension::{API, Kept, Package, ours_in},
@@ -45,23 +38,18 @@ pub struct State {
     packages: BTreeMap<String, Package>,
     offered: Vec<Offer>,
     shipped: Vec<Offer>,
-    newest_commands: BTreeMap<String, Version>,
-    npm: Registry,
 }
 
-pub fn load(tx: &Tx, apps: &Apps, npm: Registry) -> Result<State> {
+pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
     Ok(State {
         packages: store::packages(tx)?,
         offered: offers::all(),
         shipped: shipped::all(apps),
-        newest_commands: BTreeMap::new(),
-        npm,
     })
 }
 
 pub fn follow(view: &mut View) {
     updating::follow(view);
-    newer_commands::follow(view);
 }
 
 pub fn without_those_it_has(state: &mut shared::State) {

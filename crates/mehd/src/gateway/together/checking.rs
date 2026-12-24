@@ -1,6 +1,6 @@
 use crate::gateway::{
     Gateway, Result,
-    components::{connectors, extensions, skills, updates},
+    components::{connectors, extensions, programs, skills, updates},
     shared::{access::Caller, api::Routes},
 };
 use meh_link::{
@@ -48,7 +48,7 @@ async fn check_release(gateway: &Gateway, caller: &Caller, ends_by: Instant) -> 
 }
 
 async fn check_agents(gateway: &Gateway, ends_by: Instant) -> FoundUpdates {
-    let looked = timeout_at(ends_by, updates::check_agents(gateway)).await;
+    let looked = timeout_at(ends_by, programs::check_agents(gateway)).await;
     FoundUpdates {
         is_still_looking: looked.is_err(),
         agents: looked
@@ -92,7 +92,12 @@ async fn check_all_skills(gateway: Gateway, caller: Caller, asked: CheckSkills) 
 
 async fn check_extensions(gateway: &Gateway, ends_by: Instant) -> FoundUpdates {
     let mut found = FoundUpdates::default();
-    for look in gateway.with(|core| extensions::look_now(&mut core.view())) {
+    let looks = gateway.with(|core| {
+        let mut view = core.view();
+        let commands = programs::look_for_commands(&mut view).into_iter();
+        commands.chain(extensions::look_now(&mut view))
+    });
+    for look in looks {
         match timeout_at(ends_by, look.ends()).await {
             Ok(Ok(_)) => {}
             Ok(Err(failed)) => found.extensions_trouble = Some(failed.to_string()),

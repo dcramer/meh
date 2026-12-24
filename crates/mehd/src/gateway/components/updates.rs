@@ -2,7 +2,6 @@ mod ages;
 mod fetching;
 mod handing;
 mod joining;
-mod newest_agents;
 mod requests;
 mod sending;
 mod sets;
@@ -17,7 +16,6 @@ use crate::{
         },
         shared::finished::Finished,
     },
-    install::Sources,
     now_ms,
     update::{Updates as Itself, takes_own},
 };
@@ -29,8 +27,7 @@ use meh_link::{
     release::{Channel, Version},
     shared,
 };
-use meh_proto::{id::DeviceId, profile::Harness};
-use newest_agents::NewestAgents;
+use meh_proto::id::DeviceId;
 use sets::Sets;
 use std::{
     collections::BTreeMap,
@@ -42,7 +39,6 @@ use underway::Following;
 
 use ages::is_current;
 pub use ages::{is_outdated, who_is_outdated};
-pub use newest_agents::{check_all as check_agents, file as agent_file, follow};
 pub use requests::{look_for_release, routes};
 pub use sending::{hand_out, handed_out};
 
@@ -54,7 +50,6 @@ pub struct State {
     sets: Sets,
     handed: BTreeMap<DeviceId, Handed>,
     ages: Ages,
-    agents: NewestAgents,
     is_proven: bool,
     fetches: Fetches,
     notice: Option<String>,
@@ -68,7 +63,7 @@ pub fn folder(home: &Path) -> PathBuf {
     home.join("builds")
 }
 
-pub fn load(tx: &Tx, home: &Path, agents: Sources) -> Result<State> {
+pub fn load(tx: &Tx, home: &Path) -> Result<State> {
     Ok(State {
         itself: Itself::default(),
         starts_on: match takes_own(home).exists() {
@@ -78,7 +73,6 @@ pub fn load(tx: &Tx, home: &Path, agents: Sources) -> Result<State> {
         sets: Sets::load(tx, folder(home))?,
         handed: kept(tx, KeptKind::Handed)?,
         ages: Ages::load(tx, &Version::own(), now_ms())?,
-        agents: NewestAgents::from(agents),
         is_proven: false,
         fetches: Fetches::default(),
         notice: None,
@@ -219,7 +213,6 @@ pub fn connected(view: &mut View, worker: DeviceId) {
     if let Some(notice) = view.mine::<State>().notice.clone() {
         view.send(worker, order::Notice { notice });
     }
-    newest_agents::tell(view, worker);
 }
 
 pub fn has_updates(gateway: &Gateway, itself: Itself) {
@@ -262,8 +255,4 @@ pub fn pass_on(gateway: &Gateway, notice: String) {
 
 pub fn follow_nightlies(gateway: &Gateway) {
     gateway.with(|core| changed(&mut core.view()));
-}
-
-pub fn hold_agents_back(gateway: &Gateway, most: BTreeMap<Harness, Version>) {
-    gateway.with(|core| newest_agents::hold_back(&mut core.view(), most));
 }

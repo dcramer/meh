@@ -4,8 +4,8 @@ use super::{
 };
 use crate::gateway::{
     components::{
-        agents, connectors, devices, exports, extensions, github, members, notifications, projects,
-        skills, threads, todos, updates, usage,
+        agents, connectors, devices, exports, extensions, github, members, notifications, programs,
+        projects, skills, threads, todos, updates, usage,
     },
     shared::{api::Routes, settings},
 };
@@ -24,6 +24,7 @@ pub fn routes() -> Routes {
         .and(notifications::routes())
         .and(its_notifications::routes())
         .and(offers::routes())
+        .and(programs::routes())
         .and(projects::routes())
         .and(setting_up::routes())
         .and(signing_in::routes())

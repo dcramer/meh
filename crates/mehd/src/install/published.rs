@@ -1,15 +1,14 @@
-use meh_link::{
-    release::Version,
-    shared::{NewerCommand, is_newer_than},
-};
+use meh_link::{release::Version, shared::is_newer_than};
 use meh_proto::{
-    extension::{AtGitHub, Command, Download, version_of},
+    extension::{AtGitHub, Download, version_of},
     words::read_time,
 };
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
 
 const OLD_ENOUGH: Duration = Duration::from_secs(60 * 60);
+
+type Released = (String, BTreeMap<String, Download>);
 
 #[derive(Clone, Copy)]
 pub struct Rule {
@@ -52,12 +51,11 @@ fn downloads(
 }
 
 pub fn newest(
-    command: &Command,
     github: &AtGitHub,
+    shipped: &str,
     releases: &[Value],
     rule: Rule,
-) -> Result<NewerCommand, String> {
-    let shipped = command.version();
+) -> Result<Released, String> {
     let all = releases.iter().filter_map(|release| {
         let is_finished = release["draft"] == false && release["prerelease"] == false;
         let version = version_of(release["tag_name"].as_str().filter(|_| is_finished)?)?;
@@ -67,7 +65,7 @@ pub fn newest(
         };
         let get = downloads(github, version, release)?;
         let version = version.to_owned();
-        Some((its, NewerCommand { version, get }))
+        Some((its, (version, get)))
     });
     let newest = all.max_by_key(|(version, _)| *version);
     let newest = newest.map(|(_, newest)| newest);

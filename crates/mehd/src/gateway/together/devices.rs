@@ -2,7 +2,9 @@ use super::{follow, lending};
 use crate::{
     gateway::{
         Components, Core, Keep, Result, Step, View, While,
-        components::{agents, connectors, exports, github, members, skills, threads, updates},
+        components::{
+            agents, connectors, exports, github, members, programs, skills, threads, updates,
+        },
         shared::{api::Software, devices},
     },
     log_error, now_ms,
@@ -28,6 +30,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         members: _,
         flags: _,
         notifications: _,
+        programs: _,
         projects: _,
         sign_ins: _,
         skills: _,
@@ -42,6 +45,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
     exports::there_is_more(view);
     skills::connected(view, worker);
     updates::connected(view, worker);
+    programs::tell(view, worker);
     lending::lend(view);
 }
 
@@ -99,6 +103,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         members: _,
         flags: _,
         notifications: _,
+        programs: _,
         projects: _,
         sign_ins: _,
         skills: _,

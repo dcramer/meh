@@ -10,11 +10,11 @@ mod shared;
 mod store;
 mod together;
 
-pub use components::updates::agent_file;
+pub use components::programs::agent_file;
 pub use components::{
     connectors::{ask as ask_connector, carry as go_through_door, icons},
-    extensions::{App, Apps, hold_commands_back},
-    github, updates,
+    extensions::{App, Apps},
+    github, programs, updates,
 };
 pub use links::Orders;
 pub use moving::Arrival;

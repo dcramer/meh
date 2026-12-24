@@ -14,7 +14,7 @@ use crate::{
         components::{
             agents, connectors,
             devices::measured,
-            github,
+            github, programs,
             projects::{self, Reported},
             skills, threads, todos, updates,
             usage::Book,
@@ -212,7 +212,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
     agents::has_said_what_it_has(view, worker);
     connectors::show_each(view);
     skills::follow(view);
-    updates::follow(view);
+    programs::follow(view);
     updates::changed(view);
     lending::lend(view);
     connectors::ask_for_new_tools(view);

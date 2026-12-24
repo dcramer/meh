@@ -1,12 +1,16 @@
 use super::{
-    super::{Apps, shipped},
+    super::{Most, hold_back, look},
     *,
 };
-use crate::{gateway::bench::Bench, now_ms};
+use crate::{
+    gateway::{Gateway, Keep, While, bench::Bench},
+    install::published::{Rule, newest},
+    now_ms,
+};
 use axum::{Json, Router, routing::get};
 use meh_proto::words::read_time;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::net::TcpListener;
 
 const HOUR: u64 = 60 * 60 * 1000;
@@ -18,9 +22,14 @@ fn published_ms() -> u64 {
 }
 
 fn shipped(name: &str) -> Command {
-    let all = shipped::all(&Apps::default()).into_iter();
-    let mut all = all.flat_map(|offer| ours_in(&offer.package.manifest).unwrap().commands);
-    all.find(|(its, _)| its == name).unwrap().1
+    static SHIPPED: OnceLock<BTreeMap<String, Command>> = OnceLock::new();
+    let all = SHIPPED.get_or_init(|| {
+        let state = Bench::new().gateway.index().state;
+        let all = state.extensions.into_values();
+        all.flat_map(|kept| ours_in(&kept.manifest).unwrap().commands)
+            .collect()
+    });
+    all[name].clone()
 }
 
 fn gh() -> Command {
@@ -59,14 +68,28 @@ fn finds_at_most(
     command: &Command,
     releases: &[Value],
     most: Option<Version>,
-) -> Result<NewerCommand, String> {
+) -> std::result::Result<NewerCommand, String> {
     let rule = Rule {
         most,
         known: None,
         is_asked_for: false,
         now_ms: published_ms() + HOUR,
     };
-    newest(command, command.github().unwrap(), releases, rule)
+    let newest = newest(command.github().unwrap(), command.version(), releases, rule);
+    newest.map(|(version, get)| NewerCommand { version, get })
+}
+
+fn looked_for(name: &str, command: &Command) -> Followed {
+    Followed::of(name, command).unwrap()
+}
+
+fn holds_back(gateway: &Gateway, name: &str, most: Option<&str>) {
+    let most = most.map(|its| (name.to_owned(), its.parse().unwrap()));
+    let most = Most {
+        commands: most.into_iter().collect(),
+        ..Most::default()
+    };
+    hold_back(gateway, most);
 }
 
 fn finds(command: &Command, releases: &[Value]) -> NewerCommand {
@@ -146,7 +169,7 @@ fn a_new_one_that_was_taken_stays_but_opens_the_door_for_no_other() {
             now_ms: published_ms(),
         };
         let releases: Vec<_> = versions.iter().map(|its| release(&gh, its)).collect();
-        newest(&gh, gh.github().unwrap(), &releases, rule).map(|its| its.version)
+        newest(gh.github().unwrap(), gh.version(), &releases, rule).map(|its| its.0)
     };
     let taken = finds("2.901.0", &["2.900.0", "2.901.0", "2.902.0"]);
     assert_eq!(taken.as_deref(), Ok("2.901.0"));
@@ -206,29 +229,29 @@ async fn a_gateway_follows_what_you_use_until_a_notice_holds_it_back() {
     assert_eq!(is_kept.as_deref(), Some("2.900.0"));
     assert_eq!(*asked.lock().unwrap(), [false], "once, and as nobody");
 
-    let most = |version: &str| [(GH.to_owned(), version.parse().unwrap())].into();
-    hold_back(&bench.gateway, most("2.900.0"));
+    let holds_back = |most: Option<&str>| holds_back(&bench.gateway, GH, most);
+    holds_back(Some("2.900.0"));
     assert_eq!(asked.lock().unwrap().len(), 1, "it's still fine");
     releases.lock().unwrap().push(release(&gh(), "2.899.0"));
-    hold_back(&bench.gateway, most("2.899.5"));
+    holds_back(Some("2.899.5"));
     becomes("2.899.0").await;
     releases
         .lock()
         .unwrap()
         .push(release(&gh(), gh().version()));
-    hold_back(&bench.gateway, most("2.0.0"));
+    holds_back(Some("2.0.0"));
     becomes(gh().version()).await;
     let asked_before = asked.lock().unwrap().len();
-    hold_back(&bench.gateway, most("2.0.1"));
+    holds_back(Some("2.0.1"));
     assert_eq!(asked.lock().unwrap().len(), asked_before);
     assert_eq!(runs(&bench.gateway).as_deref(), Some(gh().version()));
 
-    hold_back(&bench.gateway, BTreeMap::new());
+    holds_back(None);
     let just_now = json!("2999-01-01T00:00:00Z");
     let new = with(release(&gh(), "2.950.0"), "published_at", just_now);
     releases.lock().unwrap().push(new);
     let looks = async || {
-        let looked = look(bench.gateway.clone(), looked_for_as(GH, &gh()).unwrap()).await;
+        let looked = look(bench.gateway.clone(), looked_for(GH, &gh())).await;
         assert!(looked.is_ok());
     };
     looks().await;
@@ -301,10 +324,7 @@ async fn one_from_npm_is_followed_there_by_the_same_rules() {
         asked.ends().await.unwrap();
     }
     assert_eq!(runs(&bench.gateway), "4.901.0", "somebody asked");
-    hold_back(
-        &bench.gateway,
-        [("sentry".to_owned(), "4.900.0".parse().unwrap())].into(),
-    );
+    holds_back(&bench.gateway, "sentry", Some("4.900.0"));
     becomes("4.900.0").await;
     works.abort();
 }
@@ -314,8 +334,8 @@ async fn without_updates_only_the_first_one_is_looked_for() {
     let bench = Bench::with_github("http://127.0.0.1:1");
     bench.is_in_github("dana", 1, now_ms() + HOUR);
     bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
-    let looks_for = || super::looks_for(&bench.gateway.index().state);
-    let its = [looked_for_as(GH, &gh()).unwrap()].into();
+    let looks_for = || bench.gateway.with(|core| to_look_for(&core.view()));
+    let its = [looked_for(GH, &gh())];
     bench.gateway.with(|core| {
         let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             step.edit(|state| {
@@ -345,16 +365,61 @@ async fn without_updates_only_the_first_one_is_looked_for() {
     finds("2.0.0");
     assert_eq!(looks_for(), its, "it's older than what it needs now");
     finds(gh().version());
-    assert_eq!(looks_for(), BTreeSet::new());
+    assert_eq!(looks_for(), []);
 }
 
 #[test]
 fn another_repository_or_a_newer_need_is_looked_for_at_once() {
     let looked_for = |repository: &str, since: &str| {
         let its = json!({"github": repository, "since": since, "file": {"linux-x64": "acme"}});
-        looked_for_as("acme", &serde_json::from_value(its).unwrap()).unwrap()
+        looked_for("acme", &serde_json::from_value(its).unwrap()).key()
     };
     let its = looked_for("acme/cli", "1.0.0");
     assert_ne!(its, looked_for("other/cli", "1.0.0"));
     assert_ne!(its, looked_for("acme/cli", "1.1.0"));
+}
+
+#[tokio::test]
+async fn nothing_past_a_notice_comes_back_with_its_account() {
+    let list = json!({
+        "name": "sentry", "versions": {"4.900.0": {}, "4.950.0": {}},
+        "time": {"4.900.0": PUBLISHED, "4.950.0": PUBLISHED},
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().route("/sentry", get(async move || Json(list.clone())));
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let bench = Bench::with_npm(&at);
+    let finds = |version: &str| {
+        let its = json!({"version": version, "get": {}});
+        let its: NewerCommand = serde_json::from_value(its).unwrap();
+        let saved = bench.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                step.edit(|state| {
+                    state.no_updates = true;
+                    let kept_as = kept_for("sentry", &shipped("sentry")).unwrap();
+                    state.newer_commands.insert(kept_as, its);
+                    Ok(())
+                })
+            })
+        });
+        saved.unwrap();
+    };
+    let runs = || {
+        let its = bench.gateway.index().state;
+        its.newest_of("sentry", shipped("sentry"))
+            .version()
+            .to_owned()
+    };
+    finds("4.950.0");
+    holds_back(&bench.gateway, "sentry", Some("4.900.0"));
+    assert!(bench.gateway.index().state.newer_commands.is_empty());
+
+    finds("4.950.0");
+    assert_eq!(runs(), "4.950.0", "as if it couldn't be saved");
+    let works = tokio::spawn(bench.gateway.clone().works());
+    bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
+    meh_testing::until(async || runs(), |its| its == "4.900.0").await;
+    works.abort();
 }

@@ -7,7 +7,7 @@ use crate::{
     desk::{Desk, landlord::Desks, models::Retries},
     doctor,
     door::{Door, Owner},
-    gateway::{Elsewhere, Gateway, hold_commands_back, http, updates},
+    gateway::{Elsewhere, Gateway, http, programs, updates},
     habitat::sandbox::{Grounds, OnDevice, wall},
     harness::on_device,
     home::{Home, home_folder},
@@ -206,8 +206,11 @@ impl Daemon {
             told.take_at_most(notice.newest_agents.clone());
             if let Some(gateway) = &passing_on {
                 updates::pass_on(gateway, notice.text);
-                updates::hold_agents_back(gateway, notice.newest_agents);
-                hold_commands_back(gateway, notice.newest_commands);
+                let most = programs::Most {
+                    agents: notice.newest_agents,
+                    commands: notice.newest_commands,
+                };
+                programs::hold_back(gateway, most);
             }
         };
         let known = notice.borrow_and_update().clone();

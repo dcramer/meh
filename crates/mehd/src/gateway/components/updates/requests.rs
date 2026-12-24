@@ -2,7 +2,7 @@ use super::{
     changed, fetching, fleet,
     handing::{Asking, Handed},
     joining::{build_part, builds_to_join},
-    newest_agents, put_handed, remember,
+    put_handed, remember,
     sets::{drops_what_comes, offer, take_part},
 };
 use crate::gateway::{
@@ -13,11 +13,8 @@ use crate::gateway::{
     },
 };
 use meh_link::api::{
-    AskedUpdate, NewestAgent, for_worker, order,
-    updates::{
-        AgentNotAsked, CheckAgent, LookForRelease, UpdateAgent, UpdateAgents, UpdateDevices,
-        UpdateItself, UseChannel,
-    },
+    AskedUpdate, for_worker, order,
+    updates::{LookForRelease, UpdateDevices, UpdateItself, UseChannel},
 };
 use meh_link::release::name;
 use meh_proto::id::DeviceId;
@@ -39,9 +36,6 @@ pub fn routes() -> Routes {
         .on(update_devices)
         .on(update_itself)
         .on(look_for_release)
-        .on(check_agent)
-        .on(update_agent)
-        .on(update_agents)
 }
 
 async fn use_channel(gateway: Gateway, caller: Caller, asked: UseChannel) -> Result<()> {
@@ -188,36 +182,4 @@ pub async fn look_for_release(
     let own = gateway.with(|core| core.view().own());
     let look = for_worker::LookForUpdate {};
     asks(&gateway, &caller, own, look, LONGEST_LOOK).await
-}
-
-async fn check_agent(
-    gateway: Gateway,
-    _: Caller,
-    CheckAgent { agent }: CheckAgent,
-) -> Result<NewestAgent> {
-    Ok(newest_agents::check(&gateway, agent).await)
-}
-
-async fn update_agent(
-    gateway: Gateway,
-    caller: Caller,
-    UpdateAgent { agent }: UpdateAgent,
-) -> Result<BTreeMap<DeviceId, String>> {
-    Ok(newest_agents::update(&gateway, &caller, agent, None).await)
-}
-
-async fn update_agents(
-    gateway: Gateway,
-    caller: Caller,
-    UpdateAgents { on }: UpdateAgents,
-) -> Result<Vec<AgentNotAsked>> {
-    let mut not_asked = vec![];
-    for (agent, devices) in on {
-        let its = newest_agents::update(&gateway, &caller, agent, Some(&devices)).await;
-        not_asked.extend(
-            its.into_iter()
-                .map(|(device, why)| AgentNotAsked { agent, device, why }),
-        );
-    }
-    Ok(not_asked)
 }

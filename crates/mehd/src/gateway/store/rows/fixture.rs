@@ -400,6 +400,11 @@ fn kept(db: &Connection, its: &Those) {
             json!({"since_ms": 1, "from": "KEY", "on": device}),
         ),
         (KeptKind::FlaggedThrough, device.to_string(), json!(5)),
+        (
+            KeptKind::FoundAgent,
+            its.named("agent"),
+            json!({"version": "1.0.0", "mark": "", "at_ms": now}),
+        ),
         (KeptKind::Handed, device.to_string(), json!({})),
         (KeptKind::HeldAnswer, thread.to_string(), answer),
         (

@@ -31,17 +31,13 @@ fn most(of: Kind) -> Option<usize> {
         Kind::Skills
         | Kind::ConnectorSkills
         | Kind::SignIns
-        | Kind::NewestAgents
+        | Kind::Programs
         | Kind::ProviderModels
         | Kind::ProviderCredit
         | Kind::ProviderLimits
         | Kind::Push => Some(4),
         Kind::Icons => Some(6),
-        Kind::SkillPacks
-        | Kind::ExtensionUpdates
-        | Kind::NewerCommands
-        | Kind::Models
-        | Kind::Unknown => Some(2),
+        Kind::SkillPacks | Kind::ExtensionUpdates | Kind::Models | Kind::Unknown => Some(2),
         Kind::AgentSkills
         | Kind::FinishedSignIns
         | Kind::EndingSignIns

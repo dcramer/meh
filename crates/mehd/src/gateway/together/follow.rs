@@ -1,7 +1,7 @@
 use super::{counting, lending, threads as its_threads};
 use crate::gateway::{
     Components, View,
-    components::{agents, connectors, exports, extensions, github, skills, updates},
+    components::{agents, connectors, exports, extensions, github, programs, skills, updates},
     shared::{access::is_in, devices::was_before, sign_ins},
 };
 use meh_link::{
@@ -83,6 +83,7 @@ pub fn follow(view: &mut View) {
         members: _,
         flags: _,
         notifications: _,
+        programs: _,
         projects: _,
         sign_ins: _,
         skills: _,
@@ -99,7 +100,7 @@ pub fn follow(view: &mut View) {
     extensions::follow(view);
     github(view);
     its_threads::follow(view);
-    updates::follow(view);
+    programs::follow(view);
     updates::changed(view);
     lending::lend(view);
     counting::follow(view);

@@ -8,8 +8,8 @@ use super::{
         secrets::{self, Secrets, StagedSecrets},
     },
     components::{
-        agents, connectors, exports, extensions, github, members, notifications, projects, skills,
-        threads, todos, updates, usage, views,
+        agents, connectors, exports, extensions, github, members, notifications, programs,
+        projects, skills, threads, todos, updates, usage, views,
     },
     links::Links,
     shared::{
@@ -51,6 +51,7 @@ pub struct Components {
     pub(super) members: members::State,
     pub(super) flags: flags::State,
     pub(super) notifications: notifications::State,
+    pub(super) programs: programs::State,
     pub(super) projects: projects::State,
     pub(super) sign_ins: sign_ins::State,
     pub(super) skills: skills::State,
@@ -154,6 +155,16 @@ impl Part for notifications::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.notifications
+    }
+}
+
+impl Part for programs::State {
+    fn of(all: &Components) -> &Self {
+        &all.programs
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.programs
     }
 }
 

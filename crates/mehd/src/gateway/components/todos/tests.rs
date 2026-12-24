@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        AgentFailure, AgentVersion, NewestAgent, NextAgent, Report, Scope, WorkerInfo,
+        AgentFailure, AgentVersion, NextAgent, Report, Scope, WorkerInfo,
         connectors::{Act, ConnectorState, WayIn},
         extensions::{ExtensionOn, ExtensionState, RunsOn},
         members::Question,
@@ -432,14 +432,7 @@ impl Home {
     }
 
     fn newest_agent_is(&self, version: &str) {
-        let its = NewestAgent {
-            version: version.into(),
-            as_of_ms: 1,
-            ..NewestAgent::default()
-        };
-        let newest_agents = [(Harness::ClaudeCode.name().to_owned(), its)].into();
-        let mut core = self.bench.gateway.core();
-        core.view().show(News::NewestAgents { newest_agents });
+        self.bench.newest_is(Harness::ClaudeCode, Some(version));
     }
 
     fn after(&self, ms: u64) -> Vec<(What, bool)> {
@@ -524,9 +517,7 @@ fn how_long_an_agent_has_failed_outlasts_a_gateway_that_hasnt_looked_yet() {
     home.newest_agent_is("2.1.360");
     fails();
     let first = since();
-    let newest_agents = Default::default();
-    let looks_first = News::NewestAgents { newest_agents };
-    home.bench.gateway.core().view().show(looks_first);
+    home.bench.newest_is(agent, None);
     home.agent_is("2.1.350", None);
     home.after(60 * MINUTE_MS);
     home.newest_agent_is("2.1.360");

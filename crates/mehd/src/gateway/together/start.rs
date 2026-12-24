@@ -5,8 +5,8 @@ use crate::{
         base::Tx,
         components::{
             agents::{self, OpenAi},
-            connectors, exports, extensions, github, members, notifications, projects, skills,
-            threads, todos, updates, usage, views,
+            connectors, exports, extensions, github, members, notifications, programs, projects,
+            skills, threads, todos, updates, usage, views,
         },
         shared::{account, flags, sign_ins, streams},
     },
@@ -38,17 +38,18 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         agents: agents::load(tx, openai)?,
         connectors: connectors::load(tx, internet.clone())?,
         exports: exports::load()?,
-        extensions: extensions::load(tx, &apps, newest.npm.clone())?,
+        extensions: extensions::load(tx, &apps)?,
         github: github::load(tx)?,
         members: members::load(tx)?,
         flags: flags::load(tx)?,
         notifications: notifications::load(tx, key)?,
+        programs: programs::load(tx, newest)?,
         projects: projects::load(tx)?,
         sign_ins: sign_ins::State::load(tx, internet, apps.with_a_secret())?,
         skills: skills::load(tx, home, connectors_skills::PROVIDER)?,
         streams: streams::State::default(),
         threads: threads::load(tx)?,
-        updates: updates::load(tx, home, newest)?,
+        updates: updates::load(tx, home)?,
         usage,
         todos: todos::load(tx)?,
         views: views::load(tx)?,
@@ -82,6 +83,7 @@ pub fn show(view: &mut View) {
         members: _,
         flags: _,
         notifications: _,
+        programs: _,
         projects: _,
         sign_ins: _,
         skills: _,
@@ -102,7 +104,7 @@ pub fn show(view: &mut View) {
     skills::follow(view);
     tidying::follow(view);
     counting::follow(view);
-    updates::follow(view);
+    programs::follow(view);
     updates::changed(view);
     todos::follow(view, now_ms());
 }

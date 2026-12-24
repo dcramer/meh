@@ -1,0 +1,203 @@
+mod agents;
+mod commands;
+mod finding;
+mod requests;
+
+use crate::{
+    gateway::{
+        Gateway, Keep, Result, Step, View, While,
+        base::{
+            Tx,
+            work::{Did, Every, Job, Next},
+        },
+    },
+    install::{Sources, published::Rule},
+    log_error,
+};
+use finding::{From, Said};
+use meh_link::{
+    api::work::{Key, Kind},
+    release::Version,
+    shared,
+};
+use meh_proto::profile::Harness;
+use std::{collections::BTreeMap, time::Duration};
+
+#[cfg(test)]
+pub use agents::newest_is;
+pub use agents::{check_all as check_agents, file as agent_file, tell};
+pub use commands::look_now as look_for_commands;
+pub use requests::routes;
+
+const EVERY: Every = Every {
+    open: Some(Duration::from_secs(60 * 60)),
+    closed: Some(Duration::from_secs(6 * 60 * 60)),
+};
+const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
+
+#[derive(Clone, Debug, PartialEq)]
+enum Program {
+    Agent(Harness),
+    Command { name: String, kept_as: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Followed {
+    program: Program,
+    from: From,
+    mark: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Most {
+    pub agents: BTreeMap<Harness, Version>,
+    pub commands: BTreeMap<String, Version>,
+}
+
+pub struct State {
+    sources: Sources,
+    agents: agents::Known,
+    most: Most,
+}
+
+pub fn load(tx: &Tx, sources: Sources) -> Result<State> {
+    Ok(State {
+        sources,
+        agents: agents::Known::load(tx)?,
+        most: Most::default(),
+    })
+}
+
+impl Most {
+    fn of(&self, program: &Program) -> Option<Version> {
+        match program {
+            Program::Agent(of) => self.agents.get(of),
+            Program::Command { name, .. } => self.commands.get(name),
+        }
+        .copied()
+    }
+}
+
+impl Followed {
+    fn key(&self) -> Key {
+        Key::new(Kind::Programs, &*self.mark)
+    }
+
+    fn as_it_is_in(&self, state: &shared::State) -> Option<Self> {
+        match &self.program {
+            Program::Agent(of) => agents::followed(state, *of),
+            Program::Command { name, .. } => commands::followed(state).remove(name),
+        }
+    }
+
+    fn found(&self, state: &State, settings: &shared::State) -> Option<Version> {
+        match &self.program {
+            Program::Agent(of) => state.agents.version(*of, &self.mark),
+            Program::Command { kept_as, .. } => commands::found(settings, kept_as),
+        }
+    }
+
+    fn is_past(&self, state: &State, settings: &shared::State) -> bool {
+        let found = self.found(state, settings);
+        let most = state.most.of(&self.program);
+        let since = self.from.since().and_then(|its| its.parse().ok());
+        found != since && found.zip(most).is_some_and(|(found, most)| found > most)
+    }
+
+    fn keeps(&self, step: &mut Step, said: &Said, is_asked_for: bool) -> Result<()> {
+        if self.as_it_is_in(step.settings()).as_ref() != Some(self) {
+            return Ok(());
+        }
+        let state = step.mine::<State>();
+        let rule = Rule {
+            most: state.most.of(&self.program),
+            known: self.found(state, step.settings()),
+            is_asked_for,
+            now_ms: step.now_ms(),
+        };
+        let newest = said.newest(&self.from, rule)?;
+        match &self.program {
+            Program::Agent(of) => agents::keeps(step, *of, &self.mark, newest),
+            Program::Command { name, kept_as } => commands::keeps(step, name, kept_as, newest),
+        }
+    }
+}
+
+fn all(view: &View) -> Vec<Followed> {
+    let state = &view.index().state;
+    let agents = agents::used(view).into_iter();
+    let agents = agents.filter_map(|of| agents::followed(state, of));
+    agents.chain(commands::to_look_for(view)).collect()
+}
+
+pub fn follow(view: &mut View) {
+    agents::show(view);
+    let all = all(view);
+    view.work(|work| {
+        let keys = all.iter().map(Followed::key).collect();
+        work.keep_only(Kind::Programs, &keys);
+        for its in all {
+            let job = Job {
+                key: its.key(),
+                every: EVERY,
+                last_ms: None,
+                limit: LONGEST_LOOK,
+                is_shown: false,
+            };
+            work.want(job, move |gateway, _| look(gateway, its.clone()));
+        }
+    });
+}
+
+async fn look(gateway: Gateway, its: Followed) -> Did {
+    let (sources, github, systems) = gateway.with(|core| {
+        let view = core.view();
+        let workers = view.index().workers.values();
+        let systems = workers.filter_map(|info| info.system()).collect();
+        let sources = view.mine::<State>().sources.clone();
+        (sources, view.github().clone(), systems)
+    });
+    let said = its.from.asks(&sources, &github, systems).await;
+    let looked = gateway.with(|core| {
+        let is_asked_for = core.view().work(|work| work.is_asked_for(&its.key()));
+        let said = said?;
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            its.keeps(step, &said, is_asked_for)
+        })
+    });
+    if let Program::Agent(of) = its.program {
+        let why = looked.as_ref().err().map(ToString::to_string);
+        gateway.with(|core| agents::looked(&mut core.view(), of, &its.mark, why));
+    }
+    looked?;
+    Ok(Next::Usual)
+}
+
+pub fn hold_back(gateway: &Gateway, most: Most) {
+    gateway.with(|core| {
+        let mut view = core.view();
+        let before = std::mem::replace(&mut view.mine_mut::<State>().most, most);
+        let (state, settings) = (view.mine::<State>(), &view.index().state);
+        let commands = commands::followed(settings).into_values();
+        let agents = agents::used(&view).into_iter();
+        let agents = agents.filter_map(|of| agents::followed(settings, of));
+        let is_free_again = |its: &Followed| {
+            let now = state.most.of(&its.program);
+            now.is_none() && before.of(&its.program).is_some()
+        };
+        let has_to_look = |its: &Followed| {
+            its.from.since().is_some() && (is_free_again(its) || its.is_past(state, settings))
+        };
+        let again: Vec<_> = agents.chain(commands).filter(has_to_look).collect();
+        let past = commands::past(settings, &state.most.commands);
+        if !past.is_empty() {
+            let taken_back = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                commands::takes_back(step, &past)
+            });
+            log_error("couldn't hold back a command", taken_back);
+        }
+        let mut view = core.view();
+        follow(&mut view);
+        view.work(|work| again.iter().for_each(|its| work.again(&its.key())));
+    });
+}

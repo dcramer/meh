@@ -42,6 +42,7 @@ kinds! {
     Click "click" Goes,
     ConnectorKey "connector_key" Stays,
     FlaggedThrough "flagged_through" Goes,
+    FoundAgent "found_agent" Goes,
     Handed "handed" Goes,
     HeldAnswer "held_answer" Goes,
     Icon "icon" Goes,

@@ -10,7 +10,7 @@ use super::{
     components::{
         agents, connectors,
         extensions::{self, Apps},
-        github, notifications, projects, skills, threads, todos,
+        github, notifications, programs, projects, skills, threads, todos,
     },
     save::While,
     shared::{
@@ -310,6 +310,7 @@ impl Bench {
             members,
             flags,
             notifications,
+            programs: _,
             projects,
             sign_ins,
             skills,
@@ -402,6 +403,11 @@ impl Bench {
         its.unwrap()
             .map(|id| id.unwrap().parse().unwrap())
             .collect()
+    }
+
+    pub(super) fn newest_is(&self, of: Harness, version: Option<&str>) {
+        self.gateway
+            .with(|core| programs::newest_is(&mut core.view(), of, version));
     }
 
     pub(super) fn edits(&self, change: impl FnOnce(&mut State)) -> super::Result<()> {
