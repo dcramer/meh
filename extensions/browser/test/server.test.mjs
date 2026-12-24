@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { createServer as createSite } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -130,10 +130,15 @@ const tests = () => {
     });
   });
 
-  after(async () => {
-    const isOver = new Promise((done) => server.once("exit", done));
+  let isOver;
+  const end = () => {
+    isOver ??= new Promise((done) => server.once("exit", done));
     server.stdin.end();
-    await isOver;
+    return isOver;
+  };
+
+  after(async () => {
+    await end();
     site.close();
     rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
   });
@@ -421,6 +426,13 @@ const tests = () => {
     await lists((all) => all.length === 0);
     looksAt = undefined;
     await open("again");
+  });
+
+  test("it ends once its browser has, so nothing writes in the profile any more", async () => {
+    const browser = Number(readlinkSync(join(folder, "profile", "SingletonLock")).split("-").at(-1));
+    process.kill(browser, 0);
+    await end();
+    assert.throws(() => process.kill(browser, 0), { code: "ESRCH" });
   });
 };
 
