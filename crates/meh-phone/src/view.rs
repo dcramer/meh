@@ -541,6 +541,7 @@ mod tests {
             "message-circle-question-mark",
             "circle-alert",
             "circle-check",
+            "book-open",
         ];
         let pull_requests = PrStatus::ALL.map(meh_client::pull_request::icon);
         let agents: Vec<String> = Harness::IN_MEH
