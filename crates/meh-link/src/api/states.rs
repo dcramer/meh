@@ -84,6 +84,7 @@ fn could_change_any(news: &News) -> bool {
         | News::UpdatesFinished { .. }
         | News::Flags { .. }
         | News::LastHere { .. }
+        | News::SlowMove { .. }
         | News::Moved { .. } => false,
     }
 }

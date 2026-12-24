@@ -39,6 +39,7 @@ use meh_link::{
         WorkerInfo,
         devices::{DeviceIs, DeviceState},
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
+        moving::CancelMove,
         settings::{Change, Named},
         updates::{Of, UpdateState},
     },
@@ -62,6 +63,10 @@ pub enum Check {
 }
 
 const CANT_UPDATE: &str = "Can't update";
+
+pub fn is_slow(name: &str) -> String {
+    format!("This is slower than usual. {name} is still starting.")
+}
 
 fn resumes(device: DeviceId) -> ResumeDevice {
     let since_ms = None;
@@ -266,17 +271,70 @@ impl Shell {
         })
     }
 
-    fn moves_the_gateway(&self, id: DeviceId, cx: &App) -> Option<AnyElement> {
+    fn where_the_gateway_moves(&self, id: DeviceId, cx: &App) -> Option<String> {
         let hub = self.hub.read(cx);
-        let to = hub.moves_to?;
-        let words = if to == id {
-            "Taking over as your gateway".to_owned()
-        } else if self.gateway(cx) == Some(id) {
-            format!("Moving the gateway to {}", hub.device_name(to))
-        } else {
+        let slow = hub.index.slow_move.as_ref();
+        let to = hub.moves_to.or(slow.map(|slow| slow.to))?;
+        if to == id {
+            return Some("Taking over as your gateway".to_owned());
+        }
+        if self.gateway(cx) != Some(id) {
             return None;
-        };
-        Some(ui::busy(words, cx))
+        }
+        let slow = slow.filter(|slow| slow.to == to);
+        let name = slow.map_or_else(|| hub.device_name(to), |slow| slow.name.clone());
+        Some(format!("Moving the gateway to {name}"))
+    }
+
+    fn moves_the_gateway(&self, id: DeviceId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let words = self.where_the_gateway_moves(id, cx)?;
+        let slow = self.hub.read(cx).index.slow_move.as_ref();
+        let slow = slow.map(|slow| is_slow(&slow.name));
+        Some(match slow {
+            Some(slow) => self.moves_slowly(words, slow, cx),
+            None => ui::busy(words, cx),
+        })
+    }
+
+    fn moves_slowly(&self, words: String, slow: String, cx: &mut Context<Self>) -> AnyElement {
+        let says = div()
+            .flex_1()
+            .min_w_0()
+            .child(ui::busy(words, cx))
+            .child(ui::quiet(slow, cx).pl(px(23.)));
+        div()
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .child(says)
+            .child(self.cancels_the_move(cx))
+            .into_any_element()
+    }
+
+    pub fn cancels_the_move(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let does = cx.listener(|shell, _, window, cx| shell.cancel_move(window, cx));
+        ui::button("cancel-move", "Cancel", Weight::Plain, cx).on_click(does)
+    }
+
+    fn cancel_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else { return };
+        self.hub.update(cx, |hub, _| hub.cancels_move = true);
+        let still = self.hub.read(cx).gateway_name();
+        self.ask_either(
+            link.tell(CancelMove {}),
+            window,
+            cx,
+            move |shell, did, _, cx| match did {
+                Ok(()) => {
+                    let words = format!("Move cancelled. {still} is still your gateway.");
+                    shell.done_unseen(words, cx);
+                }
+                Err(error) => {
+                    shell.hub.update(cx, |hub, _| hub.cancels_move = false);
+                    shell.failed("Couldn't cancel the move", &error, cx);
+                }
+            },
+        );
     }
 
     pub fn a_device_needs_you(&self, cx: &App) -> bool {
@@ -502,7 +560,7 @@ impl Shell {
         let mut rows: Vec<_> = open.map(|it| self.ask_row(it, cx)).collect();
         if let Some(suspended) = self.suspended(id, cx) {
             rows.push(self.suspended_row(id, suspended, cx));
-        } else if its.is == DeviceIs::Offline {
+        } else if its.is == DeviceIs::Offline && self.where_the_gateway_moves(id, cx).is_none() {
             let row = match self.hub.read(cx).place_here(id) {
                 Some(_) => Row::new("It's on this computer").detail("Puts mehd back if it's gone."),
                 None => Row::new("Is it turned on?")
@@ -788,16 +846,19 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         self.hub.update(cx, |hub, cx| {
-            hub.moves_to = Some(to);
+            (hub.moves_to, hub.cancels_move) = (Some(to), false);
             cx.notify();
         });
         let asked = moving::move_gateway(&link, to, name);
         self.ask_either(asked, window, cx, |shell, moved, _, cx| {
-            shell.hub.update(cx, |hub, cx| {
+            let was_cancelled = shell.hub.update(cx, |hub, cx| {
                 hub.moves_to = None;
                 cx.notify();
+                hub.cancels_move
             });
-            if let Err(error) = moved {
+            if let Err(error) = moved
+                && !was_cancelled
+            {
                 shell.failed("Couldn't move your gateway", &error, cx);
             }
         });

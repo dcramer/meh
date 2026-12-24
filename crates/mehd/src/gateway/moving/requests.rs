@@ -5,7 +5,7 @@ use crate::{
         shared::{access::Caller, api::Routes},
     },
     moving::{
-        self,
+        self, Turn,
         carrying::Carried,
         moving_out::{self, Incoming},
         stepping_in,
@@ -15,8 +15,8 @@ use axum::body::Body;
 use meh_link::api::{
     Hidden, Moved,
     moving::{
-        CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway, MoveOut,
-        SendGateway, SettleMove,
+        CancelMove, CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway,
+        MoveOut, SendGateway, SettleMove,
     },
 };
 use meh_proto::id::DeviceId;
@@ -25,6 +25,7 @@ pub fn routes() -> Routes {
     Routes::default()
         .on(check_gateway)
         .on(move_gateway)
+        .on(cancel_move)
         .on(expect_gateway)
         .on(move_out)
         .takes_file(send_gateway)
@@ -50,6 +51,10 @@ pub async fn move_gateway(
     moving::hand_over(gateway, caller.device(), to).await
 }
 
+async fn cancel_move(gateway: Gateway, caller: Caller, CancelMove {}: CancelMove) -> Result<()> {
+    gateway.cancels_move(caller.device())
+}
+
 pub async fn expect_gateway(
     gateway: Gateway,
     caller: Caller,
@@ -73,13 +78,14 @@ async fn send_gateway(
     database: Body,
 ) -> Result<()> {
     let arrival = Arrival::begins(&gateway, from, ticket)?;
+    let turn = Turn::to_move(&name)?;
     let database = Carried::received(gateway.folder(), size, database).await;
     let incoming = Incoming {
         arrival,
         name,
         database: database.map_err(moving::not_kept)?,
     };
-    moving_out::take_in(gateway, incoming).await
+    moving_out::take_in(gateway, incoming, turn).await
 }
 
 pub async fn join_gateway(

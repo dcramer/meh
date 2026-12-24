@@ -36,6 +36,7 @@ use meh_link::{
     },
     listen::Guest,
 };
+use meh_proto::id::DeviceId;
 use std::{any::TypeId, io, net::IpAddr, sync::Arc};
 use tokio::{
     sync::watch,
@@ -276,10 +277,26 @@ pub fn has_a_ticket(gateway: &Gateway, request: &Request) -> Result<Hidden> {
 }
 
 pub fn let_in(gateway: &Gateway, parts: &Parts, scopes: &[Scope]) -> Result<Admitted> {
+    admitted(gateway, parts, |device| gateway.lets_in(device, scopes))
+}
+
+pub fn let_ask<E: Endpoint>(gateway: &Gateway, parts: &Parts) -> Result<Admitted> {
+    admitted(gateway, parts, |device| lets_ask::<E>(gateway, device))
+}
+
+fn lets_ask<E: Endpoint>(gateway: &Gateway, device: DeviceId) -> Result<Caller> {
+    gateway.with(|core| core.view().admits_to::<E>(device))
+}
+
+fn admitted(
+    gateway: &Gateway,
+    parts: &Parts,
+    lets_in: impl FnOnce(DeviceId) -> Result<Caller>,
+) -> Result<Admitted> {
     let token = bearer(&parts.headers).ok_or(GatewayError::SignedOut)?;
     let (device, until_out) = gateway.who_has(token)?;
     is_known_now(&parts.extensions);
-    let caller = gateway.lets_in(device, scopes)?;
+    let caller = lets_in(device)?;
     Ok(Admitted { caller, until_out })
 }
 
@@ -298,12 +315,12 @@ where
     let Admitted {
         caller,
         mut until_out,
-    } = let_in(&gateway, &parts, &[E::SCOPE])?;
+    } = let_ask::<E>(&gateway, &parts)?;
     let place = parts.extensions.get::<Arc<Place>>().cloned();
     let device = caller.device();
     let is_out = async {
         while until_out.changed().await.is_ok() {
-            if let Err(why) = gateway.lets_in(device, &[E::SCOPE]) {
+            if let Err(why) = lets_ask::<E>(&gateway, device) {
                 return why;
             }
         }

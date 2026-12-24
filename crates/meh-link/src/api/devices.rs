@@ -71,7 +71,9 @@ impl FollowNews {
     };
 }
 
-endpoint!(FollowNews: GET "/v2/news" (), Read => Live<News>);
+endpoint!(FollowNews: GET "/v2/news" (), Read => Live<News> {
+    const GOES_ON_IN_A_MOVE: bool = true;
+});
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetLoad {

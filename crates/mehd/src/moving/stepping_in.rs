@@ -42,7 +42,7 @@ pub async fn become_worker(
         return Err(refuse(format!("{own} can't reach that gateway at {at}")));
     }
     let _still = gateway.stands_still().await?;
-    hold_still(&gateway, &own, "another gateway")?;
+    let _turn = hold_still(&gateway, &own, "another gateway")?;
     let mut joined = Err(refuse(format!("{own} can't reach that gateway")));
     for address in &answers {
         joined = join(&home, address, &ask.code.0, ask.gateway).await;

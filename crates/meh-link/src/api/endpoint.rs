@@ -47,6 +47,7 @@ pub trait Endpoint: Serialize + DeserializeOwned + Send + Sync + 'static + seale
     const MOST: usize = USUAL_MOST;
     const MEANS: Means = Means::Done;
     const SENDS_A_FILE: bool = false;
+    const GOES_ON_IN_A_MOVE: bool = false;
 
     fn in_path(&self) -> Vec<(&'static str, String)>;
 

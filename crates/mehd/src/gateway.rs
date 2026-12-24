@@ -55,7 +55,7 @@ use std::{
     sync::{Arc, MutexGuard, OnceLock},
 };
 use store::Store;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayError {
@@ -158,6 +158,8 @@ struct Core {
     secrets: Secrets,
     access: Access,
     handing: Option<moving::Handing>,
+    waits_for_start: Option<oneshot::Sender<()>>,
+    was_cancelled: bool,
 }
 
 pub struct Elsewhere {
@@ -264,6 +266,8 @@ impl Gateway {
             secrets,
             access: Access::new(identity, Challenges::new()?),
             handing: None,
+            waits_for_start: None,
+            was_cancelled: false,
         };
         let name = name.to_owned();
         let inner = Arc::new(Inner {

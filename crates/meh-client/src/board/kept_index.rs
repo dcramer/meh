@@ -11,6 +11,7 @@ pub(super) fn put(local: &LocalStore, heard_ms: u64, index: &Index) {
     let mut index = index.clone();
     index.threads.retain(|_, listed| listed.summary.seq > 0);
     index.agent_sign_ins.clear();
+    index.slow_move = None;
     local.items::<TheList>().put(&(), Packed((heard_ms, index)));
 }
 

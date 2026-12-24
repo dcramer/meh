@@ -1,6 +1,7 @@
 use crate::{
     hub::Status,
     look::look,
+    settings::is_slow,
     setup::{
         Setup, Step,
         first_run::{answer, chevron, group},
@@ -286,6 +287,7 @@ impl Shell {
         };
         let old = self.hub.read(cx).gateway_name();
         let catches_up = self.catches_up(cx);
+        self.hub.update(cx, |hub, _| hub.cancels_move = false);
         let Some(bring) = self.bring() else { return };
         bring.doing = Doing::Moving;
         let (there, key, wsl) = (bring.there.clone(), bring.key.clone(), bring.wsl.clone());
@@ -326,11 +328,16 @@ impl Shell {
             _ => format!("Nothing moved, and {old} is still your gateway."),
         };
         let why = format!("{} {still}", sentence(&error.to_string()));
+        let was_cancelled = self.hub.read(cx).cancels_move;
         match self.bring() {
             Some(bring) => {
                 bring.doing = Doing::Nothing;
+                if was_cancelled {
+                    return cx.notify();
+                }
                 self.setup_failed(why, cx);
             }
+            None if was_cancelled => {}
             None => self.failed("Couldn't move your gateway", &why, cx),
         }
     }
@@ -361,13 +368,25 @@ impl Shell {
                 (None, Doing::Letting) => format!("Connecting {new} to {old}"),
                 _ => format!("Moving everything to {new}. {old} keeps it all until that's done."),
             };
+            let slow = self.hub.read(cx).index.slow_move.as_ref();
+            let slow = slow.filter(|slow| slow.to == bring.there.gateway);
+            let slow = slow.map(|_| is_slow(new));
+            let foot = slow.is_some().then(|| {
+                let cancel = self.cancels_the_move(cx);
+                div().flex().justify_end().child(cancel).into_any_element()
+            });
+            let words = text(words, cx).text_color(look.text);
             let line = div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .child(ui::spinner(&look))
-                .child(text(words, cx));
-            return (title, vec![line.into_any_element()]);
+                .child(words);
+            let line = div()
+                .child(line)
+                .children(slow.map(|slow| text(slow, cx).pl(px(21.))));
+            let content = [line.into_any_element()].into_iter().chain(foot);
+            return (title, content.collect());
         }
         let cancel = ui::button("cancel-bring", "Cancel", Weight::Quiet, cx)
             .text_color(look(cx).quiet)

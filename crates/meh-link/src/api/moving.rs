@@ -24,6 +24,20 @@ pub struct MoveGateway {
 
 endpoint!(MoveGateway: POST "/v2/gateway/move" (), App => Moved);
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlowMove {
+    pub to: DeviceId,
+    pub name: String,
+    pub since_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CancelMove {}
+
+endpoint!(CancelMove: POST "/v2/gateway/cancel-move" (), App => () {
+    const GOES_ON_IN_A_MOVE: bool = true;
+});
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExpectGateway {
     pub from: DeviceId,

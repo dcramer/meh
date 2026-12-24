@@ -4,7 +4,7 @@ use crate::{
     home::Home,
     log_error,
     moving::{
-        self, again_in, carries_on,
+        self, Turn, again_in, carries_on,
         carrying::{Carried, Sending},
         hold_still, let_go, not_on_trial, reach, refuse,
     },
@@ -84,7 +84,7 @@ pub async fn move_out(
     reach::everybody_reaches(&gateway, app, &own, &new).await?;
     new.addresses = reach::nearest_first(new.addresses).await;
     let _still = gateway.stands_still().await?;
-    hold_still(&gateway, &own, &new.name)?;
+    let _turn = hold_still(&gateway, &own, &new.name)?;
     if let Err(error) = hand_everything(&gateway, &home, app, &own, &mut new, ticket).await {
         carries_on(&gateway, &home);
         call_off(&home, gateway.key());
@@ -128,16 +128,8 @@ async fn hand_everything(
         handed = client::hand_in(new, &ticket, &asked, body) => handed,
         () = sending.stalls() => Err(ClientError::Lost),
     };
-    let started = handed.is_ok() && moving::answers(&paired, gateway.key()).await;
-    if !started {
-        return Err(refuse(match handed {
-            Err(error) => error.to_string(),
-            Ok(()) => format!(
-                "{} didn't start as the gateway, so {own} still is",
-                new.name
-            ),
-        }));
-    }
+    handed.map_err(|error| refuse(error.to_string()))?;
+    moving::starts(gateway, own, &paired, moving::Was::AGateway).await?;
     moving::step_down(home, paired)?;
     Ok(())
 }
@@ -187,10 +179,10 @@ async fn call_one_off(home: Home, key: DeviceKey, to: Paired) {
     }
 }
 
-pub async fn take_in(gateway: Gateway, incoming: Incoming) -> Result<(), GatewayError> {
+pub async fn take_in(gateway: Gateway, incoming: Incoming, turn: Turn) -> Result<(), GatewayError> {
     let still = gateway.stands_still().await?;
     let keeps = meh_telemetry::blocking(move || {
-        let _still = still;
+        let _both = (still, turn);
         keep_all(&gateway, incoming)
     });
     keeps.await.map_err(io::Error::other)?

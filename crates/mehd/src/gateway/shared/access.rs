@@ -10,7 +10,7 @@ use crate::gateway::{
 };
 use challenges::Used;
 use meh_link::{
-    api::{Hidden, Moved, Scope, members::SignIn, proof_of_key},
+    api::{Endpoint, Hidden, Moved, Scope, members::SignIn, proof_of_key},
     keys::{PublicKey, Purpose},
     pairing::{Bytes, DeviceKind, Fingerprint},
     shared::{Device, State, shares},
@@ -285,6 +285,15 @@ impl Access {
         }
         not_suspended(settings, device)?;
         self.may(settings, device, scopes)
+    }
+
+    pub fn admits_to<E: Endpoint>(&self, settings: &State, device: DeviceId) -> Result<Caller> {
+        let is_an_app = || self.may(settings, device, &[Scope::App]).is_ok();
+        if E::GOES_ON_IN_A_MOVE && matches!(self.moving, Moving::To(_)) && is_an_app() {
+            not_suspended(settings, device)?;
+            return self.may(settings, device, &[E::SCOPE]);
+        }
+        self.admits(settings, device, &[E::SCOPE])
     }
 
     pub fn may(&self, settings: &State, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {

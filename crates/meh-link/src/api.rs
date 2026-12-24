@@ -209,6 +209,12 @@ pub struct Index {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub starting: BTreeMap<ThreadId, Starting>,
+    #[serde(
+        default,
+        deserialize_with = "meh_proto::readable::if_known",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub slow_move: Option<moving::SlowMove>,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -584,6 +590,7 @@ impl Index {
             News::UpdatesFinished { at_ms } => self.notifications.updated_ms = at_ms,
             News::Flags { unread } => self.notifications.flags = unread,
             News::LastHere { last_here } => self.last_here = last_here,
+            News::SlowMove { slow_move } => self.slow_move = slow_move,
             News::NotOnTheList { .. }
             | News::Alert { .. }
             | News::SignInAlert { .. }
@@ -773,6 +780,9 @@ pub enum News {
     },
     LastHere {
         last_here: Option<LastHere>,
+    },
+    SlowMove {
+        slow_move: Option<moving::SlowMove>,
     },
     Moved {
         to: Box<Moved>,

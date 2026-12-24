@@ -5,7 +5,7 @@ use crate::{
         bench::{Bench, Laptop, Worker},
         http,
     },
-    moving::{could_move, hand_over},
+    moving::{Turn, could_move, hand_over},
     no_agents,
 };
 use axum::{body::Body, extract::Request};
@@ -113,6 +113,11 @@ async fn what_arrives_may_be_of_any_size_and_the_ticket_stays_good_until_its_tak
     let short = sends(Some(1)).await;
     assert!(short.contains("couldn't keep"), "{short}");
     assert!(gateway.core().access.expects(&ticket));
+    let update = meh_testing::soon(Turn::to_update()).await;
+    let updates = sends(Some(1)).await;
+    assert!(updates.contains("atlas is updating"), "{updates}");
+    drop(update);
+    assert!(gateway.core().access.expects(&ticket), "it can come again");
     let odd = sends(None).await;
     assert!(odd.contains("couldn't keep"), "{odd}");
     assert!(!gateway.core().access.expects(&ticket));
@@ -151,6 +156,66 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     assert_eq!(Config::load(&home).unwrap(), config);
     bench.edits(|_| {}).unwrap();
     assert!(worker.hold_turns(), "it lets turns begin again");
+
+    worker.let_turns();
+    let moving = tokio::spawn(hand_over(gateway.clone(), app, gpu.id));
+    let order = gpu.is_asked(could_host).await;
+    gpu.answers(gateway, order, &there);
+    let order = gpu.is_asked(|what| matches!(what, What::TakeOver(_))).await;
+    let too_early = gateway.cancels_move(app).unwrap_err();
+    assert!(matches!(too_early, GatewayError::Moving(_)), "{too_early}");
+    gpu.answers(gateway, order, &());
+    let waits = async || gateway.core().waits_for_start.is_some();
+    meh_testing::until(waits, |waits| *waits).await;
+    let goes_there = |config: Config| matches!(config.role, Role::Gateway { to: Some(_), .. });
+    assert!(goes_there(Config::load(&home).unwrap()));
+    tokio::select! {
+        biased;
+        _ = Turn::to_update() => panic!("an update could begin now"),
+        () = std::future::ready(()) => {}
+    }
+    gateway.start_is_slow(gpu.id, "gpu-2");
+    let slow = gateway.index().slow_move.unwrap();
+    assert_eq!((slow.to, slow.name.as_str()), (gpu.id, "gpu-2"));
+    gateway.cancels_move(app).unwrap();
+    assert!(
+        !goes_there(Config::load(&home).unwrap()),
+        "it's saved first"
+    );
+    assert_eq!(gateway.index().slow_move, None);
+    let cancelled = meh_testing::soon(moving).await.unwrap().unwrap_err();
+    assert_eq!(
+        cancelled.to_string(),
+        "the move was cancelled, so atlas is still the gateway"
+    );
+    assert_eq!(Config::load(&home).unwrap(), config);
+    bench.edits(|_| {}).unwrap();
+    assert!(worker.hold_turns(), "it lets turns begin again");
+    gateway.cancels_move(app).unwrap();
+    let update = meh_testing::soon(Turn::to_update()).await;
+    worker.let_turns();
+    let moving = tokio::spawn(hand_over(gateway.clone(), app, gpu.id));
+    let order = gpu.is_asked(could_host).await;
+    gpu.answers(gateway, order, &there);
+    let updates = meh_testing::soon(moving).await.unwrap().unwrap_err();
+    assert_eq!(
+        updates.to_string(),
+        "atlas is updating. Try again in a few minutes"
+    );
+    drop(update);
+    bench.edits(|_| {}).unwrap();
+    gateway.cancels_move(app).unwrap();
+    gateway.start_is_slow(gpu.id, "gpu-2");
+    assert_eq!(gateway.index().slow_move, None, "nothing waits");
+
+    let own_file = home.0.join("mehd");
+    std::fs::write(&own_file, "").unwrap();
+    trial::begin(&home, &own_file, Version::own(), "its sum").unwrap();
+    let on_trial = hand_over(gateway.clone(), app, gpu.id).await.unwrap_err();
+    assert_eq!(
+        on_trial.to_string(),
+        "atlas was just updated. Try again in a few minutes"
+    );
 
     let own = hand_over(gateway.clone(), app, gateway.id()).await;
     assert_eq!(own.unwrap_err().to_string(), "atlas is the gateway already");

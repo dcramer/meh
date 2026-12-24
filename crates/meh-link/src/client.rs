@@ -162,9 +162,15 @@ const BETWEEN_TRIES: Duration = Duration::from_secs(1);
 
 pub async fn can_reach(addresses: &[String]) -> bool {
     const REACH: Duration = Duration::from_secs(3);
-    for address in addresses {
-        let connect = tokio::net::TcpStream::connect(address);
-        if let Ok(Ok(_)) = tokio::time::timeout(REACH, connect).await {
+    let mut tries = tokio::task::JoinSet::new();
+    for address in addresses.iter().cloned() {
+        tries.spawn(tokio::time::timeout(
+            REACH,
+            tokio::net::TcpStream::connect(address),
+        ));
+    }
+    while let Some(tried) = tries.join_next().await {
+        if matches!(tried, Ok(Ok(Ok(_)))) {
             return true;
         }
     }

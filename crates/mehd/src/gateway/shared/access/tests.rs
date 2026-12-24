@@ -1,5 +1,9 @@
 use super::*;
 use meh_link::{
+    api::{
+        devices::FollowNews,
+        moving::{CancelMove, MoveGateway},
+    },
     concern::{Concern, Suspended},
     keys::DeviceKey,
     shared::Device,
@@ -123,7 +127,8 @@ fn the_gate_comes_before_being_suspended_and_that_before_the_scope() {
 #[test]
 fn while_it_moves_only_workers_links_and_the_gateway_before_get_in() {
     let (mut settings, mut access) = a_gateway();
-    let [app, _, _, worker] = KINDS.map(|kind| settings.joins(kind));
+    let those = KINDS.map(|kind| settings.joins(kind));
+    let [app, _, _, worker] = those;
     let is_in = |access: &Access, device, scope| {
         let admitted = access.admits(&settings.0, device, &[scope]);
         admitted.is_ok()
@@ -132,6 +137,20 @@ fn while_it_moves_only_workers_links_and_the_gateway_before_get_in() {
     assert!(is_in(&access, worker, Scope::Work));
     assert!(!is_in(&access, worker, Scope::Member));
     assert!(!is_in(&access, app, Scope::Read));
+    let [script, phone] = [1, 2].map(|at| those[at]);
+    for (device, may) in [
+        (app, true),
+        (script, false),
+        (phone, false),
+        (worker, false),
+    ] {
+        let cancels = access.admits_to::<CancelMove>(&settings.0, device);
+        assert_eq!(cancels.is_ok(), may);
+        let follows = access.admits_to::<FollowNews>(&settings.0, device);
+        assert_eq!(follows.is_ok(), may);
+    }
+    let moves = access.admits_to::<MoveGateway>(&settings.0, app);
+    assert!(matches!(moves, Err(GatewayError::Moving(_))));
     access.moves(Moving::From(app));
     assert!(is_in(&access, app, Scope::Read));
     assert!(!is_in(&access, worker, Scope::Work));

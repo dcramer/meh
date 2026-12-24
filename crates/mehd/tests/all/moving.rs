@@ -11,7 +11,8 @@ use meh_link::{
         for_worker,
         members::{GetLog, MakeCode},
         moving::{
-            CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway, MoveOut,
+            CancelMove, CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway,
+            MoveOut,
         },
         order,
         settings::{Change, Named},
@@ -49,7 +50,7 @@ struct Computer {
     home: meh_testing::Folder,
     port: crate::Port,
     running: Option<Child>,
-    gives_up_soon: bool,
+    waits_for_start: Option<u32>,
     traces_to: Option<String>,
 }
 
@@ -63,7 +64,7 @@ impl Computer {
             home,
             port: crate::Port::reserve(),
             running: None,
-            gives_up_soon: false,
+            waits_for_start: None,
             traces_to: None,
         }
     }
@@ -80,8 +81,8 @@ impl Computer {
         if let Some(address) = &self.traces_to {
             command.env("MEH_TRACES_TO", address);
         }
-        if self.gives_up_soon {
-            command.env("MEH_PRETEND_WAIT_FOR_START", "1");
+        if let Some(seconds) = self.waits_for_start {
+            command.env("MEH_PRETEND_WAIT_FOR_START", seconds.to_string());
         }
         command
     }
@@ -512,6 +513,53 @@ async fn a_device_that_sleeps_or_is_off_doesnt_stop_a_move_and_comes_along() {
     net.laptop.run(&[]);
     net.app = Client::new(net.app.paired().with(&moved), net.key.clone()).unwrap();
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
+}
+
+async fn is_paused_while_it_starts(computer: &Computer, stops_before: usize) {
+    let stops = async || computer.log().matches("INFO stopping").count();
+    meh_testing::until(stops, |stops| *stops > stops_before).await;
+    computer.signal("-STOP");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_gateway_that_starts_slowly_is_waited_for_unless_its_cancelled() {
+    let mut net = Net::new().await;
+    net.with_secret().await;
+    net.atlas.stop();
+    net.atlas.waits_for_start = Some(4);
+    net.atlas.run(&[]);
+    linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
+    let gpu = net.gpu.device();
+    let stops = || net.gpu.log().matches("INFO stopping").count();
+
+    let cancels = async {
+        is_paused_while_it_starts(&net.gpu, stops()).await;
+        let cancelled = async || net.app.ask(CancelMove {}).await;
+        let cancelled = meh_testing::until(cancelled, Result::is_ok).await;
+        net.gpu.signal("-CONT");
+        cancelled.unwrap();
+    };
+    let (moved, ()) = tokio::join!(net.move_to(gpu), cancels);
+    let refused = moved.unwrap_err().to_string();
+    assert_eq!(
+        refused,
+        "the move was cancelled, so atlas is still the gateway"
+    );
+    let role = async || net.gpu.config().role;
+    meh_testing::until(role, |role| matches!(role, Role::Worker { .. })).await;
+    linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
+    assert_eq!(net.gpu.files_with(HUSH), NOWHERE);
+    assert!(net.atlas.keeps(HUSH));
+
+    let is_slow = async {
+        is_paused_while_it_starts(&net.gpu, stops()).await;
+        meh_testing::pretend_it_takes(Duration::from_secs(5)).await;
+        net.gpu.signal("-CONT");
+    };
+    let (moved, ()) = tokio::join!(net.move_to(gpu), is_slow);
+    let app = Client::new(net.app.paired().with(&moved.unwrap()), net.key.clone()).unwrap();
+    linked(&app, &[&net.atlas, &net.gpu, &net.laptop]).await;
+    assert!(net.gpu.keeps(HUSH));
 }
 
 type Puts = fn(&Path, &Path);
@@ -976,7 +1024,7 @@ async fn a_move_out_that_is_given_up_on(puts: Puts) {
     let mut other = Another::new().await;
     sent_out(&mut net, &mut other, puts).await;
 
-    net.atlas.gives_up_soon = true;
+    net.atlas.waits_for_start = Some(1);
     net.atlas.run(&[]);
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
     assert_eq!(net.atlas.config().calls_off.len(), 1);
@@ -1005,7 +1053,7 @@ async fn a_gateway_that_cant_start_with_what_it_was_given_goes_back() {
 
     other.computer.run(&[]);
     other.is_as_before().await;
-    net.atlas.gives_up_soon = true;
+    net.atlas.waits_for_start = Some(1);
     net.atlas.run(&[]);
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
     is_called_off(&net.atlas).await;

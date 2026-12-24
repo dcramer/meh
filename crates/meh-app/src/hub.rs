@@ -125,6 +125,7 @@ pub struct Hub {
     pub on_screen: Option<ThreadId>,
     open: BTreeMap<WindowId, BTreeSet<ThreadId>>,
     pub moves_to: Option<DeviceId>,
+    pub cancels_move: bool,
 }
 
 impl EventEmitter<HubEvent> for Hub {}
@@ -215,6 +216,7 @@ impl Hub {
             on_screen: None,
             open: BTreeMap::new(),
             moves_to: None,
+            cancels_move: false,
         });
         cx.set_global(Shared(hub.clone()));
         hub.update(cx, |hub, cx| {
@@ -298,6 +300,7 @@ impl Hub {
             on_screen: None,
             open: BTreeMap::new(),
             moves_to: None,
+            cancels_move: false,
         });
         cx.set_global(Shared(hub.clone()));
         hub.update(cx, |hub, cx| {

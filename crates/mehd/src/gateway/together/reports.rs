@@ -222,7 +222,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
 }
 
 pub fn has_measured(core: &mut Core, worker: DeviceId, its: &ask::Measured) -> Result<()> {
-    core.save(While::ItMoves, Keep::Soon, |step| {
+    core.save(While::ItsTheGateway, Keep::Soon, |step| {
         measured::takes(step, worker, its)
     })
 }

@@ -14,15 +14,38 @@ use super::{
     shared::{access::Moving, devices::another_name, settings::StagedSettings, sign_ins},
     store,
 };
-use crate::{home::Home, log_error, moving::carrying::Carried, update::trial};
+use crate::{
+    aside::aside,
+    home::Home,
+    log_error,
+    moving::{carrying::Carried, step_back},
+    now_ms,
+    update::trial,
+};
 use meh_link::{
-    api::{Moved, News, moving::Expected, order, work::Kind},
+    api::{
+        Moved, News,
+        moving::{Expected, SlowMove},
+        order,
+        work::Kind,
+    },
     listen::{Entrance, Through, for_others, from_afar_first},
     pairing::{Bytes, DeviceKind, Introduction},
     release::{BuildNumber, Version},
 };
 use meh_proto::id::DeviceId;
 use std::{path::Path, sync::MutexGuard, time::Duration};
+use tokio::sync::oneshot;
+
+impl Core {
+    fn stops_waiting(&mut self) -> Option<oneshot::Sender<()>> {
+        let waited = self.waits_for_start.take();
+        if self.index.slow_move.is_some() {
+            self.index.show(News::SlowMove { slow_move: None });
+        }
+        waited
+    }
+}
 
 const SIGN_INS: [Kind; 3] = [Kind::SignIns, Kind::FinishedSignIns, Kind::EndingSignIns];
 
@@ -43,6 +66,7 @@ impl Gateway {
                 "{name} doesn't run the same meh as {own}. Update it first"
             ));
         }
+        self.is_not_on_trial(&own)?;
         let mut threads = core.index.threads.values();
         let running = threads.find(|listed| {
             let here = listed.worker == to || listed.worker == self.0.own;
@@ -57,6 +81,14 @@ impl Gateway {
         Ok((own, name))
     }
 
+    fn is_not_on_trial(&self, own: &str) -> Result<()> {
+        if !trial::is_on(&Home(self.0.folder.clone())) {
+            return Ok(());
+        }
+        let why = format!("{own} was just updated. Try again in a few minutes");
+        Err(GatewayError::Worker(why.into()))
+    }
+
     pub fn is_shut_in_wsl(&self, device: DeviceId) -> bool {
         let core = self.core();
         let its = core.index.workers.get(&device);
@@ -68,6 +100,7 @@ impl Gateway {
         let mut core = self.changing()?;
         core.view().beyond_doubt(app)?;
         let own = core.device_name(self.0.own);
+        self.is_not_on_trial(&own)?;
         let mut threads = core.index.threads.values();
         if threads.any(|listed| listed.worker == self.0.own && listed.status.is_running) {
             return Err(GatewayError::Worker(
@@ -209,7 +242,9 @@ impl Gateway {
 
     pub fn hold(&self, name: &str) -> Result<()> {
         let to = Moving::To(name.to_owned());
-        self.changing()?.moves(to);
+        let mut core = self.changing()?;
+        core.was_cancelled = false;
+        core.moves(to);
         Ok(())
     }
 
@@ -219,6 +254,7 @@ impl Gateway {
 
     pub fn carry_on(&self) {
         let mut core = self.core();
+        core.was_cancelled = false;
         core.moves(Moving::No);
         core.view().work(|work| work.wakes().notify_one());
     }
@@ -270,6 +306,47 @@ impl Gateway {
             Kind::ExpiringThreads,
         ];
         self.core().view().work(|work| work.hold(&kinds))
+    }
+
+    pub fn waits_for_start(&self) -> oneshot::Receiver<()> {
+        let (cancel, cancelled) = oneshot::channel();
+        let mut core = self.core();
+        (core.waits_for_start, core.was_cancelled) = (Some(cancel), false);
+        cancelled
+    }
+
+    pub fn start_is_slow(&self, to: DeviceId, name: &str) {
+        let mut core = self.core();
+        if core.waits_for_start.is_some() {
+            let slow_move = Some(SlowMove {
+                to,
+                name: name.to_owned(),
+                since_ms: now_ms(),
+            });
+            core.index.show(News::SlowMove { slow_move });
+        }
+    }
+
+    pub fn waits_no_more(&self) -> bool {
+        self.core().stops_waiting().is_some()
+    }
+
+    pub fn cancels_move(&self, app: DeviceId) -> Result<()> {
+        let mut core = self.core();
+        core.view().beyond_doubt(app)?;
+        if core.waits_for_start.is_none() {
+            return match core.was_cancelled {
+                true => Ok(()),
+                false => core.access.is_the_gateway(),
+            };
+        }
+        aside(|| step_back(&Home(self.0.folder.clone())))?;
+        self.audit(&mut core, app, "cancelled moving the gateway", false);
+        if let Some(cancel) = core.stops_waiting() {
+            core.was_cancelled = true;
+            let _ = cancel.send(());
+        }
+        Ok(())
     }
 
     pub fn note_move(&self, device: DeviceId, name: &str) {

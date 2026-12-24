@@ -28,7 +28,7 @@ use super::{
 use crate::{aside::aside, now_ms};
 use meh_link::{
     api::{
-        Hidden, Index, News, Scope, Threads, What, mcp,
+        Endpoint, Hidden, Index, News, Scope, Threads, What, mcp,
         members::{ReplaceDevice, SignIn},
         order,
     },
@@ -523,6 +523,10 @@ impl View<'_> {
 
     pub fn still_works(&self) -> Result<()> {
         self.access.is_the_gateway()
+    }
+
+    pub fn admits_to<E: Endpoint>(&self, device: DeviceId) -> Result<Caller> {
+        self.access.admits_to::<E>(&self.board.state, device)
     }
 
     pub fn beyond_doubt(&self, device: DeviceId) -> Result<()> {

@@ -7,6 +7,7 @@ use crate::{
     arriving::{self, Arriving, SentFile},
     desk::Desk,
     home::Home,
+    moving::Turn,
     ports,
     spare::why_not_written,
 };
@@ -538,17 +539,20 @@ impl Updates {
                 continue;
             }
             say(NewVersion::default());
+            let turn = Turn::to_update().await;
             if wanted.has_changed().unwrap_or(false) {
                 continue;
             }
             tracing::info!("{version} is ready, installing");
             let error = match put_in_place(home, own, sent.path(), version, sent.sum()).await {
                 Ok(()) => {
+                    turn.until_it_restarts();
                     desk.set_info(|info| info.update.is_restarting = true);
                     return version;
                 }
                 Err(error) => error,
             };
+            drop(turn);
             meh_telemetry::report!(error, %version, "couldn't update");
             self.now.send_replace(false);
             last.note(Failed::to_install(

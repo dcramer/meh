@@ -3,6 +3,7 @@ mod connectors;
 mod credits;
 mod devices;
 mod extensions;
+pub use devices::is_slow;
 pub use extensions::{Take, asked};
 pub use profiles::Unfolded;
 mod general;

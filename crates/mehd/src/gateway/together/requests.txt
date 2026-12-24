@@ -70,6 +70,7 @@ POST   /v2/extensions/{extension}/settings/click admin    ClickInSettings 1 MB
 POST   /v2/extensions/{extension}/settings/look admin    LookAtSettings 1 MB
 POST   /v2/extensions/{extension}/setup admin    SetUpExtension
 GET    /v2/gateway                      anyone   SeeGateway
+POST   /v2/gateway/cancel-move          app      CancelMove
 POST   /v2/gateway/expect               app      ExpectGateway
 PUT    /v2/gateway/incoming             ticket   SendGateway any size
 POST   /v2/gateway/join                 app      JoinGateway

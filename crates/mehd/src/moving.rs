@@ -18,7 +18,7 @@ use crate::{
 use carrying::Carried;
 use meh_link::{
     api::{ErrorCode, Index, Moved, devices::GetIndex, for_worker, order::TakeOver},
-    client::{Client, ClientError, Paired},
+    client::{Client, ClientError, Paired, can_reach},
     keys::DeviceKey,
     listen,
     pairing::Bytes,
@@ -30,11 +30,14 @@ use std::{
     io,
     net::{SocketAddr, TcpListener},
     path::Path,
-    sync::Mutex,
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tokio::{
-    sync::Notify,
+    sync::{Notify, watch},
     time::{Instant, timeout},
 };
 
@@ -42,9 +45,21 @@ const TRY_IT: Duration = Duration::from_secs(2 * 60);
 const UNTIL_AGAIN: Duration = Duration::from_secs(5 * 60);
 const ASK: Duration = Duration::from_secs(5);
 const START: Duration = Duration::from_secs(15);
+const STARTS_SLOWLY: u32 = 12;
 const POINT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 static AGAIN: Notify = Notify::const_new();
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnderWay {
+    Nothing,
+    AMove,
+    AnUpdate,
+    ARestart,
+}
+
+static UNDER_WAY: LazyLock<watch::Sender<UnderWay>> =
+    LazyLock::new(|| watch::Sender::new(UnderWay::Nothing));
 
 static HELD: Mutex<Option<Held>> = Mutex::new(None);
 
@@ -74,7 +89,60 @@ pub async fn start_again() {
     AGAIN.notified().await;
 }
 
+pub struct Turn(UnderWay);
+
+impl Turn {
+    fn begins(what: UnderWay) -> Option<Self> {
+        let begins = UNDER_WAY.send_if_modified(|now| {
+            let is_free = *now == UnderWay::Nothing;
+            if is_free {
+                *now = what;
+            }
+            is_free
+        });
+        begins.then_some(Self(what))
+    }
+
+    pub(crate) fn to_move(on: &str) -> Result<Self, GatewayError> {
+        Self::begins(UnderWay::AMove).ok_or_else(|| {
+            let why = match *UNDER_WAY.borrow() {
+                UnderWay::AnUpdate => "is updating",
+                UnderWay::ARestart => "is about to start again",
+                UnderWay::AMove | UnderWay::Nothing => "is busy with another move",
+            };
+            refuse(format!("{on} {why}. Try again in a few minutes"))
+        })
+    }
+
+    pub async fn to_update() -> Self {
+        let mut under_way = UNDER_WAY.subscribe();
+        loop {
+            if let Some(turn) = Self::begins(UnderWay::AnUpdate) {
+                return turn;
+            }
+            let _ = under_way.wait_for(|now| *now == UnderWay::Nothing).await;
+        }
+    }
+
+    pub fn until_it_restarts(self) {
+        UNDER_WAY.send_replace(UnderWay::ARestart);
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        UNDER_WAY.send_if_modified(|now| {
+            let is_its = *now == self.0;
+            if is_its {
+                *now = UnderWay::Nothing;
+            }
+            is_its
+        });
+    }
+}
+
 pub(crate) fn again_in(wait: Duration) {
+    UNDER_WAY.send_replace(UnderWay::ARestart);
     tokio::spawn(async move {
         tokio::time::sleep(wait).await;
         AGAIN.notify_one();
@@ -120,6 +188,7 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
 }
 
 pub async fn take_over(desk: &Desk, take: TakeOver) -> Result<(), String> {
+    let _turn = Turn::to_move("this device").map_err(say)?;
     let TakeOver { to, size } = take;
     let home = desk.home();
     let config = Config::load(home).map_err(say)?;
@@ -297,10 +366,11 @@ fn refuse(why: String) -> GatewayError {
     GatewayError::Worker(why.into())
 }
 
-fn hold_still(gateway: &Gateway, own: &str, goes_to: &str) -> Result<(), GatewayError> {
+fn hold_still(gateway: &Gateway, own: &str, goes_to: &str) -> Result<Turn, GatewayError> {
+    let turn = Turn::to_move(own)?;
     gateway.hold(goes_to)?;
     if gateway.worker().is_none_or(|worker| worker.hold_turns()) {
-        return Ok(());
+        return Ok(turn);
     }
     gateway.carry_on();
     Err(refuse(format!(
@@ -347,24 +417,15 @@ pub async fn hand_over(
     let name = new.name.clone();
     reach::everybody_reaches(&gateway, device, &own, &new).await?;
     let _still = gateway.stands_still().await?;
-    hold_still(&gateway, &own, &name)?;
+    let _turn = hold_still(&gateway, &own, &name)?;
     let home = Home(gateway.folder().to_owned());
     let result = async {
         gateway.note_move(device, &name);
         let database = gateway.all_it_keeps()?;
         let paired = new.paired(gateway.id());
         heads_for(&home, &own, &paired, |_| ())?;
-        let handed = gateway.hand(to, new.clone(), database).await;
-        let started = match &handed {
-            Ok(()) => answers(&paired, gateway.key()).await,
-            Err(_) => false,
-        };
-        if !started {
-            handed?;
-            return Err(refuse(format!(
-                "{name} didn't start as the gateway, so {own} still is"
-            )));
-        }
+        gateway.hand(to, new.clone(), database).await?;
+        starts(&gateway, &own, &paired, Was::AWorker).await?;
         step_down(&home, paired)?;
         Ok(())
     }
@@ -390,7 +451,13 @@ pub async fn finish(home: &Home, key: &DeviceKey) -> io::Result<Config> {
     let Role::Gateway { to: Some(to), .. } = &config.role else {
         return Ok(config);
     };
-    if answers(to, key).await {
+    let was_a_gateway = config.calls_off.iter().any(|it| it.gateway == to.gateway);
+    let was = if was_a_gateway {
+        Was::AGateway
+    } else {
+        Was::AWorker
+    };
+    if answers_while_it_starts(to, key, (was, start()), || ()).await {
         step_down(home, (**to).clone())?;
     } else {
         step_back(home)?;
@@ -418,7 +485,7 @@ fn heads_for(
     }
 }
 
-fn step_back(home: &Home) -> io::Result<()> {
+pub(crate) fn step_back(home: &Home) -> io::Result<()> {
     Config::change(home, |config| {
         if let Role::Gateway { to, .. } = &mut config.role {
             *to = None;
@@ -466,17 +533,94 @@ pub(crate) fn forget_half_made(home: &Home) {
     }
 }
 
-pub(crate) async fn answers(to: &Paired, key: &DeviceKey) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Was {
+    AWorker,
+    AGateway,
+}
+
+impl Was {
+    fn is_again(self, answer: &ClientError) -> bool {
+        match answer {
+            ClientError::WrongGateway { .. } => true,
+            ClientError::Refused { code, .. } => {
+                self == Self::AGateway && *code == ErrorCode::NotPaired
+            }
+            _ => false,
+        }
+    }
+}
+
+pub(crate) async fn starts(
+    gateway: &Gateway,
+    own: &str,
+    to: &Paired,
+    was: Was,
+) -> Result<(), GatewayError> {
+    let name = &to.gateway_name;
+    let cancelled = gateway.waits_for_start();
+    let is_slow = || gateway.start_is_slow(to.gateway, name);
+    let started = tokio::select! {
+        _ = cancelled => false,
+        started = answers_while_it_starts(to, gateway.key(), (was, start()), is_slow) => started,
+    };
+    if !gateway.waits_no_more() {
+        return Err(refuse(format!(
+            "the move was cancelled, so {own} is still the gateway"
+        )));
+    }
+    match started {
+        true => Ok(()),
+        false => Err(refuse(format!(
+            "{name} didn't start as the gateway, so {own} still is"
+        ))),
+    }
+}
+
+fn start() -> Duration {
+    pretend::wait_for_start().unwrap_or(START)
+}
+
+async fn answers_while_it_starts(
+    to: &Paired,
+    key: &DeviceKey,
+    (was, start): (Was, Duration),
+    is_slow: impl FnOnce(),
+) -> bool {
     let Ok(client) = Client::new(to.clone(), key.clone()) else {
         return false;
     };
-    let asks = async {
-        while client.ask(GetIndex::OURS).await.is_err() {
+    let is_as_before = AtomicBool::new(false);
+    let answers = async {
+        while let Err(error) = client.ask(GetIndex::OURS).await {
+            is_as_before.store(was.is_again(&error), Relaxed);
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     };
-    let longest = pretend::wait_for_start().unwrap_or(START);
-    timeout(longest, asks).await.is_ok()
+    let gives_up = async {
+        let (began, mut is_slow) = (Instant::now(), Some(is_slow));
+        let mut starting = began;
+        loop {
+            let still_starts = can_reach(&to.addresses).await && !is_as_before.load(Relaxed);
+            if still_starts {
+                starting = Instant::now();
+            }
+            if starting.elapsed() >= start || began.elapsed() >= start * STARTS_SLOWLY {
+                return;
+            }
+            if still_starts
+                && began.elapsed() >= start
+                && let Some(is_slow) = is_slow.take()
+            {
+                is_slow();
+            }
+            tokio::time::sleep(start / 3).await;
+        }
+    };
+    tokio::select! {
+        () = answers => true,
+        () = gives_up => false,
+    }
 }
 
 async fn there_for_everybody(to: &Paired, key: &DeviceKey) {
@@ -596,6 +740,46 @@ mod tests {
         assert!(matches!(config.role, Role::Gateway { to: None, .. }));
         let devices_without_a_gateway = began.elapsed();
         assert!(devices_without_a_gateway < Duration::from_secs(30));
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_still_starts_is_waited_for_but_not_forever() {
+        let start = Duration::from_millis(200);
+        let key = DeviceKey::generate();
+        let was_slow = async |address: &str| {
+            let to = Paired {
+                addresses: vec![address.to_owned()],
+                ..paired(DeviceId::made_at(2), "gpu")
+            };
+            let mut was_slow = false;
+            let is_slow = || was_slow = true;
+            let answered = answers_while_it_starts(&to, &key, (Was::AWorker, start), is_slow);
+            assert!(!answered.await);
+            was_slow
+        };
+        let listens = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listens.local_addr().unwrap().to_string();
+        assert!(was_slow(&address).await);
+        drop(listens);
+        assert!(!was_slow(&address).await, "nothing starts there");
+    }
+
+    #[test]
+    fn a_gateway_that_went_back_isnt_starting() {
+        let refused = |code| ClientError::Refused {
+            code,
+            message: String::new(),
+        };
+        let another = ClientError::WrongGateway {
+            address: String::new(),
+        };
+        for was in [Was::AWorker, Was::AGateway] {
+            assert!(was.is_again(&another));
+            assert!(!was.is_again(&refused(ErrorCode::Moving)));
+            assert!(!was.is_again(&ClientError::Lost));
+        }
+        assert!(Was::AGateway.is_again(&refused(ErrorCode::NotPaired)));
+        assert!(!Was::AWorker.is_again(&refused(ErrorCode::NotPaired)));
     }
 
     #[tokio::test]

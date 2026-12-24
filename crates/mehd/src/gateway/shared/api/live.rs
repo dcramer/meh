@@ -1,4 +1,4 @@
-use super::{Admitted, Routes, let_in, problem};
+use super::{Admitted, Routes, let_ask, problem};
 use crate::gateway::{Gateway, Result, shared::access::Caller};
 use axum::{
     body::{Body, BodyDataStream, Bytes},
@@ -257,7 +257,7 @@ impl Routes {
                 Span::current().record("rpc.method", E::NAME);
                 let (parts, body) = request.into_parts();
                 let began = async {
-                    let Admitted { caller, until_out } = let_in(&gateway, &parts, &[E::SCOPE])?;
+                    let Admitted { caller, until_out } = let_ask::<E>(&gateway, &parts)?;
                     let headers = parts.headers.clone();
                     let asked: E = super::read(Request::from_parts(parts, body)).await?;
                     begins(gateway, caller, asked, until_out, headers).await
