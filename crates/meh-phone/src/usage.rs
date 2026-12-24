@@ -1,10 +1,11 @@
 use crate::keys;
 use meh_client::{
+    board::Board,
     harness::agent_icon,
     limits::{self, LOW, Limits},
     provider_keys::listed,
-    query::Shows,
-    usage::{self, DAYS_SHOWN, Used},
+    query::{LiveQuery, Shows},
+    usage::{self, DAYS_SHOWN, EachDayKept, Used},
     words,
 };
 use meh_link::{
@@ -12,10 +13,49 @@ use meh_link::{
     shared::Profile,
 };
 use meh_proto::id::{DeviceId, ProfileId};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-pub fn said(index: &Index, shown: &Shows<UsageKept>, now: u64) -> Value {
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+pub enum ShownBy {
+    Page,
+    Sheet,
+}
+
+#[derive(Default)]
+pub struct Usage {
+    shown_by: BTreeSet<ShownBy>,
+    kept: Option<LiveQuery<EachDayKept>>,
+}
+
+impl Usage {
+    pub fn is_shown(&mut self, board: &Board, by: ShownBy, on: bool) {
+        let _ = match on {
+            true => self.shown_by.insert(by),
+            false => self.shown_by.remove(&by),
+        };
+        if self.shown_by.is_empty() {
+            self.kept = None;
+        } else if self.kept.is_none() {
+            self.kept = Some(board.shows(EachDayKept));
+        }
+    }
+
+    pub fn looks_again(&self) {
+        if let Some(kept) = &self.kept {
+            kept.asks_again();
+        }
+    }
+
+    pub fn news(&self, index: &Index, is_looked_at: bool, now: u64) -> Option<Value> {
+        let kept = self.kept.as_ref()?;
+        Some(said(index, &kept.seen(is_looked_at), now))
+    }
+}
+
+fn said(index: &Index, shown: &Shows<UsageKept>, now: u64) -> Value {
     let known = shown.here().map(|its| &**its);
     let profiles = listed(&index.state);
     let used: Vec<_> = profiles
@@ -152,7 +192,7 @@ fn days(used: &[Used]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::query::Fresh;
+    use meh_client::{board::Stores, query::Fresh};
     use meh_link::api::usage::{self as kept, UsageKept};
     use meh_proto::{
         event,
@@ -215,6 +255,21 @@ mod tests {
     fn away() -> Shows<UsageKept> {
         let why = "Can't reach atlas.".to_owned();
         Shows::Not { why }
+    }
+
+    #[test]
+    fn usage_is_followed_until_neither_its_page_nor_the_sheet_shows_it() {
+        let (board, _) = Board::new(Stores::memory());
+        let mut usage = Usage::default();
+        let mut shows = |by: &str, on| {
+            let by = serde_json::from_value(json!(by)).unwrap();
+            usage.is_shown(&board, by, on);
+            usage.news(&board.index, true, NOW).is_some()
+        };
+        assert!(shows("page", true));
+        assert!(shows("sheet", true));
+        assert!(shows("sheet", false), "the page is still there");
+        assert!(!shows("page", false));
     }
 
     #[test]

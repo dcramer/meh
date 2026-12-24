@@ -1,17 +1,41 @@
 use meh_client::{
+    board::Board,
     disk,
     load::{self, ThreadLine},
-    query::Shows,
+    query::{LiveQuery, Shows},
     words::{bytes, clock, count},
 };
 use meh_link::{
-    api::Index,
+    api::{Index, devices::GetLoad},
     load::{Load, LoadReport, Moment, Short, disk_size, memory_size},
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
 
 const PARTS: usize = 4;
+
+#[derive(Default)]
+pub struct DeviceLoad {
+    shown: Option<LiveQuery<GetLoad>>,
+}
+
+impl DeviceLoad {
+    pub fn looks_at(&mut self, board: &Board, device: Option<DeviceId>) {
+        self.shown = device.map(|device| board.shows(GetLoad { device }));
+    }
+
+    pub fn looks_again(&self) {
+        if let Some(shown) = &self.shown {
+            shown.asks_again();
+        }
+    }
+
+    pub fn news(&self, board: &Board, is_looked_at: bool, now_ms: u64) -> Option<Value> {
+        let shown = self.shown.as_ref()?;
+        let (device, load) = (shown.of().device, shown.seen(is_looked_at));
+        Some(said(&board.index, device, &load, board.as_of(), now_ms))
+    }
+}
 
 fn short_name(what: Short) -> &'static str {
     match what {
@@ -178,7 +202,7 @@ fn disk_pane(index: &Index, report: &LoadReport, now_ms: u64) -> Value {
     })
 }
 
-pub fn said(
+fn said(
     index: &Index,
     id: DeviceId,
     shown: &Shows<LoadReport>,

@@ -3,7 +3,7 @@ use crate::{
     handed::{AllHanded, Handed},
     keys::{self, Keys},
     last::{self, Last},
-    load,
+    load::DeviceLoad,
     lock::{self, Choice, Lock, Moment},
     menu::Pick,
     models::Models,
@@ -25,7 +25,9 @@ use crate::{
     skills,
     speech::Speech,
     starting::Starting,
-    todos, usage, view,
+    todos,
+    usage::{ShownBy, Usage},
+    view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
@@ -52,7 +54,6 @@ use meh_client::{
     now_ms,
     outbox::{Outbox, is_starting},
     overview::Row,
-    query::LiveQuery,
     reach::nobody_answers_at,
     returning::{Place, Returning, is_a_while_ago},
     said::{self, BlockRef, Opens},
@@ -63,7 +64,6 @@ use meh_client::{
     tabs::Key,
     tells::{Host, Platform},
     to_thread::ToThread,
-    usage::EachDayKept,
     views::{CHANGE, FILE, needs_a_newer_gateway, what_opens},
     words::sentence,
 };
@@ -71,7 +71,6 @@ use meh_link::{
     api::{
         Hidden, InTurn, Input, News, OnScreen, Said, Scope, ScreenRef, StartThread, Whose,
         agents::InstallAgent,
-        devices::GetLoad,
         notifications::{PushRegistration, RegisterPush, SayHere, SayWhatRings},
         profiles::{
             AddProfile, EndAgentSignIn, FinishChatGptSignIn, GetAccounts, GroupProfile,
@@ -142,13 +141,6 @@ struct Asked {
     id: Option<u64>,
     #[serde(flatten)]
     ask: Ask,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
-#[serde(rename_all = "snake_case")]
-enum UsageShown {
-    Page,
-    Sheet,
 }
 
 #[derive(Debug, Deserialize)]
@@ -313,7 +305,7 @@ enum Ask {
         skill: skills::ToReview,
     },
     Usage {
-        by: UsageShown,
+        by: ShownBy,
         on: bool,
     },
     DeviceLoad {
@@ -685,9 +677,8 @@ impl Phone {
             starting: Starting::default(),
             models: Models::default(),
             looking: Looking::default(),
-            usage: None,
-            usage_shown: BTreeSet::new(),
-            load: None,
+            usage: Usage::default(),
+            load: DeviceLoad::default(),
             keys: Keys::default(),
             panel: Panel::default(),
             offers: Offers::default(),
@@ -879,9 +870,8 @@ struct Actor {
     starting: Starting,
     models: Models,
     looking: Looking,
-    usage: Option<LiveQuery<EachDayKept>>,
-    usage_shown: BTreeSet<UsageShown>,
-    load: Option<LiveQuery<GetLoad>>,
+    usage: Usage,
+    load: DeviceLoad,
     keys: Keys,
     panel: Panel,
     offers: Offers,
@@ -1522,17 +1512,10 @@ impl Actor {
             self.tell(said);
         }
         let is_looked_at = self.is_looked_at();
-        if let Some(usage) = &self.usage {
-            let said = usage::said(&self.board.index, &usage.seen(is_looked_at), now_ms());
-            self.tell(said);
-        }
-        if let Some(load) = &self.load {
-            let (device, as_of) = (load.of().device, self.board.as_of());
-            let index = &self.board.index;
-            let said = load::said(index, device, &load.seen(is_looked_at), as_of, now_ms());
-            self.tell(said);
-        }
-        if let Some(said) = self.keys.news(&self.board, is_looked_at, now_ms()) {
+        let usage = self.usage.news(&self.board.index, is_looked_at, now_ms());
+        let load = self.load.news(&self.board, is_looked_at, now_ms());
+        let key = self.keys.news(&self.board, is_looked_at, now_ms());
+        for said in usage.into_iter().chain(load).chain(key) {
             self.tell(said);
         }
         self.tell_panel();
@@ -1685,12 +1668,8 @@ impl Actor {
     }
 
     fn looks_again(&mut self) {
-        if let Some(usage) = &self.usage {
-            usage.asks_again();
-        }
-        if let Some(load) = &self.load {
-            load.asks_again();
-        }
+        self.usage.looks_again();
+        self.load.looks_again();
         self.keys.looks_again();
         self.dirty = true;
     }
@@ -2590,20 +2569,12 @@ impl Actor {
                 self.acts(id, skill.turns_off(), |_| Value::Null);
             }
             Ask::Usage { by, on } => {
-                let _ = match on {
-                    true => self.usage_shown.insert(by),
-                    false => self.usage_shown.remove(&by),
-                };
-                if self.usage_shown.is_empty() {
-                    self.usage = None;
-                } else if self.usage.is_none() {
-                    self.usage = Some(self.board.shows(EachDayKept));
-                }
+                self.usage.is_shown(&self.board, by, on);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
             Ask::DeviceLoad { device } => {
-                self.load = device.map(|device| self.board.shows(GetLoad { device }));
+                self.load.looks_at(&self.board, device);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -3755,9 +3726,8 @@ mod tests {
             starting: Starting::default(),
             models: Models::default(),
             looking: Looking::default(),
-            usage: None,
-            usage_shown: BTreeSet::new(),
-            load: None,
+            usage: Usage::default(),
+            load: DeviceLoad::default(),
             keys: Keys::default(),
             panel: Panel::default(),
             offers: Offers::default(),
@@ -4983,19 +4953,6 @@ mod tests {
         let view = heard.iter().find(|said| said["heard"] == "view");
         let words = view.expect("a view")["history"]["ends_with"].as_str();
         assert!(words.is_some_and(|words| words.starts_with("Can't reach ")));
-    }
-
-    #[test]
-    fn usage_is_followed_until_neither_its_page_nor_the_sheet_shows_it() {
-        let mut bench = bench();
-        let mut shows = |by, on| {
-            bench.ask(json!({"ask": "usage", "by": by, "on": on}));
-            bench.actor.usage.is_some()
-        };
-        assert!(shows("page", true));
-        assert!(shows("sheet", true));
-        assert!(shows("sheet", false), "the page is still there");
-        assert!(!shows("page", false));
     }
 
     #[test]
