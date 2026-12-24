@@ -17,6 +17,28 @@ struct NotificationLine: Codable, Identifiable, Hashable, Sendable {
     let canRestore: Bool
     let isUnread: Bool
     let aloud: String
+    let takesAClick: Bool
+    let inShort: String?
+    let security: SecurityEntry?
+}
+
+struct SecurityEntry: Codable, Hashable, Sendable {
+    let thread: String?
+    let proof: [Proof]
+    let hasMore: Bool
+}
+
+struct Proof: Codable, Hashable, Sendable {
+    let name: String
+    let word: String
+    let text: [ProofText]
+}
+
+struct ProofText: Codable, Hashable, Sendable {
+    enum Mark: String, Codable, Sendable { case added, removed, same }
+
+    let mark: Mark
+    let text: String
 }
 
 struct NotificationDay: Codable, Identifiable, Equatable, Sendable {
@@ -26,6 +48,8 @@ struct NotificationDay: Codable, Identifiable, Equatable, Sendable {
 }
 
 struct NotificationHistory: Codable, Equatable, Sendable {
+    let isSecurity: Bool
+    let needsYou: [NotificationLine]
     let days: [NotificationDay]
     let complete: Bool
     let canClear: Bool
@@ -57,36 +81,46 @@ struct Bell: View {
 }
 
 struct NotificationsScreen: View {
+    private static let all = "All"
+    private static let security = "Security"
+
     let go: (String) -> Void
-    @State private var showsAll = false
+    @State private var shows = Self.all
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+    @Environment(\.column) private var column
     @Environment(\.isCovered) private var isCovered
     @Environment(\.scenePhase) private var phase
 
     private var newsYouSee: RowState? { isCovered || phase != .active ? nil : gateway.news }
 
-    private var readable: [String] {
-        let shown = showsAll ? gateway.history?.days.flatMap(\.lines) ?? [] : gateway.unread
-        return shown.filter(\.canRead).map(\.id)
+    private var isSecurity: Bool { shows == Self.security }
+
+    private var shown: [NotificationLine] {
+        guard let history = gateway.history else { return [] }
+        return history.needsYou + history.days.flatMap(\.lines)
     }
 
     var body: some View {
+        let readable = shown.filter(\.canRead).map(\.id)
         VStack(spacing: 0) {
-            TopBar(
-                title: "Notifications", back: showsAll ? { showsAll = false } : nil
-            ) {
-                if !readable.isEmpty {
+            TopBar(title: "Inbox") {
+                if !isSecurity, !readable.isEmpty {
                     IconButton(icon: "check-check", name: "Mark all as read") { gateway.read(readable) }
                 }
-                if showsAll, gateway.history?.canClear == true {
+                if !isSecurity, gateway.history?.canClear == true {
                     IconButton(icon: "brush-cleaning", name: "Clear all") {
                         gateway.tell(["ask": "clear_notifications", "ids": readable])
                     }
                 }
             }
+            WordSegments(choices: [Self.all, Self.security], chosen: $shows)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
+                .padding(.horizontal, column.margin)
+                .frame(maxWidth: Layout.form)
             List {
-                if showsAll { all } else { unread }
+                if let history = gateway.history { rows(of: history) }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -95,7 +129,9 @@ struct NotificationsScreen: View {
         }
         .frame(maxWidth: .infinity)
         .background(look.ink)
-        .onChange(of: showsAll) { gateway.tell(["ask": "history", "on": showsAll]) }
+        .onChange(of: isSecurity, initial: true) {
+            gateway.tell(["ask": "history", "on": true, "security": isSecurity])
+        }
         .onChange(of: newsYouSee, initial: true) { _, news in
             if news != nil { gateway.tell(["ask": "see_notifications"]) }
         }
@@ -103,34 +139,15 @@ struct NotificationsScreen: View {
     }
 
     @ViewBuilder
-    private var unread: some View {
+    private func rows(of history: NotificationHistory) -> some View {
         let todos = gateway.todos
         ForEach(todos) { row in
             TodoRow(row: row, isFirst: row.id == todos.first?.id, isLast: row.id == todos.last?.id)
         }
         if !todos.isEmpty { Color.clear.frame(height: 8).accessibilityHidden(true).modifier(InList()) }
-        ForEach(gateway.updates) { UpdateRow(update: $0) }
-        ForEach(gateway.unread) { line in
-            NotificationRow(line: line, go: go)
-        }
-        if gateway.unread.isEmpty, todos.isEmpty, gateway.updates.isEmpty { Words(text: gateway.nothingNew) }
-        Button {
-            showsAll = true
-        } label: {
-            Text("Show all")
-                .font(.control)
-                .foregroundStyle(look.quiet)
-                .frame(maxWidth: .infinity, minHeight: Size.row)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        .named("Show all")
-        .modifier(InList())
-    }
-
-    @ViewBuilder
-    private var all: some View {
-        ForEach(gateway.history?.days ?? []) { day in
+        ForEach(history.needsYou) { NotificationRow(line: $0, go: go) }
+        if !history.isSecurity { ForEach(gateway.updates) { UpdateRow(update: $0) } }
+        ForEach(history.days) { day in
             Text(day.name)
                 .font(.heading)
                 .foregroundStyle(look.text)
@@ -139,19 +156,76 @@ struct NotificationsScreen: View {
                 .frame(minHeight: Size.row)
                 .accessibilityAddTraits(.isHeader)
                 .modifier(InList())
-            ForEach(day.lines) { line in
-                NotificationRow(line: line, go: go)
+            ForEach(day.lines) { NotificationRow(line: $0, go: go) }
+        }
+        if !history.complete {
+            Color.clear
+                .frame(height: 1)
+                .id(shown.count)
+                .onAppear { gateway.tell(["ask": "older_history"]) }
+                .modifier(InList())
+        }
+        if let words = history.endsWith { Words(text: words) }
+    }
+}
+
+struct ProofRows<Ground: Shape>: View {
+    let proof: [Proof]
+    let hasMore: Bool
+    let shape: Ground
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(proof, id: \.self) { its in
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Text(its.name)
+                            .font(.mono(Size.note))
+                            .foregroundStyle(look.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(its.word).font(.note).foregroundStyle(look.quiet)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(look.raise)
+                    if !its.text.isEmpty { changed(its.text) }
+                }
+            }
+            if hasMore {
+                Text("And more files")
+                    .font(.note)
+                    .foregroundStyle(look.quiet)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(look.raise)
             }
         }
-        if let history = gateway.history {
-            if !history.complete {
-                Color.clear
-                    .frame(height: 1)
-                    .id(history.days.reduce(0) { $0 + $1.lines.count })
-                    .onAppear { gateway.tell(["ask": "older_history"]) }
-                    .modifier(InList())
+        .clipShape(shape)
+    }
+
+    private func changed(_ text: [ProofText]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(text.enumerated()), id: \.offset) { _, line in
+                Text(line.text)
+                    .font(.mono(Size.note))
+                    .foregroundStyle(look.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 2)
+                    .background(ground(of: line.mark))
             }
-            if let words = history.endsWith { Words(text: words) }
+        }
+        .padding(.vertical, 6)
+        .background(look.isDark ? look.deep : look.raise)
+    }
+
+    private func ground(of mark: ProofText.Mark) -> Color {
+        switch mark {
+        case .added: look.addedRow
+        case .removed: look.removedRow
+        case .same: .clear
         }
     }
 }
@@ -188,21 +262,42 @@ private struct NotificationRow: View {
     @Environment(Acts.self) private var acts
     @Environment(\.look) private var look
 
+    private var open: (() -> Void)? {
+        if let thread = line.thread { return { go(thread) } }
+        if line.takesAClick { return { gateway.tell(["ask": "turn_security", "entry": line.id]) } }
+        return nil
+    }
+
+    private var hasBelow: Bool {
+        line.security == nil ? line.within != nil || line.words != nil : line.inShort != nil
+    }
+
     var body: some View {
-        if let thread = line.thread {
-            Button { go(thread) } label: { content }
+        if let open {
+            Button(action: open) { content }
                 .buttonStyle(Press())
                 .accessibilityLabel(line.aloud)
                 .named(line.title)
-                .swipeActions(edge: .trailing) { actions(thread).tint(look.underWhite) }
-                .contextMenu { actions(thread) }
+                .swipeActions(edge: .trailing) { actions.tint(look.underWhite) }
+                .contextMenu { actions }
                 .modifier(InList())
         } else {
             content
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(line.aloud)
                 .named(line.title)
+                .swipeActions(edge: .trailing) { actions.tint(look.underWhite) }
+                .contextMenu { actions }
                 .modifier(InList())
+        }
+        if let security = line.security, !security.proof.isEmpty {
+            ProofRows(
+                proof: security.proof, hasMore: security.hasMore,
+                shape: RoundedRectangle(cornerRadius: Rounded.card)
+            )
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+            .modifier(InList())
         }
     }
 
@@ -214,12 +309,12 @@ private struct NotificationRow: View {
                 Text(line.title)
                     .font(.sans(Size.control, line.isUnread ? .semibold : .regular))
                     .foregroundStyle(line.isUnread ? look.text : look.thread)
-                if line.within != nil || line.words != nil { below }
+                    .lineLimit(line.security == nil ? 1 : 2)
+                if hasBelow { below.lineLimit(1) }
             }
-            .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
-                if !line.detail.isEmpty { Text(line.detail) }
+                if line.security == nil, !line.detail.isEmpty { Text(line.detail) }
                 Text(line.when)
             }
             .font(.note)
@@ -227,17 +322,19 @@ private struct NotificationRow: View {
             .fixedSize()
             StateMark(state: line.state)
         }
-        .frame(minHeight: line.within != nil || line.words != nil ? 56 : 44)
+        .frame(minHeight: hasBelow ? 56 : 44)
         .contentShape(Rectangle())
     }
 
     private var below: some View {
         HStack(spacing: 10) {
-            if let within = line.within {
-                Within(title: within)
-            }
-            if let words = line.words {
-                Text(words).frame(maxWidth: .infinity, alignment: .leading)
+            if let short = line.inShort {
+                Text(short)
+            } else {
+                if let within = line.within { Within(title: within) }
+                if let words = line.words {
+                    Text(words).frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .font(.note)
@@ -245,20 +342,23 @@ private struct NotificationRow: View {
     }
 
     @ViewBuilder
-    private func actions(_ thread: String) -> some View {
+    private var actions: some View {
         if line.canRead {
             Button("Mark as read") { gateway.read([line.id]) }
         }
-        if line.canPutBack {
+        if let thread = line.thread, line.canPutBack {
             Button("Mark as unread") {
                 acts.markUnread(thread)
             }
         }
-        if line.canRestore {
+        if let thread = line.thread, line.canRestore {
             Button("Restore") {
                 gateway.read([line.id])
                 acts.restore(thread)
             }
+        }
+        if let within = line.security?.thread {
+            Button("Open thread") { go(within) }
         }
     }
 }

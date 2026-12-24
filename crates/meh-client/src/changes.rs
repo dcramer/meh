@@ -109,7 +109,7 @@ impl Waiting {
     fn was_cleared(&mut self) {
         if let Change::ClearNotifications(ClearNotifications { ids }) = &mut self.change {
             let ids = std::mem::take(ids);
-            self.change = Change::ReadNotifications(ReadNotifications { ids });
+            self.change = Change::ReadNotifications(ReadNotifications { ids, upto_ms: None });
         }
     }
 }
@@ -223,11 +223,12 @@ impl Real {
         match change {
             Change::Settings(wanted) => self.set(index, wanted, at_ms),
             Change::SeeNotifications(_) => self.see(index, at_ms),
-            Change::ReadNotifications(ReadNotifications { ids }) => {
-                self.read_these(index, ids, at_ms)
+            Change::ReadNotifications(ReadNotifications { ids, upto_ms }) => {
+                let threads = self.read_threads(index, ids, at_ms);
+                self.read_flags(index, ids, (*upto_ms, at_ms)) || threads
             }
             Change::ClearNotifications(ClearNotifications { ids }) => {
-                self.read_these(index, ids, at_ms);
+                self.read_threads(index, ids, at_ms);
                 self.notifications
                     .get_or_insert_with(|| index.notifications.clone());
                 index.notifications.cleared_ms += 1;
@@ -339,13 +340,34 @@ impl Real {
         changed
     }
 
-    fn read_these(&mut self, index: &mut Index, ids: &[String], at_ms: u64) -> bool {
+    fn read_threads(&mut self, index: &mut Index, ids: &[String], at_ms: u64) -> bool {
         let its = index.notifications.unread.values();
         let its = its.filter(|is| ids.contains(&is.id) && !is.what.needs_you());
         let threads: Vec<_> = its.map(|is| is.thread).collect();
         let mut changed = false;
         for thread in threads {
             changed |= self.read(index, thread, u64::MAX, at_ms);
+        }
+        changed
+    }
+
+    fn read_flags(
+        &mut self,
+        index: &mut Index,
+        ids: &[String],
+        (upto_ms, at_ms): (Option<u64>, u64),
+    ) -> bool {
+        let before = index.notifications.clone();
+        let mut changed = false;
+        for is in &mut index.notifications.flags {
+            let was_seen = upto_ms.is_none_or(|upto| is.at_ms <= upto);
+            if was_seen && is.read_ms.is_none() && ids.contains(&is.id) {
+                is.read_ms = Some(at_ms);
+                changed = true;
+            }
+        }
+        if changed {
+            self.notifications.get_or_insert(before);
         }
         changed
     }
@@ -366,7 +388,8 @@ impl Real {
         let todo = open.map(|its| its.since_ms).max();
         let shown = &mut index.notifications;
         let came = shown.unread.values().map(|is| is.came_ms);
-        let newest = came.chain(todo).max();
+        let flags = shown.flags.iter().map(|is| is.at_ms);
+        let newest = came.chain(flags).chain(todo).max();
         if newest.is_none_or(|newest| newest <= shown.seen_ms) {
             return false;
         }
@@ -532,6 +555,7 @@ mod tests {
     use meh_link::api::{
         News, WorkerInfo,
         devices::{DeviceIs, DeviceState},
+        flags::{Flag, FlagEntry, Icon},
         members::{RemoveDevice, SettleQuestion, SuspendDevice},
         projects::RemoveProject,
         settings::{self, Named},
@@ -577,6 +601,42 @@ mod tests {
 
     fn pin(thread: ThreadId, pinned: bool) -> PinThread {
         PinThread { thread, pinned }
+    }
+
+    #[test]
+    fn a_security_entry_is_read_at_once_and_comes_back_if_that_failed() {
+        let mut app = App::new(Bench::new());
+        let is = FlagEntry {
+            id: "a".into(),
+            at_ms: 1,
+            read_ms: None,
+            times: 1,
+            flag: Flag {
+                title: "The skill ship was changed".into(),
+                of: None,
+                did: None,
+                icon: Icon::Files,
+                on: DeviceId::made_at(1),
+                thread: None,
+                evidence: vec![],
+                has_more: false,
+            },
+        };
+        app.shown.index.notifications.flags = vec![is];
+        let read_ms = |app: &App| app.shown.notifications.flags[0].read_ms;
+        let ids = vec!["a".to_owned()];
+        let read = |upto_ms| {
+            let ids = ids.clone();
+            Change::ReadNotifications(ReadNotifications { ids, upto_ms })
+        };
+        assert!(
+            app.shown.add(read(Some(0)), NOW).is_none(),
+            "it came again since"
+        );
+        let waiting = app.shown.add(read(Some(1)), NOW).unwrap();
+        assert_eq!(read_ms(&app), Some(NOW));
+        assert!(app.shown.forget(waiting));
+        assert_eq!(read_ms(&app), None);
     }
 
     #[test]

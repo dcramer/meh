@@ -79,7 +79,7 @@ final class Phone {
     var keyboard: XCUIElement { app.keyboards.firstMatch }
 
     var bell: XCUIElement {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Notifications'")).firstMatch
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Inbox'")).firstMatch
     }
 
     @discardableResult

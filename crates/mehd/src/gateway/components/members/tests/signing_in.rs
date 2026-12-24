@@ -1,8 +1,8 @@
-use super::super::signing_in::sign_in;
+use super::super::{copied_keys, signing_in::sign_in};
 use crate::gateway::{
-    Gateway, GatewayError, Result,
+    Gateway, GatewayError, Keep, Result, While,
     bench::{Adds, Bench, allow_writes, at_once},
-    shared::access::Moving,
+    shared::{access::Moving, api::CameFrom, flags},
 };
 use meh_link::{
     api::{
@@ -10,7 +10,7 @@ use meh_link::{
         members::{SignIn, Token},
         proof_of_key,
     },
-    concern::Concern,
+    concern::{Concern, Suspended},
     keys::{DeviceKey, Purpose},
     pairing::{Bytes, DeviceKind, Introduction},
 };
@@ -51,7 +51,32 @@ impl Member {
     }
 
     fn signs_in(&self, receipt: &str) -> Result<Token> {
-        at_once(sign_in(self.gateway().clone(), self.says(receipt)))
+        self.signs_in_from(1, receipt)
+    }
+
+    fn signs_in_from(&self, place: u8, receipt: &str) -> Result<Token> {
+        let from = CameFrom(Some([192, 0, 2, place].into()));
+        at_once(sign_in(self.gateway().clone(), from, self.says(receipt)))
+    }
+
+    fn is_in_two_places() -> Self {
+        let (member, copied) = Self::whose_copy_showed_one_old_receipt();
+        member.signs_in_from(7, &copied).unwrap();
+        assert!(member.is_asked_about());
+        member
+    }
+
+    fn was_noted(&self) -> Vec<(String, Option<String>, Vec<String>)> {
+        let taken = self.gateway().with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, flags::take)
+                .unwrap()
+        });
+        let each = taken.into_iter().map(|its| {
+            assert!(its.is_read, "you've just answered it");
+            let places = its.flag.evidence.into_iter().map(|its| its.name);
+            (its.flag.title, its.flag.did, places.collect())
+        });
+        each.collect()
     }
 
     fn right(&self, receipt: &str) -> String {
@@ -143,9 +168,14 @@ fn a_receipt_and_the_question_it_leads_to_are_saved_at_once_or_not_at_all() {
 fn what_was_said_once_lets_nobody_in_again() {
     let member = Member::new();
     let says = member.says("");
-    at_once(sign_in(member.gateway().clone(), says.clone())).unwrap();
+    at_once(sign_in(
+        member.gateway().clone(),
+        CameFrom(None),
+        says.clone(),
+    ))
+    .unwrap();
     let before = member.bench.everything();
-    let again = at_once(sign_in(member.gateway().clone(), says));
+    let again = at_once(sign_in(member.gateway().clone(), CameFrom(None), says));
     assert!(matches!(again, Err(GatewayError::SignedOut)));
     assert_eq!(member.bench.everything(), before);
 }
@@ -160,4 +190,51 @@ fn nothing_secret_shows_when_its_written_out() {
     for secret in [&receipt, &token.token.0, &token.receipt.as_ref().unwrap().0] {
         assert!(!shown.contains(secret), "{shown}");
     }
+}
+
+#[test]
+fn a_copied_key_is_noted_once_with_how_it_ended_and_where_it_was_used() {
+    let title = || "laptop's key was in two places".to_owned();
+    let places = || ["192.0.2.7", "192.0.2.1"].map(str::to_owned).to_vec();
+    let none = Vec::<String>::new;
+    for (answer, did, places) in [
+        ("settles", "Ignored", places()),
+        ("suspends", "Suspended", places()),
+        ("removes", "Removed", none()),
+    ] {
+        let member = Member::is_in_two_places();
+        let device = member.id;
+        assert_eq!(member.was_noted(), [], "it's still a question");
+        let edited = member.bench.edits(|state| {
+            let its = state.devices.get_mut(&device).unwrap();
+            match answer {
+                "settles" => drop(its.concerns.remove(&Concern::CopiedKey)),
+                "suspends" => {
+                    its.concerns.remove(&Concern::CopiedKey);
+                    its.suspended = Some(Suspended {
+                        since_ms: 5,
+                        why: Some(Concern::CopiedKey),
+                    });
+                }
+                _ => drop(state.devices.remove(&device)),
+            }
+        });
+        edited.unwrap();
+        let noted = [(title(), Some(did.to_owned()), places)];
+        assert_eq!(member.was_noted(), noted, "{answer}");
+        assert_eq!(member.was_noted(), []);
+    }
+}
+
+#[test]
+fn where_a_copied_key_was_used_is_there_while_its_a_question() {
+    let member = Member::is_in_two_places();
+    let copied = |gateway: &Gateway| gateway.with(|core| copied_keys(&core.view()));
+    let its = copied(member.gateway()).remove(&member.id).unwrap();
+    let names: Vec<_> = its.iter().map(|its| &*its.name).collect();
+    assert_eq!(names, ["192.0.2.7", "192.0.2.1"]);
+    assert!(its.iter().all(|its| its.at_ms.is_some()));
+    let other = Member::new();
+    other.right("");
+    assert!(copied(other.gateway()).is_empty());
 }

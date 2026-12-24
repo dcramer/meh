@@ -13,7 +13,7 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, View, While,
         base::work::{Asking, Did, Every, Failed, Job, Next},
-        shared::mismatches,
+        shared::{flags, skills_found::flag_of},
     },
     now_ms,
     packs::{Saved, copy::Copy},
@@ -217,7 +217,9 @@ pub(super) async fn read_approved(
         Saved::AsItWas((_, written)) => return Some(written),
         Saved::Differs => {
             let (from, name) = (from.clone(), Some(is.name.clone()));
-            mismatches::found(gateway, Mismatch::Copy { from, name });
+            flags::raise_now(gateway, |step| {
+                flag_of(step, step.own(), Mismatch::Copy { from, name })
+            });
         }
         Saved::Lacks => {}
     }

@@ -16,7 +16,7 @@ use meh_client::{
     link::{Link, Network, Told},
     look::Theme,
     mock::{Mock, Pacing, Scenario},
-    notifications,
+    notifications::{self, History},
     reach::Reach,
     settings::Wanted,
     sign_ins,
@@ -947,8 +947,13 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn read_notifications(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        self.board.read_notifications(ids);
+    pub fn read_notifications(
+        &mut self,
+        ids: Vec<String>,
+        history: Option<&History>,
+        cx: &mut Context<Self>,
+    ) {
+        self.board.read_notifications(ids, history);
         cx.notify();
     }
 

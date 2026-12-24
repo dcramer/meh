@@ -27,7 +27,7 @@ pub fn routes() -> Routes {
         .open(start_pairing)
         .open(finish_pairing)
         .open(make_challenge)
-        .open(sign_in)
+        .open_from(sign_in)
         .open(see_gateway)
         .open(knock)
         .on(turn_away)

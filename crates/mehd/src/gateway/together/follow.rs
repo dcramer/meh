@@ -80,7 +80,7 @@ pub fn follow(view: &mut View) {
         extensions: _,
         github: _,
         members: _,
-        mismatches: _,
+        flags: _,
         notifications: _,
         projects: _,
         sign_ins: _,

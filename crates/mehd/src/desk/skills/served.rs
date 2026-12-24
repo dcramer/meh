@@ -1,5 +1,5 @@
 use super::{
-    kept::{File, Kept, lay_out},
+    kept::{Differing, File, Kept, lay_out},
     offered::Offered,
 };
 use crate::{
@@ -24,8 +24,22 @@ impl Desk {
         let GivenSkill {
             from, name, sum, ..
         } = &its.is;
-        let differs = |files| self.found_a_mismatch(Mismatch::of_files(from.clone(), name, files));
-        lay_out(&own.join(its.folder()), (name, sum), files, differs)
+        let mut puts_back = None;
+        let differs = |found: Differing| {
+            let mut what = Mismatch::of_files(from.clone(), name, found.files);
+            if let Mismatch::Files {
+                text, thread: of, ..
+            } = &mut what
+            {
+                (*text, *of) = (found.text, Some(thread));
+            }
+            puts_back = Some(self.puts_back(what));
+        };
+        let place = lay_out(&own.join(its.folder()), (name, sum), files, differs)?;
+        if let Some(put) = puts_back {
+            put.worked();
+        }
+        Ok(place)
     }
 
     async fn sent_as(&self, sum: &str) -> Result<Vec<u8>, String> {

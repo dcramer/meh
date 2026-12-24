@@ -17,7 +17,8 @@ internal fun TodoRow(gateway: Gateway, row: JSONObject, isFirst: Boolean, isLast
     val words = row.str("words")
     val notNow = "Not now" to { gateway.ask("put_off", "key" to row.str("key")) }
     val signIn = row.str("sign_in")
-    val (top, bottom) = (if (isFirst) Rounded.card else 0.dp) to (if (isLast) Rounded.card else 0.dp)
+    val proof = row.rows("proof")
+    val (top, bottom) = (if (isFirst) Rounded.card else 0.dp) to (if (isLast && proof.isEmpty()) Rounded.card else 0.dp)
     SwipeRow(
         if (row.bool("can_wait")) listOf(notNow) else emptyList(), 52.dp,
         ground = look.raise, shape = RoundedCornerShape(top, top, bottom, bottom),
@@ -37,4 +38,8 @@ internal fun TodoRow(gateway: Gateway, row: JSONObject, isFirst: Boolean, isLast
             Text("On desktop", style = Type.note, color = look.quiet)
         }
     }
+    if (proof.isNotEmpty()) ProofRows(
+        proof, hasMore = false, Modifier.padding(top = 2.dp),
+        RoundedCornerShape(bottomStart = if (isLast) Rounded.card else 0.dp, bottomEnd = if (isLast) Rounded.card else 0.dp)
+    )
 }

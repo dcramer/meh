@@ -225,6 +225,7 @@ struct Todo: Codable, Identifiable, Equatable, Sendable {
     let signIn: String?
     let inBrowser: Bool
     let canWait: Bool
+    let proof: [Proof]?
     var id: String { key }
 }
 
@@ -272,7 +273,6 @@ private struct ViewHeard: Codable {
     let updating: UpdateMark?
     let unread: [NotificationLine]
     let pushRelay: Bool?
-    let nothingNew: String
     let history: NotificationHistory?
 }
 
@@ -390,7 +390,6 @@ final class Gateway {
     private(set) var updates: [UpdateLine] = []
     private(set) var updating: UpdateMark?
     private(set) var unread: [NotificationLine] = []
-    private(set) var nothingNew = ""
     private(set) var history: NotificationHistory?
     var hasView = false
     var isSynced = false
@@ -916,7 +915,6 @@ final class Gateway {
         updating = view.updating
         unread = view.unread
         pushRelay = view.pushRelay ?? true
-        nothingNew = view.nothingNew
         history = view.history
         isSynced = view.synced
         hasView = true
@@ -963,9 +961,9 @@ final class Gateway {
 
     var newsName: String {
         switch news {
-        case .needsYou: "Notifications, needs you"
-        case nil: updating == nil ? "Notifications" : "Notifications, updating"
-        default: "Notifications, new"
+        case .needsYou: "Inbox, needs you"
+        case nil: updating == nil ? "Inbox" : "Inbox, updating"
+        default: "Inbox, new"
         }
     }
 

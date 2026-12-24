@@ -87,9 +87,9 @@ fn words_for_a_concern(concern: Concern) -> Words {
             settle: Some("It's mine"),
         },
         Concern::CopiedKey => Words {
-            of_one: "'s key was copied",
-            of_several: "' keys were copied",
-            of_itself: "Its key was copied",
+            of_one: "'s key is in two places",
+            of_several: "' keys are in two places",
+            of_itself: "Its key is in two places",
             advice: "Two devices use it. Suspend it in Settings.",
             settle: Some("Ignore"),
         },
@@ -334,11 +334,11 @@ mod tests {
         );
         assert_eq!(
             line(About::Concern(Concern::CopiedKey), &one),
-            "gpu-01's key was copied"
+            "gpu-01's key is in two places"
         );
         assert_eq!(
             line(About::Concern(Concern::CopiedKey), &two),
-            "2 devices' keys were copied"
+            "2 devices' keys are in two places"
         );
         assert_eq!(
             line(About::Concern(Concern::Outdated), &one),

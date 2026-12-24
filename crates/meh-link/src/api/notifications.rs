@@ -1,4 +1,8 @@
-use super::{Threads, endpoint::endpoint, mismatches::FoundMismatch};
+use super::{
+    Threads,
+    endpoint::endpoint,
+    flags::{Evidence, FlagEntry},
+};
 use crate::{push::PushPublicKey, shared::SkillsFrom};
 use meh_proto::{
     readable::{known, those_known},
@@ -102,6 +106,8 @@ pub struct Notifications {
     pub seen_ms: u64,
     pub cleared_ms: u64,
     pub updated_ms: u64,
+    #[serde(deserialize_with = "those_known")]
+    pub flags: Vec<FlagEntry>,
 }
 
 const MOST_IDS: usize = 512 * 1024;
@@ -113,7 +119,9 @@ pub struct ListNotifications {
     #[serde(default)]
     pub limit: Option<usize>,
     #[serde(default)]
-    pub mismatches: bool,
+    pub flags: bool,
+    #[serde(default)]
+    pub only_security: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -122,7 +130,9 @@ pub struct NotificationPage {
     #[serde(default, deserialize_with = "those_known")]
     pub updates: Vec<FinishedUpdate>,
     #[serde(default, deserialize_with = "those_known")]
-    pub mismatches: Vec<FoundMismatch>,
+    pub flags: Vec<FlagEntry>,
+    #[serde(default)]
+    pub copied_keys: BTreeMap<DeviceId, Vec<Evidence>>,
     #[serde(default)]
     pub next: Option<String>,
     #[serde(default)]
@@ -134,6 +144,8 @@ endpoint!(ListNotifications: GET "/v2/notifications" (), Read => NotificationPag
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadNotifications {
     pub ids: Vec<String>,
+    #[serde(default)]
+    pub upto_ms: Option<u64>,
 }
 
 endpoint!(ReadNotifications: POST "/v2/notifications/read" (), Operate => () {

@@ -225,7 +225,11 @@ pub fn with_all_there_is() -> Home {
         .keep(KeptKind::Handed, &home.old.id, Some(&handed))
         .unwrap();
     let device = home.old.id;
-    let checked = core.view().mine::<State>().receipts.check(device, Some(""));
+    let checked = core
+        .view()
+        .mine::<State>()
+        .receipts
+        .check(device, Some(""), None, 1);
     core.save(While::ItMoves, Keep::Soon, |step| {
         checked.keep(step, device)
     })

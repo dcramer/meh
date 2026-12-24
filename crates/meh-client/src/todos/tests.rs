@@ -217,7 +217,7 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     home.wants([home.all_about(Concern::CopiedKey)[1]]);
     home.can_all_update();
     let expected = said(&[
-        ("forge's key was copied", "Review"),
+        ("forge's key is in two places", "Review"),
         ("4 devices joined", "Review"),
         ("Claude is signed out on 4 devices", "Sign in"),
         ("Linear needs a sign-in", "Sign in"),
@@ -239,7 +239,7 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     let rows = rows(&home.index, home.own);
     let stay: Vec<_> = rows.iter().filter(|row| !row.can_wait()).collect();
     assert_eq!(stay.len(), 1, "only a copied key can't be put off");
-    assert_eq!(stay[0].words, "forge's key was copied");
+    assert_eq!(stay[0].words, "forge's key is in two places");
 }
 
 #[test]
@@ -298,7 +298,7 @@ fn an_app_in_doubt_isnt_told_of_devices_except_that_its_own_key_was_copied() {
     assert_eq!(home.says(), [], "it may not answer for the others");
     home.wants([its_own(Concern::CopiedKey)]);
     home.is_asked_about_itself(Concern::CopiedKey);
-    let own = said(&[("This app's key was copied", "Review")]);
+    let own = said(&[("This app's key is in two places", "Review")]);
     assert_eq!(home.says(), own);
 }
 
@@ -325,4 +325,18 @@ fn a_key_that_stopped_working_is_one_thing_to_do_whichever_agents_use_it() {
     assert_eq!(all[0].words, "OpenRouter's key stopped working");
     assert_eq!(all[0].whats.len(), 2, "putting it off puts off both");
     assert!(matches!(all[0].logo, Logo::Extension(_)));
+}
+
+#[test]
+fn each_copied_key_is_a_row_since_each_gets_its_own_answer() {
+    let mut home = Home::new(&["atlas", "forge"]);
+    home.wants(home.all_about(Concern::CopiedKey));
+    let both = said(&[
+        ("atlas's key is in two places", "Review"),
+        ("forge's key is in two places", "Review"),
+    ]);
+    assert_eq!(home.says(), both);
+    let rows = rows(&home.index, home.own);
+    let about: Vec<_> = rows.iter().filter_map(Row::copied_key).collect();
+    assert_eq!(about, home.devices);
 }

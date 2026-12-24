@@ -8,7 +8,7 @@ use meh_link::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::{collections::BTreeSet, sync::Mutex};
 use tokio::sync::{mpsc, watch};
 
 const WAITING: &str = "mismatches";
@@ -22,13 +22,29 @@ struct Waiting {
 }
 
 impl Waiting {
-    fn has(&mut self, what: Mismatch, now_ms: u64) {
-        self.found.retain(|its| its.what != what);
+    fn has(&mut self, what: Mismatch, now_ms: u64) -> u64 {
+        self.found.retain(|its| !its.what.is_about_the_same(&what));
         self.last = now_ms.max(self.last + 1);
         let number = self.last;
         self.found.push(NumberedMismatch { number, what });
         let too_many = self.found.len().saturating_sub(MOST);
         self.found.drain(..too_many);
+        number
+    }
+
+    fn was_put_back(&mut self, number: u64) {
+        let mut found = self.found.iter_mut();
+        if let Some(its) = found.find(|its| its.number == number)
+            && let Mismatch::Files { was_put_back, .. } = &mut its.what
+        {
+            *was_put_back = true;
+        }
+    }
+
+    fn before(self, open: Option<u64>) -> Vec<NumberedMismatch> {
+        let found = self.found.into_iter();
+        let is_over = |its: &NumberedMismatch| open.is_none_or(|open| its.number < open);
+        found.filter(is_over).collect()
     }
 
     fn are_told_through(&mut self, number: u64) {
@@ -38,27 +54,66 @@ impl Waiting {
 
 #[derive(Default)]
 pub struct Found {
-    changing: Mutex<()>,
+    putting_back: Mutex<BTreeSet<u64>>,
     more: watch::Sender<()>,
 }
 
-impl Desk {
-    fn change_waiting(&self, change: impl FnOnce(&mut Waiting)) -> Result<(), WorkerError> {
-        let _one = self.0.found.changing.lock().unwrap();
-        let had: Waiting = self.worker().setting(WAITING)?;
-        let mut waiting = had.clone();
-        change(&mut waiting);
-        match waiting == had {
-            true => Ok(()),
-            false => self.worker().set_setting(WAITING, &waiting),
+pub struct PutsBack<'a> {
+    desk: &'a Desk,
+    number: Option<u64>,
+}
+
+impl PutsBack<'_> {
+    pub fn worked(self) {
+        let Some(number) = self.number else { return };
+        let mark = |waiting: &mut Waiting, _: &mut _| waiting.was_put_back(number);
+        let saved = self.desk.change_waiting(mark);
+        log_error("couldn't note that a skill was put back", saved);
+    }
+}
+
+impl Drop for PutsBack<'_> {
+    fn drop(&mut self) {
+        let found = &self.desk.0.found;
+        if let Some(number) = &self.number {
+            found.putting_back.lock().unwrap().remove(number);
         }
+        found.more.send_replace(());
+    }
+}
+
+impl Desk {
+    fn change_waiting<T>(
+        &self,
+        change: impl FnOnce(&mut Waiting, &mut BTreeSet<u64>) -> T,
+    ) -> Result<T, WorkerError> {
+        let mut putting_back = self.0.found.putting_back.lock().unwrap();
+        let had: Waiting = self.worker().setting(WAITING)?;
+        let (mut waiting, mut now) = (had.clone(), putting_back.clone());
+        let its = change(&mut waiting, &mut now);
+        if waiting != had {
+            self.worker().set_setting(WAITING, &waiting)?;
+        }
+        *putting_back = now;
+        Ok(its)
     }
 
     pub fn found_a_mismatch(&self, what: Mismatch) {
         tracing::warn!(?what, "files of a skill aren't what they were");
-        let saved = self.change_waiting(|waiting| waiting.has(what, now_ms()));
+        let saved = self.change_waiting(|waiting, _| waiting.has(what, now_ms()));
         log_error("couldn't note that a skill isn't what it was", saved);
         self.0.found.more.send_replace(());
+    }
+
+    pub fn puts_back(&self, what: Mismatch) -> PutsBack<'_> {
+        tracing::warn!(?what, "files of a skill aren't what they were");
+        let saved = self.change_waiting(|waiting, putting_back| {
+            let number = waiting.has(what, now_ms());
+            putting_back.insert(number);
+            number
+        });
+        let number = log_error("couldn't note that a skill isn't what it was", saved);
+        PutsBack { desk: self, number }
     }
 
     pub(super) async fn hand_over_mismatches(&self, gateway: mpsc::Sender<Report>) {
@@ -83,13 +138,15 @@ impl Desk {
     }
 
     async fn hand_over_what_waits(&self) -> Result<(), Failure> {
-        let waiting: Waiting = self.worker().setting(WAITING).map_err(say)?;
-        if waiting.found.is_empty() {
+        let found = self.change_waiting(|waiting, putting_back| {
+            waiting.clone().before(putting_back.first().copied())
+        });
+        let found = found.map_err(say)?;
+        if found.is_empty() {
             return Ok(());
         }
-        let found = waiting.found;
         let through = self.ask(ask::Mismatches { found }).await?;
-        let told = self.change_waiting(|waiting| waiting.are_told_through(through));
+        let told = self.change_waiting(|waiting, _| waiting.are_told_through(through));
         Ok(told.map_err(say)?)
     }
 }
@@ -97,7 +154,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::shared::SkillsFrom;
+    use meh_link::{api::mismatches::Was, shared::SkillsFrom};
 
     fn copy_of(name: &str) -> Mismatch {
         Mismatch::Copy {
@@ -125,5 +182,46 @@ mod tests {
         }
         assert_eq!(waiting.found.len(), MOST);
         assert_eq!(waiting.found.last().unwrap().what, copy_of("199"));
+    }
+
+    #[test]
+    fn a_skill_changed_again_and_again_takes_one_place_and_keeps_its_number_once_put_back() {
+        let changed = |line: &str| {
+            let from = SkillsFrom::Repository("acme/skills".into());
+            let mut its = Mismatch::of_files(from, "ship", [("a.md".into(), Was::Changed)]);
+            if let Mismatch::Files { text, .. } = &mut its {
+                text.insert("a.md".into(), vec![line.to_owned()]);
+            }
+            its
+        };
+        let mut waiting = Waiting::default();
+        waiting.has(copy_of("ship"), 5);
+        for line in ["+ one", "+ two"] {
+            waiting.has(changed(line), 5);
+        }
+        assert_eq!(waiting.found.len(), 2);
+        waiting.was_put_back(waiting.last - 1);
+        assert_eq!(
+            waiting.found.last().unwrap().what,
+            changed("+ two"),
+            "that one was replaced"
+        );
+        waiting.was_put_back(waiting.last);
+        let open = Some(waiting.last);
+        assert_eq!(
+            waiting.clone().before(open).len(),
+            1,
+            "it's told once it's over"
+        );
+        assert_eq!(waiting.clone().before(None).len(), 2);
+        let its = waiting.found.last().unwrap();
+        assert_eq!(its.number, waiting.last);
+        let Mismatch::Files {
+            text, was_put_back, ..
+        } = &its.what
+        else {
+            panic!("it's about files");
+        };
+        assert_eq!((&text["a.md"][0][..], *was_put_back), ("+ two", true));
     }
 }

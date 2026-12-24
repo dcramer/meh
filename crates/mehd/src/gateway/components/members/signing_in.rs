@@ -1,5 +1,9 @@
 use super::{State, receipts::Odd};
-use crate::gateway::{Gateway, GatewayError, Keep, Result, While, shared::devices::raise};
+use crate::gateway::{
+    Gateway, GatewayError, Keep, Result, While,
+    shared::{api::CameFrom, devices::raise},
+};
+use crate::now_ms;
 use meh_link::{
     api::{
         Hidden,
@@ -13,14 +17,16 @@ pub async fn make_challenge(gateway: Gateway, _: MakeChallenge) -> Result<Challe
     Ok(Challenge { challenge })
 }
 
-pub async fn sign_in(gateway: Gateway, asked: SignIn) -> Result<Token> {
+pub async fn sign_in(gateway: Gateway, from: CameFrom, asked: SignIn) -> Result<Token> {
     let device = asked.device;
     gateway.with(|core| {
         let mut view = core.view();
         view.is_who_it_says(&asked)?;
         let checked = (device != view.own()).then(|| {
             let shown = asked.receipt.as_ref().map(|Hidden(shown)| shown.as_str());
-            view.mine::<State>().receipts.check(device, shown)
+            view.mine::<State>()
+                .receipts
+                .check(device, shown, from.0, now_ms())
         });
         let checked = checked.unwrap_or_default();
         if let Some((odd, in_a_row)) = checked.odd {

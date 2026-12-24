@@ -3,7 +3,7 @@ use meh_client::{
     board::Board,
     devices::{self, Shows},
     extensions::Pages,
-    notifications::{self, History, Line},
+    notifications::{self, History, Line, Security},
     now_ms,
     pleasantries::{Moment, say},
     project_name,
@@ -98,6 +98,8 @@ fn lines(all: Vec<Line>) -> Vec<Value> {
         let mut said = json!(line);
         said["is_unread"] = json!(line.is_unread());
         said["aloud"] = json!(line.aloud());
+        said["takes_a_click"] = json!(line.takes_a_click());
+        said["in_short"] = json!(line.security.as_ref().and_then(Security::in_short));
         said
     });
     said.collect()
@@ -231,6 +233,7 @@ pub fn build(
     let profiles = profiles::list(index);
     let groups = profiles::groups(index);
     let agent_choices = profiles::agent_choices(&index.state);
+    let todos = todos::view(index, own, in_browser, history, now);
     json!({
         "heard": "view",
         "synced": synced,
@@ -245,7 +248,7 @@ pub fn build(
         "devices_say": as_of.clone().unwrap_or_else(|| crate::devices::online(index)),
         "devices_are_old": as_of.is_some(),
         "profiles": profiles,
-        "todos": todos::view(index, own, in_browser),
+        "todos": todos,
         "sign_ins": meh_client::sign_ins::wanted(index).map(sign_ins::id).collect::<Vec<_>>(),
         "groups": groups,
         "agent_choices": agent_choices,
@@ -255,15 +258,17 @@ pub fn build(
         "updating": underway::mark(&underway).map(mark),
         "unread": lines(notifications::unread(index, now)),
         "push_relay": !index.state.no_push_relay,
-        "nothing_new": board.nothing_new(),
         "history": history.map(|all| {
-            let days = all.days(index, now);
+            let (first, days) = (all.needs_you(index, now), all.days(index, now));
             let can_clear = days.iter().any(|day| notifications::can_be_cleared(&day.lines));
-            let ends_with = all.ends_with(days.is_empty());
+            let has_todos = todos.as_array().is_some_and(|rows| !rows.is_empty());
+            let is_empty = first.is_empty() && days.is_empty() && !has_todos;
+            let not_yet = board.has_no_list_yet().filter(|_| is_empty);
+            let ends_with = not_yet.or_else(|| all.ends_with(is_empty));
             let days = days.into_iter();
             let days = days.map(|day| json!({"name": day.name, "lines": lines(day.lines)}));
             let days: Vec<_> = days.collect();
-            json!({"days": days, "complete": all.is_complete(), "can_clear": can_clear, "ends_with": ends_with})
+            json!({"is_security": all.is_security(), "needs_you": lines(first), "days": days, "complete": all.is_complete(), "can_clear": can_clear && !all.is_security(), "ends_with": ends_with})
         }),
     })
 }
@@ -304,9 +309,9 @@ mod tests {
             let titles = rows.map(|row| row["title"].as_str().unwrap().to_owned());
             titles.collect::<Vec<_>>()
         };
-        assert_eq!(titles("notifications"), ["Notifications"]);
+        assert_eq!(titles("notifications"), ["Inbox"]);
         assert_eq!(titles("activity"), [""; 0]);
-        assert_eq!(titles(""), ["New thread", "Notifications"]);
+        assert_eq!(titles(""), ["New thread", "Inbox"]);
         assert_eq!(titles("add a device"), [""; 0]);
         let settings = ["Devices settings", "General settings", "Profiles settings"];
         let mut found = titles("settings");

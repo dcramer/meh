@@ -1,6 +1,7 @@
 use crate::{sign_ins, view::icon};
 use meh_client::{
     harness::agent_icon,
+    notifications::History,
     todos::{self, Logo, Row},
 };
 use meh_link::{
@@ -14,6 +15,7 @@ const IN_THE_BROWSER: &str = "Finish in your browser";
 const A_SERVICE: &str = "plug";
 const EXTENSIONS: &str = "puzzle";
 const WARNING: &str = "triangle-alert";
+const KEY: &str = "key-round";
 
 fn mark(index: &Index, row: &Row) -> String {
     let is_a_service = matches!(row.whats[..], [What::SignIn(_)]);
@@ -24,6 +26,7 @@ fn mark(index: &Index, row: &Row) -> String {
         Logo::Site(_) | Logo::Extensions => EXTENSIONS.to_owned(),
         Logo::Device(device) => icon(index, *device).to_owned(),
         Logo::Devices => "server".to_owned(),
+        Logo::Key => KEY.to_owned(),
         Logo::Warning => WARNING.to_owned(),
     }
 }
@@ -32,8 +35,16 @@ fn signs_in_to(row: &Row) -> Option<SignInTo> {
     row.whats.first().and_then(|what| what.sign_in())
 }
 
-pub fn view(index: &Index, own: DeviceId, in_browser: Option<Whose>) -> Value {
-    let rows = todos::rows(index, own).into_iter().map(|row| {
+pub fn view(
+    index: &Index,
+    own: DeviceId,
+    in_browser: Option<Whose>,
+    history: Option<&History>,
+    now: u64,
+) -> Value {
+    let rows = todos::rows(index, own).into_iter();
+    let rows = rows.filter(|row| history.is_none_or(|all| all.shows(row)));
+    let rows = rows.map(|row| {
         let to = signs_in_to(&row);
         let there = in_browser.map(|connector| SignInTo::Connector { connector });
         let is_in_browser = to.is_some() && to == there;
@@ -45,6 +56,7 @@ pub fn view(index: &Index, own: DeviceId, in_browser: Option<Whose>) -> Value {
             "sign_in": to.map(sign_ins::id),
             "in_browser": is_in_browser,
             "can_wait": row.can_wait(),
+            "proof": history.zip(row.copied_key()).map(|(all, of)| all.copied_key(of, now)),
         })
     });
     rows.collect()
@@ -70,7 +82,7 @@ mod tests {
         let index = link.index().await.unwrap();
         let own = DeviceId::made_at(9);
         let shown = |what: &str, in_browser| {
-            let view = view(&index, own, in_browser);
+            let view = view(&index, own, in_browser, None, 0);
             let rows = view.as_array().unwrap().iter();
             rows.map(|row| row[what].clone()).collect::<Vec<_>>()
         };
@@ -99,7 +111,7 @@ mod tests {
     fn the_phone_has_every_mark_it_names() {
         let icons = Path::new(env!("CARGO_MANIFEST_DIR"));
         let icons = icons.join("../../ios/Meh/Assets.xcassets/Icons");
-        for icon in [A_SERVICE, EXTENSIONS, WARNING, "server", "key"] {
+        for icon in [A_SERVICE, EXTENSIONS, WARNING, KEY, "server", "key"] {
             let drawing = icons.join(format!("{icon}.imageset/{icon}.svg"));
             assert!(drawing.exists(), "{icon} isn't in the phone's icons");
         }

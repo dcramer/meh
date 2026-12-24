@@ -8,15 +8,24 @@ mod signing_in;
 mod tests;
 
 use crate::gateway::{
-    GatewayError, Result, Step,
+    GatewayError, Result, Step, View,
     base::Tx,
     shared::{
         access::{Caller, not_itself},
         devices::{is_on, is_the_same_computer, took_the_place_of},
+        flags::{self, Raised},
     },
 };
-use meh_link::{api::members::ReplaceDevice, shared::setting::CantSet};
+use meh_link::{
+    api::{
+        flags::{Evidence, Flag, Icon},
+        members::ReplaceDevice,
+    },
+    concern::Concern,
+    shared::{Device, setting::CantSet},
+};
 use meh_proto::id::DeviceId;
+use std::collections::BTreeMap;
 
 pub use knocking::{has_rung, tick, to_ring};
 pub use questions::{may_answer, questions};
@@ -52,7 +61,48 @@ pub fn load(tx: &Tx) -> Result<State> {
     })
 }
 
+fn is_over(step: &Step, device: DeviceId, before: &Device) -> Option<Raised> {
+    if !before.concerns.contains_key(&Concern::CopiedKey) {
+        return None;
+    }
+    let evidence = || step.mine::<State>().receipts.signed_in_from(device);
+    let (did, evidence) = match step.settings().devices.get(&device) {
+        None => ("Removed", vec![]),
+        Some(now) if now.concerns.contains_key(&Concern::CopiedKey) => return None,
+        Some(now) if now.suspended.is_some() => ("Suspended", evidence()),
+        Some(_) => ("Ignored", evidence()),
+    };
+    Some(Raised {
+        about: format!("key {device}"),
+        goes_on: false,
+        is_read: true,
+        flag: Flag {
+            title: format!("{}'s key was in two places", before.name),
+            of: None,
+            did: Some(did.to_owned()),
+            icon: Icon::Key,
+            on: device,
+            thread: None,
+            evidence,
+            has_more: false,
+        },
+    })
+}
+
+pub fn copied_keys(view: &View) -> BTreeMap<DeviceId, Vec<Evidence>> {
+    let receipts = &view.mine::<State>().receipts;
+    let devices = view.index().state.devices.iter();
+    let copied = devices.filter(|(_, its)| its.concerns.contains_key(&Concern::CopiedKey));
+    let each = copied.map(|(id, _)| (*id, receipts.signed_in_from(*id)));
+    each.collect()
+}
+
 pub fn fit(step: &mut Step) -> Result<()> {
+    let over = step.index().state.devices.iter();
+    let over = over.filter_map(|(id, before)| is_over(step, *id, before));
+    for raised in over.collect::<Vec<_>>() {
+        flags::raise(step, raised)?;
+    }
     let (before, now) = (&step.index().state.devices, &step.settings().devices);
     let is_suspended = |id| now.get(id).map(|device| device.suspended.is_some());
     let changed = before.iter().map(|(id, device)| {

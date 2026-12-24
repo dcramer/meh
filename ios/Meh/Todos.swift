@@ -9,13 +9,28 @@ struct TodoRow: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
+    private var proof: [Proof] { row.proof ?? [] }
+
     private var ground: UnevenRoundedRectangle {
-        let (top, bottom) = (isFirst ? Rounded.card : 0, isLast ? Rounded.card : 0)
+        let (top, bottom) = (isFirst ? Rounded.card : 0, isLast && proof.isEmpty ? Rounded.card : 0)
         return UnevenRoundedRectangle(
             topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top)
     }
 
     var body: some View {
+        its
+        if !proof.isEmpty {
+            let bottom = isLast ? Rounded.card : 0
+            ProofRows(
+                proof: proof, hasMore: false,
+                shape: UnevenRoundedRectangle(bottomLeadingRadius: bottom, bottomTrailingRadius: bottom)
+            )
+            .padding(.top, 2)
+            .modifier(InList())
+        }
+    }
+
+    private var its: some View {
         HStack(spacing: 10) {
             Icon(name: row.icon).foregroundStyle(row.isWarning ? look.failed : look.quiet)
             Text(row.words)

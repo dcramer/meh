@@ -26,6 +26,7 @@ pub enum Logo {
     Device(DeviceId),
     Devices,
     Extensions,
+    Key,
     Warning,
 }
 
@@ -41,6 +42,18 @@ pub struct Row {
 impl Row {
     pub fn can_wait(&self) -> bool {
         self.whats.iter().all(|what| what.can_wait())
+    }
+
+    pub fn copied_key(&self) -> Option<DeviceId> {
+        match self.whats[..] {
+            [
+                What::Device {
+                    device,
+                    about: Concern::CopiedKey,
+                },
+            ] => Some(device),
+            _ => None,
+        }
     }
 
     pub fn devices(&self) -> Vec<DeviceId> {
@@ -59,7 +72,7 @@ impl Row {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
-    CopiedKey,
+    CopiedKey(DeviceId),
     Strange,
     Joined,
     Profile(ProfileId),
@@ -74,8 +87,8 @@ enum Kind {
 impl Kind {
     fn of(what: What) -> Self {
         match what {
-            What::Device { about, .. } => match about {
-                Concern::CopiedKey => Self::CopiedKey,
+            What::Device { device, about } => match about {
+                Concern::CopiedKey => Self::CopiedKey(device),
                 Concern::Unknown => Self::Strange,
                 Concern::Joined => Self::Joined,
                 Concern::Outdated => Self::Outdated,
@@ -91,7 +104,7 @@ impl Kind {
 
     fn key(self) -> String {
         match self {
-            Self::CopiedKey => "copied-key".to_owned(),
+            Self::CopiedKey(device) => format!("copied-key-{device}"),
             Self::Strange => "strange".to_owned(),
             Self::Joined => "joined".to_owned(),
             Self::Profile(profile) => format!("profile-{profile}"),
@@ -107,7 +120,8 @@ impl Kind {
 
 fn of_devices(about: Concern, devices: &[DeviceId], names: &[String]) -> (Logo, String) {
     let logo = match (about, devices) {
-        (Concern::CopiedKey | Concern::Unknown, _) => Logo::Warning,
+        (Concern::CopiedKey, _) => Logo::Key,
+        (Concern::Unknown, _) => Logo::Warning,
         (_, [only]) => Logo::Device(*only),
         _ => Logo::Devices,
     };
@@ -228,7 +242,7 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
     let can_update = !can_update(index, &devices).is_empty();
     let of = |about| Some(of_devices(about, &devices, &names));
     let (said, button) = match kind {
-        Kind::CopiedKey => (of(Concern::CopiedKey), "Review"),
+        Kind::CopiedKey(_) => (of(Concern::CopiedKey), "Review"),
         Kind::Strange => (of(Concern::Unknown), "Review"),
         Kind::Joined => (of(Concern::Joined), "Review"),
         Kind::Profile(profile) => {

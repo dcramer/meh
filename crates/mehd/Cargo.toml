@@ -33,6 +33,7 @@ mdns-sd.workspace = true
 tokio-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 thiserror.workspace = true
 rand.workspace = true
 rusqlite.workspace = true

@@ -179,6 +179,11 @@ enum Ask {
     },
     History {
         on: bool,
+        #[serde(default)]
+        security: bool,
+    },
+    TurnSecurity {
+        entry: String,
     },
     OlderHistory,
     Zone {
@@ -520,6 +525,7 @@ impl Ask {
             | Self::LookAtKey { .. }
             | Self::History { .. }
             | Self::OlderHistory
+            | Self::TurnSecurity { .. }
             | Self::GetAccounts { .. }
             | Self::StartAgentSignIn { .. }
             | Self::EndAgentSignIn
@@ -2476,15 +2482,24 @@ impl Actor {
                 self.reply(id, Ok(Value::Null));
             }
             Ask::ReadNotifications { ids } => {
-                self.board.read_notifications(ids);
+                self.board.read_notifications(ids, self.history.as_ref());
                 self.reply(id, Ok(Value::Null));
             }
             Ask::ClearNotifications { ids } => {
                 self.board.clear_notifications(ids);
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::History { on } => {
-                self.history = on.then(History::default);
+            Ask::TurnSecurity { entry } => {
+                let turned = self.history.as_mut().map(|all| all.turns(&entry));
+                if turned.unwrap_or_default() {
+                    let history = self.history.as_ref();
+                    self.board.read_notifications(vec![entry], history);
+                }
+                self.dirty = true;
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::History { on, security } => {
+                self.history = on.then(|| History::of(security));
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -4545,6 +4560,7 @@ mod tests {
         let mut bench = bench();
         let index = Box::default();
         bench.actor.told(Told::News(News::All { index }));
+        bench.ask(json!({"ask": "history", "on": true}));
         bench.actor.flush();
         bench.heard();
         bench.actor.told(Told::Offline("nothing answered".into()));
@@ -4552,7 +4568,7 @@ mod tests {
         bench.actor.flush();
         let heard = bench.heard();
         let view = heard.iter().find(|said| said["heard"] == "view");
-        let words = view.expect("a view")["nothing_new"].as_str();
+        let words = view.expect("a view")["history"]["ends_with"].as_str();
         assert!(words.is_some_and(|words| words.starts_with("Can't reach ")));
     }
 
@@ -4945,6 +4961,30 @@ mod tests {
         assert_eq!(view["unread"], json!([]));
         assert_eq!(view["history"]["days"], json!([]));
         assert_eq!(view["history"]["can_clear"], false);
+    }
+
+    #[test]
+    fn a_security_entry_opens_and_is_read_with_one_tap() {
+        let mut bench = bench();
+        let flag = json!({"id": "a", "at_ms": 5, "times": 1, "flag": {
+            "title": "The skill ship was changed", "icon": "files", "did": "Put back",
+            "on": DeviceId::made_at(1),
+        }});
+        let flag: meh_link::api::flags::FlagEntry = serde_json::from_value(flag).unwrap();
+        bench.actor.board.index.beneath(|index| {
+            index.notifications.flags = vec![flag];
+        });
+        let view = viewed(&mut bench);
+        let line = &view["unread"][0];
+        assert_eq!(
+            (&line["icon"], &line["in_short"]),
+            (&json!("file-diff"), &json!("Put back"))
+        );
+        assert_eq!(line["takes_a_click"], true);
+        bench.ask(json!({"ask": "history", "on": true, "security": true}));
+        assert_eq!(viewed(&mut bench)["history"]["is_security"], true);
+        bench.ask(json!({"ask": "turn_security", "entry": "a"}));
+        assert_eq!(viewed(&mut bench)["unread"], json!([]));
     }
 
     #[test]

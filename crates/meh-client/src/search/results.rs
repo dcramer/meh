@@ -275,7 +275,10 @@ fn pages_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
 
 fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     let state = &index.state;
-    let plain = |place| (place, "", "");
+    let plain = |place| match place {
+        Place::Notifications => (place, "", "notifications security"),
+        _ => (place, "", ""),
+    };
     let chat = state.chats().next().map(|_| Place::NewChat);
     let projects = state.real_projects();
     let projects = projects.flat_map(|(&id, _)| [Place::Project(id), Place::ProjectSettings(id)]);
@@ -326,7 +329,7 @@ pub(super) fn name(index: &Index, place: Place) -> String {
         Place::ProjectSettings(id) => format!("{} settings", project_name(index, id)),
         Place::NewThread => "New thread".into(),
         Place::NewChat => "New chat".into(),
-        Place::Notifications => "Notifications".into(),
+        Place::Notifications => "Inbox".into(),
         Place::Activity => "Activity".into(),
         Place::AddProject => "Add a project".into(),
         Place::NewProject => "New project".into(),

@@ -253,4 +253,5 @@ Who makes something for a moment, such as an unfinished download, deletes it its
 | --- | --- |
 | **If you should hear of something** | The gateway sets `Listed::status` once, and the apps, the bell and the agents read it. `components/notifications` picks where it rings, and what |
 | **If you have to do something** | `components/todos` decides it, and it's a row in the bell of every app: a sign-in, a device, an update, an extension or changed skills |
+| **If something isn't what was approved** | The component that proves it raises a flag in the gateway's `shared/flags`, with the evidence. It's then a notification, also under Security. Never a guess, a warning or a log |
 | **What a device says of itself** | `WorkerInfo`, with a part for each owner in `meh-link/src/api`. A new field goes in its owner's part |

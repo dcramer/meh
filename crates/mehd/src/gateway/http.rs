@@ -6,8 +6,8 @@ use super::{
     shared::{
         access,
         api::{
-            Admitted, LARGEST_BODY, Routes, Sent, event as sent, hears_the_answer_while_sending,
-            if_theres_room, let_in, problem, stream,
+            Admitted, CameFrom, LARGEST_BODY, Routes, Sent, event as sent,
+            hears_the_answer_while_sending, if_theres_room, let_in, problem, stream,
         },
         streams::hand_on,
     },
@@ -458,13 +458,15 @@ async fn answers(
         let Ok(place) = room.clone().acquire_owned().await else {
             return;
         };
-        let (connection, _) = tokio::select! {
+        let (connection, address) = tokio::select! {
             accepted = encrypted.accept() => accepted,
             () = stop(&mut stops) => return,
         };
         let (guest, router) = (connection.guest().clone(), router.clone());
+        let from = CameFrom(Some(address.ip().to_canonical()));
         let answers = service_fn(move |mut request: axum::http::Request<Incoming>| {
             request.extensions_mut().insert(ConnectInfo(guest.clone()));
+            request.extensions_mut().insert(from);
             router.clone().call(request)
         });
         let (server, mut stops) = (server.clone(), stops.clone());

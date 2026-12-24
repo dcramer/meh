@@ -3,19 +3,25 @@ use crate::{
     packs::{Saved, copy::Copy},
 };
 use meh_link::api::mismatches::{MOST_FILES, Was};
+use similar::{ChangeTag, TextDiff};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 const SUM: usize = 16;
 const COMING: &str = "coming";
 const ONLY_READ: u32 = 0o555;
 const READ_NOT_RUN: u32 = 0o444;
+const LARGEST_COMPARED: u64 = 256 * 1024;
+const MOST_LINES: usize = 20;
+const LONGEST_LINE: usize = 200;
+const MOST_COMPARED: usize = 5;
+const COMPARES_FOR: Duration = Duration::from_millis(200);
 
 static CHANGES: Mutex<()> = Mutex::new(());
 
@@ -109,13 +115,13 @@ pub fn lay_out(
     folder: &Path,
     (name, sum): (&str, &str),
     files: &[File],
-    differs: impl FnOnce(BTreeMap<String, Was>),
+    differs: impl FnOnce(Differing),
 ) -> io::Result<PathBuf> {
     let _alone = no_other_changes();
     let place = folder.join(format!("{name}-{sum:.SUM$}"));
     match is_laid(&place, files) {
         Laid::AsItWas => return Ok(place),
-        Laid::Differs(its) if !its.is_empty() => differs(its),
+        Laid::Differs(its) if !its.files.is_empty() => differs(its),
         Laid::Differs(_) | Laid::Gone => {}
     }
     fs::create_dir_all(folder)?;
@@ -166,11 +172,40 @@ fn write_all(root: &Path, files: &[File]) -> io::Result<()> {
     })
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Default)]
+pub struct Differing {
+    pub files: BTreeMap<String, Was>,
+    pub text: BTreeMap<String, Vec<String>>,
+}
+
 enum Laid {
     AsItWas,
     Gone,
-    Differs(BTreeMap<String, Was>),
+    Differs(Differing),
+}
+
+fn changed_lines(before: &[u8], now: &[u8]) -> Option<Vec<String>> {
+    let (before, now) = (std::str::from_utf8(before), std::str::from_utf8(now));
+    let (before, now) = (before.ok()?, now.ok()?);
+    if [before, now].iter().any(|text| text.contains('\0')) {
+        return None;
+    }
+    let mut compares = TextDiff::configure();
+    let compared = compares.timeout(COMPARES_FOR).diff_lines(before, now);
+    let groups = compared.grouped_ops(1);
+    let ops = groups.iter().flatten();
+    let changes = ops.flat_map(|op| compared.iter_changes(op));
+    let lines = changes.map(|change| {
+        let mark = match change.tag() {
+            ChangeTag::Delete => '-',
+            ChangeTag::Insert => '+',
+            ChangeTag::Equal => ' ',
+        };
+        let line = change.value().trim_end_matches(['\r', '\n']);
+        let line: String = line.chars().take(LONGEST_LINE).collect();
+        format!("{mark} {line}")
+    });
+    Some(lines.take(MOST_LINES).collect())
 }
 
 fn is_laid(root: &Path, files: &[File]) -> Laid {
@@ -183,11 +218,11 @@ fn is_laid(root: &Path, files: &[File]) -> Laid {
         files,
         folders: folders_of(files),
         is_right: true,
-        differs: BTreeMap::new(),
+        differs: Differing::default(),
     };
     looks.at_folders();
     looks.at_files();
-    match looks.is_right && looks.differs.is_empty() {
+    match looks.is_right && looks.differs.files.is_empty() {
         true => Laid::AsItWas,
         false => Laid::Differs(looks.differs),
     }
@@ -198,15 +233,27 @@ struct Looks<'a> {
     files: &'a [File<'a>],
     folders: BTreeSet<&'a Path>,
     is_right: bool,
-    differs: BTreeMap<String, Was>,
+    differs: Differing,
 }
 
 impl Looks<'_> {
     fn differs(&mut self, path: &Path, was: Was) {
         self.is_right = false;
-        if self.differs.len() <= MOST_FILES {
-            self.differs
-                .insert(path.to_string_lossy().into_owned(), was);
+        let files = &mut self.differs.files;
+        if files.len() <= MOST_FILES {
+            files.insert(path.to_string_lossy().into_owned(), was);
+        }
+    }
+
+    fn compares(&mut self, file: &File, now: &[u8]) {
+        let is_small = [file.content, now]
+            .iter()
+            .all(|text| text.len() as u64 <= LARGEST_COMPARED);
+        if is_small
+            && self.differs.text.len() < MOST_COMPARED
+            && let Some(lines) = changed_lines(file.content, now)
+        {
+            self.differs.text.insert(file.path.to_owned(), lines);
         }
     }
 
@@ -260,9 +307,17 @@ impl Looks<'_> {
             match about {
                 Ok(about) if is_in_one && about.is_file() => {
                     self.is_right &= mode(&about) == mode_of(file.runs);
+                    let is_as_long = about.len() == file.content.len() as u64;
+                    if !is_as_long && about.len() > LARGEST_COMPARED {
+                        self.differs(path, Was::Changed);
+                        continue;
+                    }
                     match fs::read(&place) {
                         Ok(content) if content == file.content => {}
-                        Ok(_) => self.differs(path, Was::Changed),
+                        Ok(content) => {
+                            self.differs(path, Was::Changed);
+                            self.compares(file, &content);
+                        }
                         Err(_) => self.is_right = false,
                     }
                 }
@@ -290,7 +345,6 @@ mod tests {
         mcp::skills::tests::REFUNDS,
         packs::copy::{sum_of_all, tests::files},
     };
-    use std::time::{Duration, SystemTime};
 
     #[test]
     fn what_an_agent_got_is_put_right_and_each_file_that_wasnt_is_told() {
@@ -308,7 +362,7 @@ mod tests {
         let lays = || {
             let mut found = BTreeMap::new();
             let into = &folder.join("skills");
-            let place = lay_out(into, ("refunds", &sum), &files, |its| found = its).unwrap();
+            let place = lay_out(into, ("refunds", &sum), &files, |its| found = its.files).unwrap();
             let found = found
                 .into_iter()
                 .map(|(path, was)| format!("{path} {was:?}"));
@@ -412,6 +466,52 @@ mod tests {
         assert_eq!(beside, 1, "nothing half done is left");
         fs::remove_dir_all(&place).unwrap_or_else(|_| delete(&place).unwrap());
         assert!(lays().1.is_empty(), "it was tidied");
+    }
+
+    #[test]
+    fn whats_changed_is_told_with_a_line_around_it_and_never_too_much() {
+        let of = |before: &str, now: &str| changed_lines(before.as_bytes(), now.as_bytes());
+        let before = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+        let now = "one\n2\nthree\nfour\nfive\nsix\nseven\neight";
+        let told = of(before, now).unwrap();
+        let expected = ["  one", "- two", "+ 2", "  three", "  seven", "+ eight"];
+        assert_eq!(told, expected);
+        assert_eq!(changed_lines(b"a", &[0xff, 0xfe]), None, "it's no text");
+        assert_eq!(of("a", "a\0b"), None);
+        let long = "x".repeat(1000);
+        let many = vec![long.as_str(); 1000].join("\n");
+        let told = of("", &many).unwrap();
+        assert_eq!(told.len(), MOST_LINES);
+        assert!(told.iter().all(|line| line.len() == LONGEST_LINE + 2));
+    }
+
+    #[test]
+    fn a_file_too_large_to_compare_is_only_named() {
+        let folder = meh_testing::Folder::new();
+        let sum = "a".repeat(64);
+        let file = |content: &'static str| File {
+            path: "SKILL.md",
+            content: content.as_bytes(),
+            runs: false,
+        };
+        let lays = || {
+            let mut found = Differing::default();
+            let place = lay_out(&folder, ("ship", &sum), &[file("Ship.\n")], |its| {
+                found = its;
+            });
+            (place.unwrap().join("SKILL.md"), found)
+        };
+        let (sheet, _) = lays();
+        let becomes = |content: &str| {
+            fs::set_permissions(&sheet, fs::Permissions::from_mode(0o644)).unwrap();
+            fs::write(&sheet, content).unwrap();
+            lays().1
+        };
+        let small = becomes("Ship it.\n");
+        assert_eq!(small.text["SKILL.md"], ["- Ship.", "+ Ship it."]);
+        let large = becomes(&"x".repeat(LARGEST_COMPARED as usize + 1));
+        assert_eq!(large.files["SKILL.md"], Was::Changed);
+        assert!(large.text.is_empty());
     }
 
     #[test]

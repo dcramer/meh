@@ -8,17 +8,25 @@ use crate::gateway::{
 };
 use aws_lc_rs::hmac;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use meh_link::api::flags::Evidence;
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, net::IpAddr};
 
 pub const RECEIPT_KEYS: (&str, &str) = ("kept", "kind = 'receipt-key'");
 const OWN: &str = "own";
 const TWICE_ISNT_CHANCE: u32 = 2;
+const PLACES: usize = 2;
 
 pub struct Receipts {
     key: hmac::Key,
     held: BTreeMap<DeviceId, Held>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct SignedIn {
+    from: IpAddr,
+    at_ms: u64,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -28,6 +36,16 @@ pub struct Held {
     shown: Option<String>,
     #[serde(default)]
     odd_in_a_row: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    places: Vec<SignedIn>,
+}
+
+impl Held {
+    fn signs_in(&mut self, from: IpAddr, at_ms: u64) {
+        self.places.retain(|its| its.from != from);
+        self.places.insert(0, SignedIn { from, at_ms });
+        self.places.truncate(PLACES);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +105,13 @@ impl Receipts {
         })
     }
 
-    pub fn check(&self, device: DeviceId, shown: Option<&str>) -> Checked {
+    pub fn check(
+        &self,
+        device: DeviceId,
+        shown: Option<&str>,
+        from: Option<IpAddr>,
+        now_ms: u64,
+    ) -> Checked {
         let before = self.held.get(&device);
         let was_shown_one = before.is_some_and(|held| held.shown.is_some());
         let Some(shown) = shown else {
@@ -106,6 +130,9 @@ impl Receipts {
         if let Some(number) = self.number(device, shown) {
             held.number = held.number.max(number);
         }
+        if let Some(from) = from {
+            held.signs_in(from, now_ms);
+        }
         held.shown = (!shown.is_empty()).then(|| shown.to_owned());
         held.number += 1;
         held.given = self.made(device, held.number);
@@ -118,6 +145,18 @@ impl Receipts {
             is_copied: held.odd_in_a_row == TWICE_ISNT_CHANCE,
             held: Some(held),
         }
+    }
+
+    pub fn signed_in_from(&self, device: DeviceId) -> Vec<Evidence> {
+        let held = self.held.get(&device);
+        let places = held.into_iter().flat_map(|held| &held.places);
+        let lines = places.map(|its| Evidence {
+            name: its.from.to_string(),
+            word: "Signed in".to_owned(),
+            at_ms: Some(its.at_ms),
+            text: vec![],
+        });
+        lines.collect()
     }
 
     pub fn odd_in_a_row(&self, device: DeviceId) -> u32 {
@@ -199,7 +238,7 @@ mod tests {
         }
 
         fn shows(&mut self, shown: Option<&str>) -> Checked {
-            let checked = self.receipts.check(self.device, shown);
+            let checked = self.receipts.check(self.device, shown, None, 1);
             if let Some(held) = checked.held.clone() {
                 self.store
                     .keep(KeptKind::Receipt, &self.device, Some(&held))
@@ -260,6 +299,22 @@ mod tests {
         let has = bench.right(&has);
         assert_eq!(bench.odd(""), (Odd::Lost, 1));
         assert_eq!(bench.odd(&has), (Odd::Replaced, 2));
+    }
+
+    #[test]
+    fn the_last_two_addresses_are_kept_each_with_when_it_was_last_used() {
+        let mut held = Held::default();
+        let at = |last: u8| IpAddr::from([192, 0, 2, last]);
+        for (from, at_ms) in [(at(1), 1), (at(2), 2), (at(1), 3)] {
+            held.signs_in(from, at_ms);
+        }
+        let places = |held: &Held| {
+            let all = held.places.iter().map(|its| (its.from, its.at_ms));
+            all.collect::<Vec<_>>()
+        };
+        assert_eq!(places(&held), [(at(1), 3), (at(2), 2)]);
+        held.signs_in(at(3), 4);
+        assert_eq!(places(&held), [(at(3), 4), (at(1), 3)]);
     }
 
     #[test]

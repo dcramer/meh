@@ -352,7 +352,10 @@ mod tests {
                 answers: vec![],
             });
         }
-        assert_eq!(its(&bench, bench.script)["reason"], "Its key was copied");
+        assert_eq!(
+            its(&bench, bench.script)["reason"],
+            "Its key is in two places"
+        );
         let phone = its(&bench, bench.phone);
         assert_eq!(
             (&phone["mark"], &phone["reason"]),

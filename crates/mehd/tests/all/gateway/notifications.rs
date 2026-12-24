@@ -33,7 +33,8 @@ impl Remote {
         let asked = ListNotifications {
             after,
             limit,
-            mismatches: true,
+            flags: true,
+            only_security: false,
         };
         self.app.ask(asked).await.unwrap()
     }
@@ -106,7 +107,11 @@ async fn all_of_them_are_read_at_once_but_not_a_question() {
     let unread = remote.unread_when(|unread| unread.len() == 3).await;
 
     let ids = unread.into_values().map(|it| it.id).collect();
-    remote.app.ask(ReadNotifications { ids }).await.unwrap();
+    remote
+        .app
+        .ask(ReadNotifications { ids, upto_ms: None })
+        .await
+        .unwrap();
     let left = remote.unread_when(|unread| unread.len() == 1).await;
     assert!(left.contains_key(&asks));
     for thread in [one, two] {
@@ -118,7 +123,9 @@ async fn all_of_them_are_read_at_once_but_not_a_question() {
     assert_eq!(all.len(), 3, "read ones are still there");
     assert_eq!(all.iter().filter(|it| it.read_ms.is_some()).count(), 2);
     let first = remote.page(None, 2).await;
-    assert_eq!(first.next.as_ref(), Some(&first.items[1].id));
+    let last = &first.items[1];
+    let next = format!("{} {}", last.at_ms, last.id);
+    assert_eq!(first.next.as_ref(), Some(&next));
     let rest = remote.page(first.next.as_deref(), 2).await;
     assert_eq!(rest.next, None);
     assert_eq!([first.items, rest.items].concat(), all);
@@ -401,7 +408,8 @@ async fn notifications_are_seen_read_and_cleared_a_page_at_a_time() {
     let one = |after| ListNotifications {
         after,
         limit: Some(1),
-        mismatches: true,
+        flags: true,
+        only_security: false,
     };
     let first = app.ask(one(None)).await.unwrap();
     let second = app.ask(one(first.next)).await.unwrap();
@@ -409,7 +417,9 @@ async fn notifications_are_seen_read_and_cleared_a_page_at_a_time() {
     assert_eq!(second.next, None);
 
     let ids = vec![remote.unread()[&threads[0]].id.clone()];
-    app.ask(ReadNotifications { ids }).await.unwrap();
+    app.ask(ReadNotifications { ids, upto_ms: None })
+        .await
+        .unwrap();
     assert!(!remote.unread().contains_key(&threads[0]));
     let ids = vec![remote.unread()[&threads[1]].id.clone()];
     app.ask(ClearNotifications { ids }).await.unwrap();

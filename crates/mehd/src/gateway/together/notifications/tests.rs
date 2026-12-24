@@ -2,16 +2,14 @@ use super::*;
 use crate::{
     gateway::{
         bench::{Adds, Bench, Laptop, allow_writes, at_once, with_a_thread},
-        components::{
-            members::knock,
-            notifications::{list_notifications, say_what_rings},
-        },
-        shared::devices::raise,
+        components::{members::knock, notifications::say_what_rings},
+        shared::{devices::raise, flags::Raised},
     },
     now_ms,
 };
 use meh_link::api::{
     AgentVersion, News, Report, Scope,
+    flags::{Evidence, Flag, Icon},
     members::Knock,
     notifications::{ListNotifications, Notification, NotificationPage, SayWhatRings, Updated},
 };
@@ -204,7 +202,7 @@ fn reading_and_clearing_are_one_save_each() {
                 false => at_once(read_notifications(
                     gateway,
                     caller,
-                    ReadNotifications { ids },
+                    ReadNotifications { ids, upto_ms: None },
                 )),
             }
         });
@@ -573,4 +571,81 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
             .unread
             .contains_key(&home.thread)
     );
+}
+
+#[test]
+fn a_device_in_doubt_sees_that_something_was_changed_but_never_the_evidence() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let (worker, _) = home.worker;
+    let evidence = Evidence {
+        name: "a.md".into(),
+        word: "Changed".into(),
+        at_ms: None,
+        text: vec!["+ secret".into()],
+    };
+    let raised = Raised {
+        about: "a skill".into(),
+        goes_on: true,
+        is_read: false,
+        flag: Flag {
+            title: "The skill ship was changed".into(),
+            of: None,
+            did: None,
+            icon: Icon::Files,
+            on: worker,
+            thread: None,
+            evidence: vec![evidence],
+            has_more: false,
+        },
+    };
+    flags::raise_now(gateway, |_| Some(raised));
+    gateway.tick(now_ms());
+    let doubts = |device, about| {
+        let saved = gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                raise(step, device, about)
+            })
+        });
+        assert!(saved.unwrap());
+    };
+    let page = || {
+        let asked = ListNotifications {
+            flags: true,
+            ..ListNotifications::default()
+        };
+        let page = list_notifications(gateway.clone(), home.caller(), asked);
+        at_once(page).unwrap()
+    };
+    let reads = |id: &str| {
+        let ids = vec![id.to_owned()];
+        let read = read_notifications(
+            gateway.clone(),
+            home.caller(),
+            ReadNotifications { ids, upto_ms: None },
+        );
+        at_once(read).unwrap();
+        gateway.index().notifications.flags.len()
+    };
+    let id = gateway.index().notifications.flags[0].id.clone();
+    let clear = ClearNotifications { ids: vec![id] };
+    at_once(clear_notifications(gateway.clone(), home.caller(), clear)).unwrap();
+    assert_eq!(
+        gateway.index().notifications.flags.len(),
+        1,
+        "it's still unread"
+    );
+    doubts(worker, Concern::CopiedKey);
+    let trusted = page();
+    assert_eq!(trusted.flags[0].flag.evidence.len(), 1);
+    assert!(trusted.copied_keys.contains_key(&worker));
+    let shown = serde_json::to_string(&gateway.index()).unwrap();
+    assert!(shown.contains("The skill ship") && !shown.contains("secret"));
+
+    doubts(home.laptop.id, Concern::CopiedKey);
+    let in_doubt = page();
+    let without = trusted.flags[0].clone().without_evidence();
+    assert_eq!(in_doubt.flags, [without]);
+    assert!(in_doubt.copied_keys.is_empty());
+    assert_eq!(reads(&trusted.flags[0].id), 1, "nor can it hide it");
 }

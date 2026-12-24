@@ -1,4 +1,4 @@
-mod mismatched;
+mod flagged;
 mod news;
 pub mod push;
 mod requests;
@@ -6,13 +6,13 @@ mod ringing;
 mod store;
 mod updated;
 
-pub use mismatched::{found_here, found_on};
+pub use flagged::{found_on, has_flags};
 #[cfg(test)]
 pub use news::whats_news;
 pub use push::{enqueue as enqueue_push, enqueue_clear as enqueue_push_clear};
 pub use requests::routes;
 #[cfg(test)]
-pub use requests::{list_notifications, register_push, say_what_rings};
+pub use requests::{register_push, say_what_rings};
 pub use ringing::{Due, Ringing, due, settle, who_rings};
 pub use updated::have_updated;
 
@@ -42,12 +42,14 @@ use news::{Around, Next, next};
 use ringing::{is_away, last_used_ms};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use store::{Asked, Entry};
+use store::{Asked, Entry, Place, Which};
 
 const MINUTE_MS: u64 = 60 * 1000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
 const KEEP_MS: u64 = 30 * 24 * HOUR_MS;
 const MOST: usize = 5000;
+const USUAL: usize = 50;
+const MOST_ON_A_PAGE: usize = 200;
 
 const SEEN: &str = "seen";
 const CLEARED: &str = "cleared";
@@ -65,6 +67,7 @@ pub struct State {
     used: BTreeMap<DeviceId, u64>,
     rings: BTreeMap<DeviceId, SayWhatRings>,
     push: BTreeMap<DeviceId, PushRegistration>,
+    flagged_through: BTreeMap<DeviceId, u64>,
     pending_pushes: BTreeMap<String, push::PendingPush>,
     http: push::Http,
     key: push::Signer,
@@ -104,6 +107,7 @@ pub fn load(tx: &Tx, key: DeviceKey) -> Result<State> {
     Ok(State {
         unread: rows.map(|row| (row.is.thread, row)).collect(),
         push,
+        flagged_through: kept::kept(tx, KeptKind::FlaggedThrough)?,
         key: push::Signer::from(key),
         ..State::default()
     })
@@ -122,6 +126,11 @@ pub fn show(view: &mut View, now_ms: u64) {
         Err(error) => {
             meh_telemetry::report!(error, "couldn't read when notifications were cleared");
         }
+    }
+    match view.read(store::unread_flags) {
+        Ok(unread) if unread.is_empty() => {}
+        Ok(unread) => view.show(News::Flags { unread }),
+        Err(error) => meh_telemetry::report!(error, "couldn't read what was flagged"),
     }
     show_what_came(view, now_ms);
 }
@@ -380,6 +389,7 @@ pub(super) fn clear_push(step: &mut Step, device: DeviceId) -> Result<()> {
 }
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
+    flagged::forget_device(step, device)?;
     kept::keep(
         step.tx(),
         KeptKind::PushRegistration,
@@ -410,39 +420,58 @@ pub fn clear(step: &mut Step) -> Result<()> {
     Ok(())
 }
 
+pub fn list(view: &View, asked: &ListNotifications) -> Result<NotificationPage> {
+    page(
+        view,
+        asked,
+        asked.limit.unwrap_or(USUAL).clamp(1, MOST_ON_A_PAGE),
+    )
+}
+
+pub fn read_flags(step: &mut Step, ids: &[String], upto_ms: Option<u64>) -> Result<()> {
+    flagged::read(step, ids, upto_ms)
+}
+
 fn page(view: &View, asked: &ListNotifications, limit: usize) -> Result<NotificationPage> {
     let shown = &view.index().notifications;
     let is_shown = |thread: &ThreadId| shown.unread.contains_key(thread);
     let unread = view.mine::<State>().unread.keys();
     let hidden = unread.filter(|thread| !is_shown(thread)).count();
     let wanted = Asked {
-        after: asked.after.as_deref(),
+        after: asked.after.as_deref().and_then(Place::read),
         limit: limit + hidden + 1,
-        mismatches: asked.mismatches,
+        which: match (asked.flags, asked.only_security) {
+            (false, _) => Which::WithoutFlags,
+            (true, false) => Which::All,
+            (true, true) => Which::OnlySecurity,
+        },
     };
     let rows = view.read(|db| store::page(db, &wanted, shown.cleared_ms))?;
     let came = rows.into_iter().filter(|entry| match entry {
         Entry::Thread(row) => row.is.read_ms.is_some() || is_shown(&row.is.thread),
-        Entry::Update(_) | Entry::Mismatch(_) => true,
+        Entry::Update(_) | Entry::Flag(_) => true,
     });
     let mut came: Vec<_> = came.collect();
     let has_more = came.len() > limit;
     came.truncate(limit);
     let next = came.last().filter(|_| has_more);
-    let next = next.map(|entry| entry.id().to_owned());
-    let (mut items, mut updates, mut mismatches) = (vec![], vec![], vec![]);
+    let next = next.map(|entry| entry.place().to_string());
+    let (mut items, mut updates, mut flags) = (vec![], vec![], vec![]);
     for entry in came {
         match entry {
             Entry::Thread(row) => items.push(row.is),
             Entry::Update(logged) => updates.push(logged.is),
-            Entry::Mismatch(noted) => mismatches.push(noted.found),
+            Entry::Flag(flagged) => flags.push(flagged.is),
         }
     }
-    let not_on_the_list = view.not_on_the_list(items.iter().map(|is| is.thread));
+    let of_flags = flags.iter().filter_map(|is| is.flag.thread);
+    let threads = items.iter().map(|is| is.thread).chain(of_flags);
+    let not_on_the_list = view.not_on_the_list(threads);
     Ok(NotificationPage {
         items,
         updates,
-        mismatches,
+        flags,
+        copied_keys: BTreeMap::new(),
         next,
         not_on_the_list,
     })

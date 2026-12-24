@@ -134,7 +134,10 @@ known! {
         with it.thread, at most every USED_AT_MOST_EVERY_MS;
     ListNotifications: |it, index| {
         let is_first = it.after.is_none();
-        Version::newest_of(is_first.then_some(index.notifications.updated_ms))
+        let concerns = index.state.devices.iter().map(|(id, its)| (id, &its.concerns));
+        let concerns = concerns.filter(|(_, all)| !all.is_empty()).collect::<Vec<_>>();
+        let updated_ms = is_first.then_some(index.notifications.updated_ms);
+        Version::newest_of((updated_ms, concerns))
     };
     ReadTrail: |it, index| Version::newest_of((seq(index, it.thread), is_away(index, it.thread))),
         with it.thread;

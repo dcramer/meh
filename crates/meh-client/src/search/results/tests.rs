@@ -69,7 +69,7 @@ fn before_you_type_its_what_you_used_last_and_where_you_can_go() {
     );
     let go_to = [
         "New thread",
-        "Notifications",
+        "Inbox",
         "Activity",
         "Add a device",
         "Keyboard shortcuts",

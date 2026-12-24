@@ -13,6 +13,7 @@ use crate::{
     link::{Link, needs_a_newer_mehd},
     live::Writers,
     local::LocalStore,
+    notifications::History,
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To},
     query::{self, LiveQuery, Queries, Query, Told},
@@ -547,11 +548,21 @@ impl Board {
         self.notifications_change(Change::SeeNotifications(SeeNotifications {}));
     }
 
-    pub fn read_notifications(&mut self, ids: Vec<String>) {
-        self.notifications_change(Change::ReadNotifications(ReadNotifications { ids }));
+    pub fn read_notifications(&mut self, ids: Vec<String>, history: Option<&History>) {
+        let listed = || {
+            let flags = self.index.notifications.flags.iter();
+            let its = flags.filter(|is| ids.contains(&is.id));
+            its.map(|is| is.at_ms).max()
+        };
+        let upto_ms = history.and_then(|all| all.shown_ms(&ids)).or_else(listed);
+        let change = ReadNotifications { ids, upto_ms };
+        self.notifications_change(Change::ReadNotifications(change));
     }
 
-    pub fn clear_notifications(&mut self, ids: Vec<String>) {
+    pub fn clear_notifications(&mut self, mut ids: Vec<String>) {
+        let unread = self.index.notifications.unread.values();
+        let threads: BTreeSet<_> = unread.map(|is| is.id.clone()).collect();
+        ids.retain(|id| threads.contains(id));
         self.notifications_change(Change::ClearNotifications(ClearNotifications { ids }));
     }
 
@@ -576,7 +587,7 @@ impl Board {
             Change::Settings(wanted) => self.change(wanted),
             Change::Thread(told) => self.tell(told),
             Change::SeeNotifications(_) => self.see_notifications(),
-            Change::ReadNotifications(its) => self.read_notifications(its.ids),
+            Change::ReadNotifications(_) => self.notifications_change(change),
             Change::ClearNotifications(its) => self.clear_notifications(its.ids),
             Change::PutOff(its) => self.put_off(its.what),
         }
@@ -705,12 +716,17 @@ impl Board {
         format!("Can't reach {gateway}. They'll show once it's back.")
     }
 
-    pub fn nothing_new(&self) -> String {
+    pub fn has_no_list_yet(&self) -> Option<String> {
         match self.has_the_list {
-            true => "Nothing new.".to_owned(),
-            false if self.is_away => self.cant_reach(),
-            false => format!("Connecting to {}.", self.gateway_name()),
+            true => None,
+            false if self.is_away => Some(self.cant_reach()),
+            false => Some(format!("Connecting to {}.", self.gateway_name())),
         }
+    }
+
+    pub fn nothing_new(&self) -> String {
+        let none = || "Nothing new.".to_owned();
+        self.has_no_list_yet().unwrap_or_else(none)
     }
 
     pub fn forgets_what_it_knew(&mut self) {

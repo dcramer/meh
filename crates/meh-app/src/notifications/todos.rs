@@ -1,3 +1,4 @@
+use super::security::AFTER;
 use crate::{
     emblem::emblem,
     hub::Hub,
@@ -10,6 +11,7 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
+    asks::{About, Answer, Ask},
     sidebar::Page,
     sign_ins, skills,
     todos::{self, Logo, Row},
@@ -22,11 +24,18 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 
 const HEIGHT: Pixels = px(38.);
+const ON_THE_PAGE: Pixels = px(40.);
 const LOGO: Pixels = px(16.);
 const IN_THE_BROWSER: &str = "Finish in your browser";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    Bell,
+    Page,
+}
+
 impl Shell {
-    fn todos(&self, cx: &App) -> Vec<Row> {
+    pub(super) fn todos(&self, cx: &App) -> Vec<Row> {
         let hub = self.hub.read(cx);
         match self.is_adding_a_device() {
             true => vec![],
@@ -114,6 +123,12 @@ impl Shell {
             What::Device {
                 device,
                 about: Concern::CopiedKey,
+            } if self.is_asked_here(device, cx) => {
+                self.go_from_the_bell(At::Notifications, window, cx);
+            }
+            What::Device {
+                device,
+                about: Concern::CopiedKey,
             } if is_one && self.has_a_page(device, cx) => {
                 self.go_from_the_bell(At::Device(device), window, cx);
             }
@@ -135,6 +150,19 @@ impl Shell {
                 }
             }
         }
+    }
+
+    fn answers_here(&self, device: DeviceId, cx: &App) -> Option<Ask> {
+        let about = About::Concern(Concern::CopiedKey);
+        let mut asks = self.asks(cx).into_iter();
+        let mut its = asks.find(|its| (its.device, its.about) == (device, about))?;
+        its.answers
+            .retain(|answer| matches!(answer, Answer::Settle(_) | Answer::Suspend));
+        (!its.answers.is_empty()).then_some(its)
+    }
+
+    fn is_asked_here(&self, device: DeviceId, cx: &App) -> bool {
+        self.answers_here(device, cx).is_some()
     }
 
     fn has_a_page(&self, device: DeviceId, cx: &App) -> bool {
@@ -166,19 +194,21 @@ impl Shell {
                 .into_any_element(),
             Logo::Devices => icon("server").text_color(look.quiet).into_any_element(),
             Logo::Extensions => icon("puzzle").text_color(look.quiet).into_any_element(),
+            Logo::Key => icon("key-round").text_color(look.quiet).into_any_element(),
             Logo::Warning => icon("triangle-alert")
                 .text_color(look.failed)
                 .into_any_element(),
         }
     }
 
-    fn render_todo(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_todo(&self, row: Row, place: Place, cx: &mut Context<Self>) -> AnyElement {
         if let Some(connector) = self.signing_in_to(&row, cx) {
             let cancel = ui::button("cancel-sign-in", "Cancel", Weight::Plain, cx).on_click(
                 cx.listener(move |shell, _, _, cx| shell.stop_waiting_for(connector, cx)),
             );
             let mark = ui::spinner(&look(cx)).into_any_element();
-            return line(&row.key, mark, IN_THE_BROWSER.to_owned(), None, cancel);
+            let words = IN_THE_BROWSER.to_owned();
+            return line(&row.key, place, mark, words, None, vec![cancel]);
         }
         let logo = self.render_logo(&row.logo, cx);
         let whats = row.whats.clone();
@@ -192,14 +222,19 @@ impl Shell {
                 }))
         });
         let (key, words) = (row.key.clone(), row.words.clone());
+        let asked = row.copied_key().filter(|_| place == Place::Page);
+        if let Some(ask) = asked.and_then(|device| self.answers_here(device, cx)) {
+            let answers = self.answers_to(&ask, cx);
+            return line(&key, place, logo, words, away, answers);
+        }
         let named = format!("{}, {words}", row.button);
         let id = SharedString::from(format!("do-{key}"));
         let button = ui::button_named(id, named, row.button, Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, window, cx| shell.take_todo(&row, window, cx)));
-        line(&key, logo, words, away, button)
+        line(&key, place, logo, words, away, vec![button])
     }
 
-    fn has_an_update(&self, cx: &App) -> bool {
+    pub(super) fn has_an_update(&self, cx: &App) -> bool {
         matches!(self.hub.read(cx).updates.standing, Standing::Ready(_))
     }
 
@@ -207,7 +242,11 @@ impl Shell {
         !self.todos(cx).is_empty() || self.has_an_update(cx)
     }
 
-    fn render_restart(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_restart(
+        &self,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.has_an_update(cx).then(|| {
             let mark = ui::icon("circle-arrow-up")
                 .size(LOGO)
@@ -221,14 +260,16 @@ impl Shell {
                     cx.notify();
                 },
             ));
-            line("restart", mark, "An update is ready".into(), None, button)
+            let words = "An update is ready".to_owned();
+            line("restart", place, mark, words, None, vec![button])
         })
     }
 
     pub(super) fn render_todos(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rows = self.todos(cx).into_iter();
-        let mut rows: Vec<_> = rows.map(|row| self.render_todo(row, cx)).collect();
-        rows.extend(self.render_restart(cx));
+        let rows = rows.map(|row| self.render_todo(row, Place::Bell, cx));
+        let mut rows: Vec<_> = rows.collect();
+        rows.extend(self.render_restart(Place::Bell, cx));
         (!rows.is_empty()).then(|| {
             div()
                 .id("todos")
@@ -249,12 +290,15 @@ impl Shell {
 
 fn line(
     key: &str,
+    place: Place,
     mark: AnyElement,
     words: String,
     away: Option<Stateful<Div>>,
-    button: Stateful<Div>,
+    buttons: Vec<Stateful<Div>>,
 ) -> AnyElement {
     let group = SharedString::from(format!("todo-{key}"));
+    let is_page = place == Place::Page;
+    let buttons = buttons.into_iter().map(|its| its.h(px(26.)).flex_none());
     div()
         .id(group.clone())
         .role(Role::Group)
@@ -264,11 +308,18 @@ fn line(
         .flex_none()
         .items_center()
         .gap(px(10.))
-        .h(HEIGHT)
-        .pl(px(7.))
-        .pr(px(5.))
+        .h(if is_page { ON_THE_PAGE } else { HEIGHT })
+        .when(is_page, |line| line.pr(AFTER))
+        .when(!is_page, |line| line.pl(px(7.)).pr(px(5.)))
         .child(mark)
-        .child(div().flex_1().min_w_0().truncate().child(words))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .when(is_page, |words| words.font_weight(FontWeight::SEMIBOLD))
+                .child(words),
+        )
         .when_some(away, |line, away| {
             let shown = |style: StyleRefinement| style.opacity(1.);
             line.child(
@@ -278,6 +329,6 @@ fn line(
                     .focus_visible(shown),
             )
         })
-        .child(button.h(px(26.)).flex_none())
+        .child(div().flex().flex_none().gap(px(6.)).children(buttons))
         .into_any_element()
 }

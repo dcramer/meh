@@ -169,9 +169,9 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                     val news = gateway.state.str("news")
                     val updating = gateway.state.str("updating")
                     val label = when (news) {
-                        "" -> if (updating.isEmpty()) "Notifications" else "Notifications, updating"
-                        "needs_you" -> "Notifications, needs you"
-                        else -> "Notifications, new"
+                        "" -> if (updating.isEmpty()) "Inbox" else "Inbox, updating"
+                        "needs_you" -> "Inbox, needs you"
+                        else -> "Inbox, new"
                     }
                     IconButton("bell", label, active) { go(Place.Notifications) }
                     if (news.isNotEmpty()) SidebarMark(active) { StateMark(news) }

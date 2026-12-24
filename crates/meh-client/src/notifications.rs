@@ -1,4 +1,6 @@
-mod mismatched;
+mod security;
+
+pub use security::{Mark, Proof, Security, Text};
 
 use crate::{
     NONE, Named,
@@ -9,29 +11,26 @@ use crate::{
 };
 use meh_link::api::{
     Index, Threads,
-    mismatches::FoundMismatch,
+    flags::{FlagEntry, MOST_UNREAD_SHOWN},
     notifications::{
         About, FinishedUpdate, Happened, ListNotifications, Notification, NotificationPage,
         Notifications, Updated,
     },
 };
+use meh_link::shared::Device;
 use meh_proto::{
     event::{Archived, PrStatus},
     id::{DeviceId, ThreadId},
     thread::State,
 };
 use serde::Serialize;
-use std::{cmp::Reverse, collections::BTreeSet, sync::Arc};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 const PAGE: usize = 50;
-
-fn newest() -> ListNotifications {
-    ListNotifications {
-        after: None,
-        limit: Some(PAGE),
-        mismatches: true,
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Line {
@@ -49,15 +48,29 @@ pub struct Line {
     pub can_read: bool,
     pub can_put_back: bool,
     pub can_restore: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security: Option<Security>,
 }
 
 impl Line {
+    pub fn takes_a_click(&self) -> bool {
+        let can = |its: &Security| its.can_open || self.can_read;
+        self.security.as_ref().is_some_and(can)
+    }
+
+    fn folded(mut self) -> Self {
+        if let Some(its) = &mut self.security {
+            its.proof.clear();
+        }
+        self
+    }
+
     pub fn is_unread(&self) -> bool {
         self.state != State::Quiet
     }
 
     pub fn aloud(&self) -> String {
-        if self.thread.is_none() {
+        if self.thread.is_none() && self.security.is_none() {
             let words = self.words.as_deref().unwrap_or_default();
             let said = [&*self.title, words, &*self.detail, &*self.when].into_iter();
             let said = said.filter(|said| !said.is_empty());
@@ -84,11 +97,29 @@ pub struct Day {
 }
 
 pub fn unread(index: &Index, now: u64) -> Vec<Line> {
-    let mut all: Vec<_> = index.notifications.unread.values().collect();
-    all.sort_by_key(|is| (!is.what.needs_you(), Reverse(is.at_ms)));
-    all.into_iter()
-        .filter_map(|is| line(Named::new(index, &NONE), is, short(is.at_ms, now)))
-        .collect()
+    let named = || Named::new(index, &NONE);
+    let threads = index.notifications.unread.values().filter_map(|is| {
+        let line = line(named(), is, short(is.at_ms, now))?;
+        Some((is.at_ms, line))
+    });
+    let flags = unread_flags(&index.notifications).map(|is| {
+        let line = security::line(index, named(), is, short(is.at_ms, now), now);
+        (is.at_ms, line)
+    });
+    let mut all: Vec<_> = threads.chain(flags).collect();
+    all.sort_by_key(|(at_ms, line)| (line.state != State::NeedsYou, Reverse(*at_ms)));
+    all.into_iter().map(|(_, line)| line).collect()
+}
+
+fn unread_flags(all: &Notifications) -> impl Iterator<Item = &FlagEntry> {
+    all.flags.iter().filter(|is| is.read_ms.is_none())
+}
+
+fn state_of(is: &FlagEntry) -> State {
+    match is.read_ms {
+        Some(_) => State::Quiet,
+        None => State::Unread,
+    }
 }
 
 pub fn many_finished(many: usize) -> String {
@@ -101,7 +132,9 @@ pub fn can_be_read(lines: &[Line]) -> Vec<String> {
 }
 
 pub fn can_be_cleared(lines: &[Line]) -> bool {
-    lines.iter().any(|line| line.can_read || !line.is_unread())
+    let stays = |line: &Line| line.security.is_some() && line.is_unread();
+    let mut others = lines.iter().filter(|line| !stays(line));
+    others.any(|line| line.can_read || !line.is_unread())
 }
 
 pub fn news(index: &Index, own: DeviceId) -> Option<State> {
@@ -110,7 +143,9 @@ pub fn news(index: &Index, own: DeviceId) -> Option<State> {
     let new = new.filter(|is| index.threads.contains_key(&is.thread));
     let newest = todos::newest_ms(index, own);
     let todo = newest.filter(|since| *since > all.seen_ms);
+    let mut flags = unread_flags(all).filter(|is| is.at_ms > all.seen_ms);
     new.map(state)
+        .chain(flags.next().map(state_of))
         .chain(todo.map(|_| State::NeedsYou))
         .min_by_key(|state| match state {
             State::NeedsYou => 0,
@@ -161,6 +196,7 @@ fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
         can_read: state != State::Quiet && !needs_you,
         can_put_back: state == State::Quiet && !needs_you,
         can_restore: is_archived && matches!(is.what, Happened::Archived { .. }),
+        security: None,
     })
 }
 
@@ -188,6 +224,7 @@ fn line_of_update(index: &Index, is: &FinishedUpdate, when: String) -> Option<Li
         can_read: false,
         can_put_back: false,
         can_restore: false,
+        security: None,
     })
 }
 
@@ -260,10 +297,12 @@ fn short(at_ms: u64, now: u64) -> String {
 
 #[derive(Default)]
 pub struct History {
+    is_security: bool,
+    opened: BTreeMap<String, bool>,
     pages: LiveQueries<ListNotifications>,
     all: Vec<Notification>,
     updates: Vec<FinishedUpdate>,
-    mismatches: Vec<FoundMismatch>,
+    flags: Vec<FlagEntry>,
     besides: Threads,
     newest: Option<Arc<NotificationPage>>,
     paged: BTreeSet<String>,
@@ -274,9 +313,65 @@ pub struct History {
 }
 
 impl History {
+    pub fn of(is_security: bool) -> Self {
+        Self {
+            is_security,
+            ..Self::default()
+        }
+    }
+
+    pub fn is_security(&self) -> bool {
+        self.is_security
+    }
+
+    pub fn opens(&mut self, id: &str) {
+        self.opened.insert(id.to_owned(), true);
+    }
+
+    pub fn turns(&mut self, id: &str) -> bool {
+        let its = self.flags.iter().find(|is| is.id == id);
+        let is_open = its.is_some_and(|is| self.is_open(is));
+        let is_unread = its.is_none_or(|is| is.read_ms.is_none());
+        self.opened.insert(id.to_owned(), !is_open);
+        is_unread
+    }
+
+    pub fn shows(&self, todo: &todos::Row) -> bool {
+        !self.is_security || todo.copied_key().is_some()
+    }
+
+    pub fn shown_ms(&self, ids: &[String]) -> Option<u64> {
+        let its = self.flags.iter().filter(|is| ids.contains(&is.id));
+        its.map(|is| is.at_ms).max()
+    }
+
+    fn is_open(&self, is: &FlagEntry) -> bool {
+        let is_new = self.is_security && is.read_ms.is_none();
+        self.opened.get(&is.id).copied().unwrap_or(is_new)
+    }
+
+    pub fn copied_key(&self, device: DeviceId, now: u64) -> Vec<Proof> {
+        let newest = self.newest.as_ref();
+        let its = newest.and_then(|page| page.copied_keys.get(&device));
+        its.map(|its| security::proof(its, now)).unwrap_or_default()
+    }
+
+    fn page_after(&self, after: Option<String>) -> ListNotifications {
+        ListNotifications {
+            after,
+            limit: Some(PAGE),
+            flags: true,
+            only_security: self.is_security,
+        }
+    }
+
+    fn newest(&self) -> ListNotifications {
+        self.page_after(None)
+    }
+
     pub fn follow(&mut self, board: &Board, now_ms: u64) {
         self.asks(board);
-        if let Some(page) = self.pages.without_drawing(&newest()).here() {
+        if let Some(page) = self.pages.without_drawing(&self.newest()).here() {
             self.starts_with(page.clone());
         }
         self.asks(board);
@@ -287,11 +382,12 @@ impl History {
             self.is_reaching_back = false;
             self.add(&page);
         }
+        self.forgets_devices_but(&board.index.state.devices);
         self.learn(&board.index.notifications, now_ms);
     }
 
     fn asks(&mut self, board: &Board) {
-        let all = [newest()].into_iter().chain(self.reaches());
+        let all = [self.newest()].into_iter().chain(self.reaches());
         self.pages.are(board, all);
     }
 
@@ -309,11 +405,15 @@ impl History {
 
     pub fn ends_with(&self, is_empty: bool) -> Option<String> {
         if self.is_complete() {
-            return is_empty.then(|| "No notifications.".to_owned());
+            let words = match self.is_security {
+                true => "No security notifications.",
+                false => "No notifications.",
+            };
+            return is_empty.then(|| words.to_owned());
         }
         match self.older() {
             Some(older) => self.pages.without_drawing(&older).why_not(),
-            None => self.pages.without_drawing(&newest()).why_not(),
+            None => self.pages.without_drawing(&self.newest()).why_not(),
         }
     }
 
@@ -324,14 +424,14 @@ impl History {
         }
         let threads = newest.items.iter().map(|is| (is.at_ms, &is.id));
         let updates = newest.updates.iter().map(|is| (is.at_ms, &is.id));
-        let mismatches = newest.mismatches.iter().map(|is| (is.at_ms, &is.id));
-        let oldest = threads.chain(updates).chain(mismatches).min();
+        let flags = newest.flags.iter().map(|is| (is.at_ms, &is.id));
+        let oldest = threads.chain(updates).chain(flags).min();
         let joins = oldest.is_some_and(|(_, oldest)| self.paged.contains(oldest));
         let next = self.next.take();
         if !joins {
             self.all.retain(|is| is.read_ms.is_none());
             self.updates.clear();
-            self.mismatches.clear();
+            self.flags.clear();
             self.paged.clear();
         }
         self.add(&newest);
@@ -350,6 +450,10 @@ impl History {
         }
         let is_current =
             |is: &Notification| unread.get(&is.thread).is_some_and(|its| its.id == is.id);
+        self.learn_flags(now, now_ms.max(had + 1), had);
+        if self.is_security {
+            return;
+        }
         self.all.retain_mut(|is| {
             if is_current(is) {
                 is.read_ms = None;
@@ -368,9 +472,44 @@ impl History {
         self.sort();
     }
 
+    fn forgets_devices_but(&mut self, devices: &BTreeMap<DeviceId, Device>) {
+        let gone = |is: &&mut FlagEntry| !devices.contains_key(&is.flag.on);
+        for is in self.flags.iter_mut().filter(gone) {
+            is.flag.forgets_places();
+        }
+    }
+
+    fn learn_flags(&mut self, now: &Notifications, read_ms: u64, had: u64) {
+        let has_all = now.flags.len() < MOST_UNREAD_SHOWN;
+        for is in &mut self.flags {
+            match now.flags.iter().find(|its| its.id == is.id) {
+                Some(its) => is.read_ms = its.read_ms,
+                None if has_all => is.read_ms = is.read_ms.or(Some(read_ms)),
+                None => {}
+            }
+            if now.cleared_ms > had {
+                is.read_ms = is.read_ms.map(|at| at.min(had + 1));
+            }
+        }
+    }
+
     fn add(&mut self, page: &NotificationPage) {
-        self.next.clone_from(&page.next);
         self.besides.extend(page.not_on_the_list.clone());
+        for is in &page.flags {
+            let had = self.flags.iter().find(|own| own.id == is.id);
+            if had.is_some_and(|had| had.at_ms < is.at_ms) {
+                self.opened.remove(&is.id);
+            }
+            self.flags.retain(|own| own.id != is.id);
+            self.flags.push(is.clone());
+            self.paged.insert(is.id.clone());
+        }
+        let has_others = !page.items.is_empty() || !page.updates.is_empty();
+        let knows_no_security = self.is_security && has_others;
+        self.next = page.next.clone().filter(|_| !knows_no_security);
+        if self.is_security {
+            return;
+        }
         for is in &page.items {
             self.all.retain(|own| own.id != is.id);
             self.all.push(is.clone());
@@ -379,11 +518,6 @@ impl History {
         for is in &page.updates {
             self.updates.retain(|own| own.id != is.id);
             self.updates.push(is.clone());
-            self.paged.insert(is.id.clone());
-        }
-        for is in &page.mismatches {
-            self.mismatches.retain(|own| own.id != is.id);
-            self.mismatches.push(is.clone());
             self.paged.insert(is.id.clone());
         }
         self.sort();
@@ -398,22 +532,23 @@ impl History {
 
     fn older(&self) -> Option<ListNotifications> {
         let after = self.next.clone().filter(|_| !self.is_complete());
-        after.map(|after| ListNotifications {
-            after: Some(after),
-            limit: Some(PAGE),
-            mismatches: true,
-        })
+        after.map(|after| self.page_after(Some(after)))
     }
 
     pub fn is_complete(&self) -> bool {
-        let is_cleared = self
-            .was_cleared_after_ms
-            .is_some_and(|had| self.cleared_ms > Some(had));
+        let was_after = self.was_cleared_after_ms.filter(|_| !self.is_security);
+        let is_cleared = was_after.is_some_and(|had| self.cleared_ms > Some(had));
         let has_all = self.newest.is_some() && self.next.is_none();
         has_all || is_cleared
     }
 
-    pub fn days(&self, index: &Index, now: u64) -> Vec<Day> {
+    pub fn needs_you(&self, index: &Index, now: u64) -> Vec<Line> {
+        let lines = self.lines(index, now).into_iter();
+        let lines = lines.filter(|(_, line)| line.state == State::NeedsYou);
+        lines.map(|(_, line)| line).collect()
+    }
+
+    fn lines(&self, index: &Index, now: u64) -> Vec<(u64, Line)> {
         let today = words::start_of_day(now);
         let cleared_ms = self.cleared_ms.unwrap_or_default();
         let when = |at_ms| match words::start_of_day(at_ms) == today {
@@ -439,12 +574,26 @@ impl History {
             let line = line_of_update(index, is, when(is.at_ms))?;
             Some((is.at_ms, line))
         }));
-        let mismatches = self.mismatches.iter().filter(|is| is.at_ms > cleared_ms);
-        lines.extend(mismatches.filter_map(|is| {
-            let line = mismatched::line(index, is, when(is.at_ms))?;
-            Some((is.at_ms, line))
+        let is_gone = |is: &FlagEntry| is.read_ms.is_some_and(|at| at <= cleared_ms);
+        let flags = self.flags.iter();
+        let flags = flags.filter(|is| self.is_security || !is_gone(is));
+        lines.extend(flags.map(|is| {
+            let named = Named::new(index, &self.besides);
+            let line = security::line(index, named, is, when(is.at_ms), now);
+            let line = match self.is_open(is) {
+                true => line,
+                false => line.folded(),
+            };
+            (is.at_ms, line)
         }));
         lines.sort_by_key(|(at_ms, _)| Reverse(*at_ms));
+        lines
+    }
+
+    pub fn days(&self, index: &Index, now: u64) -> Vec<Day> {
+        let today = words::start_of_day(now);
+        let lines = self.lines(index, now).into_iter();
+        let lines = lines.filter(|(_, line)| line.state != State::NeedsYou);
         let mut days: Vec<(u64, Day)> = vec![];
         for (at_ms, line) in lines {
             let day = words::start_of_day(at_ms);
@@ -474,6 +623,7 @@ fn name_of_day(day: u64, today: u64) -> String {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
+    use meh_link::api::flags::{Evidence, Flag, Icon};
     use meh_proto::profile::Harness;
 
     const HOUR: u64 = 3_600_000;
@@ -650,7 +800,8 @@ mod tests {
             history.learn(&bench.index.notifications, now);
             let days = history.days(&bench.index, now);
             let lines = days.into_iter().flat_map(|day| day.lines);
-            lines.map(|line| line.title).collect()
+            let first = history.needs_you(&bench.index, now).into_iter();
+            first.chain(lines).map(|line| line.title).collect()
         };
         assert_eq!(shown(&mut history, &bench, NOW).len(), 3);
         assert!(!history.is_complete());
@@ -803,5 +954,190 @@ mod tests {
         history.learn(&bench.index.notifications, NOW);
         history.cleared_ms = Some(NOW - HOUR);
         assert_eq!(history.days(&bench.index, NOW), []);
+    }
+
+    fn flagged(id: &str, at_ms: u64, read_ms: Option<u64>) -> FlagEntry {
+        FlagEntry {
+            id: id.into(),
+            at_ms,
+            read_ms,
+            times: 1,
+            flag: Flag {
+                title: id.into(),
+                of: None,
+                did: None,
+                icon: Icon::Files,
+                on: DeviceId::made_at(1),
+                thread: None,
+                evidence: vec![],
+                has_more: false,
+            },
+        }
+    }
+
+    fn titles(history: &History, bench: &Bench) -> Vec<(String, bool)> {
+        let days = history.days(&bench.index, NOW).into_iter();
+        let lines = days.flat_map(|day| day.lines);
+        lines
+            .map(|line| (line.title.clone(), line.is_unread()))
+            .collect()
+    }
+
+    #[test]
+    fn security_is_the_same_list_without_the_rest_and_nothing_clears_it() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let new = flagged("new", NOW, None);
+        let old = flagged("old", NOW - 2 * HOUR, Some(NOW - 2 * HOUR));
+        let finished = Notification {
+            read_ms: Some(NOW - HOUR),
+            ..note(thread, NOW - HOUR, Happened::Finished)
+        };
+        let page = NotificationPage {
+            items: vec![finished],
+            flags: vec![new.clone(), old],
+            ..NotificationPage::default()
+        };
+        bench.index.notifications.flags = vec![new.clone()];
+        let [mut all, mut security] = [false, true].map(|only| {
+            let mut history = History::of(only);
+            history.learn(&bench.index.notifications, NOW);
+            history.starts_with(Arc::new(page.clone()));
+            history.learn(&bench.index.notifications, NOW);
+            history
+        });
+        let is = |title: &str, is_new| (title.to_owned(), is_new);
+        let (first, last) = (is("new", true), is("old", false));
+        let expected = [first.clone(), is("a", false), last.clone()];
+        assert_eq!(titles(&all, &bench), expected);
+        assert_eq!(titles(&security, &bench), [first.clone(), last.clone()]);
+        assert_eq!(
+            news(&bench.index, DeviceId::made_at(9)),
+            Some(State::Unread)
+        );
+
+        bench.index.notifications.cleared_ms = NOW;
+        for history in [&mut all, &mut security] {
+            history.learn(&bench.index.notifications, NOW);
+        }
+        let left = std::slice::from_ref(&first);
+        assert_eq!(titles(&all, &bench), left, "nobody has read it");
+        bench.index.notifications.flags[0].read_ms = Some(NOW);
+        for history in [&mut all, &mut security] {
+            history.learn(&bench.index.notifications, NOW);
+        }
+        assert_eq!(titles(&all, &bench), []);
+        assert_eq!(titles(&security, &bench), [is("new", false), last]);
+    }
+
+    #[test]
+    fn an_entry_is_open_while_its_new_in_security_and_else_once_you_open_it() {
+        let bench = Bench::new();
+        let evidence = Evidence {
+            name: "a.md".into(),
+            word: "Changed".into(),
+            at_ms: None,
+            text: vec![],
+        };
+        let [mut new, mut old] =
+            [("new", None), ("old", Some(NOW))].map(|(id, read_ms)| flagged(id, NOW, read_ms));
+        new.flag.evidence = vec![evidence.clone()];
+        old.flag.evidence = vec![evidence];
+        let again = FlagEntry {
+            at_ms: NOW + 1,
+            ..new.clone()
+        };
+        let page = Arc::new(NotificationPage {
+            flags: vec![new, old],
+            ..NotificationPage::default()
+        });
+        let open = |history: &History| {
+            let days = history.days(&bench.index, NOW).into_iter();
+            let lines = days.flat_map(|day| day.lines);
+            let open = lines.filter(|line| {
+                let its = line.security.as_ref().unwrap();
+                assert!(its.can_open);
+                its.is_open()
+            });
+            let mut open: Vec<_> = open.map(|line| line.id).collect();
+            open.sort();
+            open
+        };
+        let [mut all, mut security] = [false, true].map(|only| {
+            let mut history = History::of(only);
+            history.starts_with(page.clone());
+            history
+        });
+        assert_eq!(open(&all), [""; 0]);
+        assert_eq!(open(&security), ["new"]);
+        all.turns("old");
+        assert_eq!(open(&all), ["old"]);
+        for id in ["old", "new"] {
+            security.turns(id);
+        }
+        assert_eq!(open(&security), ["old"]);
+        security.opens("old");
+        assert_eq!(open(&security), ["old"], "from the bell it only opens");
+        security.add(&NotificationPage {
+            flags: vec![again],
+            ..NotificationPage::default()
+        });
+        assert_eq!(open(&security), ["new", "old"], "it happened again");
+    }
+
+    #[test]
+    fn whats_beyond_the_newest_unread_ones_stays_as_the_gateway_said() {
+        let mut bench = Bench::new();
+        let newest = (0..MOST_UNREAD_SHOWN as u64).map(|n| flagged(&format!("{n}"), NOW - n, None));
+        bench.index.notifications.flags = newest.collect();
+        let older = flagged("older", NOW - HOUR, None);
+        let mut history = History::of(true);
+        history.starts_with(Arc::new(NotificationPage {
+            flags: vec![older],
+            ..NotificationPage::default()
+        }));
+        history.learn(&bench.index.notifications, NOW);
+        assert_eq!(titles(&history, &bench), [("older".to_owned(), true)]);
+        bench.index.notifications.flags.pop();
+        history.learn(&bench.index.notifications, NOW);
+        assert_eq!(titles(&history, &bench), [("older".to_owned(), false)]);
+    }
+
+    #[test]
+    fn a_read_goes_for_what_was_shown_and_a_removed_device_has_been_nowhere() {
+        let place = Evidence {
+            name: "192.0.2.7".into(),
+            word: "Signed in".into(),
+            at_ms: Some(NOW),
+            text: vec![],
+        };
+        let mut its = flagged("key", NOW, None);
+        its.flag.evidence = vec![place];
+        let mut history = History::of(true);
+        history.add(&NotificationPage {
+            flags: vec![its],
+            ..NotificationPage::default()
+        });
+        assert_eq!(history.shown_ms(&["key".to_owned()]), Some(NOW));
+        assert_eq!(history.shown_ms(&["another".to_owned()]), None);
+        history.forgets_devices_but(&BTreeMap::new());
+        assert_eq!(history.flags[0].flag.evidence, []);
+    }
+
+    #[test]
+    fn an_older_gateway_has_no_security_to_page_through() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let mut history = History::of(true);
+        history.starts_with(Arc::new(NotificationPage {
+            items: vec![note(thread, NOW, Happened::Finished)],
+            next: Some("more".into()),
+            ..NotificationPage::default()
+        }));
+        history.learn(&bench.index.notifications, NOW);
+        assert_eq!(titles(&history, &bench), []);
+        assert!(history.is_complete());
+        let says = history.ends_with(true);
+        assert_eq!(says.as_deref(), Some("No security notifications."));
     }
 }

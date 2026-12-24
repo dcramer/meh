@@ -7,7 +7,7 @@ use crate::{
             connectors::requests::get_connector_tools,
             skills::tests::{copies_of, gets, given, loses, reads, sets, turns},
         },
-        shared::{access::Caller, mismatches},
+        shared::{access::Caller, flags},
     },
     mcp::skills::tests::Files,
 };
@@ -22,7 +22,6 @@ use meh_link::{
         Scope,
         connector_skills::{Difference, FileToReview, SkillToReview},
         connectors::{ChangeConnector, RemoveConnector},
-        mismatches::Mismatch,
         skill_sources::{Review, SetSource, SkillIsNow, SkillSource, SourceSkill},
         tools::GetConnectorTools,
     },
@@ -405,9 +404,9 @@ async fn a_damaged_copy_is_fetched_again_and_noted_and_a_lost_one_only_fetched()
     let noted = || {
         gateway.with(|core| {
             let own = core.view().own();
-            let taken = core.save(While::ItsTheGateway, Keep::ForSure, mismatches::take);
+            let taken = core.save(While::ItsTheGateway, Keep::ForSure, flags::take);
             let taken = taken.unwrap().into_iter();
-            let its = taken.map(|its| (its.on == own, its.what));
+            let its = taken.map(|its| (its.flag.on == own, its.flag.title));
             its.collect::<Vec<_>>()
         })
     };
@@ -417,11 +416,8 @@ async fn a_damaged_copy_is_fetched_again_and_noted_and_a_lost_one_only_fetched()
     assert_eq!(noted(), [], "it was only gone");
     std::fs::write(&copy, "Else.").unwrap();
     assert!(gets(gateway, worker, &its.sum).await);
-    let about = Mismatch::Copy {
-        from: shop.from(),
-        name: Some("refunds".into()),
-    };
-    assert_eq!(noted(), [(true, about)]);
+    let title = "A damaged copy of the skill refunds wasn't used".to_owned();
+    assert_eq!(noted(), [(true, title)]);
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ pub mod error;
 pub mod exports;
 pub mod extensions;
 pub mod files;
+pub mod flags;
 pub mod for_thread;
 pub mod for_worker;
 pub mod github;
@@ -539,6 +540,7 @@ impl Index {
             News::NotificationsSeen { at_ms } => self.notifications.seen_ms = at_ms,
             News::NotificationsCleared { at_ms } => self.notifications.cleared_ms = at_ms,
             News::UpdatesFinished { at_ms } => self.notifications.updated_ms = at_ms,
+            News::Flags { unread } => self.notifications.flags = unread,
             News::NotOnTheList { .. }
             | News::Alert { .. }
             | News::SignInAlert { .. }
@@ -718,6 +720,10 @@ pub enum News {
     },
     UpdatesFinished {
         at_ms: u64,
+    },
+    Flags {
+        #[serde(deserialize_with = "those_known")]
+        unread: Vec<flags::FlagEntry>,
     },
     Moved {
         to: Box<Moved>,

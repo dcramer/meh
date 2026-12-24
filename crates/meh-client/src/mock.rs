@@ -37,7 +37,7 @@ use meh_link::{
         endpoint::File,
         family,
         files::GetFile,
-        mismatches::FoundMismatch,
+        flags::FlagEntry,
         notifications::{
             ClearNotifications, FinishedUpdate, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
@@ -103,7 +103,7 @@ struct World {
     loads: HashMap<DeviceId, LoadReport>,
     history: Vec<Notification>,
     updates: Vec<FinishedUpdate>,
-    mismatches: Vec<FoundMismatch>,
+    flags: Vec<FlagEntry>,
     offline: Option<String>,
     refused: Option<String>,
     is_suspended: bool,
@@ -122,7 +122,7 @@ impl World {
             loads: seed.loads,
             history: seed.history,
             updates: seed.updates,
-            mismatches: seed.mismatches,
+            flags: seed.flags,
             offline: seed.initial_offline,
             refused: seed.initial_refused,
             is_suspended: seed.is_suspended,
@@ -181,6 +181,19 @@ impl World {
         for profile in keys.map(|(id, _)| *id).collect::<Vec<_>>() {
             let models = self.index.models.get(&profile).cloned();
             self.broadcast(Told::News(News::Models { profile, models }));
+        }
+    }
+
+    fn reads_flags(&mut self, ids: &[String], at_ms: u64) {
+        let read = self.flags.iter_mut().filter(|is| ids.contains(&is.id));
+        for is in read {
+            is.read_ms.get_or_insert(at_ms);
+        }
+        let unread = self.flags.iter().filter(|is| is.read_ms.is_none());
+        let unread = unread.cloned().map(FlagEntry::without_evidence).collect();
+        if self.index.notifications.flags != unread {
+            self.broadcast(Told::News(News::Flags { unread }));
+            self.broadcast(Told::News(News::UpdatesFinished { at_ms }));
         }
     }
 
@@ -331,7 +344,7 @@ impl Mock {
         world.loads = seed.loads;
         world.history = seed.history;
         world.updates = seed.updates;
-        world.mismatches = seed.mismatches;
+        world.flags = seed.flags;
         world.offline = seed.initial_offline;
         world.refused = seed.initial_refused;
         world.is_suspended = seed.is_suspended;
@@ -497,6 +510,14 @@ impl Mock {
             }
             ListNotifications::NAME => {
                 let asked: ListNotifications = parse(body)?;
+                let copied_keys = fixtures::copied_keys(&world.index, world.clock_ms);
+                if asked.only_security {
+                    return reply(&NotificationPage {
+                        flags: world.flags.clone(),
+                        copied_keys,
+                        ..NotificationPage::default()
+                    });
+                }
                 let limit = asked.limit.unwrap_or(50);
                 let start = asked
                     .after
@@ -519,10 +540,11 @@ impl Mock {
                         0 => world.updates.clone(),
                         _ => vec![],
                     },
-                    mismatches: match start {
-                        0 => world.mismatches.clone(),
+                    flags: match start {
+                        0 => world.flags.clone(),
                         _ => vec![],
                     },
+                    copied_keys,
                     next,
                     ..NotificationPage::default()
                 })
@@ -549,6 +571,7 @@ impl Mock {
                     }
                     !remove
                 });
+                world.reads_flags(&asked.ids, at_ms);
                 for thread in changed {
                     world.broadcast(Told::News(News::Notified {
                         thread,

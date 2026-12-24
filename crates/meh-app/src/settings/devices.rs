@@ -124,8 +124,17 @@ impl Shell {
         let row = Row::new(hub.ask_line(about, &[id]))
             .icon(logos::device(hub, id), cx)
             .detail(detail);
-        let answers = ask.answers.iter().copied();
-        let answers: Vec<_> = answers
+        let answers = self.answers_to(&ask, cx);
+        row.control(div().flex().gap(px(8.)).children(answers))
+            .render(cx)
+    }
+
+    pub(crate) fn answers_to(&self, ask: &Ask, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let (id, about) = (ask.device, ask.about);
+        let update = self.update_of(id, cx);
+        ask.answers
+            .iter()
+            .copied()
             .filter_map(|answer| {
                 if answer == Answer::Update {
                     let act = update.can?;
@@ -158,9 +167,7 @@ impl Shell {
                     })),
                 )
             })
-            .collect();
-        row.control(div().flex().gap(px(8.)).children(answers))
-            .render(cx)
+            .collect()
     }
 
     fn suspended_row(

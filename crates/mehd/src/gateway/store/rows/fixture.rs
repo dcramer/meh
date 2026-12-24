@@ -397,6 +397,7 @@ fn kept(db: &Connection, its: &Those) {
             format!("connector/{connector}/KEY"),
             json!({"since_ms": 1, "from": "KEY", "on": device}),
         ),
+        (KeptKind::FlaggedThrough, device.to_string(), json!(5)),
         (KeptKind::Handed, device.to_string(), json!({})),
         (KeptKind::HeldAnswer, thread.to_string(), answer),
         (
@@ -410,9 +411,10 @@ fn kept(db: &Connection, its: &Those) {
             json!(BTreeMap::from([(Harness::IN_MEH[0], json!({}))])),
         ),
         (
-            KeptKind::Mismatch,
+            KeptKind::Raised,
             its.number.to_string(),
-            json!({"on": device, "what": {"is": "copy", "from": "acme/skills", "name": null}}),
+            json!({"about": "copy", "goes_on": true, "is_read": false,
+                "flag": {"title": "A damaged copy", "on": device, "thread": thread}}),
         ),
         (KeptKind::MadeOn, project.to_string(), json!(device)),
         (

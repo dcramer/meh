@@ -10,8 +10,8 @@ use axum::{
 use flate2::{Compression, write::GzEncoder};
 use meh_link::api::{
     SkillsThere, Whose,
+    flags::FlagEntry,
     guide::{GetGuideFile, GetGuidePart, GetProjectGuide, ProjectGuide},
-    mismatches::{FoundMismatch, Mismatch, Was},
     notifications::ListNotifications,
     skill_sources::{
         ReadSkill, ReadSkillFile, Review, SetSkills, SetSource, SkillIsNow, SkillSource,
@@ -49,18 +49,18 @@ fn acme() -> SkillsFrom {
     SkillsFrom::Repository("acme/skills".into())
 }
 
-async fn found_in(remote: &Remote, on: DeviceId, what: Mismatch) -> Vec<DeviceId> {
+async fn flagged(remote: &Remote, on: DeviceId, title: &str) -> Vec<FlagEntry> {
     let all = async || {
         remote.net.gateway.tick(super::ages::now_ms());
         let asked = ListNotifications {
-            mismatches: true,
+            flags: true,
             ..ListNotifications::default()
         };
-        remote.app.ask(asked).await.unwrap().mismatches
+        remote.app.ask(asked).await.unwrap().flags
     };
-    let is_it = |its: &FoundMismatch| its.on == on && its.what == what;
+    let is_it = |its: &FlagEntry| its.flag.on == on && its.flag.title == title;
     let all = meh_testing::until(all, |all| all.iter().any(is_it)).await;
-    all.iter().map(|its| its.on).collect()
+    all.into_iter().filter(is_it).collect()
 }
 
 const SHIP: &str = "acme-skills:ship";
@@ -347,10 +347,18 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     let again = loads(&remote.desk, thread, "ship").await.unwrap();
     assert_eq!(folder_in(&again), first);
     assert_eq!(std::fs::read_to_string(&how).unwrap(), "How.");
-    let changed = [("more/how.md".to_owned(), Was::Changed)];
-    let changed = Mismatch::of_files(acme(), "ship", changed);
     let own = remote.desk.own();
-    assert_eq!(found_in(&remote, own, changed).await, [own]);
+    let found = flagged(&remote, own, "The skill ship was changed").await;
+    let [is] = &found[..] else {
+        panic!("once: {found:?}");
+    };
+    assert_eq!(is.flag.thread, Some(thread));
+    assert_eq!(is.flag.did.as_deref(), Some("Put back"));
+    let [its] = &is.flag.evidence[..] else {
+        panic!("one file: {is:?}");
+    };
+    assert_eq!((&*its.name, &*its.word), ("more/how.md", "Changed"));
+    assert_eq!(its.text, ["- How.", "+ Changed by an agent"]);
 
     repository.push('2', SHIP_CHANGED);
     look_again(&remote, "acme/skills").await;
@@ -711,12 +719,9 @@ async fn trusted_ones_follow_by_themselves_and_a_gateway_fetches_what_it_damaged
     })
     .await;
     assert_eq!(repository.archives(), before + 1, "for what was damaged");
-    let copy = Mismatch::Copy {
-        from: acme(),
-        name: Some("ship".into()),
-    };
+    let copy = "A damaged copy of the skill ship wasn't used";
     for on in [gateway.id(), remote.desk.own()] {
-        found_in(&remote, on, copy.clone()).await;
+        flagged(&remote, on, copy).await;
     }
     watching.abort();
 }

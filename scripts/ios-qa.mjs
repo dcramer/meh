@@ -103,7 +103,7 @@ const choose = async (theme) => {
 const openBell = async () => {
   await showSidebar();
   const { tree } = await ask({ do: 'tree' });
-  await tap(tree.find((one) => one.name.startsWith('Notifications')).name);
+  await tap(tree.find((one) => one.name.startsWith('Inbox')).name);
 };
 
 async function step(name, body) {
@@ -137,43 +137,36 @@ async function flow() {
     if (!row.label.endsWith('needs you')) throw new Error(`the row says "${row.label}", not that it needs you`);
   });
   await step('bell', async () => {
-    await tap('Notifications, needs you');
+    await tap('Inbox, needs you');
     await seeText(OVERLOADED);
-    await see('Show all');
-  });
-  await step('bell-all', async () => {
-    await tap('Show all');
     await seeText('Today');
-    await seeText(OVERLOADED);
+  });
+  await step('bell-security', async () => {
+    await tap('Security');
+    await seeText('No security notifications.');
+    await gone('Mark all as read');
   });
   await step('bell-read', async () => {
-    await tap('Back');
+    await tap('All');
     await tap('Mark all as read');
     await ask({ do: 'gone', text: OVERLOADED });
-    await seeText('needs you, Should I fix');
-  });
-  await step('bell-all-read', async () => {
-    await tap('Show all');
     await seeText('Deploy the docs, Overloaded');
+    await seeText('needs you, Should I fix');
   });
   await step('bell-unread', async () => {
     await act('Deploy the docs', 'Mark as unread');
     await seeText(OVERLOADED);
-    await tap('Back');
-    await seeText(OVERLOADED);
   });
   await step('bell-clear', async () => {
-    await tap('Show all');
     await tap('Clear all');
     await ask({ do: 'gone', text: OVERLOADED });
     await gone('Clear all');
     await seeText('needs you, Should I fix');
   });
   await step('bell-seen', async () => {
-    await tap('Back');
     const show = await now(SHOW);
     if (show && !(await now(HIDE))) await tap(show);
-    await see('Notifications');
+    await see('Inbox');
   });
   await step('question', async () => {
     await tap('Fix add so the tests pass');
@@ -266,19 +259,13 @@ async function flow() {
   });
   await step('light-bell', async () => {
     await openBell();
-    await see('Show all');
     await seeText('needs you, Should I fix');
-  });
-  await step('light-bell-all', async () => {
-    await tap('Show all');
-    await seeText('Today');
   });
   await step('light-bell-empty', async () => {
     await tapText('needs you, Should I fix');
     await pageTap('Fix it in place');
     await page('adds now');
     await openBell();
-    await tap('Show all');
     await tap('Clear all');
     await seeText('No notifications.');
     await gone('Clear all');
@@ -286,7 +273,6 @@ async function flow() {
   await step('back-to-dark', async () => {
     simctl('ui', udid, 'appearance', 'dark');
     await looks('dark');
-    await tap('Back');
     await showSidebar();
     await tap('Settings');
     await see('Devices');

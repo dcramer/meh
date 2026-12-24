@@ -6,19 +6,41 @@ use crate::gateway::{
         notifications::{self, Due, Ringing},
         todos, updates,
     },
-    shared::{access::Caller, api::Routes, mismatches},
+    shared::{access::Caller, api::Routes, flags},
 };
 use meh_link::api::{
     News, ask,
-    notifications::{ClearNotifications, ReadNotifications},
+    flags::FlagEntry,
+    notifications::{ClearNotifications, ListNotifications, NotificationPage, ReadNotifications},
     todos::What,
 };
 use meh_proto::id::DeviceId;
 
 pub fn routes() -> Routes {
     Routes::default()
+        .on(list_notifications)
         .on(read_notifications)
         .on(clear_notifications)
+}
+
+pub async fn list_notifications(
+    gateway: Gateway,
+    caller: Caller,
+    asked: ListNotifications,
+) -> Result<NotificationPage> {
+    gateway.with(|core| {
+        let view = core.view();
+        let mut page = notifications::list(&view, &asked)?;
+        match view.beyond_doubt(caller.device()) {
+            Ok(()) if asked.flags => page.copied_keys = members::copied_keys(&view),
+            Ok(()) => {}
+            Err(_) => {
+                let flags = page.flags.into_iter().map(FlagEntry::without_evidence);
+                page.flags = flags.collect();
+            }
+        }
+        Ok(page)
+    })
 }
 
 fn read_these(step: &mut Step, ids: &[String]) -> Result<Vec<Unheard>> {
@@ -33,11 +55,14 @@ fn read_these(step: &mut Step, ids: &[String]) -> Result<Vec<Unheard>> {
 
 pub async fn read_notifications(
     gateway: Gateway,
-    _: Caller,
+    caller: Caller,
     asked: ReadNotifications,
 ) -> Result<()> {
     gateway.with(|core| {
         let (unheard, cleared) = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            if step.beyond_doubt(&caller).is_ok() {
+                notifications::read_flags(step, &asked.ids, asked.upto_ms)?;
+            }
             let cleared = notifications::threads_of(step, &asked.ids);
             let unheard = read_these(step, &asked.ids)?;
             Ok((unheard, cleared))
@@ -95,7 +120,7 @@ pub fn found_on(core: &mut Core, device: DeviceId, its: ask::Mismatches) -> Resu
 fn log_what_happened(core: &mut Core) {
     let view = core.view();
     let finished = updates::finished(&view);
-    let are_waiting = mismatches::are_waiting(&view);
+    let are_waiting = flags::are_waiting(&view);
     if finished.is_empty() && !are_waiting {
         return;
     }
@@ -104,8 +129,9 @@ fn log_what_happened(core: &mut Core) {
         false => Keep::Soon,
     };
     let saved = core.save(While::ItsTheGateway, keep, |step| {
-        let found = mismatches::take(step)?;
-        notifications::found_here(step, found)?;
+        let raised = flags::take(step)?;
+        let own = step.own();
+        notifications::has_flags(step, own, raised)?;
         match finished.is_empty() {
             true => Ok(()),
             false => notifications::have_updated(step, &finished),

@@ -280,6 +280,31 @@ fun <T> IconSegments(choices: List<Triple<T, String, String>>, chosen: T, choose
 }
 
 @Composable
+fun WordSegments(choices: List<String>, chosen: String, modifier: Modifier = Modifier, choose: (String) -> Unit) {
+    val look = LocalLook.current
+    Row(
+        modifier.fillMaxWidth()
+            .background(if (look.isDark) look.deep else look.raise2, RoundedCornerShape(Rounded.card)).padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        for (words in choices) {
+            val isOn = chosen == words
+            val ground = if (!isOn) Color.Transparent else if (look.isDark) look.raise3 else look.ink
+            Box(
+                Modifier.weight(1f).height(40.dp).press { choose(words) }.semantics { selected = isOn }
+                    .background(ground, RoundedCornerShape(Rounded.control)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    words, style = if (isOn) Type.sans(Size.control, FontWeight.SemiBold) else Type.control,
+                    color = if (isOn) look.text else look.quiet
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun Switch(isOn: Boolean) {
     val look = LocalLook.current
     val position by animateDpAsState(

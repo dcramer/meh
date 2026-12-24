@@ -36,7 +36,7 @@ use meh_link::{
     },
     listen::Guest,
 };
-use std::{any::TypeId, io, sync::Arc};
+use std::{any::TypeId, io, net::IpAddr, sync::Arc};
 use tokio::{
     sync::watch,
     task::{AbortHandle, JoinHandle},
@@ -86,11 +86,23 @@ pub struct Routes {
     all: Vec<Listed>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CameFrom(pub Option<IpAddr>);
+
 impl Routes {
-    pub fn open<E, F, A>(mut self, does: F) -> Self
+    pub fn open<E, F, A>(self, does: F) -> Self
     where
         E: Endpoint,
         F: Fn(Gateway, E) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<E::Answer>> + Send + 'static,
+    {
+        self.open_from(move |gateway, _, asked| does(gateway, asked))
+    }
+
+    pub fn open_from<E, F, A>(mut self, does: F) -> Self
+    where
+        E: Endpoint,
+        F: Fn(Gateway, CameFrom, E) -> A + Clone + Send + Sync + 'static,
         A: Future<Output = Result<E::Answer>> + Send + 'static,
     {
         const {
@@ -103,7 +115,9 @@ impl Routes {
             let does = does.clone();
             async move {
                 Span::current().record("rpc.method", E::NAME);
-                let answer = async { does(gateway, read(request).await?).await };
+                let from = request.extensions().get::<CameFrom>().copied();
+                let from = from.unwrap_or_default();
+                let answer = async { does(gateway, from, read(request).await?).await };
                 answer
                     .await
                     .map_or_else(|error| problem(&error), |answer| said::<E>(&answer))

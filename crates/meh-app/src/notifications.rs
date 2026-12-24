@@ -1,16 +1,22 @@
+mod security;
 mod todos;
 mod underway;
 
+use self::todos::Place;
 use crate::{
     look::look,
     names::Named as _,
     over::Over,
+    rows::{segment, segments},
     shell::{At, Shell},
     ui::{self, Lit as _, Ring as _, heading},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::scroll::ScrollableElement as _, *};
-use meh_client::notifications::{self, Day, History, Line};
+use meh_client::{
+    notifications::{self, Day, History, Line, Proof},
+    todos::Row as Todo,
+};
 use meh_link::{
     api::{
         sign_ins::SignInTo,
@@ -22,6 +28,7 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
     thread::State,
 };
+use security::render_proof;
 use std::fmt;
 
 const WIDTH: Pixels = px(440.);
@@ -89,14 +96,17 @@ impl fmt::Display for Tag {
 
 pub struct Popover {
     opened: usize,
-    chosen: Option<ThreadId>,
+    chosen: Option<String>,
     scroll: ScrollHandle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
+    Todo(Todo),
+    Restart,
     Day(String),
-    Line(Line),
+    Line(Box<Line>),
+    Proof { all: Vec<Proof>, has_more: bool },
     Words(String),
 }
 
@@ -107,19 +117,31 @@ pub struct AllNotifications {
 }
 
 impl AllNotifications {
-    fn new() -> Self {
+    fn new(is_security: bool) -> Self {
         Self {
-            history: History::default(),
+            history: History::of(is_security),
             rows: vec![],
             drawn_rows: ListState::new(0, ListAlignment::Top, BEYOND_THE_EDGES),
         }
     }
 
-    fn show(&mut self, days: Vec<Day>, ends_with: Option<String>) {
-        let mut rows = vec![];
+    fn rows_of(lines: Vec<Line>) -> impl Iterator<Item = Row> {
+        lines.into_iter().flat_map(|line| {
+            let its = line.security.as_ref().filter(|its| its.is_open());
+            let proof = its.map(|its| Row::Proof {
+                all: its.proof.clone(),
+                has_more: its.has_more,
+            });
+            [Some(Row::Line(Box::new(line))), proof]
+                .into_iter()
+                .flatten()
+        })
+    }
+
+    fn show(&mut self, mut rows: Vec<Row>, days: Vec<Day>, ends_with: Option<String>) {
         for day in days {
             rows.push(Row::Day(day.name));
-            rows.extend(day.lines.into_iter().map(Row::Line));
+            rows.extend(Self::rows_of(day.lines));
         }
         rows.extend(ends_with.map(Row::Words));
         if rows.len() != self.rows.len() {
@@ -139,10 +161,10 @@ impl Shell {
         let is_open = matches!(self.over, Some(Over::Notifications(_)));
         let updating = meh_client::underway::mark(&self.underway(cx));
         let says = match news {
-            Some(State::NeedsYou) => "Notifications, needs you",
-            Some(_) => "Notifications, new",
-            None if updating.is_some() => "Notifications, updating",
-            None => "Notifications",
+            Some(State::NeedsYou) => "Inbox, needs you",
+            Some(_) => "Inbox, new",
+            None if updating.is_some() => "Inbox, updating",
+            None => "Inbox",
         };
         let (mark, edge) = match news {
             Some(state) => (Some(ui::mark(state, false, &look, cx)), 3.),
@@ -195,13 +217,13 @@ impl Shell {
         };
         let here = lines
             .iter()
-            .position(|line| popover.chosen.is_some() && popover.chosen == line.thread);
+            .position(|line| popover.chosen.as_ref() == Some(&line.id));
         let next = match here {
             Some(at) => at.checked_add_signed(by),
             None => (by > 0).then_some(0),
         };
         if let Some((at, line)) = next.and_then(|at| Some((at, lines.get(at)?))) {
-            popover.chosen = line.thread;
+            popover.chosen = Some(line.id.clone());
             popover.scroll.scroll_to_item(at + above);
             cx.notify();
         }
@@ -211,9 +233,42 @@ impl Shell {
         let Some(Over::Notifications(popover)) = &self.over else {
             return;
         };
-        if let Some(thread) = popover.chosen {
-            self.open_notification(thread, window, cx);
+        let lines = self.unread_lines(cx);
+        let chosen = popover.chosen.clone();
+        let Some(line) = lines
+            .into_iter()
+            .find(|line| chosen.as_ref() == Some(&line.id))
+        else {
+            return;
+        };
+        match line.thread {
+            Some(thread) => self.open_notification(thread, window, cx),
+            None if line.security.is_some() => self.open_security(&line, window, cx),
+            None => {}
         }
+    }
+
+    fn read_notifications(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        let all = self.fields.notifications.as_ref();
+        let history = all.map(|all| &all.history);
+        self.hub
+            .update(cx, |hub, cx| hub.read_notifications(ids, history, cx));
+    }
+
+    fn open_security(&mut self, line: &Line, window: &mut Window, cx: &mut Context<Self>) {
+        if self.over.take().is_some() || self.at != At::Notifications {
+            self.go(At::Notifications, window, cx);
+            let mut all = AllNotifications::new(true);
+            all.history.opens(&line.id);
+            self.fields.notifications = Some(all);
+        } else if let Some(all) = &mut self.fields.notifications {
+            all.history.turns(&line.id);
+        }
+        if line.can_read {
+            self.read_notifications(vec![line.id.clone()], cx);
+        }
+        self.follow_notifications(cx);
+        cx.notify();
     }
 
     fn open_notification(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
@@ -235,7 +290,7 @@ impl Shell {
         let rows: Vec<_> = lines
             .iter()
             .map(|line| {
-                let is_chosen = popover.chosen.is_some() && popover.chosen == line.thread;
+                let is_chosen = popover.chosen.as_ref() == Some(&line.id);
                 self.render_notification(line, is_chosen, cx)
             })
             .collect();
@@ -282,7 +337,7 @@ impl Shell {
             .key_context("List")
             .track_focus(&self.list_focus)
             .role(Role::Dialog)
-            .named("Notifications")
+            .named("Inbox")
             .w(WIDTH)
             .child(
                 div()
@@ -292,11 +347,7 @@ impl Shell {
                     .h(px(34.))
                     .pl(px(10.))
                     .pr(px(3.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Notifications"),
-                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Inbox"))
                     .children(self.render_read_all("read-all", readable, cx)),
             )
             .child(rows)
@@ -331,10 +382,7 @@ impl Shell {
         let button = ui::icon_button(id, "check-check", "Mark all as read", &self.holes, cx);
         (!ids.is_empty()).then(|| {
             button.on_click(cx.listener(move |shell, _, _, cx| {
-                let ids = ids.clone();
-                shell
-                    .hub
-                    .update(cx, |hub, cx| hub.read_notifications(ids, cx));
+                shell.read_notifications(ids.clone(), cx);
             }))
         })
     }
@@ -383,10 +431,7 @@ impl Shell {
             let read = button("read", "check", "Mark as read", cx);
             read.on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
-                let ids = vec![id.clone()];
-                shell
-                    .hub
-                    .update(cx, |hub, cx| hub.read_notifications(ids, cx));
+                shell.read_notifications(vec![id.clone()], cx);
             }))
         });
         let unread = thread.filter(|_| line.can_put_back).map(|thread| {
@@ -459,6 +504,10 @@ impl Shell {
             }));
         let row = div().id(group.clone()).named(line.aloud());
         let row = match thread {
+            None if line.takes_a_click() => {
+                let row = self.opens_security(row, line, cx);
+                row.when(is_chosen, |row| row.bg(look.raise_3))
+            }
             None => row.role(Role::ListItem),
             Some(thread) => row
                 .role(Role::Link)
@@ -514,19 +563,58 @@ impl Shell {
     }
 
     pub fn arrive_at_notifications(&mut self, cx: &mut Context<Self>) {
-        self.fields.notifications = Some(AllNotifications::new());
+        self.fields.notifications = Some(AllNotifications::new(false));
         self.hub.update(cx, |hub, cx| hub.see_notifications(cx));
     }
 
     pub fn follow_notifications(&mut self, cx: &mut Context<Self>) {
         let now = meh_client::now_ms();
-        if let Some(all) = &mut self.fields.notifications {
-            let hub = self.hub.read(cx);
-            all.history.follow(&hub.board, now);
-            let days = all.history.days(&hub.index, now);
-            let ends_with = all.history.ends_with(days.is_empty());
-            all.show(days, ends_with);
+        let Some(mut all) = self.fields.notifications.take() else {
+            return;
+        };
+        let hub = self.hub.read(cx);
+        all.history.follow(&hub.board, now);
+        let is_security = all.history.is_security();
+        let mut rows = vec![];
+        for todo in self.todos(cx) {
+            if !all.history.shows(&todo) {
+                continue;
+            }
+            let places = todo
+                .copied_key()
+                .map(|device| all.history.copied_key(device, now));
+            rows.push(Row::Todo(todo));
+            rows.extend(places.filter(|its| !its.is_empty()).map(|all| Row::Proof {
+                all,
+                has_more: false,
+            }));
         }
+        rows.extend((!is_security && self.has_an_update(cx)).then_some(Row::Restart));
+        let first = all.history.needs_you(&hub.index, now);
+        rows.extend(AllNotifications::rows_of(first));
+        let days = all.history.days(&hub.index, now);
+        let is_empty = rows.is_empty() && days.is_empty();
+        let ends_with = all.history.ends_with(is_empty);
+        all.show(rows, days, ends_with);
+        self.fields.notifications = Some(all);
+    }
+
+    fn shows_security(&mut self, is_security: bool, cx: &mut Context<Self>) {
+        let all = self.fields.notifications.as_ref();
+        if all.is_some_and(|all| all.history.is_security() != is_security) {
+            self.fields.notifications = Some(AllNotifications::new(is_security));
+            self.follow_notifications(cx);
+            cx.notify();
+        }
+    }
+
+    fn render_which(&self, is_security: bool, cx: &mut Context<Self>) -> Div {
+        let one = |words: &'static str, its: bool, cx: &mut Context<Self>| {
+            segment(words, words, its == is_security, cx)
+                .on_click(cx.listener(move |shell, _, _, cx| shell.shows_security(its, cx)))
+        };
+        let both = [one("All", false, cx), one("Security", true, cx)];
+        segments(both, cx)
     }
 
     fn render_history_row(&self, at: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -541,7 +629,16 @@ impl Shell {
                 }
             });
         }
+        let is_security = all.history.is_security();
         let content = match all.rows.get(at) {
+            Some(Row::Todo(todo)) => self.render_todo(todo.clone(), Place::Page, cx),
+            Some(Row::Restart) => match self.render_restart(Place::Page, cx) {
+                Some(row) => row,
+                None => return Empty.into_any_element(),
+            },
+            Some(Row::Proof { all, has_more }) => {
+                render_proof(all, *has_more, cx).into_any_element()
+            }
             Some(Row::Day(name)) => div()
                 .pt(px(if at == 0 { 4. } else { 22. }))
                 .pb(px(6.))
@@ -549,10 +646,13 @@ impl Shell {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name.clone())
                 .into_any_element(),
-            Some(Row::Line(line)) => div()
-                .mx(px(-9.))
-                .child(self.render_notification(line, false, cx))
-                .into_any_element(),
+            Some(Row::Line(line)) => match &line.security {
+                Some(its) if is_security => self.render_security(line, its, cx),
+                _ => div()
+                    .mx(px(-9.))
+                    .child(self.render_notification(line, false, cx))
+                    .into_any_element(),
+            },
             Some(Row::Words(words)) => ui::quiet(words.clone(), cx).py(px(8.)).into_any_element(),
             None => return Empty.into_any_element(),
         };
@@ -565,11 +665,19 @@ impl Shell {
         };
         all.history.is_drawn();
         let lines = all.rows.iter().filter_map(|row| match row {
-            Row::Line(line) => Some(line.clone()),
-            Row::Day(_) | Row::Words(_) => None,
+            Row::Line(line) => Some(Line::clone(line)),
+            _ => None,
         });
         let lines: Vec<_> = lines.collect();
-        let readable = notifications::can_be_read(&lines);
+        let is_security = all.history.is_security();
+        let does = (!is_security).then(|| {
+            let readable = notifications::can_be_read(&lines);
+            div()
+                .flex()
+                .gap(px(2.))
+                .children(self.render_read_all("read-all-here", readable, cx))
+                .children(self.render_clear(&lines, cx))
+        });
         let rows = list(
             all.drawn_rows.clone(),
             cx.processor(|shell: &mut Self, at, window, cx| {
@@ -590,14 +698,15 @@ impl Shell {
                         .justify_between()
                         .h(px(76.))
                         .pt(px(20.))
-                        .child(heading("Notifications"))
                         .child(
                             div()
                                 .flex()
-                                .gap(px(2.))
-                                .children(self.render_read_all("read-all-here", readable, cx))
-                                .children(self.render_clear(&lines, cx)),
-                        ),
+                                .items_center()
+                                .gap(px(16.))
+                                .child(heading("Inbox"))
+                                .child(self.render_which(is_security, cx)),
+                        )
+                        .children(does),
                 )
                 .flex_none(),
             )

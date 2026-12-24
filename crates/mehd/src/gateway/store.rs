@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 48] = [
+pub const STEPS: [Step; 49] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -143,6 +143,10 @@ pub const STEPS: [Step; 48] = [
     Step::Sql(skills::INTO_ONE_SYSTEM),
     Step::Sql(connectors::WHO_LISTED_THEM),
     Step::Saves(&["Extension: one_shape"]),
+    Step::Sql(
+        "DELETE FROM notifications WHERE substr(thread, 1, 9) = 'mismatch ';
+         DELETE FROM kept WHERE kind = 'mismatch';",
+    ),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -515,6 +519,26 @@ mod tests {
         db.execute("DELETE FROM threads", []).unwrap();
         let left = "SELECT count(*) FROM held_files";
         assert_eq!(db.query_row(left, [], |row| row.get(0)), Ok(0));
+    }
+
+    #[test]
+    fn whats_noted_of_changed_files_starts_over_and_other_notifications_stay() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..48]).unwrap();
+        let before = "INSERT INTO notifications (id, thread, at_ms, is_read, row) VALUES
+                 ('a', 'mismatch 1 files acme/skills ship', 1, 1, '{\"found\":{}}'),
+                 ('b', 'update meh 0.2.0', 2, 1, '{}'),
+                 ('c', '01MAGKQHM6C7ERMHH69J35K4HW', 3, 0, '{}');
+             INSERT INTO kept VALUES ('mismatch', '1', '{}');
+             INSERT INTO kept VALUES ('notifications', 'seen', '5');";
+        db.execute_batch(before).unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let all = |sql: &str| -> String { db.query_row(sql, [], |row| row.get(0)).unwrap() };
+        let left = "SELECT group_concat(id, ' ') FROM notifications";
+        assert_eq!(all(left), "b c");
+        let left = "SELECT group_concat(kind, ' ') FROM kept
+                    WHERE kind IN ('mismatch', 'notifications')";
+        assert_eq!(all(left), "notifications");
     }
 
     #[test]
