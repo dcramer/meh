@@ -1,10 +1,11 @@
 use meh_proto::id::ThreadId;
 use std::{
     ffi::OsStr,
-    fs,
+    fs::{self, File, FileTimes},
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     process::Command,
+    time::UNIX_EPOCH,
 };
 
 const ONE_COMMIT: &str = "git init -q -b main && git add -f . \
@@ -26,8 +27,31 @@ pub struct Within<T> {
 impl Folder {
     #[expect(clippy::new_without_default, reason = "it makes a folder")]
     pub fn new() -> Self {
+        Self::inside(&std::env::temp_dir())
+    }
+
+    pub fn where_reads_show() -> Self {
+        let places = [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()];
+        let folders = places.iter().map(|place| Self::inside(place));
+        let mut shows = folders.filter(Self::shows_reads);
+        shows
+            .next()
+            .expect("a disk that keeps when a file was read")
+    }
+
+    fn shows_reads(&self) -> bool {
+        let file = self.write("read", "it");
+        let long_ago = FileTimes::new().set_accessed(UNIX_EPOCH);
+        File::open(&file).unwrap().set_times(long_ago).unwrap();
+        fs::read(&file).unwrap();
+        let read_at = fs::metadata(&file).unwrap().accessed().unwrap();
+        fs::remove_file(file).unwrap();
+        read_at != UNIX_EPOCH
+    }
+
+    fn inside(place: &Path) -> Self {
         let short_enough_for_a_socket = &ThreadId::made_at(1).to_string()[18..];
-        let at = std::env::temp_dir().join(format!("meh-{short_enough_for_a_socket}"));
+        let at = place.join(format!("meh-{short_enough_for_a_socket}"));
         fs::create_dir(&at).unwrap();
         Self {
             at,

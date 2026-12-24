@@ -120,7 +120,10 @@ pub async fn once_its_up(client: &Client) -> Index {
 
 impl Place {
     pub fn new() -> Self {
-        let folder = meh_testing::Folder::new();
+        Self::within(meh_testing::Folder::new())
+    }
+
+    pub fn within(folder: meh_testing::Folder) -> Self {
         let place = Self {
             folder,
             port: crate::Port::reserve(),

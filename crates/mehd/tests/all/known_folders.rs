@@ -12,6 +12,7 @@ use meh_link::{
     client::Client,
 };
 use meh_proto::id::{DeviceId, ProjectId};
+use meh_testing::Folder;
 use std::{
     fs::{File, FileTimes},
     os::unix::fs::symlink,
@@ -93,8 +94,12 @@ struct Mac {
 }
 
 impl Mac {
-    async fn new() -> Self {
-        let place = Place::new();
+    async fn whose_reads_show() -> Self {
+        Self::within(Folder::where_reads_show()).await
+    }
+
+    async fn within(folder: Folder) -> Self {
+        let place = Place::within(folder);
         let home = place.folder.join("home");
         for folder in GUARDED {
             repository(&home.join(folder).join("web"), "web");
@@ -156,7 +161,7 @@ impl Mac {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missing_project_is_only_looked_for_where_an_agent_worked() {
-    let mac = Mac::new().await;
+    let mac = Mac::whose_reads_show().await;
     let watch = mac.watch();
     mac.add("web", 1).await;
     mac.add("docs", 2).await;
@@ -169,7 +174,7 @@ async fn a_missing_project_is_only_looked_for_where_an_agent_worked() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn whats_offered_opens_no_guarded_folder() {
-    let mac = Mac::new().await;
+    let mac = Mac::whose_reads_show().await;
     let watch = mac.watch();
     let asked = GetProjectOffers {
         device: Some(mac.worker),
@@ -197,7 +202,7 @@ async fn whats_offered_opens_no_guarded_folder() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repositorys_settings_open_no_guarded_folder_and_yours_still_count() {
-    let mac = Mac::new().await;
+    let mac = Mac::whose_reads_show().await;
     let at = |path: &str| mac.home.join(path);
     std::fs::write(at("Documents/gitconfig"), "[user]\nname = Dana\n").unwrap();
     let shortcut = "[url \"https://github.com/\"]\ninsteadOf = gh:\n";
@@ -214,7 +219,7 @@ async fn a_repositorys_settings_open_no_guarded_folder_and_yours_still_count() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missing_project_is_found_in_the_folder_for_clones() {
-    let mac = Mac::new().await;
+    let mac = Mac::whose_reads_show().await;
     let src = mac.home.join("src");
     repository(&src.join("site"), "site");
     repository(&src.join(".late.cloning"), "late");
@@ -241,7 +246,7 @@ async fn a_missing_project_is_found_in_the_folder_for_clones() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guarded_folder_is_used_once_its_typed() {
-    let mac = Mac::new().await;
+    let mac = Mac::within(Folder::new()).await;
     let web = mac.add("web", 1).await;
     let added = mac.client.ask(AddProject {
         project: ProjectId::made_at(2),
@@ -256,7 +261,7 @@ async fn a_guarded_folder_is_used_once_its_typed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repository_is_found_from_its_worktree_or_a_folder_thats_gone() {
-    let mac = Mac::new().await;
+    let mac = Mac::whose_reads_show().await;
     let work = mac.home.join("work");
     let worktree_of = |repository: &Path, at: &Path| {
         for line in [

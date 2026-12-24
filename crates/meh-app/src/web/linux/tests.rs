@@ -55,12 +55,14 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
     }
     let folder = Folder::new();
     let tells = folder.write("told", "");
-    let opener = "#!/bin/sh\necho \"opened $1 on $WAYLAND_DISPLAY, GDK_BACKEND=$GDK_BACKEND\" >> \"$MEH_TEST_TELLS\"\n";
-    let opener = folder.write("bin/xdg-open", opener);
-    fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+    let opener = "#!/bin/sh\necho \"opened ${OPEN_RS_TARGET:-$1} on $WAYLAND_DISPLAY, GDK_BACKEND=$GDK_BACKEND\" >> \"$MEH_TEST_TELLS\"\n";
+    for name in ["xdg-open", "powershell.exe"] {
+        let opener = folder.write(Path::new("bin").join(name), opener);
+        fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let (_screen, display) = screen_at_192_dpi();
     let path = std::env::var("PATH").unwrap();
-    let bin = opener.parent().unwrap().display().to_string();
+    let bin = folder.join("bin").display().to_string();
     let app = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", ITS_NAME, "--nocapture"])
         .env("PATH", format!("{bin}:{path}"))
@@ -107,7 +109,15 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
 
 fn screen_at_192_dpi() -> (Ends, (RustConnection, String)) {
     let mut screen = Command::new("Xvfb")
-        .args(["-displayfd", "1", "-noreset", "-nolisten", "tcp"])
+        .args([
+            "-displayfd",
+            "1",
+            "-noreset",
+            "-nolisten",
+            "tcp",
+            "-nolisten",
+            "unix",
+        ])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

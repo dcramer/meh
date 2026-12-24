@@ -37,7 +37,9 @@ fn set_up() -> Place {
 
 #[track_caller]
 fn doctor_says(place: &Place, wanted: &str) {
-    let said = place.run("meh doctor").out;
+    let said = place
+        .run_with("meh doctor", &[("MEH_PRETEND", "atlas")])
+        .out;
     assert!(said.contains(&format!("{wanted}\n")), "{said}");
 }
 
