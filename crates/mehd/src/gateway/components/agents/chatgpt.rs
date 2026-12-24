@@ -273,7 +273,7 @@ fn is_the_same(
     profile: ProfileId,
     session: &Session,
 ) -> Result<ProfileId> {
-    let caller = gateway.lets_in(caller.device(), &[Scope::Profiles])?;
+    let caller = gateway.lets_in(caller.device(), &[Scope::Manage])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let (name, account) = whose(step, profile, session)?;
@@ -319,7 +319,7 @@ async fn is_new(
     let (by, account) = (caller.device(), account_of(session));
     super::adding::is_wanted(gateway, &caller, back.device, agent())?;
     let found = tries(gateway, &caller, back.device, account.clone(), session).await?;
-    let caller = gateway.lets_in(by, &[Scope::Profiles])?;
+    let caller = gateway.lets_in(by, &[Scope::Manage])?;
     let kept = Secret::new(session.kept());
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {

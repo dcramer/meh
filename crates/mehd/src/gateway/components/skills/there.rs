@@ -13,7 +13,7 @@ use crate::{
 use meh_link::{
     answer::read,
     api::{
-        Index, OffSkill, SkillsThere, Whose, for_worker, order,
+        Index, OffSkill, Scope, SkillsThere, Whose, for_worker, order,
         skill_sources::SkillIsNow,
         work::{Key, Kind},
     },
@@ -250,6 +250,7 @@ pub async fn there(
     wait: bool,
 ) -> Result<SkillsThere> {
     let asked = gateway.with(|core| whose(core.view().index(), &whose_are_they))?;
+    let by = caller.device();
     let asking = asked.asks.and_then(|of| {
         let key = of.key();
         let asks = ask(gateway.clone(), caller, of);
@@ -266,9 +267,13 @@ pub async fn there(
     if let Some(asking) = asking.filter(|_| wait) {
         let _ = asking.ends().await;
     }
+    let turns_on = gateway.lets_in(by, &[Scope::Manage]).is_ok();
     gateway.with(|core| {
         let mut view = core.view();
-        let asked = whose(view.index(), &whose_are_they)?;
+        let mut asked = whose(view.index(), &whose_are_they)?;
+        if !turns_on {
+            asked.given.off.clear();
+        }
         Ok(now(&mut view, &asked))
     })
 }

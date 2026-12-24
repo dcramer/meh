@@ -68,7 +68,7 @@ impl Shell {
         let keys = self.keys_shown(cx);
         let shows_usage = matches!(at, At::Settings(Page::Profiles) | At::Profile(_));
         let device = match at {
-            At::Device(id) => Some(id),
+            At::Device(id) if !self.is_a_client(id, cx) => Some(id),
             _ => None,
         };
         let project = match at {

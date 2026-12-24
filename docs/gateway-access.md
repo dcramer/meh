@@ -11,32 +11,40 @@ A new way to lock a device out needs a way back that fits these rules.
 4. **A guess never locks anyone out. Proof may.** A key in two places is proof. A new network is a guess, so it only asks.
 5. **Whoever is locked out sees why,** and what to do next.
 6. **An old device can always connect,** because that's how it gets its update.
-7. **The gateway decides what a device may do,** by the kind it let in, never by what the device says.
+7. **The gateway decides what a device may do,** by the kind it let in and what somebody turned off for it, never by what the
+   device says.
 
 ## What a device may do
 
 Each request needs one scope. `Role::scopes` in `gateway/shared/access.rs` is the table:
 
-| | `read` | `operate` | `profiles` | `admin` | `work` | `app` | `install` | `member` |
+| | `read` | `operate` | `manage` | `admin` | `work` | `app` | `install` | `member` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Desktop app** | Yes | Yes | Yes | Yes | | Yes | Yes | Yes |
-| **Script** | Yes | Yes | Yes | Yes | | | | Yes |
-| **Phone** | Yes | Yes | Yes | | | | | Yes |
+| **Script** | Yes | Can be off | Can be off | Can be off | | | | Yes |
+| **Phone** | Yes | Yes | Can be off | | | | | Yes |
 | **Worker** | | | | | Yes | | | Yes |
 | **The gateway's own device** | Yes | Yes | Yes | Yes | Yes | | Yes | Yes |
 
+A request's scope goes by the worst it can lead to. Take the first that covers it:
+
 | Scope | For |
 | --- | --- |
-| **`read`** | Threads and the files in their folders, the index, what was used, what an agent has open |
-| **`operate`** | Starting and answering threads, using what an agent has open, a new project, and turning on a skill, but not every new one. Nothing that loses work for good |
-| **`profiles`** | Adding, signing in to, renaming, grouping and removing profiles, checking and updating their agents, and signing in to a connector or extension that's there |
-| **`admin`** | Everything else: devices, keys, settings, files |
+| **`read`** | Seeing what isn't a secret, and what a client says about itself, such as when it rings |
+| **`operate`** | What an agent could do in a thread, starting and cancelling included, and a new project. It loses no thread for good |
+| **`manage`** | The accounts, agents and skills that are there: signing in, installing and updating meh's agents, turning skills on, approving their new versions. It brings no command of its own |
+| **`admin`** | Everything else: whatever runs a command that somebody chose, sends data elsewhere, lets a device in or deletes a thread |
 | **`work`** | Running threads, over `/link/`, and calling their connectors, over `/mcp` |
-| **`app`** | Choosing the gateway, picking the update channel, and letting an extension's program run. Only for somebody who sees the desktop app |
+| **`app`** | Choosing the gateway, picking the update channel, letting an extension's program run, and what a client may do. Only for somebody who sees the desktop app |
 | **`install`** | Uploading local builds over `/v2/builds*` |
 | **`member`** | Leaving, updating itself, and the index. A worker sees only its own threads there |
 
-- **A phone only manages profiles and signs in to what's there,** not devices, files or settings, since it's easier to
+- **The first four stay broad.** Each of the things in `admin` leads to all the others: a connector's command runs as you and can read every
+  key. Splitting it would only look safer.
+- **What somebody changed is kept as a list** of these four in `Device.may`, and none that isn't in it is given. A fifth has to say in
+  a database step which of those devices get it. Without a list, a device has what its kind usually has.
+- **Which projects a client sees isn't a scope,** and would be a field of its own.
+- **A phone only manages accounts, approves skills and signs in to what's there,** not devices, files or settings, since it's easier to
   lose. It can't say whether a device is yours either.
 - **A request doesn't compile without a scope.**
 - **What also depends on how things stand** is `beyond_doubt`, `not_itself` or `not_the_gateway`, beside the table.

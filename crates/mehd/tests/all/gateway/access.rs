@@ -1,8 +1,9 @@
 use super::*;
 use meh_link::{
     api::{
+        Scope,
         devices::GetReport,
-        members::{Leave, RemoveDevice, ResumeDevice, SuspendDevice},
+        members::{Leave, RemoveDevice, ResumeDevice, SuspendDevice, TurnScope},
         notifications::{ListNotifications, SeeNotifications},
         settings::ChangeSettings,
     },
@@ -250,6 +251,23 @@ async fn a_phone_manages_profiles_without_admin_access() {
         net.gateway.index().state.profiles[&id].group.as_deref(),
         Some("Work")
     );
+
+    let mut news = phone.follow(FollowNews::OURS).await.unwrap();
+    news.next().await.unwrap();
+    let turns = |on| TurnScope {
+        device: id_of(&phone),
+        scope: Scope::Manage,
+        on,
+    };
+    is_refused(phone.ask(turns(false)).await);
+    laptop.ask(turns(false)).await.unwrap();
+    let mut ends = async || while news.next().await.is_ok() {};
+    meh_testing::soon(ends()).await;
+    let refused = refusal(phone.ask(RemoveProfile { profile: id }).await);
+    assert!(refused.contains("turned off for this device"), "{refused}");
+    let index = phone.ask(GetIndex::OURS).await.unwrap();
+    assert!(index.device(id_of(&phone)).has_off(Scope::Manage));
+    laptop.ask(turns(true)).await.unwrap();
 
     phone.ask(RemoveProfile { profile: id }).await.unwrap();
     assert!(!net.gateway.index().state.profiles.contains_key(&id));

@@ -315,7 +315,7 @@ impl Gateway {
     }
 
     fn who_has(&self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
-        self.with(|core| core.access.who_has(token))
+        self.with(|core| core.access.who_has(core.settings.state(), token))
     }
 
     fn lets_in(&self, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {

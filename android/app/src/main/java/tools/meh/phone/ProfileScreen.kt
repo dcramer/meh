@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+internal val Gateway.manages: Boolean get() = state.bool("manages")
+
 internal val Gateway.onlineWorkers: List<JSONObject>
     get() = state.rows("devices").filter { it.bool("worker") && it.bool("online") }
         .sortedWith(compareBy({ !it.bool("gateway") }, { it.str("name").lowercase() }))
@@ -33,10 +35,10 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
     val look = LocalLook.current
     var adding by rememberSaveable { mutableStateOf(false) }
     SettingsPage("Profiles", back, trailing = {
-        if (gateway.onlineWorkers.isNotEmpty()) {
-            IconButton("plus", "Add profile") { adding = true }
-        } else {
-            Box(Modifier.size(Size.row), Alignment.Center) { Icon("plus", Size.iconAlone, look.faint) }
+        when {
+            !gateway.manages -> {}
+            gateway.onlineWorkers.isNotEmpty() -> IconButton("plus", "Add profile") { adding = true }
+            else -> Box(Modifier.size(Size.row), Alignment.Center) { Icon("plus", Size.iconAlone, look.faint) }
         }
     }) {
         if (profiles.isEmpty()) {
@@ -71,7 +73,9 @@ internal fun NoProfiles(gateway: Gateway, words: String, open: (String) -> Unit)
     val look = LocalLook.current
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(words, style = Type.reading, color = look.quiet)
-        if (gateway.onlineWorkers.isNotEmpty()) {
+        if (!gateway.manages) {
+            Text("Add one in the desktop app.", style = Type.control, color = look.quiet)
+        } else if (gateway.onlineWorkers.isNotEmpty()) {
             PlainButton("Add profile") { adding = true }
         } else {
             Text("None of your devices are online, so there's nowhere to sign in.", style = Type.control, color = look.quiet)
@@ -102,7 +106,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
     }
 
     SettingsPage(name, back, profile.str("account"), spacing = 28.dp, trailing = {
-        Box {
+        if (gateway.manages) Box {
             IconButton("ellipsis", "More") { menu = true }
             Menu(menu, { menu = false }, 192.dp) {
                 MenuChoice("Rename") {
@@ -164,7 +168,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
             }
         }
         if (key != null) KeySections(gateway, key, name)
-        GroupPicker(gateway, profile.str("group"), { dialog = "group" }, ::group)
+        if (gateway.manages) GroupPicker(gateway, profile.str("group"), { dialog = "group" }, ::group)
         if (!profile.isNull("limits_about")) {
             RowGroup("Limits") {
                 Panel { Text(profile.str("limits_about"), style = Type.control, color = look.quiet) }

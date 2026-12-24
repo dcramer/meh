@@ -21,7 +21,7 @@ fn may(kind: DeviceKind, scope: Scope) -> bool {
     match (kind, scope) {
         (_, Scope::Anyone | Scope::Member) => true,
         (DeviceKind::Computer, scope) => scope == Scope::Work,
-        (_, Scope::Read | Scope::Operate | Scope::Profiles) => true,
+        (_, Scope::Read | Scope::Operate | Scope::Manage) => true,
         (DeviceKind::App | DeviceKind::Script, Scope::Admin) => true,
         (DeviceKind::App, Scope::App | Scope::Install) => true,
         (_, Scope::Admin | Scope::App | Scope::Install | Scope::Work | Scope::Ticket) => false,

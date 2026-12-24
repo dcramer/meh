@@ -252,6 +252,21 @@ fn an_app_that_shows_nothing_is_never_told_to_ring() {
 }
 
 #[test]
+fn a_phone_that_may_not_sign_in_never_rings_for_it() {
+    let home = Home::new();
+    let phone = home.opens_another(DeviceKind::Phone);
+    let who = |what| notifications::who_rings(&home.bench.gateway.core().view(), now_ms(), what);
+    assert_eq!(who(Ringing::ToSignIn), Some(phone));
+    let off = home.bench.edits(|state| {
+        let phone = state.devices.get_mut(&phone).unwrap();
+        phone.turn(Scope::Manage, false);
+    });
+    off.unwrap();
+    assert_eq!(who(Ringing::ToSignIn), Some(home.laptop.id));
+    assert_eq!(who(Ringing::NeedsYou), Some(phone), "it still answers");
+}
+
+#[test]
 fn whats_finished_stays_unread_without_a_sound_if_no_open_app_plays_it() {
     for (is_open, rings_later) in [(true, 0), (false, 1)] {
         let home = Home::new();

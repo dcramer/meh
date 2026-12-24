@@ -12,9 +12,33 @@ use meh_client::{
     system::{System, device_icon},
     underway::{self, Mark, Row},
 };
-use meh_link::{api::Index, shared::Whose};
+use meh_link::{
+    api::{Index, Scope},
+    shared::Whose,
+};
 use meh_proto::{id::DeviceId, thread::State};
 use serde_json::{Value, json};
+
+const WHAT_MANAGES: [&str; 4] = ["act", "button", "sign_in", "sign_in_button"];
+const IF_IT_MANAGES: [&str; 2] = ["can_sign_in", "can_sign_in_again"];
+
+fn only_to_read(shown: Value) -> Value {
+    match shown {
+        Value::Array(all) => all.into_iter().map(only_to_read).collect(),
+        Value::Object(its) => {
+            let its = its.into_iter().map(|(name, value)| {
+                let value = match &*name {
+                    name if WHAT_MANAGES.contains(&name) => Value::Null,
+                    name if IF_IT_MANAGES.contains(&name) => json!(false),
+                    _ => only_to_read(value),
+                };
+                (name, value)
+            });
+            Value::Object(its.collect())
+        }
+        shown => shown,
+    }
+}
 
 pub fn state(state: State) -> &'static str {
     match state {
@@ -230,10 +254,14 @@ pub fn build(
         .iter()
         .map(|(id, project)| json!({"id": id, "name": project.name}))
         .collect();
+    let manages = !index.device(own).has_off(Scope::Manage);
     let profiles = profiles::list(index);
     let groups = profiles::groups(index);
     let agent_choices = profiles::agent_choices(&index.state);
     let todos = todos::view(index, own, in_browser, history, now);
+    let devices = crate::devices::list(index, own, now);
+    let [profiles, todos, devices] = [json!(profiles), todos, json!(devices)]
+        .map(|all| if manages { all } else { only_to_read(all) });
     json!({
         "heard": "view",
         "synced": synced,
@@ -244,12 +272,16 @@ pub fn build(
         "waiting": sidebar::waiting(index),
         "threads": threads,
         "projects": projects,
-        "devices": crate::devices::list(index, own, now),
+        "devices": devices,
         "devices_say": as_of.clone().unwrap_or_else(|| crate::devices::online(index)),
         "devices_are_old": as_of.is_some(),
+        "manages": manages,
         "profiles": profiles,
         "todos": todos,
-        "sign_ins": meh_client::sign_ins::wanted(index).map(sign_ins::id).collect::<Vec<_>>(),
+        "sign_ins": meh_client::sign_ins::wanted(index)
+            .filter(|_| manages)
+            .map(sign_ins::id)
+            .collect::<Vec<_>>(),
         "groups": groups,
         "agent_choices": agent_choices,
         "ways_to_pay": profiles::ways_to_pay(&index.state),
@@ -542,5 +574,33 @@ mod tests {
             }
         }
         assert!(drawn > 0);
+    }
+
+    #[test]
+    fn a_phone_that_doesnt_manage_sees_it_all_without_the_buttons() {
+        let own = DeviceId::made_at(9);
+        let shown = json!({"id": 1, "act": "update", "can_sign_in": true,
+            "devices": [{"name": "gpu", "sign_in": 2, "can_sign_in_again": true}]});
+        let read = json!({"id": 1, "act": null, "can_sign_in": false,
+            "devices": [{"name": "gpu", "sign_in": null, "can_sign_in_again": false}]});
+        assert_eq!(only_to_read(shown), read);
+
+        let mut index = Index::default();
+        let mut phone = meh_link::shared::Device::new(
+            "phone".into(),
+            meh_link::pairing::DeviceKind::Phone,
+            meh_link::keys::DeviceKey::generate().public(),
+        );
+        let manages = |index: &Index| {
+            let showing = sidebar::Showing::default();
+            let view = build(&board(index), own, &showing, None, None, true);
+            view["manages"] == true
+        };
+        assert!(manages(&index), "an older gateway has no switches");
+        index.state.devices.insert(own, phone.clone());
+        assert!(manages(&index));
+        phone.turn(Scope::Manage, false);
+        index.state.devices.insert(own, phone);
+        assert!(!manages(&index));
     }
 }

@@ -52,8 +52,14 @@ struct UsageScreen: View {
                                     .font(.reading)
                                     .foregroundStyle(look.quiet)
                                     .fixedSize(horizontal: false, vertical: true)
-                                PlainButton(words: "Add profile") { addingProfile = true }
-                                    .disabled(!gateway.devices.contains { $0.worker && $0.online })
+                                if gateway.manages {
+                                    PlainButton(words: "Add profile") { addingProfile = true }
+                                        .disabled(!gateway.devices.contains { $0.worker && $0.online })
+                                } else {
+                                    Text("Add one in the desktop app.")
+                                        .font(.control)
+                                        .foregroundStyle(look.quiet)
+                                }
                             }
                         } else {
                             RowGroup(title: "Profiles") {

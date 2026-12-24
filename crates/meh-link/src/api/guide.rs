@@ -34,7 +34,7 @@ pub struct GetProjectGuide {
 }
 
 endpoint!(
-    GetProjectGuide: GET "/v2/projects/{project}/guide" (project), Operate => ProjectGuide
+    GetProjectGuide: GET "/v2/projects/{project}/guide" (project), Read => ProjectGuide
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +45,7 @@ pub struct GetGuidePart {
 }
 
 endpoint!(
-    GetGuidePart: GET "/v2/projects/{project}/guide/part" (project), Operate => SkillToReview
+    GetGuidePart: GET "/v2/projects/{project}/guide/part" (project), Read => SkillToReview
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,5 +57,5 @@ pub struct GetGuideFile {
 }
 
 endpoint!(
-    GetGuideFile: GET "/v2/projects/{project}/guide/file" (project), Operate => SkillFile
+    GetGuideFile: GET "/v2/projects/{project}/guide/file" (project), Read => SkillFile
 );

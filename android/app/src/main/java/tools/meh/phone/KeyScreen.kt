@@ -77,6 +77,7 @@ internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String
             }
         }
     }
+    if (!gateway.manages) return
     RowGroup("Agents that may use it") {
         for (agent in page.rows("agents")) {
             val on = agent.bool("is_on")

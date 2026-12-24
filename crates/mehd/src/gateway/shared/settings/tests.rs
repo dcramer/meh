@@ -80,6 +80,7 @@ fn device() -> Device {
         habitat: None,
         concerns: BTreeMap::new(),
         suspended: None,
+        may: None,
     }
 }
 

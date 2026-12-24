@@ -7,6 +7,7 @@ mod questions;
 mod removing;
 mod replacing;
 mod signing_in;
+mod switches;
 
 use super::requests::{leave, remove_device, resume_device, settle_question, suspend_device};
 use crate::gateway::{

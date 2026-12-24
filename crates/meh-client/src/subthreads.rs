@@ -85,6 +85,7 @@ mod tests {
                 habitat: None,
                 concerns: Default::default(),
                 suspended: None,
+                may: None,
             };
             bench.index.state.devices.insert(id, device);
         }

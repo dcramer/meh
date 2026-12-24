@@ -5,7 +5,9 @@ use meh_link::{
     api::{
         connectors::{ChangeConnector, RemoveConnector},
         exports::RemoveExport,
-        members::{RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, SuspendDevice},
+        members::{
+            RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, SuspendDevice, TurnScope,
+        },
         profiles::{GroupProfile, RemoveProfile, RenameProfile},
         projects::RemoveProject,
         provider_keys::{TurnKeysAgent, TurnKeysModels},
@@ -57,6 +59,7 @@ wanted!(
     UseChannel,
     SuspendDevice,
     ResumeDevice,
+    TurnScope,
     SettleQuestion,
     RemoveDevice,
     ReplaceDevice,
@@ -113,8 +116,9 @@ impl From<Vec<Change>> for Wanted {
 mod tests {
     use super::*;
     use meh_link::api::{Endpoint as _, Scope};
+    use meh_link::{keys::DeviceKey, pairing::DeviceKind, shared::Device};
     use meh_proto::{
-        id::{KeyId, ProfileId},
+        id::{DeviceId, KeyId, ProfileId},
         profile::Harness,
     };
 
@@ -135,6 +139,25 @@ mod tests {
         });
         assert!(matches!(models, Wanted::TurnKeysModels(its) if its.key == key && its.on));
         let scopes = [TurnKeysAgent::SCOPE, TurnKeysModels::SCOPE];
-        assert_eq!(scopes, [Scope::Profiles; 2]);
+        assert_eq!(scopes, [Scope::Manage; 2]);
+    }
+
+    #[test]
+    fn a_switch_shows_at_once_and_only_an_app_may_turn_it() {
+        assert_eq!(TurnScope::SCOPE, Scope::App);
+        let device = DeviceId::made_at(1);
+        let mut state = State::default();
+        let phone = Device::new(
+            "phone".into(),
+            DeviceKind::Phone,
+            DeviceKey::generate().public(),
+        );
+        state.devices.insert(device, phone);
+        let scope = Scope::Manage;
+        for on in [false, true] {
+            let turns = Wanted::from(TurnScope { device, scope, on });
+            turns.show(&mut state, 1).unwrap();
+            assert_eq!(state.devices[&device].switches(), [(scope, on)].into());
+        }
     }
 }

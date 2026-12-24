@@ -260,7 +260,7 @@ pub fn is_mehs_own(gateway: &Gateway, caller: &Caller, panel: &str) -> Result<bo
         match view.may(caller, Scope::Admin) {
             true => Ok(true),
             false => Err(refused(
-                "a phone can't open that yet. Open it in the desktop app",
+                "this device can't open that. Open it in the desktop app",
             )),
         }
     })

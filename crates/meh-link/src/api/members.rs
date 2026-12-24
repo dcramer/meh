@@ -1,4 +1,4 @@
-use super::{Hidden, endpoint::endpoint};
+use super::{Hidden, Scope, endpoint::endpoint};
 use crate::{
     concern::Concern,
     pairing::{Bytes, DeviceKind, Introduction, Welcome},
@@ -294,6 +294,32 @@ impl Setting for SettleQuestion {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnScope {
+    pub device: DeviceId,
+    pub scope: Scope,
+    pub on: bool,
+}
+
+endpoint!(TurnScope: PUT "/v2/devices/{device}/scopes" (device), App => ());
+
+impl Setting for TurnScope {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        let device = there(&mut state.devices, &self.device, "device")?;
+        if !device.switches().contains_key(&self.scope) {
+            return Err(CantSet::because("that can't be changed for this device"));
+        }
+        device.turn(self.scope, self.on);
+        Ok(())
+    }
+
+    fn describe(&self, state: &State) -> String {
+        let (device, scope) = (state.device_name(self.device), self.scope.name());
+        let on = if self.on { "on" } else { "off" };
+        format!("turned {scope} {on} for {device}")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveDevice {
     pub device: DeviceId,
 }
@@ -346,6 +372,7 @@ impl Setting for ReplaceDevice {
             no_threads: old.no_threads,
             most_turns: old.most_turns,
             habitat: old.habitat,
+            may: device.may,
         };
         for runs_on in state.runs_on.values_mut() {
             runs_on.hand_on(self.old, self.device);

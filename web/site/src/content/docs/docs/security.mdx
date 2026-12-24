@@ -7,17 +7,18 @@ plate: bait
 import Status from "../../../drawings/Status.astro";
 
 **Treat meh like SSH.** By default, agents run in a worktree as your user and never ask for permission. Any desktop app, phone or
-script paired with your gateway can start and answer threads on any worker, so whoever can open meh on your phone can run
+script paired with your gateway can start and answer threads on any worker, unless you turn that off for a script. So whoever can open meh on your phone can run
 commands on your server.
 
 ## What each device can do
 
-Your gateway enforces what each device is allowed to do based on the kind of device you paired, never on what the device claims:
+Your gateway enforces what each device is allowed to do, never what the device claims. It goes by the kind of device you paired and
+what you turned off for it in **Settings > Devices**:
 
 - **Desktop app:** full access to threads, profiles, connectors, settings, pairing, terminals, moving the gateway, switching update
   channels, allowing trial extension programs, and installing local builds.
 - **Script:** almost the same access as the desktop app, including changing settings and devices, except it can't move or pick
-  the gateway, allow a trial extension program, change the update channel, or push local builds.
+  the gateway, allow a trial extension program, change the update channel or what a device may do, or push local builds.
 - **Phone:** can read, start and answer threads, add or remove profiles (including API keys), sign in to agents and connectors,
   install or update agents, and view devices and usage. It can't change settings, pair or remove devices, delete threads, add
   connectors, or open terminals or pull request panels.

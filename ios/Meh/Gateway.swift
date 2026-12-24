@@ -262,6 +262,7 @@ private struct ViewHeard: Codable {
     let devices: [DeviceInfo]
     let devicesSay: String
     let devicesAreOld: Bool
+    let manages: Bool
     let profiles: [ProfileInfo]
     let todos: [Todo]
     let signIns: [String]
@@ -373,6 +374,7 @@ final class Gateway {
     var devices: [DeviceInfo] = []
     var devicesSay = ""
     var devicesAreOld = false
+    var manages = false
     var profiles: [ProfileInfo] = []
     var groups: [String] = []
     var agentChoices: [AgentChoice] = []
@@ -904,6 +906,7 @@ final class Gateway {
         devices = view.devices
         devicesSay = view.devicesSay
         devicesAreOld = view.devicesAreOld
+        manages = view.manages
         profiles = view.profiles
         todos = view.todos
         signIns = view.signIns

@@ -1056,6 +1056,7 @@ mod tests {
                 habitat: None,
                 concerns: Default::default(),
                 suspended: None,
+                may: None,
             };
             self.index.state.devices.insert(id, device);
             let info = WorkerInfo {

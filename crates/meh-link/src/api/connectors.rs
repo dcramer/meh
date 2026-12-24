@@ -382,7 +382,7 @@ pub struct StartSignIn {
 }
 
 endpoint!(
-    StartSignIn: POST "/v2/connectors/{connector}/sign-in" (connector), Profiles => SignInStarted
+    StartSignIn: POST "/v2/connectors/{connector}/sign-in" (connector), Manage => SignInStarted
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,7 +397,7 @@ pub struct FinishSignIn {
 }
 
 endpoint!(
-    FinishSignIn: POST "/v2/connectors/{connector}/sign-in/finish" (connector), Profiles => ()
+    FinishSignIn: POST "/v2/connectors/{connector}/sign-in/finish" (connector), Manage => ()
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -2,7 +2,7 @@ use super::{MINUTE_MS, Row, State};
 use crate::gateway::{Result, Step, View};
 use meh_link::{
     api::{
-        Index, News, Why,
+        Index, News, Scope, Why,
         notifications::{About, Happened, SayWhatRings},
     },
     pairing::DeviceKind,
@@ -58,6 +58,7 @@ pub(super) fn last_used_ms(state: &State, index: &Index) -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ringing {
     NeedsYou,
+    ToSignIn,
     Finished,
     About(DeviceId),
 }
@@ -85,6 +86,10 @@ fn can_ring(view: &View, (id, kind): (DeviceId, DeviceKind), what: Ringing) -> b
     let rings = rings.copied().unwrap_or(SayWhatRings::ALL);
     match what {
         Ringing::NeedsYou => rings.needs_you,
+        Ringing::ToSignIn => {
+            let its = view.index().state.devices.get(&id);
+            rings.needs_you && its.is_some_and(|its| !its.has_off(Scope::Manage))
+        }
         Ringing::Finished => rings.finished,
         Ringing::About(device) => {
             let is_its_own = may_answer.is_empty() && device == id;

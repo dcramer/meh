@@ -16,7 +16,7 @@ use meh_link::{
         members::{
             FinishPairing, GatewaySeen, GetLog, Knock, Knocked, Leave, Log, MakeCode, NewCode,
             PairingFinished, PairingStarted, RemoveDevice, ReplaceDevice, ResumeDevice, SeeGateway,
-            SettleQuestion, StartPairing, SuspendDevice, TurnAway, TypeCode,
+            SettleQuestion, StartPairing, SuspendDevice, TurnAway, TurnScope, TypeCode,
         },
     },
     pairing::{Code, PairError},
@@ -36,6 +36,7 @@ pub fn routes() -> Routes {
         .on(get_log)
         .on(suspend_device)
         .on(resume_device)
+        .on(turn_scope)
         .on(settle_question)
         .on(remove_device)
         .on(replace_device)
@@ -139,6 +140,15 @@ pub async fn resume_device(gateway: Gateway, caller: Caller, asked: ResumeDevice
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             may_suspend(step, &caller, asked.device)?;
+            step.set(&asked)
+        })
+    })
+}
+
+pub async fn turn_scope(gateway: Gateway, caller: Caller, asked: TurnScope) -> Result<()> {
+    gateway.with(|core| {
+        core.act(&caller, Keep::ForSure, |step| {
+            step.beyond_doubt(&caller)?;
             step.set(&asked)
         })
     })

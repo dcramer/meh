@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 pub enum Scope {
     Read,
     Operate,
-    Profiles,
+    Manage,
     Admin,
     Work,
     App,

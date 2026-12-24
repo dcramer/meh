@@ -107,7 +107,7 @@ pub(super) fn adds(
     new: New,
     models: Option<(DeviceId, Vec<Model>)>,
 ) -> Result<ProfileId> {
-    let caller = gateway.lets_in(caller.device(), &[Scope::Profiles])?;
+    let caller = gateway.lets_in(caller.device(), &[Scope::Manage])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let harness = new.harness;

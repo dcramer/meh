@@ -10,7 +10,7 @@ pub(crate) mod used_in;
 mod whose;
 
 use crate::{
-    api::extensions::RunsOn,
+    api::{Scope, extensions::RunsOn},
     concern::{Concern, Suspended},
     habitat::HabitatKind,
     icons::sum_of,
@@ -387,9 +387,47 @@ pub struct Device {
     pub concerns: BTreeMap<Concern, u64>,
     #[serde(default)]
     pub suspended: Option<Suspended>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may: Option<BTreeSet<String>>,
 }
 
 impl Device {
+    fn usually_may(&self) -> &'static [Scope] {
+        match self.kind {
+            DeviceKind::Phone => &[Scope::Read, Scope::Operate, Scope::Manage],
+            DeviceKind::Script => &[Scope::Read, Scope::Operate, Scope::Manage, Scope::Admin],
+            DeviceKind::App | DeviceKind::Computer | DeviceKind::Unknown => &[],
+        }
+    }
+
+    pub fn has_off(&self, scope: Scope) -> bool {
+        let its = self.may.as_ref();
+        self.usually_may().contains(&scope) && its.is_some_and(|its| !its.contains(scope.name()))
+    }
+
+    pub fn switches(&self) -> BTreeMap<Scope, bool> {
+        let can_be_off: &[Scope] = match self.kind {
+            DeviceKind::Phone => &[Scope::Manage],
+            DeviceKind::Script => &[Scope::Operate, Scope::Manage, Scope::Admin],
+            DeviceKind::App | DeviceKind::Computer | DeviceKind::Unknown => &[],
+        };
+        let switches = can_be_off.iter();
+        switches
+            .map(|scope| (*scope, !self.has_off(*scope)))
+            .collect()
+    }
+
+    pub fn turn(&mut self, scope: Scope, on: bool) {
+        let usual = self.usually_may().iter();
+        let usual: BTreeSet<_> = usual.map(|scope| scope.name().to_owned()).collect();
+        let mut may = self.may.take().unwrap_or_else(|| usual.clone());
+        match on {
+            true => may.insert(scope.name().to_owned()),
+            false => may.remove(scope.name()),
+        };
+        self.may = Some(may).filter(|may| *may != usual);
+    }
+
     pub fn new(name: String, kind: DeviceKind, key: PublicKey) -> Self {
         Self {
             name,
@@ -403,6 +441,7 @@ impl Device {
             habitat: None,
             concerns: BTreeMap::new(),
             suspended: None,
+            may: None,
         }
     }
 

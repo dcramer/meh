@@ -302,7 +302,11 @@ where
     let place = parts.extensions.get::<Arc<Place>>().cloned();
     let device = caller.device();
     let is_out = async {
-        let _ = until_out.changed().await;
+        while until_out.changed().await.is_ok() {
+            if let Err(why) = gateway.lets_in(device, &[E::SCOPE]) {
+                return why;
+            }
+        }
         gateway.why_its_out(device)
     };
     tokio::pin!(is_out);

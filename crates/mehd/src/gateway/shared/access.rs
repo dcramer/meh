@@ -13,17 +13,18 @@ use meh_link::{
     api::{Hidden, Moved, Scope, members::SignIn, proof_of_key},
     keys::{PublicKey, Purpose},
     pairing::{Bytes, DeviceKind, Fingerprint},
-    shared::{State, shares},
+    shared::{Device, State, shares},
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 const MOST_TOKENS: usize = 16;
+const TURNED_OFF: &str = "that's turned off for this device. Turn it on in the desktop app, under Settings, then Devices";
 const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,13 +38,13 @@ enum Role {
 
 impl Role {
     fn scopes(self) -> &'static [Scope] {
-        use Scope::{Admin, App, Install, Member, Operate, Profiles, Read, Work};
+        use Scope::{Admin, App, Install, Manage, Member, Operate, Read, Work};
         match self {
-            Self::App => &[Read, Operate, Profiles, Admin, App, Install, Member],
-            Self::Script => &[Read, Operate, Profiles, Admin, Member],
-            Self::Phone => &[Read, Operate, Profiles, Member],
+            Self::App => &[Read, Operate, Manage, Admin, App, Install, Member],
+            Self::Script => &[Read, Operate, Manage, Admin, Member],
+            Self::Phone => &[Read, Operate, Manage, Member],
             Self::Worker => &[Work, Member],
-            Self::Gateway => &[Read, Operate, Profiles, Admin, Work, Install, Member],
+            Self::Gateway => &[Read, Operate, Manage, Admin, Work, Install, Member],
         }
     }
 
@@ -90,6 +91,20 @@ struct Expecting {
     is_arriving: bool,
 }
 
+struct Session {
+    ends: watch::Sender<()>,
+    off: BTreeSet<Scope>,
+}
+
+impl Session {
+    fn follows(&mut self, off: BTreeSet<Scope>) {
+        if !off.is_subset(&self.off) {
+            self.ends.send_replace(());
+        }
+        self.off = off;
+    }
+}
+
 pub struct Access {
     is: Identity,
     moving: Moving,
@@ -97,7 +112,7 @@ pub struct Access {
     challenges: Challenges,
     used_challenges: Used,
     tokens: HashMap<String, (DeviceId, Instant)>,
-    sessions: HashMap<DeviceId, watch::Sender<()>>,
+    sessions: HashMap<DeviceId, Session>,
     room: Room,
 }
 
@@ -160,13 +175,20 @@ impl Access {
         TOKEN_LIFE
     }
 
-    pub fn who_has(&mut self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
+    pub fn who_has(
+        &mut self,
+        settings: &State,
+        token: &str,
+    ) -> Result<(DeviceId, watch::Receiver<()>)> {
         let its = self.tokens.get(token);
         let its = its.filter(|(_, until)| *until > Instant::now());
         let (device, _) = *its.ok_or(GatewayError::SignedOut)?;
         let session = self.sessions.entry(device);
-        let session = session.or_insert_with(|| watch::channel(()).0);
-        Ok((device, session.subscribe()))
+        let session = session.or_insert_with(|| Session {
+            ends: watch::channel(()).0,
+            off: whats_off(settings, device),
+        });
+        Ok((device, session.ends.subscribe()))
     }
 
     pub fn ends_for_who_is_out(&mut self, settings: &State) {
@@ -178,6 +200,9 @@ impl Access {
         self.tokens
             .retain(|_, (device, _)| is_in(settings, *device));
         self.sessions.retain(|device, _| is_in(settings, *device));
+        for (device, session) in &mut self.sessions {
+            session.follows(whats_off(settings, *device));
+        }
     }
 
     pub fn room(&self) -> Room {
@@ -264,10 +289,17 @@ impl Access {
 
     pub fn may(&self, settings: &State, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {
         let role = self.role(settings, device)?;
-        match scopes.iter().any(|scope| role.scopes().contains(scope)) {
-            true => Ok(Caller(device)),
-            false => Err(GatewayError::Worker(role.why_not(scopes).into())),
+        let of_its_kind = scopes.iter().filter(|scope| role.scopes().contains(scope));
+        let of_its_kind: Vec<_> = of_its_kind.collect();
+        let its = settings.devices.get(&device);
+        let is_off = |scope: &Scope| its.is_some_and(|its| its.has_off(*scope));
+        if of_its_kind.is_empty() {
+            return Err(GatewayError::Worker(role.why_not(scopes).into()));
         }
+        if of_its_kind.into_iter().all(is_off) {
+            return Err(GatewayError::Worker(TURNED_OFF.into()));
+        }
+        Ok(Caller(device))
     }
 
     fn role(&self, settings: &State, device: DeviceId) -> Result<Role> {
@@ -321,6 +353,13 @@ pub fn not_suspended(settings: &State, device: DeviceId) -> Result<()> {
         true => Err(GatewayError::Suspended),
         false => Ok(()),
     }
+}
+
+fn whats_off(settings: &State, device: DeviceId) -> BTreeSet<Scope> {
+    let its = settings.devices.get(&device);
+    let switches = its.into_iter().flat_map(Device::switches);
+    let off = switches.filter(|(_, on)| !on);
+    off.map(|(scope, _)| scope).collect()
 }
 
 pub fn is_in(settings: &State, device: DeviceId) -> bool {

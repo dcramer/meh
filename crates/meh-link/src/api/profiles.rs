@@ -27,7 +27,7 @@ pub struct GetAccounts {
 }
 
 endpoint!(
-    GetAccounts: GET "/v2/devices/{device}/accounts" (device), Profiles => Vec<SignedInAccount>
+    GetAccounts: GET "/v2/devices/{device}/accounts" (device), Manage => Vec<SignedInAccount>
 );
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -46,7 +46,7 @@ pub struct AddProfile {
     pub from: ProfileSource,
 }
 
-endpoint!(AddProfile: POST "/v2/profiles" (), Profiles => ProfileId);
+endpoint!(AddProfile: POST "/v2/profiles" (), Manage => ProfileId);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -86,7 +86,7 @@ pub struct SignInToAgent {
     pub habitat: Option<HabitatKind>,
 }
 
-endpoint!(SignInToAgent: POST "/v2/agent-sign-ins" (), Profiles => u64);
+endpoint!(SignInToAgent: POST "/v2/agent-sign-ins" (), Manage => u64);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SendAgentSignInCode {
@@ -97,7 +97,7 @@ pub struct SendAgentSignInCode {
 }
 
 endpoint!(
-    SendAgentSignInCode: POST "/v2/agent-sign-ins/{profile}/code" (profile), Profiles => ()
+    SendAgentSignInCode: POST "/v2/agent-sign-ins/{profile}/code" (profile), Manage => ()
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,7 +107,7 @@ pub struct EndAgentSignIn {
 }
 
 endpoint!(
-    EndAgentSignIn: DELETE "/v2/agent-sign-ins/{profile}/{run}" (profile, run), Profiles => ()
+    EndAgentSignIn: DELETE "/v2/agent-sign-ins/{profile}/{run}" (profile, run), Manage => ()
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,7 +163,7 @@ pub struct StartChatGptSignIn {
     pub profile: Option<ProfileId>,
 }
 
-endpoint!(StartChatGptSignIn: POST "/v2/chatgpt/sign-in" (), Profiles => ChatGptSignInStarted);
+endpoint!(StartChatGptSignIn: POST "/v2/chatgpt/sign-in" (), Manage => ChatGptSignInStarted);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatGptSignInStarted {
@@ -179,7 +179,7 @@ pub struct FinishChatGptSignIn {
     pub group: Option<String>,
 }
 
-endpoint!(FinishChatGptSignIn: POST "/v2/chatgpt/sign-in/finish" (), Profiles => ProfileId);
+endpoint!(FinishChatGptSignIn: POST "/v2/chatgpt/sign-in/finish" (), Manage => ProfileId);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RenameProfile {
@@ -187,7 +187,7 @@ pub struct RenameProfile {
     pub name: String,
 }
 
-endpoint!(RenameProfile: PUT "/v2/profiles/{profile}/name" (profile), Profiles => ());
+endpoint!(RenameProfile: PUT "/v2/profiles/{profile}/name" (profile), Manage => ());
 
 impl Setting for RenameProfile {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
@@ -214,7 +214,7 @@ pub struct GroupProfile {
     pub group: Option<String>,
 }
 
-endpoint!(GroupProfile: PUT "/v2/profiles/{profile}/group" (profile), Profiles => ());
+endpoint!(GroupProfile: PUT "/v2/profiles/{profile}/group" (profile), Manage => ());
 
 impl Setting for GroupProfile {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
@@ -239,7 +239,7 @@ pub struct RemoveProfile {
     pub profile: ProfileId,
 }
 
-endpoint!(RemoveProfile: DELETE "/v2/profiles/{profile}" (profile), Profiles => ());
+endpoint!(RemoveProfile: DELETE "/v2/profiles/{profile}" (profile), Manage => ());
 
 impl Setting for RemoveProfile {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {

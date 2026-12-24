@@ -1,15 +1,16 @@
 use crate::{
     api::{
-        Index, WorkerInfo,
+        Index, Scope, WorkerInfo,
         agents::{AgentState, Presence},
     },
     load::{Load, Short},
     place,
+    shared::Device,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::Harness,
-    readable::those_known,
+    readable::{known, those_known},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -38,6 +39,8 @@ pub struct DeviceState {
     pub wants_sign_in: Option<ProfileId>,
     pub has_its_agents: bool,
     pub agents: BTreeMap<String, AgentState>,
+    #[serde(deserialize_with = "known", skip_serializing_if = "BTreeMap::is_empty")]
+    pub switches: BTreeMap<Scope, bool>,
 }
 
 impl DeviceState {
@@ -47,6 +50,10 @@ impl DeviceState {
 
     pub fn is_there(&self) -> bool {
         matches!(self.is, DeviceIs::Online | DeviceIs::Restarting)
+    }
+
+    pub fn has_off(&self, scope: Scope) -> bool {
+        self.switches.get(&scope) == Some(&false)
     }
 
     pub fn is_short_of(&self, what: Short) -> bool {
@@ -116,6 +123,7 @@ impl DeviceState {
                 None => !info.agents.installed.is_empty(),
             },
             agents: AgentState::all(index, info),
+            ..Self::default()
         }
     }
 
@@ -132,7 +140,12 @@ impl DeviceState {
             None => Self::of_an_app(index, id).or_else(|| Self::never_seen(index, id))?,
         };
         let needs_you = its.needs_you(index, id);
-        Some(Self { needs_you, ..its })
+        let device = index.state.devices.get(&id);
+        Some(Self {
+            needs_you,
+            switches: device.map(Device::switches).unwrap_or_default(),
+            ..its
+        })
     }
 }
 

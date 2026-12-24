@@ -118,8 +118,10 @@ struct ProfilesScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar(title: "Profiles", back: back) {
-                IconButton(icon: "plus", name: "Add profile") { addingProfile = true }
-                    .disabled(!canAdd)
+                if gateway.manages {
+                    IconButton(icon: "plus", name: "Add profile") { addingProfile = true }
+                        .disabled(!canAdd)
+                }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -129,8 +131,14 @@ struct ProfilesScreen: View {
                                 .font(.reading)
                                 .foregroundStyle(look.quiet)
                                 .fixedSize(horizontal: false, vertical: true)
-                            PlainButton(words: "Add profile") { addingProfile = true }
-                                .disabled(!canAdd)
+                            if gateway.manages {
+                                PlainButton(words: "Add profile") { addingProfile = true }
+                                    .disabled(!canAdd)
+                            } else {
+                                Text("Add one in the desktop app.")
+                                    .font(.control)
+                                    .foregroundStyle(look.quiet)
+                            }
                         }
                     } else {
                         VStack(spacing: 2) {

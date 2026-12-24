@@ -146,6 +146,7 @@ pub fn knows(gateway: &Path, device: Introduction) {
         habitat: None,
         concerns: Default::default(),
         suspended: None,
+        may: None,
     };
     let row = params![device.id.to_string(), serde_json::to_string(&its).unwrap()];
     db.execute("INSERT INTO settings VALUES ('device', ?1, ?2)", row)

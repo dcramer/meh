@@ -1,5 +1,6 @@
 mod agent_limit;
 mod channel;
+mod client;
 mod day;
 mod disk;
 mod list;
@@ -13,7 +14,7 @@ use crate::{
     over::{Line, then},
     rows::{Head, Row, failed, group, panel, section},
     settings::habitat::HabitatOf,
-    shell::Shell,
+    shell::{At, Shell},
     ui::{self, Ring as _, Weight, sentence},
     update_ring,
     updates::Standing,
@@ -206,6 +207,11 @@ impl Shell {
         })
     }
 
+    pub(super) fn is_a_client(&self, id: DeviceId, cx: &App) -> bool {
+        let its = self.hub.read(cx).index.state.devices.get(&id);
+        its.is_some_and(|its| matches!(its.kind, DeviceKind::Phone | DeviceKind::Script))
+    }
+
     fn gateway(&self, cx: &App) -> Option<DeviceId> {
         let link = self.hub.read(cx).link.as_ref();
         link.map(|link| link.paired().gateway)
@@ -296,7 +302,9 @@ impl Shell {
         let hub = self.hub.read(cx);
         let device = hub.index.state.devices.get(&id)?;
         let (name, is_own) = (device.name.clone(), id == hub.device);
-        let is_suspended = hub.index.device(id).is == DeviceIs::Suspended;
+        let its = hub.index.device(id);
+        let has_a_page = !its.switches.is_empty();
+        let is_suspended = its.is == DeviceIs::Suspended;
         let what = match device.kind {
             _ if is_suspended => "Suspended",
             DeviceKind::Script => "Script",
@@ -304,7 +312,7 @@ impl Shell {
         };
         let icon = logos::device(hub, id);
         let is_known = hub.index.apps.contains_key(&id) && !is_suspended;
-        let seen = is_known.then(|| devices::seen(&hub.index.device(id), meh_client::now_ms()));
+        let seen = is_known.then(|| devices::seen(&its, meh_client::now_ms()));
         let more = ui::more(("app", at), &self.spots, &self.holes, cx).on_click(cx.listener(
             move |shell, _, window, cx| {
                 let at = shell.spots.menu(("app", at));
@@ -317,7 +325,15 @@ impl Shell {
         } else {
             row.detail(joined(&[what.to_owned(), seen.unwrap_or_default()]))
         };
-        Some(row.control(more).render(cx))
+        let row = row.control(more);
+        let row = match has_a_page {
+            true => row.opens(
+                SharedString::from(format!("client-{id}")),
+                cx.listener(move |shell, _, window, cx| shell.go(At::Device(id), window, cx)),
+            ),
+            false => row,
+        };
+        Some(row.render(cx))
     }
 
     fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -401,6 +417,10 @@ impl Shell {
         let Some(device) = hub.index.state.devices.get(&id).cloned() else {
             return vec![];
         };
+        let its = hub.index.device(id).into_owned();
+        if self.is_a_client(id, cx) {
+            return self.render_client(id, &device, &its, cx);
+        }
         let info = hub.index.workers.get(&id).cloned().unwrap_or_default();
         let (gateway, now) = (self.gateway(cx), meh_client::now_ms());
         let update = self.update_of(id, cx);
@@ -411,7 +431,6 @@ impl Shell {
         if info.tags.contains("windows") {
             about.push("In WSL on a Windows PC".into());
         }
-        let its = hub.index.device(id).into_owned();
         if its.is == DeviceIs::Offline {
             about.push(devices::since_when(&its, now));
         }

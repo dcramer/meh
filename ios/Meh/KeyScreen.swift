@@ -133,44 +133,46 @@ struct KeySections: View {
                         }
                     }
                 }
-                RowGroup(title: "Agents that may use it") {
-                    ForEach(page.agents) { agent in
-                        let isOn = agent.isOn ?? false
-                        AgentRow(agent: agent, isOn: isOn) { turn(agent.harness, on: !isOn) }
-                            .confirmationDialog(
-                                turningOff.map { "\($0.asks) \($0.says)" } ?? "",
-                                isPresented: Binding(
-                                    get: { turningOff?.agent == agent.harness },
-                                    set: { if !$0 { turningOff = nil } }
-                                ),
-                                titleVisibility: .visible,
-                                presenting: turningOff
-                            ) { its in
-                                Button("Turn off", role: .destructive) { turn(its.agent, on: false, sure: true) }
-                            }
-                    }
-                }
-                Button {
-                    picking = true
-                } label: {
-                    Panel {
-                        HStack(spacing: 12) {
-                            Text("Models")
-                                .font(.sans(Size.control, .semibold))
-                                .foregroundStyle(look.text)
-                            Spacer(minLength: 0)
-                            Text(page.on)
-                                .font(.control)
-                                .foregroundStyle(look.quiet)
-                            if page.needsAModel { StateMark(state: .needsYou) }
-                            Icon(name: "chevron-right", size: 14)
-                                .foregroundStyle(look.quiet)
+                if gateway.manages {
+                    RowGroup(title: "Agents that may use it") {
+                        ForEach(page.agents) { agent in
+                            let isOn = agent.isOn ?? false
+                            AgentRow(agent: agent, isOn: isOn) { turn(agent.harness, on: !isOn) }
+                                .confirmationDialog(
+                                    turningOff.map { "\($0.asks) \($0.says)" } ?? "",
+                                    isPresented: Binding(
+                                        get: { turningOff?.agent == agent.harness },
+                                        set: { if !$0 { turningOff = nil } }
+                                    ),
+                                    titleVisibility: .visible,
+                                    presenting: turningOff
+                                ) { its in
+                                    Button("Turn off", role: .destructive) { turn(its.agent, on: false, sure: true) }
+                                }
                         }
                     }
+                    Button {
+                        picking = true
+                    } label: {
+                        Panel {
+                            HStack(spacing: 12) {
+                                Text("Models")
+                                    .font(.sans(Size.control, .semibold))
+                                    .foregroundStyle(look.text)
+                                Spacer(minLength: 0)
+                                Text(page.on)
+                                    .font(.control)
+                                    .foregroundStyle(look.quiet)
+                                if page.needsAModel { StateMark(state: .needsYou) }
+                                Icon(name: "chevron-right", size: 14)
+                                    .foregroundStyle(look.quiet)
+                            }
+                        }
+                    }
+                    .buttonStyle(Press())
+                    .named("Models")
+                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                 }
-                .buttonStyle(Press())
-                .named("Models")
-                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
             }
         }
         .onAppear { gateway.tell(["ask": "look_at_key", "key": key]) }

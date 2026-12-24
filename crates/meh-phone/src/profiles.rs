@@ -351,6 +351,7 @@ mod tests {
                     habitat: None,
                     concerns: Default::default(),
                     suspended: None,
+                    may: None,
                 },
             );
         }
@@ -439,6 +440,7 @@ mod tests {
                 habitat: None,
                 concerns: Default::default(),
                 suspended: None,
+                may: None,
             },
         );
         let mut info = WorkerInfo {

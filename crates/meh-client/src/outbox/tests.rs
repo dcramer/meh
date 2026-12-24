@@ -91,6 +91,7 @@ impl Trial {
             most_turns: None,
             habitat: None,
             suspended: None,
+            may: None,
             concerns: Default::default(),
         };
         state.devices.insert(gateway, device);

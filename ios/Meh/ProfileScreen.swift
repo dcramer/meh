@@ -27,30 +27,32 @@ struct ProfileScreen: View {
                     note: profile.account,
                     back: back
                 ) {
-                    Menu {
-                        Button("Rename") {
-                            newName = profile.name
-                            renaming = true
+                    if gateway.manages {
+                        Menu {
+                            Button("Rename") {
+                                newName = profile.name
+                                renaming = true
+                            }
+                            if profile.key != nil {
+                                Button("Replace key…") { signingInAgain = true }
+                            }
+                            if profile.canSignInAgain {
+                                Button("Sign in again") { signingInAgain = true }
+                            }
+                            Divider()
+                            Button("Remove…", role: .destructive) { removing = true }
+                        } label: {
+                            Icon(name: "ellipsis", size: Size.iconAlone)
+                                .foregroundStyle(look.quiet)
+                                .frame(width: Size.row, height: Size.row)
+                                .contentShape(Rectangle())
                         }
-                        if profile.key != nil {
-                            Button("Replace key…") { signingInAgain = true }
-                        }
-                        if profile.canSignInAgain {
-                            Button("Sign in again") { signingInAgain = true }
-                        }
-                        Divider()
-                        Button("Remove…", role: .destructive) { removing = true }
-                    } label: {
-                        Icon(name: "ellipsis", size: Size.iconAlone)
-                            .foregroundStyle(look.quiet)
-                            .frame(width: Size.row, height: Size.row)
-                            .contentShape(Rectangle())
+                        .menuIndicator(.hidden)
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("More")
+                        .named("More")
                     }
-                    .menuIndicator(.hidden)
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("More")
-                    .named("More")
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
@@ -103,51 +105,53 @@ struct ProfileScreen: View {
                             }
                         }
                         if let key = profile.key { KeySections(key: key, name: profile.name) }
-                        RowGroup(title: "Group") {
-                            Panel {
-                                HStack(spacing: 16) {
-                                    Text("Group")
-                                        .font(.sans(Size.control, .medium))
-                                        .foregroundStyle(look.text)
-                                    Spacer(minLength: 0)
-                                    Menu {
-                                        Button {
-                                            setGroup(nil)
-                                        } label: {
-                                            if profile.group == nil {
-                                                Label("None", systemImage: "checkmark")
-                                            } else {
-                                                Text("None")
-                                            }
-                                        }
-                                        ForEach(gateway.groups, id: \.self) { group in
+                        if gateway.manages {
+                            RowGroup(title: "Group") {
+                                Panel {
+                                    HStack(spacing: 16) {
+                                        Text("Group")
+                                            .font(.sans(Size.control, .medium))
+                                            .foregroundStyle(look.text)
+                                        Spacer(minLength: 0)
+                                        Menu {
                                             Button {
-                                                setGroup(group)
+                                                setGroup(nil)
                                             } label: {
-                                                if profile.group == group {
-                                                    Label(group, systemImage: "checkmark")
+                                                if profile.group == nil {
+                                                    Label("None", systemImage: "checkmark")
                                                 } else {
-                                                    Text(group)
+                                                    Text("None")
                                                 }
                                             }
+                                            ForEach(gateway.groups, id: \.self) { group in
+                                                Button {
+                                                    setGroup(group)
+                                                } label: {
+                                                    if profile.group == group {
+                                                        Label(group, systemImage: "checkmark")
+                                                    } else {
+                                                        Text(group)
+                                                    }
+                                                }
+                                            }
+                                            Divider()
+                                            Button("New group…") {
+                                                newGroup = ""
+                                                namingGroup = true
+                                            }
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                Text(profile.group ?? "None")
+                                                    .font(.control)
+                                                    .foregroundStyle(look.quiet)
+                                                Icon(name: "chevron-down", size: 12)
+                                                    .foregroundStyle(look.quiet)
+                                            }
+                                            .frame(minHeight: Size.row)
+                                            .contentShape(Rectangle())
                                         }
-                                        Divider()
-                                        Button("New group…") {
-                                            newGroup = ""
-                                            namingGroup = true
-                                        }
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Text(profile.group ?? "None")
-                                                .font(.control)
-                                                .foregroundStyle(look.quiet)
-                                            Icon(name: "chevron-down", size: 12)
-                                                .foregroundStyle(look.quiet)
-                                        }
-                                        .frame(minHeight: Size.row)
-                                        .contentShape(Rectangle())
+                                        .named("Group")
                                     }
-                                    .named("Group")
                                 }
                             }
                         }

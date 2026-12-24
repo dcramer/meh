@@ -30,7 +30,7 @@ pub struct InstallAgent {
 }
 
 endpoint!(
-    InstallAgent: POST "/v2/devices/{device}/agents/{harness}" (device, harness), Profiles => () {
+    InstallAgent: POST "/v2/devices/{device}/agents/{harness}" (device, harness), Manage => () {
         const MEANS: Means = Means::Begun;
     }
 );

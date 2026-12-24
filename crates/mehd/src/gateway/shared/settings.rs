@@ -72,6 +72,7 @@ pub const LARGER_PARCELS: &str = "UPDATE settings
      SET json = json_set(json, '$.parcel_bytes', 10000000000)
      WHERE kind = 'advanced' AND json_valid(json)
          AND json_extract(json, '$.parcel_bytes') = 256000000;";
+pub const CLIENTS_WITH_SWITCHES: &str = "SELECT 1;";
 const THE_ONLY_ONE: &str = "";
 const WORKED_OUT: &str = "connectors";
 

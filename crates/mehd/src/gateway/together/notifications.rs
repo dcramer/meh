@@ -161,7 +161,7 @@ fn ring_at_the_door(core: &mut Core, now_ms: u64) {
 
 fn alert_about(view: &View, now_ms: u64, what: What) -> Option<(DeviceId, News)> {
     let (ringing, news) = match what {
-        What::SignIn(to) => (Ringing::NeedsYou, News::SignInAlert { to }),
+        What::SignIn(to) => (Ringing::ToSignIn, News::SignInAlert { to }),
         What::Device { device, about } => {
             let news = News::DeviceAlert { device, about };
             (Ringing::About(device), news)

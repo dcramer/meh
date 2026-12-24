@@ -98,7 +98,7 @@ pub struct ReadSkill {
     pub id: String,
 }
 
-endpoint!(ReadSkill: GET "/v2/skills/version" (), Operate => SkillToReview);
+endpoint!(ReadSkill: GET "/v2/skills/version" (), Manage => SkillToReview);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadSkillFile {
@@ -108,7 +108,7 @@ pub struct ReadSkillFile {
     pub path: String,
 }
 
-endpoint!(ReadSkillFile: GET "/v2/skills/version/file" (), Operate => SkillFile);
+endpoint!(ReadSkillFile: GET "/v2/skills/version/file" (), Manage => SkillFile);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetSkills {
@@ -119,7 +119,7 @@ pub struct SetSkills {
     pub off: BTreeSet<String>,
 }
 
-endpoint!(SetSkills: PUT "/v2/skills" (), Operate => ());
+endpoint!(SetSkills: PUT "/v2/skills" (), Manage => ());
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetSource {

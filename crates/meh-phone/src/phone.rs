@@ -67,7 +67,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Hidden, InTurn, Input, News, OnScreen, Said, StartThread, Whose,
+        Hidden, InTurn, Input, News, OnScreen, Said, Scope, StartThread, Whose,
         agents::InstallAgent,
         devices::GetLoad,
         notifications::{PushRegistration, RegisterPush, SayHere, SayWhatRings},
@@ -586,6 +586,7 @@ enum Does {
 }
 
 const LEFT: &str = "This phone left its gateway";
+const DOESNT_MANAGE: &str = "Sign in on your computer";
 const ON_YOUR_COMPUTER: &str = "Open that in meh on your computer";
 const ISNT_THERE: &str = "That isn't open any more";
 const ISNT_OPEN: &str = "That sign-in isn't open any more";
@@ -978,6 +979,11 @@ impl Actor {
 
     fn own(&self) -> Option<DeviceId> {
         self.board.link.as_ref().map(|link| link.paired().device)
+    }
+
+    fn manages(&self) -> bool {
+        let own = self.own();
+        own.is_none_or(|own| !self.board.index.device(own).has_off(Scope::Manage))
     }
 
     fn tell_standing(&mut self) {
@@ -1956,6 +1962,9 @@ impl Actor {
             self.signs_in_to = Some(to);
             return;
         }
+        if !self.manages() {
+            return self.says_trouble(DOESNT_MANAGE);
+        }
         match sign_ins::goes(&self.board.index, to) {
             None => {}
             Some(Goes::Asks { profile, device }) => self.asks_to_sign_in(profile, device, None),
@@ -1969,6 +1978,9 @@ impl Actor {
         device: Option<DeviceId>,
         habitat: Option<HabitatKind>,
     ) {
+        if !self.manages() {
+            return self.says_trouble(DOESNT_MANAGE);
+        }
         let index = &self.board.index;
         let its = index.state.profiles.get(&profile);
         let is_set_up_there = |its: &&Profile| matches!(its.account, Account::OnDevice { .. });

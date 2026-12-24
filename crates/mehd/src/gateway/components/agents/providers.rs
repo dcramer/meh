@@ -195,7 +195,7 @@ pub(super) async fn add(
     takes(&http, &provider, &name, &secret).await?;
     let list = lists(&http, &provider, &name, &secret).await.ok();
     let has_a_list = list.is_some();
-    let caller = gateway.lets_in(caller.device(), &[Scope::Profiles])?;
+    let caller = gateway.lets_in(caller.device(), &[Scope::Manage])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let asked = Asked {

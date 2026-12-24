@@ -617,6 +617,7 @@ pub(crate) mod tests {
                     habitat: None,
                     concerns: Default::default(),
                     suspended: None,
+                    may: None,
                 };
                 index.state.devices.insert(id, device);
                 let info = WorkerInfo {

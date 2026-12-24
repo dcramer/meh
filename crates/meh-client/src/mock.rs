@@ -38,6 +38,7 @@ use meh_link::{
         family,
         files::GetFile,
         flags::FlagEntry,
+        members::TurnScope,
         notifications::{
             ClearNotifications, FinishedUpdate, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
@@ -659,6 +660,13 @@ impl Mock {
                 for change in &asked.changes {
                     let _ = world.index.state.show(change, at_ms);
                 }
+                world.says_settings();
+                reply(&())
+            }
+            TurnScope::NAME => {
+                let asked: TurnScope = parse(body)?;
+                let at_ms = self.advance_clock(&mut world);
+                let _ = world.index.state.show(&asked, at_ms);
                 world.says_settings();
                 reply(&())
             }

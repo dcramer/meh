@@ -30,6 +30,7 @@ impl Settings {
             habitat: None,
             concerns: Default::default(),
             suspended: None,
+            may: None,
         };
         self.0.devices.insert(id, device);
         id
@@ -70,17 +71,17 @@ fn what_each_kind_of_device_may() {
         (
             app,
             &[
-                "read", "operate", "profiles", "admin", "app", "install", "member",
+                "read", "operate", "manage", "admin", "app", "install", "member",
             ][..],
         ),
-        (script, &["read", "operate", "profiles", "admin", "member"]),
-        (phone, &["read", "operate", "profiles", "member"]),
+        (script, &["read", "operate", "manage", "admin", "member"]),
+        (phone, &["read", "operate", "manage", "member"]),
         (worker, &["work", "member"]),
         (unknown, &[]),
         (
             access.own(),
             &[
-                "read", "operate", "profiles", "admin", "work", "install", "member",
+                "read", "operate", "manage", "admin", "work", "install", "member",
             ],
         ),
     ] {
@@ -209,8 +210,82 @@ fn a_device_that_keeps_signing_in_keeps_its_newest_tokens() {
     for at in 0..=MOST_TOKENS {
         access.gives(device, format!("token {at}"));
     }
-    assert!(access.who_has("token 0").is_err());
+    assert!(access.who_has(&settings.0, "token 0").is_err());
     for token in ["token 1", &format!("token {MOST_TOKENS}"), "other"] {
-        access.who_has(token).unwrap();
+        access.who_has(&settings.0, token).unwrap();
     }
+}
+
+#[test]
+fn whats_turned_off_is_refused_until_its_on_again() {
+    let (mut settings, access) = a_gateway();
+    let [app, script, phone, worker] = KINDS.map(|kind| settings.joins(kind));
+    for (device, off, left) in [
+        (phone, Scope::Manage, &["read", "operate", "member"][..]),
+        (
+            script,
+            Scope::Operate,
+            &["read", "manage", "admin", "member"],
+        ),
+        (
+            script,
+            Scope::Admin,
+            &["read", "operate", "manage", "member"],
+        ),
+    ] {
+        settings.device(device).turn(off, false);
+        assert_eq!(has(&access, &settings.0, device), left);
+        let refused = why(access.may(&settings.0, device, &[off]));
+        assert_eq!(refused, TURNED_OFF);
+        let either = [off, Scope::Read];
+        access.may(&settings.0, device, &either).unwrap();
+        settings.device(device).turn(off, true);
+        assert_eq!(settings.device(device).may, None, "as usual again");
+        access.may(&settings.0, device, &[off]).unwrap();
+    }
+    let kinds_own = why(access.may(&settings.0, phone, &[Scope::Admin]));
+    assert_ne!(kinds_own, TURNED_OFF, "a phone never has it");
+    for (device, scope) in [
+        (app, Scope::Admin),
+        (worker, Scope::Work),
+        (access.own(), Scope::Admin),
+        (phone, Scope::Member),
+        (script, Scope::Member),
+    ] {
+        settings.device(device).may = Some(BTreeSet::new());
+        let may = access.may(&settings.0, device, &[scope]);
+        may.expect("a list says nothing about that");
+    }
+    let from_before = ["read", "operate"].map(str::to_owned);
+    settings.device(script).may = Some(from_before.into());
+    let left = ["read", "operate", "member"];
+    assert_eq!(
+        has(&access, &settings.0, script),
+        left,
+        "nothing it wasn't given"
+    );
+}
+
+#[test]
+fn turning_something_off_ends_what_that_device_follows() {
+    let (mut settings, mut access) = a_gateway();
+    let [_, script, phone, _] = KINDS.map(|kind| settings.joins(kind));
+    for (device, token) in [(script, "script"), (phone, "phone")] {
+        access.gives(device, token.into());
+    }
+    let mut follows = |settings: &Settings, token| {
+        let (_, session) = access.who_has(&settings.0, token).unwrap();
+        session
+    };
+    let [its, others] = ["phone", "script"].map(|token| follows(&settings, token));
+    settings.device(phone).turn(Scope::Manage, false);
+    access.ends_for_who_is_out(&settings.0);
+    assert!(its.has_changed().unwrap());
+    assert!(!others.has_changed().unwrap());
+
+    let (_, again) = access.who_has(&settings.0, "phone").unwrap();
+    access.ends_for_who_is_out(&settings.0);
+    settings.device(phone).turn(Scope::Manage, true);
+    access.ends_for_who_is_out(&settings.0);
+    assert!(!again.has_changed().unwrap(), "it may do more, not less");
 }

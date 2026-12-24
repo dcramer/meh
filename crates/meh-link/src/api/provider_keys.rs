@@ -79,14 +79,14 @@ pub struct GetKeysModels {
     pub key: KeyId,
 }
 
-endpoint!(GetKeysModels: GET "/v2/keys/{key}/models" (key), Profiles => KeysModels);
+endpoint!(GetKeysModels: GET "/v2/keys/{key}/models" (key), Read => KeysModels);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetKeysCredit {
     pub key: KeyId,
 }
 
-endpoint!(GetKeysCredit: GET "/v2/keys/{key}/credit" (key), Profiles => Option<CreditLeft>);
+endpoint!(GetKeysCredit: GET "/v2/keys/{key}/credit" (key), Read => Option<CreditLeft>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreditLeft {
@@ -101,7 +101,7 @@ pub struct TurnKeysAgent {
     pub on: bool,
 }
 
-endpoint!(TurnKeysAgent: PUT "/v2/keys/{key}/agents/{agent}" (key, agent), Profiles => ());
+endpoint!(TurnKeysAgent: PUT "/v2/keys/{key}/agents/{agent}" (key, agent), Manage => ());
 
 impl TurnKeysAgent {
     fn change(&self) -> Change {
@@ -137,7 +137,7 @@ pub struct TurnKeysModels {
     pub on: bool,
 }
 
-endpoint!(TurnKeysModels: PUT "/v2/keys/{key}/models" (key), Profiles => () {
+endpoint!(TurnKeysModels: PUT "/v2/keys/{key}/models" (key), Manage => () {
     const MOST: usize = 64 * 1024;
 });
 

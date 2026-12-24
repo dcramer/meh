@@ -132,7 +132,7 @@ impl Shell {
                 self.fields.searches.remove(profiles::SEARCH);
                 self.fields.models = profiles::Unfolded::default();
             }
-            At::Device(id) => self.follow_load(id, cx),
+            At::Device(id) if !self.is_a_client(id, cx) => self.follow_load(id, cx),
             At::Settings(Page::Connectors) | At::FoundConnectors | At::AddConnector(_) => {
                 match self.at {
                     At::AddConnector(project) => self.fields.connectors.adds_only_for(project),

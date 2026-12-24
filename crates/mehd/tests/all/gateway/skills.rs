@@ -9,9 +9,10 @@ use axum::{
 };
 use flate2::{Compression, write::GzEncoder};
 use meh_link::api::{
-    SkillsThere, Whose,
+    Scope, SkillsThere, Whose,
     flags::FlagEntry,
     guide::{GetGuideFile, GetGuidePart, GetProjectGuide, ProjectGuide},
+    members::TurnScope,
     notifications::ListNotifications,
     skill_sources::{
         ReadSkill, ReadSkillFile, Review, SetSkills, SetSource, SkillIsNow, SkillSource,
@@ -535,6 +536,21 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     let picked_since = ["look", NOT_COMMITTED, "acme-skills:test"];
     let has_it = async || names(ask(&phone, &new, true).await.unwrap());
     meh_testing::until(has_it, |now| *now == picked_since).await;
+    let can_turn_on = async || {
+        let there = ask(&phone, &new, false).await.unwrap();
+        let names = there.off.into_iter().map(|its| its.name);
+        names.collect::<Vec<_>>()
+    };
+    let turns = |on| TurnScope {
+        device: phone.paired().device,
+        scope: Scope::Manage,
+        on,
+    };
+    assert_eq!(can_turn_on().await, [SHIP]);
+    remote.app.ask(turns(false)).await.unwrap();
+    assert!(can_turn_on().await.is_empty(), "it may not");
+    remote.app.ask(turns(true)).await.unwrap();
+    assert_eq!(can_turn_on().await, [SHIP]);
     watching.abort();
 }
 

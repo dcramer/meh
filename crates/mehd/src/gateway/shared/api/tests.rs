@@ -6,8 +6,8 @@ use crate::gateway::{
 use axum::{body::Body, body::to_bytes, http::Request as Asked};
 use meh_link::{
     api::{
-        ErrorCode, Order, Problem, Report,
-        members::RemoveDevice,
+        ErrorCode, Order, Problem, Report, Scope,
+        members::{RemoveDevice, TurnScope},
         threads::{KeepThread, StopTask, StopThread},
         usage::{GetUsage, UsageKept},
     },
@@ -229,6 +229,24 @@ async fn who_is_removed_meanwhile_hears_nothing_more() {
     slow.is_done().await;
     let again = answers(&mut router, asks("GET", "/v2/usage?since=1", "")).await;
     assert!(again.0.is_client_error());
+}
+
+#[tokio::test]
+async fn what_doesnt_need_the_scope_thats_turned_off_meanwhile_goes_on() {
+    let bench = Bench::new();
+    let device = joins(&bench, DeviceKind::Phone);
+    let slow = Slow::default();
+    let mut router = only(&bench, slow.routes());
+    let asking = tokio::spawn(async move {
+        let request = asks("GET", "/v2/usage?since=1", "");
+        answers(&mut router, request).await
+    });
+    meh_testing::soon(slow.began.notified()).await;
+    let (scope, on) = (Scope::Manage, false);
+    bench.gateway.set(TurnScope { device, scope, on }).unwrap();
+    slow.is_done().await;
+    let (status, ..) = meh_testing::soon(asking).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "it wasn't removed");
 }
 
 #[tokio::test]
