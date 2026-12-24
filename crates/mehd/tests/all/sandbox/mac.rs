@@ -22,6 +22,9 @@ use std::{
 const LISTENS: &str = "import socket
 one = socket.create_server(('127.0.0.1', 0))
 print(one.getsockname()[1], flush=True)";
+const WHICH_PYTHON: &str = "import pathlib, sys
+print(pathlib.Path(sys.executable).resolve(strict=True))
+print(sys.base_prefix)";
 fn links_into(its: &Sandboxed) -> Vec<PathBuf> {
     let folders = ["DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR"].map(|name| {
         let said = Command::new("getconf").arg(name).output().unwrap();
@@ -194,6 +197,22 @@ async fn a_folder_a_room_cant_read_isnt_where_it_looks_for_programs() {
     assert!(own.ends_with("on-a-mac/bin"), "{path}");
     assert!(others.ends_with("/usr/bin:/bin"), "{path}");
     assert!(!others.contains("hidden") && !others.contains("nowhere"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn python_is_the_same_one_in_a_room_as_outside() {
+    if !may_make_one().await {
+        return;
+    }
+    let its = Sandboxed::new();
+    let path = its.says("printf %s \"${PATH#*:}\"").await;
+    fs::write(its.work.join("which.py"), WHICH_PYTHON).unwrap();
+    let mut outside = Command::new("python3");
+    let outside = outside.env_clear().env("PATH", path).arg("which.py");
+    let outside = outside.current_dir(&its.work).output().unwrap();
+    assert!(outside.status.success(), "{outside:?}");
+    let outside = String::from_utf8(outside.stdout).unwrap();
+    assert_eq!(its.says("python3 which.py").await, outside);
 }
 
 #[tokio::test(flavor = "multi_thread")]

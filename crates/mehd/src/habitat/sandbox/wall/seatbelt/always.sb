@@ -19,6 +19,7 @@
 (allow file-read-metadata
   (literal "/Applications")
   (literal "/Library")
+  (literal "/Library/Frameworks")
   (literal "/etc")
   (literal "/opt")
   (literal "/opt/homebrew")
