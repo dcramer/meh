@@ -6,7 +6,6 @@ use meh_link::{
         notifications::{About, Happened, SayWhatRings},
     },
     pairing::DeviceKind,
-    shared::Device,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use std::collections::BTreeSet;
@@ -44,14 +43,14 @@ pub(super) fn is_away(last_used_ms: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(last_used_ms) >= AWAY_AFTER_MS
 }
 
-fn has_a_screen(device: &Device) -> bool {
-    matches!(device.kind, DeviceKind::App | DeviceKind::Phone)
+fn has_a_screen(kind: DeviceKind) -> bool {
+    matches!(kind, DeviceKind::App | DeviceKind::Phone)
 }
 
 pub(super) fn last_used_ms(state: &State, index: &Index) -> u64 {
     let devices = &index.state.devices;
     let used = state.used.iter();
-    let used = used.filter(|(id, _)| devices.get(id).is_some_and(has_a_screen));
+    let used = used.filter(|(id, _)| devices.get(id).is_some_and(|its| has_a_screen(its.kind)));
     used.map(|(_, at_ms)| *at_ms).max().unwrap_or_default()
 }
 
@@ -74,7 +73,7 @@ fn screens(view: &View) -> Vec<(DeviceId, DeviceKind)> {
         .filter_map(|id| {
             let device = devices
                 .get(&id)
-                .filter(|device| has_a_screen(device) && device.suspended.is_none())?;
+                .filter(|device| has_a_screen(device.kind) && device.suspended.is_none())?;
             Some((id, device.kind))
         })
         .collect()
@@ -268,6 +267,17 @@ pub fn settle(step: &mut Step, threads: &[ThreadId]) -> Result<()> {
         super::keep(step, row)?;
     }
     Ok(())
+}
+
+pub fn was_paired(step: &mut Step, kind: DeviceKind) -> Result<()> {
+    if !has_a_screen(kind) {
+        return Ok(());
+    }
+    let now_ms = step.now_ms();
+    let rows = step.mine::<State>().unread.values();
+    let came = rows.filter(|row| !row.rang && row.is.came_ms <= now_ms);
+    let came: Vec<_> = came.map(|row| row.is.thread).collect();
+    settle(step, &came)
 }
 
 #[cfg(test)]

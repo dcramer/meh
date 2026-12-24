@@ -1,23 +1,52 @@
 use super::{follow, lending};
 use crate::{
     gateway::{
-        Components, Core, Keep, Result, Step, View, While,
+        Components, Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         components::{
-            agents, connectors, exports, github, members, programs, skills, threads, updates,
+            agents, connectors, exports, github,
+            members::{self, pairing},
+            notifications, programs, skills, threads, updates,
         },
-        shared::{api::Software, devices},
+        shared::{
+            api::{Routes, Software},
+            devices,
+        },
     },
     log_error, now_ms,
     update::trial::REACHES_WITHIN,
 };
 use meh_link::{
-    api::{AppInfo, News, WorkerInfo},
-    pairing::DeviceKind,
+    api::{
+        AppInfo, News, WorkerInfo,
+        members::{FinishPairing, PairingFinished},
+    },
+    pairing::{DeviceKind, Introduction, PairError},
 };
 use meh_proto::id::DeviceId;
 use std::time::Duration;
 
 pub const COMES_BACK_WITHIN: Duration = REACHES_WITHIN.saturating_add(Duration::from_secs(60));
+
+pub fn routes() -> Routes {
+    Routes::default().open(finish_pairing)
+}
+
+pub async fn finish_pairing(gateway: Gateway, asked: FinishPairing) -> Result<PairingFinished> {
+    let &Introduction { id, kind, .. } = &asked.introduction;
+    gateway.with(|core| {
+        let tried = pairing::tried(&mut core.view(), &asked.pairing)?;
+        let during = While::ItsTheGateway;
+        let finished = core.save_by(Some(id), during, Keep::ForSure, |step| {
+            let finished = pairing::finish(step, tried, asked)?;
+            notifications::was_paired(step, kind)?;
+            Ok(finished)
+        });
+        if let Err(GatewayError::Pairing(PairError::Mismatch)) = &finished {
+            members::typed_wrong(&mut core.view(), id);
+        }
+        finished
+    })
+}
 
 pub fn connected(view: &mut View, worker: DeviceId) {
     let Components {

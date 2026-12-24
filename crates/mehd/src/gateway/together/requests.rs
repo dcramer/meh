@@ -1,6 +1,6 @@
 use super::{
-    checking, news, notifications as its_notifications, offers, setting_up, signing_in,
-    threads as its_threads, views,
+    checking, devices as its_devices, news, notifications as its_notifications, offers, setting_up,
+    signing_in, threads as its_threads, views,
 };
 use crate::gateway::{
     components::{
@@ -16,6 +16,7 @@ pub fn routes() -> Routes {
         .and(checking::routes())
         .and(connectors::routes())
         .and(devices::routes())
+        .and(its_devices::routes())
         .and(exports::routes())
         .and(extensions::routes())
         .and(github::routes())

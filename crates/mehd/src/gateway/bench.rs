@@ -10,7 +10,7 @@ use super::{
     components::{
         agents, connectors,
         extensions::{self, Apps},
-        github, notifications, programs, projects, skills, threads, todos,
+        github, members, notifications, programs, projects, skills, threads, todos,
     },
     save::While,
     shared::{
@@ -20,6 +20,7 @@ use super::{
         sign_ins::{self, App},
     },
     store::Store,
+    together::devices::finish_pairing,
 };
 use crate::{
     install::{Sources, npm::Registry},
@@ -31,11 +32,16 @@ use meh_link::{
     answer::Failure,
     api::{
         HeldMessage, Index, Listed, Notifications, Order, Report, States, There, Threads, What,
-        WorkerInfo, agents::Models, extensions::KeepExtension, mcp::Links, tools::ConnectorTools,
+        WorkerInfo,
+        agents::Models,
+        extensions::KeepExtension,
+        mcp::Links,
+        members::{FinishPairing, StartPairing},
+        tools::ConnectorTools,
     },
     keys::DeviceKey,
     listen::encrypt,
-    pairing::{DeviceKind, Introduction},
+    pairing::{Code, DeviceKind, Introduction, Joining},
     shared::{
         Connector, McpServer, Profile, State,
         setting::{CantSet, Setting},
@@ -543,6 +549,36 @@ impl Laptop {
         gateway.set(Adds::Device { device }).unwrap();
         Self { id }
     }
+}
+
+pub(super) fn code() -> Code {
+    "K7Q4M2".parse().unwrap()
+}
+
+pub(super) fn half_paired(
+    gateway: &Gateway,
+    device: &Introduction,
+    machine: Option<&str>,
+) -> Result<FinishPairing, GatewayError> {
+    let (joining, message) = Joining::start(&code());
+    let asked = StartPairing {
+        message,
+        own_code: false,
+    };
+    let started = at_once(members::start_pairing(gateway.clone(), asked))?;
+    let seen = gateway.certificate().fingerprint();
+    let (_, confirmation) = joining.prove(&started.message, seen, device)?;
+    Ok(FinishPairing {
+        pairing: started.pairing,
+        introduction: device.clone(),
+        confirmation,
+        machine: machine.map(str::to_owned),
+    })
+}
+
+pub(super) fn pairs(gateway: &Gateway, device: &Introduction) -> Result<(), GatewayError> {
+    let asked = half_paired(gateway, device, None)?;
+    at_once(finish_pairing(gateway.clone(), asked)).map(drop)
 }
 
 pub(super) struct Worker {

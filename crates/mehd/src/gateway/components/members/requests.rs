@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     gateway::{
-        Gateway, GatewayError, Keep, Result, View, While,
+        Gateway, GatewayError, Keep, Result, View,
         base::log,
         shared::{access::Caller, api::Routes},
     },
@@ -14,18 +14,17 @@ use meh_link::{
     api::{
         Hidden,
         members::{
-            FinishPairing, GatewaySeen, GetLog, Knock, Knocked, Leave, Log, MakeCode, NewCode,
-            PairingFinished, PairingStarted, RemoveDevice, ReplaceDevice, ResumeDevice, SeeGateway,
-            SettleQuestion, StartPairing, SuspendDevice, TurnAway, TurnScope, TypeCode,
+            GatewaySeen, GetLog, Knock, Knocked, Leave, Log, MakeCode, NewCode, PairingStarted,
+            RemoveDevice, ReplaceDevice, ResumeDevice, SeeGateway, SettleQuestion, StartPairing,
+            SuspendDevice, TurnAway, TurnScope, TypeCode,
         },
     },
-    pairing::{Code, PairError},
+    pairing::Code,
 };
 
 pub fn routes() -> Routes {
     Routes::default()
         .open(start_pairing)
-        .open(finish_pairing)
         .open(make_challenge)
         .open_from(sign_in)
         .open(see_gateway)
@@ -45,21 +44,6 @@ pub fn routes() -> Routes {
 
 pub async fn start_pairing(gateway: Gateway, asked: StartPairing) -> Result<PairingStarted> {
     gateway.with(|core| pairing::start(&mut core.view(), &asked, now_ms()))
-}
-
-pub async fn finish_pairing(gateway: Gateway, asked: FinishPairing) -> Result<PairingFinished> {
-    let device = asked.introduction.id;
-    gateway.with(|core| {
-        let tried = pairing::tried(&mut core.view(), &asked.pairing)?;
-        let during = While::ItsTheGateway;
-        let finished = core.save_by(Some(device), during, Keep::ForSure, |step| {
-            pairing::finish(step, tried, asked)
-        });
-        if let Err(GatewayError::Pairing(PairError::Mismatch)) = &finished {
-            knocking::typed_wrong(&mut core.view(), device);
-        }
-        finished
-    })
 }
 
 pub async fn see_gateway(gateway: Gateway, _: SeeGateway) -> Result<GatewaySeen> {

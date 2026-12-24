@@ -4,11 +4,14 @@ use super::{
         requests::{get_log, make_code, start_pairing, type_code},
     },
     Members,
-    pairing::{code, is_over},
+    pairing::is_over,
     why,
 };
 use crate::{
-    gateway::{Gateway, Result, bench::at_once},
+    gateway::{
+        Gateway, Result,
+        bench::{at_once, code},
+    },
     now_ms,
 };
 use meh_link::{

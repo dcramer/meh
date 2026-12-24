@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     gateway::{
-        bench::{Adds, Bench, Laptop, allow_writes, at_once, with_a_thread},
+        bench::{Adds, Bench, Laptop, allow_writes, at_once, code, pairs, with_a_thread},
         components::{members::knock, notifications::say_what_rings},
         shared::{devices::raise, flags::Raised},
     },
@@ -181,6 +181,33 @@ fn what_couldnt_be_saved_as_rung_rings_later_and_only_once() {
     database.execute_batch("DROP TRIGGER refuse").unwrap();
     assert_eq!(rings(&home, || gateway.tick(now_ms())), 1);
     assert_eq!(rings(&home, || gateway.tick(now_ms())), 0);
+}
+
+#[test]
+fn what_came_before_a_phone_was_paired_doesnt_ring_there() {
+    let fails = |home: &Home| home.fails().unwrap();
+    for happens in [Home::finishes, Home::asks, fails] {
+        let home = Home::new();
+        let gateway = &home.bench.gateway;
+        gateway.core().view().devices_mut().closes(home.laptop.id);
+        assert_eq!(rings(&home, || happens(&home)), 0, "nobody can hear it");
+        let before = gateway.index().notifications.unread;
+        assert!(before.contains_key(&home.thread));
+
+        let phone = Introduction {
+            id: DeviceId::made_at(10),
+            key: DeviceKey::generate().public(),
+            name: "phone".into(),
+            kind: DeviceKind::Phone,
+        };
+        gateway.offer(code());
+        pairs(gateway, &phone).unwrap();
+        gateway.core().view().devices_mut().opens(phone.id);
+        let later = || gateway.tick(now_ms() + MINUTE_MS);
+        assert_eq!(rings(&home, later), 0);
+        assert_eq!(gateway.index().notifications.unread, before);
+        assert_eq!(rings(&home, || home.fails().unwrap()), 1, "it's new");
+    }
 }
 
 #[test]

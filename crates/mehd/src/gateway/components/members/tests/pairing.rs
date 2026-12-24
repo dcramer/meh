@@ -1,24 +1,17 @@
-use super::super::requests::{finish_pairing, start_pairing};
 use crate::gateway::{
-    Gateway, GatewayError, Result,
-    bench::{Bench, Laptop, Worker, allow, allow_writes, at_once},
+    GatewayError, Result,
+    bench::{Bench, Laptop, Worker, allow, allow_writes, at_once, code, half_paired, pairs},
+    together::devices::finish_pairing,
 };
 use meh_link::{
-    api::{
-        News, WorkerInfo,
-        members::{FinishPairing, StartPairing},
-    },
+    api::{News, WorkerInfo, members::FinishPairing},
     concern::Concern,
     keys::DeviceKey,
-    pairing::{Code, DeviceKind, Introduction, Joining, PairError},
+    pairing::{DeviceKind, Introduction, PairError},
     shared::State,
 };
 use meh_proto::id::DeviceId;
 use std::collections::BTreeMap;
-
-pub fn code() -> Code {
-    "K7Q4M2".parse().unwrap()
-}
 
 pub fn device(name: &str) -> Introduction {
     Introduction {
@@ -27,32 +20,6 @@ pub fn device(name: &str) -> Introduction {
         name: name.into(),
         kind: DeviceKind::Computer,
     }
-}
-
-pub fn half_paired(
-    gateway: &Gateway,
-    device: &Introduction,
-    machine: Option<&str>,
-) -> Result<FinishPairing> {
-    let (joining, message) = Joining::start(&code());
-    let asked = StartPairing {
-        message,
-        own_code: false,
-    };
-    let started = at_once(start_pairing(gateway.clone(), asked))?;
-    let seen = gateway.certificate().fingerprint();
-    let (_, confirmation) = joining.prove(&started.message, seen, device)?;
-    Ok(FinishPairing {
-        pairing: started.pairing,
-        introduction: device.clone(),
-        confirmation,
-        machine: machine.map(str::to_owned),
-    })
-}
-
-fn pairs(gateway: &Gateway, device: &Introduction) -> Result<()> {
-    let asked = half_paired(gateway, device, None)?;
-    at_once(finish_pairing(gateway.clone(), asked)).map(drop)
 }
 
 pub fn is_over(answer: Result<()>) -> bool {

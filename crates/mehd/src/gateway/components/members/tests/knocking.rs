@@ -1,11 +1,13 @@
 use super::{
-    super::requests::{finish_pairing, knock, start_pairing, turn_away, type_code},
-    Members,
-    pairing::code,
-    why,
+    super::requests::{knock, start_pairing, turn_away, type_code},
+    Members, why,
 };
 use crate::{
-    gateway::{GatewayError, bench::at_once},
+    gateway::{
+        GatewayError,
+        bench::{at_once, code},
+        together::devices::finish_pairing,
+    },
     now_ms,
 };
 use meh_link::{

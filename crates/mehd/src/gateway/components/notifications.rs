@@ -14,7 +14,7 @@ pub use push::{enqueue as enqueue_push, enqueue_clear as enqueue_push_clear};
 pub use requests::routes;
 #[cfg(test)]
 pub use requests::{register_push, say_what_rings};
-pub use ringing::{Due, Ringing, due, settle, who_rings};
+pub use ringing::{Due, Ringing, due, settle, was_paired, who_rings};
 pub use updated::have_updated;
 
 use crate::gateway::{
