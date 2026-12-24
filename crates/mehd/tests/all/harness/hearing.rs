@@ -2,6 +2,7 @@ use super::{
     bench::{Bench, processes_of},
     network::{SLOWLY, without_the_internet},
 };
+use crate::runner_updates::pid_is_alive;
 use meh_proto::{
     content::Block,
     event::{EventKind, StepStatus},
@@ -15,7 +16,10 @@ use mehd::{
 };
 use rusqlite::Connection;
 use serde_json::json;
-use std::{process::Command, time::Duration};
+use std::{
+    process::{Command, Stdio},
+    time::Duration,
+};
 use tokio::{
     runtime::{Handle, Runtime},
     sync::broadcast::Receiver,
@@ -304,6 +308,23 @@ heard_once! {
     codex_hears_a_message_once_wherever_mehd_ends: Codex, NewTurn, MehdToo;
     codex_hears_a_message_once_mid_turn_wherever_it_ends: Codex, MidTurn, TheAgent;
     codex_hears_a_message_once_mid_turn_wherever_mehd_ends: Codex, MidTurn, MehdToo;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runner_that_mehd_never_heard_of_ends_with_its_test() {
+    let bench = Bench::pretend(Harness::ClaudeCode, false).await;
+    let mut runner = Command::new(env!("CARGO_BIN_EXE_mehd"));
+    runner.args(["runner", "--detach", "--id", "lost", "--home"]);
+    runner.arg(bench.site.path("")).arg("--program");
+    runner.stderr(Stdio::null());
+    let started = runner.arg(env!("CARGO_BIN_EXE_mehd")).output().unwrap();
+    let pid = String::from_utf8_lossy(&started.stdout).trim().to_owned();
+    let pid = pid.parse().unwrap();
+    let is_listed = async || bench.site.path("run/r-lost.pid").exists();
+    until(is_listed, |is_there| *is_there).await;
+    assert!(pid_is_alive(pid));
+    drop(bench);
+    until(async || pid_is_alive(pid), |is_alive| !is_alive).await;
 }
 
 fn is_answered_in_order(worker: &Worker, thread: ThreadId, case: &str) {

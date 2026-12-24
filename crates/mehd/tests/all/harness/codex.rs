@@ -55,7 +55,7 @@ async fn try_with(plan: bool) {
     let catalogue = openai.lock().unwrap().models.clone();
     let runs = |command: &str| Does::uses("exec_command", json!({"cmd": command}));
     let renews = openai.clone();
-    let runners = bench.runners.0.clone();
+    let runners = bench.runners.known.clone();
     bench.mind().plans(
         GO,
         vec![

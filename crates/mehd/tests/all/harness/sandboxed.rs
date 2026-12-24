@@ -220,7 +220,7 @@ impl Sandboxed {
         let threads = bench.site.path("threads.db");
         let store = Store::open(&threads).unwrap();
         let on_host = Runners::new(self.home.clone(), program, bench.meh.clone());
-        bench.runners.0.lock().unwrap().push(on_host.clone());
+        bench.runners.known.lock().unwrap().push(on_host.clone());
         let rooms = Arc::new(OnDevice::new(grounds, Arc::new(Saved(threads))));
         let everywhere = Everywhere::new(on_host, rooms, bench.meh.clone());
         let attached = everywhere.attach_all(false).await.unwrap();

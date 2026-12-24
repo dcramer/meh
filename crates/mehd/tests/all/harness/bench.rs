@@ -51,17 +51,42 @@ pub async fn ends_with(updates: &mut Receiver<Update>) -> (TurnEnd, Usage) {
     }
 }
 
-pub struct RunnerGuard(pub Arc<Mutex<Vec<Arc<Runners>>>>);
+pub struct RunnerGuard {
+    pub known: Arc<Mutex<Vec<Arc<Runners>>>>,
+    home: PathBuf,
+}
+
+impl RunnerGuard {
+    fn still_there(&self) -> Vec<u32> {
+        let files = std::fs::read_dir(self.home.join("run"));
+        let files = files.into_iter().flatten().flatten().map(|it| it.path());
+        let files = files.filter(|file| file.extension().is_some_and(|its| its == "pid"));
+        let pids = files.filter_map(|file| std::fs::read_to_string(file).ok()?.trim().parse().ok());
+        pids.filter(|pid| self.is_from_here(*pid)).collect()
+    }
+
+    fn is_from_here(&self, pid: u32) -> bool {
+        let mut ps = std::process::Command::new("ps");
+        let said = ps.args(["-wwo", "args=", "-p", &pid.to_string()]).output();
+        let home = self.home.to_string_lossy();
+        String::from_utf8_lossy(&said.unwrap().stdout).contains(&*home)
+    }
+}
 
 impl Drop for RunnerGuard {
     fn drop(&mut self) {
-        for runners in self.0.lock().unwrap().iter() {
+        for runners in self.known.lock().unwrap().iter() {
             runners.kill_spawned_now();
+        }
+        for pid in self.still_there() {
+            let mut kill = std::process::Command::new("kill");
+            let _ = kill.args(["-TERM", &pid.to_string()]).output();
         }
     }
 }
 
 pub struct Bench {
+    pub runners: RunnerGuard,
     pub site: Site,
     pub account: PathBuf,
     pub profile: ProfileId,
@@ -74,7 +99,6 @@ pub struct Bench {
     pub anthropic: PretendAnthropic,
     pub openai: PretendOpenai,
     pub door: Arc<Door>,
-    pub runners: RunnerGuard,
 }
 
 impl Bench {
@@ -115,6 +139,10 @@ impl Bench {
         door.clone().open(None, owner).await.unwrap();
         let account = site.path("account");
         Self {
+            runners: RunnerGuard {
+                known: Arc::default(),
+                home: site.path(""),
+            },
             sign_in: SignInSpec {
                 home: Some(account.clone()),
                 settings_from: Some(account.clone()),
@@ -140,7 +168,6 @@ impl Bench {
             anthropic,
             openai,
             door,
-            runners: RunnerGuard(Arc::default()),
         }
     }
 
@@ -227,7 +254,7 @@ impl Bench {
             let lent = (its.lent_as.clone(), its.key.clone());
             runners.set_tokens(BTreeMap::from([lent]));
         }
-        self.runners.0.lock().unwrap().push(runners.clone());
+        self.runners.known.lock().unwrap().push(runners.clone());
         let runtime = runners.runtime();
         let agents = Arc::new(Agents::new(
             programs,
