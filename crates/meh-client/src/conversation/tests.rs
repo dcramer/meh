@@ -10,7 +10,7 @@ use crate::{
     tells::Platform,
 };
 use meh_link::{
-    api::{ErrorCode, agents::ModelsOf},
+    api::{ErrorCode, WorkerInfo, agents::ModelsOf},
     keys::DeviceKey,
 };
 use meh_proto::{
@@ -960,4 +960,35 @@ async fn a_stop_sends_whats_waiting_only_in_the_thread_whose_messages_wait() {
         let stops = bench.page.stops(elsewhere);
         assert_eq!(stops, Some(StopThread { thread: elsewhere }));
     }
+}
+
+#[tokio::test]
+async fn the_page_hears_who_is_out_of_reach_and_nothing_once_its_back() {
+    let mut threads = Threads::new();
+    let worker = threads.worker;
+    has_device(&mut threads, worker, "linux-02");
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    let mut is = |change: &dyn Fn(&mut WorkerInfo)| {
+        bench.board.index.beneath(|index| {
+            let info = index.workers.get_mut(&worker);
+            change(info.expect("it's there"));
+        });
+        bench.page.shows(&bench.board);
+        let told = bench.told("absent").last().cloned();
+        told.expect("it's told")["absent"].clone()
+    };
+    let gone = |info: &mut WorkerInfo| (info.online, info.gone_ms) = (false, Some(7_000));
+    let absent = |why, since_ms| json!({"name": "linux-02", "why": why, "since_ms": since_ms});
+    assert_eq!(is(&gone), absent("offline", Some(7_000)));
+    assert_eq!(
+        is(&|info| info.update.is_restarting = true),
+        absent("updating", None)
+    );
+    let back = |info: &mut WorkerInfo| {
+        (info.online, info.gone_ms, info.update.is_restarting) = (true, None, false);
+    };
+    assert_eq!(is(&back), Value::Null);
 }

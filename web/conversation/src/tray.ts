@@ -4,9 +4,10 @@ import { slide } from "./motion.ts";
 import type { Id, Tell } from "./proto.ts";
 import { count } from "./time.ts";
 import { Drag } from "./tray/drag.ts";
+import { ReasonLine } from "./tray/reason.ts";
 import { Sheet, type Summary } from "./tray/sheet.ts";
 import { type Move, type Queued, type Unsent, moved, textOf } from "./turns.ts";
-import { asks } from "./words.ts";
+import { type Reason, asks, waitingFor } from "./words.ts";
 
 export type Does = "running" | "paused" | "starting" | "idle";
 
@@ -29,6 +30,8 @@ export class Tray {
   #shown: (on: boolean, goes: boolean) => void;
   #sendNow: (ids: Id[], shown: Id[], keepsWhatRuns: boolean) => void;
   #told = "";
+  #reason = new ReasonLine();
+  #explained: string | null = null;
   #enterSends: () => boolean;
 
   constructor(send: Send, changed: () => void, shown: (on: boolean, goes: boolean) => void, sendNow: (ids: Id[], shown: Id[], keepsWhatRuns: boolean) => void, enterSends: () => boolean) {
@@ -97,12 +100,20 @@ export class Tray {
         this.#rows.set(id, row);
       }
       row.show(message);
+      row.isExplained(this.#explained);
       if (!message.unsent && !message.held) row.when(`${agent} gets this ${WHEN[does]}`);
     }
     this.#arrange();
     this.#does = does;
     this.#isSendingNow = false;
     this.#offerToSend();
+    this.#show();
+  }
+
+  explains(reason: Reason | null) {
+    this.#reason.show(reason);
+    this.#explained = reason?.who ?? null;
+    for (const row of this.#rows.values()) row.isExplained(this.#explained);
     this.#show();
   }
 
@@ -160,15 +171,16 @@ export class Tray {
       .map((node) => [...this.#rows.values()].find((row) => row.el === node))
       .filter((row): row is TrayRow => row !== undefined && !row.el.hidden);
     const isEmpty = visible.length === 0;
-    if (!this.el.firstChild) this.el.append(...(this.#isOneLine ? [this.#sheet.line, this.#sheet.away, this.#sheet.el] : [this.#list]));
+    if (!this.el.firstChild) this.el.append(this.#reason.el, ...(this.#isOneLine ? [this.#sheet.line, this.#sheet.away, this.#sheet.el] : [this.#list]));
     if (isEmpty) this.#sheet.close();
     else this.#sheet.show(summaryOf(visible));
     if (this.#isOneLine && visible.some((row) => row.isEditing)) this.#sheet.open();
     const goes = !isEmpty && this.#going.length > 0;
+    this.el.hidden = isEmpty && this.#reason.el.hidden;
+    this.el.classList.toggle("alone", isEmpty);
     const told = `${isEmpty} ${goes}`;
     if (this.#told === told) return;
     this.#told = told;
-    this.el.hidden = isEmpty;
     this.#shown(!isEmpty, goes);
   }
 
@@ -255,6 +267,7 @@ class TrayRow {
   #changed: () => void;
   #said = el("p", { class: "tray-said" });
   #note = el("p", { class: "tray-note" });
+  #waits = el("p", { class: "tray-note tray-waits" });
   #paused = el("p", { class: "tray-note tray-paused", hidden: true }, "Paused");
   #actions: HTMLElement;
   #mark: HTMLElement;
@@ -296,7 +309,7 @@ class TrayRow {
     const { answers } = message;
     this.#buttons = answers ? [this.#now] : [this.#now, this.#again, this.#edit, this.#delete];
     if (answers) this.#note.append(...drawSaid(asks(answers.question), send));
-    const words = el("div", { class: "tray-words" }, this.#said, this.#note, this.#paused);
+    const words = el("div", { class: "tray-words" }, this.#said, this.#waits, this.#note, this.#paused);
     words.addEventListener("click", (event) => {
       if (this.isEditing || (event.target instanceof Element && event.target.closest("a, button, textarea"))) return;
       pick();
@@ -346,6 +359,10 @@ class TrayRow {
     if (this.#mark.title !== words) this.#mark.title = words;
   }
 
+  isExplained(by: string | null) {
+    this.#waits.classList.toggle("explained", by !== null && by === this.#unsent?.waits_for);
+  }
+
   offerToSend(label: string | false, isReady: boolean) {
     this.#now.hidden = !label || this.#unsent !== undefined || this.#isHeld;
     this.#now.disabled = !isReady;
@@ -364,7 +381,10 @@ class TrayRow {
     const pictures = others.filter((block) => block.type === "image").length;
     const files = others.length - pictures;
     this.#say(this.#sent ?? this.#text);
-    const state = unsent?.not_sent != null ? `Not sent. ${unsent.not_sent}` : held ? null : unsent?.waits;
+    const state = unsent?.not_sent != null ? `Not sent. ${unsent.not_sent}` : null;
+    const who = unsent?.not_sent == null && !held ? unsent?.waits_for : null;
+    const waits = who == null ? "" : waitingFor(who);
+    this.#waits.textContent = waits;
     const more = [state, pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
     this.#more = more;
     if (!this.#isAnswer) this.#note.textContent = more;
@@ -374,7 +394,7 @@ class TrayRow {
     this.el.classList.toggle("held", held);
     this.el.classList.toggle("unsent", unsent?.not_sent != null);
     setIcon(this.#mark, unsent?.not_sent != null ? "failed" : held ? "paused" : "wait");
-    if (state || held) this.when(state || "Paused");
+    if (state || held || waits) this.when(state || waits || "Paused");
     this.#showBusy();
   }
 
@@ -447,8 +467,8 @@ class TrayRow {
   }
 
   #showBusy() {
-    const { busy, waits } = this.#unsent ?? { busy: false, waits: null };
-    this.el.classList.toggle("sending", this.#asks || (busy && !waits));
+    const { busy, waits_for: who } = this.#unsent ?? { busy: false, waits_for: null };
+    this.el.classList.toggle("sending", this.#asks || (busy && who === null));
     this.#again.disabled = this.#edit.disabled = this.#delete.disabled = this.#asks || busy;
   }
 

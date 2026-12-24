@@ -1,4 +1,5 @@
 use crate::{
+    absent::Absent,
     board::Ended,
     holds::Held,
     look::Look,
@@ -134,6 +135,10 @@ pub enum Tells<'a> {
     Subthreads {
         thread: ThreadId,
         now: &'a BTreeMap<ThreadId, subthreads::Now>,
+    },
+    Absent {
+        thread: ThreadId,
+        absent: Option<&'a Absent>,
     },
     Held {
         thread: ThreadId,

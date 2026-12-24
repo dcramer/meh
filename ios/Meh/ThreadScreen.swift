@@ -40,7 +40,6 @@ struct ThreadScreen: View {
                             go(next.thread)
                         }
                     }
-                    if let away { AwayLine(words: away) }
                     if let info, let says = info.usageSays {
                         UsageLine(words: says) { gateway.showsUsage = info.profile }
                     }
@@ -71,11 +70,6 @@ struct ThreadScreen: View {
             let title = gateway.threads[next]?.title
         else { return nil }
         return (next, title)
-    }
-
-    private var away: String? {
-        guard gateway.pageWaiting[thread] != "offline", let livesOn = info?.livesAway else { return nil }
-        return "\(livesOn)."
     }
 
     @ViewBuilder
@@ -241,25 +235,6 @@ private struct Cover: View {
         }
         .allowsHitTesting(words != nil)
         .transition(.opacity)
-    }
-}
-
-private struct AwayLine: View {
-    let words: String
-    @Environment(\.column) private var column
-    @Environment(\.look) private var look
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Icon(name: "unplug")
-            Text(words).font(.control)
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(look.quiet)
-        .padding(.horizontal, column.margin)
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
-        .named("Unreachable")
     }
 }
 

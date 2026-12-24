@@ -1,4 +1,4 @@
-import type { Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import type { Absent, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, withItsOwn, wokenBy } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
@@ -382,6 +382,34 @@ export function waiting(wait: Wait, now: number): string {
 export function goesOn({ text, at_ms }: WakeUp, now: number): string {
   const when = at_ms === undefined ? "later" : `at ${clockOn(at_ms, now)}`;
   return `Carries on ${when}${text ? `: ${text}` : "."}`;
+}
+
+export const waitingFor = (name: string) => `Waiting for ${name}`;
+
+export interface Reason {
+  who: string;
+  what: string;
+  next: string;
+  isTrying?: boolean;
+}
+
+export function whyNotGoing(absent: Absent | null, silent: string | null, going: readonly Pick<Sending, "is_only_here">[], now: number): Reason | null {
+  if (!absent) return silent === null ? null : { who: silent, what: `${silent} isn't answering`, next: "Still trying. Your message is saved.", isTrying: true };
+  const { name, why, since_ms: since } = absent;
+  const here = going.filter((message) => message.is_only_here).length;
+  const goes = going.length === 0 ? "What you send goes out" : going.length === 1 ? "This goes out" : "These go out";
+  const canClose = going.length && !here ? " You can close the app." : "";
+  switch (why) {
+    case "cant_reach_gateway":
+      if (!here) return null;
+      return { who: name, what: `Can't reach ${name}`, next: here === 1 ? "Your message is only on this device until you're connected." : "Your messages are only on this device until you're connected." };
+    case "offline":
+      return { who: name, what: since === null ? `${name} is offline` : `${name} has been offline since ${clockOn(since, now)}`, next: `${goes} when it's back.${canClose}` };
+    case "updating":
+      return { who: name, what: `${name} is updating`, next: `${goes} once it's done.${canClose}` };
+    case "suspended":
+      return { who: name, what: `${name} is suspended`, next: `${goes} once you resume it.${canClose}` };
+  }
 }
 
 export function held(held: Held): { what: string; next: string } {

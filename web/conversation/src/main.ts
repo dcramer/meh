@@ -18,17 +18,18 @@ import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./missing.ts";
-import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
+import type { Absent, AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
+import { Silence } from "./silence.ts";
 import { type Does, Tray } from "./tray.ts";
 import { type Queued, type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
 import { areHere, comesFromHere, tellsWhenDrawn } from "./picture.ts";
 import { Viewer } from "./viewer.ts";
 import { Waits } from "./waits.ts";
-import { type Mood, agentName } from "./words.ts";
+import { type Mood, agentName, whyNotGoing } from "./words.ts";
 import { wear } from "./wear.ts";
 
 declare global {
@@ -55,6 +56,7 @@ let pullRequest: { thread: Id; card: PrCard | null } | null = null;
 let screens: { of: Id; open: ScreenRef[] } | null = null;
 let subthreads: { of: Id; now: Record<Id, SubthreadNow> } | null = null;
 let held: { of: Id; now: Held | null } | null = null;
+let absent: { of: Id; now: Absent | null } | null = null;
 let hasLanded = false;
 let toldClosable = false;
 
@@ -156,6 +158,7 @@ setIcon(startingMark, "running");
 const startingLine = el("div", { class: "entry line starting", hidden: true }, startingMark, el("div", {}, "Starting."));
 const going = new GoingBox(context);
 const tray = new Tray(send, opensOrCloses, (on, goes) => send({ call: "queues", on, goes }), sendNow, () => host.platform !== "mobile");
+const silence = new Silence(draw);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
@@ -290,14 +293,18 @@ function keepWhatIsStillSentNow() {
   if (left.length !== sentNow.size) sentNow = new Map(left.map(({ id }) => [id, sentNow.get(id)!]));
 }
 
+const waitsInTray = (message: Sending) => goesInTray(message) || silence.keepsBack(message) !== null;
+
 let drawnSending: { sending: Sending[]; sentNow: string } | null = null;
 function drawSending() {
   keepWhatIsStillSentNow();
-  const now = [...sentNow.keys()].join(" ");
+  silence.hear(sending);
+  const goes = sending.filter((message) => !waitsInTray(message));
+  const now = `${[...sentNow.keys()]} ${goes.map(({ id }) => id)}`;
   if (sending === drawnSending?.sending && now === drawnSending.sentNow) return;
   drawnSending = { sending, sentNow: now };
   const goesNow = turns.queue.filter(isSentNow).map((message) => ({ ...message, at_ms: sentNow.get(message.id)! }));
-  onItsWay.update(sending.filter((message) => !goesInTray(message)), goesNow, summary!.seq === 0);
+  onItsWay.update(goes, goesNow, summary!.seq === 0);
 }
 
 function itDoes(): Does {
@@ -329,13 +336,27 @@ function drawAside() {
   const agent = agentName(names, profile);
   const does = itDoes();
   const isInATurn = turns.isReading || does === "running";
-  const late = sending.filter((message) => goesInTray(message) && !message.from).map(inTray);
+  const late = sending.filter((message) => waitsInTray(message) && !message.from).map(inTray);
+  drawReason();
   const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
   if (now === drawnAside) return;
   drawnAside = now;
   tray.update([...queue, ...late], agent, does);
   waits.update(isInATurn ? [] : awaited(waitsFor, turns.going), isInATurn ? [] : wakeUps);
   going.update(turns.going, background);
+}
+
+let saidWhy = false;
+function drawReason() {
+  const yours = sending.filter((message) => waitsInTray(message) && !message.from && message.not_sent === null && !message.held);
+  const silent = yours.map((message) => silence.keepsBack(message)).find((name) => name !== null) ?? null;
+  const its = absent?.of === thread && !summary!.has_expired ? absent.now : null;
+  const going = yours.filter(({ waits_for: who, is_only_here: isHere }) => isHere || (who !== null && who === its?.name));
+  const reason = whyNotGoing(its, silent, going, Date.now());
+  tray.explains(reason);
+  if (saidWhy === (reason !== null)) return;
+  saidWhy = !saidWhy;
+  keepTime();
 }
 
 function dismiss(): boolean {
@@ -364,7 +385,7 @@ function keepTime() {
   clearTimeout(ticking);
   const { last } = turns;
   const since = mood.isAway ? null : ((last?.state === "running" ? last.workingSince : null) ?? summary?.background[0]?.since_ms ?? null);
-  if (document.hidden || (since === null && !turns.going.length && !saidHeld && !turns.keepsSecrets(Date.now()))) return;
+  if (document.hidden || (since === null && !turns.going.length && !saidHeld && !saidWhy && !turns.keepsSecrets(Date.now()))) return;
   ticking = setTimeout(() => {
     tick();
     keepTime();
@@ -373,6 +394,8 @@ function keepTime() {
 function tick() {
   if (!summary) return;
   drawHeld();
+  if (sending.length) draw();
+  else drawReason();
   conversation.tick(clock());
   going.tick(clock());
 }
@@ -662,6 +685,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     subthreads = { of: id, now };
     if (id !== thread || !summary) return;
     turns.showSubthreads(now);
+    draw();
+  },
+  absent({ thread: id, absent: now }) {
+    absent = { of: id, now };
     draw();
   },
   held({ thread: id, held: now }) {

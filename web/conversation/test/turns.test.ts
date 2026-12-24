@@ -1027,7 +1027,7 @@ test("what was found is somewhere in the conversation, also when it's folded or 
   assert.deepEqual(spot(12), [1, "12", "1"], "another turn's step can have the same ID");
 });
 
-const sent = (id: string, words = "Also the docs", at_ms = 0): Sending => ({ id, at_ms, queued: true, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, held: false, from: null, content: [{ type: "text", text: words }] });
+const sent = (id: string, words = "Also the docs", at_ms = 0): Sending => ({ id, at_ms, queued: true, starts: false, goes_back: false, busy: true, waits_for: null, handed_to: null, is_only_here: false, not_sent: null, held: false, from: null, content: [{ type: "text", text: words }] });
 
 test("a message that an older worker gave an ID of its own isn't there twice", () => {
   const turns = turnsOf(started);

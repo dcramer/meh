@@ -491,7 +491,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /on a phone/);
   assert.match(await tray(), /^Also make it work on a phone\.\s+The billing[^]*It should look like this\.\s+1 image$/);
   assert.doesNotMatch(await tray(), /tests pass/);
-  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray .mark')].map((mark) => mark.title)"), Array(3).fill("Claude gets this after its current step"));
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray li > .mark')].map((mark) => mark.title)"), Array(3).fill("Claude gets this after its current step"));
 
   await tab.run(`${button("Edit")}.click()`);
   await tab.key("x");
@@ -726,7 +726,7 @@ test("a touch screen's desktop queue shows what you can do once you tap a messag
 
 test("a message that wasn't sent is what the queue's line is about", async () => {
   const { tab } = await host.open("queue", { platform: "mobile", width: 390 });
-  await tab.run(`meh.hear({ tell: "sending", messages: [${JSON.stringify({ id: "u1", at_ms: NOW, queued: false, starts: false, goes_back: false, busy: false, held: false, waits: null, not_sent: "There's a newer message.", content: [{ type: "text", text: "Look here" }] })}] }); ${frame}`);
+  await tab.run(`meh.hear({ tell: "sending", messages: [${JSON.stringify({ id: "u1", at_ms: NOW, queued: false, starts: false, goes_back: false, busy: false, held: false, waits_for: null, not_sent: "There's a newer message.", content: [{ type: "text", text: "Look here" }] })}] }); ${frame}`);
   assert.match(await tab.run(`return ${line}.innerText`), /^1 not sent\s+Look here$/);
   await tab.run(opensQueue);
   assert.equal(await tab.run("return document.querySelector('.tray-sheet h2').innerText"), "4 queued");

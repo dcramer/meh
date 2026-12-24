@@ -62,7 +62,7 @@ pub fn next_to_start(view: &View, thread: ThreadId) -> Option<HeldMessage> {
     let its = view.index().starting.get(&thread)?;
     let first = held::first(view, thread).filter(|_| !its.has_begun)?;
     let is_ready = first.why.is_none() && first.edits.is_empty();
-    (is_ready && !held::is_kept_back(view.index(), &first)).then_some(first)
+    (is_ready && !view.index().is_kept_back(&first)).then_some(first)
 }
 
 pub fn start_goes(

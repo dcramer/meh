@@ -1,3 +1,4 @@
+pub mod absent;
 pub mod activity;
 pub mod acts;
 pub mod agent_sign_in;

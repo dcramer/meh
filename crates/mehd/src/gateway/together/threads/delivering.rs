@@ -64,7 +64,7 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
     let is_paused = threads::next_to_pause(view, thread).is_some() && knows_edits(view, on);
     let is_off = may_go_on(view, thread).is_err();
     let first = match is_off {
-        true => threads::first_in_line(view, thread),
+        true => view.index().first_in_line(thread).cloned(),
         false => threads::next_to_go(view, thread),
     };
     if is_paused || first.is_some() || threads::has_answers(view, thread) {
@@ -120,7 +120,7 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
     let view = core.view();
     let refused = may_go_on(&view, thread).err();
     let refused = refused.and_then(|off| for_good(&off));
-    if let Some((why, its)) = refused.zip(threads::first_in_line(&view, thread)) {
+    if let Some((why, its)) = refused.zip(view.index().first_in_line(thread).cloned()) {
         core.save(While::ItMoves, Keep::ForSure, |step| {
             threads::was_refused(step, &its, why)
         })?;

@@ -1,4 +1,5 @@
 use crate::{
+    absent::{self, Absent},
     asking::Asking,
     blocks::{self, decode},
     board::{Board, Changed, Ended},
@@ -401,6 +402,7 @@ pub struct Conversation<V> {
     screens: Option<(ThreadId, Vec<ScreenRef>)>,
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
     held: Option<(ThreadId, Option<Held>)>,
+    absent: Option<(ThreadId, Option<Absent>)>,
     only: Option<(BlockRef, Block)>,
     has_expired: bool,
     cant_show: Option<String>,
@@ -496,6 +498,7 @@ impl<V: View> Conversation<V> {
             screens: None,
             subthreads: None,
             held: None,
+            absent: None,
             only: None,
             has_expired: false,
             cant_show: None,
@@ -609,6 +612,7 @@ impl<V: View> Conversation<V> {
         self.tell_screens();
         self.tell_subthreads();
         self.tell_held();
+        self.tell_absent();
         self.tell_answering();
     }
 
@@ -708,6 +712,15 @@ impl<V: View> Conversation<V> {
         }
     }
 
+    fn tell_absent(&self) {
+        if let Some((thread, absent)) = &self.absent {
+            self.tell(&Tells::Absent {
+                thread: *thread,
+                absent: absent.as_ref(),
+            });
+        }
+    }
+
     pub fn has_started(&mut self) -> Option<ThreadId> {
         self.started.take()
     }
@@ -742,6 +755,11 @@ impl<V: View> Conversation<V> {
         if self.held != held {
             self.held = held;
             self.tell_held();
+        }
+        let absent = Some((thread, absent::of(board, thread)));
+        if self.absent != absent {
+            self.absent = absent;
+            self.tell_absent();
         }
         self.show_unsent(thread, board);
         self.show_answering(thread, board);

@@ -3,7 +3,7 @@ import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, typ
 import { introduction } from "./words.ts";
 import { date } from "./time.ts";
 
-export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;
+export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits_for" | "not_sent">;
 
 export interface Queued {
   id: Id;
@@ -120,9 +120,9 @@ export class Turns {
     return !this.#heard.has(message.id) && !this.#hasAnotherId(message);
   }
 
-  #hasAnotherId({ id, at_ms, content, waits, not_sent }: Sending): boolean {
+  #hasAnotherId({ id, at_ms, content, waits_for: who, not_sent }: Sending): boolean {
     if (this.#arrivedAs.has(id)) return true;
-    if (waits !== null || not_sent !== null) return false;
+    if (who !== null || not_sent !== null) return false;
     const taken = new Set(this.#arrivedAs.values());
     const text = textOf(content);
     for (const [other, heard] of this.#heard) {

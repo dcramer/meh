@@ -1,5 +1,7 @@
 export type About = "edit" | "message" | "place" | "stop";
 
+export type Absent = { name: string, why: Why, since_ms: number | null };
+
 export type Answering = { question: Id, text: string, waits: string | null };
 
 export type AppReply = { "result": unknown } | { "error": string };
@@ -295,7 +297,9 @@ export type Sending = {
   starts: boolean;
   goes_back: boolean;
   busy: boolean;
-  waits: string | null;
+  waits_for: string | null;
+  handed_to: string | null;
+  is_only_here: boolean;
   not_sent: string | null;
   held: boolean;
   from: Sender | null;
@@ -371,6 +375,7 @@ export type Tell =
   | { "tell": "pullRequest", thread: Id, card: PrCard | null }
   | { "tell": "screens", thread: Id, open: Array<ScreenRef> }
   | { "tell": "subthreads", thread: Id, now: { [key in Id]: SubthreadNow } }
+  | { "tell": "absent", thread: Id, absent: Absent | null }
   | { "tell": "held", thread: Id, held: Held | null }
   | { "tell": "look", look: Look }
   | { "tell": "names", names: Names }
@@ -405,3 +410,5 @@ export type Watched =
   | { "is": "commit", repository: string, commit: string }
   | { "is": "run", repository: string, run: number }
   | { "is": "pull_request", repository: string, number: number };
+
+export type Why = "cant_reach_gateway" | "offline" | "updating" | "suspended";

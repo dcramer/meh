@@ -163,12 +163,21 @@ pub struct Row {
     pub starts: bool,
     pub goes_back: bool,
     pub busy: bool,
-    pub waits: Option<String>,
+    pub waits_for: Option<String>,
+    pub handed_to: Option<String>,
+    pub is_only_here: bool,
     pub not_sent: Option<String>,
     pub held: bool,
     pub from: Option<Sender>,
     #[serde(skip)]
     pub version: u32,
+}
+
+pub fn runs_on(index: &Index, thread: ThreadId) -> Option<DeviceId> {
+    match index.starting.get(&thread) {
+        Some(its) => its.on.or(named(&its.start.on)),
+        None => index.threads.get(&thread).map(|listed| listed.worker),
+    }
 }
 
 fn will_queue(status: &Status) -> bool {
@@ -836,10 +845,7 @@ impl Outbox {
         let mut seen_ids = BTreeSet::new();
         if let Some(held) = index.held_messages.get(&thread) {
             let starting = index.starting.get(&thread);
-            let worker = match starting {
-                Some(its) => its.on.or(named(&its.start.on)),
-                None => index.threads.get(&thread).map(|listed| listed.worker),
-            };
+            let worker = runs_on(index, thread);
             let worker_name = worker
                 .and_then(|id| index.state.devices.get(&id))
                 .map(|device| device.name.as_str());
@@ -847,6 +853,7 @@ impl Outbox {
                 Some(_) => "a device",
                 None => "its device",
             };
+            let first = index.first_in_line(thread).map(|first| first.id);
             let worker_online = worker.is_some_and(|id| index.device(id).is_online());
             for message in held {
                 seen_ids.insert(message.id);
@@ -855,32 +862,34 @@ impl Outbox {
                     its.filter(|its| its.suspended.is_some())
                 };
                 let writer = message.writer().and_then(is_out);
-                let waits = if message.not_sent.is_some() {
+                let waits_for = if message.not_sent.is_some() {
                     None
                 } else if let Some(writer) = writer.filter(|_| is_online) {
-                    Some(format!("Waiting for {}", writer.name))
+                    Some(writer.name.clone())
                 } else if !is_online {
-                    Some(format!("Waiting for {gateway}"))
+                    Some(gateway.to_owned())
                 } else if !worker_online {
-                    Some(format!(
-                        "Waiting for {}",
-                        worker_name.unwrap_or(some_device)
-                    ))
+                    Some(worker_name.unwrap_or(some_device).to_owned())
                 } else {
                     None
                 };
+                let busy = is_online
+                    && worker_online
+                    && writer.is_none()
+                    && message.edits.is_empty()
+                    && message.not_sent.is_none();
+                let is_first = first == Some(message.id);
+                let handed_to = worker_name.filter(|_| busy && is_first && starting.is_none());
                 rows.push(Row {
                     id: message.id,
                     at_ms: message.at_ms,
                     queued: false,
                     starts: false,
                     goes_back: false,
-                    busy: is_online
-                        && worker_online
-                        && writer.is_none()
-                        && message.edits.is_empty()
-                        && message.not_sent.is_none(),
-                    waits,
+                    busy,
+                    waits_for,
+                    handed_to: handed_to.map(str::to_owned),
+                    is_only_here: false,
                     not_sent: message.not_sent.clone(),
                     held: !message.edits.is_empty(),
                     from: message.from.clone(),
@@ -902,9 +911,9 @@ impl Outbox {
                 starts: unsent.starts().is_some(),
                 goes_back: unsent.starts().is_some_and(was_typed_as_new),
                 busy: unsent.now.is_going || unsent.now.arrived_ms.is_some(),
-                waits: who
-                    .filter(|_| unsent.not_sent.is_none())
-                    .map(|who| format!("Waiting for {who}")),
+                waits_for: who.filter(|_| unsent.not_sent.is_none()).map(str::to_owned),
+                handed_to: None,
+                is_only_here: unsent.now.arrived_ms.is_none(),
                 not_sent: unsent.not_sent.as_ref().map(NotSent::why),
                 held: unsent.is_held(),
                 from: None,

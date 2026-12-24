@@ -664,6 +664,10 @@ impl Board {
         self.cut_off_since_ms().map(query::as_of)
     }
 
+    pub fn has_lost_its_gateway(&self) -> bool {
+        self.is_away
+    }
+
     pub fn cut_off_since_ms(&self) -> Option<u64> {
         let is_old = self.is_away && self.heard_ms > 0;
         is_old.then_some(self.heard_ms)

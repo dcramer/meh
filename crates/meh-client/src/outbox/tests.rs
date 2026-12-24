@@ -1080,12 +1080,14 @@ fn a_row_says_whom_it_waits_for() {
     let waits = |trial: &Trial, is_online| {
         let index = &trial.bench.index;
         let rows = trial.outbox.rows(thread, index, "atlas", is_online);
-        rows[0].waits.clone()
+        rows[0].waits_for.clone()
     };
     trial.only(WRITTEN);
     assert_eq!(waits(&trial, true), None, "it's only just been sent");
+    let row = trial.row(thread);
+    assert_eq!((row.handed_to, row.is_only_here), (None, true));
     trial.outbox.went(id, Outcome::Unsure, WRITTEN);
-    let atlas = Some("Waiting for atlas".to_owned());
+    let atlas = Some("atlas".to_owned());
     assert_eq!(waits(&trial, true), atlas);
     assert_eq!(waits(&trial, false), atlas);
     let archived = NotSent::Archived;
@@ -1400,10 +1402,35 @@ fn a_message_goes_to_the_gateway_while_its_threads_device_is_off() {
         .rows(thread, &trial.bench.index, "maximus", true);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, id);
-    assert_eq!(rows[0].waits.as_deref(), Some("Waiting for MacBookPro"));
+    assert_eq!(rows[0].waits_for.as_deref(), Some("MacBookPro"));
+    assert_eq!((&rows[0].handed_to, rows[0].is_only_here), (&None, false));
 
     let index = &mut trial.bench.index;
     index.workers.get_mut(&worker).unwrap().online = true;
+    let row = trial.row(thread);
+    assert_eq!(row.handed_to.as_deref(), Some("MacBookPro"));
+    let ahead = MessageId::made_at(1);
+    let index = &mut trial.bench.index;
+    let its = index.held_messages.get_mut(&thread).unwrap();
+    its.insert(0, held(thread, ahead, "A long one"));
+    let handed = |trial: &Trial| {
+        let rows = trial.outbox.rows(thread, &trial.bench.index, "atlas", true);
+        rows.into_iter()
+            .map(|row| row.handed_to.is_some())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        handed(&trial),
+        [true, false],
+        "only the first is on its way"
+    );
+    let index = &mut trial.bench.index;
+    let its = index.held_messages.get_mut(&thread).unwrap();
+    its[0].edits.insert(edit());
+    assert_eq!(handed(&trial), [false, false], "yours waits for your edit");
+    let index = &mut trial.bench.index;
+    index.held_messages.get_mut(&thread).unwrap().remove(0);
+    let index = &mut trial.bench.index;
     let its = index.held_messages.get_mut(&thread).unwrap();
     its[0].by = Some(worker);
     let device = index.state.devices.get_mut(&worker).unwrap();
@@ -1411,7 +1438,7 @@ fn a_message_goes_to_the_gateway_while_its_threads_device_is_off() {
     let rows = trial
         .outbox
         .rows(thread, &trial.bench.index, "maximus", true);
-    assert_eq!(rows[0].waits.as_deref(), Some("Waiting for MacBookPro"));
+    assert_eq!(rows[0].waits_for.as_deref(), Some("MacBookPro"));
     assert!(!rows[0].busy);
 
     let sender = Sender {
@@ -1425,8 +1452,8 @@ fn a_message_goes_to_the_gateway_while_its_threads_device_is_off() {
     let rows = trial
         .outbox
         .rows(thread, &trial.bench.index, "maximus", true);
-    let waits = rows[0].waits.as_deref();
-    assert_eq!(waits, Some("Waiting for MacBookPro"), "its device is out");
+    let waits_for = rows[0].waits_for.as_deref();
+    assert_eq!(waits_for, Some("MacBookPro"), "its device is out");
     assert_eq!(rows[0].from, Some(sender));
 }
 
@@ -1489,15 +1516,15 @@ fn a_thread_the_gateway_keeps_until_it_can_start_is_listed_in_every_app() {
     assert_eq!(shown.summary.title, "Fix the race");
     let row = trial.row(thread);
     assert_eq!((row.id, row.busy, row.goes_back), (id, false, false));
-    assert_eq!(row.waits.as_deref(), Some("Waiting for a device"));
+    assert_eq!(row.waits_for.as_deref(), Some("a device"));
 
     let here = trial.gateway();
     let named = Where::Computer { id: here };
     for (on, placed_on) in [(named, None), (Where::Anywhere, Some(here))] {
         let its = trial.bench.index.starting.get_mut(&thread).unwrap();
         (its.start.on, its.on) = (on, placed_on);
-        let waits = trial.row(thread).waits;
-        assert_eq!(waits.as_deref(), Some("Waiting for atlas"));
+        let waits_for = trial.row(thread).waits_for;
+        assert_eq!(waits_for.as_deref(), Some("atlas"));
     }
 
     let messages = trial.bench.index.held_messages.get_mut(&thread).unwrap();

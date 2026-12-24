@@ -48,10 +48,15 @@ const happens = ({ events, summary }: Scene, what: string) => {
   return `meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify(summaryAfter(summary, event))} })`;
 };
 const unsent = [
-  { id: "u1", content: [{ type: "text", text: "Now run the whole suite a hundred times." }], waits: "Waiting for atlas", not_sent: null },
-  { id: "u2", content: [{ type: "image", mime: "image/svg+xml", data: { blob: "blob-screen-1", bytes: 1 } }, { type: "text", text: "And make it look like this." }], waits: null, not_sent: "There's a newer message." },
-].map((message) => ({ ...message, at_ms: NOW, queued: false, starts: false, goes_back: false, busy: false }));
+  { id: "u1", content: [{ type: "text", text: "Now run the whole suite a hundred times." }], waits_for: "atlas", not_sent: null },
+  { id: "u2", content: [{ type: "image", mime: "image/svg+xml", data: { blob: "blob-screen-1", bytes: 1 } }, { type: "text", text: "And make it look like this." }], waits_for: null, not_sent: "There's a newer message." },
+].map((message) => ({ ...message, at_ms: NOW, queued: false, starts: false, goes_back: false, busy: false, handed_to: null, is_only_here: false }));
 const send = `meh.hear({ tell: "sending", messages: ${JSON.stringify(unsent)} })`;
+
+const IS_OFF = `meh.hear({ tell: "absent", thread: THREAD, absent: { name: "atlas", why: "offline", since_ms: ${NOW - 8 * 60_000} } });`;
+const oneSent = (more: object) => `meh.hear({ tell: "sending", messages: ${JSON.stringify([{ ...unsent[0], held: false, from: null, handed_to: null, is_only_here: false, ...more }])} });`;
+const waitsForIt = oneSent({});
+const isSentThere = oneSent({ busy: true, waits_for: null, handed_to: "atlas" });
 
 const OPEN_QUEUE = `document.querySelector(".tray-line").click();`;
 
@@ -151,6 +156,12 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "plan-paused", scene: "queue", height: 900, inset: 96, joined: true, do: "PAUSED" },
   { name: "plan-background", scene: "queue", height: 900, inset: 96, joined: true, do: "BACKGROUND" },
   { name: "unsent", scene: "finished", height: 700, inset: 96, joined: true, do: send },
+  { name: "device-off", scene: "finished", height: 560, inset: 96, joined: true, do: IS_OFF },
+  { name: "device-off-waits", scene: "finished", height: 560, inset: 96, joined: true, do: `${IS_OFF} ${waitsForIt}` },
+  { name: "device-off-phone", scene: "finished", height: 560, inset: 8, platform: "mobile", do: IS_OFF },
+  { name: "device-off-waits-phone", scene: "finished", height: 560, inset: 8, platform: "mobile", do: `${IS_OFF} ${waitsForIt}` },
+  { name: "device-off-sheet-phone", scene: "finished", height: 560, inset: 8, platform: "mobile", do: `${IS_OFF} ${waitsForIt} await new Promise(requestAnimationFrame); ${OPEN_QUEUE}` },
+  { name: "silent-phone", scene: "finished", height: 560, inset: 8, platform: "mobile", do: `${isSentThere} await new Promise(requestAnimationFrame); passes(5000);` },
   { name: "unsent-queue", scene: "queue", height: 900, inset: 96, joined: true, do: send },
   { name: "waiting", scene: "waiting", height: 760 },
   { name: "starting", scene: "starting", height: 560 },

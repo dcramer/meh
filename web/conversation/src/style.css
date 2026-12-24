@@ -559,6 +559,13 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
 
 .tray { position: fixed; bottom: calc(var(--inset) + var(--gap)); left: calc(var(--margin) - var(--bleed)); right: calc(var(--margin) - var(--bleed)); z-index: 3; display: flex; flex-direction: column; max-width: calc(var(--reading) + 2 * var(--bleed)); max-height: 45vh; margin: 0 auto; padding: 6px; border-radius: var(--corner-frame); background: var(--raise); font-size: var(--control); }
 [data-joined] .tray { border-radius: var(--corner-frame) var(--corner-frame) 0 0; }
+.tray.alone { bottom: calc(var(--inset) + 8px); border-radius: var(--corner-frame); }
+.tray.alone > .tray-line { display: none; }
+.tray-reason { flex: none; display: flex; padding: 6px calc(var(--bleed) - 6px); line-height: 20px; color: var(--quiet); }
+.tray-reason[hidden] { display: none; }
+.tray-reason > .mark { flex: none; display: grid; place-items: center; width: var(--mark); height: 20px; margin-right: calc(var(--indent) - var(--mark)); }
+.tray-reason p { text-wrap: pretty; }
+.tray-reason p:first-child { color: var(--text); }
 .tray-line { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 calc(var(--bleed) - 6px); border-radius: var(--corner-frame); }
 .tray-line > .mark { flex: none; display: grid; place-items: center; width: var(--mark); margin-right: calc(var(--indent) - var(--mark)); }
 .tray-line > .is-opens { margin: 0; }
@@ -583,6 +590,7 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line) { opacit
 .tray-words { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; padding: 5px 8px 5px 0; }
 .tray-said, .tray-note { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tray-said { color: var(--text); }
+.tray > ul .explained { display: none; }
 .tray-said:empty, .tray-note:empty { display: none; }
 .tray-note { flex: none; max-width: 50%; font-size: 12px; line-height: 18px; color: var(--quiet); }
 .tray-actions { display: flex; gap: 2px; padding: 1px 5px 1px 0; border-radius: 0 var(--corner-control) var(--corner-control) 0; }

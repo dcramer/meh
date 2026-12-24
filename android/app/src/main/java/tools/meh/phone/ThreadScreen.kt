@@ -37,7 +37,6 @@ fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Tr
     val livesAway = if (info != null && !info.bool("is_there")) {
         "${info.str("worker_name")} is ${info.str("worker_state").lowercase()}, and this conversation lives there"
     } else null
-    val away = if (waiting != "offline" && livesAway != null) "$livesAway." else null
     DisposableEffect(choosing) { onDispose { choosing.pane = null } }
     BackHandler(gateway.canDismiss && !LocalCovered.current) { gateway.ask("dismiss") }
 
@@ -61,15 +60,6 @@ fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Tr
                     NextBar(gateway.info(next)?.str("title").orEmpty(), column) {
                         gateway.answered.remove(thread)
                         trail.open(next)
-                    }
-                }
-                if (away != null) {
-                    Row(
-                        Modifier.padding(horizontal = column.margin, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon("unplug")
-                        Text(away, style = Type.control, color = look.quiet)
                     }
                 }
                 if (info != null && !info.isNull("usage_says")) {

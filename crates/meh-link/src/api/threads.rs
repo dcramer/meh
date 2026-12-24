@@ -1,6 +1,6 @@
 use super::{
-    Drew, Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Input, Listed, Open, PutAway, Said,
-    ScreenRef, StartThread, SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
+    Drew, Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Index, Input, Listed, Open, PutAway,
+    Said, ScreenRef, StartThread, SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
     endpoint::{Live, Means, Passed, endpoint},
     for_thread,
 };
@@ -537,6 +537,19 @@ impl HeldMessage {
 
     pub fn may_go(&mut self) {
         (self.not_sent, self.why) = (None, None);
+    }
+}
+
+impl Index {
+    pub fn is_kept_back(&self, its: &HeldMessage) -> bool {
+        let writer = its.writer().map(|by| self.state.devices.get(&by));
+        writer.is_some_and(|by| by.is_none_or(|by| by.suspended.is_some()))
+    }
+
+    pub fn first_in_line(&self, thread: ThreadId) -> Option<&HeldMessage> {
+        let mut all = self.held_messages.get(&thread)?.iter();
+        let first = all.find(|its| its.why.is_none() && !self.is_kept_back(its))?;
+        first.edits.is_empty().then_some(first)
     }
 }
 

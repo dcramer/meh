@@ -48,7 +48,7 @@ drops of 30 seconds. Only what has to be live may stop: a terminal, a screen, a 
 | **What was here before** | Drawn from this device within 100 ms, also after a restart. The new answer replaces it in place | `Board::shows`, held by the view as a `LiveQuery`, or `Copies` for a conversation. Never fetched or kept by the view itself |
 | **What never was** | It says it's loading once 400 ms have passed. It never looks empty | `Shows::NotYet` |
 | **What couldn't come** | It says why. What was there stays | `Shows::Not`, or `Fresh::Failed` beside what's there |
-| **What may be old** | On the desktop, the sidebar says for how long the gateway has been away, and no view says it again. On phones, the view says how old it is | `Board::cut_off_since_ms`, `Fresh::AsOf` |
+| **What may be old** | On the desktop, the sidebar says for how long the gateway has been away, and a conversation says so only when a message is on this device alone. On phones, the view says how old it is | `Board::cut_off_since_ms`, `Fresh::AsOf` |
 | **What someone is writing** | On disk as it's typed, with what's attached, until it's sent. Never cleared to make room | `Drafts`, through `Board::types` and `attaches`. Never only in the text box |
 | **What someone does** | Shown at once, and on disk until the gateway has it. If it can't wait, it says so and keeps the words | `Board::tell` and `change` |
 | **Coming back** | Each view asks again by itself, also after a drop too short to mention | `Board::shows` does it for what's drawn. `Queries::is_back` counts as a new connection, not the status people see |

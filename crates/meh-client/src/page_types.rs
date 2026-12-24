@@ -1,6 +1,7 @@
 mod looks;
 
 use crate::{
+    absent::{Absent, Why},
     board::Ended,
     column::Column,
     corners::{Bubble, Corners},
@@ -550,7 +551,9 @@ fn tells() -> String {
         starts: false,
         goes_back: true,
         busy: false,
-        waits: None,
+        waits_for: None,
+        handed_to: Some("text".into()),
+        is_only_here: true,
         not_sent: Some("text".into()),
         held: true,
         from: Some(Sender {
@@ -561,6 +564,11 @@ fn tells() -> String {
     };
     let (row, content) = (&row, &content[..]);
     let messages = &[Item { row, content }];
+    let absent = Absent {
+        name: "text".into(),
+        why: Why::Offline,
+        since_ms: Some(1),
+    };
     let printed = Printed::new("text", "text", Some(1));
     let (look, seq) = (&Look::of(Theme::System, true), 1);
     let every = [
@@ -613,6 +621,10 @@ fn tells() -> String {
         Tells::Subthreads {
             thread,
             now: subthreads,
+        },
+        Tells::Absent {
+            thread,
+            absent: Some(&absent),
         },
         Tells::Held {
             thread,

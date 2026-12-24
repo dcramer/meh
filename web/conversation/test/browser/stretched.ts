@@ -2,7 +2,7 @@ import type { Scene } from "../../dev/scenes.ts";
 
 const LONG = "crates/meh_authentication_service/src/refresh_tokens/SingleFlightRefreshCoordinator.generated.test.tsx";
 const LONG_NAME = "the-old-laptop-in-the-office";
-const WRITTEN = new Set(["title", "text", "question", "answer", "choices", "subject", "summary", "note", "why", "helper", "path", "asks", "trouble", "waits", "not_sent"]);
+const WRITTEN = new Set(["title", "text", "question", "answer", "choices", "subject", "summary", "note", "why", "helper", "path", "asks", "trouble", "waits", "waits_for", "not_sent"]);
 const NOT_WORDS = new Set(["data", "html", "result", "id", "thread"]);
 
 const longer = (key: string, its: unknown) => (key === "device" && typeof its === "string" ? LONG_NAME : stretch(its, WRITTEN.has(key)));

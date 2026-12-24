@@ -7,7 +7,7 @@ import { atRest } from "./rest.ts";
 const host = hostForTests();
 
 const DEVICE = "01JDEVICE00000000000000002";
-const message = (id: string, text: string, more: object = {}) => ({ id, at_ms: NOW, queued: false, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, held: false, from: null, content: [{ type: "text", text }], ...more });
+const message = (id: string, text: string, more: object = {}) => ({ id, at_ms: NOW, queued: false, starts: false, goes_back: false, busy: true, waits_for: null, handed_to: null, is_only_here: false, not_sent: null, held: false, from: null, content: [{ type: "text", text }], ...more });
 const send = (tab: Tab, ...sent: object[]) => tab.run(`meh.hear({ tell: "sending", messages: ${JSON.stringify(sent)} }); await new Promise(requestAnimationFrame)`);
 const said = (seq: number, id: string, text: string, more: object = {}) => ({ seq, at_ms: NOW, kind: "user_message", id, device: DEVICE, content: [{ type: "text", text }], ...more });
 const last = async (tab: Tab) => (await calls(tab)).filter(({ call }) => !["closable", "queues"].includes(call)).at(-1) as { call: string; message?: string; text?: string };
@@ -59,7 +59,7 @@ test("what the log already has isn't shown again, whichever comes first", async 
   const { tab, scene } = await host.open("finished");
   const seq = scene.events.length + 1;
   await tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify(said(seq, "a", "Once only"))}, summary: ${JSON.stringify({ ...scene.summary, seq })} })`);
-  await send(tab, message("a", "Once only"), message("b", "Once only", { waits: "Waiting for atlas", starts: true }));
+  await send(tab, message("a", "Once only"), message("b", "Once only", { waits_for: "atlas", starts: true }));
   assert.equal(times(await seen(tab, "body"), "Once only"), 1);
 });
 
@@ -75,7 +75,7 @@ test("while the agent works, a message on its way waits in the tray and can't be
 
 test("a message that waits says for whom, and can be changed or deleted", async () => {
   const { tab } = await host.open("finished");
-  const waiting = message("a", "Now teh tests", { busy: false, waits: "Waiting for atlas" });
+  const waiting = message("a", "Now teh tests", { busy: false, waits_for: "atlas" });
   await send(tab, waiting);
   assert.equal(await seen(tab, ".sending"), "");
   assert.match(await seen(tab, ".tray"), /^Now teh tests\s+Waiting for atlas$/);
@@ -123,7 +123,7 @@ test("a thread that didn't start and was made elsewhere is changed where it is",
 
 test("a message that lands in the queue while it's open stays open", async () => {
   const { tab, scene } = await host.open("running");
-  await send(tab, message("a", "And one more thing", { busy: false, waits: "Waiting for atlas" }));
+  await send(tab, message("a", "And one more thing", { busy: false, waits_for: "atlas" }));
   await press(tab, "Edit");
   const editing = "return document.querySelectorAll('.tray textarea').length";
   const seq = scene.events.length + 1;
@@ -137,11 +137,85 @@ test("what an agent wrote stays out of the tray while it waits, and names it whi
   const { tab } = await host.open("finished");
   const from = { thread: "01JTHREAD0000000000000PAR1", title: "Parent" };
   const words = 'From the thread "Parent", not the person:\n\nUse the small model';
-  await send(tab, message("a", words, { from, busy: false, waits: "Waiting for atlas" }));
+  await send(tab, message("a", words, { from, busy: false, waits_for: "atlas" }));
   assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
   await send(tab, message("a", words, { from, busy: false, not_sent: "It couldn't be sent." }));
   assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
   await send(tab, message("a", words, { from }));
   assert.match(await seen(tab, ".sending"), /From\s+Parent/);
   assert.deepEqual(tab.errors, []);
+});
+
+const absent = (tab: Tab, thread: string, now: object | null) => tab.run(`meh.hear({ tell: "absent", thread: ${JSON.stringify(thread)}, absent: ${JSON.stringify(now)} }); await new Promise(requestAnimationFrame)`);
+const offline = { name: "maximus", why: "offline", since_ms: null };
+
+test("above the queue it says why nothing goes out, and says it once", async () => {
+  const { tab, scene } = await host.open("finished");
+  await absent(tab, scene.thread, offline);
+  assert.match(await seen(tab, ".tray"), /^maximus is offline\s+What you send goes out when it's back\.$/);
+  assert.deepEqual((await calls(tab)).filter(({ call }) => call === "queues"), [], "there's no queue");
+  await send(tab, message("a", "Go ahead", { busy: false, waits_for: "maximus" }));
+  assert.match(await seen(tab, ".tray"), /^maximus is offline\s+This goes out when it's back\. You can close the app\.\s+Go ahead$/);
+  assert.equal(await seen(tab, ".sending"), "", "it isn't in the conversation");
+  await absent(tab, scene.thread, null);
+  await send(tab);
+  assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a message only this device has says so while the gateway is away", async () => {
+  const { tab, scene } = await host.open("finished");
+  const away = { name: "atlas", why: "cant_reach_gateway", since_ms: null };
+  await absent(tab, scene.thread, away);
+  assert.equal(await seen(tab, ".tray"), "", "nothing waits for it");
+  await send(tab, message("a", "Go ahead", { busy: false, waits_for: "atlas", is_only_here: true }));
+  assert.match(await seen(tab, ".tray"), /^Can't reach atlas\s+Your message is only on this device until you're connected\./);
+});
+
+test("a message its device doesn't answer for moves to the queue, and back once it does", async () => {
+  const { tab } = await host.open("finished");
+  await send(tab, message("a", "Go ahead", { handed_to: "maximus" }));
+  assert.match(await seen(tab, ".sending"), /Go ahead/);
+  assert.equal(await seen(tab, ".tray"), "");
+  await tab.run("passes(5000)");
+  assert.match(await seen(tab, ".tray"), /^maximus isn't answering\s+Still trying\. Your message is saved\.\s+Go ahead$/);
+  assert.equal(await seen(tab, ".sending"), "");
+  await send(tab);
+  assert.equal(await seen(tab, ".tray"), "");
+  assert.deepEqual(tab.errors, []);
+});
+
+test("what's behind a message its device doesn't answer for moves along, in order", async () => {
+  const { tab } = await host.open("finished");
+  const content = [{ type: "image", mime: "image/svg+xml", data: { blob: "blob-screen-1", bytes: 1 } }];
+  await send(tab, message("a", "Go ahead", { handed_to: "maximus" }), message("b", "", { content }), message("c", "Then stop"));
+  await tab.run("passes(5000)");
+  assert.match(await seen(tab, ".tray"), /isn't answering[^]*Go ahead[^]*1 image[^]*Then stop$/);
+  assert.equal(await seen(tab, ".sending"), "");
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a message that waits for another device still says so", async () => {
+  const { tab, scene } = await host.open("finished");
+  await absent(tab, scene.thread, offline);
+  await send(tab, message("a", "Go ahead", { busy: false, waits_for: "borealis" }));
+  assert.match(await seen(tab, ".tray"), /^maximus is offline\s+What you send goes out when it's back\.\s+Go ahead\s+Waiting for borealis$/);
+});
+
+test("one with a picture may take longer than that", async () => {
+  const { tab } = await host.open("finished");
+  const content = [{ type: "image", mime: "image/svg+xml", data: { blob: "blob-screen-1", bytes: 1 } }];
+  await send(tab, message("a", "", { handed_to: "maximus", content }));
+  await tab.run("passes(5000)");
+  assert.equal(await seen(tab, ".tray"), "");
+});
+
+test("on a phone the line stands alone until something waits", async () => {
+  const { tab, scene } = await host.open("finished", { platform: "mobile", width: 360 });
+  const summary = () => tab.run("return document.querySelector('.tray-line').checkVisibility()");
+  await absent(tab, scene.thread, offline);
+  assert.equal(await summary(), false);
+  await send(tab, message("a", "Go ahead", { busy: false, waits_for: "maximus" }));
+  assert.equal(await summary(), true);
+  assert.match(await seen(tab, ".tray"), /^maximus is offline\s+This goes out when it's back\. You can close the app\.\s+1 queued/);
 });
