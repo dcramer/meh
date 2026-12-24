@@ -108,4 +108,5 @@ pub fn show(view: &mut View) {
     programs::follow(view);
     updates::changed(view);
     todos::follow(view, now_ms());
+    views::show(view);
 }

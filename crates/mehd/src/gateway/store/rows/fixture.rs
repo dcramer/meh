@@ -108,6 +108,7 @@ pub fn fill(path: &Path, those: &[Those]) {
     let last_here = json!({"thread": those[0].thread, "device": those[0].device, "at_ms": 1});
     for (kind, id, held) in [
         (KeptKind::LastHere, "last", last_here),
+        (KeptKind::PanelsOpened, "panels", json!(["terminal"])),
         (KeptKind::Notifications, "seen", json!(1)),
         (KeptKind::Notifications, "cleared", json!(1)),
         (KeptKind::Todos, "all", wanted.collect()),

@@ -163,6 +163,12 @@ pub struct Index {
         skip_serializing_if = "Option::is_none"
     )]
     pub views: Option<Vec<views::Place>>,
+    #[serde(
+        default,
+        deserialize_with = "meh_proto::readable::if_known",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub panels_opened: Option<Vec<String>>,
     #[serde(default)]
     pub models: agents::Models,
     #[serde(
@@ -591,6 +597,7 @@ impl Index {
             News::Flags { unread } => self.notifications.flags = unread,
             News::LastHere { last_here } => self.last_here = last_here,
             News::SlowMove { slow_move } => self.slow_move = slow_move,
+            News::PanelsOpened { newest_first } => self.panels_opened = Some(newest_first),
             News::NotOnTheList { .. }
             | News::Alert { .. }
             | News::SignInAlert { .. }
@@ -783,6 +790,9 @@ pub enum News {
     },
     SlowMove {
         slow_move: Option<moving::SlowMove>,
+    },
+    PanelsOpened {
+        newest_first: Vec<String>,
     },
     Moved {
         to: Box<Moved>,

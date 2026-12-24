@@ -2,6 +2,7 @@ use super::*;
 use meh_link::api::{
     settings,
     threads::{ArchiveThread, ChooseModel, PinThread, ReadThread, RenameThread, StopThread},
+    views::NoteOpened,
 };
 use meh_proto::event::ModelChoice;
 
@@ -38,6 +39,11 @@ fn stop(number: u64) -> Change {
 fn archive(number: u64) -> Change {
     let thread = thread(number);
     Change::Thread(ArchiveThread { thread }.into())
+}
+
+fn opens(panel: &str) -> Change {
+    let panel = panel.to_owned();
+    Change::NoteOpened(NoteOpened { panel })
 }
 
 fn waiting(change: Change) -> Waiting {
@@ -171,6 +177,22 @@ fn what_waits_is_there_after_a_quit_and_what_only_made_sense_then_isnt() {
     }
     queue.flush();
     assert!(!file(&home).exists());
+}
+
+#[test]
+fn panels_opened_offline_are_told_in_order_later_also_after_a_quit() {
+    let home = meh_testing::Folder::new();
+    let mut queue = Queue::open(file(&home));
+    queue.add(waiting(opens("files")));
+    queue.add(waiting(opens("terminal")));
+    assert_eq!(queue.next(false, |_, _| false), []);
+    drop(queue);
+    let mut queue = Queue::open(file(&home));
+    for panel in ["files", "terminal"] {
+        let (number, change) = queue.sends_one();
+        assert_eq!(change, opens(panel));
+        queue.went(number, Ok(()));
+    }
 }
 
 #[test]

@@ -8,7 +8,7 @@ mod tests;
 mod trying;
 mod waiting;
 
-use crate::gateway::shared::api::Routes;
+use crate::gateway::{components::views::note_opened, shared::api::Routes};
 pub use trying::{reads_panel, tries_extension};
 
 pub fn routes() -> Routes {
@@ -17,6 +17,7 @@ pub fn routes() -> Routes {
         .while_wanted(looking::look_at_panel)
         .while_wanted(looking::look_at_page)
         .while_wanted(looking::look_at_settings)
+        .on(note_opened)
         .on(clicking::click_in_panel)
         .on(clicking::click_in_settings)
         .while_wanted(waiting::wait_for_views)

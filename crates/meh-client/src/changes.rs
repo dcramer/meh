@@ -7,7 +7,7 @@ use meh_link::{
         read_with,
         threads::{AsksAThread as _, PinThread},
         todos::{PutOff, Todo},
-        views::Place,
+        views::{NoteOpened, Place},
     },
     shared::State,
 };
@@ -33,6 +33,7 @@ pub enum Change {
     ClearNotifications(ClearNotifications),
     #[serde(alias = "put_off_sign_in")]
     PutOff(PutOff),
+    NoteOpened(NoteOpened),
 }
 
 impl Change {
@@ -44,6 +45,7 @@ impl Change {
             | Self::ReadNotifications(_)
             | Self::ClearNotifications(_)
             | Self::PutOff(_) => Lane::Notifications,
+            Self::NoteOpened(_) => Lane::Panels,
         }
     }
 
@@ -53,7 +55,8 @@ impl Change {
             Self::Settings(_)
             | Self::ReadNotifications(_)
             | Self::ClearNotifications(_)
-            | Self::PutOff(_) => true,
+            | Self::PutOff(_)
+            | Self::NoteOpened(_) => true,
             Self::SeeNotifications(_) => false,
         }
     }
@@ -72,6 +75,7 @@ impl Change {
             self,
             Self::Thread(ToThread::ReadThread(_) | ToThread::SeeInPanel(_))
                 | Self::SeeNotifications(_)
+                | Self::NoteOpened(_)
         )
     }
 
@@ -128,6 +132,7 @@ struct Real {
     settings: Option<Settings>,
     notifications: Option<Notifications>,
     todos: Option<Vec<Todo>>,
+    panels_opened: Option<Vec<String>>,
 }
 
 struct Settings {
@@ -230,6 +235,9 @@ impl Real {
         if let Some(todos) = self.todos.take() {
             index.todos = todos;
         }
+        if let Some(opened) = self.panels_opened.take() {
+            index.panels_opened = Some(opened);
+        }
     }
 
     fn lay(&mut self, index: &mut Index, change: &Change, at_ms: u64) -> bool {
@@ -248,6 +256,7 @@ impl Real {
                 true
             }
             Change::PutOff(asked) => self.put_off(index, asked),
+            Change::NoteOpened(asked) => self.note_opened(index, asked),
             Change::Thread(told) => self.tell(index, told, at_ms),
         }
     }
@@ -400,6 +409,18 @@ impl Real {
         true
     }
 
+    fn note_opened(&mut self, index: &mut Index, asked: &NoteOpened) -> bool {
+        let Some(opened) = &mut index.panels_opened else {
+            return false;
+        };
+        let before = opened.clone();
+        let has_changed = asked.is_newest_in(opened);
+        if has_changed {
+            self.panels_opened.get_or_insert(before);
+        }
+        has_changed
+    }
+
     fn see(&mut self, index: &mut Index, at_ms: u64) -> bool {
         let open = index.todos.iter().filter(|its| !its.is_put_off);
         let todo = open.map(|its| its.since_ms).max();
@@ -522,6 +543,7 @@ impl Change {
                 return "Couldn't mark those as read".into();
             }
             Self::PutOff(_) => return "Couldn't put that off".into(),
+            Self::NoteOpened(_) => return "Couldn't remember which panels you open".into(),
         };
         let listed = index.threads.get(&told.thread());
         let it = listed.map_or_else(
@@ -620,6 +642,25 @@ mod tests {
 
     fn pin(thread: ThreadId, pinned: bool) -> PinThread {
         PinThread { thread, pinned }
+    }
+
+    #[test]
+    fn a_panel_thats_opened_is_the_newest_at_once_unless_the_gateway_is_older() {
+        let mut app = App::new(Bench::new());
+        let opens = |panel: &str| {
+            let panel = panel.to_owned();
+            Change::NoteOpened(NoteOpened { panel })
+        };
+        assert_eq!(app.shown.add(opens("files"), NOW), None, "it's older");
+        let newest_first = vec!["terminal".to_owned()];
+        app.shown
+            .beneath(|index| index.apply(News::PanelsOpened { newest_first }));
+        assert_eq!(app.shown.add(opens("terminal"), NOW), None);
+        let number = app.shown.add(opens("files"), NOW).unwrap();
+        let shown = |app: &App| app.shown.panels_opened.clone().unwrap();
+        assert_eq!(shown(&app), ["files", "terminal"]);
+        assert!(app.shown.forget(number));
+        assert_eq!(shown(&app), ["terminal"]);
     }
 
     #[test]

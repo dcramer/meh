@@ -991,6 +991,11 @@ impl Hub {
         cx.notify();
     }
 
+    pub fn note_opened(&mut self, panel: &str, cx: &mut Context<Self>) {
+        self.board.note_opened(panel);
+        cx.notify();
+    }
+
     pub fn has_open(
         &mut self,
         window: WindowId,

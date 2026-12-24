@@ -50,6 +50,7 @@ kinds! {
     LeftoverAgents "leftover agents" Goes,
     MadeOn "made_on" Stays,
     Notifications "notifications" Goes,
+    PanelsOpened "panels_opened" Goes,
     Placed "placed" Goes,
     ProviderModels "provider_models" Goes,
     PullRequest "pr" Goes,

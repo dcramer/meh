@@ -41,6 +41,7 @@ pub fn adds(index: &mut Index) {
 }
 
 pub fn follows(index: &mut Index) {
+    index.panels_opened.get_or_insert_default();
     index.views = Some(index.state.views(&BTreeMap::new()));
 }
 

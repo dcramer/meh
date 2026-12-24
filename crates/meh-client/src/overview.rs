@@ -7,12 +7,13 @@ use meh_link::{
     api::{OnScreen, threads::ThingPage},
     shared::Profile,
 };
-use meh_proto::thing::Thing;
+use meh_proto::{thing::Thing, ui};
 
 pub const ASKS_BEFORE_THE_END: usize = 20;
 pub const NOTHING_YET: &str = "Nothing to look at yet.";
 pub const SEARCH: &str = "Search what it showed";
 const NEWEST: usize = 5;
+const BUTTONS: usize = 6;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -58,6 +59,29 @@ impl Row {
             Some(at_ms) => says(at_ms, now_ms()),
             None => "Live".to_owned(),
         }
+    }
+}
+
+pub struct Buttons<'a> {
+    pub panels: Vec<&'a ui::Tab>,
+    pub all: Option<String>,
+}
+
+pub fn buttons<'a>(tools: &[&'a ui::Tab], newest_first: &[String]) -> Buttons<'a> {
+    if tools.len() <= BUTTONS {
+        let panels = tools.to_vec();
+        return Buttons { panels, all: None };
+    }
+    let mut by_use: Vec<_> = (0..tools.len()).collect();
+    by_use.sort_by_key(|at| {
+        let last = newest_first.iter().position(|id| *id == tools[*at].id);
+        last.unwrap_or(newest_first.len())
+    });
+    by_use.truncate(BUTTONS - 1);
+    by_use.sort_unstable();
+    Buttons {
+        panels: by_use.into_iter().map(|at| tools[at]).collect(),
+        all: Some(format!("All {}", tools.len())),
     }
 }
 
@@ -203,5 +227,39 @@ mod tests {
         assert_eq!(page("acme.dev"), "");
         assert_eq!(about(&drawing(1)), Kind::Drawing.word());
         assert_eq!(shown_by(None), "From The agent");
+    }
+
+    #[test]
+    fn up_to_six_panels_are_buttons_and_of_more_the_five_used_last() {
+        let tabs = |ids: &str| {
+            let tabs = ids.chars().map(|id| ui::Tab {
+                id: id.to_string(),
+                ..ui::Tab::default()
+            });
+            tabs.collect::<Vec<_>>()
+        };
+        let shown = |all: &str, newest_first: &str| {
+            let all = tabs(all);
+            let newest_first: Vec<_> = newest_first.chars().map(String::from).collect();
+            let Buttons { panels, all } = buttons(&all.iter().collect::<Vec<_>>(), &newest_first);
+            let panels: String = panels.iter().map(|its| its.id.as_str()).collect();
+            (panels, all.unwrap_or_default())
+        };
+        let of = |panels: &str, all: &str| (panels.to_owned(), all.to_owned());
+        assert_eq!(shown("", "a"), of("", ""));
+        assert_eq!(shown("abcdef", "f"), of("abcdef", ""));
+        assert_eq!(shown("abcdefg", ""), of("abcde", "All 7"));
+        assert_eq!(shown("abcdefg", "g"), of("abcdg", "All 7"));
+        assert_eq!(shown("abcdefg", "ag"), of("abcdg", "All 7"), "a had one");
+        assert_eq!(
+            shown("abcdefg", "zdeag"),
+            of("abdeg", "All 7"),
+            "z isn't here"
+        );
+        assert_eq!(
+            shown("abcdefg", "fbdeag"),
+            of("abdef", "All 7"),
+            "not g now"
+        );
     }
 }

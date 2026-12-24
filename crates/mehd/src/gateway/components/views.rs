@@ -1,3 +1,7 @@
+mod opened;
+
+pub use opened::{note_opened, show};
+
 use crate::{
     gateway::{
         GatewayError, Result, Step, View,

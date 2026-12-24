@@ -33,6 +33,7 @@ pub enum Lane {
     Thread(ThreadId),
     Settings,
     Notifications,
+    Panels,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -258,7 +259,7 @@ impl Queue {
             .iter()
             .filter_map(|waiting| match waiting.change.lane() {
                 Lane::Thread(thread) => Some(thread),
-                Lane::Settings | Lane::Notifications => None,
+                Lane::Settings | Lane::Notifications | Lane::Panels => None,
             })
     }
 
@@ -287,6 +288,7 @@ pub fn send(change: Change, link: &Link) -> Asked<()> {
         Change::ReadNotifications(asked) => link.set(asked),
         Change::ClearNotifications(asked) => link.set(asked),
         Change::PutOff(asked) => link.set(asked),
+        Change::NoteOpened(asked) => link.set(asked),
     }
 }
 

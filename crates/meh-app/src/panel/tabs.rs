@@ -75,6 +75,7 @@ impl Shell {
         if self.side.thread.is_none() {
             return;
         }
+        self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
         let known = self.side.plugin(id).cloned();
         let plugin = known.unwrap_or_else(|| self.not_heard_of_yet(id, cx));
         if let Some(url) = &plugin.url {
@@ -233,6 +234,9 @@ impl Shell {
         }
         let tab = self.side.tabs.open.iter().find(|tab| tab.key == *key);
         if let Some(tab) = tab.cloned() {
+            if let Key::Tool(id) = key {
+                self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
+            }
             self.open_tab(tab, window, cx);
         }
     }

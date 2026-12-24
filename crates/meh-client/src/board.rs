@@ -34,7 +34,7 @@ use meh_link::{
         threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
         todos,
         todos::PutOff,
-        views::BeingTried,
+        views::{BeingTried, NoteOpened},
         whats_new::SeeInPanel,
     },
     client::ClientError,
@@ -569,6 +569,14 @@ impl Board {
         self.notifications_change(Change::ClearNotifications(ClearNotifications { ids }));
     }
 
+    pub fn note_opened(&mut self, panel: &str) {
+        let opened = self.index.panels_opened.as_ref();
+        if opened.is_some_and(|opened| opened.first().is_none_or(|newest| newest != panel)) {
+            let panel = panel.to_owned();
+            self.notifications_change(Change::NoteOpened(NoteOpened { panel }));
+        }
+    }
+
     pub fn put_off(&mut self, what: todos::What) {
         self.notifications_change(Change::PutOff(PutOff { what }));
     }
@@ -603,6 +611,7 @@ impl Board {
             Change::ReadNotifications(_) => self.notifications_change(change),
             Change::ClearNotifications(its) => self.clear_notifications(its.ids),
             Change::PutOff(its) => self.put_off(its.what),
+            Change::NoteOpened(its) => self.note_opened(&its.panel),
         }
     }
 

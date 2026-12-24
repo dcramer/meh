@@ -165,6 +165,7 @@ impl Shell {
         let key = Key::Tool(id.clone());
         let is_open = self.side.tabs.open.iter().any(|tab| tab.key == key);
         let is_picked = self.side.tabs.at.as_ref() == Some(&key);
+        self.hub.update(cx, |hub, cx| hub.note_opened(&id, cx));
         match (is_open, is_picked) {
             (true, true) if self.is_side_open() => {}
             (true, true) => self.show_side(window, cx),

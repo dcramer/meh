@@ -229,6 +229,7 @@ fn index_with_everything() -> Index {
     all["state"]["no_push_relay"] = json!(true);
     all["state"]["no_basic_telemetry"] = json!(true);
     all["can_share"] = json!(true);
+    all["panels_opened"] = json!(["terminal"]);
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
         json!({"to": meh_proto::id::DeviceId::made_at(1), "name": "X", "since_ms": 1});
@@ -258,6 +259,7 @@ fn index_with_everything() -> Index {
             icons,
             drawings,
             views,
+            panels_opened,
             models,
             agent_sign_ins,
             connector_tools,

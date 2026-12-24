@@ -8,7 +8,7 @@ use meh_proto::{
     id::{ClickId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     readable::in_an_app,
-    ui::{Around, TERMINAL_PANEL, Tab, View},
+    ui::{Around, MEHS_PANELS, TERMINAL_PANEL, Tab, View},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -24,6 +24,7 @@ const PANELS_IN_ORDER: [&str; 5] = [
     "files",
 ];
 const SHORT: usize = 16;
+const MOST_OPENED: usize = 64;
 
 pub fn place_among_panels(id: &str) -> usize {
     let mut all = PANELS_IN_ORDER.iter();
@@ -151,6 +152,27 @@ pub struct GetPanels {
 }
 
 endpoint!(GetPanels: GET "/v2/threads/{thread}/tabs" (thread), Read => Panels);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteOpened {
+    pub panel: String,
+}
+
+endpoint!(NoteOpened: PUT "/v2/panels/{panel}/opened" (panel), Operate => ());
+
+impl NoteOpened {
+    pub fn is_newest_in(&self, opened: &mut Vec<String>) -> bool {
+        let is_a_panel =
+            MEHS_PANELS.contains(&self.panel.as_str()) || self.panel.parse::<ExtensionId>().is_ok();
+        if !is_a_panel || opened.first() == Some(&self.panel) {
+            return false;
+        }
+        opened.retain(|its| *its != self.panel);
+        opened.insert(0, self.panel.clone());
+        opened.truncate(MOST_OPENED);
+        true
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -553,5 +575,24 @@ mod tests {
                 assert_eq!(read.unwrap(), said);
             }
         }
+    }
+
+    #[test]
+    fn what_was_opened_last_comes_first_and_is_there_once() {
+        let mut opened = vec![];
+        let mut opens = |panel: &str| {
+            let panel = panel.to_owned();
+            NoteOpened { panel }.is_newest_in(&mut opened)
+        };
+        assert!(opens(TERMINAL_PANEL) && opens("files") && opens("own:toy"));
+        assert!(!opens("own:toy"), "it's the newest already");
+        assert!(!opens("Not a panel") && !opens(""));
+        assert!(opens(TERMINAL_PANEL));
+        assert_eq!(opened, [TERMINAL_PANEL, "own:toy", "files"]);
+        for at in 0..MOST_OPENED + 5 {
+            let panel = format!("panel-{at}");
+            assert!(NoteOpened { panel }.is_newest_in(&mut opened));
+        }
+        assert_eq!(opened.len(), MOST_OPENED);
     }
 }

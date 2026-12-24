@@ -65,7 +65,7 @@ use meh_link::{
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
-        views::{ClickInPanel, Clicked, Did, GetPanels, LookAtPanel, WaitForViews},
+        views::{ClickInPanel, Clicked, Did, GetPanels, LookAtPanel, NoteOpened, WaitForViews},
         whats_new::SeeInPanel,
     },
     archived::archived,
@@ -612,6 +612,16 @@ impl Mock {
                     next,
                     ..NotificationPage::default()
                 })
+            }
+            NoteOpened::NAME => {
+                let asked: NoteOpened = parse(body)?;
+                let mut newest_first = world.index.panels_opened.clone().unwrap_or_default();
+                if asked.is_newest_in(&mut newest_first) {
+                    let news = News::PanelsOpened { newest_first };
+                    world.index.apply(news.clone());
+                    world.broadcast(Told::News(news));
+                }
+                reply(&())
             }
             SeeNotifications::NAME => {
                 let at_ms = self.advance_clock(&mut world);

@@ -285,6 +285,7 @@ pub enum Kind {
     Themes,
     Skills,
     Pages(Point<Pixels>),
+    Panels(Point<Pixels>),
 }
 
 pub struct List {
@@ -921,7 +922,13 @@ impl Shell {
             return lines;
         }
         let mut lines = match typed.trim() {
-            "" if matches!(list.kind, Kind::Picker(_) | Kind::Pages(_)) => lines,
+            "" if matches!(
+                list.kind,
+                Kind::Picker(_) | Kind::Pages(_) | Kind::Panels(_)
+            ) =>
+            {
+                lines
+            }
             "" => only_likely(lines),
             typed => found(lines, typed),
         };
@@ -947,6 +954,7 @@ impl Shell {
             Kind::Themes => self.theme_lines(cx),
             Kind::Skills => self.skill_lines(cx),
             Kind::Pages(_) => self.page_lines(cx),
+            Kind::Panels(_) => self.panel_lines(cx),
         }
     }
 
@@ -1182,7 +1190,7 @@ impl Shell {
             Kind::Profiles if !lines.is_empty() => (px(400.), px(420.)),
             Kind::Profiles | Kind::Device => (px(320.), px(420.)),
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
-            Kind::Choices | Kind::Pages(_) => (px(300.), px(420.)),
+            Kind::Choices | Kind::Pages(_) | Kind::Panels(_) => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
             Kind::Habitats(_) | Kind::Channels => (px(310.), px(420.)),
             Kind::Themes => (themes::WIDTH, px(420.)),
@@ -1327,7 +1335,7 @@ impl Shell {
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),
-            Kind::Pages(at) => anchored()
+            Kind::Pages(at) | Kind::Panels(at) => anchored()
                 .position(*at)
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
@@ -1813,6 +1821,7 @@ impl Kind {
             Self::Profiles => "profiles",
             Self::Themes => "themes",
             Self::Pages(_) => "pages",
+            Self::Panels(_) => "panels",
             Self::Menu { of, .. } => (*of)?,
             Self::Picker(its) => return its.searches(),
             Self::Device

@@ -5,6 +5,7 @@ use self::work::Up;
 use crate::{
     look::{Look, MONO, look},
     names::Named as _,
+    over::{Kind, Line},
     shell::Shell,
     ui::{self, Ring as _},
 };
@@ -12,7 +13,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    overview::{self, NOTHING_YET, Row, icon_or_puzzle},
+    overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
     tabs::Tab,
     views::CHANGE,
     words,
@@ -26,20 +27,14 @@ use serde_json::Value;
 use std::fmt::Display;
 
 pub(super) const BESIDE_A_ROW: f32 = 8.;
+const ALL_PANELS: &str = "all-panels";
 
 impl Shell {
     pub fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let up = self.what_is_up(cx);
         let changes = self.that_opens(CHANGE, cx);
-        let has_a_place = |plugin: &&Plugin| {
-            plugin.below
-                || plugin.id == PULL_REQUEST_PANEL
-                || plugin.url.is_some()
-                || Some(&plugin.id) == changes.as_ref()
-        };
-        let others = self.side.there.tabs.iter().filter(|it| !has_a_place(it));
-        let (say, tools): (Vec<_>, Vec<_>) = others.partition(|it| it.glance.is_some());
-        let tools: Vec<_> = tools.into_iter().map(|it| render_button(it, cx)).collect();
+        let (say, tools) = self.without_a_place(changes.as_ref());
+        let tools = self.render_buttons(&tools, cx);
         let say: Vec<_> = say.into_iter().map(|it| render_glance(it, cx)).collect();
         let work = self.render_work(changes.as_deref(), cx);
         let running = self.render_running(&up, cx);
@@ -55,17 +50,15 @@ impl Shell {
             .px(px(16.))
             .pb(px(18.))
             .when(is_heard, |body| {
-                body.when(!tools.is_empty(), |body| {
-                    body.child(div().flex().flex_wrap().gap(px(6.)).children(tools))
-                })
-                .children(work)
-                .children(running)
-                .children(made)
-                .when(!say.is_empty(), |body| body.child(list(say)))
-                .when(is_empty, |body| {
-                    let nothing = ui::quiet(NOTHING_YET, cx);
-                    body.child(nothing.py(px(36.)).flex().justify_center())
-                })
+                body.children(tools)
+                    .children(work)
+                    .children(running)
+                    .children(made)
+                    .when(!say.is_empty(), |body| body.child(list(say)))
+                    .when(is_empty, |body| {
+                        let nothing = ui::quiet(NOTHING_YET, cx);
+                        body.child(nothing.py(px(36.)).flex().justify_center())
+                    })
             })
             .children(trouble.map(|trouble| ui::quiet(trouble, cx)));
         div()
@@ -84,6 +77,50 @@ impl Shell {
             )
             .children(self.render_details(&up, window, cx))
             .into_any_element()
+    }
+
+    fn without_a_place(&self, changes: Option<&String>) -> (Vec<&Plugin>, Vec<&Plugin>) {
+        let has_a_place = |plugin: &&Plugin| {
+            plugin.below
+                || plugin.id == PULL_REQUEST_PANEL
+                || plugin.url.is_some()
+                || Some(&plugin.id) == changes
+        };
+        let others = self.side.there.tabs.iter().filter(|it| !has_a_place(it));
+        others.partition(|it| it.glance.is_some())
+    }
+
+    fn render_buttons(&self, tools: &[&Plugin], cx: &mut Context<Self>) -> Option<Div> {
+        let opened = self.hub.read(cx).index.panels_opened.clone();
+        let Buttons { panels, all } = overview::buttons(tools, &opened.unwrap_or_default());
+        let mut its: Vec<_> = panels.into_iter().map(|it| render_tool(it, cx)).collect();
+        its.extend(all.map(|says| {
+            button(ALL_PANELS, "layout-grid", says, cx)
+                .relative()
+                .child(self.spots.record(ALL_PANELS.into()))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    let at = shell.spots.menu_from_the_left(ALL_PANELS);
+                    shell.show_list(Kind::Panels(at), window, cx);
+                }))
+                .into_any_element()
+        }));
+        let has_some = !its.is_empty();
+        has_some.then(|| div().flex().flex_wrap().gap(px(6.)).children(its))
+    }
+
+    pub fn panel_lines(&self, cx: &App) -> Vec<Line> {
+        let changes = self.that_opens(CHANGE, cx);
+        let (_, tools) = self.without_a_place(changes.as_ref());
+        let lines = tools.into_iter().map(|its| {
+            let id = its.id.clone();
+            Line {
+                icon: Some(ui::known_icon(&its.icon)),
+                ..Line::new(its.name.clone(), move |shell, window, cx| {
+                    shell.open_tool(&id, Value::Null, window, cx);
+                })
+            }
+        });
+        lines.collect()
     }
 
     fn render_made(&self, up: &[Up], cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -165,13 +202,22 @@ impl Shell {
     }
 }
 
-fn render_button(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
-    let look = look(cx);
+fn render_tool(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
     let id = plugin.id.clone();
+    let key = SharedString::from(format!("tool-{id}"));
+    button(key, icon_or_puzzle(&plugin.icon), plugin.name.clone(), cx)
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.open_tool(&id, Value::Null, window, cx);
+        }))
+        .into_any_element()
+}
+
+fn button(id: impl Into<ElementId>, icon: &str, name: String, cx: &App) -> Stateful<Div> {
+    let look = look(cx);
     div()
-        .id(SharedString::from(format!("tool-{id}")))
+        .id(id.into())
         .role(Role::Button)
-        .named(plugin.name.clone())
+        .named(name.clone())
         .tab_index(0)
         .flex()
         .flex_1()
@@ -187,16 +233,8 @@ fn render_button(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_2))
         .ring(look.focus)
-        .child(
-            ui::icon(icon_or_puzzle(&plugin.icon))
-                .size(px(14.))
-                .text_color(look.quiet),
-        )
-        .child(div().min_w_0().truncate().child(plugin.name.clone()))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.open_tool(&id, Value::Null, window, cx);
-        }))
-        .into_any_element()
+        .child(ui::icon(icon).size(px(14.)).text_color(look.quiet))
+        .child(div().min_w_0().truncate().child(name))
 }
 
 fn render_glance(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
