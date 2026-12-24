@@ -1,4 +1,4 @@
-use super::{Sandboxed, all_end, grounds, may_make_one, runners, who_works_in};
+use super::{Sandboxed, all_end, grounds, needs_a_sandbox, runners, who_works_in};
 use meh_proto::id::ThreadId;
 use mehd::{
     habitat::{
@@ -48,9 +48,7 @@ const BLOCKS: std::ops::Range<u16> = 30_000..49_152;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_program_that_wants_any_port_gets_one_of_its_rooms_from_every_shell() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     fs::write(its.work.join("listens.py"), LISTENS).unwrap();
     fs::write(its.work.join("all"), "it:\n\tpython3 listens.py\n").unwrap();
@@ -74,9 +72,7 @@ async fn a_program_that_wants_any_port_gets_one_of_its_rooms_from_every_shell() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_in_a_running_room_holds_a_port_that_no_program_took() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     let first = its.says("echo ${MEH_PORTS%%+*}").await;
     let first = first.trim().parse::<u16>().unwrap();
@@ -87,9 +83,7 @@ async fn nothing_in_a_running_room_holds_a_port_that_no_program_took() {
 #[tokio::test(flavor = "multi_thread")]
 async fn mehd_can_open_more_files_than_launchd_lets_it() {
     const OF_LAUNCHD: u64 = 256;
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let limit = getrlimit(Resource::Nofile);
     let current = Some(OF_LAUNCHD);
     setrlimit(Resource::Nofile, Rlimit { current, ..limit }).unwrap();
@@ -99,9 +93,7 @@ async fn mehd_can_open_more_files_than_launchd_lets_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_rooms_reach_neither_each_other_nor_each_others_door() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let (one, other) = (Sandboxed::new(), Sandboxed::new());
     let serves = "echo served > index.html
         nohup python3 -u -m http.server 0 --bind 127.0.0.1 > log 2>&1 &
@@ -127,9 +119,7 @@ async fn two_rooms_reach_neither_each_other_nor_each_others_door() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_room_has_its_door_at_the_same_port_after_mehd_restarts() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     let door = its.says("echo ${http_proxy##*:}").await;
     let port = door.trim().parse::<u16>().unwrap();
@@ -145,9 +135,7 @@ async fn a_room_has_its_door_at_the_same_port_after_mehd_restarts() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
     let guard = fs::read_dir(its.its.sockets()).unwrap().flatten();
@@ -169,9 +157,7 @@ async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn swift_runs_macros_also_when_xcode_starts_it_without_a_temporary_folder() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     fs::write(its.work.join("main.swift"), WITH_A_MACRO).unwrap();
     for swift in [
@@ -185,9 +171,7 @@ async fn swift_runs_macros_also_when_xcode_starts_it_without_a_temporary_folder(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_folder_a_room_cant_read_isnt_where_it_looks_for_programs() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     let hidden = its.folder.join("hidden");
     fs::create_dir(&hidden).unwrap();
@@ -201,9 +185,7 @@ async fn a_folder_a_room_cant_read_isnt_where_it_looks_for_programs() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn python_is_the_same_one_in_a_room_as_outside() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     let path = its.says("printf %s \"${PATH#*:}\"").await;
     fs::write(its.work.join("which.py"), WHICH_PYTHON).unwrap();
@@ -217,9 +199,7 @@ async fn python_is_the_same_one_in_a_room_as_outside() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_systems_git_knows_where_it_is_also_without_a_rooms_environment() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let git = "/usr/bin/git --version";
     let outside = Command::new("/bin/sh").args(["-c", git]).output().unwrap();
     let version = String::from_utf8(outside.stdout).unwrap();
@@ -231,9 +211,7 @@ async fn the_systems_git_knows_where_it_is_also_without_a_rooms_environment() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_room_starts_also_if_mehd_is_a_link_that_leads_over_another() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     let built = Path::new(env!("CARGO_BIN_EXE_mehd")).parent().unwrap();
     symlink(built, its.folder.join("built")).unwrap();
@@ -257,9 +235,7 @@ async fn a_room_starts_also_if_mehd_is_a_link_that_leads_over_another() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_room_reads_which_sites_macos_trusts_and_cant_add_one() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     for name in ["SSL_CERT_FILE", "GIT_SSL_CAINFO", "CARGO_HTTP_CAINFO"] {
         let lists = format!(
@@ -275,9 +251,7 @@ async fn a_room_reads_which_sites_macos_trusts_and_cant_add_one() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_macs_own_services_are_refused() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new();
     let label = format!("tools.meh.test.{}", ThreadId::made_at(1)).to_lowercase();
     for asks in [

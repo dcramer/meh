@@ -29,5 +29,5 @@ filter = 'binary(all) & test(/^harness::claude::(only|headers|an)_|^harness::hea
 threads-required = 4
 
 [[profile.default.overrides]]
-filter = 'test(/^tools::html::chrome::/) | (binary(all) & test(=tools::an_agent_checks_its_page_alone_and_then_shows_it))'
+filter = 'test(/^tools::html::chrome::/) | (binary(all) & test(=tools::an_agent_checks_its_page_alone))'
 test-group = 'chrome'

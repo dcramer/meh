@@ -3,7 +3,7 @@ mod signing_in;
 
 use crate::{
     runner_updates::real_node,
-    sandbox::{leads_to, may_make_one},
+    sandbox::{leads_to, needs_a_sandbox},
 };
 use axum::{
     Json, Router,
@@ -26,6 +26,7 @@ use meh_proto::{
     profile::{Account, Harness},
     quota::Reading,
 };
+use meh_testing::Within;
 use mehd::{
     adapter::{Asks, Known, Reply, Work},
     habitat::{
@@ -692,10 +693,8 @@ impl Agent {
     }
 
     async fn works_in_a_sandbox(&self) {
-        if may_make_one().await {
-            let place = Place::made(self, true).await;
-            self.works_and_goes_on_where_it_was(place).await;
-        }
+        let place = Place::made(self, true).await;
+        self.works_and_goes_on_where_it_was(place).await;
     }
 
     async fn takes_a_message_while_it_works(&self) {
@@ -856,7 +855,6 @@ impl Agent {
                 let place = Place::of(self).await;
                 self.works_and_goes_on_where_it_was(place).await;
             },
-            self.works_in_a_sandbox(),
             self.takes_a_message_while_it_works(),
             self.hears_between_two_steps_what_waits(),
             self.stops_and_drops_what_it_hasnt_read(),
@@ -878,34 +876,52 @@ enum Stage {
     OnceItAnswered,
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_small_agent_does_all_that_meh_asks_of_one() {
+fn small() -> Agent {
     let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all/adapted/agent.mjs");
     let program = adapter.clone();
-    let agent = Agent {
+    Agent {
         adapter,
         program,
         api: Api::ChatCompletions,
         always_has_tools: false,
-    };
-    agent.passes().await;
+    }
+}
+
+fn pi() -> Within<Agent> {
+    let shipped = meh_testing::Folder::new();
+    for (name, text) in meh_bundle::package("pi").files {
+        std::fs::write(shipped.join(name), &*text).unwrap();
+    }
+    let fetched = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agents/commands/pi");
+    let program = fetched.canonicalize().unwrap();
+    shipped.holds(|shipped| Agent {
+        adapter: shipped.join("adapter.mjs"),
+        program,
+        api: Api::ChatCompletions,
+        always_has_tools: false,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_agent_does_all_that_meh_asks_of_one() {
+    small().passes().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_agent_works_in_a_sandbox() {
+    needs_a_sandbox().await;
+    small().works_in_a_sandbox().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 async fn pi_does_all_that_meh_asks_of_an_agent() {
-    let shipped = meh_testing::Folder::new();
-    for (name, text) in meh_bundle::package("pi").files {
-        std::fs::write(shipped.join(name), &*text).unwrap();
-    }
-    let adapter = shipped.join("adapter.mjs");
-    let fetched = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agents/commands/pi");
-    let program = fetched.canonicalize().unwrap();
-    let agent = Agent {
-        adapter,
-        program,
-        api: Api::ChatCompletions,
-        always_has_tools: false,
-    };
-    agent.passes().await;
+    pi().passes().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+async fn pi_works_in_a_sandbox() {
+    needs_a_sandbox().await;
+    pi().works_in_a_sandbox().await;
 }

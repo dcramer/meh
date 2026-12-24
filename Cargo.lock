@@ -6054,6 +6054,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "image",
+ "landlock",
  "meh-proto",
  "serde",
  "serde_json",
@@ -6085,6 +6086,7 @@ version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "libloading",
+ "meh-testing",
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",

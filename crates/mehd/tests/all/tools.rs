@@ -13,12 +13,14 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, Data, Looks},
-    event::{EventKind, SubthreadEnd},
+    event::{Event, EventKind, SubthreadEnd},
     extension::Package,
     id::ProjectId,
     thread::Mark,
     ui::View,
 };
+use meh_testing::{Need, needs};
+use mehd::tools::html::chrome;
 use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -292,7 +294,8 @@ async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_checks_its_page_alone_and_then_shows_it() {
+async fn an_agent_checks_its_page_alone() {
+    needs(Need::Chrome(chrome::installed().await.as_deref()));
     let place = Place::with_a_gateway().await.with_a_project().await;
     let race = place.start_a_thread("Fix the race", "Race").await;
     place.until_in_a_turn(race).await;
@@ -303,10 +306,22 @@ async fn an_agent_checks_its_page_alone_and_then_shows_it() {
 
     let checked = place.tool_answer(&own, "html_check", json!({"file": file}));
     let said = checked[0]["text"].as_str().unwrap();
-    if !said.contains("no Chrome") {
-        assert!(said.starts_with("700px wide and "), "{said}");
-        assert_eq!(checked[1]["type"], "image");
-    }
+    assert!(said.starts_with("700px wide and "), "{said}");
+    assert_eq!(checked[1]["type"], "image");
+    let events = place.events(race).await;
+    let is_shown = |event: &Event| matches!(event.kind, EventKind::Shown { .. });
+    assert!(!events.iter().any(is_shown));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_shows_its_page() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let own = place.key_of_the_last_thread();
+    let page = "<svg viewBox='0 0 10 10' width='100'><circle cx='5' cy='5' r='5'/></svg>";
+    let file = place.folder.join("page.html");
+    std::fs::write(&file, page).unwrap();
     let pages = async || {
         let events = place.events(race).await;
         let shown = events.into_iter().filter_map(|event| match event.kind {

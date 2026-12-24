@@ -568,9 +568,7 @@ mod tests {
         let program = "import time; held = memoryview(bytearray(60_000_000))\n\
                        for at in range(0, 60_000_000, 4096): held[at] = 1\n\
                        time.sleep(60)";
-        if Command::new("python3").arg("-V").output().is_err() {
-            return;
-        }
+        meh_testing::needs(meh_testing::Need::Program("python3"));
         let mut command = Command::new("python3");
         command.args(["-c", program]);
         let mut greedy = command.envs(environment(thread, None)).spawn().unwrap();
@@ -867,9 +865,7 @@ mod tests {
 
     #[tokio::test]
     async fn stops_a_server_with_what_watches_it_and_no_other() {
-        if Command::new("python3").arg("-V").output().is_err() {
-            return;
-        }
+        meh_testing::needs(meh_testing::Need::Program("python3"));
         let folder = meh_testing::Folder::new();
         let [program, one, other] = ["server.py", "one", "other"].map(|name| folder.join(name));
         std::fs::write(&program, SERVER).unwrap();
@@ -898,9 +894,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_in_its_agents_group_stops_without_the_agent() {
-        if Command::new("python3").arg("-V").output().is_err() {
-            return;
-        }
+        meh_testing::needs(meh_testing::Need::Program("python3"));
         let folder = meh_testing::Folder::new();
         let [program, port] = ["server.py", "port"].map(|name| folder.join(name));
         std::fs::write(&program, SERVER).unwrap();

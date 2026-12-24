@@ -124,6 +124,13 @@ async fn codex_does_all_that_meh_asks_of_an_agent() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs scripts/agents-for-tests.sh"]
+async fn codex_works_in_a_sandbox_through_its_adapter() {
+    needs_a_sandbox().await;
+    codex().works_in_a_sandbox().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 async fn codex_works_on_a_plan_until_its_used_up() {
     let agent = codex();
     let mut place = Place::of(&agent).await;

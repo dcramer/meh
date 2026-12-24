@@ -415,17 +415,17 @@ impl Wall for Bubblewrap {
 mod tests {
     use super::*;
     use crate::processes::is_there_under;
+    use meh_testing::{Need, needs};
     use std::task::{Context, Waker};
 
     #[tokio::test]
     async fn one_nobody_waits_for_anymore_still_ends() {
+        needs(Need::Sandboxes);
         let folder = meh_testing::Folder::new();
         let wall = Bubblewrap {
             home: folder.join("home"),
         };
-        if wall.check().await.is_err() {
-            return;
-        }
+        wall.check().await.unwrap();
         let behind = nothing_behind(&folder).unwrap();
         let runs = Runs {
             command: vec!["/usr/bin/true".into()],

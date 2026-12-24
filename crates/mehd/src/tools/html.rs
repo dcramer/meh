@@ -1,4 +1,4 @@
-mod chrome;
+pub mod chrome;
 
 use super::{in_picture, in_text};
 use crate::{

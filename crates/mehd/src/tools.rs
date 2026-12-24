@@ -1,6 +1,6 @@
 pub mod definitions;
 pub mod devices;
-mod html;
+pub mod html;
 mod images;
 mod plan;
 mod profiles;

@@ -5,7 +5,7 @@ use super::{
     shared_key::on_a_shared_key,
     site::WHAT_LOOK_SAYS,
 };
-use crate::sandbox::{leads_to, may_make_one};
+use crate::sandbox::{leads_to, needs_a_sandbox};
 use meh_link::tls::GatewayCertificate;
 use meh_proto::{
     event::TurnEnd,
@@ -260,9 +260,7 @@ impl Sandboxed {
 
 async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     let on_a_plan = pays == Pays::OnAPlan;
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = Sandboxed::new(harness, pays).await;
     let runs = move |command: &str| match harness {
         Harness::Codex => Does::uses("exec_command", json!({"cmd": command})),

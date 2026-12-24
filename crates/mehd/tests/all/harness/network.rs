@@ -10,6 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use meh_testing::{Need, needs};
 use serde_json::{Value, json};
 use std::{
     net::SocketAddr,
@@ -114,6 +115,7 @@ impl PretendAnthropic {
 }
 
 pub fn without_the_internet(test: impl Future<Output = ()>) {
+    needs(Need::LimitsOnPorts);
     #[cfg(target_os = "linux")]
     allow_only_ports_from(1024);
     tokio::runtime::Runtime::new().unwrap().block_on(test);

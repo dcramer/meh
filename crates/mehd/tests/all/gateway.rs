@@ -1717,9 +1717,7 @@ async fn info_shows_the_memory_its_device_last_measured() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stopping_a_threads_server_leaves_the_rest_it_runs() {
-    if Command::new("python3").arg("-V").output().is_err() {
-        return;
-    }
+    meh_testing::needs(meh_testing::Need::Program("python3"));
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("hello").await;

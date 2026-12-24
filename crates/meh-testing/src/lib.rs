@@ -1,6 +1,7 @@
 mod disk;
 mod folder;
 pub mod media;
+mod needs;
 mod pretend;
 mod programs;
 mod signer;
@@ -8,6 +9,7 @@ mod timeline;
 
 pub use disk::{Disk, on_a_disk_that_stalls};
 pub use folder::{Folder, Within};
+pub use needs::{Need, needs};
 pub use pretend::Pretend;
 #[cfg(unix)]
 pub use programs::pretend;

@@ -162,7 +162,7 @@ fn no_chrome() -> Problem {
     .hint("html_show without a check. Don't install one for this")
 }
 
-async fn installed() -> Option<PathBuf> {
+pub async fn installed() -> Option<PathBuf> {
     let path = search_path::first().await.map(|(_, path)| path);
     let path = path.or_else(|| std::env::var("PATH").ok());
     let path = path.unwrap_or_default();
@@ -393,6 +393,7 @@ fn encoded(text: &str) -> String {
 mod tests {
     use super::*;
     use base64::{Engine, engine::general_purpose::STANDARD};
+    use meh_testing::{Need, needs};
 
     #[test]
     fn it_looks_for_the_browsers_the_extension_lists() {
@@ -415,14 +416,17 @@ mod tests {
         }
     }
 
-    async fn drawn(html: &str) -> Option<Drawn> {
+    async fn drawn(html: &str) -> Drawn {
         let page = Page {
             html: html.to_owned(),
             width: 700,
             is_dark: true,
         };
-        let program = installed().await?;
-        Some(page.draw_with(&program, DRAWS_WITHIN).await.unwrap())
+        let program = installed().await;
+        needs(Need::Chrome(program.as_deref()));
+        page.draw_with(&program.unwrap(), DRAWS_WITHIN)
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
@@ -430,9 +434,7 @@ mod tests {
         let html = "<!doctype html><style>body { margin: 0 } div { width: 900px; height: 3000px; \
                     background: rgb(1, 2, 3) }</style><div></div><img src='https://example.com/a.png'>\
                     <script>console.log('drew', 2); missing()</script>";
-        let Some(drawn) = drawn(html).await else {
-            return;
-        };
+        let drawn = drawn(html).await;
         assert_eq!((drawn.width, drawn.content_width), (700, 12 + 900));
         assert!(drawn.height >= 3000, "{}", drawn.height);
         assert_eq!(drawn.pictures.len(), 3);
@@ -450,16 +452,14 @@ mod tests {
     async fn a_frame_shows_what_is_written_in_it_and_one_with_an_address_is_told() {
         let written = "<style>body { margin: 0 } iframe { border: 0; display: block }</style>\
                        <iframe srcdoc=\"<body style='background: rgb(7, 8, 9)'>\"></iframe>";
-        let Some(drawn) = drawn(written).await else {
-            return;
-        };
+        let drawn = drawn(written).await;
         let picture = STANDARD.decode(&drawn.pictures[0]).unwrap();
         let picture = image::load_from_memory(&picture).unwrap().to_rgb8();
         assert_eq!(picture.get_pixel(20, 20).0, [7, 8, 9]);
         assert_eq!(drawn.said, Vec::<String>::new());
         for address in ["https://example.com/", "data:text/html,Hi"] {
             let page = format!("<iframe src='{address}'></iframe>");
-            let said = self::drawn(&page).await.unwrap().said.join("\n");
+            let said = self::drawn(&page).await.said.join("\n");
             assert!(said.contains("frame-src"), "{address}: {said}");
         }
     }
@@ -468,9 +468,7 @@ mod tests {
     async fn it_wears_the_colours_and_keeps_its_margin_when_the_page_resets_its_own() {
         let html = "<style>* { margin: 0; padding: 0 } p { width: 50%; height: 90px; background: var(--news) }\
                     </style><p></p>";
-        let Some(drawn) = drawn(html).await else {
-            return;
-        };
+        let drawn = drawn(html).await;
         assert_eq!((drawn.height, drawn.said.len()), (90 + 2 * 12, 0));
         let picture = STANDARD.decode(&drawn.pictures[0]).unwrap();
         let picture = image::load_from_memory(&picture).unwrap().to_rgb8();
@@ -483,9 +481,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_page_keeps_a_ground_of_its_own() {
-        let Some(drawn) = drawn("<body style='background: rgb(4, 5, 6)'>Hi").await else {
-            return;
-        };
+        let drawn = drawn("<body style='background: rgb(4, 5, 6)'>Hi").await;
         let picture = STANDARD.decode(&drawn.pictures[0]).unwrap();
         let picture = image::load_from_memory(&picture).unwrap().to_rgb8();
         assert_eq!(picture.get_pixel(699, 0).0, [4, 5, 6]);

@@ -9,4 +9,8 @@ web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden
 node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs
 node scripts/licenses/licenses.mjs --check
 node scripts/node.mjs --check
-CARGO_PROFILE_DEV_DEBUG=none cargo nextest run --locked --workspace --exclude meh-app
+skipped=$PWD/target/skipped-tests
+mkdir -p target
+rm -f "$skipped"
+trap 'node scripts/skipped.mjs "$skipped"' EXIT
+CARGO_PROFILE_DEV_DEBUG=none MEH_TESTS_SKIPPED_GO_IN=$skipped cargo nextest run --locked --workspace --exclude meh-app

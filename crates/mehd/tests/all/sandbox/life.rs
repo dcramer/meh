@@ -1,4 +1,4 @@
-use super::{Nobody, grounds, may_make_one};
+use super::{Nobody, grounds, needs_a_sandbox};
 use meh_proto::{id::ThreadId, profile::Harness};
 use mehd::{
     desk::skills::skills_for,
@@ -142,9 +142,7 @@ impl Life {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sandboxed_thread_works_rests_and_comes_back() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let its = a_life();
     let habitat: &dyn Habitat = &its.sandbox;
     assert!(habitat.is_untouched().await.unwrap());

@@ -1,4 +1,4 @@
-use super::{Owner, grounds, may_make_one, runners};
+use super::{Owner, grounds, needs_a_sandbox, runners};
 use meh_proto::id::ProfileId;
 use meh_proto::id::ThreadId;
 use mehd::{
@@ -43,9 +43,7 @@ impl Landlord for Serves {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn its_dev_server_answers_outside_only_while_it_runs() {
-    if !may_make_one().await {
-        return;
-    }
+    needs_a_sandbox().await;
     let folder = meh_testing::Folder::new();
     let held = crate::Port::reserve();
     let port = held.number;

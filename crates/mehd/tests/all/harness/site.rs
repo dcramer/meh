@@ -1,3 +1,4 @@
+use meh_testing::{Need, needs};
 use std::{
     fmt::Display,
     fs,
@@ -7,6 +8,7 @@ use std::{
 pub const WHAT_LOOK_SAYS: &str = "Look at it with both eyes";
 
 pub fn with_a_home(test: impl FnOnce(&Path)) {
+    needs(Need::LimitsOnPorts);
     let home = meh_testing::Folder::new();
     unsafe { std::env::set_var("HOME", &*home) };
     test(&home);

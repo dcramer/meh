@@ -199,9 +199,8 @@ fn what_a_startup_file_leaves_running_neither_delays_the_answer_nor_stays() {
 #[cfg(target_os = "linux")]
 #[test]
 fn what_left_its_group_is_stopped_too() {
-    let Some(setsid) = installed("setsid") else {
-        return;
-    };
+    meh_testing::needs(meh_testing::Need::Program("setsid"));
+    let setsid = installed("setsid").unwrap();
     let person = Person::new();
     let setsid = setsid.display();
     let line = format!("{setsid} -f sh -c 'echo $$ > ~/left; exec sleep 600'\nsleep 1\n");

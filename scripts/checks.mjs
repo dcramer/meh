@@ -1,9 +1,10 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, homedir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import { CHROME } from '../web/conversation/test/browser/installed.ts';
+import { tellSkipped } from './skipped.mjs';
 import { some, watched, whatIsnt, whatsStaged } from './staged.mjs';
 import { takeTurn } from './turn.mjs';
 
@@ -14,7 +15,7 @@ const PAGES = 'meh-pages';
 const BUILT_INTO_NOTHING = [
   /^(\.agents|\.claude|\.githooks|\.github|brand|docs|ios|rules|web\/site)\//,
   /^extensions\/[^/]+\/test\//,
-  /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|room-for-tests|group-for-tests|one-test|staged)/,
+  /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|room-for-tests|group-for-tests|one-test|skipped|staged)/,
   /^[^/]+\.md$/,
   /^(\.gitignore|LICENSE|deny\.toml|sgconfig\.yml)$/,
 ];
@@ -265,6 +266,17 @@ async function linkForAMac(changes) {
 const AT_ONCE = Math.max(1, Math.floor(availableParallelism() / 2));
 const COSTS_OR_MEASURES = '/(^|::)real(_github)?::|::how_fast$/';
 
+async function testRust(chosen) {
+  const list = resolve(root, 'target/skipped-tests');
+  mkdirSync(dirname(list), { recursive: true });
+  rmSync(list, { force: true });
+  try {
+    await run('Rust tests', [...NEXTEST, '--test-threads', `${AT_ONCE}`, ...chosen], { MEH_TESTS_SKIPPED_GO_IN: list });
+  } finally {
+    tellSkipped(list);
+  }
+}
+
 async function check(changes, isStillThat = () => {}) {
   const { crates, browser } = changedBy(changes, cratesHere());
   const mac = process.platform === 'linux' && linksForAMac(changes);
@@ -273,7 +285,7 @@ async function check(changes, isStillThat = () => {}) {
   isStillThat();
   const which = andWhatUsesThem(crates);
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
-  const tests = crates.size ? [() => run('Rust tests', [...NEXTEST, '--test-threads', `${AT_ONCE}`, ...chosen])] : [];
+  const tests = crates.size ? [() => testRust(chosen)] : [];
   for (const name of extensionsToTest(changes, harnesses)) tests.push(() => testExtension(name));
   if (browser && has(CHROME)) tests.push(() => run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
