@@ -546,7 +546,7 @@ test("a finger that goes down over a model scrolls, and one that goes across tur
   await tab.until(`return document.querySelector('.scroll').scrollTop < ${from} - 20`);
   assert.equal(await tab.inFrame(drawing), first);
   await tab.run(atRest);
-  await tab.fingers(".stage", [{ x: -60, y: 0 }], [{ x: 60, y: 0 }]);
+  await tab.fingersInFrame(".stage", [{ x: -60, y: 0 }], [{ x: 60, y: 0 }]);
   await tab.untilInFrame(drawsOtherThan(first));
 });
 

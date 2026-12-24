@@ -204,6 +204,18 @@ export class Tab {
     await this.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
 
+  async fingersInFrame(on: string, from: Point[], to: Point[]) {
+    const { x, y } = await this.#middle(on);
+    const begins = { x: x + from[0]!.x, y: y + from[0]!.y };
+    await this.inFrame("window.wasTouched = false; addEventListener('pointerdown', () => (window.wasTouched = true), true)");
+    await until("the frame gets what touches it", async () => {
+      await this.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [begins] });
+      await this.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      return this.inFrame<boolean>("return window.wasTouched");
+    });
+    await this.fingers(on, from, to);
+  }
+
   async tapTwice(on: string, heldMs = 50) {
     const at = await this.#middle(on);
     const began = Date.now();
