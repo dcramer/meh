@@ -6,7 +6,7 @@ use crate::{
     look::look,
     names::Named as _,
     shell::{At, Shell},
-    ui::{self, Weight},
+    ui::{self, Ring as _, Weight},
     updates::Standing,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -232,6 +232,7 @@ impl Shell {
         let away = row.can_wait().then(|| {
             let id = SharedString::from(format!("not-now-{}", row.key));
             ui::icon_button(id, "x", "Not now", &self.holes, cx)
+                .hide_until_focused(look(cx).focus)
                 .size(px(22.))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     let whats = whats.clone();
@@ -338,12 +339,9 @@ fn line(
                 .child(words),
         )
         .when_some(away, |line, away| {
-            let shown = |style: StyleRefinement| style.opacity(1.);
             line.child(
                 away.mr(px(-6.))
-                    .opacity(0.)
-                    .group_hover(group, shown)
-                    .focus_visible(shown),
+                    .group_hover(group, |style| style.opacity(1.)),
             )
         })
         .child(div().flex().flex_none().gap(px(6.)).children(buttons))

@@ -161,9 +161,8 @@ impl Shell {
             };
             let is_plain = on && has_words;
             shut.when(!is_plain, |shut| {
-                shut.opacity(0.)
+                shut.hide_until_focused(look.focus)
                     .group_hover(id.clone(), |shut| shut.opacity(1.))
-                    .focus_visible(|shut| shut.opacity(1.))
             })
         };
         let can_shut = has_words || on;

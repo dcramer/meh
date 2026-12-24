@@ -243,6 +243,12 @@ pub trait Ring: StatefulInteractiveElement + Styled + Sized {
             .focus_visible(move |style| style.border_color(color))
     }
 
+    fn hide_until_focused(self, ring: impl Into<Hsla>) -> Self {
+        let ring = ring.into();
+        self.opacity(0.)
+            .focus_visible(move |style| style.opacity(1.).border_color(ring))
+    }
+
     fn ring_outside(self, look: &Colours<Rgba>) -> Self {
         let edge = |color: Rgba, spread: f32| {
             BoxShadow::new(px(0.), px(0.), color.into()).spread_radius(px(spread))

@@ -4,7 +4,7 @@ use crate::{
     look::look,
     over::{Kind, Line},
     shell::{At, Shell},
-    ui,
+    ui::{self, Ring as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -66,9 +66,8 @@ impl Shell {
         let says = format!("Unpin {}", its.name);
         let unpin = ui::icon_button(id, "pin-off", says, &self.holes, cx)
             .size(UNPIN)
-            .opacity(0.)
+            .hide_until_focused(look(cx).focus)
             .group_hover(group.clone(), |style| style.opacity(1.))
-            .focus_visible(|style| style.opacity(1.))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
                 shell.pin_page(extension, false, cx);
@@ -131,7 +130,7 @@ impl Shell {
         ui::icon_button_with(icon, ("pin", at), says, &self.holes, cx)
             .size(UNPIN)
             .when(!chosen && !is_pinned, |pin| {
-                pin.opacity(0.).focus_visible(|pin| pin.opacity(1.))
+                pin.hide_until_focused(look.focus)
             })
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_action(cx.listener(move |shell, _: &Confirm, _, cx| {
