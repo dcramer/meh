@@ -170,76 +170,17 @@ impl Phone {
         reporting::resume(&home);
         let network = Network::start()?;
         let (asks, heard) = unbounded_channel();
-        let (done, finished) = unbounded_channel();
         for old in ["sidebar.json", "arrived.json"] {
             let _ = std::fs::remove_file(home.join(old));
         }
         let stores = stores_in(&home)?;
-        let copies = Copies::ahead(&stores.local, EARLY);
-        let savings = Savings::new(&home);
-        let handed = AllHanded::new(&home);
-        let fence = Arc::new(Mutex::new(Fence::raise()));
         let glass = Arc::<Mutex<Glass>>::default();
-        let (board, happened) = Board::new(stores);
+        let screens = Screens::seen_through(glass.clone());
         let speech = Speech::start(&home, ear.clone(), &network.handle());
-        let (page, came) = conversation(ear.clone(), copies.clone());
-        let actor = Actor {
-            fence: fence.clone(),
-            lock: Lock::load(lock::file(&home)),
-            folded: Folded::load(folded::file(&home)),
-            last: Last::load(last::file(&home)),
-            here: Here::default(),
-            returning: None,
-            is_placed: false,
-            was_seen: false,
-            chose_ms: None,
-            brings: None,
-            told_new: None,
-            large: None,
-            told_lock: None,
-            asked_while_locked: Vec::new(),
-            answered_early: Vec::new(),
-            home,
-            mock: None,
-            ear: ear.clone(),
-            eye,
-            screens: Screens::seen_through(glass.clone()),
-            lacks: vec![],
-            runtime: network.handle(),
-            board,
-            starting: Starting::default(),
-            models: Models::default(),
-            looking: Looking::default(),
-            usage: Usage::default(),
-            load: DeviceLoad::default(),
-            keys: Keys::default(),
-            panel: Panel::default(),
-            offers: Offers::default(),
-            standing: Standing::Unpaired,
-            last_heard_ms: None,
-            drafts_set: 0,
-            told_outbox: 0,
-            has_synced: false,
-            news: None,
-            page,
-            waiting: None,
-            can_dismiss: false,
-            copies,
-            done,
-            outside: BTreeMap::new(),
-            dirty: false,
-            notifications: Notifications::default(),
-            in_front: false,
-            covered: false,
-            left_unread: None,
-            look: Look::of(Theme::System, true),
-            sign_ins: SignIns::default(),
-            savings,
-            handed,
-        };
-        network
-            .handle()
-            .spawn(actor.run(heard, finished, happened, came));
+        let runtime = network.handle();
+        let (actor, outcomes) = Actor::new(home, (ear.clone(), eye), runtime, stores, screens);
+        let fence = actor.fence.clone();
+        network.handle().spawn(actor.run(heard, outcomes));
         Ok(Self {
             glass,
             asks,
@@ -427,6 +368,12 @@ struct Actor {
     handed: AllHanded,
 }
 
+struct Outcomes {
+    done: UnboundedReceiver<Done>,
+    happened: UnboundedReceiver<Happened>,
+    came: UnboundedReceiver<Came>,
+}
+
 async fn after(wait: Option<Duration>) {
     match wait {
         Some(wait) => tokio::time::sleep(wait).await,
@@ -511,6 +458,79 @@ fn copied(block: &Block, bytes: Vec<u8>, handed: &Handed) -> io::Result<Value> {
 }
 
 impl Actor {
+    fn new(
+        home: PathBuf,
+        (ear, eye): (Ear, Eye),
+        runtime: Handle,
+        stores: Stores,
+        screens: Screens,
+    ) -> (Self, Outcomes) {
+        let copies = Copies::ahead(&stores.local, EARLY);
+        let (board, happened) = Board::new(stores);
+        let (page, came) = conversation(ear.clone(), copies.clone());
+        let (done, finished) = unbounded_channel();
+        let actor = Self {
+            fence: Arc::new(Mutex::new(Fence::raise())),
+            lock: Lock::load(lock::file(&home)),
+            folded: Folded::load(folded::file(&home)),
+            last: Last::load(last::file(&home)),
+            here: Here::default(),
+            returning: None,
+            is_placed: false,
+            was_seen: false,
+            chose_ms: None,
+            brings: None,
+            told_new: None,
+            large: None,
+            told_lock: None,
+            asked_while_locked: Vec::new(),
+            answered_early: Vec::new(),
+            savings: Savings::new(&home),
+            handed: AllHanded::new(&home),
+            home,
+            mock: None,
+            ear,
+            eye,
+            screens,
+            lacks: vec![],
+            runtime,
+            board,
+            starting: Starting::default(),
+            models: Models::default(),
+            looking: Looking::default(),
+            usage: Usage::default(),
+            load: DeviceLoad::default(),
+            keys: Keys::default(),
+            panel: Panel::default(),
+            offers: Offers::default(),
+            standing: Standing::Unpaired,
+            last_heard_ms: None,
+            drafts_set: 0,
+            told_outbox: 0,
+            has_synced: false,
+            news: None,
+            page,
+            waiting: None,
+            can_dismiss: false,
+            copies,
+            done,
+            outside: BTreeMap::new(),
+            dirty: false,
+            notifications: Notifications::default(),
+            in_front: false,
+            covered: false,
+            left_unread: None,
+            look: Look::of(Theme::System, true),
+            sign_ins: SignIns::default(),
+        };
+        let outcomes = Outcomes {
+            done: finished,
+            happened,
+            came,
+        };
+        (actor, outcomes)
+    }
+
     fn tell(&self, said: Value) {
         (self.ear)(said.to_string());
     }
@@ -773,13 +793,7 @@ impl Actor {
         self.page.shows(&self.board);
     }
 
-    async fn run(
-        mut self,
-        mut asks: UnboundedReceiver<Asked>,
-        mut done: UnboundedReceiver<Done>,
-        mut happened: UnboundedReceiver<Happened>,
-        mut came: UnboundedReceiver<Came>,
-    ) {
+    async fn run(mut self, mut asks: UnboundedReceiver<Asked>, mut outcomes: Outcomes) {
         self.tell_drafts();
         self.resume();
         self.tell_lock();
@@ -795,8 +809,8 @@ impl Actor {
                     Some(asked) => self.ask(asked),
                     None => return,
                 },
-                Some(finished) = done.recv() => self.finished(finished),
-                Some(it) = happened.recv() => self.happened(it),
+                Some(finished) = outcomes.done.recv() => self.finished(finished),
+                Some(it) = outcomes.happened.recv() => self.happened(it),
                 Some(told) = next(self.news.as_mut()) => self.told(told),
                 (thread, heard) = self.screens.news() => match heard {
                     Ok(open) => self.has_open(thread, open),
@@ -805,7 +819,7 @@ impl Actor {
                         self.dirty = true;
                     }
                 },
-                Some(it) = came.recv() => self.page.came(it, &self.board),
+                Some(it) = outcomes.came.recv() => self.page.came(it, &self.board),
                 it = comes(self.large.as_mut()) => self.came_for_the_panel(it),
                 _ = tick.tick(), if self.dirty => self.flush(),
                 _ = used.tick(), if self.in_front => self.a_minute_passes(),
@@ -2919,7 +2933,6 @@ mod tests {
         let (ear, heard) = channel();
         let ear = std::sync::Mutex::new(ear);
         let ear: Ear = Arc::new(move |said| drop(ear.lock().map(|ear| ear.send(said))));
-        let (done, _) = unbounded_channel();
         let certificate = GatewayCertificate::generate()
             .expect("a certificate")
             .fingerprint();
@@ -2933,72 +2946,20 @@ mod tests {
         let link = Link::new(paired, key, runtime.handle().clone()).expect("a link");
         let mut stores = stores_in(&home).unwrap();
         stores.local = LocalStore::memory();
-        let copies = Copies::ahead(&stores.local, EARLY);
-        let (mut board, happened) = Board::new(stores);
-        let news = Some(link.follow());
-        board.connects(link);
-        board.hears(News::All {
+        let eye: Eye = Arc::new(|_, _| {});
+        let (ears, runs) = ((ear, eye), runtime.handle().clone());
+        let screens = Screens::default();
+        let (mut actor, outcomes) = Actor::new(home.clone(), ears, runs, stores, screens);
+        actor.news = Some(link.follow());
+        actor.board.connects(link);
+        actor.board.hears(News::All {
             index: Box::default(),
         });
-        let (page, came) = conversation(ear.clone(), copies.clone());
-        let actor = Actor {
-            fence: Arc::new(Mutex::new(Fence::raise())),
-            lock: Lock::load(lock::file(&home)),
-            folded: Folded::load(folded::file(&home)),
-            last: Last::load(last::file(&home)),
-            here: Here::default(),
-            returning: None,
-            is_placed: false,
-            was_seen: false,
-            chose_ms: None,
-            brings: None,
-            told_new: None,
-            large: None,
-            told_lock: None,
-            asked_while_locked: Vec::new(),
-            answered_early: Vec::new(),
-            handed: AllHanded::new(&home),
-            home: home.clone(),
-            mock: None,
-            ear: ear.clone(),
-            eye: Arc::new(|_, _| {}),
-            screens: Screens::default(),
-            lacks: vec![],
-            runtime: runtime.handle().clone(),
-            board,
-            starting: Starting::default(),
-            models: Models::default(),
-            looking: Looking::default(),
-            usage: Usage::default(),
-            load: DeviceLoad::default(),
-            keys: Keys::default(),
-            panel: Panel::default(),
-            offers: Offers::default(),
-            standing: Standing::Online,
-            last_heard_ms: None,
-            drafts_set: 0,
-            told_outbox: 0,
-            has_synced: true,
-            news,
-            page,
-            waiting: None,
-            can_dismiss: false,
-            copies,
-            done,
-            outside: BTreeMap::new(),
-            dirty: false,
-            notifications: Notifications::default(),
-            in_front: false,
-            covered: false,
-            left_unread: None,
-            look: Look::of(Theme::System, true),
-            sign_ins: SignIns::default(),
-            savings: Savings::new(&home),
-        };
+        (actor.standing, actor.has_synced) = (Standing::Online, true);
         let mut bench = Bench {
             actor,
-            happened,
-            came,
+            happened: outcomes.happened,
+            came: outcomes.came,
             heard,
             token: String::new(),
             home,
