@@ -54,6 +54,7 @@ fn most(of: Kind) -> Option<usize> {
         | Kind::Changes
         | Kind::Tidying
         | Kind::InstallCount
+        | Kind::ExpiringThreads
         | Kind::TurnedOff => None,
     }
 }

@@ -1,3 +1,5 @@
+pub mod by_itself;
+
 use super::says;
 use crate::gateway::{
     Gateway, Result, View,
@@ -61,6 +63,15 @@ async fn expires(
     let told = tells(gateway, caller, device, what, EXPIRES_WITHIN).await?;
     let its = read::<ThreadCommand>(told)?;
     let expired_at_ms = its.and_then(|its| its.expired_at_ms);
+    has_expired(gateway, thread, device, expired_at_ms)
+}
+
+fn has_expired(
+    gateway: &Gateway,
+    thread: ThreadId,
+    device: DeviceId,
+    expired_at_ms: Option<u64>,
+) -> Result<()> {
     gateway.with(|core| {
         let listed = core.view().index().threads.get(&thread).cloned();
         match listed.filter(|its| its.worker == device && !its.summary.has_expired()) {

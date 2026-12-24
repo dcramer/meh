@@ -131,7 +131,7 @@ impl Habitat for Folder {
         Box::pin(async { Ok(Restored::AsItWas) })
     }
 
-    fn forget(&self) -> Reply<'_, ()> {
+    fn expire(&self) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 

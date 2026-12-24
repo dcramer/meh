@@ -33,10 +33,9 @@ const OF_CHATS: &str =
     "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";
 const WITH_A_FOLDER: &str = "SELECT id, project, summary, local
      FROM threads INDEXED BY threads_with_a_folder WHERE removed IS NOT 1 ORDER BY id";
-const TO_FORGET: &str = "SELECT id, summary FROM threads
-     WHERE archived_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1
-     AND archived_at_ms <= ?1 AND expired_at_ms IS NULL ORDER BY id";
-const EXPIRED_TO_FORGET: &str = "SELECT id, summary FROM threads
+const HAVE_EXPIRED: &str =
+    "SELECT id FROM threads INDEXED BY threads_expired WHERE expired_at_ms IS NOT NULL";
+const EXPIRED_TO_FORGET: &str = "SELECT id FROM threads
      INDEXED BY threads_expired_to_forget
      WHERE expired_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1 ORDER BY id";
 const PUT_AWAY: &str = "SELECT id, local, summary ->> '$.pr' IS NOT NULL FROM threads
@@ -162,14 +161,12 @@ impl Reads<'_> {
         })
     }
 
-    pub fn to_forget(&self, archived_by_ms: Option<u64>) -> Result<Vec<(ThreadId, Summary)>> {
-        let read = |row: &Row| Ok((id(row)?, json(row, 1)?));
-        let mut all = self.each(EXPIRED_TO_FORGET, [], read)?;
-        if let Some(by) = archived_by_ms {
-            let by = i64::try_from(by).unwrap_or(i64::MAX);
-            all.extend(self.each(TO_FORGET, [by], read)?);
-        }
-        Ok(all)
+    pub fn expired(&self) -> Result<Vec<ThreadId>> {
+        self.each(HAVE_EXPIRED, [], id)
+    }
+
+    pub fn to_forget(&self) -> Result<Vec<ThreadId>> {
+        self.each(EXPIRED_TO_FORGET, [], id)
     }
 
     pub fn put_away_by(&self, archived_by_ms: u64) -> Result<Vec<PutAway>> {

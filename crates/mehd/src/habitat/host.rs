@@ -180,7 +180,7 @@ impl Habitat for Host {
         })
     }
 
-    fn forget(&self) -> Reply<'_, ()> {
+    fn expire(&self) -> Reply<'_, ()> {
         self.in_repo(|repo, host| worktree::forget(repo, &host.tree))
     }
 

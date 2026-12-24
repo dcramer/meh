@@ -106,7 +106,7 @@ use meh_proto::{
     profile::Harness,
     readable::WithLater,
 };
-use meh_thread::{HadSeen, TooLate};
+use meh_thread::{AsArchived, HadSeen, TooLate};
 pub use prs::Opened;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1286,6 +1286,24 @@ impl Desk {
         }
     }
 
+    async fn once_expired(
+        &self,
+        thread: ThreadId,
+        expires: impl Future<Output = Result<(), WorkerError>>,
+    ) -> Result<PutAway, Failure> {
+        if trial::is_on(self.home()) {
+            let why = "this device is being updated. Try again in a few minutes";
+            return Err(Failure::new(FailureKind::NotYet, why));
+        }
+        expires.await?;
+        self.0.proxy.forget(self, thread);
+        self.measures_soon();
+        Ok(PutAway {
+            expired_at_ms: self.0.worker.summary(thread)?.expired_at_ms,
+            ..PutAway::default()
+        })
+    }
+
     async fn command(
         &self,
         thread: ThreadId,
@@ -1400,17 +1418,19 @@ impl Desk {
                 Ok(())
             }
             ThreadCommand::Expire { archived_at_ms } => {
-                if trial::is_on(self.home()) {
-                    let why = "this device is being updated. Try again in a few minutes";
-                    return Err(Failure::new(FailureKind::NotYet, why));
-                }
-                worker.expire(thread, archived_at_ms).await?;
-                self.0.proxy.forget(self, thread);
-                self.measures_soon();
-                return Ok(Some(PutAway {
-                    expired_at_ms: worker.summary(thread)?.expired_at_ms,
-                    ..PutAway::default()
-                }));
+                let expires = worker.expire(thread, archived_at_ms);
+                return self.once_expired(thread, expires).await.map(Some);
+            }
+            ThreadCommand::ExpireByItself {
+                archived_at_ms,
+                last_active_ms,
+            } => {
+                let seen = AsArchived {
+                    archived_at_ms,
+                    last_active_ms,
+                };
+                let expires = worker.expire_by_itself(thread, seen);
+                return self.once_expired(thread, expires).await.map(Some);
             }
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),

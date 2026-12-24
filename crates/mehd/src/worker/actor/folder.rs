@@ -69,13 +69,10 @@ impl Actor {
         self.shared.habitat(self.thread, &self.local)
     }
 
-    pub(super) async fn forget_folder(&mut self, now_ms: u64) -> Result<()> {
+    pub(super) async fn forget_folder(&mut self) -> Result<()> {
         let is_saved = self.local.removed && !self.local.forgotten && !self.local.is_wanted_back;
-        if is_saved && self.unpacking.is_none() && self.may_let_go(now_ms)? {
-            match self.summary.has_expired() {
-                true => self.habitat().expire().await?,
-                false => self.habitat().forget().await?,
-            }
+        if is_saved && self.unpacking.is_none() && self.summary.has_expired() {
+            self.habitat().expire().await?;
             let mut local = self.next_local();
             local.forgotten = true;
             self.commit(Change {
@@ -86,11 +83,6 @@ impl Actor {
         Ok(())
     }
 
-    fn may_let_go(&self, now_ms: u64) -> Result<bool> {
-        let store = &self.shared.store;
-        Ok(store.with(|store| store.may_go(self.thread, &self.summary, now_ms))?)
-    }
-
     pub(super) async fn let_go_of_some(&mut self) -> Result<bool> {
         let is_coming_back = self.unpacking.is_some();
         if is_coming_back {
@@ -99,7 +91,7 @@ impl Actor {
         let (shared, thread) = (self.shared.clone(), self.thread);
         let work = move || {
             let store = &shared.store;
-            store.with(|store| store.let_go_of_some(thread, now_ms()))
+            store.with(|store| store.let_go_of_some(thread))
         };
         Ok(meh_telemetry::blocking(work).await??)
     }

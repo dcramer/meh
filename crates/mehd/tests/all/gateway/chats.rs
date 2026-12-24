@@ -177,25 +177,14 @@ async fn an_archived_chats_files_are_saved_restored_and_then_forgotten() {
 
     archive().await;
     assert_eq!(c.clean(chat, OnUnsaved::Save).await, Cleanup::Removed);
-    let month = 30 * 24 * 60 * 60 * 1000;
-    let archived_at = worker.summary(chat).unwrap().archived_at_ms.unwrap();
-    let forget = async |now_ms| worker.forget_folder(chat, now_ms).await.unwrap();
-    forget(archived_at + month - 1).await;
+    worker.forget_folder(chat).await.unwrap();
     c.remote.desk.clean_chats().await.unwrap();
-    assert!(repository.exists(), "too early");
-    forget(archived_at + month).await;
+    assert!(repository.exists(), "it's only archived");
+    let archived_at = worker.summary(chat).unwrap().archived_at_ms.unwrap();
+    worker.expire(chat, archived_at).await.unwrap();
+    worker.forget_folder(chat).await.unwrap();
     c.remote.desk.clean_chats().await.unwrap();
     assert!(!repository.exists());
-
-    c.remote.send(chat, "And again").await.unwrap();
-    settled(worker).await;
-    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "only .git");
-    assert_eq!(git(&folder, "status --porcelain"), "");
-    let said = worker.last_message(chat).unwrap().unwrap();
-    assert!(
-        said.contains("meh deleted what was in its folder"),
-        "{said}"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

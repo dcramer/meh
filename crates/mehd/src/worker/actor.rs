@@ -739,13 +739,14 @@ impl Actor {
             Command::Archive(why) => self.archive(why, None).await?,
             Command::ArchiveAsThread(from) => self.archive_as_thread(from).await?,
             Command::Expire { archived_at_ms } => self.expire(archived_at_ms).await?,
+            Command::ExpireByItself(seen) => self.expire_by_itself(seen).await?,
             Command::Restore(done) => self.restore(done),
             Command::Clean {
                 cleanup,
                 on_unsaved,
                 done,
             } => self.clean(cleanup, on_unsaved, done).await,
-            Command::Forget { now_ms } => self.forget_folder(now_ms).await?,
+            Command::Forget => self.forget_folder().await?,
             Command::LetGo(done) => {
                 let _ = done.send(self.let_go_of_some().await?);
             }

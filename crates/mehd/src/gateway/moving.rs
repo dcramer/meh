@@ -267,6 +267,7 @@ impl Gateway {
             Kind::EndingSignIns,
             Kind::ExtensionUpdates,
             Kind::InstallCount,
+            Kind::ExpiringThreads,
         ];
         self.core().view().work(|work| work.hold(&kinds))
     }

@@ -111,7 +111,7 @@ async fn work_that_couldnt_come_back_stays_saved_until_it_does() {
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("in-the-way"), "").unwrap();
     assert!(worker.restore(thread).await.is_err());
-    worker.forget_folder(thread, u64::MAX).await.unwrap();
+    worker.forget_folder(thread).await.unwrap();
     std::fs::remove_dir_all(&folder).unwrap();
     worker.restore(thread).await.unwrap();
     let notes = std::fs::read_to_string(folder.join("notes")).unwrap();

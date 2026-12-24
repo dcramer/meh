@@ -88,8 +88,8 @@ schedule and exception. When a thread's pull request is merged or closed, [the b
 
 ## What stays in the log
 
-The log keeps every message and command. Command output, pictures, saved uncommitted changes and chat files are pruned after a
-retention window (30 days after archiving by default; see [Janitor](/docs/janitor/#when-saved-work-is-deleted)).
+The log keeps every message and command. Command output, attachments, saved uncommitted changes and chat files are deleted when a
+thread [expires](/docs/janitor/#when-a-thread-expires), by default 30 days after archiving.
 
 Logs are stored unencrypted on the worker's disk, and a backup copy from before a meh update can remain for a week or more. If a
 command ever prints a password or secret, rotate it.

@@ -1,6 +1,6 @@
 use super::Worker;
 use crate::{
-    log_error, now_ms,
+    log_error,
     store::{MadeSmall, StoreError},
 };
 use std::time::{Duration, Instant};
@@ -108,7 +108,7 @@ impl Worker {
     }
 
     async fn let_something_go(&self) -> Result<bool> {
-        let next = self.with_store(|store| store.next_to_let_go(now_ms(), Instant::now()));
+        let next = self.with_store(|store| store.next_to_let_go(Instant::now()));
         let Some(thread) = next.await? else {
             return Ok(false);
         };

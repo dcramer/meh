@@ -511,10 +511,6 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn forget(&self) -> Reply<'_, ()> {
-        Box::pin(async move { self.forgets_unsaved().await.map(drop) })
-    }
-
     fn expire(&self) -> Reply<'_, ()> {
         Box::pin(async move {
             let has_nothing_else = self.forgets_unsaved().await?;

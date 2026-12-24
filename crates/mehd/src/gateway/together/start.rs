@@ -103,6 +103,7 @@ pub fn show(view: &mut View) {
     notifications::show(view, now_ms());
     skills::follow(view);
     tidying::follow(view);
+    super::threads::expiring::by_itself::follow(view);
     counting::follow(view);
     programs::follow(view);
     updates::changed(view);

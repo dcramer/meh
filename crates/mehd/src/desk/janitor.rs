@@ -17,7 +17,6 @@ use crate::{
 pub use measuring::{Owners, Part};
 use meh_link::shared::Archiving;
 use meh_proto::id::ThreadId;
-use meh_thread::Due;
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -114,7 +113,6 @@ struct Janitor {
     desk: Desk,
     chores: &'static [Chore],
     began: HashMap<Chore, Instant>,
-    due: Due,
     snapshots: Tried<ThreadId>,
     worktrees: Tried<worktrees::Attempt>,
     extensions: Tried<Leftover>,
@@ -128,7 +126,6 @@ impl Janitor {
             desk,
             chores,
             began: wait.map(|chore| (*chore, now)).collect(),
-            due: Due::default(),
             snapshots: Tried::default(),
             worktrees: Tried::default(),
             extensions: Tried::default(),
@@ -173,10 +170,7 @@ impl Janitor {
             Chore::CleanWorktrees => desk.clean_worktrees(&mut self.worktrees, now_ms()).await,
             Chore::DeleteWhatsLeft => desk.delete_whats_left().await,
             Chore::DropMergedBranches => desk.drop_merged_branches().await,
-            Chore::ForgetSnapshots => {
-                desk.forget_snapshots(&mut self.due, &mut self.snapshots)
-                    .await
-            }
+            Chore::ForgetSnapshots => desk.forget_snapshots(&mut self.snapshots).await,
             Chore::ForgetSessions => desk.forget_sessions(&mut self.sessions).await,
             Chore::NoteWhatCameBack => desk.note_what_came_back(),
             Chore::CleanChats => desk.clean_chats().await,

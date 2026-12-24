@@ -6,21 +6,18 @@ use crate::{
 use meh_proto::{
     content::PASTED,
     id::{BlobId, ThreadId},
-    thread::Summary,
 };
-use meh_thread::{Due, makes_room, may_let_go, may_make_room};
 use rusqlite::{
     CachedStatement, Connection, OpenFlags, OptionalExtension, TransactionBehavior, params,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-const WITH_ITS_MESSAGE: i64 = -1;
 const FOR_GOOD: i64 = -2;
-const MAKES_ROOM: &str = "makes_room";
+pub(super) const LOOKS_EVERY: Duration = Duration::from_secs(60 * 60);
 
 const MOST_STEPS: usize = 200;
 const MOST_FILES: usize = 10;
@@ -29,7 +26,6 @@ const MOST_BYTES: i64 = 2 * 1024 * 1024;
 #[derive(Default)]
 pub struct LettingGo {
     pub(super) looked: Option<Instant>,
-    due: Due,
     threads: Vec<ThreadId>,
     pub(super) cant_be_forgotten: BTreeSet<ThreadId>,
 }
@@ -47,27 +43,20 @@ impl LettingGo {
     }
 }
 
-fn stays_until(summary: &Summary) -> i64 {
-    match summary.has_expired() {
-        true => FOR_GOOD,
-        false => WITH_ITS_MESSAGE,
-    }
-}
-
 impl Part {
     pub fn is_nothing(&self) -> bool {
         self.steps.is_empty() && self.files.is_empty()
     }
 }
 
-fn sizes(db: &Connection, after: i64) -> Outcome<BTreeMap<ThreadId, u64>> {
+fn sizes(db: &Connection) -> Outcome<BTreeMap<ThreadId, u64>> {
     let mut query = db.prepare_cached(
         "SELECT thread, sum(bytes) FROM (
              SELECT thread, length(packed) AS bytes FROM printed
-             UNION ALL SELECT thread, length(bytes) FROM files WHERE seq > ?1
+             UNION ALL SELECT thread, length(bytes) FROM files
          ) GROUP BY thread",
     )?;
-    let sizes = query.query_map([after], |row| {
+    let sizes = query.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
     })?;
     let sizes = sizes.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -77,20 +66,23 @@ fn sizes(db: &Connection, after: i64) -> Outcome<BTreeMap<ThreadId, u64>> {
 }
 
 pub fn sizes_in(home: &Path) -> Outcome<BTreeMap<ThreadId, u64>> {
+    if !home.join(FILE).exists() {
+        return Ok(BTreeMap::new());
+    }
     let as_it_is = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let db = Connection::open_with_flags(home.join(FILE), as_it_is)?;
     db.busy_timeout(WAITS)?;
     db.pragma_update(None, "query_only", true)?;
-    sizes(&db, FOR_GOOD - 1)
+    sizes(&db)
 }
 
 impl Output {
-    pub fn has_any(&self, thread: ThreadId, above: i64) -> Outcome<bool> {
+    fn has_any_to_let_go(&self, thread: ThreadId) -> Outcome<bool> {
         let mut query = self.db()?.prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM printed WHERE thread = ?1)
                  OR EXISTS (SELECT 1 FROM files WHERE thread = ?1 AND seq > ?2)",
         )?;
-        let its = params![thread.to_string(), above];
+        let its = params![thread.to_string(), FOR_GOOD];
         Ok(query.query_row(its, |row| row.get(0))?)
     }
 
@@ -175,12 +167,12 @@ impl Output {
         })
     }
 
-    fn stays(&self, thread: ThreadId, files: &BTreeSet<BlobId>, until: i64) -> Outcome<()> {
+    fn stays(&self, thread: ThreadId, files: &BTreeSet<BlobId>) -> Outcome<()> {
         self.change(|tx| {
             let mut stays =
                 tx.prepare_cached("UPDATE files SET seq = ?3 WHERE thread = ?1 AND id = ?2")?;
             for id in files {
-                stays.execute(params![thread.to_string(), id.to_string(), until])?;
+                stays.execute(params![thread.to_string(), id.to_string(), FOR_GOOD])?;
             }
             Ok(())
         })
@@ -188,95 +180,43 @@ impl Output {
 }
 
 impl Store {
-    pub fn next_to_let_go(&mut self, now_ms: u64, at: Instant) -> Result<Option<ThreadId>> {
+    pub fn next_to_let_go(&mut self, at: Instant) -> Result<Option<ThreadId>> {
         if !self.is_settled {
             return Ok(None);
         }
         let looked = self.letting_go.looked;
-        let looks = looked.is_none_or(|last| at.saturating_duration_since(last) >= Due::STAYS_FOR);
+        let looks = looked.is_none_or(|last| at.saturating_duration_since(last) >= LOOKS_EVERY);
         if self.letting_go.threads.is_empty() && looks {
-            let threads = self.reads().all()?;
-            let makes_room = self.plan_room(now_ms)?;
-            let all = threads
-                .iter()
-                .map(|(thread, (_, summary))| (*thread, summary));
-            let stays_ms = self.advanced()?.archived_stays_ms();
-            let mut due = self.letting_go.due.look(all, stays_ms, now_ms, at);
-            due.retain(|thread| !makes_room.contains(thread));
-            due.splice(0..0, makes_room.into_iter().rev());
-            due.retain(|thread| {
-                let its = threads.get(thread);
-                let until = its.map_or(WITH_ITS_MESSAGE, |(_, summary)| stays_until(summary));
-                let any = self.output.has_any(*thread, until);
+            let mut threads = self.reads().expired()?;
+            threads.retain(|thread| {
+                let any = self.output.has_any_to_let_go(*thread);
                 log_error("couldn't look for what a thread printed", any) == Some(true)
             });
             self.letting_go.looked = Some(at);
-            self.letting_go.threads = due;
+            self.letting_go.threads = threads;
         }
         Ok(self.letting_go.threads.last().copied())
-    }
-
-    fn plan_room(&mut self, now_ms: u64) -> Result<Vec<ThreadId>> {
-        let most = self.advanced()?.archived_bytes;
-        let mut begun: Vec<ThreadId> = self.setting(MAKES_ROOM)?;
-        if most.is_none() && begun.is_empty() {
-            return Ok(begun);
-        }
-        let sizes = log_error(
-            "couldn't measure what threads printed",
-            self.output.db().and_then(|db| sizes(db, WITH_ITS_MESSAGE)),
-        );
-        let Some(sizes) = sizes else {
-            return Ok(vec![]);
-        };
-        let threads = self.reads().all()?;
-        let size = |thread: &ThreadId| sizes.get(thread).copied().unwrap_or(0);
-        begun.retain(|thread| {
-            let its = threads.get(thread);
-            size(thread) > 0 && its.is_some_and(|(_, summary)| may_make_room(summary, now_ms))
-        });
-        let others = threads.iter().filter(|(thread, _)| !begun.contains(thread));
-        let others = others.map(|(thread, (_, summary))| (*thread, summary, size(thread)));
-        let more = most.map(|most| makes_room(others, most, now_ms));
-        begun.extend(more.into_iter().flatten());
-        self.set_setting(MAKES_ROOM, &begun)?;
-        Ok(begun)
-    }
-
-    pub fn threads_that_make_room(&self) -> Result<BTreeSet<ThreadId>> {
-        self.setting(MAKES_ROOM)
-    }
-
-    pub fn may_go(&self, thread: ThreadId, summary: &Summary, now_ms: u64) -> Result<bool> {
-        let stays_ms = self.advanced()?.archived_stays_ms();
-        let is_over = may_let_go(summary, stays_ms, now_ms);
-        Ok(is_over
-            || (may_make_room(summary, now_ms) && self.threads_that_make_room()?.contains(&thread)))
     }
 
     pub fn has_let_go(&mut self, thread: ThreadId) {
         self.letting_go.threads.retain(|its| *its != thread);
     }
 
-    pub fn let_go_of_some(&mut self, thread: ThreadId, now_ms: u64) -> Result<bool> {
+    pub fn let_go_of_some(&mut self, thread: ThreadId) -> Result<bool> {
         let summary = read_summary(&self.db, thread)?.ok_or(StoreError::NoThread)?;
-        if !self.is_settled || !self.may_go(thread, &summary, now_ms)? {
+        if !self.is_settled || !summary.has_expired() {
             return Ok(false);
         }
         let not_heard = self.files_not_heard(thread)?;
-        let until = stays_until(&summary);
-        let part = self.output.some_of(thread, until, &not_heard);
+        let part = self.output.some_of(thread, FOR_GOOD, &not_heard);
         let mut part = part.map_err(StoreError::Output)?;
         if part.is_nothing() {
             return Ok(false);
         }
         if !part.may_be_words.is_empty() {
-            let mut words = match summary.has_expired() {
-                true => self.words_pasted(thread)?,
-                false => self.files_said(thread)?,
-            };
+            let mut words = self.words_pasted(thread)?;
             words.retain(|id| part.may_be_words.contains(id));
-            let stays = self.output.stays(thread, &words, until);
+            let stays = self.output.stays(thread, &words);
             stays.map_err(StoreError::Output)?;
             part.files.retain(|id| !words.contains(id));
         }
@@ -328,26 +268,6 @@ impl Store {
         let ids = ids.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
     }
-
-    fn files_said(&self, thread: ThreadId) -> Result<BTreeSet<BlobId>> {
-        let mut query = self.db.prepare_cached(
-            "SELECT its.value FROM events, json_tree(events.body, '$.content') AS its
-             WHERE events.thread = ?1 AND events.body ->> '$.kind' IN (
-                 'user_message', 'message_edited', 'agent_message', 'replied'
-             ) AND its.key = 'id' AND its.type = 'text'",
-        )?;
-        ids(&mut query, thread)
-    }
-}
-
-pub fn makes_no_room(db: &Connection, thread: ThreadId) -> Result<()> {
-    db.prepare_cached(
-        "UPDATE settings SET value = (
-             SELECT json_group_array(value) FROM json_each(settings.value) WHERE value <> ?2
-         ) WHERE key = ?1",
-    )?
-    .execute(params![MAKES_ROOM, thread.to_string()])?;
-    Ok(())
 }
 
 fn ids(query: &mut CachedStatement, thread: ThreadId) -> Result<BTreeSet<BlobId>> {

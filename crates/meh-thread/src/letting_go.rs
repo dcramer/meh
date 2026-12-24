@@ -4,72 +4,99 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[must_use]
-pub fn may_let_go(summary: &Summary, stays_ms: Option<u64>, now_ms: u64) -> bool {
-    if summary.has_expired() {
-        return true;
+const JUST_ARCHIVED_MS: u64 = 60 * 60 * 1000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rules {
+    pub stays_ms: Option<u64>,
+    pub most_bytes: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AsArchived {
+    pub archived_at_ms: u64,
+    pub last_active_ms: u64,
+}
+
+impl AsArchived {
+    #[must_use]
+    pub fn of(summary: &Summary) -> Option<Self> {
+        let archived_at_ms = summary.archived.and(summary.archived_at_ms)?;
+        (!summary.has_expired()).then_some(Self {
+            archived_at_ms,
+            last_active_ms: summary.last_active_ms,
+        })
     }
-    let archived_at_ms = summary.archived.and(summary.archived_at_ms);
-    let since_ms = archived_at_ms.map(|at| at.max(summary.last_active_ms));
-    let is_over = |(at, stays)| now_ms.saturating_sub(at) >= stays;
-    since_ms.zip(stays_ms).is_some_and(is_over)
+
+    fn used_ms(self) -> u64 {
+        self.archived_at_ms.max(self.last_active_ms)
+    }
+
+    fn is_unused_for(self, ms: u64, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.used_ms()) >= ms
+    }
 }
 
 #[must_use]
-pub fn may_make_room(summary: &Summary, now_ms: u64) -> bool {
-    let just_archived_ms = Due::STAYS_FOR.as_millis() as u64;
-    may_let_go(summary, Some(just_archived_ms), now_ms)
-}
-
-#[must_use]
-pub fn makes_room<'a>(
-    threads: impl IntoIterator<Item = (ThreadId, &'a Summary, u64)>,
-    most_bytes: u64,
+pub fn what_expires(
+    archived: impl IntoIterator<Item = (ThreadId, AsArchived, u64)>,
+    rules: Rules,
     now_ms: u64,
-) -> Vec<ThreadId> {
-    let mut threads: Vec<_> = threads.into_iter().collect();
-    threads.retain(|(_, summary, _)| summary.archived.is_some() && !summary.has_expired());
-    let mut all_bytes: u64 = threads.iter().map(|(_, _, bytes)| bytes).sum();
-    threads.retain(|(_, summary, bytes)| *bytes > 0 && may_make_room(summary, now_ms));
-    threads.sort_by_key(|(thread, summary, _)| {
-        let used_ms = summary.archived_at_ms.max(Some(summary.last_active_ms));
-        (used_ms, *thread)
-    });
-    let goes = threads.into_iter().take_while(|(_, _, bytes)| {
-        let is_over = all_bytes > most_bytes;
-        all_bytes = all_bytes.saturating_sub(*bytes);
-        is_over
-    });
-    goes.map(|(thread, _, _)| thread).collect()
+) -> Vec<(ThreadId, AsArchived)> {
+    let mut all: Vec<_> = archived.into_iter().collect();
+    all.retain(|(_, seen, _)| seen.is_unused_for(JUST_ARCHIVED_MS, now_ms));
+    all.sort_by_key(|(thread, seen, _)| (seen.used_ms(), *thread));
+    let is_over = |seen: AsArchived| {
+        let stays_ms = rules.stays_ms;
+        stays_ms.is_some_and(|ms| seen.is_unused_for(ms, now_ms))
+    };
+    let (mut goes, stays): (Vec<_>, Vec<_>) =
+        all.into_iter().partition(|(_, seen, _)| is_over(*seen));
+    let mut left: u64 = stays.iter().map(|(_, _, bytes)| bytes).sum();
+    let is_too_much = |left: u64| rules.most_bytes.is_some_and(|most| left > most);
+    for its in stays.into_iter().filter(|(_, _, bytes)| *bytes > 0) {
+        if !is_too_much(left) {
+            break;
+        }
+        left -= its.2;
+        goes.push(its);
+    }
+    goes.into_iter()
+        .map(|(thread, seen, _)| (thread, seen))
+        .collect()
 }
 
-#[derive(Debug, Default)]
-pub struct Due(HashMap<ThreadId, Instant>);
+#[derive(Debug)]
+pub struct Due<S>(HashMap<ThreadId, (S, Instant)>);
 
-impl Due {
+impl<S> Default for Due<S> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<S: Copy + PartialEq> Due<S> {
     pub const STAYS_FOR: Duration = Duration::from_secs(60 * 60);
 
-    pub fn look<'a>(
-        &mut self,
-        threads: impl IntoIterator<Item = (ThreadId, &'a Summary)>,
-        stays_ms: Option<u64>,
-        now_ms: u64,
-        at: Instant,
-    ) -> Vec<ThreadId> {
-        let (mut may, mut due) = (vec![], HashMap::new());
-        for (thread, summary) in threads {
-            if summary.has_expired() {
-                may.push(thread);
-            } else if may_let_go(summary, stays_ms, now_ms) {
-                due.insert(thread, *self.0.get(&thread).unwrap_or(&at));
-            }
-        }
-        self.0 = due;
-        let for_long = |since: &Instant| at.saturating_duration_since(*since) >= Self::STAYS_FOR;
-        let due = self.0.iter().filter(|(_, since)| for_long(since));
-        may.extend(due.map(|(thread, _)| *thread));
-        may.sort_unstable();
-        may
+    pub fn for_long(&mut self, due: Vec<(ThreadId, S)>, at: Instant) -> Vec<(ThreadId, S)> {
+        let since = |(thread, seen): &(ThreadId, S)| match self.0.get(thread) {
+            Some((before, since)) if before == seen => *since,
+            _ => at,
+        };
+        let since: Vec<_> = due.iter().map(since).collect();
+        let mut all: Vec<_> = due.into_iter().zip(since).collect();
+        all.sort_by_key(|(_, since)| *since);
+        let kept = all.iter();
+        self.0 = kept
+            .map(|((thread, seen), since)| (*thread, (*seen, *since)))
+            .collect();
+        let is_long = |since: Instant| at.saturating_duration_since(since) >= Self::STAYS_FOR;
+        let long = all.into_iter().filter(|(_, since)| is_long(*since));
+        long.map(|(its, _)| its).collect()
+    }
+
+    pub fn starts_over(&mut self, thread: ThreadId) {
+        self.0.remove(&thread);
     }
 }
 
@@ -82,7 +109,10 @@ mod tests {
     };
 
     const DAY: u64 = 24 * 60 * 60 * 1000;
-    const MONTH: Option<u64> = Some(30 * DAY);
+    const MONTH: Rules = Rules {
+        stays_ms: Some(30 * DAY),
+        most_bytes: None,
+    };
 
     fn after(kinds: impl IntoIterator<Item = (u64, EventKind)>) -> Summary {
         let created = EventKind::Created {
@@ -112,100 +142,116 @@ mod tests {
         (at_ms, EventKind::archived(why))
     }
 
-    #[test]
-    fn it_goes_thirty_days_after_archiving_and_never_before() {
-        let summary = after([archived(DAY)]);
-        assert!(!may_let_go(&summary, MONTH, 0), "the clock was set back");
-        assert!(!may_let_go(&summary, MONTH, 31 * DAY - 1));
-        assert!(may_let_go(&summary, MONTH, 31 * DAY));
-        assert!(
-            !may_let_go(&after([]), MONTH, 1000 * DAY),
-            "it isn't archived"
-        );
+    fn expires(summary: &Summary, rules: Rules, now_ms: u64) -> bool {
+        let its = AsArchived::of(summary).map(|seen| (ThreadId::made_at(1), seen, 0));
+        !what_expires(its, rules, now_ms).is_empty()
     }
 
     #[test]
-    fn what_expired_makes_nothing_else_go() {
-        let (older, newer) = (after([archived(DAY)]), after([archived(2 * DAY)]));
-        let expired = after([archived(2 * DAY), (2 * DAY, EventKind::Expired)]);
-        let [first, second] = [1, 2].map(ThreadId::made_at);
-        let goes =
-            |newer: &Summary| makes_room([(first, &older, 60), (second, newer, 60)], 100, 9 * DAY);
-        assert_eq!(goes(&newer), [first]);
-        assert_eq!(goes(&expired), []);
+    fn it_expires_thirty_days_after_archiving_and_never_before() {
+        let summary = after([archived(DAY)]);
+        assert!(!expires(&summary, MONTH, 0), "the clock was set back");
+        assert!(!expires(&summary, MONTH, 31 * DAY - 1));
+        assert!(expires(&summary, MONTH, 31 * DAY));
+        assert!(!expires(&after([]), MONTH, 1000 * DAY), "it's open");
+        let expired = after([archived(DAY), (2 * DAY, EventKind::Expired)]);
+        assert!(!expires(&expired, MONTH, 1000 * DAY), "it has already");
     }
 
     #[test]
-    fn it_goes_when_you_chose_or_stays_forever() {
+    fn it_expires_when_you_chose_or_never() {
         let summary = after([archived(DAY)]);
-        assert!(!may_let_go(&summary, Some(7 * DAY), 8 * DAY - 1));
-        assert!(may_let_go(&summary, Some(7 * DAY), 8 * DAY));
-        assert!(!may_let_go(&summary, None, 10_000 * DAY));
+        let week = Rules {
+            stays_ms: Some(7 * DAY),
+            ..MONTH
+        };
+        assert!(!expires(&summary, week, 8 * DAY - 1));
+        assert!(expires(&summary, week, 8 * DAY));
+        assert!(!expires(&summary, Rules::default(), 10_000 * DAY));
     }
 
     #[test]
     fn the_least_recently_used_make_room_whole_and_no_more_than_needed() {
-        let [old, newer, newest, open] = [1, 2, 3, 4].map(ThreadId::made_at);
-        let all = [
-            (newest, after([archived(9 * DAY)])),
-            (old, after([archived(3 * DAY)])),
-            (newer, after([archived(5 * DAY)])),
-            (open, after([])),
-        ];
-        let goes = |most, now_ms| {
-            let all = all.iter().map(|(thread, summary)| (*thread, summary, 10));
-            makes_room(all, most, now_ms)
+        let [old, newer, newest, empty] = [1, 2, 3, 4].map(ThreadId::made_at);
+        let archived_on = |day| AsArchived {
+            archived_at_ms: day * DAY,
+            last_active_ms: 0,
         };
-        assert_eq!(goes(30, 20 * DAY), []);
-        assert_eq!(goes(29, 20 * DAY), [old]);
-        assert_eq!(goes(15, 20 * DAY), [old, newer]);
-        assert_eq!(goes(0, 20 * DAY), [old, newer, newest]);
-        assert_eq!(goes(0, 9 * DAY), [old, newer], "that was archived just now");
+        let all = [
+            (newest, archived_on(9), 10),
+            (old, archived_on(3), 10),
+            (empty, archived_on(1), 0),
+            (newer, archived_on(5), 10),
+        ];
+        let goes = |stays_ms, most_bytes, day| {
+            let rules = Rules {
+                stays_ms,
+                most_bytes: Some(most_bytes),
+            };
+            let goes = what_expires(all, rules, day * DAY).into_iter();
+            goes.map(|(thread, _)| thread).collect::<Vec<_>>()
+        };
+        assert_eq!(goes(None, 30, 20), []);
+        assert_eq!(goes(None, 29, 20), [old]);
+        assert_eq!(goes(None, 15, 20), [old, newer]);
+        assert_eq!(goes(None, 0, 20), [old, newer, newest]);
+        assert_eq!(goes(None, 5, 9), [old, newer], "that was archived just now");
+        assert_eq!(goes(Some(16 * DAY), 20, 20), [empty, old], "time made room");
+        assert_eq!(goes(Some(16 * DAY), 10, 20), [empty, old, newer]);
     }
 
     #[test]
     fn one_archived_while_the_clock_was_behind_counts_from_what_it_did_last() {
         let said = EventKind::note("Hi");
         let summary = after([(100 * DAY, said), archived(DAY)]);
-        assert!(!may_let_go(&summary, MONTH, 130 * DAY - 1));
-        assert!(may_let_go(&summary, MONTH, 130 * DAY));
+        assert!(!expires(&summary, MONTH, 130 * DAY - 1));
+        assert!(expires(&summary, MONTH, 130 * DAY));
     }
 
     #[test]
-    fn a_clock_thats_ahead_for_a_moment_lets_nothing_go() {
-        let (thread, summary) = (ThreadId::made_at(1), after([archived(DAY)]));
-        let (mut due, start) = (Due::default(), Instant::now());
-        let mut looks = |day: u64, minutes: u64| {
-            let at = start + Duration::from_secs(minutes * 60);
-            due.look([(thread, &summary)], MONTH, day * DAY, at)
+    fn its_due_for_an_hour_as_it_is_before_it_goes() {
+        let thread = ThreadId::made_at(1);
+        let seen = |last_active_ms| AsArchived {
+            archived_at_ms: 1,
+            last_active_ms,
         };
-        assert_eq!(looks(500, 0), []);
-        assert_eq!(looks(500, 59), []);
-        assert_eq!(looks(2, 60), [], "it's right again");
-        assert_eq!(looks(31, 120), [], "it starts over");
-        assert_eq!(looks(31, 180), [thread]);
-        assert_eq!(looks(31, 181), [thread]);
+        let (mut due, start) = (Due::default(), Instant::now());
+        let mut looks = |its: Option<AsArchived>, minutes: u64| {
+            let its = its.map(|seen| (thread, seen)).into_iter().collect();
+            let goes = due.for_long(its, start + Duration::from_secs(minutes * 60));
+            goes.len()
+        };
+        assert_eq!(looks(Some(seen(1)), 0), 0);
+        assert_eq!(looks(Some(seen(1)), 59), 0);
+        assert_eq!(looks(None, 60), 0, "the clock is right again");
+        assert_eq!(looks(Some(seen(1)), 120), 0, "it starts over");
+        assert_eq!(looks(Some(seen(2)), 180), 0, "somebody renamed it");
+        assert_eq!(looks(Some(seen(2)), 239), 0);
+        assert_eq!(looks(Some(seen(2)), 240), 1);
+        assert_eq!(looks(Some(seen(2)), 241), 1);
     }
 
     #[test]
-    fn what_an_expired_one_had_goes_at_once_whatever_the_setting() {
-        let (thread, summary) = (
-            ThreadId::made_at(1),
-            after([archived(DAY), (DAY, EventKind::Expired)]),
-        );
-        for stays_ms in [MONTH, None] {
-            assert!(may_let_go(&summary, stays_ms, DAY));
-            let goes = Due::default().look([(thread, &summary)], stays_ms, DAY, Instant::now());
-            assert_eq!(goes, [thread]);
-        }
+    fn one_that_was_refused_goes_behind_the_others() {
+        let all = [1, 2, 3].map(|n| (ThreadId::made_at(n), ()));
+        let (mut due, start) = (Due::default(), Instant::now());
+        let mut looks = |hours: u32, refused: Option<ThreadId>| {
+            let long = due.for_long(all.to_vec(), start + Due::<()>::STAYS_FOR * hours);
+            refused.inspect(|thread| due.starts_over(*thread));
+            long
+        };
+        assert_eq!(looks(0, None), []);
+        assert_eq!(looks(1, Some(all[0].0)), all);
+        assert_eq!(looks(2, None), all[1..]);
+        assert_eq!(looks(3, None), [all[1], all[2], all[0]]);
     }
 
     #[test]
     fn a_pinned_one_goes_like_any_other_once_archived() {
         let pinned = (0, EventKind::Pinned { pinned: true });
         let summary = after([pinned, archived(DAY)]);
-        assert!(!may_let_go(&summary, MONTH, 31 * DAY - 1));
-        assert!(may_let_go(&summary, MONTH, 31 * DAY));
+        assert!(!expires(&summary, MONTH, 31 * DAY - 1));
+        assert!(expires(&summary, MONTH, 31 * DAY));
     }
 
     #[test]
@@ -219,10 +265,10 @@ mod tests {
         };
         for comes_back in [EventKind::Restored, said] {
             let restored = [archived(DAY), (20 * DAY, comes_back)];
-            assert!(!may_let_go(&after(restored.clone()), MONTH, 1000 * DAY));
+            assert!(!expires(&after(restored.clone()), MONTH, 1000 * DAY));
             let again = after(restored.into_iter().chain([archived(40 * DAY)]));
-            assert!(!may_let_go(&again, MONTH, 70 * DAY - 1));
-            assert!(may_let_go(&again, MONTH, 70 * DAY));
+            assert!(!expires(&again, MONTH, 70 * DAY - 1));
+            assert!(expires(&again, MONTH, 70 * DAY));
         }
     }
 }

@@ -3,6 +3,7 @@ mod archiving;
 mod changing;
 mod copies;
 mod deleting;
+mod expiring;
 mod files;
 mod following;
 mod held;
@@ -30,6 +31,7 @@ pub use deleting::{
     Due, delete, deletes_there, each_with_all_below, forget_start, has_deleted, has_to_delete,
     is_to_delete, with_all_below,
 };
+pub use expiring::{Expires, expires_later, is_due_for_long};
 #[cfg(test)]
 pub use files::get_blob;
 pub use files::{described, enclosed};
@@ -71,6 +73,7 @@ use crate::{
 use copies::Copies;
 use following::Followed;
 use meh_proto::id::{DeviceId, MessageId};
+use meh_thread::Due as ExpiresSoon;
 use std::{collections::BTreeSet, sync::Arc};
 use terminals::Terminals;
 use waited_for::Told;
@@ -85,6 +88,7 @@ pub struct State {
     followed: Followed,
     terminals: Terminals,
     told_of_others: Told,
+    due: ExpiresSoon<Expires>,
     pub media: Arc<Media>,
 }
 

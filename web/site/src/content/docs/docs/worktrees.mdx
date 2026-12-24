@@ -57,12 +57,11 @@ commits, or if its pull request was merged with that exact commit (including squ
 ### Restoring a thread
 
 When you restore an archived thread or message a thread whose worktree was removed, meh recreates the worktree, restores any saved
-changes (until the [janitor's retention window expires](/docs/janitor/#when-saved-work-is-deleted)), copies `.worktreeinclude`
+changes (until the [thread expires](/docs/janitor/#when-a-thread-expires)), copies `.worktreeinclude`
 files again, and re-runs the setup script. Submodules start empty.
 
 ## A chat's folder
 
 A [chat](/docs/new-thread/#without-a-project) has no repository, so it gets an empty folder of its own. When the janitor removes
-an archived chat's folder, its files are saved temporarily and then **permanently deleted** once the
-[archived-work retention period](/docs/janitor/#when-saved-work-is-deleted) (30 days by default) passes. Reopening the chat after
-that starts with an empty folder.
+an archived chat's folder, its files are saved, and then **permanently deleted** once the
+[thread expires](/docs/janitor/#when-a-thread-expires), by default 30 days after archiving.

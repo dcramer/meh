@@ -1,9 +1,10 @@
 use super::{news::far_news, *};
 use crate::git::git;
+use meh_thread::AsArchived;
 use rusqlite::Connection;
 
 impl Bench {
-    async fn expires(&self, thread: ThreadId) {
+    pub(super) async fn expires(&self, thread: ThreadId) {
         let archived_at_ms = self.worker.summary(thread).unwrap().archived_at_ms;
         let expired = self.worker.expire(thread, archived_at_ms.unwrap());
         expired.await.unwrap();
@@ -102,7 +103,7 @@ async fn an_expired_threads_worktree_and_unsaved_work_go_at_once_and_its_branch_
     );
     assert!(!folder.exists());
     assert_ne!(refs("refs/meh-uncommitted"), "");
-    worker.forget_folder(thread, now_ms()).await.unwrap();
+    worker.forget_folder(thread).await.unwrap();
     assert_eq!(refs("refs/meh-uncommitted"), "");
     assert!(refs("refs/heads").contains(&local.worktree.branch));
     assert!(worker.local(thread).unwrap().forgotten);
@@ -118,13 +119,20 @@ async fn what_was_let_go_before_a_thread_expired_is_looked_at_again() {
     let worker = bench.worker.clone();
     let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
-    worker.forget_folder(thread, u64::MAX).await.unwrap();
+    worker.forget_folder(thread).await.unwrap();
+    assert!(!worker.local(thread).unwrap().forgotten, "it can come back");
+    bench.worker.stop().await;
+    let db = Connection::open(bench.dir.join("threads.db")).unwrap();
+    let forgotten = "UPDATE threads SET local = json_set(local, '$.forgotten', json('true'))";
+    db.execute(forgotten, []).unwrap();
+    bench.restart();
+    let worker = bench.worker.clone();
     assert!(worker.local(thread).unwrap().forgotten);
     bench.expires(thread).await;
-    let left = worker.look_up(|reads| reads.to_forget(None)).unwrap();
+    let left = worker.look_up(|reads| reads.to_forget()).unwrap();
     assert_eq!(left.len(), 1);
-    worker.forget_folder(thread, now_ms()).await.unwrap();
-    let left = worker.look_up(|reads| reads.to_forget(None)).unwrap();
+    worker.forget_folder(thread).await.unwrap();
+    let left = worker.look_up(|reads| reads.to_forget()).unwrap();
     assert_eq!(left.len(), 0);
 }
 
@@ -144,7 +152,7 @@ async fn an_archive_that_couldnt_come_back_can_still_expire() {
     bench.expires(thread).await;
     let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
-    worker.forget_folder(thread, now_ms()).await.unwrap();
+    worker.forget_folder(thread).await.unwrap();
     assert!(worker.local(thread).unwrap().forgotten);
 }
 
@@ -165,6 +173,63 @@ async fn someone_elses_worktree_where_an_archives_was_stays() {
     assert!(worker.local(thread).unwrap().removed);
     let clean = worker.clean(thread, None, OnUnsaved::GoAnyway).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
-    worker.forget_folder(thread, now_ms()).await.unwrap();
+    worker.forget_folder(thread).await.unwrap();
     assert!(folder.join("notes").exists());
+}
+
+#[tokio::test]
+async fn it_expires_by_itself_only_as_it_was_seen_and_if_nothing_waits_for_it() {
+    let mut bench = Bench::new();
+    let (thread, _) = archived(&mut bench).await;
+    let worker = bench.worker.clone();
+    let seen = || AsArchived::of(&worker.summary(thread).unwrap()).unwrap();
+    let isnt_yet = async |seen| {
+        let expired = worker.expire_by_itself(thread, seen).await;
+        assert!(
+            matches!(expired, Err(WorkerError::ArchivedAgain)),
+            "{expired:?}"
+        );
+        assert!(!worker.summary(thread).unwrap().has_expired());
+    };
+    let before = AsArchived {
+        last_active_ms: seen().last_active_ms - 1,
+        ..seen()
+    };
+    isnt_yet(before).await;
+    let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
+    assert_eq!(clean.unwrap(), Cleanup::Removed);
+    let local = worker.local(thread).unwrap();
+    let aside = local.repo.with_extension("aside");
+    std::fs::rename(&local.repo, &aside).unwrap();
+    worker.restore(thread).await.unwrap_err();
+    isnt_yet(seen()).await;
+    std::fs::rename(&aside, &local.repo).unwrap();
+    worker.restore(thread).await.unwrap();
+    worker.archive(thread, Archived::ByHand).await.unwrap();
+
+    worker.expire_by_itself(thread, seen()).await.unwrap();
+    let expired = worker.summary(thread).unwrap();
+    assert!(expired.has_expired());
+    worker.expire_by_itself(thread, before).await.unwrap();
+    assert_eq!(worker.summary(thread).unwrap(), expired);
+}
+
+#[tokio::test]
+async fn it_doesnt_expire_by_itself_while_a_message_waits_in_it() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.say_as_a_person(thread, "two").await;
+    let worker = bench.worker.clone();
+    worker.archive(thread, Archived::ByHand).await.unwrap();
+    bench.is_settled().await;
+    let seen = AsArchived::of(&worker.summary(thread).unwrap()).unwrap();
+    let expired = worker.expire_by_itself(thread, seen).await;
+    assert!(
+        matches!(expired, Err(WorkerError::ArchivedAgain)),
+        "{expired:?}"
+    );
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard(), ["send one", "send two+three"]);
 }

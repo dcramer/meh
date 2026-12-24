@@ -59,7 +59,7 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, StaysOpen, TooLate, would_end,
+    AsArchived, Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, StaysOpen, TooLate, would_end,
 };
 use slots::{Room, Slots};
 use std::{
@@ -351,15 +351,14 @@ enum Command {
     Expire {
         archived_at_ms: u64,
     },
+    ExpireByItself(AsArchived),
     Restore(oneshot::Sender<Result<()>>),
     Clean {
         cleanup: Option<String>,
         on_unsaved: OnUnsaved,
         done: oneshot::Sender<Result<Cleanup>>,
     },
-    Forget {
-        now_ms: u64,
-    },
+    Forget,
     LetGo(oneshot::Sender<bool>),
     Delete,
     Quit,
@@ -377,7 +376,8 @@ impl Command {
             | Self::ArchiveAsThread(_)
             | Self::Expire { .. }
             | Self::Clean { .. }
-            | Self::Forget { .. }
+            | Self::ExpireByItself(_)
+            | Self::Forget
             | Self::LetGo(_)
             | Self::Delete
             | Self::Quit
@@ -1785,6 +1785,10 @@ impl Worker {
         self.ask(thread, Command::Expire { archived_at_ms }).await
     }
 
+    pub async fn expire_by_itself(&self, thread: ThreadId, seen: AsArchived) -> Result<()> {
+        self.ask(thread, Command::ExpireByItself(seen)).await
+    }
+
     pub async fn restore(&self, thread: ThreadId) -> Result<()> {
         let (done, result) = oneshot::channel();
         self.ask(thread, Command::Restore(done)).await?;
@@ -1816,13 +1820,8 @@ impl Worker {
         Ok(cleanup)
     }
 
-    pub fn threads_that_make_room(&self) -> Result<BTreeSet<ThreadId>> {
-        let store = &self.shared.store;
-        Ok(store.with(|store| store.threads_that_make_room())?)
-    }
-
-    pub async fn forget_folder(&self, thread: ThreadId, now_ms: u64) -> Result<()> {
-        self.ask(thread, Command::Forget { now_ms }).await
+    pub async fn forget_folder(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Forget).await
     }
 
     pub async fn forget_sessions(&self, profile: ProfileId, left: &[Left]) -> Result<Vec<Left>> {

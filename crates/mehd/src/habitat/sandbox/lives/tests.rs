@@ -134,8 +134,6 @@ async fn is_put_away_with(project: &Project, more: &[&[&str]]) -> (Sandbox, Stri
 async fn an_expired_sandbox_goes_whole_once_the_repository_has_all_its_commits() {
     let project = Project::new();
     let (its, head) = is_put_away_with(&project, &[&["branch", "same-commits"]]).await;
-    its.forget().await.unwrap();
-    assert!(its.lodging.room.is_made(), "its agent can still go on");
     for _ in 0..2 {
         its.expire().await.unwrap();
         assert!(!its.lodging.room.is_made());

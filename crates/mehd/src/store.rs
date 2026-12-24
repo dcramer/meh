@@ -42,11 +42,7 @@ use meh_proto::{
 use meh_thread::{
     Approval, Edits, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Withdraws,
 };
-use output::{
-    Output, Printed, Stays,
-    letting_go::{LettingGo, makes_no_room},
-    moving, that_stayed,
-};
+use output::{Output, Printed, Stays, letting_go::LettingGo, moving, that_stayed};
 pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
 pub use reads::{Reader, Reads};
 use rusqlite::{
@@ -1001,9 +997,6 @@ fn write(
             because: None,
         };
         events.push(add(&mut summary, unread)?);
-    }
-    if before.archived.is_some() && summary.archived.is_none() {
-        makes_no_room(db, thread)?;
     }
     if summary != before {
         write_summary(db, thread, &summary)?;

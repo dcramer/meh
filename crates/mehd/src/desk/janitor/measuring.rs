@@ -16,7 +16,7 @@ use std::{
 const CONVERSATIONS: &str = "threads.db";
 const OUTPUT: [&str; 2] = ["output.db", "previews.db"];
 const SHORTEST_SESSION: usize = 16;
-const MOST_WITH_JUST_A_RECORD: usize = 500;
+const MOST_WITH_JUST_A_RECORD: usize = 2000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {

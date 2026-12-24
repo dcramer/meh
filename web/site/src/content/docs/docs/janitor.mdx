@@ -35,12 +35,12 @@ Worktree removal runs separately from archiving:
 
 See [Worktrees](/docs/worktrees/#deleting-it-without-losing-work) for exactly what is and isn't saved when a worktree is removed.
 
-## When saved work is deleted
+## When a thread expires
 
-:::caution[Saved uncommitted changes and chat files expire]
-By default, **30 days** after a thread is archived (or after its last activity, if later), the janitor permanently deletes its
-command output, pictures, **saved uncommitted changes, and a chat's files**. The conversation text and any unmerged Git branches
-stay.
+:::caution[Expiring deletes saved uncommitted changes and chat files]
+By default, a thread expires **30 days** after it's archived (or after its last activity, if later). You can still find and read
+it, but not restore or continue it. Its command output, all but tiny attachments, the agent's own session (unless another thread
+shares it), **saved uncommitted changes, and a chat's files** are permanently deleted. The conversation text and any unmerged Git branches stay.
 :::
 
 ## What it leaves alone
@@ -80,7 +80,7 @@ Adjust retention defaults under **Settings > Advanced**:
 | **Keep temporary work** | 1 day | 1, 3 or 7 days, Until archived |
 | **Temporary work limit** | Automatic | Automatic, a size limit, No limit |
 | **Keep archived work** | 30 days | 7, 30 or 90 days, 1 year, Forever |
-| **Archived work limit** | No limit | No limit, a size limit |
+| **Archived work limit** | No limit | No limit, or a size over which the least recently used threads expire early |
 
 ## What it did
 

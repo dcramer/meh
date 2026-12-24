@@ -116,6 +116,10 @@ pub enum ThreadCommand {
     Expire {
         archived_at_ms: u64,
     },
+    ExpireByItself {
+        archived_at_ms: u64,
+        last_active_ms: u64,
+    },
     Restore,
     Keep,
     LetRun {
@@ -231,7 +235,7 @@ impl ThreadCommand {
             Self::StopTrying => "stopped trying an extension in",
             Self::Note { .. } => "let an extension keep something in",
             Self::Delete => "deleted",
-            Self::Read { .. } | Self::Unread => return None,
+            Self::Read { .. } | Self::Unread | Self::ExpireByItself { .. } => return None,
         })
     }
 }

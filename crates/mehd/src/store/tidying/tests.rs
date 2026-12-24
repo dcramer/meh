@@ -56,7 +56,7 @@ fn each_question_is_answered_with_only_the_threads_it_is_about() {
     let open = bench.thread(1, None, &chat("/one", Local::default()));
     let later = bench.thread(2, Some(20), &Local::default());
     let sooner = bench.thread(3, Some(10), &chat("/three", Local::default()));
-    let to_forget = bench.thread(4, Some(30), &chat("/four", removed(false)));
+    bench.thread(4, Some(30), &chat("/four", removed(false)));
     let forgotten = bench.thread(5, Some(30), &chat("/five", removed(true)));
     let no_folder = bench.thread(6, None, &removed(false));
     let expired = bench.thread(7, Some(40), &removed(false));
@@ -74,12 +74,8 @@ fn each_question_is_answered_with_only_the_threads_it_is_about() {
         (sooner, Some(10), true),
     ];
     assert_eq!(folders, wanted);
-    let due = |by| {
-        let due = reads.to_forget(by).unwrap().into_iter();
-        due.map(|(id, _)| id).collect::<Vec<_>>()
-    };
-    assert_eq!((due(None), due(Some(29))), (vec![expired], vec![expired]));
-    assert_eq!(due(Some(30)), [expired, to_forget]);
+    assert_eq!(reads.to_forget().unwrap(), [expired]);
+    assert_eq!(reads.expired().unwrap(), [expired]);
     let mut repos = reads.repos_of_chats().unwrap();
     repos.sort();
     assert_eq!(repos, ["/four", "/one", "/three"].map(PathBuf::from));
@@ -104,7 +100,7 @@ fn nothing_looked_for_every_minute_reads_all_threads() {
         (OF_CHATS, "threads_of_chats"),
         (WITH_A_FOLDER, "threads_with_a_folder"),
         (&*PUT_AWAY.replace("?1", "9"), "threads_to_forget"),
-        (&*TO_FORGET.replace("?1", "9"), "threads_to_forget"),
+        (HAVE_EXPIRED, "threads_expired"),
         (EXPIRED_TO_FORGET, "threads_expired_to_forget"),
     ] {
         let plan = format!("EXPLAIN QUERY PLAN {query}");

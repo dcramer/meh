@@ -1,9 +1,7 @@
 use super::*;
 use crate::worker::output::Did;
 use meh_proto::content::Looks;
-use meh_thread::Due;
 use rusqlite::{Connection, params};
-use std::time::Instant;
 
 fn printed_before(bench: &Bench, thread: ThreadId, text: &str, times: u64) {
     let db = Connection::open(bench.dir.join("threads.db")).unwrap();
@@ -128,7 +126,7 @@ async fn a_picture_that_waits_for_an_agent_stays_with_the_conversation_until_its
 }
 
 #[tokio::test]
-async fn whats_archived_for_a_month_is_let_go_and_one_being_restored_isnt() {
+async fn whats_archived_stays_and_goes_a_piece_at_a_time_once_it_expired() {
     let mut bench = Bench::new();
     let (thread, _) = archived(&mut bench).await;
     bench.worker.stop().await;
@@ -139,7 +137,6 @@ async fn whats_archived_for_a_month_is_let_go_and_one_being_restored_isnt() {
     bench.restart();
     let worker = bench.worker.clone();
     assert!(worker.settle_output().await.unwrap());
-    let tidies = || async { while worker.keep_some_output_apart().await.unwrap() == Did::Some {} };
     let is_gone = |at: u64| {
         let opened = worker.opened_after(thread, at, 1).unwrap().remove(0);
         let EventKind::Step(step) = opened.kind else {
@@ -148,26 +145,13 @@ async fn whats_archived_for_a_month_is_let_go_and_one_being_restored_isnt() {
         step.brief.is_some_and(|brief| brief.is_gone)
     };
     let last = worker.summary(thread).unwrap().seq - 1;
-    let start = Instant::now();
-    let looks_after = |hours: u32| {
-        let at = start + Due::STAYS_FOR * hours;
-        let look = |store: &mut Store| store.next_to_let_go(now_ms(), at);
-        worker.shared.store.with(look).unwrap()
-    };
+    let tidies = || async { while worker.keep_some_output_apart().await.unwrap() == Did::Some {} };
     tidies().await;
-    assert!(!is_gone(last), "it was only seen now");
+    assert!(!is_gone(last), "however long ago that was");
 
-    assert_eq!(looks_after(2), Some(thread));
+    bench.expires(thread).await;
     assert_eq!(worker.keep_some_output_apart().await.unwrap(), Did::Some);
     assert!(is_gone(last - 499) && !is_gone(last), "a piece at a time");
-    worker.restore(thread).await.unwrap();
-    assert_eq!(looks_after(4), Some(thread), "it was listed before");
     tidies().await;
-    assert!(!is_gone(last), "it's back, so the rest stays");
-
-    let archive = worker.archive(thread, Archived::ByHand);
-    archive.await.unwrap();
-    assert_eq!((looks_after(6), looks_after(8)), (None, None));
-    tidies().await;
-    assert!(!is_gone(last), "its month starts over");
+    assert!(is_gone(last));
 }

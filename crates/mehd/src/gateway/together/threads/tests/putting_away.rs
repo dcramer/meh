@@ -65,7 +65,7 @@ impl Home {
         its
     }
 
-    fn says(&self, on: &Worker, thread: ThreadId, summary: Summary) {
+    pub(super) fn says(&self, on: &Worker, thread: ThreadId, summary: Summary) {
         let (project, summary) = (self.start.project, Box::new(summary));
         let report = Report::Thread {
             thread,
@@ -82,7 +82,10 @@ impl Home {
         archive_thread(self.gateway.clone(), self.someone(), asked)
     }
 
-    fn restores(&self, thread: ThreadId) -> impl Future<Output = Result<()>> + Send + use<> {
+    pub(super) fn restores(
+        &self,
+        thread: ThreadId,
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
         let asked = RestoreThread { thread };
         restore_thread(self.gateway.clone(), self.someone(), asked)
     }
@@ -99,7 +102,7 @@ impl Home {
         self.gateway.index().threads.contains_key(&thread)
     }
 
-    fn is_waiting_to_hear(&self, thread: ThreadId) -> bool {
+    pub(super) fn is_waiting_to_hear(&self, thread: ThreadId) -> bool {
         let wanted = |core: &mut Core| threads::is_wanted(&core.view(), thread);
         self.gateway.with(wanted).is_some()
     }
@@ -730,7 +733,7 @@ impl Home {
         expire_threads(self.gateway.clone(), self.someone(), asked)
     }
 
-    fn was_archived(&self, expired_at_ms: Option<u64>) -> Summary {
+    pub(super) fn was_archived(&self, expired_at_ms: Option<u64>) -> Summary {
         let mut its = self.its();
         its.archived = Some(Archived::ByHand);
         its.archived_at_ms = Some(20);

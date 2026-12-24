@@ -4,7 +4,7 @@ mod changing;
 mod clicked;
 mod deleting;
 mod delivering;
-mod expiring;
+pub mod expiring;
 mod marking;
 mod reported;
 mod searching;
