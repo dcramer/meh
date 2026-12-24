@@ -56,6 +56,18 @@ function watch(longestSoon: number, isStuck: number) {
     }
   };
 
+  const decodes = HTMLImageElement.prototype.decode;
+  HTMLImageElement.prototype.decode = async function () {
+    const id = `decode${++asking}`;
+    waiting.set(id, { what: "decode", ms: 0 });
+    try {
+      return await decodes.call(this);
+    } finally {
+      steps++;
+      waiting.delete(id);
+    }
+  };
+
   const sends = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function (...given) {
     const id = `request${++asking}`;
