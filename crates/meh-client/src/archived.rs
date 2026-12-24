@@ -1,5 +1,6 @@
 use crate::{
     project_name,
+    questions::PUSH_FIRST,
     words::{ago, all, bytes, count},
 };
 use meh_link::{
@@ -202,10 +203,12 @@ impl Managed {
                 format!(", once {name} is back online")
             }
         };
+        let have_sandboxes = self.picked.values().any(|its| its.has_a_sandbox);
         let branches = match (have_branches, is_one && below == 0) {
-            (false, _) => "",
-            (true, true) => " Its branch stays in the repository.",
-            (true, false) => " Their branches stay in the repository.",
+            (false, _) => String::new(),
+            (true, _) if have_sandboxes => format!(" {PUSH_FIRST}"),
+            (true, true) => " Its branch stays in the repository.".to_owned(),
+            (true, false) => " Their branches stay in the repository.".to_owned(),
         };
         let folders = match (have_folders, is_one && below == 0) {
             (false, _) => "",
@@ -428,6 +431,34 @@ mod tests {
         assert!(asks.text.contains("for good, once "), "{asks:?}");
         its.turns_to(PutAwayAs::Expired);
         assert!(!its.has_picked());
+    }
+
+    #[test]
+    fn deleting_a_sandbox_says_to_push_first() {
+        let mut bench = Bench::new();
+        let plain = bench.thread("Fix a typo", put_away(3));
+        let above = bench.thread("Port the parser", put_away(5));
+        let sandboxed = bench.thread("Write the tests", |its| {
+            put_away(5)(its);
+            (its.parent, its.is_sandboxed) = (Some(above), true);
+        });
+        let shown = listed(&bench, &[], &Managed::on(bench.worker));
+        let asks = |picked: &[ThreadId]| {
+            let mut its = Managed::on(bench.worker);
+            let picked = shown.iter().filter(|its| picked.contains(&its.thread));
+            picked.for_each(|one| its.picks(one));
+            its.asks_to_delete(&bench.index).text
+        };
+        assert_eq!(
+            asks(&[sandboxed]),
+            "Its conversation and anything not committed are gone for good. First push any commits you want to keep."
+        );
+        assert_eq!(
+            asks(&[above]),
+            "It and its subthread and anything not committed are gone for good. First push any commits you want to keep."
+        );
+        assert!(asks(&[plain, sandboxed]).ends_with(PUSH_FIRST));
+        assert!(asks(&[plain]).ends_with("Its branch stays in the repository."));
     }
 
     #[test]

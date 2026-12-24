@@ -762,14 +762,12 @@ impl Shell {
         }
         let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
         let is_chat = hub.index.state.is_for_chats(listed.project);
-        let (what, branch) = match below {
-            0 => ("Its conversation".to_owned(), "Its branch stays"),
-            1 => ("It and its subthread".to_owned(), "Their branches stay"),
-            _ => (
-                format!("It and its {}", words::count(below, "subthread")),
-                "Their branches stay",
-            ),
+        let what = match below {
+            0 => "Its conversation".to_owned(),
+            1 => "It and its subthread".to_owned(),
+            _ => format!("It and its {}", words::count(below, "subthread")),
         };
+        let commits = questions::commits_after_deleting(&hub.index, thread);
         let when = if online {
             String::new()
         } else {
@@ -787,7 +785,9 @@ impl Shell {
                     if is_chat {
                         format!("{what} and its files are gone for good{when}.")
                     } else {
-                        format!("{what} and anything not committed are gone for good{when}. {branch} in the repository.")
+                        format!(
+                            "{what} and anything not committed are gone for good{when}. {commits}"
+                        )
                     },
                     vec![],
                     "Delete thread",

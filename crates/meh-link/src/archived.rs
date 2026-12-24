@@ -35,6 +35,7 @@ pub fn archived(
             archived_at_ms,
             expired_at_ms,
             bytes: taken.map(Taken::all_bytes),
+            has_a_sandbox: its.summary.is_sandboxed,
             below: BTreeMap::new(),
         })
     });
@@ -51,6 +52,7 @@ pub fn archived(
         let below = families.below(its.thread).into_iter();
         let archived = below.filter_map(|id| {
             let summary = &index.threads.get(&id)?.summary;
+            its.has_a_sandbox |= summary.is_sandboxed;
             Some((id, summary.archived.and(summary.archived_at_ms)?))
         });
         its.below = archived.collect();

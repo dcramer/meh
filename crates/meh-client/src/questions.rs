@@ -1,5 +1,5 @@
 use crate::sidebar::archiving_stops;
-use meh_link::api::Index;
+use meh_link::api::{Index, family};
 use meh_proto::id::ThreadId;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +33,24 @@ pub fn before_archiving_each(index: &Index) -> BTreeMap<ThreadId, Question> {
     let asks = stopping.into_iter();
     asks.filter_map(|thread| Some((thread, before_archiving(index, thread)?)))
         .collect()
+}
+
+pub const PUSH_FIRST: &str = "First push any commits you want to keep.";
+
+pub fn commits_after_deleting(index: &Index, thread: ThreadId) -> &'static str {
+    let below = family(&index.threads, thread);
+    let mut each = below.iter().chain([&thread]);
+    let is_sandboxed = |id| {
+        let listed = index.threads.get(id);
+        listed.is_some_and(|it| it.summary.is_sandboxed)
+    };
+    if each.any(is_sandboxed) {
+        PUSH_FIRST
+    } else if below.is_empty() {
+        "Its branch stays in the repository."
+    } else {
+        "Their branches stay in the repository."
+    }
 }
 
 #[cfg(test)]
@@ -74,5 +92,28 @@ mod tests {
             asks.into_keys().collect::<BTreeSet<_>>(),
             [top, middle, runs].into()
         );
+    }
+
+    #[test]
+    fn deleting_a_sandbox_says_to_push_first() {
+        let mut bench = Bench::new();
+        let mut asks = |above: bool, below: Option<bool>| {
+            let top = bench.thread("Fix the race", |s| s.is_sandboxed = above);
+            if let Some(below) = below {
+                let middle = bench.thread("Find it", |s| s.parent = Some(top));
+                bench.thread("Try it", |s| {
+                    (s.parent, s.is_sandboxed) = (Some(middle), below);
+                });
+            }
+            commits_after_deleting(&bench.index, top)
+        };
+        assert_eq!(asks(false, None), "Its branch stays in the repository.");
+        assert_eq!(
+            asks(false, Some(false)),
+            "Their branches stay in the repository."
+        );
+        assert_eq!(asks(true, None), PUSH_FIRST);
+        assert_eq!(asks(true, Some(false)), PUSH_FIRST);
+        assert_eq!(asks(false, Some(true)), PUSH_FIRST);
     }
 }
