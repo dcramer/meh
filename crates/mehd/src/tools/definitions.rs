@@ -485,7 +485,9 @@ pub const TOOLS: &[Tool] = &[
                  frame needs srcdoc. It's about 700px wide and as tall as its content, so don't use vh. It already has the \
                  app's background, font and margin. For colours that follow the theme, use \
                  var(--text), --quiet, --line, --raise-2 (a box), --news, --needs-you, --failed, \
-                 --open (good), and --series-1 to --series-8",
+                 --open (good), and --series-1 to --series-8. Those suit a diagram or a chart. A page \
+                 that's a design of its own, such as a mockup, a game or another product's look, \
+                 should have its own colours, type and background",
             ),
             PAGE_FILE,
             text("title", "A few words"),
