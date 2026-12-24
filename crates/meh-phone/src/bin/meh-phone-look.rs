@@ -13,7 +13,7 @@ use meh_link::{
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, AddedProject, GetProjectOffers, LookIn},
         settings::{Change, ChangeSettings},
-        skill_sources::SetSource,
+        skill_sources::SetSkills,
     },
     client,
     keys::DeviceKey,
@@ -157,10 +157,8 @@ async fn add_skills(link: &Link) -> Result<()> {
         let source = index.skill_source(from);
         let skills = source.into_iter().flat_map(|its| &its.skills);
         let yes = skills.filter_map(|skill| Some((skill.id.clone(), skill.sum.clone()?)));
-        let all = SetSource {
+        let all = SetSkills {
             from: from.clone(),
-            is_trusted: None,
-            takes_all: Some(true),
             yes: yes.collect(),
             off: [].into(),
         };
