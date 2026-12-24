@@ -1,14 +1,16 @@
 mod hands;
+mod pace;
 mod program;
 mod screen;
 mod turns;
+mod viewers;
 
 pub use screen::Sending;
 
 use crate::mime_of;
 use bytes::Bytes as Raw;
 use meh_link::{
-    api::{Frame, InTurn, Input, OnScreen, Open, Picture, Pointed, Said, Takes},
+    api::{Drew, Frame, InTurn, Input, OnScreen, Open, Picture, Pointed, Said, Takes},
     pairing::Bytes,
 };
 use meh_proto::{extension::Works, id::ThreadId, json_lines};
@@ -295,7 +297,15 @@ impl Screens {
         id: &str,
         takes: Takes,
     ) -> Result<(mpsc::Receiver<Raw>, Sending), String> {
-        Ok(self.of(thread, by, id)?.follow_lines(takes))
+        let followed = self.of(thread, by, id)?.follow_lines(takes);
+        followed.ok_or_else(|| "someone watches under that name".to_owned())
+    }
+
+    pub fn drew(&self, thread: ThreadId, by: &str, id: &str, drew: Drew) -> Result<(), String> {
+        match self.of(thread, by, id)?.drew(drew) {
+            true => Ok(()),
+            false => Err(CLOSED.to_owned()),
+        }
     }
 
     pub async fn looks(
@@ -409,6 +419,7 @@ async fn read(
                         bytes: picture,
                         width,
                         height,
+                        number: None,
                     });
                 }
             }
@@ -426,6 +437,7 @@ async fn read(
                         bytes: video,
                         width,
                         height,
+                        number: None,
                     });
                 }
             }

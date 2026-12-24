@@ -2782,6 +2782,7 @@ impl Actor {
                     id: its,
                     takes_video,
                     takes_agent: true,
+                    watch: None,
                 };
                 let Some(live) = self.board.live() else {
                     return;

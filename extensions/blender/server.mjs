@@ -191,6 +191,7 @@ let tools;
 let file = "";
 let used = 0;
 let isWatched = false;
+let fits;
 let shown = "[]";
 let calls = 0;
 let largestFile = 0;
@@ -281,6 +282,7 @@ const startBlender = async () => {
   if (works !== true) throw new Error(`${why()}${process.platform === "darwin" ? " On a Mac, it can't run in a sandbox yet." : ""}`);
   blender = now;
   if (isWatched) send({ do: "watch" });
+  if (isWatched && fits) send(fits);
 };
 
 const startTools = async () => {
@@ -533,6 +535,8 @@ createInterface({ input: screen }).on("line", (line) => {
   const { screen: _, ask: asked, ...what } = JSON.parse(line);
   lastUsed = Date.now();
   if (what.do === "watch" || what.do === "unwatch") isWatched = what.do === "watch";
+  if (what.do === "watch") fits = undefined;
+  if (what.do === "fits") fits = what;
   blender?.send({ ...what, asked });
 });
 

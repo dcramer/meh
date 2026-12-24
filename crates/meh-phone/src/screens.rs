@@ -1,8 +1,13 @@
 pub mod glass;
 
-use meh_client::{link::Following, live::Live, tabs::read_url, words::sentence};
+use meh_client::{
+    link::{Following, Frames},
+    live::Live,
+    tabs::read_url,
+    words::sentence,
+};
 use meh_link::{
-    api::{Frame, InTurn, Input, OnScreen, Picture, screen::FollowScreen},
+    api::{AgentIsAt, Frame, InTurn, Input, OnScreen, Picture, screen::FollowScreen},
     client::ClientError,
 };
 use meh_proto::id::ThreadId;
@@ -10,10 +15,11 @@ use meh_screens::{view::Side, viewer::Viewer};
 use meh_telemetry::blocking;
 use std::{
     collections::{BTreeMap, HashMap},
+    ops::ControlFlow,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
-use tokio::{runtime::Handle, task::AbortHandle};
+use tokio::{runtime::Handle, sync::watch, task::AbortHandle};
 
 use glass::Glass;
 
@@ -32,12 +38,69 @@ type Heard = Result<Vec<OnScreen>, ClientError>;
 
 struct Watched {
     which: Which,
-    runs: [AbortHandle; 2],
+    run: AbortHandle,
 }
 
 impl Drop for Watched {
     fn drop(&mut self) {
-        self.runs.iter().for_each(AbortHandle::abort);
+        self.run.abort();
+    }
+}
+
+struct Sees {
+    which: Which,
+    watching: u64,
+    eye: Eye,
+    glass: Arc<Mutex<Glass>>,
+}
+
+impl Sees {
+    async fn shows(
+        &self,
+        frames: Frames,
+        is_held: &mut watch::Receiver<bool>,
+        redraws: &impl Fn(),
+    ) -> ControlFlow<()> {
+        let agent = frames.agent();
+        tokio::select! {
+            then = self.draws(frames, is_held) => then,
+            () = self.follows(agent, redraws) => ControlFlow::Break(()),
+        }
+    }
+
+    async fn draws(
+        &self,
+        mut frames: Frames,
+        is_held: &mut watch::Receiver<bool>,
+    ) -> ControlFlow<()> {
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = is_held.wait_for(|held| *held) => return ControlFlow::Continue(()),
+                next = frames.next() => next,
+            };
+            let Some((frame, drawing)) = next else {
+                return ControlFlow::Break(());
+            };
+            let is_late = frame.picture == Picture::Still && frames.has_more();
+            if is_late {
+                continue;
+            }
+            let (eye, watching) = (self.eye.clone(), self.watching);
+            if blocking(move || eye(watching, &frame)).await.is_err() {
+                return ControlFlow::Break(());
+            }
+            drawing.is_over();
+        }
+    }
+
+    async fn follows(&self, mut agent: watch::Receiver<Option<AgentIsAt>>, redraws: &impl Fn()) {
+        while agent.changed().await.is_ok() {
+            let at = *agent.borrow_and_update();
+            locked(&self.glass).agent_is(&self.which, at, Instant::now());
+            redraws();
+        }
+        std::future::pending().await
     }
 }
 
@@ -125,33 +188,27 @@ impl Screens {
         watching: u64,
         asked: FollowScreen,
         eye: Eye,
-        redraws: impl Fn() + Send + 'static,
+        redraws: impl Fn() + Send + Sync + 'static,
     ) {
         let which = (asked.thread, asked.by.clone(), asked.id.clone());
-        let mut frames = live.screen(asked);
-        let (mut agent, glass) = (frames.agent(), self.glass.clone());
-        let pointed = which.clone();
-        let sees = runtime.spawn(async move {
-            while let Some(frame) = frames.next().await {
-                let is_late = frame.picture == Picture::Still && frames.has_more();
-                if is_late {
-                    continue;
-                }
-                let eye = eye.clone();
-                if blocking(move || eye(watching, &frame)).await.is_err() {
+        let (live, glass) = (live.clone(), self.glass.clone());
+        let mut is_held = self.glass().is_held();
+        let sees = Sees {
+            which: which.clone(),
+            watching,
+            eye,
+            glass,
+        };
+        let watches = runtime.spawn(async move {
+            while is_held.wait_for(|held| !held).await.is_ok() {
+                let frames = live.screen(asked.clone());
+                if sees.shows(frames, &mut is_held, &redraws).await.is_break() {
                     return;
                 }
             }
         });
-        let follows = runtime.spawn(async move {
-            while agent.changed().await.is_ok() {
-                let at = *agent.borrow_and_update();
-                locked(&glass).agent_is(&pointed, at, Instant::now());
-                redraws();
-            }
-        });
-        let runs = [sees.abort_handle(), follows.abort_handle()];
-        self.watched.insert(watching, Watched { which, runs });
+        let run = watches.abort_handle();
+        self.watched.insert(watching, Watched { which, run });
     }
 
     pub fn unwatch(&mut self, watching: u64) {
@@ -190,6 +247,79 @@ impl Screens {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::{
+        board::{Board, Stores},
+        mock::{Mock, Pacing, Scenario},
+    };
+    use meh_link::api::Pointed;
+    use meh_testing::soon;
+    use serde_json::{Value, json};
+    use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn a_view_held_still_for_a_note_isnt_sent_pictures_until_it_goes_on() {
+        let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+        let (mut board, _) = Board::new(Stores::memory());
+        board.link = Some(mock.link(Handle::current()));
+        let live = board.live().unwrap();
+        let mut screens = Screens::default();
+        let (thread, its) = soon(async {
+            for thread in mock.threads() {
+                screens.follow(Some((thread, live.clone())));
+                if let Some(its) = screens.news().await.1.unwrap().pop() {
+                    return (thread, its);
+                }
+            }
+            panic!("a thread has a screen");
+        })
+        .await;
+        let which = (thread, its.by.clone(), its.id.clone());
+        let its = OnScreen {
+            points: true,
+            ..its
+        };
+        screens.glass().has_open(thread, &[its]);
+        let glass = screens.glass.clone();
+        let does = |does: Value| {
+            let does = serde_json::from_value(does).unwrap();
+            let mut glass = locked(&glass);
+            glass.does(does, Instant::now());
+            glass.drawn(Instant::now());
+        };
+        does(json!({"do": "opens", "thread": thread, "by": which.1, "id": which.2}));
+        does(json!({"do": "takes_room", "width": 480, "height": 900}));
+        does(json!({"do": "shows", "width": 480, "height": 900}));
+        does(json!({"do": "switches", "to": "annotate"}));
+
+        let (shows, mut shown) = mpsc::unbounded_channel();
+        let eye: Eye = Arc::new(move |_, _| shows.send(()).unwrap_or_default());
+        let asked = FollowScreen {
+            thread,
+            by: which.1.clone(),
+            id: which.2.clone(),
+            takes_video: false,
+            takes_agent: true,
+            watch: None,
+        };
+        screens.watch(&Handle::current(), &live, 1, asked, eye, || {});
+        soon(shown.recv()).await.unwrap();
+
+        let tap = serde_json::from_value(json!({"do": "taps", "x": 9, "y": 9})).unwrap();
+        let wants = screens.glass().does(tap, Instant::now());
+        let [glass::Wants::AsksAbout(at)] = wants[..] else {
+            panic!("it asks one thing: {wants:?}");
+        };
+        let thing = Pointed {
+            said: "button \"Buy\"".into(),
+            ..Pointed::default()
+        };
+        screens.glass().found(&which, at, Some(thing), "");
+        does(json!({"do": "goes"}));
+        meh_testing::comes_to_rest().await;
+
+        does(json!({"do": "closes"}));
+        soon(shown.recv()).await.unwrap();
+    }
 
     #[test]
     fn a_typed_address_is_read_as_the_desktop_reads_it() {

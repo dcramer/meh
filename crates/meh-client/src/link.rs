@@ -1,7 +1,7 @@
 use crate::{copies::TURNS_AT_FIRST, query::Reads};
 use meh_link::{
     api::{
-        AgentIsAt, Endpoint, ErrorCode, Frame, Index, News, OnScreen, Shows, ThreadNews,
+        Endpoint, ErrorCode, Index, News, OnScreen, ThreadNews,
         devices::{FollowNews, GetIndex},
         endpoint::{File, Passed},
         extensions::GetDrawing,
@@ -23,29 +23,26 @@ use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     runtime::{Handle, Runtime},
-    sync::{
-        mpsc::{self, UnboundedReceiver, UnboundedSender, unbounded_channel},
-        watch,
-    },
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::{AbortHandle, JoinHandle},
 };
 use tracing::{Instrument, Span, field::Empty};
 
 const SUSPENDED_RETRY: Duration = Duration::from_secs(10);
 const TOO_OLD_RETRY: Duration = Duration::from_secs(5 * 60);
-const SHOWS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 const LISTS_AGAIN_AFTER: Duration = Duration::from_secs(60);
 const NOTHING_HEARD_YET: u64 = u64::MAX;
-const FRAMES_WAITING: usize = 2;
 
 mod absence;
 mod fake;
+mod frames;
 #[cfg(any(test, feature = "test"))]
 pub mod says;
 mod surroundings;
 
 use absence::Absence;
 pub use fake::{BoxFuture, Fake, Pretends, unavailable};
+pub use frames::{Drawing, Frames};
 pub use meh_link::client::Patience;
 
 pub fn needs_a_newer_mehd(gateway: &str) -> String {
@@ -231,32 +228,6 @@ impl<T: Send + 'static> Asked<T> {
     pub async fn while_its_wanted(self) -> Result<T> {
         let _ends = Ends(self.0.abort_handle());
         self.await
-    }
-}
-
-pub struct Frames {
-    frames: mpsc::Receiver<Frame>,
-    agent: watch::Receiver<Option<AgentIsAt>>,
-    task: AbortHandle,
-}
-
-impl Frames {
-    pub async fn next(&mut self) -> Option<Frame> {
-        self.frames.recv().await
-    }
-
-    pub fn has_more(&self) -> bool {
-        !self.frames.is_empty()
-    }
-
-    pub fn agent(&self) -> watch::Receiver<Option<AgentIsAt>> {
-        self.agent.clone()
-    }
-}
-
-impl Drop for Frames {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 
@@ -661,53 +632,13 @@ impl Link {
     }
 
     pub fn follow_screen(&self, asked: FollowScreen) -> Frames {
-        let (out, frames) = mpsc::channel(FRAMES_WAITING);
-        let (moves, agent) = watch::channel(None);
-        let task = match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                let follow = async move {
-                    loop {
-                        if let Ok(mut stream) = client.follow(asked.clone()).await {
-                            while let Ok(shows) = stream.next().await {
-                                match shows {
-                                    Shows::Agent { agent } => {
-                                        moves.send_replace(Some(agent));
-                                    }
-                                    Shows::Frame(frame) => {
-                                        if out.send(frame).await.is_err() {
-                                            return;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        tokio::select! {
-                            () = out.closed() => return,
-                            () = tokio::time::sleep(SHOWS_AGAIN_AFTER) => {}
-                        }
-                    }
-                };
-                self.runtime.spawn(follow).abort_handle()
-            }
+        Frames::start(|follows| match &self.peer {
+            Peer::Remote(client) => self.starts(follows.follows(client.clone(), asked)),
             Peer::Fake(fake) => {
-                let first = fake.frame(&asked);
-                moves.send_replace(fake.agent(&asked));
-                let follow = async move {
-                    if let Some(frame) = first {
-                        let _ = out.send(frame).await;
-                    }
-                    out.closed().await;
-                    drop(moves);
-                };
-                self.runtime.spawn(follow).abort_handle()
+                let (first, agent) = (fake.frame(&asked), fake.agent(&asked));
+                self.starts(follows.shows_once(first, agent))
             }
-        };
-        Frames {
-            frames,
-            agent,
-            task,
-        }
+        })
     }
 
     pub fn ask_again<E: Endpoint + Clone>(&self, asked: E) -> Asked<E::Answer> {

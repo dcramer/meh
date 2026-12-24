@@ -9,7 +9,7 @@ pub use meh_harness::{
     SidecarSpec, SignInSpec, StartSession, says_its_session,
 };
 use meh_link::{
-    api::{InTurn, Input, Open, Said},
+    api::{Drew, InTurn, Input, Open, Said},
     pairing::Bytes,
     release::Version,
 };
@@ -514,6 +514,14 @@ pub enum RunnerRequest {
         takes_video: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         takes_agent: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        watch: Option<u64>,
+    },
+    DrewScreen {
+        thread: ThreadId,
+        by: String,
+        id: String,
+        drew: Drew,
     },
     UnfollowScreen {
         watch_id: String,
@@ -1339,6 +1347,20 @@ mod tests {
                 id: "main".to_owned(),
                 takes_video: true,
                 takes_agent: false,
+                watch: None,
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"drew_screen","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","by":"own:gh","id":"main","drew":{"watch":9,"number":7,"ago_ms":3}}"#,
+            &RunnerRequest::DrewScreen {
+                thread,
+                by: "own:gh".to_owned(),
+                id: "main".to_owned(),
+                drew: Drew {
+                    watch: 9,
+                    number: 7,
+                    ago_ms: 3,
+                },
             },
         );
         assert_wire_json(

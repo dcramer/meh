@@ -93,6 +93,7 @@ pub(super) fn frame(log: &ThreadLog, asked: &FollowScreen) -> Option<Frame> {
         bytes: Bytes(include_bytes!("screen/preview.jpg").to_vec()),
         width: 480,
         height: 900,
+        number: None,
     })
 }
 
@@ -152,10 +153,11 @@ mod tests {
             id: screen.id,
             takes_video: true,
             takes_agent: true,
+            watch: None,
         });
         let mut agent = frames.agent();
         soon(agent.wait_for(Option::is_some)).await.unwrap();
-        let frame = soon(frames.next()).await.unwrap();
+        let (frame, _) = soon(frames.next()).await.unwrap();
         assert_eq!(frame.picture, Picture::Still);
         assert!(frame.is_whole);
         assert!(frame.bytes.0.starts_with(&[0xff, 0xd8]));

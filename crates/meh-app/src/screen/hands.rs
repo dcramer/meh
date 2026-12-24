@@ -93,7 +93,7 @@ impl Screen {
         self.touched = event.position;
         let interacts = self.mode == Mode::Interact;
         if !interacts {
-            self.goes_live(window, cx);
+            self.goes_live(cx);
         }
         self.holds = Some(match interacts {
             false => Holds::View {
@@ -138,7 +138,7 @@ impl Screen {
             if self.is_still() && trembles {
                 return;
             }
-            self.goes_live(window, cx);
+            self.goes_live(cx);
             self.rests_at = Some(event.position);
             self.moved = Instant::now();
             return self.hovers(window, cx);

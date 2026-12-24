@@ -3060,6 +3060,7 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
     let takes = Takes {
         video: true,
         agent: false,
+        watch: None,
     };
     let follows = async || {
         let followed = runtime.follow_screen(thread, "toy", "a", takes).await;

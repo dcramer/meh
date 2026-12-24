@@ -1,5 +1,5 @@
 use super::{
-    Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Input, Listed, Open, PutAway, Said,
+    Drew, Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Input, Listed, Open, PutAway, Said,
     ScreenRef, StartThread, SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
     endpoint::{Live, Means, Passed, endpoint},
     for_thread,
@@ -1005,4 +1005,18 @@ asks_a_thread!(
         for_thread::UseScreen { by, id, inputs, in_turn }
     },
     at most LONG
+);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrewScreen {
+    pub thread: ThreadId,
+    pub by: String,
+    pub id: String,
+    #[serde(flatten)]
+    pub drew: Drew,
+}
+
+asks_a_thread!(
+    DrewScreen: POST "/v2/threads/{thread}/screens/{by}/{id}/drew" (thread, by, id), Read => (),
+    for_thread::DrewScreen: |it| for_thread::DrewScreen { by: it.by, id: it.id, drew: it.drew }
 );

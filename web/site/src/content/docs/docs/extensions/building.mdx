@@ -609,7 +609,8 @@ Each in `open` can also have:
 | `touch` | `true` for a touchscreen, so the agent gets a finger and not a pointer |
 | `follow`, `whole` | For one that `looks`: the `id` of the button that follows the agent, and of the one that shows it all. They then go below the picture, where every screen has them |
 
-What your program gets, where `screen` is the `id` of the one it's about, and `do` is what happened:
+What your program gets, where `screen` is the `id` of the one it's about, and `do` is what happened. Ignore any
+you don't know, since newer versions of meh can send more:
 
 ```json
 {"screen": "a", "do": "mouse", "is": "down", "x": 320, "y": 148, "button": "left", "clicks": 1, "held": {}}
@@ -621,7 +622,8 @@ What your program gets, where `screen` is the `id` of the one it's about, and `d
 | `go` | `to`, an address somebody typed. A port alone arrives as `http://localhost:3000/` |
 | `watch`, `unwatch` | Somebody looks at it, or nobody does anymore. Send pictures only in between. With `"video": true` it's about video. Both can be watched at once |
 | `whole` | Somebody began to watch the video, or missed some of it. Send a `whole` frame now, even if nothing changed |
-| `next` | The last picture arrived, so send the next once something is different. That keeps a slow connection from falling behind |
+| `next` | There's room for another picture, so send the next once something is different. That keeps a slow connection from falling behind |
+| `fits` | The connection of whoever watches is slow: about `bits` of pictures a second get through, counted before base64. Send smaller pictures while something moves, and a full one once it's still. Without `bits`, anything fits again. After `watch`, anything fits until you hear otherwise |
 | `mouse` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |
 | `point` | Somebody wants to know what's at `x` and `y`. It comes only to a screen that `looks` or `points`. `clicks` is 2 for a double-click, which comes after a `point` for its first click. Say what's there with `pointed`, and its `ask`. With `over`, the mouse only rests there. With `boxed`, the app draws around it by itself, so leave your picture as it is |
 | `wheel` | `x`, `y`, `dx`, `dy` and `held` |

@@ -3,10 +3,14 @@ use super::{
     next,
     program::{About, Does, Ours, ToProgram},
     turns::Turns,
+    viewers::{Viewers, Viewing},
 };
 use bytes::Bytes as Raw;
 use meh_link::{
-    api::{AgentIsAt, Frame, InTurn, Input, MouseIs, Picture, Pointed, Said, Shows as Line, Takes},
+    api::{
+        AgentIsAt, Drew, Frame, InTurn, Input, MouseIs, Picture, Pointed, Said, Shows as Line,
+        Takes,
+    },
     pairing::Bytes,
 };
 use serde::Serialize;
@@ -84,6 +88,8 @@ pub struct Screen {
     looks: Mutex<Looks>,
     hands: Mutex<Hands>,
     turns: Turns,
+    see_pictures: Arc<Viewers>,
+    see_video: Arc<Viewers>,
 }
 
 #[derive(Default)]
@@ -97,6 +103,7 @@ enum Looks {
 #[derive(Clone)]
 struct Moment {
     is_whole: bool,
+    number: u64,
     line: Raw,
 }
 
@@ -128,8 +135,23 @@ struct Watchers {
 
 impl Screen {
     pub fn new(about: &About, to: mpsc::Sender<ToProgram>) -> Self {
+        let id: Arc<str> = about.id.as_str().into();
+        let (screen, program) = (id.clone(), to.clone());
+        let tells = move |bits| {
+            if program.capacity() <= KEPT_FOR_LETTING_GO {
+                return false;
+            }
+            let does = Does::Ours(Ours::Fits { bits });
+            let screen = screen.clone();
+            let told = program.try_send(ToProgram {
+                screen,
+                ask: None,
+                does,
+            });
+            told.is_ok()
+        };
         Self {
-            id: about.id.as_str().into(),
+            id,
             gives_video: about.video.into(),
             whole_comes_by: Mutex::default(),
             used: AtomicU64::default(),
@@ -144,6 +166,8 @@ impl Screen {
             looks: Mutex::default(),
             hands: Mutex::default(),
             turns: Turns::default(),
+            see_pictures: Arc::new(Viewers::new(tells)),
+            see_video: Arc::new(Viewers::new(|_| true)),
         }
     }
 
@@ -198,14 +222,20 @@ impl Screen {
         self.used.swap(about.used, Ordering::Relaxed) < about.used
     }
 
-    pub fn shows(&self, frame: Frame) {
+    pub fn shows(&self, mut frame: Frame) {
+        let number = next();
+        frame.number = Some(number);
         let size = (frame.width, frame.height);
         self.hands.lock().unwrap().now_shows(size);
         let (is_whole, line) = (frame.is_whole, line(&frame));
         match frame.picture {
-            Picture::H264 => self.films(Moment { is_whole, line }),
+            Picture::H264 => self.films(Moment {
+                is_whole,
+                number,
+                line,
+            }),
             Picture::Still => self.shows.send_modify(|shows| {
-                shows.at = next();
+                shows.at = number;
                 shows.picture = Some(line);
                 shows.still = Some(Arc::new(frame.bytes));
             }),
@@ -222,6 +252,10 @@ impl Screen {
 
     fn tell(&self, ours: Ours) {
         let _ = self.send(Does::Ours(ours), None);
+    }
+
+    pub fn drew(&self, drew: Drew) -> bool {
+        self.see_pictures.drew(drew) || self.see_video.drew(drew)
     }
 
     fn asks_for_whole(&self) {
@@ -246,65 +280,91 @@ impl Screen {
         sent.map_err(|_| TOO_BUSY.to_owned())
     }
 
-    pub fn follow_lines(self: Arc<Self>, takes: Takes) -> (mpsc::Receiver<Raw>, Sending) {
+    pub fn follow_lines(self: Arc<Self>, takes: Takes) -> Option<(mpsc::Receiver<Raw>, Sending)> {
         let (out, lines) = mpsc::channel(1);
+        let films = takes.video && self.gives_video.load(Ordering::Relaxed);
+        let viewers = match films {
+            true => &self.see_video,
+            false => &self.see_pictures,
+        };
+        let viewing = viewers.joins(takes.watch)?;
         let sending = tokio::spawn(async move {
             let mut shows = self.shows.subscribe();
             let closes = async {
                 let _ = shows.wait_for(|shows| shows.is_closed).await.map(drop);
             };
             let sends = async {
-                match takes.video && self.gives_video.load(Ordering::Relaxed) {
-                    true => self.sends_video(&out, takes).await,
-                    false => self.sends_pictures(&out, takes).await,
+                let paced = line(&Line::Paced { paced: true });
+                if viewing.is_paced() && out.send(paced).await.is_err() {
+                    return;
+                }
+                match films {
+                    true => self.sends_video(&out, takes, &viewing).await,
+                    false => self.sends_pictures(&out, takes, &viewing).await,
                 }
             };
             tokio::select! {
                 () = closes => {}
                 () = sends => {}
+                () = viewing.stalls() => {}
             }
         });
-        (lines, Sending(sending))
+        Some((lines, Sending(sending)))
     }
 
-    async fn sends_pictures(self: &Arc<Self>, out: &mpsc::Sender<Raw>, takes: Takes) {
+    async fn sends_pictures(
+        self: &Arc<Self>,
+        out: &mpsc::Sender<Raw>,
+        takes: Takes,
+        viewing: &Viewing,
+    ) {
         let (mut news, mut at) = (self.shows.subscribe(), 0);
         let mut agent = Agent::of(self, takes);
         let _watching = Watching::start(self.clone(), false);
+        let mut last_took = None;
         loop {
-            let is_new = |shows: &Shows| shows.at != at && shows.picture.is_some();
-            let next = async { news.wait_for(is_new).await.map(|shows| shows.clone()) };
+            if last_took.is_some_and(|bytes| viewing.has_room(bytes)) {
+                last_took = None;
+                self.tell(Ours::Next);
+            }
+            let is_next = |shows: &Shows| {
+                let picture = shows.picture.as_ref();
+                shows.at != at && picture.is_some_and(|line| viewing.has_room(line.len()))
+            };
             let next = async {
                 tokio::select! {
-                    line = agent.moves() => Err(line),
-                    next = next => Ok(next),
+                    line = agent.moves() => Some(Next::Agent(line)),
+                    next = news.wait_for(is_next) => {
+                        let shows = next.ok()?;
+                        Some(Next::Picture(shows.at, shows.picture.clone()?))
+                    }
+                    () = viewing.drew() => Some(Next::Drew),
                 }
             };
-            let next = match timeout(SIGN_OF_LIFE, next).await {
-                Ok(Ok(Ok(shows))) => Some(shows),
-                Ok(Ok(Err(_))) => return,
-                Ok(Err(line)) => match out.send(line).await {
-                    Ok(()) => continue,
-                    Err(_) => return,
-                },
-                Err(_) => None,
+            let line = match timeout(SIGN_OF_LIFE, next).await {
+                Ok(Some(Next::Agent(line))) => line,
+                Ok(Some(Next::Picture(number, line))) => {
+                    at = number;
+                    last_took = Some(line.len());
+                    viewing.sends(number, line.len());
+                    line
+                }
+                Ok(Some(Next::Drew)) => continue,
+                Ok(None) => return,
+                Err(_) => Raw::from_static(SIGN.as_bytes()),
             };
-            let picture = next.and_then(|shows| {
-                at = shows.at;
-                shows.picture
-            });
-            let is_a_picture = picture.is_some();
-            let line = picture.unwrap_or_else(|| Raw::from_static(SIGN.as_bytes()));
             if out.send(line).await.is_err() {
                 return;
-            }
-            if is_a_picture {
-                self.tell(Ours::Next);
             }
         }
     }
 
-    async fn sends_video(self: &Arc<Self>, out: &mpsc::Sender<Raw>, takes: Takes) {
+    async fn sends_video(
+        self: &Arc<Self>,
+        out: &mpsc::Sender<Raw>,
+        takes: Takes,
+        viewing: &Viewing,
+    ) {
         let mut moments = self.video.subscribe();
         let mut agent = Agent::of(self, takes);
         let watching = Watching::start(self.clone(), true);
@@ -327,6 +387,7 @@ impl Screen {
                 }
                 Ok(Ok(Ok(moment))) => {
                     waits_for_whole = false;
+                    viewing.sends(moment.number, moment.line.len());
                     moment.line
                 }
                 Ok(Ok(Err(broadcast::error::RecvError::Lagged(_)))) => {
@@ -408,6 +469,12 @@ impl Screen {
             }
         }
     }
+}
+
+enum Next {
+    Agent(Raw),
+    Picture(u64, Raw),
+    Drew,
 }
 
 struct Agent(Option<watch::Receiver<Option<AgentIsAt>>>);
@@ -500,13 +567,14 @@ impl Drop for Watching {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::MOST_WAITING;
+    use crate::host::{MOST_WAITING, pace::STALLS_AFTER};
     use meh_link::api::{Area, Held, MouseButton};
     use meh_proto::json_lines;
 
     const VIDEO: Takes = Takes {
         video: true,
         agent: false,
+        watch: None,
     };
 
     struct Filmed {
@@ -524,7 +592,11 @@ mod tests {
 
         fn shows(&self, is_whole: bool, line: &'static str) {
             let line = Raw::from_static(line.as_bytes());
-            self.screen.films(Moment { is_whole, line });
+            self.screen.films(Moment {
+                is_whole,
+                number: next(),
+                line,
+            });
         }
 
         async fn was_told(&mut self) -> Vec<String> {
@@ -540,11 +612,108 @@ mod tests {
         }
     }
 
+    fn paced(watch: u64, video: bool) -> Takes {
+        Takes {
+            video,
+            agent: false,
+            watch: Some(watch),
+        }
+    }
+
+    fn drew(watch: u64, number: u64) -> Drew {
+        Drew {
+            watch,
+            number,
+            ago_ms: 0,
+        }
+    }
+
+    impl Filmed {
+        fn pictures(&self, word: &str) {
+            self.screen.shows(Frame {
+                picture: Picture::Still,
+                is_whole: true,
+                bytes: Bytes(word.as_bytes().to_vec()),
+                width: 1,
+                height: 1,
+                number: None,
+            });
+        }
+
+        fn follows(&self, takes: Takes) -> (mpsc::Receiver<Raw>, Sending) {
+            self.screen.clone().follow_lines(takes).unwrap()
+        }
+    }
+
+    async fn has(lines: &mut mpsc::Receiver<Raw>) -> Vec<(String, u64)> {
+        let mut all = vec![];
+        loop {
+            meh_testing::comes_to_rest().await;
+            let Ok(line) = lines.try_recv() else {
+                return all;
+            };
+            let Some(line) = line.strip_prefix(b"data: ") else {
+                continue;
+            };
+            if let Line::Frame(frame) = serde_json::from_slice(line).unwrap() {
+                let word = String::from_utf8(frame.bytes.0).unwrap();
+                all.push((word, frame.number.unwrap()));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_true_report_makes_room_and_nobody_else_is_held_up() {
+        let mut filmed = Filmed::new();
+        let (mut older, _older) = filmed.follows(Takes::default());
+        let (mut lines, _sending) = filmed.follows(paced(1, false));
+        assert!(
+            filmed
+                .screen
+                .clone()
+                .follow_lines(paced(1, false))
+                .is_none()
+        );
+        filmed.pictures("one");
+        let one = has(&mut lines).await;
+        assert_eq!(one[0].0, "one");
+        assert_eq!(has(&mut older).await, one);
+        let number = one[0].1;
+        filmed.was_told().await;
+        filmed.pictures("two");
+        assert_eq!(has(&mut older).await[0].0, "two");
+        for (watch, number) in [(1, number + 5), (1, number - 1), (2, number)] {
+            filmed.screen.drew(drew(watch, number));
+            assert!(has(&mut lines).await.is_empty(), "{watch}, {number}");
+        }
+        assert_eq!(filmed.was_told().await, ["next"], "from the older one");
+        assert!(filmed.screen.drew(drew(1, number)));
+        let two = has(&mut lines).await;
+        assert_eq!(two[0].0, "two");
+    }
+
+    #[tokio::test]
+    async fn who_never_says_what_they_drew_is_given_up() {
+        for video in [false, true] {
+            let filmed = Filmed::new();
+            let (mut lines, _sending) = filmed.follows(paced(1, video));
+            has(&mut lines).await;
+            filmed.pictures("one");
+            filmed.shows(true, "data: {\"agent\": {\"x\": 1, \"y\": 1}}");
+            has(&mut lines).await;
+            assert!(!lines.is_closed());
+            meh_testing::lives_through(STALLS_AFTER * 3).await;
+            has(&mut lines).await;
+            assert!(lines.is_closed(), "{video}");
+            assert!(!filmed.screen.drew(drew(1, 1)), "its name is free again");
+        }
+    }
+
     #[tokio::test]
     async fn who_fell_behind_shares_one_whole_picture() {
         let mut filmed = Filmed::new();
         let mut all: Vec<_> = (0..3)
-            .map(|_| filmed.screen.clone().follow_lines(VIDEO))
+            .map(|_| filmed.screen.clone().follow_lines(VIDEO).unwrap())
             .collect();
         assert_eq!(filmed.was_told().await, ["watch"]);
         filmed.shows(true, "whole");
@@ -566,7 +735,7 @@ mod tests {
     #[tokio::test]
     async fn a_whole_picture_that_never_came_is_asked_for_again() {
         let mut filmed = Filmed::new();
-        let (_lines, _sending) = filmed.screen.clone().follow_lines(VIDEO);
+        let (_lines, _sending) = filmed.screen.clone().follow_lines(VIDEO).unwrap();
         assert_eq!(filmed.was_told().await, ["watch"]);
         filmed.shows(false, "part");
         assert!(filmed.was_told().await.is_empty());
@@ -591,7 +760,7 @@ mod tests {
     #[tokio::test]
     async fn who_leaves_with_a_button_down_lets_go_of_it() {
         let mut filmed = Filmed::new();
-        let watching = filmed.screen.clone().follow_lines(VIDEO);
+        let watching = filmed.screen.clone().follow_lines(VIDEO).unwrap();
         assert_eq!(filmed.was_told().await, ["watch"]);
         let down = vec![mouse(MouseIs::Down, None)];
         filmed.screen.uses(down, None).await.unwrap();
@@ -686,10 +855,11 @@ mod tests {
         at(1);
         let follows = |agent| {
             let screen = filmed.screen.clone();
-            screen.follow_lines(Takes {
-                video: false,
+            let takes = Takes {
                 agent,
-            })
+                ..Takes::default()
+            };
+            screen.follow_lines(takes).unwrap()
         };
         let (mut without, _sending) = follows(false);
         let (mut with, _sending_too) = follows(true);

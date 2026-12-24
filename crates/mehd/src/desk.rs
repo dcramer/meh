@@ -1245,6 +1245,15 @@ impl Desk {
                 })
                 .await
             }
+            ForThread::DrewScreen(its) => {
+                answer(its, async |its| {
+                    self.0
+                        .runtime
+                        .drew_screen(thread, &its.by, &its.id, its.drew)
+                        .await
+                })
+                .await
+            }
             ForThread::UseScreen(used) => {
                 answer(used, async |used| {
                     self.0

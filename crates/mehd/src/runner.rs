@@ -30,7 +30,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_link::{
-    api::{InTurn, Input, Open, Said, ScreenRef, Takes},
+    api::{Drew, InTurn, Input, Open, Said, ScreenRef, Takes},
     habitat::WhyNot,
     pairing::Bytes,
     release::Version,
@@ -370,6 +370,15 @@ pub trait Runtime: Send + Sync {
         _id: &'a str,
         _takes: Takes,
     ) -> Reply<'a, Followed> {
+        Box::pin(async { Err("that closed".to_owned()) })
+    }
+    fn drew_screen<'a>(
+        &'a self,
+        _thread: ThreadId,
+        _by: &'a str,
+        _id: &'a str,
+        _drew: Drew,
+    ) -> Reply<'a, ()> {
         Box::pin(async { Err("that closed".to_owned()) })
     }
     fn look_at_screen<'a>(

@@ -12,7 +12,7 @@ use crate::{
     ports::takes_connections,
 };
 use meh_link::{
-    api::{InTurn, Input, OnScreen, Open, Said, ScreenRef, Takes},
+    api::{Drew, InTurn, Input, OnScreen, Open, Said, ScreenRef, Takes},
     habitat::WhyNot,
     pairing::Bytes,
     release::Version,
@@ -661,6 +661,19 @@ impl Runtime for Arc<Everywhere> {
         Box::pin(async move {
             let its = self.with_screen(thread, by)?;
             its.follow_screen(thread, by, id, takes).await
+        })
+    }
+
+    fn drew_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+        drew: Drew,
+    ) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let its = self.with_screen(thread, by)?;
+            its.drew_screen(thread, by, id, drew).await
         })
     }
 

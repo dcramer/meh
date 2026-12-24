@@ -80,7 +80,6 @@ pub struct Screen {
     its: OnScreen,
     holes: ui::Holes,
     shown: Option<Shown>,
-    aside: Option<Shown>,
     sight: Sight,
     hand: AgentsHand,
     agent: Option<AgentIsAt>,
@@ -124,7 +123,7 @@ impl Screen {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(|screen, cx| {
-            for shown in screen.shown.take().into_iter().chain(screen.aside.take()) {
+            if let Some(shown) = screen.shown.take() {
                 cx.drop_image(shown.image, None);
             }
         })
@@ -137,7 +136,6 @@ impl Screen {
             its,
             holes,
             shown: None,
-            aside: None,
             sight: Sight::default(),
             hand: AgentsHand::default(),
             agent: None,
@@ -239,19 +237,23 @@ impl Screen {
             id: self.id.clone(),
             takes_video: self.takes_video,
             takes_agent: true,
+            watch: None,
         });
         let mut agent = frames.agent();
         self.was_drawn = true;
         let shows = cx.spawn_in(window, async move |screen, cx| {
             let decodes = Decodes::default();
-            while let Some(frame) = frames.next().await {
+            while let Some((frame, drawing)) = frames.next().await {
                 let is_late = frames.has_more();
                 let Ok(drawn) = cx.update(|_, cx| decodes.draws(frame, is_late, cx)) else {
                     return;
                 };
                 let shown = match drawn.await {
                     Ok(Some(shown)) => shown,
-                    Ok(None) => continue,
+                    Ok(None) => {
+                        drawing.is_over();
+                        continue;
+                    }
                     Err(why) => {
                         tracing::warn!("a screen goes on with pictures: {why}");
                         let _ = screen.update(cx, |screen, cx| {
@@ -268,6 +270,7 @@ impl Screen {
                 if kept.is_err() {
                     return;
                 }
+                drawing.is_over();
             }
         });
         let sees_the_agent = cx.spawn(async move |screen, cx| {
@@ -303,17 +306,12 @@ impl Screen {
     }
 
     fn show(&mut self, shown: Shown, window: &mut Window, cx: &mut Context<Self>) {
-        let is_still = self.is_still();
-        let place = match is_still {
-            true => &mut self.aside,
-            false => &mut self.shown,
-        };
-        let size = shown.size;
-        if let Some(before) = place.replace(shown) {
-            let _ = window.drop_image(before.image);
-        }
-        if is_still {
+        if self.is_still() {
             return;
+        }
+        let size = shown.size;
+        if let Some(before) = self.shown.replace(shown) {
+            let _ = window.drop_image(before.image);
         }
         if self.sight.its != sides(size) {
             self.sight.its = sides(size);
@@ -327,12 +325,10 @@ impl Screen {
         self.note.as_ref().is_some_and(|note| note.is_still)
     }
 
-    fn goes_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(note) = &mut self.note {
+    fn goes_live(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = self.note.as_mut().filter(|note| note.is_still) {
             note.is_still = false;
-        }
-        if let Some(shown) = self.aside.take() {
-            self.show(shown, window, cx);
+            cx.notify();
         }
     }
 
@@ -514,7 +510,9 @@ impl Screen {
 impl Render for Screen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.was_drawn = true;
-        if self.following.is_none() {
+        if self.is_still() {
+            self.following = None;
+        } else if self.following.is_none() {
             self.follow(window, cx);
         }
         let (now, pace) = (Instant::now(), motion::pace(cx));

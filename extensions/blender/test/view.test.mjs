@@ -46,7 +46,6 @@ const ANY_FREE = 0;
 let blender;
 let port;
 let last = 0;
-let takesThem = (goesOn) => goesOn();
 
 const until = (what) => comes(what, { goesOn: () => blender.exitCode === null, last: () => said.at(-1) });
 const tell = (what) => blender.stdio[3].write(`${JSON.stringify(what)}\n`);
@@ -78,7 +77,7 @@ before(async () => {
   createInterface({ input: blender.stdio[4] }).on("line", (line) => {
     const it = JSON.parse(line);
     said.push(it);
-    if (it.picture && !it.answer) takesThem(() => tell({ do: "next" }));
+    if (it.picture && !it.answer) tell({ do: "next" });
   });
   await until(() => said.some((it) => it.ready));
   port = Number(readFileSync(join(folder, "blender_mcp_addon/port"), "utf8"));
@@ -148,13 +147,12 @@ const wide = (picture) => {
   while (![0xc0, 0xc2].includes(bytes[at + 1])) at += 2 + bytes.readUInt16BE(at + 2);
   return bytes.readUInt16BE(at + 7);
 };
-const ON_A_SLOW_LINE_MS = 100;
+const LITTLE = 1_000_000;
 
-test("a picture that takes long is lighter while it moves, and whole once it's still", { skip }, async (context) => {
+test("a picture that takes long is lighter while it moves, and whole once it's still", { skip }, async () => {
   const drag = (is, x) => tell({ do: "mouse", is, x, y: 300, button: "left" });
   const seenSince = (from) => said.slice(from).filter((it) => it.picture && !it.answer).map((it) => wide(it.picture));
-  takesThem = (goesOn) => setTimeout(goesOn, ON_A_SLOW_LINE_MS);
-  context.after(() => (takesThem = (goesOn) => goesOn()));
+  tell({ do: "fits", bits: LITTLE });
   const began = said.length;
   tell({ do: "press", button: "all" });
   await until(() => seenSince(began).includes(1280));
@@ -168,7 +166,7 @@ test("a picture that takes long is lighter while it moves, and whole once it's s
   assert.ok(seenSince(before).includes(640), "never lighter");
   const { width, height } = said.findLast((it) => it.picture && !it.answer);
   assert.deepEqual([width, height], [1280, 800], "clicks land where they did");
-  takesThem = (goesOn) => goesOn();
+  tell({ do: "fits" });
   const moved = said.length;
   drag("moved", 330);
   await until(() => seenSince(moved).includes(640));
@@ -179,8 +177,9 @@ test("a picture that takes long is lighter while it moves, and whole once it's s
 
 const PACED = `
 import json, types, numpy, __main__ as its
-drawn, now = [], [100.0]
+drawn, now, takes = [], [100.0], [0]
 def draw(look, shading, is_sharp=False, is_light=False):
+    now[0] += takes[0]
     drawn.append("light" if is_light else "sharp" if is_sharp else "whole")
     by = 2 if is_light else 1
     return numpy.zeros((800 // by, 1280 // by, 4), dtype=numpy.uint8)
@@ -189,9 +188,9 @@ its.say, its.time = lambda **_: None, types.SimpleNamespace(monotonic=lambda: no
 view = its.View()
 view.studio.close()
 view.studio = types.SimpleNamespace(draw=draw, has_card=True, took={"solid": 0.01}, is_slow=lambda _: False, can_sharpen=lambda _: True)
-def shows(taken_after, is_still=False):
+def shows(drawn_in, is_still=False):
+    takes[0] = drawn_in
     view.shows(is_whole=True, is_still=is_still)
-    now[0] += taken_after
     view.on_next()
 def moves(x):
     view.on_mouse(x, 300, **{"is": "moved"})

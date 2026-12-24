@@ -57,8 +57,8 @@ pub use order::{Order, What};
 pub use projects::ProjectsThere;
 pub use scope::Scope;
 pub use screen::{
-    AgentIsAt, Area, Button, Choice, Frame, Held, ICON_OF_SCREENS, InTurn, Input, MouseButton,
-    MouseIs, OnScreen, Open, Picture, Pointed, Said, ScreenRef, Shows, Takes,
+    AgentIsAt, Area, Button, Choice, Drew, Frame, Held, ICON_OF_SCREENS, InTurn, Input,
+    MouseButton, MouseIs, OnScreen, Open, Picture, Pointed, Said, ScreenRef, Shows, Takes,
 };
 pub use skill_sources::OffSkill;
 pub use states::States;

@@ -13,6 +13,7 @@ use meh_screens::{
 };
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 const CLICKS_FOR: Duration = Duration::from_millis(50);
 const SLOWS_BY: f32 = 0.996;
@@ -185,6 +186,7 @@ pub struct Glass {
     note: Option<Note>,
     has_moved: bool,
     unsaid: String,
+    is_held: watch::Sender<bool>,
 }
 
 impl Default for Glass {
@@ -210,11 +212,16 @@ impl Default for Glass {
             note: None,
             has_moved: false,
             unsaid: String::new(),
+            is_held: watch::Sender::new(false),
         }
     }
 }
 
 impl Glass {
+    pub fn is_held(&self) -> watch::Receiver<bool> {
+        self.is_held.subscribe()
+    }
+
     pub fn which(&self) -> Option<&Which> {
         self.which.as_ref()
     }
@@ -418,6 +425,7 @@ impl Glass {
                     which: Some((thread, by, id)),
                     open: std::mem::take(&mut self.open),
                     of: self.of,
+                    is_held: std::mem::take(&mut self.is_held),
                     pace: if is_calm { 0. } else { 1. },
                     ..Self::default()
                 };
@@ -620,6 +628,9 @@ impl Glass {
     pub fn drawn(&mut self, now: Instant) -> Drawn {
         let view = self.sight.view();
         let note = self.note.as_ref();
+        let is_still = note.is_some_and(|note| note.is_still);
+        self.is_held
+            .send_if_modified(|held| std::mem::replace(held, is_still) != is_still);
         let is_dimming = note.is_some_and(|note| note.dims(now, self.pace) < 1.);
         let goes_on = is_dimming
             || self.pressed.is_some()

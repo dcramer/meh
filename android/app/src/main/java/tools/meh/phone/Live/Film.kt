@@ -15,7 +15,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 private class AccessUnit(val bytes: ByteArray, val whole: Boolean) {
     private val slices = mutableListOf<IntRange>()
@@ -86,7 +85,6 @@ internal class Film(
     private val available = ArrayDeque<Int>()
     private val waiting = ArrayDeque<AccessUnit>()
     private val room = Semaphore(WAITING)
-    private val latest = AtomicReference<Runnable?>()
     private val stalled = Runnable { failed() }
     @Volatile private var stopped = false
 
@@ -111,12 +109,12 @@ internal class Film(
                 }
             }
         } else {
-            val decode = Runnable {
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+            queue.post {
+                if (stopped) return@post
                 if (codec != null) reset()
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@Runnable
                 ui.post { if (!stopped) show(bitmap, width, height) }
             }
-            if (latest.getAndSet(decode) == null) queue.post { if (!stopped) latest.getAndSet(null)?.run() }
         }
     }
 

@@ -23,12 +23,24 @@ const send = (message) => screen.write(`${JSON.stringify(message)}\n`);
 const heard = [];
 const open = new Map();
 let waiting = () => {};
+let draws;
+let wantsWhole = true;
+let filming;
+const drawsNext = () => {
+  const [began, { id = "a", bytes, takes }] = [Date.now(), draws];
+  setTimeout(() => {
+    const picture = Buffer.concat([PNG, Buffer.from(`${began}\n`), Buffer.alloc(bytes)]).toString("base64");
+    send({ screen: id, picture, width: 1280, height: 800 });
+  }, takes);
+};
 createInterface({ input: screen }).on("line", (line) => {
   const said = JSON.parse(line);
   heard.push(said);
   if (said.do === "copy") send({ screen: said.screen, copied: said.cut ? "" : "words" });
   if (said.do === "point" && said.over) send({ screen: said.screen, ask: said.ask, pointed: "Nose", box: { x: 1, y: 2, width: 30, height: 40 } });
   else if (said.do === "point") send({ screen: said.screen, pointed: said.x ? "Nose\nA cone" : "" });
+  if (said.do === "whole") wantsWhole = true;
+  if (draws && (said.do === "next" || said.do === "watch")) drawsNext();
   waiting();
 });
 
@@ -50,6 +62,19 @@ const tools = {
   film: ({ id = "a", frames }) => {
     for (const [video, whole] of frames)
       send({ screen: id, video: Buffer.from(video).toString("base64"), whole, width: 1280, height: 800 });
+    return "";
+  },
+  draws: (how) => {
+    draws = how;
+    return "";
+  },
+  records: ({ id = "a", bytes, whole, each }) => {
+    clearInterval(filming);
+    filming = setInterval(() => {
+      const video = Buffer.concat([PNG, Buffer.from(`${Date.now()}\n`), Buffer.alloc(wantsWhole ? whole : bytes)]).toString("base64");
+      send({ screen: id, video, whole: wantsWhole, width: 1280, height: 800 });
+      wantsWhole = false;
+    }, each);
     return "";
   },
   works: (answer) => {

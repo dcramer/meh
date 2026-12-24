@@ -225,7 +225,6 @@ impl Screen {
             return;
         }
         self.focus.focus(window, cx);
-        self.goes_live(window, cx);
         self.agent_moved(cx);
         cx.notify();
     }

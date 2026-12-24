@@ -418,8 +418,8 @@ class View:
         self.is_news = True
         self.is_drawing = self.is_slow = self.is_copying = False
         self.may_sharpen = self.is_light = self.has_moved = False
-        self.pace = {}
-        self.said = None
+        self.took, self.bits = {}, {}
+        self.fits = math.inf
         self.moved_at = -math.inf
         self.may_draw_at = 0
         self.dragged = None
@@ -463,10 +463,11 @@ class View:
             return 0
         if self.dragged or not self.may_sharpen:
             return None
-        return max(STILL_AFTER, min(self.pace_now(), STILL_AT_MOST)) if self.is_light else STILL_AFTER
+        return max(STILL_AFTER, min(self.takes(), STILL_AT_MOST)) if self.is_light else STILL_AFTER
 
-    def pace_now(self):
-        return self.pace.get(self.sees()[1], math.inf)
+    def takes(self):
+        shading = self.sees()[1]
+        return max(self.took.get(shading, math.inf), self.bits.get(shading, 0) / self.fits)
 
     def moves(self):
         return self.dragged or self.glides or time.monotonic() - self.moved_at < STILL_AFTER
@@ -483,7 +484,7 @@ class View:
         moves = bool(not is_better and self.moves())
         too_slow = SMOOTH if self.has_moved else TOO_SLOW_TO_TRY
         was_light = self.is_light
-        self.is_light = moves and (self.is_light or self.pace_now() > too_slow)
+        self.is_light = moves and (self.is_light or self.takes() > too_slow)
         self.has_moved = moves
         is_sharp = is_better and not was_light and self.studio.can_sharpen(shading)
         self.is_slow = not self.is_light and self.studio.is_slow(shading)
@@ -498,9 +499,10 @@ class View:
             self.is_drawing = self.is_slow = False
         self.wants_next, self.is_news = False, goes_on
         self.may_sharpen = self.is_light or not is_sharp and self.studio.can_sharpen(shading)
-        self.said = None if self.is_light or is_sharp else (began, shading)
         say(picture=picture, width=WIDE, height=HIGH)
         took = time.monotonic() - began
+        if not self.is_light and not is_sharp:
+            self.took[shading], self.bits[shading] = took, len(picture) * 6
         self.may_draw_at = time.monotonic() + max(1 / MOST_A_SECOND, took / DRAWS_AT_MOST - took)
 
     def paint(self, pixels, look):
@@ -560,16 +562,17 @@ class View:
 
     def on_watch(self, **_):
         self.is_watched = self.wants_next = self.is_news = True
+        self.fits = math.inf
 
     def on_unwatch(self, **_):
         self.settle()
-        self.is_watched, self.said = False, None
+        self.is_watched = False
 
     def on_next(self, **_):
         self.wants_next = True
-        if self.said:
-            began, shading = self.said
-            self.pace[shading], self.said = time.monotonic() - began, None
+
+    def on_fits(self, bits=math.inf, **_):
+        self.fits = bits or math.inf
 
     def on_mouse(self, x, y, button=None, held=None, **which):
         what = which["is"]

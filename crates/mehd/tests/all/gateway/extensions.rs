@@ -19,9 +19,10 @@ use mehd::{
     worker::{Cleanup, OnUnsaved},
 };
 
-const TOY: &str = "own:toy";
+pub(super) const TOY: &str = "own:toy";
+const TOOLS: usize = 10;
 
-fn package(server: &str) -> Package {
+pub(super) fn package(server: &str) -> Package {
     let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
     let servers = json!({"mcpServers": {"toy": its}}).to_string();
     let its_api = json!({"tools.meh": {"api": 11, "name": "Toy", "icon": "box"}});
@@ -41,10 +42,10 @@ fn is_removed() -> Asks {
     Asks::Set(Change::RemoveExtension { extension })
 }
 
-async fn pictured(stream: &mut Stream<Shows>) -> Frame {
+pub(super) async fn pictured(stream: &mut Stream<Shows>) -> Frame {
     match stream.next().await.unwrap() {
         Shows::Frame(frame) => frame,
-        Shows::Agent { agent } => panic!("a picture, not {agent:?}"),
+        other => panic!("a picture, not {other:?}"),
     }
 }
 
@@ -59,7 +60,12 @@ impl Remote {
         self.desk.tidy_extensions(&mut never_tried).await.unwrap();
     }
 
-    async fn calls(&self, thread: ThreadId, tool: &str, about: Value) -> Result<String, String> {
+    pub(super) async fn calls(
+        &self,
+        thread: ThreadId,
+        tool: &str,
+        about: Value,
+    ) -> Result<String, String> {
         let asked = json!({"name": tool, "arguments": about});
         let proxy = self.desk.proxy();
         let answer = proxy
@@ -69,13 +75,18 @@ impl Remote {
         Ok(answer["content"][0]["text"].as_str().unwrap().to_owned())
     }
 
-    async fn follows(&self, thread: ThreadId, takes_video: bool) -> Option<Stream<Shows>> {
+    pub(super) async fn follows(
+        &self,
+        thread: ThreadId,
+        takes_video: bool,
+    ) -> Option<Stream<Shows>> {
         let asked = FollowScreen {
             thread,
             by: TOY.to_owned(),
             id: "a".to_owned(),
             takes_video,
             takes_agent: false,
+            watch: None,
         };
         self.app.follow(asked).await.ok()
     }
@@ -88,7 +99,7 @@ impl Remote {
         (stream, first)
     }
 
-    async fn opens(&self, thread: ThreadId, after: u64) -> Open {
+    pub(super) async fn opens(&self, thread: ThreadId, after: u64) -> Open {
         self.app.ask(ListScreens { thread, after }).await.unwrap()
     }
 
@@ -103,7 +114,7 @@ impl Remote {
         self.app.ask(used).await.unwrap()
     }
 
-    async fn serves(&self, thread: ThreadId, is_on: bool) {
+    pub(super) async fn serves(&self, thread: ThreadId, is_on: bool) {
         meh_testing::until(
             async || self.desk.mcp_servers(thread),
             |all| (*all == ["toy"]) == is_on,
@@ -185,6 +196,7 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
         id: "a".to_owned(),
         takes_video: false,
         takes_agent: true,
+        watch: None,
     };
     let mut follows = remote.app.follow(asked).await.unwrap();
     pictured(&mut follows).await;
@@ -335,10 +347,10 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
         let listed = proxy.agent(&remote.desk, thread, "toy", "tools/list", json!({}));
         listed.await.unwrap()["tools"].as_array().unwrap().len()
     };
-    assert_eq!(tools(asks).await, 8);
+    assert_eq!(tools(asks).await, TOOLS);
     let show = json!({"picture": "one", "title": "a"});
     let data = remote.calls(uses, "show", show).await.unwrap();
-    assert_eq!(tools(uses).await, 8);
+    assert_eq!(tools(uses).await, TOOLS);
     let started = |thread: ThreadId| {
         let its = data.replace(&uses.to_string(), &thread.to_string());
         let all = std::fs::read_to_string(std::path::Path::new(&its).join("started"));
@@ -350,7 +362,7 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
     assert!(!is_running(&asked[0]) && is_running(&started(uses)[0]));
 
     let later = remote.start("Three").await;
-    assert_eq!(tools(later).await, 8);
+    assert_eq!(tools(later).await, TOOLS);
     assert!(started(later).is_empty());
 }
 
@@ -1102,7 +1114,10 @@ impl Trial {
         let listing = desk
             .proxy()
             .agent(desk, self.thread, "toy", "tools/list", json!({}));
-        assert_eq!(listing.await.unwrap()["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(
+            listing.await.unwrap()["tools"].as_array().unwrap().len(),
+            TOOLS
+        );
     }
 
     async fn stops(&self, pid: &str) {

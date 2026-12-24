@@ -5,9 +5,9 @@ use crate::{
 use meh_link::{
     answer::FailureKind,
     api::{
-        AgentVersion, ErrorCode, FoundAccount, Hidden, InTurn, Index, Input, Moved, News, Open,
-        Said, StartThread, SuggestionAct, Takes, ThreadCommand, ThreadNews, Why, WorkerCommand,
-        WorkerInfo, connectors,
+        AgentVersion, Drew, ErrorCode, FoundAccount, Hidden, InTurn, Index, Input, Moved, News,
+        Open, Said, StartThread, SuggestionAct, Takes, ThreadCommand, ThreadNews, Why,
+        WorkerCommand, WorkerInfo, connectors,
         connectors::{TryConnector, WayIn},
         devices::{FollowNews, GetIndex, UseCloneFolder},
         members::{MakeCode, NewCode, ReplaceDevice, TypeCode},
@@ -100,6 +100,7 @@ mod new_projects;
 mod news;
 mod notifications;
 mod once;
+mod pacing;
 mod receipts;
 mod repos;
 mod requests;
@@ -371,6 +372,16 @@ impl Runtime for Echoes {
             let (lines, sending) = services.follow_screen(thread, by, id, takes)?;
             Ok(mehd::runner::Followed::from_lines(lines, sending))
         })
+    }
+    fn drew_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+        drew: Drew,
+    ) -> Reply<'a, ()> {
+        let services = self.services().services.clone();
+        Box::pin(async move { services.drew_screen(thread, by, id, drew) })
     }
     fn look_at_screen<'a>(
         &'a self,
@@ -667,6 +678,11 @@ impl Net {
     }
 
     async fn join_with(&self, code: NewCode, name: &str, kind: DeviceKind) -> Client {
+        let (paired, key) = self.pairs(code, name, kind).await;
+        Client::new(paired, key).unwrap()
+    }
+
+    async fn pairs(&self, code: NewCode, name: &str, kind: DeviceKind) -> (Paired, DeviceKey) {
         let code = code.code.0.parse().unwrap();
         let key = DeviceKey::generate();
         let introduction = Introduction {
@@ -678,7 +694,7 @@ impl Net {
         let (paired, _) = client::pair(&self.address, &code, false, introduction)
             .await
             .unwrap();
-        Client::new(paired, key).unwrap()
+        (paired, key)
     }
 
     fn desk(&self, own: DeviceId, name: &str) -> Desk {

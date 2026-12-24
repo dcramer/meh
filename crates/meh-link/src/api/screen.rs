@@ -135,12 +135,15 @@ pub struct FollowScreen {
     pub takes_video: bool,
     #[serde(default)]
     pub takes_agent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Takes {
     pub video: bool,
     pub agent: bool,
+    pub watch: Option<u64>,
 }
 
 impl FollowScreen {
@@ -148,11 +151,19 @@ impl FollowScreen {
         Takes {
             video: self.takes_video,
             agent: self.takes_agent,
+            watch: self.watch,
         }
     }
 }
 
 endpoint!(FollowScreen: GET "/v2/threads/{thread}/screens/{by}/{id}" (thread, by, id), Read => Live<Shows>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Drew {
+    pub watch: u64,
+    pub number: u64,
+    pub ago_ms: u64,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -178,6 +189,8 @@ pub struct Frame {
     pub bytes: Bytes,
     pub width: u32,
     pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -185,6 +198,7 @@ pub struct Frame {
 pub enum Shows {
     Frame(Frame),
     Agent { agent: AgentIsAt },
+    Paced { paced: bool },
 }
 
 #[derive(Deserialize)]
@@ -198,7 +212,9 @@ struct Line {
     width: u32,
     #[serde(default)]
     height: u32,
+    number: Option<u64>,
     agent: Option<AgentIsAt>,
+    paced: Option<bool>,
 }
 
 impl TryFrom<Line> for Shows {
@@ -210,11 +226,15 @@ impl TryFrom<Line> for Shows {
                 agent: Some(agent), ..
             } => Ok(Self::Agent { agent }),
             Line {
+                paced: Some(paced), ..
+            } => Ok(Self::Paced { paced }),
+            Line {
                 bytes: Some(bytes),
                 picture,
                 is_whole,
                 width,
                 height,
+                number,
                 ..
             } => Ok(Self::Frame(Frame {
                 picture,
@@ -222,6 +242,7 @@ impl TryFrom<Line> for Shows {
                 bytes,
                 width,
                 height,
+                number,
             })),
             _ => Err("neither a picture nor where the agent is"),
         }
@@ -343,9 +364,12 @@ mod tests {
             bytes: Bytes(b"hi".to_vec()),
             width: 1280,
             height: 800,
+            number: Some(7),
         });
         let said = serde_json::to_value(&picture).unwrap();
         assert_eq!(read(said).unwrap(), picture);
+        let paced = Shows::Paced { paced: true };
+        assert_eq!(read(serde_json::to_value(&paced).unwrap()).unwrap(), paced);
         assert!(read(serde_json::json!({})).is_err());
     }
 
@@ -374,6 +398,7 @@ mod tests {
             bytes: Bytes(b"hi".to_vec()),
             width: 1280,
             height: 800,
+            number: None,
         };
         let said = serde_json::to_value(&still).unwrap();
         assert!(said.get("picture").is_none(), "{said}");

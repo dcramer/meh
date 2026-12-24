@@ -652,10 +652,17 @@ impl Engine {
                 id,
                 takes_video: video,
                 takes_agent: agent,
-            } => match self
-                .services
-                .follow_screen(thread, &by, &id, Takes { video, agent })
-            {
+                watch,
+            } => match self.services.follow_screen(
+                thread,
+                &by,
+                &id,
+                Takes {
+                    video,
+                    agent,
+                    watch,
+                },
+            ) {
                 Ok((mut rx, sending)) => {
                     let engine = self.clone();
                     let conn = conn.clone();
@@ -703,6 +710,15 @@ impl Engine {
                 }
                 RunnerReply::Ok
             }
+            RunnerRequest::DrewScreen {
+                thread,
+                by,
+                id,
+                drew,
+            } => match self.services.drew_screen(thread, &by, &id, drew) {
+                Ok(()) => RunnerReply::Ok,
+                Err(message) => RunnerReply::Error { message },
+            },
             RunnerRequest::LookAtScreen { thread, by, id } => {
                 match self.services.look_at_screen(thread, &by, &id).await {
                     Ok(picture) => RunnerReply::Shows { picture },

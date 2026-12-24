@@ -23,7 +23,7 @@ use crate::{
 };
 use axum::body::Bytes as Raw;
 use meh_link::{
-    api::{InTurn, Input, OnScreen, Open, Said, ScreenRef, Takes},
+    api::{Drew, InTurn, Input, OnScreen, Open, Said, ScreenRef, Takes},
     pairing::Bytes,
     release::Version,
 };
@@ -2129,6 +2129,7 @@ impl Runtime for Arc<Runners> {
                 id: id.to_owned(),
                 takes_video: takes.video,
                 takes_agent: takes.agent,
+                watch: takes.watch,
             };
             match conn.request::<RunnerRequest, RunnerReply>(&req).await {
                 Ok(RunnerReply::Ok) => {}
@@ -2190,6 +2191,30 @@ impl Runtime for Arc<Runners> {
                 }
             });
             Ok(Followed::from_lines(lines, Sending::new(forward)))
+        })
+    }
+
+    fn drew_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+        drew: Drew,
+    ) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let (_, conn) = self.runner_of_screen(thread, by, id)?;
+            let (by, id) = (by.to_owned(), id.to_owned());
+            let req = RunnerRequest::DrewScreen {
+                thread,
+                by,
+                id,
+                drew,
+            };
+            match conn.request::<RunnerRequest, RunnerReply>(&req).await? {
+                RunnerReply::Ok => Ok(()),
+                RunnerReply::Error { message } => Err(message),
+                other => Err(format!("unexpected screen reply: {other:?}")),
+            }
         })
     }
 

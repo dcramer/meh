@@ -4,7 +4,8 @@ use std::sync::{LazyLock, RwLock};
 
 const SLOW_S: f64 = 0.5;
 const TIMED_BY_WHATS_INSIDE: f64 = f64::INFINITY;
-const LIMITS: [(&str, f64); 10] = [
+const LIMITS: [(&str, f64); 12] = [
+    ("DrewScreen", TIMED_BY_WHATS_INSIDE),
     ("connect", 2.0),
     ("give the gateway a newer mehd", TIMED_BY_WHATS_INSIDE),
     ("hand out a build", TIMED_BY_WHATS_INSIDE),
@@ -14,6 +15,7 @@ const LIMITS: [(&str, f64); 10] = [
     ("speech", TIMED_BY_WHATS_INSIDE),
     ("start thread", TIMED_BY_WHATS_INSIDE),
     ("wait for the agent", 10.0),
+    ("thread/drew_screen", TIMED_BY_WHATS_INSIDE),
     ("worker/take_build", TIMED_BY_WHATS_INSIDE),
 ];
 const PARTS_OF_A_BUILD: [&str; 2] = ["GiveBuildPart", "worker/take_part"];
