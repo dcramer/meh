@@ -19,7 +19,7 @@ use meh_link::{
     release::Version,
     shared::{self, Whose},
 };
-use meh_proto::extension::Kept;
+use meh_proto::extension::{API, Kept};
 use std::time::Duration;
 
 const AGAIN: Duration = Duration::from_secs(60 * 60);
@@ -65,7 +65,9 @@ fn to_put_in(state: &State, settings: &shared::State, own: Version) -> Vec<Offer
         let kept = settings.extensions.get(&offer.id);
         kept.is_none_or(|kept| {
             let from = kept.release.as_ref().and_then(|from| from.parse().ok());
-            kept.mark != offer.mark && from.is_none_or(|from: Version| from <= own)
+            let is_lost = !kept.is_known_to(API);
+            let is_older = from.is_none_or(|from: Version| from <= own);
+            kept.mark != offer.mark && (is_older || is_lost)
         })
     };
     state.shipped.iter().filter(is_due).cloned().collect()

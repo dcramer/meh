@@ -1304,6 +1304,30 @@ async fn the_program_of_one_kept_before_it_was_told_is_filled_in() {
 }
 
 #[tokio::test]
+async fn one_that_only_a_newer_meh_can_read_is_put_back_after_going_back() {
+    let its = Shipping::started().await;
+    let ours = its.ships(shipped_with("c1"));
+    for (field, value, is_put_back) in [
+        ("name", json!("Sentry 2"), false),
+        ("name", json!(["Sentry"]), true),
+        ("api", json!(API + 1), true),
+    ] {
+        let newer = sentry_as(|ours| ours[field] = value);
+        let newer = newer.into_iter().find(|offer| offer.id == SENTRY).unwrap();
+        its.changes(|step| {
+            step.edit(|state| {
+                let kept = state.extensions.get_mut(SENTRY).unwrap();
+                kept.manifest = newer.package.manifest.clone();
+                (kept.mark, kept.release) = (newer.mark, Some("99.0.0".to_owned()));
+                Ok(())
+            })
+        });
+        its.changes(put_in);
+        assert_eq!(its.kept().unwrap().mark == ours, is_put_back);
+    }
+}
+
+#[tokio::test]
 async fn nothing_waits_to_be_put_in_while_one_cant_be_read() {
     let its = Shipping::started().await;
     let database = rusqlite::Connection::open(its.bench.database()).unwrap();
