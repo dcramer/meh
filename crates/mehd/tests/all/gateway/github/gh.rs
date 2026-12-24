@@ -632,6 +632,9 @@ async fn a_device_in_a_group_has_no_gh_until_its_turned_on_there() {
             Asks::Set(Change::Group { of, group })
         });
         change(app, moved).await;
+        let project = runs.remote.project;
+        let there = async || desk.state().projects[&project].group.clone();
+        meh_testing::until(there, |there| there.as_deref() == Some(group)).await;
     };
     moves_to("Work").await;
     meh_testing::until(has_it, |has_it| !has_it).await;
