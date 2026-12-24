@@ -28,7 +28,7 @@ use meh_proto::id::DeviceId;
 use std::collections::BTreeMap;
 
 pub use knocking::{has_rung, tick, to_ring};
-pub use questions::{may_answer, questions};
+pub use questions::questions;
 pub use receipts::RECEIPT_KEYS;
 #[cfg(test)]
 pub use requests::knock;

@@ -43,7 +43,7 @@ use meh_proto::id::DeviceId;
 use save::{Components, Step, View, While};
 pub(crate) use shared::signing_in::random;
 use shared::{
-    access::{Access, Caller, Challenges, Identity, not_suspended},
+    access::{Access, Caller, Challenges, Identity, may_answer, not_suspended},
     devices::{self, Devices},
     github::{GitHub, Places},
     settings::Settings,
@@ -241,7 +241,7 @@ impl Gateway {
             apps: known.apps,
             updates: Some(BTreeMap::new()),
             questions: members::questions(settings.state()),
-            may_answer: members::may_answer(settings.state()),
+            may_answer: may_answer(settings.state()),
             drawings,
             ..Index::default()
         };

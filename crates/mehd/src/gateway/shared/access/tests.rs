@@ -190,8 +190,20 @@ fn one_in_doubt_and_the_gateway_itself_are_told_so() {
     not_itself(access.own(), app).unwrap();
 
     settings.device(app).concerns = [(Concern::Joined, 1)].into();
+    let alone = why(access.beyond_doubt(&settings.0, app));
+    assert!(alone.contains("this device itself"), "{alone}");
+    assert!(!alone.contains("Answer it"), "nobody can: {alone}");
+    let phone = settings.joins(DeviceKind::Phone);
+    settings.device(phone).name = "pocket".into();
+    assert_eq!(why(access.beyond_doubt(&settings.0, app)), alone);
+    for name in ["laptop", "desktop"] {
+        let other = settings.joins(DeviceKind::App);
+        settings.device(other).name = name.into();
+    }
     let doubted = why(access.beyond_doubt(&settings.0, app));
-    assert!(doubted.contains("this device itself"));
+    for step in ["in the app on desktop or laptop.", "remove with each name"] {
+        assert!(doubted.contains(step), "{doubted}");
+    }
     let gone = DeviceId::made_at(1);
     assert!(access.beyond_doubt(&settings.0, gone).is_err());
     settings.device(access.own()).concerns = [(Concern::Joined, 1)].into();
