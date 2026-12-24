@@ -212,6 +212,9 @@ pub async fn speaks(
     let (host, thread) = (env.host.clone(), spec.thread);
     let may_go_on = Box::new(move || host.finished_a_step(thread));
     let started = Session::start(paid, line.reader, line.writer, &start, may_go_on).await;
+    if started.is_err() {
+        (line.ends)().await;
+    }
     match started {
         Ok((session, outputs)) => LiveStart::Started {
             agent: Box::new(Adapted {
