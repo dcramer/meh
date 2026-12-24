@@ -63,6 +63,25 @@ final class ThreadTests: PhoneTests {
         let picked = NSPredicate(format: "identifier == 'Project' AND label CONTAINS 'Codex Pro'")
         phone.see(phone.app.buttons.matching(picked).firstMatch, "the other profile's own model")
         phone.shoot("profile-picked")
+
+        phone.showSidebar()
+        phone.openThread("Speed up invoice export queries")
+        phone.see(phone.named("Usage"), "what's left, above the message box")
+        phone.shoot("little-left")
+        phone.tap("More")
+        phone.rests(phone.named("Profile"), "the profile, in the menu")
+        phone.shoot("thread-menu")
+        phone.tap("Profile")
+        let others = phone.shown(phone.text(saying: "Other profiles"), "the profile's limits")
+        phone.see(phone.text(saying: "9% left"), "what's left of it")
+        phone.see(phone.named("Work Claude"), "another profile")
+        phone.allRests()
+        phone.shoot("limits")
+        let bottom = phone.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99))
+        others.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: bottom)
+        phone.gone(others, "the limits, once swiped away")
+        phone.tap("Usage")
+        phone.shown(others, "the limits, from the line")
     }
 
     func testOfManyDevicesTheMenuShowsFiveAndAScreenHasThemAll() {
