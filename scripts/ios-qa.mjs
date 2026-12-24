@@ -261,14 +261,15 @@ async function flow() {
     await openBell();
     await seeText('needs you, Should I fix');
   });
-  await step('light-bell-empty', async () => {
+  await step('light-bell-cleared', async () => {
     await tapText('needs you, Should I fix');
     await pageTap('Fix it in place');
     await page('adds now');
     await openBell();
     await tap('Clear all');
-    await seeText('No notifications.');
+    await ask({ do: 'gone', text: 'needs you, Should I fix' });
     await gone('Clear all');
+    await seeText('studio joined');
   });
   await step('back-to-dark', async () => {
     simctl('ui', udid, 'appearance', 'dark');
