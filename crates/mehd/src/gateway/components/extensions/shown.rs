@@ -327,7 +327,18 @@ impl Shown {
             return Some(Update::Updated);
         }
         let mut updates = self.updates();
-        updates.any(|it| it.offer.id == id).then_some(Update::Ready)
+        let has_a_command = || {
+            let mut names = self.index.newest_commands.keys();
+            names.any(|name| self.newest_command(id, name).is_some())
+        };
+        let is_ready = updates.any(|it| it.offer.id == id) || has_a_command();
+        is_ready.then_some(Update::Ready)
+    }
+
+    fn newest_command(&self, id: &str, name: &str) -> Option<&str> {
+        let version = self.index.newest_commands.get(name)?;
+        let whose = self.index.state.whose_command(name)?;
+        (whose.as_str() == id).then_some(version)
     }
 
     fn update_all(&self) -> Option<UpdateAll> {

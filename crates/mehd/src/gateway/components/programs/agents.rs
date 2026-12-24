@@ -132,7 +132,7 @@ fn is_there_now(view: &View, of: Harness) -> NewestAgent {
     let trouble = trouble.filter(|its| its.mark == mark);
     let trouble = trouble.map(|its| its.why.clone());
     if has_an_adapter(of) {
-        let is_past = its.is_some_and(|its| its.is_past(state, settings));
+        let is_past = its.is_some_and(|its| its.is_past(state, its.found(state, settings)));
         let found = found.filter(|_| !is_past);
         let since = || brought(settings, of).map(|its| its.since);
         let version = found.map(|its| its.version.clone()).or_else(since);

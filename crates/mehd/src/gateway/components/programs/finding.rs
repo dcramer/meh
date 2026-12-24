@@ -93,7 +93,7 @@ impl Said {
                 }))
             }
             (Self::Npm(lists), From::Npm { npm, since }) => {
-                let newest = lists.newest(&npm.packages(), since, rule);
+                let newest = lists.newest(&npm.packages(), since, &rule);
                 Ok(newest.map(|version| Newest {
                     version: version.to_string(),
                     ..Newest::default()

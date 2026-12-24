@@ -29,7 +29,7 @@ use meh_link::{
         threads::{DeleteThreads, ExpireThreads, LeftAlone, ListArchived},
         updates::{
             AgentNotAsked, AskedUpdate, CheckAgent, CheckForUpdates, FoundUpdates, LookForRelease,
-            UpdateAgent, UpdateAgents, UpdateDevices,
+            UpdateAgent, UpdateAgents, UpdateCommand, UpdateDevices,
         },
         views::KeepTried,
     },
@@ -163,6 +163,8 @@ acts! {
     TurnAway: |it, index| "turn that device away",
         same by it.device;
     TypeCode: |it, index| "let that device in";
+    UpdateCommand: |it, index| format!("update {}", it.command),
+        same by it;
     UseCloneFolder: |it, index| change_it_on(index, it.device),
         replaces it.device;
     UseProjectFolder: |it, index| change_it_on(index, it.device),

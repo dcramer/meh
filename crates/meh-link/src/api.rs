@@ -151,6 +151,8 @@ pub struct Index {
     pub last_here: Option<LastHere>,
     #[serde(default)]
     pub newest_agents: NewestAgents,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub newest_commands: BTreeMap<String, String>,
     #[serde(default)]
     pub icons: BTreeMap<String, Icon>,
     #[serde(default)]
@@ -571,6 +573,7 @@ impl Index {
                 (self.has_nightlies, self.can_share) = (has_nightlies, can_share);
             }
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
+            News::NewestCommands { newest_commands } => self.newest_commands = newest_commands,
             News::Notified {
                 thread,
                 notification: Some(is),
@@ -729,6 +732,9 @@ pub enum News {
     },
     NewestAgents {
         newest_agents: NewestAgents,
+    },
+    NewestCommands {
+        newest_commands: BTreeMap<String, String>,
     },
     Alert {
         thread: ThreadId,

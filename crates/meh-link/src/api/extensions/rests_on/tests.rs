@@ -173,6 +173,11 @@ fn a_command_of_several_marks_them_only_with_the_one_that_brings_it() {
     };
     assert_eq!(marked_anew(&index, came_later("own:a")), anew(&all));
     assert_eq!(marked_anew(&index, came_later("own:c")), anew(&["own:c"]));
+    let has_a_newer_one = |index: &mut Index| {
+        let version = "1.2.4".to_owned();
+        index.newest_commands.insert("acme".to_owned(), version);
+    };
+    assert_eq!(marked_anew(&index, has_a_newer_one), anew(&["own:a"]));
 }
 
 #[test]

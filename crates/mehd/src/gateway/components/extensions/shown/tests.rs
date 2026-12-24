@@ -5,7 +5,7 @@ use meh_link::{
         States, WorkerInfo,
         connectors::{ConnectorState, Trouble},
         extensions::RunsOn,
-        updates::{Stage, Underway},
+        updates::{Stage, Underway, UpdateCommand},
     },
     hardware::{self, Hardware},
     keys::DeviceKey,
@@ -354,7 +354,7 @@ async fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
         asks.unwrap().text
     };
     assert!(removal(&index).contains("2 working threads will stop"));
-    let changes: [Named; 9] = [
+    let changes: [Named; 10] = [
         ("busy", &|_| {}),
         ("a provider removed", &|index| {
             index.state.extensions_off.insert("openrouter".to_owned());
@@ -402,6 +402,10 @@ async fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
             let new = Device::new("new".to_owned(), DeviceKind::Computer, key);
             index.state.devices.insert(DeviceId::made_at(1), new);
         }),
+        ("commands to update", &|index| {
+            let newer = ["gh", "sentry"].map(|its| (its.to_owned(), "9.9.9".to_owned()));
+            index.newest_commands = newer.into();
+        }),
         ("updated", &|index| {
             index.underway = meh_bundle::names()
                 .map(|name| Underway {
@@ -422,4 +426,29 @@ async fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
         index.states = Some(States::said_by_the_gateway(&index, 1));
         says_the_same_from_its_part(what, &index);
     }
+}
+
+#[tokio::test]
+async fn a_newer_command_is_offered_where_it_comes_from() {
+    let mut index = busy().await;
+    let says = |index: &Index, may_change: bool| {
+        let shown = Shown::with(index.clone(), vec![], vec![], may_change);
+        let list = shown.list();
+        let mut rows = list.sections.iter().flat_map(|its| &its.rows);
+        let has_one = rows.any(|row| row.update.is_some());
+        let page = shown.page("sentry".parse().unwrap()).unwrap();
+        let mut gets = page.gets.into_iter();
+        let its = gets.find(|its| its.line.words.contains("sentry command"));
+        let its = its.unwrap();
+        (has_one, its.says, its.button.map(|button| button.does))
+    };
+    let (has_one, _, button) = says(&index, true);
+    assert_eq!((has_one, button), (false, None));
+    let command = "sentry".to_owned();
+    let versions = &mut index.newest_commands;
+    versions.insert(command.clone(), "4.11.0".to_owned());
+    let is_out = "4.11.0 is out".to_owned();
+    let updates = Does::UpdatesCommand(UpdateCommand { command });
+    assert_eq!(says(&index, true), (true, is_out.clone(), Some(updates)));
+    assert_eq!(says(&index, false), (true, is_out, None));
 }

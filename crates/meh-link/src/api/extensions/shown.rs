@@ -1,5 +1,7 @@
 use super::{AddExtension, CheckExtension};
-use crate::api::{agents::InstallAgent, threads::LetTrialRun, views::KeepTried};
+use crate::api::{
+    agents::InstallAgent, threads::LetTrialRun, updates::UpdateCommand, views::KeepTried,
+};
 use meh_proto::{
     extension::ExtensionId,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ThreadId},
@@ -105,6 +107,7 @@ pub enum Does {
     },
     Checks(CheckExtension),
     Installs(InstallAgent),
+    UpdatesCommand(UpdateCommand),
     ChecksTools {
         extension: ExtensionId,
     },

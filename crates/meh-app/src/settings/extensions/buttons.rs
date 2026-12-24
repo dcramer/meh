@@ -153,6 +153,7 @@ impl Shell {
             Does::SetsUp { extension } => self.set_up_extension(extension, window, cx),
             Does::Checks(checks) => self.checks_extension(checks, window, cx),
             Does::Installs(installs) => self.does(installs, cx),
+            Does::UpdatesCommand(updates) => self.does(updates, cx),
             Does::ChecksTools { extension } => self.check_again(extension.into(), cx),
             Does::RemovesConnector { connector } => {
                 self.confirm_removing_connector(connector, window, cx);

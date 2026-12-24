@@ -218,6 +218,7 @@ fn index_with_everything() -> Index {
             },
         }),
     );
+    all["newest_commands"] = json!({"gh": "1.2.4"});
     all["drawings"] = json!({"X": "A1"});
     all["views"] = json!([{"extension": "changes", "in": "thread", "name": "X", "icon": "diff",
         "picture": "A1", "from": "A1", "opens": ["change"]}]);
@@ -250,6 +251,7 @@ fn index_with_everything() -> Index {
             notifications,
             last_here,
             newest_agents,
+            newest_commands,
             icons,
             drawings,
             views,

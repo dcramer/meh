@@ -8,6 +8,7 @@ use crate::{
     now_ms,
 };
 use axum::{Json, Router, routing::get};
+use meh_link::api::settings::Change;
 use meh_proto::words::read_time;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -71,7 +72,7 @@ fn finds_at_most(
 ) -> std::result::Result<NewerCommand, String> {
     let rule = Rule {
         most,
-        known: None,
+        known: vec![],
         is_asked_for: false,
         now_ms: published_ms() + HOUR,
     };
@@ -161,19 +162,29 @@ fn the_newest_that_is_finished_whole_and_an_hour_old_is_followed() {
 #[test]
 fn a_new_one_that_was_taken_stays_but_opens_the_door_for_no_other() {
     let gh = gh();
-    let finds = |known: &str, versions: &[&str]| {
+    let finds = |known: &[&str], versions: &[&str]| {
         let rule = Rule {
             most: None,
-            known: known.parse().ok(),
+            known: known.iter().map(|its| its.parse().unwrap()).collect(),
             is_asked_for: false,
             now_ms: published_ms(),
         };
         let releases: Vec<_> = versions.iter().map(|its| release(&gh, its)).collect();
         newest(gh.github().unwrap(), gh.version(), &releases, rule).map(|its| its.0)
     };
-    let taken = finds("2.901.0", &["2.900.0", "2.901.0", "2.902.0"]);
+    let taken = finds(&["2.901.0"], &["2.900.0", "2.901.0", "2.902.0"]);
     assert_eq!(taken.as_deref(), Ok("2.901.0"));
-    assert!(finds("2.901.0", &["2.900.0"]).is_err(), "it was withdrawn");
+    assert!(
+        finds(&["2.901.0"], &["2.900.0"]).is_err(),
+        "it was withdrawn"
+    );
+    let both = ["2.901.0", "2.902.0"];
+    let used = finds(&both, &["2.900.0", "2.901.0"]);
+    assert_eq!(
+        used.as_deref(),
+        Ok("2.901.0"),
+        "only the one that waits was"
+    );
 }
 
 #[test]
@@ -329,43 +340,137 @@ async fn one_from_npm_is_followed_there_by_the_same_rules() {
     works.abort();
 }
 
+fn without_updates(bench: &Bench, is: bool) {
+    let change = Change::AutomaticUpdates { on: !is };
+    bench.gateway.set(change).unwrap();
+}
+
+fn finds_out(gateway: &Gateway, name: &str, version: &str) {
+    let its = looked_for(name, &shipped(name));
+    let Program::Command { kept_as, .. } = its.program else {
+        panic!("it's a command");
+    };
+    let newest = Newest {
+        version: version.to_owned(),
+        ..Newest::default()
+    };
+    let saved = gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            keeps(step, name, &kept_as, Some(newest))
+        })
+    });
+    saved.unwrap();
+}
+
+fn runs(gateway: &Gateway, name: &str) -> String {
+    let its = gateway.index().state.newest_of(name, shipped(name));
+    its.version().to_owned()
+}
+
+fn waits(gateway: &Gateway) -> Vec<(String, String)> {
+    gateway.index().newest_commands.into_iter().collect()
+}
+
+fn is_out(version: &str) -> [(String, String); 1] {
+    [("sentry".to_owned(), version.to_owned())]
+}
+
+fn takes(gateway: &Gateway, name: &str) -> Result<()> {
+    gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            update(step, name)
+        })
+    })
+}
+
 #[tokio::test]
-async fn without_updates_only_the_first_one_is_looked_for() {
+async fn without_updates_a_newer_one_waits_until_someone_takes_it() {
     let bench = Bench::with_github("http://127.0.0.1:1");
+    let gateway = &bench.gateway;
+    bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
+    without_updates(&bench, true);
+    let since = runs(gateway, "sentry");
+    finds_out(gateway, "sentry", &since);
+    assert_eq!(waits(gateway), [], "it's the one that's used");
+    finds_out(gateway, "sentry", "4.900.0");
+    assert_eq!(waits(gateway), is_out("4.900.0"));
+    assert_eq!(runs(gateway, "sentry"), since);
+    let again = bench.opened_again();
+    again.with(|core| crate::gateway::components::programs::follow(&mut core.view()));
+    assert_eq!(waits(&again), is_out("4.900.0"), "it's kept");
+    drop(again);
+
+    holds_back(gateway, "sentry", Some("4.899.0"));
+    assert_eq!(waits(gateway), [], "a notice holds it back");
+    takes(gateway, "sentry").unwrap();
+    assert_eq!(runs(gateway, "sentry"), since, "also from who saw it");
+    holds_back(gateway, "sentry", None);
+    assert_eq!(waits(gateway), is_out("4.900.0"));
+
+    takes(gateway, "sentry").unwrap();
+    assert_eq!(runs(gateway, "sentry"), "4.900.0");
+    assert_eq!(waits(gateway), []);
+    takes(gateway, "sentry").unwrap();
+    assert_eq!(runs(gateway, "sentry"), "4.900.0", "twice is once");
+    assert!(takes(gateway, "gone").is_err());
+
+    finds_out(gateway, "sentry", "4.901.0");
+    assert_eq!(waits(gateway), is_out("4.901.0"));
+    without_updates(&bench, false);
+    assert_eq!(
+        waits(gateway),
+        [],
+        "it comes by itself, also if npm is away"
+    );
+    without_updates(&bench, true);
+    assert_eq!(waits(gateway), is_out("4.901.0"));
+    finds_out(gateway, "sentry", "4.900.0");
+    assert_eq!(waits(gateway), [], "it was withdrawn");
+    assert_eq!(runs(gateway, "sentry"), "4.900.0");
+}
+
+#[tokio::test]
+async fn without_updates_the_first_one_and_one_for_a_notice_still_come_by_themselves() {
+    let bench = Bench::with_github("http://127.0.0.1:1");
+    let gateway = &bench.gateway;
     bench.is_in_github("dana", 1, now_ms() + HOUR);
     bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
-    let looks_for = || bench.gateway.with(|core| to_look_for(&core.view()));
-    let its = [looked_for(GH, &gh())];
-    bench.gateway.with(|core| {
-        let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            step.edit(|state| {
-                state.no_updates = true;
-                Ok(())
-            })
-        });
-        saved.unwrap();
+    without_updates(&bench, true);
+    let has_one = || !gateway.index().state.newer_commands.is_empty();
+    finds_out(gateway, GH, "2.900.0");
+    assert!(has_one(), "it can't run before one is found");
+    assert_eq!(runs(gateway, GH), "2.900.0");
+    finds_out(gateway, GH, "2.901.0");
+    assert_eq!(runs(gateway, GH), "2.900.0");
+    assert_eq!(waits(gateway), [(GH.to_owned(), "2.901.0".to_owned())]);
+    holds_back(gateway, GH, Some("2.800.0"));
+    assert!(!has_one());
+    finds_out(gateway, GH, "2.799.0");
+    assert_eq!(runs(gateway, GH), "2.799.0");
+}
+
+#[tokio::test]
+async fn one_that_waits_is_taken_once_updates_are_on() {
+    let list = json!({
+        "name": "sentry", "versions": {"4.900.0": {}}, "time": {"4.900.0": PUBLISHED},
     });
-    assert_eq!(looks_for(), its, "npm's oldest is known");
-    let finds = |version: &str| {
-        bench.gateway.with(|core| {
-            let found = NewerCommand {
-                version: version.to_owned(),
-                get: BTreeMap::new(),
-            };
-            let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                step.edit(|state| {
-                    let kept_as = kept_for(GH, &gh()).unwrap();
-                    state.newer_commands.insert(kept_as, found);
-                    Ok(())
-                })
-            });
-            saved.unwrap();
-        });
-    };
-    finds("2.0.0");
-    assert_eq!(looks_for(), its, "it's older than what it needs now");
-    finds(gh().version());
-    assert_eq!(looks_for(), []);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().route("/sentry", get(async move || Json(list.clone())));
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let bench = Bench::with_npm(&at);
+    without_updates(&bench, true);
+    bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
+    let works = tokio::spawn(bench.gateway.clone().works());
+    let found = async || waits(&bench.gateway);
+    meh_testing::until(found, |its| *its == is_out("4.900.0")).await;
+    assert_ne!(runs(&bench.gateway, "sentry"), "4.900.0");
+    without_updates(&bench, false);
+    let is_used = async || runs(&bench.gateway, "sentry");
+    meh_testing::until(is_used, |its| its == "4.900.0").await;
+    assert_eq!(waits(&bench.gateway), []);
+    works.abort();
 }
 
 #[test]

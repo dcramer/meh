@@ -18,6 +18,8 @@ pub fn said(index: &Index, found: &FoundUpdates) -> String {
             said.push(format!("Couldn't check {name}"));
         }
     }
+    let commands = found.commands.keys();
+    said.extend(commands.map(|name| format!("The {name} command has an update")));
     if found.extensions_trouble.is_some() {
         said.push("Couldn't check your extensions".to_owned());
     }
@@ -56,8 +58,9 @@ mod tests {
         found.skills = skills
             .map(|(name, is_newer, trouble)| (name.to_owned(), FoundSkills { is_newer, trouble }))
             .into();
+        found.commands.insert("gh".into(), "2.9.0".into());
         let all = "0.2.0 is out. Couldn't check Codex. acme/skills has an update. \
-                   Couldn't check vendor/skills";
+                   Couldn't check vendor/skills. The gh command has an update";
         assert_eq!(said(&index, &found), all);
         found.extensions_trouble = trouble("no network");
         found.is_still_looking = true;

@@ -104,6 +104,7 @@ async fn check_extensions(gateway: &Gateway, ends_by: Instant) -> FoundUpdates {
             Err(_) => found.is_still_looking = true,
         }
     }
+    found.commands = gateway.with(|core| core.view().index().newest_commands.clone());
     found
 }
 
@@ -126,6 +127,7 @@ async fn check_for_updates(
         release_trouble: release.release_trouble,
         agents: agents.agents,
         skills: skills.skills,
+        commands: extensions.commands,
         extensions_trouble: extensions.extensions_trouble,
         is_still_looking,
     })

@@ -42,7 +42,13 @@ pub enum NpmError {
 pub struct Lists(BTreeMap<String, Whole>);
 
 impl Lists {
-    fn has(&self, of: &NpmPackage, version: Version, shipped: &str, rule: Rule) -> Option<Version> {
+    fn has(
+        &self,
+        of: &NpmPackage,
+        version: Version,
+        shipped: &str,
+        rule: &Rule,
+    ) -> Option<Version> {
         let list = self.0.get(&of.name)?;
         let name = of.at(&version.to_string());
         let its = list.versions.get(&name);
@@ -51,7 +57,7 @@ impl Lists {
         rule.takes(&version.to_string(), shipped, published)
     }
 
-    pub fn newest(&self, packages: &[NpmPackage], shipped: &str, rule: Rule) -> Option<Version> {
+    pub fn newest(&self, packages: &[NpmPackage], shipped: &str, rule: &Rule) -> Option<Version> {
         let first = packages.first()?;
         let all = self.0.get(&first.name)?.versions.keys();
         let all = all.filter_map(|name| first.version_in(name)?.parse().ok());

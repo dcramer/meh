@@ -8,6 +8,7 @@ use crate::{
         Gateway, Keep, Result, Step, View, While,
         base::{
             Tx,
+            kept::{KeptKind, kept},
             work::{Did, Every, Job, Next},
         },
     },
@@ -18,7 +19,7 @@ use finding::{From, Said};
 use meh_link::{
     api::work::{Key, Kind},
     release::Version,
-    shared,
+    shared::{self, NewerCommands},
 };
 use meh_proto::profile::Harness;
 use std::{collections::BTreeMap, time::Duration};
@@ -57,6 +58,7 @@ pub struct Most {
 pub struct State {
     sources: Sources,
     agents: agents::Known,
+    waiting: NewerCommands,
     most: Most,
 }
 
@@ -64,6 +66,7 @@ pub fn load(tx: &Tx, sources: Sources) -> Result<State> {
     Ok(State {
         sources,
         agents: agents::Known::load(tx)?,
+        waiting: kept(tx, KeptKind::WaitingCommand)?,
         most: Most::default(),
     })
 }
@@ -97,8 +100,19 @@ impl Followed {
         }
     }
 
-    fn is_past(&self, state: &State, settings: &shared::State) -> bool {
-        let found = self.found(state, settings);
+    fn known(&self, state: &State, settings: &shared::State) -> Vec<Version> {
+        let waits = match &self.program {
+            Program::Agent(_) => None,
+            Program::Command { kept_as, .. } => state.waiting.get(kept_as),
+        };
+        let waits = waits.and_then(|its| its.version.parse().ok());
+        self.found(state, settings)
+            .into_iter()
+            .chain(waits)
+            .collect()
+    }
+
+    fn is_past(&self, state: &State, found: Option<Version>) -> bool {
         let most = state.most.of(&self.program);
         let since = self.from.since().and_then(|its| its.parse().ok());
         found != since && found.zip(most).is_some_and(|(found, most)| found > most)
@@ -111,7 +125,7 @@ impl Followed {
         let state = step.mine::<State>();
         let rule = Rule {
             most: state.most.of(&self.program),
-            known: self.found(state, step.settings()),
+            known: self.known(state, step.settings()),
             is_asked_for,
             now_ms: step.now_ms(),
         };
@@ -127,12 +141,15 @@ fn all(view: &View) -> Vec<Followed> {
     let state = &view.index().state;
     let agents = agents::used(view).into_iter();
     let agents = agents.filter_map(|of| agents::followed(state, of));
-    agents.chain(commands::to_look_for(view)).collect()
+    let commands = commands::followed(state).into_values();
+    agents.chain(commands).collect()
 }
 
 pub fn follow(view: &mut View) {
     agents::show(view);
+    commands::show(view);
     let all = all(view);
+    let to_take: Vec<_> = commands::to_take(view).iter().map(Followed::key).collect();
     view.work(|work| {
         let keys = all.iter().map(Followed::key).collect();
         work.keep_only(Kind::Programs, &keys);
@@ -146,6 +163,7 @@ pub fn follow(view: &mut View) {
             };
             work.want(job, move |gateway, _| look(gateway, its.clone()));
         }
+        to_take.iter().for_each(|key| work.there_is_more(key));
     });
 }
 
@@ -186,7 +204,9 @@ pub fn hold_back(gateway: &Gateway, most: Most) {
             now.is_none() && before.of(&its.program).is_some()
         };
         let has_to_look = |its: &Followed| {
-            its.from.since().is_some() && (is_free_again(its) || its.is_past(state, settings))
+            let known = its.known(state, settings);
+            let is_past = || known.iter().any(|known| its.is_past(state, Some(*known)));
+            its.from.since().is_some() && (is_free_again(its) || is_past())
         };
         let again: Vec<_> = agents.chain(commands).filter(has_to_look).collect();
         let past = commands::past(settings, &state.most.commands);

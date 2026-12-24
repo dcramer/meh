@@ -10,10 +10,10 @@ const OLD_ENOUGH: Duration = Duration::from_secs(60 * 60);
 
 type Released = (String, BTreeMap<String, Download>);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Rule {
     pub most: Option<Version>,
-    pub known: Option<Version>,
+    pub known: Vec<Version>,
     pub is_asked_for: bool,
     pub now_ms: u64,
 }
@@ -24,7 +24,7 @@ impl Rule {
         let is_old_enough = read_time(published?)? <= oldest_ms;
         let its: Version = version.parse().ok()?;
         let is_held_back = self.most.is_some_and(|most| its > most);
-        let is_taken = self.known == Some(its);
+        let is_taken = self.known.contains(&its);
         let is_due = is_old_enough || is_taken || self.is_asked_for;
         (is_due && !is_held_back && is_newer_than(version, shipped)).then_some(its)
     }

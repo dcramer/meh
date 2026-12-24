@@ -1,11 +1,11 @@
-use super::agents;
+use super::{agents, commands};
 use crate::gateway::{
-    Gateway, Result,
+    Gateway, Keep, Result,
     shared::{access::Caller, api::Routes},
 };
 use meh_link::api::{
     NewestAgent,
-    updates::{AgentNotAsked, CheckAgent, UpdateAgent, UpdateAgents},
+    updates::{AgentNotAsked, CheckAgent, UpdateAgent, UpdateAgents, UpdateCommand},
 };
 use meh_proto::id::DeviceId;
 use std::collections::BTreeMap;
@@ -15,6 +15,7 @@ pub fn routes() -> Routes {
         .on(check_agent)
         .on(update_agent)
         .on(update_agents)
+        .on(update_command)
 }
 
 async fn check_agent(
@@ -47,4 +48,16 @@ async fn update_agents(
         );
     }
     Ok(not_asked)
+}
+
+async fn update_command(
+    gateway: Gateway,
+    caller: Caller,
+    UpdateCommand { command }: UpdateCommand,
+) -> Result<()> {
+    gateway.with(|core| {
+        core.act(&caller, Keep::ForSure, |step| {
+            commands::update(step, &command)
+        })
+    })
 }

@@ -9,6 +9,7 @@ use meh_link::{
         Index,
         extensions::shown::{Button, Does, Gets, Page, Question},
         settings::Change,
+        updates::UpdateCommand,
     },
     servers::quoted,
     shared::{GITHUB, State, UsedIn},
@@ -100,10 +101,18 @@ impl Shown {
         });
         let commands = kept.commands().into_keys().map(|name| {
             let its = line("terminal", format!("The {name} command"));
-            Gets {
-                line: and(its, about_command(&self.index, id, &name)),
-                says: where_its_command_is(state, id, &name, service),
-                button: None,
+            let line = and(its, about_command(&self.index, id, &name));
+            match self.newest_command(id.as_str(), &name) {
+                Some(version) => Gets {
+                    line,
+                    says: format!("{version} is out"),
+                    button: self.if_it_may(updates_command(name)),
+                },
+                None => Gets {
+                    line,
+                    says: where_its_command_is(state, id, &name, service),
+                    button: None,
+                },
             }
         });
         let also = service.also().iter();
@@ -128,6 +137,15 @@ impl Shown {
             button: self.if_it_may(remove),
         })
     }
+}
+
+fn updates_command(command: String) -> Button {
+    let name = format!("Update the {command} command");
+    button(
+        "Update",
+        name,
+        Does::UpdatesCommand(UpdateCommand { command }),
+    )
 }
 
 fn where_its_tools_are(

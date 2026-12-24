@@ -51,6 +51,7 @@ fn could_change_any(news: &News) -> bool {
         | News::GitHub { .. }
         | News::Updates { .. }
         | News::NewestAgents { .. }
+        | News::NewestCommands { .. }
         | News::Service { .. } => true,
         News::DeviceIs { .. }
         | News::ProfileIs { .. }

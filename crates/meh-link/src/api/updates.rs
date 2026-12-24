@@ -230,6 +230,7 @@ pub struct FoundUpdates {
     pub release_trouble: Option<String>,
     pub agents: BTreeMap<String, NewestAgent>,
     pub skills: BTreeMap<String, FoundSkills>,
+    pub commands: BTreeMap<String, String>,
     pub extensions_trouble: Option<String>,
     pub is_still_looking: bool,
 }
@@ -263,3 +264,10 @@ pub struct UpdateAgent {
 }
 
 endpoint!(UpdateAgent: POST "/v2/agents/{agent}/update" (agent), Manage => BTreeMap<DeviceId, String>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateCommand {
+    pub command: String,
+}
+
+endpoint!(UpdateCommand: POST "/v2/commands/{command}/update" (command), Admin => ());

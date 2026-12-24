@@ -67,6 +67,7 @@ kinds! {
     Starting "starting" Goes,
     StillOpen "still_open_connector" Goes,
     StillOpenAccount "still_open_account" Goes,
+    WaitingCommand "waiting_command" Goes,
     Wanted "wanted" Goes,
     Todos "wanted_sign_ins" Goes,
 }

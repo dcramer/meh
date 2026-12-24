@@ -203,6 +203,7 @@ impl Said<'_> {
         let rows = self.index.underway.iter().filter(|row| is_its(&row.of));
         shown.underway.extend(rows.cloned());
         self.adds_whose_commands(id, shown);
+        self.adds_its_newest_commands(id, shown);
         self.adds_its_service(id, shown);
         self.adds_its_agent(id, shown);
         self.adds_what_works_with_it(id, shown);
@@ -222,6 +223,13 @@ impl Said<'_> {
                 self.adds_facts(whose, shown);
             }
         }
+    }
+
+    fn adds_its_newest_commands(&self, id: &str, shown: &mut Index) {
+        let all = self.index.newest_commands.iter();
+        let its = all.filter(|(name, _)| self.whose_commands.get(*name) == Some(&id));
+        let its = its.map(|(name, version)| (name.clone(), version.clone()));
+        shown.newest_commands.extend(its);
     }
 
     fn adds_its_service(&self, id: &str, shown: &mut Index) {

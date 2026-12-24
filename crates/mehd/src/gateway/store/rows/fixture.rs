@@ -473,6 +473,11 @@ fn kept(db: &Connection, its: &Those) {
             json!([{"to": {"do": "pin", "pinned": true}, "at_ms": now}]),
         ),
         (
+            KeptKind::WaitingCommand,
+            format!("{} {{\"npm\":\"acme\"}}", its.named("command")),
+            json!({"version": "1.2.3", "get": {}}),
+        ),
+        (
             KeptKind::Wanted,
             thread.to_string(),
             json!({"archived": "by_hand", "at_ms": now}),
