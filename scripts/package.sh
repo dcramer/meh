@@ -59,13 +59,13 @@ notary() {
     --key "$apple_key_path" --key-id "$apple_key_id" --issuer "$apple_issuer"
 }
 its() { printf '%s' "$2" | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'; }
+kb_to_spare=204800
 pack_disk() {
-  for try in first second third; do
-    ! hdiutil create -ov -volname meh -srcfolder "$1" -format UDZO "$2" > "$work/said" 2>&1 || return 0
-    echo "couldn't make $2, for the $try time: $(cat "$work/said")" >&2
-    sleep 10
-  done
-  fail "macOS can't make $2"
+  bytes=$(find "$1" -type f -exec cat {} + | wc -c)
+  hdiutil create -ov -volname meh -srcfolder "$1" -size "$((bytes / 1024 + kb_to_spare))k" -format UDZO "$2" > "$work/said" 2>&1 ||
+    fail "macOS can't make $2: $(cat "$work/said")
+Its files have $((bytes / 1024)) KB, and take $(du -sk "$1" | cut -f 1) KB on this disk:
+$(df -k "$work")"
 }
 notarize() {
   submission=''

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -455,9 +455,8 @@ test('package.sh notarizes with .p8 key and dumps Apple log on rejection', async
       join(bin, 'hdiutil'),
       `printf 'hdiutil %s\\n' "$*" >> "${logFile}"
 if [ "$1" = create ]; then
-  if [ "\${MOCK_BUSY:-}" = always ] || { [ -n "\${MOCK_BUSY:-}" ] && [ ! -e "${folder}/was-busy" ]; }; then
-    : > "${folder}/was-busy"
-    echo 'hdiutil: create failed - Resource busy' >&2
+  if [ -n "\${MOCK_FULL:-}" ]; then
+    echo 'hdiutil: create failed - No space left on device' >&2
     exit 1
   fi
   while [ $# -gt 1 ]; do shift; done
@@ -560,13 +559,16 @@ esac`,
     assert.notEqual(neverSent.status, 0);
     assert.match(neverSent.stderr, /couldn't send .*meh-mac-arm64\.dmg to Apple/);
 
-    await writeProgram(join(bin, 'sleep'), 'exit 0');
-    const packedAgain = packed({ MOCK_BUSY: 'once' });
-    assert.equal(packedAgain.status, 0, packedAgain.stderr);
-    assert.match(packedAgain.stderr, /for the first time: hdiutil: create failed - Resource busy/);
-    const neverPacked = packed({ MOCK_BUSY: 'always' });
-    assert.notEqual(neverPacked.status, 0);
-    assert.match(neverPacked.stderr, /for the third time[^]*macOS can't make .*meh-mac-arm64\.dmg/);
+    const withAHole = 8 * 1024;
+    await truncate(join(mehds, 'mehd-linux-x64'), withAHole * 1024);
+    await writeFile(logFile, '');
+    const roomy = packed({});
+    assert.equal(roomy.status, 0, roomy.stderr);
+    const [, room] = (await readFile(logFile, 'utf8')).match(/^hdiutil create .* -size (\d+)k /m);
+    assert.ok(Number(room) >= withAHole + 200 * 1024, `${room} KB can't hold a file that takes less on disk than it's long`);
+    const full = packed({ MOCK_FULL: 'yes' });
+    assert.notEqual(full.status, 0);
+    assert.match(full.stderr, /can't make .*meh-mac-arm64\.dmg: hdiutil: create failed - No space left[^]*take \d+ KB/);
 
     const built = join(folder, 'target/aarch64-apple-darwin/release/meh-app');
     await writeFile(built, '#!/bin/sh\necho "dyld: Library not loaded" >&2\nexit 134\n');
