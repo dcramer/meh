@@ -171,7 +171,7 @@ fn the_panels_a_phone_can_show_are_there_at_once_and_say_more_later() {
     assert_eq!(waited["views"].as_array().expect("views").len(), 1);
 
     its.has(Some(vec![]));
-    assert_eq!(its.hears("overview")["panels"], json!([]), "it went");
+    its.list_with(|said| said["panels"] == json!([]));
     its.ask(json!({"ask": "list_away"}));
     its.has(Some(vec![place(TOY, &[])]));
     its.hears_no_more("overview");
