@@ -54,9 +54,15 @@ test("without an installed mehd it's the one that runs here, wherever that is", 
   const finds = () => spawnSync("sh", [HERE], { env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8" }).stdout.trim();
   await mkdir(dirname(running), { recursive: true });
   await copyFile(process.execPath, running);
-  const mehd = spawn(running, ["-e", "console.log('runs'); setInterval(() => {}, 1000)"]);
+  const env = { ...process.env, DYLD_LIBRARY_PATH: join(dirname(process.execPath), "..", "lib") };
+  const mehd = spawn(running, ["-e", "console.log('runs'); setInterval(() => {}, 1000)"], { env });
   try {
-    await once(mehd.stdout, "data");
+    await Promise.race([
+      once(mehd.stdout, "data"),
+      once(mehd, "exit").then(([code, signal]) => {
+        throw new Error(`mehd exited early (${signal ?? code})`);
+      }),
+    ]);
     assert.equal(finds(), "");
     await writes("home/.meh/run/mehd.pid", `${mehd.pid}`);
     assert.equal(finds(), running);
@@ -66,8 +72,10 @@ test("without an installed mehd it's the one that runs here, wherever that is", 
     await program("home/.local/bin/mehd", "");
     assert.equal(finds(), join(home, ".local/bin/mehd"));
   } finally {
-    mehd.kill();
-    await once(mehd, "exit");
+    if (mehd.exitCode === null && mehd.signalCode === null) {
+      mehd.kill();
+      await once(mehd, "exit");
+    }
   }
 });
 
