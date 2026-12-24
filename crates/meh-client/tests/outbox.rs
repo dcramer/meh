@@ -4,7 +4,7 @@ mod atlas;
 use atlas::{ASKS, Atlas, TAKES_LONG};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
-    answers,
+    answers, asks,
     board::{self, Board, Changed, Happened, Stores},
     drafts::{Brings, Of, Written, Wrote},
     link::{Following, Link, Told},
@@ -29,13 +29,14 @@ use meh_link::{
     },
     client::Paired,
     keys::DeviceKey,
+    pairing::Bytes,
     shared::Where,
 };
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{EventKind, ModelChoice},
     extension::Notes,
-    id::{FileId, MessageId, QuestionId, ThreadId},
+    id::{DeviceId, FileId, MessageId, QuestionId, ThreadId},
     thread::Doing,
 };
 use std::{
@@ -1380,4 +1381,63 @@ fn an_app_that_vanished_isnt_taken_for_open() {
     atlas.goes_silent();
     atlas.passes(Duration::from_secs(60));
     assert!(!is_open(&atlas));
+}
+
+#[test]
+fn an_app_stays_itself_with_its_gateway_while_nothing_is_wrong_with_it() {
+    let atlas = Atlas::new();
+    let nowhere = "127.0.0.1:1".to_owned();
+    let key = DeviceKey::generate();
+    let link = atlas.pair(key.clone());
+    let laptop = link.paired().device;
+    atlas.knows_its_theirs(laptop);
+    let paired = Paired {
+        addresses: vec![nowhere.clone()],
+        ..link.paired().clone()
+    };
+    let away = atlas.link_to(paired.clone(), key.clone());
+    let moved = Paired {
+        gateway: DeviceId::made_at(9),
+        certificate: Bytes(vec![7; 32]),
+        ..paired
+    };
+    let moved = atlas.link_to(moved, key);
+
+    let again = atlas.pair(DeviceKey::generate());
+    let there = again.paired();
+    let itself = atlas.stays(&away, there).unwrap().unwrap();
+    assert_eq!((itself.device, itself.gateway), (laptop, there.gateway));
+    assert_eq!(itself.addresses, [atlas.address(), nowhere]);
+    let itself = atlas.stays(&moved, there).unwrap().unwrap();
+    assert_eq!((itself.device, itself.gateway), (laptop, there.gateway));
+    assert_eq!(itself.addresses, there.addresses);
+    assert_eq!(itself.certificate, there.certificate);
+
+    assert_eq!(atlas.stays(&again, there).unwrap(), None, "it's in doubt");
+    atlas.suspends(laptop);
+    assert_eq!(atlas.stays(&away, there).unwrap(), None);
+    atlas.resumes(laptop);
+    assert!(atlas.stays(&away, there).unwrap().is_some());
+    atlas.removes(laptop);
+    assert_eq!(atlas.stays(&away, there).unwrap(), None);
+}
+
+#[test]
+fn an_app_that_left_doesnt_put_the_next_one_in_doubt() {
+    let atlas = Atlas::new();
+    let is_in_doubt = |link: &Link| asks::is_in_doubt(&atlas.index(), link.paired().device);
+    let key = DeviceKey::generate();
+    let before = atlas.pair(key.clone());
+    atlas.knows_its_theirs(before.paired().device);
+    atlas.its_only_app_leaves();
+    let left_behind = atlas.pair(DeviceKey::generate());
+    assert!(is_in_doubt(&left_behind));
+    let paired = Paired {
+        addresses: vec!["127.0.0.1:1".into()],
+        ..before.paired().clone()
+    };
+    for link in [&left_behind, &atlas.link_to(paired, key)] {
+        atlas.is_left_by(link, before.paired());
+    }
+    assert!(!is_in_doubt(&atlas.pair(DeviceKey::generate())));
 }

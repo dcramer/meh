@@ -2,12 +2,12 @@ use meh_client::{link::Link, now_ms};
 use meh_link::{
     api::{
         Endpoint, Index,
-        members::{ResumeDevice, SettleQuestion, SuspendDevice},
+        members::{Leave, RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::{AddProfile, GetAccounts, ProfileSource},
         projects::{AddProject, AddProjectFrom, RemoveProject},
         threads::ListEvents,
     },
-    client::{self, Client, Paired},
+    client::{self, Client, ClientError, Paired},
     concern::Concern,
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
@@ -377,6 +377,27 @@ impl Atlas {
         let since_ms = None;
         let asked = self.app.ask(ResumeDevice { device, since_ms });
         self.time.block_on(asked).unwrap();
+    }
+
+    pub fn removes(&self, device: DeviceId) {
+        let asked = self.app.ask(RemoveDevice { device });
+        self.time.block_on(asked).unwrap();
+    }
+
+    pub fn its_only_app_leaves(&self) {
+        self.time.block_on(self.app.ask(Leave {})).unwrap();
+    }
+
+    pub fn stays(&self, link: &Link, there: &Paired) -> Result<Option<Paired>, ClientError> {
+        self.time.block_on(link.still_itself_at(there.clone()))
+    }
+
+    pub fn is_left_by(&self, link: &Link, there: &Paired) {
+        self.time.block_on(link.leave_for(there)).unwrap();
+    }
+
+    pub fn address(&self) -> String {
+        self.address.clone()
     }
 
     pub fn removes_its_project(&self) {

@@ -33,7 +33,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::acts::{AddsProfiles, NotDone};
-use meh_client::{connectors, now_ms, query::LiveQuery, reach::nobody_answers_at, words};
+use meh_client::{connectors, link, now_ms, query::LiveQuery, reach::nobody_answers_at, words};
 use meh_desktop::{
     installer::Installer,
     setup::{self, Listing, Offer},
@@ -243,6 +243,11 @@ impl Step {
             typed: 0,
         }
     }
+}
+
+enum Goes {
+    AsBefore(Paired),
+    AsNew(Paired, Option<Box<Index>>),
 }
 
 fn next_id() -> u64 {
@@ -990,6 +995,7 @@ impl Shell {
         let (device, key) = (DeviceId::made_at(now_ms()), DeviceKey::generate());
         let new_key = key.clone();
         let is_leaving = self.is_connected(cx);
+        let before = self.link(cx).filter(|_| !is_leaving);
         let id = self.setup.as_ref().map(|setup| setup.id);
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
@@ -1028,23 +1034,37 @@ impl Shell {
         };
         let pairing = runtime.spawn(async move {
             let paired = pairing.await?;
-            if !is_leaving {
-                return Ok((paired, None));
-            }
-            let index = async {
-                Client::new(paired.clone(), its_key)?
-                    .ask(GetIndex::OURS)
-                    .await
+            let asked = async {
+                if let Some(before) = before {
+                    let itself = before.still_itself_at(paired.clone()).await?;
+                    let as_new = || Goes::AsNew(paired.clone(), None);
+                    return Ok(itself.map_or_else(as_new, Goes::AsBefore));
+                }
+                if !is_leaving {
+                    return Ok(Goes::AsNew(paired.clone(), None));
+                }
+                let there = Client::new(paired.clone(), its_key.clone())?;
+                let index = there.ask(GetIndex::OURS).await?;
+                Ok(Goes::AsNew(paired.clone(), Some(Box::new(index))))
             };
-            let index: Index = index
-                .await
-                .map_err(|error: ClientError| error.to_string())?;
-            Ok((paired, Some(index)))
+            let goes: Result<Goes, ClientError> = asked.await;
+            if !matches!(goes, Ok(Goes::AsNew(..))) {
+                tokio::spawn(link::forget_this_app(paired, its_key));
+            }
+            goes.map_err(|error| error.to_string())
         });
         cx.spawn(async move |shell, cx| {
             let paired = pairing.await.unwrap_or_else(|error| Err(error.to_string()));
+            let in_wsl = |paired: &Paired| {
+                let gateway = paired.gateway;
+                system.map(|system| wsl::InWsl {
+                    gateway,
+                    system,
+                    port,
+                })
+            };
             let _ = shell.update(cx, |shell, cx| match paired {
-                Ok((paired, _))
+                Ok(Goes::AsNew(paired, _))
                     if shell.setup.as_ref().map(|setup| setup.id) != id
                         || shell
                             .setup
@@ -1053,13 +1073,18 @@ impl Shell {
                 {
                     shell.forget_there(paired, new_key, cx);
                 }
-                Err(_) if shell.setup.as_ref().map(|setup| setup.id) != id => {}
-                Ok((paired, index)) => {
-                    let wsl = system.map(|system| wsl::InWsl {
-                        gateway: paired.gateway,
-                        system,
-                        port,
-                    });
+                Ok(Goes::AsBefore(_)) | Err(_)
+                    if shell.setup.as_ref().map(|setup| setup.id) != id => {}
+                Ok(Goes::AsBefore(paired)) => {
+                    let wsl = in_wsl(&paired);
+                    shell
+                        .hub
+                        .update(cx, |hub, cx| hub.moved_to(paired, wsl, cx));
+                    shell.reopen(cx);
+                    shell.is_let_in_by_now(cx);
+                }
+                Ok(Goes::AsNew(paired, index)) => {
+                    let wsl = in_wsl(&paired);
                     match index {
                         Some(index) => shell.ask_what_to_bring(paired, new_key, wsl, &index, cx),
                         None => shell.switch_to(paired, new_key, wsl, cx),
@@ -1078,14 +1103,51 @@ impl Shell {
         wsl: Option<wsl::InWsl>,
         cx: &mut Context<Self>,
     ) {
+        if self.takes_a_new_key(paired, key, wsl, cx) {
+            self.leave_everything(cx);
+            self.is_let_in_by_now(cx);
+        }
+    }
+
+    pub fn comes_back_as_new(
+        &mut self,
+        paired: Paired,
+        key: DeviceKey,
+        wsl: Option<wsl::InWsl>,
+        cx: &mut Context<Self>,
+    ) {
+        let name = paired.gateway_name.clone();
+        if self.takes_a_new_key(paired, key, wsl, cx) {
+            self.keep_diagnostics_answer(cx);
+            self.setup = None;
+            self.reopen(cx);
+            self.done_unseen(format!("{name} connected"), cx);
+            cx.notify();
+        }
+    }
+
+    fn takes_a_new_key(
+        &mut self,
+        paired: Paired,
+        key: DeviceKey,
+        wsl: Option<wsl::InWsl>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let before = self.link(cx);
+        let (there, its_key) = (paired.clone(), key.clone());
         let switched = self
             .hub
             .update(cx, |hub, cx| hub.switch(paired, key, wsl, cx));
         if let Err(error) = switched {
-            let error = format!("Couldn't save this app's key: {error}");
-            return self.setup_failed(error, cx);
+            self.forget_there(there, its_key, cx);
+            self.setup_failed(format!("Couldn't save this app's key: {error}"), cx);
+            return false;
         }
-        self.leave_everything(cx);
+        drop(before.map(|before| before.leave_for(&there)));
+        true
+    }
+
+    fn is_let_in_by_now(&mut self, cx: &mut Context<Self>) {
         if let Some(setup) = &mut self.setup {
             setup.stage = Stage::LetIn;
         }

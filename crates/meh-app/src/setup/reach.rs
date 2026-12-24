@@ -85,10 +85,9 @@ impl Shell {
     ) {
         let own = self.own_addresses(cx);
         let gateway = self.hub.read(cx).gateway_name();
-        if addresses
-            .iter()
-            .any(|it| own.contains(it) && !is_itself(it))
-        {
+        let is_own = |it: &String| own.contains(it) && !is_itself(it);
+        let comes_again = code.is_some() && self.is_in_doubt(cx);
+        if addresses.iter().any(is_own) && !comes_again {
             let words = format!("That's {gateway}, the gateway this app uses.");
             return self.setup_failed(words, cx);
         }

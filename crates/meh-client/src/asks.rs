@@ -121,6 +121,11 @@ fn answers(question: &members::Question) -> Vec<Answer> {
     its.collect()
 }
 
+pub fn is_in_doubt(index: &Index, device: DeviceId) -> bool {
+    let its = index.state.devices.get(&device);
+    its.is_some_and(|its| !its.concerns.is_empty())
+}
+
 pub fn all(index: &Index, own: DeviceId) -> Vec<Ask> {
     let questions = index.questions.iter();
     let ask = |question: &members::Question| Ask {

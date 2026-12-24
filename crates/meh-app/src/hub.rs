@@ -445,6 +445,7 @@ impl Hub {
         let key = self.folder.keep_key(&key)?;
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
+        let wsl = wsl.or_else(|| self.in_wsl(paired.gateway).cloned());
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
         self.board.starts_over();
         self.forget_copies();

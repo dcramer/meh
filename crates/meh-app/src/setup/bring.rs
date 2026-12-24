@@ -9,7 +9,7 @@ use crate::{
     ui::{self, Hangs as _, Weight, sentence, text},
 };
 use gpui_kit::*;
-use meh_client::{devices, link, words};
+use meh_client::{asks, devices, link, words};
 use meh_desktop::{
     catching_up::{CatchUp, Here},
     moving, setup, wsl,
@@ -60,6 +60,11 @@ impl Shell {
         hub.link.is_some() && hub.status == Status::Online
     }
 
+    pub fn is_in_doubt(&self, cx: &App) -> bool {
+        let hub = self.hub.read(cx);
+        asks::is_in_doubt(&hub.index, hub.device)
+    }
+
     pub fn ask_what_to_bring(
         &mut self,
         there: Paired,
@@ -69,6 +74,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let now = self.link(cx).map(|link| link.paired().gateway);
+        if now == Some(there.gateway) && self.is_in_doubt(cx) {
+            return self.comes_back_as_new(there, key, wsl, cx);
+        }
         if now == Some(there.gateway) {
             let words = format!(
                 "That's {}, the gateway this app uses.",

@@ -1,4 +1,4 @@
-use crate::{copies::TURNS_AT_FIRST, query::Reads};
+use crate::{asks::is_in_doubt, copies::TURNS_AT_FIRST, query::Reads};
 use meh_link::{
     api::{
         Endpoint, ErrorCode, Index, News, OnScreen, ThreadNews,
@@ -340,6 +340,45 @@ impl Link {
             }
             Peer::Fake(_) => self.run(async { Err(unavailable()) }),
         }
+    }
+
+    pub fn still_itself_at(&self, there: Paired) -> Asked<Option<Paired>> {
+        let Peer::Remote(before) = self.peer.clone() else {
+            return self.run(async { Ok(None) });
+        };
+        self.run(async move {
+            let mut now = Paired {
+                device: before.paired().device,
+                ..there
+            };
+            if before.paired().gateway == now.gateway {
+                let mut known = before.addresses();
+                known.retain(|address| !now.addresses.contains(address));
+                now.addresses.extend(known);
+            }
+            let client = Client::new(now.clone(), before.key().clone())?;
+            match client.ask_again(&GetIndex::OURS).await {
+                Ok(index) if is_in_doubt(&index, now.device) => Ok(None),
+                Ok(_) | Err(ClientError::TooOld | ClientError::Unreadable(_)) => Ok(Some(now)),
+                Err(ClientError::Refused {
+                    code: ErrorCode::NotPaired | ErrorCode::Suspended,
+                    ..
+                }) => Ok(None),
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    pub fn leave_for(&self, there: &Paired) -> Asked<()> {
+        let peer = self.peer.clone();
+        let is_same = peer.paired().gateway == there.gateway;
+        let address = there.addresses.first().filter(|_| is_same).cloned();
+        self.run(async move {
+            if let (Peer::Remote(client), Some(address)) = (&peer, address) {
+                client.find_at(&address).await?;
+            }
+            peer.ask_again(&Leave {}).await
+        })
     }
 
     pub fn learn(&self, state: &State) -> Option<Vec<String>> {
