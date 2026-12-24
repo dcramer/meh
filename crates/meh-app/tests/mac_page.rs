@@ -12,13 +12,13 @@ fn main() {
         if cfg!(target_os = "macos") && !has("--ignored") {
             println!("{NAME}: test");
         }
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    if std::env::var_os(mac::INTERNET).is_some() {
-        mac::a_page_only_gets_to_a_host_its_connector_named();
     } else {
-        mac::again_with_a_pretend_internet();
+        #[cfg(target_os = "macos")]
+        if std::env::var_os(mac::INTERNET).is_some() {
+            mac::a_page_only_gets_to_a_host_its_connector_named();
+        } else {
+            mac::again_with_a_pretend_internet();
+        }
     }
 }
 
