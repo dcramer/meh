@@ -207,7 +207,7 @@ fn extensions(index: &Index, project: ProjectId) -> impl Iterator<Item = Extensi
 fn from_extension(index: &Index, id: ExtensionId, about: String) -> From {
     From {
         leads_to: LeadsTo::Whose(id.into()),
-        icon: Icon::Extension(icon_of(&index.state, id)),
+        icon: Icon::Extension(icon_of(&index.state, id.as_str())),
         name: index.state.extension_name(id.as_str()),
         about,
         kept_in: IN_EXTENSIONS,

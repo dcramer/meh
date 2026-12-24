@@ -1,5 +1,8 @@
 use super::{HOUR_MS, store};
-use crate::gateway::{Result, Step, shared::finished::Finished};
+use crate::gateway::{
+    Result, Step,
+    shared::finished::{Finished, version_people_know},
+};
 use meh_link::api::{
     News,
     notifications::{FinishedUpdate, Updated},
@@ -13,6 +16,15 @@ const JOINS_WITHIN_MS: u64 = HOUR_MS;
 pub(super) struct Logged {
     pub(super) is: FinishedUpdate,
     version: String,
+}
+
+impl Logged {
+    pub(super) fn shown(self) -> FinishedUpdate {
+        FinishedUpdate {
+            version: version_people_know(&self.is.what, &self.version),
+            ..self.is
+        }
+    }
 }
 
 fn about(what: &Updated) -> Option<String> {
@@ -47,6 +59,7 @@ fn log(step: &mut Step, its: &Finished) -> Result<()> {
             at_ms: now_ms,
             what: its.what.clone(),
             on: BTreeSet::new(),
+            version: None,
         },
         version: its.version.clone(),
     });

@@ -215,7 +215,7 @@ impl Shell {
                 emblem(icon, emblem::IN_A_ROW, cx)
             }
             Whose::Extension(id) => {
-                let glyph = icon_of(&self.hub.read(cx).index.state, id);
+                let glyph = icon_of(&self.hub.read(cx).index.state, id.as_str());
                 emblem::tile(&glyph, emblem::IN_A_ROW, cx)
             }
         };

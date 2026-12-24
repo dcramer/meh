@@ -5,9 +5,11 @@ pub use security::{Mark, Proof, Security, Text};
 use crate::{
     NONE, Named,
     board::Board,
+    extensions,
     pull_request::{self, Tone},
     query::LiveQueries,
-    todos, underway, words,
+    todos::{self, Logo},
+    underway, words,
 };
 use meh_link::api::{
     Index, Threads,
@@ -17,7 +19,7 @@ use meh_link::api::{
         Notifications, Updated,
     },
 };
-use meh_link::shared::Device;
+use meh_link::{release::name as version_name, shared::Device};
 use meh_proto::{
     event::{Archived, PrStatus},
     id::{DeviceId, ThreadId},
@@ -37,11 +39,14 @@ pub struct Line {
     pub id: String,
     pub thread: Option<ThreadId>,
     pub title: String,
+    pub version: Option<String>,
     pub within: Option<String>,
     pub what: String,
     pub words: Option<String>,
     pub detail: String,
     pub icon: &'static str,
+    #[serde(skip)]
+    pub logo: Option<Logo>,
     pub tone: Option<Tone>,
     pub when: String,
     pub state: State,
@@ -72,7 +77,8 @@ impl Line {
     pub fn aloud(&self) -> String {
         if self.thread.is_none() && self.security.is_none() {
             let words = self.words.as_deref().unwrap_or_default();
-            let said = [&*self.title, words, &*self.detail, &*self.when].into_iter();
+            let version = self.version.as_deref().unwrap_or_default();
+            let said = [&*self.title, version, words, &*self.detail, &*self.when].into_iter();
             let said = said.filter(|said| !said.is_empty());
             return said.collect::<Vec<_>>().join(", ");
         }
@@ -172,6 +178,7 @@ fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
         id: is.id.clone(),
         thread: Some(is.thread),
         title: summary.title.clone(),
+        version: None,
         within: named.parent(is.thread).map(|(_, title)| title),
         what: what(&is.what, is_archived),
         words: words_of(&is.what),
@@ -180,6 +187,7 @@ fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
             _ => String::new(),
         },
         icon: icon(&is.what),
+        logo: None,
         tone: match is.what {
             Happened::Archived {
                 why: Archived::Merged,
@@ -201,23 +209,38 @@ fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
 }
 
 fn line_of_update(index: &Index, is: &FinishedUpdate, when: String) -> Option<Line> {
-    let name = match &is.what {
-        Updated::Meh => "meh".to_owned(),
-        Updated::Agent { agent } => agent.name().to_owned(),
-        Updated::Extension { extension } => index.state.extension_name(extension),
-        Updated::Skills { from } => underway::source_name(index, from),
+    let version = is.version.clone();
+    let (logo, title, version) = match &is.what {
+        Updated::Meh => {
+            let logo = Logo::Extension(underway::MEH.to_owned());
+            (
+                logo,
+                "meh".to_owned(),
+                version.map(|its| version_name(&its)),
+            )
+        }
+        Updated::Agent { agent } => (Logo::Agent(*agent), agent.name().to_owned(), version),
+        Updated::Extension { extension } => {
+            let logo = Logo::Extension(extensions::icon_of(&index.state, extension));
+            (logo, index.state.extension_name(extension), version)
+        }
+        Updated::Skills { from } => {
+            let logo = todos::logo_of_skills(index, from);
+            (logo, underway::source_name(index, from), version)
+        }
         Updated::Unknown => return None,
     };
-    let on: Vec<_> = is.on.iter().copied().collect();
     Some(Line {
         id: is.id.clone(),
         thread: None,
-        title: format!("Updated {name}"),
+        title,
+        version,
         within: None,
-        what: "Updated".into(),
+        what: underway::DONE.into(),
         words: None,
-        detail: underway::on_devices(index, &on).unwrap_or_default(),
+        detail: underway::DONE.into(),
         icon: "circle-check",
+        logo: Some(logo),
         tone: None,
         when,
         state: State::Quiet,
@@ -918,11 +941,12 @@ mod tests {
     fn finished_updates_are_read_lines_between_the_threads() {
         let mut bench = Bench::new();
         let thread = bench.thread("Fix the menus", |_| {});
-        let update = |id: &str, at_ms, what| FinishedUpdate {
+        let update = |id: &str, at_ms, what, version: Option<&str>| FinishedUpdate {
             id: id.into(),
             at_ms,
             what,
             on: BTreeSet::new(),
+            version: version.map(str::to_owned),
         };
         let agent = Harness::Codex;
         let page = NotificationPage {
@@ -931,9 +955,9 @@ mod tests {
                 ..note(thread, NOW - 2 * HOUR, Happened::Finished)
             }],
             updates: vec![
-                update("meh", NOW - HOUR, Updated::Meh),
-                update("codex", NOW - 3 * HOUR, Updated::Agent { agent }),
-                update("later", NOW, Updated::Unknown),
+                update("meh", NOW - HOUR, Updated::Meh, Some("0.4.4")),
+                update("codex", NOW - 3 * HOUR, Updated::Agent { agent }, None),
+                update("later", NOW, Updated::Unknown, None),
             ],
             ..NotificationPage::default()
         };
@@ -944,11 +968,12 @@ mod tests {
         let lines: Vec<_> = days.iter().flat_map(|day| &day.lines).collect();
         let titles: Vec<_> = lines.iter().map(|line| &*line.title).collect();
         let its = &*bench.index.threads[&thread].summary.title;
-        assert_eq!(titles, ["Updated meh", its, "Updated Codex"]);
+        assert_eq!(titles, ["meh", its, "Codex"]);
         assert!(lines.iter().all(|line| !line.is_unread()));
         assert_eq!(lines[0].thread, None);
         assert!(!lines[0].can_put_back && can_be_cleared(&[lines[0].clone()]));
-        assert_eq!(lines[0].aloud(), format!("Updated meh, {}", lines[0].when));
+        let when = &lines[0].when;
+        assert_eq!(lines[0].aloud(), format!("meh, 0.4.4, Updated, {when}"));
 
         bench.index.notifications.cleared_ms = NOW - HOUR;
         history.learn(&bench.index.notifications, NOW);

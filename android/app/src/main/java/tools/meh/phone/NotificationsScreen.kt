@@ -132,9 +132,11 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
     ) {
         val unread = line.bool("is_unread")
         val tint = if (!line.isNull("tone")) look.colour(line.str("tone")) else if (unread) look.text else look.faint
-        Icon(line.str("icon"), color = tint)
+        val isUpdate = !line.isNull("logo")
+        if (isUpdate) Icon(line.str("logo"), color = look.quiet) else Icon(line.str("icon"), color = tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
+            if (isUpdate) NameAndVersion(line, "title", Type.control, look.thread)
+            else Text(
                 line.str("title"), style = if (unread) Type.sans(Size.control, FontWeight.SemiBold) else Type.control,
                 color = if (unread) look.text else look.thread, maxLines = if (security == null) 1 else 2, overflow = TextOverflow.Ellipsis
             )
@@ -153,7 +155,7 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
             if (security == null && line.str("detail").isNotEmpty()) Text(line.str("detail"), style = Type.note, color = look.faint)
             Text(line.str("when"), style = Type.note, color = look.faint)
         }
-        StateMark(line.str("state"))
+        if (isUpdate) Icon(line.str("icon"), color = look.faint) else StateMark(line.str("state"))
     }
     val proof = security?.rows("proof").orEmpty()
     if (proof.isNotEmpty()) ProofRows(

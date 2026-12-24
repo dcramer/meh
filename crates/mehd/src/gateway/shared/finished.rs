@@ -7,3 +7,8 @@ pub struct Finished {
     pub version: String,
     pub on: Option<DeviceId>,
 }
+
+pub fn version_people_know(what: &Updated, version: &str) -> Option<String> {
+    let has_one = matches!(what, Updated::Meh | Updated::Agent { .. });
+    (has_one && !version.is_empty()).then(|| version.to_owned())
+}

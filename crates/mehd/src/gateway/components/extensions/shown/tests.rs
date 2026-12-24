@@ -409,6 +409,7 @@ async fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
                         extension: name.to_owned(),
                     },
                     is: Stage::Done,
+                    version: None,
                 })
                 .collect();
         }),

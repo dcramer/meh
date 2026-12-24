@@ -229,7 +229,7 @@ fn shown(index: &Index, is: SkillSource) -> Option<Source> {
                         let state = connectors::state(index, whose);
                         Icon::Site(state.and_then(|state| state.site.clone()))
                     }
-                    Whose::Extension(id) => Icon::Extension(icon_of(&index.state, id)),
+                    Whose::Extension(id) => Icon::Extension(icon_of(&index.state, id.as_str())),
                 },
                 only_for: limited_to(&index.state, used_in),
                 is_reading: false,

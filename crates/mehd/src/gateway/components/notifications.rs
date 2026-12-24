@@ -460,7 +460,7 @@ fn page(view: &View, asked: &ListNotifications, limit: usize) -> Result<Notifica
     for entry in came {
         match entry {
             Entry::Thread(row) => items.push(row.is),
-            Entry::Update(logged) => updates.push(logged.is),
+            Entry::Update(logged) => updates.push(logged.shown()),
             Entry::Flag(flagged) => flags.push(flagged.is),
         }
     }

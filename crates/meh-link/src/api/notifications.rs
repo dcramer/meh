@@ -90,6 +90,8 @@ pub struct FinishedUpdate {
     pub what: Updated,
     #[serde(default)]
     pub on: BTreeSet<DeviceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 impl Happened {

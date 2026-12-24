@@ -6,8 +6,10 @@ struct UpdateLine: Codable, Identifiable, Equatable, Sendable {
     }
 
     let key: String
-    let words: String
-    let beside: String?
+    let logo: String
+    let name: String
+    let version: String?
+    let status: String
     let aloud: String
     let stage: Stage
     let share: Double?
@@ -112,30 +114,48 @@ private struct UpdateRing: View {
     }
 }
 
+struct NameAndVersion: View {
+    let name: String
+    let version: String?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text(name)
+            if let version {
+                Text(version).font(.note).foregroundStyle(look.quiet).fixedSize()
+            }
+        }
+    }
+}
+
 struct UpdateRow: View {
     let update: UpdateLine
     @Environment(\.look) private var look
 
     var body: some View {
         HStack(spacing: 10) {
-            if update.stage == .done {
-                Icon(name: "circle-check").foregroundStyle(look.text)
-            } else {
-                UpdateRing(update: update)
-            }
-            Text(update.words)
+            Icon(name: update.logo).foregroundStyle(look.quiet)
+            NameAndVersion(name: update.name, version: update.version)
                 .font(.control)
+                .foregroundStyle(look.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let beside = update.beside {
-                Text(beside).font(.note).monospacedDigit()
+            HStack(spacing: 8) {
+                Text(update.status).font(.note).monospacedDigit()
+                if update.stage == .done {
+                    Icon(name: "circle-check")
+                } else {
+                    UpdateRing(update: update)
+                }
             }
+            .fixedSize()
         }
         .lineLimit(1)
         .foregroundStyle(look.quiet)
         .frame(minHeight: Size.row)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(update.aloud)
-        .named(update.words)
+        .named(update.name)
         .modifier(InList())
     }
 }

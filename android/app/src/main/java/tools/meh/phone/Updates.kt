@@ -15,11 +15,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as Extent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -86,12 +88,25 @@ internal fun UpdateRow(update: JSONObject) {
             .clearAndSetSemantics { contentDescription = update.str("aloud") },
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically
     ) {
-        if (stage == "done") Icon("circle-check", color = look.text)
-        else UpdateRing(stage, if (update.isNull("share")) null else update.getDouble("share").toFloat())
+        Icon(update.str("logo"), color = look.quiet)
+        NameAndVersion(update, "name", Type.control, look.text, Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(update.str("status"), style = Type.note, color = look.quiet, maxLines = 1)
+            if (stage == "done") Icon("circle-check", color = look.quiet)
+            else UpdateRing(stage, if (update.isNull("share")) null else update.getDouble("share").toFloat())
+        }
+    }
+}
+
+@Composable
+internal fun NameAndVersion(its: JSONObject, name: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(
-            update.str("words"), Modifier.weight(1f), style = Type.control, color = look.quiet,
+            its.str(name), Modifier.weight(1f, fill = false).alignByBaseline(), style = style, color = color,
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
-        if (!update.isNull("beside")) Text(update.str("beside"), style = Type.note, color = look.quiet)
+        if (!its.isNull("version")) Text(
+            its.str("version"), Modifier.alignByBaseline(), style = Type.note, color = LocalLook.current.quiet, maxLines = 1
+        )
     }
 }

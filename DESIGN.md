@@ -149,8 +149,8 @@ the same screen size.
 - **There's no title bar.** The top row is what you drag, and [`titlebar.rs`](crates/meh-app/src/titlebar.rs) keeps room for
   the window's buttons.
 - **A page in settings goes from urgent to rarely read:** what needs you, how it's doing, what you can change, details.
-  Versions, commands and addresses are in the details, never in a list. A connector's host is the exception, since a name
-  alone could pass for another.
+  Versions, commands and addresses are in the details, never in a list. There are two exceptions: an update's row names the
+  version, since that's what's new, and a connector's its host, since a name alone could pass for another.
 - **What doesn't fit ends in "…",** with all of it in the tooltip. A mark always stays, and a host loses its start, since half
   a name could pass for another.
 - **Up to eight things are a plain list.** More get a search, and a menu then shows five. `is_many` in

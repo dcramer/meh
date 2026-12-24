@@ -117,9 +117,11 @@ fn marks(marks: sidebar::Marks) -> Value {
     json!({"do": does, "words": marks.words()})
 }
 
-fn lines(all: Vec<Line>) -> Vec<Value> {
+fn lines(index: &Index, all: Vec<Line>) -> Vec<Value> {
     let said = all.into_iter().map(|line| {
         let mut said = json!(line);
+        let logo = line.logo.as_ref();
+        said["logo"] = json!(logo.map(|logo| crate::todos::drawing(index, logo)));
         said["is_unread"] = json!(line.is_unread());
         said["aloud"] = json!(line.aloud());
         said["takes_a_click"] = json!(line.takes_a_click());
@@ -129,12 +131,14 @@ fn lines(all: Vec<Line>) -> Vec<Value> {
     said.collect()
 }
 
-fn updates(rows: &[Row]) -> Vec<Value> {
+fn updates(index: &Index, rows: &[Row]) -> Vec<Value> {
     let said = rows.iter().map(|row| {
         json!({
             "key": row.what.to_string(),
-            "words": row.words,
-            "beside": row.beside(),
+            "logo": crate::todos::drawing(index, &row.logo),
+            "name": row.name,
+            "version": row.version,
+            "status": row.status(),
             "aloud": row.aloud(),
             "stage": match row.shows {
                 Shows::Ready | Shows::Waiting => "waiting",
@@ -164,7 +168,7 @@ pub fn build(
 ) -> Value {
     let (index, now) = (&*board.index, now_ms());
     let as_of = board.as_of();
-    let underway = underway::rows(as_of.is_none().then_some(index), false);
+    let underway = underway::rows(as_of.is_none().then_some(index), None);
     let sections: Vec<Value> = sidebar::sections(index, showing)
         .into_iter()
         .map(|section| {
@@ -286,9 +290,9 @@ pub fn build(
         "agent_choices": agent_choices,
         "ways_to_pay": profiles::ways_to_pay(&index.state),
         "news": notifications::news(index, own).map(state),
-        "updates": updates(&underway),
+        "updates": updates(index, &underway),
         "updating": underway::mark(&underway).map(mark),
-        "unread": lines(notifications::unread(index, now)),
+        "unread": lines(index, notifications::unread(index, now)),
         "push_relay": !index.state.no_push_relay,
         "history": history.map(|all| {
             let (first, days) = (all.needs_you(index, now), all.days(index, now));
@@ -298,9 +302,9 @@ pub fn build(
             let not_yet = board.has_no_list_yet().filter(|_| is_empty);
             let ends_with = not_yet.or_else(|| all.ends_with(is_empty));
             let days = days.into_iter();
-            let days = days.map(|day| json!({"name": day.name, "lines": lines(day.lines)}));
+            let days = days.map(|day| json!({"name": day.name, "lines": lines(index, day.lines)}));
             let days: Vec<_> = days.collect();
-            json!({"is_security": all.is_security(), "needs_you": lines(first), "days": days, "complete": all.is_complete(), "can_clear": can_clear && !all.is_security(), "ends_with": ends_with})
+            json!({"is_security": all.is_security(), "needs_you": lines(index, first), "days": days, "complete": all.is_complete(), "can_clear": can_clear && !all.is_security(), "ends_with": ends_with})
         }),
     })
 }

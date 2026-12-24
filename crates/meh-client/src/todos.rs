@@ -191,7 +191,7 @@ fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Log
 fn logo_of(index: &Index, connector: Whose) -> Option<(String, Logo)> {
     let its = connectors::row_of(index, connector)?;
     let logo = match connector {
-        Whose::Extension(id) => Logo::Extension(extensions::icon_of(&index.state, id)),
+        Whose::Extension(id) => Logo::Extension(extensions::icon_of(&index.state, id.as_str())),
         Whose::Connector(_) => Logo::Site(its.site),
     };
     Some((its.name, logo))
@@ -201,7 +201,7 @@ fn of_extensions(index: &Index, whats: &[What]) -> (Logo, String) {
     match whats {
         [What::Extension { extension }] => {
             let name = index.state.extension_name(extension.as_str());
-            let logo = Logo::Extension(extensions::icon_of(&index.state, *extension));
+            let logo = Logo::Extension(extensions::icon_of(&index.state, extension.as_str()));
             (logo, format!("{name} isn't set up"))
         }
         several => {
@@ -213,11 +213,17 @@ fn of_extensions(index: &Index, whats: &[What]) -> (Logo, String) {
 
 fn of_skills(index: &Index, from: SourceMark) -> Option<(Logo, String)> {
     let source = skills::marked(index, from)?;
-    let logo = match &source.is.from {
-        SkillsFrom::Connector(whose) => logo_of(index, *whose)?.1,
-        SkillsFrom::Repository(_) => Logo::Extension(REPOSITORY.to_owned()),
-    };
+    let logo = logo_of_skills(index, &source.is.from);
     Some((logo, source.in_the_bell()?))
+}
+
+pub(crate) fn logo_of_skills(index: &Index, from: &SkillsFrom) -> Logo {
+    match from {
+        SkillsFrom::Connector(whose) => {
+            logo_of(index, *whose).map_or(Logo::Site(None), |(_, logo)| logo)
+        }
+        SkillsFrom::Repository(_) => Logo::Extension(REPOSITORY.to_owned()),
+    }
 }
 
 pub fn can_update(index: &Index, devices: &[DeviceId]) -> Vec<DeviceId> {

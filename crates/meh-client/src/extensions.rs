@@ -45,8 +45,8 @@ impl Pages {
     }
 }
 
-pub fn icon_of(state: &State, id: ExtensionId) -> String {
-    let icon = state.about(id.as_str()).and_then(|its| its.icon.clone());
+pub fn icon_of(state: &State, id: &str) -> String {
+    let icon = state.about(id).and_then(|its| its.icon.clone());
     icon.unwrap_or_else(|| "puzzle".to_owned())
 }
 

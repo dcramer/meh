@@ -1,16 +1,23 @@
 use crate::{
     devices::{Percent, Shows},
-    words,
+    extensions,
+    todos::{self, Logo},
 };
 use meh_link::{
     api::{
         Index,
-        updates::{Of, Stage, Updating},
+        updates::{Of, Stage, Underway, Updating},
     },
+    release::{Version, name as version_name},
     shared::SkillsFrom,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::{collections::BTreeMap, fmt};
+
+const WAITS: &str = "Waiting to update";
+const GOES: &str = "Updating";
+pub(crate) const DONE: &str = "Updated";
+pub(crate) const MEH: &str = "meh-face";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
@@ -24,9 +31,10 @@ pub enum What {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub what: What,
+    pub logo: Logo,
+    pub name: String,
+    pub version: Option<String>,
     pub shows: Shows,
-    pub words: String,
-    pub on: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,25 +56,6 @@ impl fmt::Display for What {
 }
 
 impl Row {
-    fn new(what: What, name: &str, shows: Shows) -> Self {
-        let when = match what {
-            What::Agent(_) => "when idle",
-            _ => "soon",
-        };
-        let words = match shows {
-            Shows::Ready | Shows::Waiting => format!("{name} updates {when}"),
-            Shows::Sending(_) | Shows::Restarting | Shows::Proving => format!("Updating {name}"),
-            Shows::Updated => format!("Updated {name}"),
-        };
-        let on = None;
-        Self {
-            what,
-            shows,
-            words,
-            on,
-        }
-    }
-
     pub fn percent(&self) -> Option<Percent> {
         match self.shows {
             Shows::Sending(percent) => Some(percent),
@@ -74,16 +63,20 @@ impl Row {
         }
     }
 
-    pub fn beside(&self) -> Option<String> {
-        let percent = self.percent().map(|percent| format!("{percent}%"));
-        percent.or_else(|| self.on.clone())
+    pub fn status(&self) -> String {
+        match self.shows {
+            Shows::Ready | Shows::Waiting => WAITS.to_owned(),
+            Shows::Sending(percent) => format!("{percent}%"),
+            Shows::Restarting | Shows::Proving => GOES.to_owned(),
+            Shows::Updated => DONE.to_owned(),
+        }
     }
 
     pub fn aloud(&self) -> String {
-        match self.beside() {
-            Some(beside) => format!("{}, {beside}", self.words),
-            None => self.words.clone(),
-        }
+        let goes = self.percent().map(|_| GOES.to_owned());
+        let said = [Some(self.name.clone()), self.version.clone(), goes];
+        let said = said.into_iter().flatten().chain([self.status()]);
+        said.collect::<Vec<_>>().join(", ")
     }
 
     fn mark(&self) -> Option<Mark> {
@@ -112,14 +105,6 @@ fn how_far(index: &Index, device: DeviceId) -> Shows {
     }
 }
 
-fn waits_after(index: &Index, device: DeviceId) -> Option<String> {
-    let Updating::Waits { after, .. } = index.update_of(device)?.is else {
-        return None;
-    };
-    let after = index.state.devices.get(&after?)?;
-    Some(after.name.clone())
-}
-
 fn shows(stage: &Stage) -> Option<Shows> {
     match stage {
         Stage::Waits => Some(Shows::Waiting),
@@ -130,19 +115,11 @@ fn shows(stage: &Stage) -> Option<Shows> {
     }
 }
 
-pub(crate) fn on_devices(index: &Index, on: &[DeviceId]) -> Option<String> {
-    match on {
-        [] => None,
-        [only] if index.state.devices.contains_key(only) => Some(index.state.device_name(*only)),
-        several => Some(words::count(several.len() as u64, "device")),
-    }
-}
-
 fn agents(index: &Index) -> Vec<Row> {
-    let mut all = BTreeMap::<Harness, Vec<(Shows, DeviceId)>>::new();
+    let mut all = BTreeMap::<Harness, Vec<(Shows, &Underway)>>::new();
     for row in &index.underway {
-        if let (Of::Agent { agent, on }, Some(shows)) = (&row.of, shows(&row.is)) {
-            all.entry(*agent).or_default().push((shows, *on));
+        if let (Of::Agent { agent, .. }, Some(shows)) = (&row.of, shows(&row.is)) {
+            all.entry(*agent).or_default().push((shows, row));
         }
     }
     let rows = all.into_iter().filter_map(|(agent, on)| {
@@ -153,10 +130,14 @@ fn agents(index: &Index) -> Vec<Row> {
         };
         let shows = on.iter().map(|(shows, _)| *shows).min_by_key(rank)?;
         let there = on.iter().filter(|(its, _)| *its == shows);
-        let there: Vec<_> = there.map(|(_, device)| *device).collect();
+        let versions = there.filter_map(|(_, row)| row.version.as_ref());
+        let newest = versions.max_by_key(|version| version.parse::<Version>().ok());
         Some(Row {
-            on: on_devices(index, &there),
-            ..Row::new(What::Agent(agent), agent.name(), shows)
+            what: What::Agent(agent),
+            logo: Logo::Agent(agent),
+            name: agent.name().to_owned(),
+            version: newest.cloned(),
+            shows,
         })
     });
     rows.collect()
@@ -173,28 +154,32 @@ fn all_of(index: &Index) -> Vec<Row> {
         let Some(shows) = shows(&row.is) else {
             continue;
         };
+        let version = row.version.clone();
         match &row.of {
-            Of::Device { device } => {
-                let shows = match row.is {
+            Of::Device { device } => devices.push(Row {
+                what: What::Device(*device),
+                logo: Logo::Device(*device),
+                name: index.state.device_name(*device),
+                version: version.map(|its| version_name(&its)),
+                shows: match row.is {
                     Stage::Going => how_far(index, *device),
                     _ => shows,
-                };
-                let name = index.state.device_name(*device);
-                let mut its = Row::new(What::Device(*device), &name, shows);
-                let after = waits_after(index, *device).filter(|_| shows == Shows::Waiting);
-                if let Some(after) = after {
-                    its.words = format!("{name} updates after {after}");
-                }
-                devices.push(its);
-            }
-            Of::Extension { extension } => {
-                let name = index.state.extension_name(extension);
-                others.push(Row::new(What::Extension(extension.clone()), &name, shows));
-            }
-            Of::Skills { from } => {
-                let name = source_name(index, from);
-                others.push(Row::new(What::Skills(from.clone()), &name, shows));
-            }
+                },
+            }),
+            Of::Extension { extension } => others.push(Row {
+                what: What::Extension(extension.clone()),
+                logo: Logo::Extension(extensions::icon_of(&index.state, extension)),
+                name: index.state.extension_name(extension),
+                version,
+                shows,
+            }),
+            Of::Skills { from } => others.push(Row {
+                what: What::Skills(from.clone()),
+                logo: todos::logo_of_skills(index, from),
+                name: source_name(index, from),
+                version,
+                shows,
+            }),
             Of::Agent { .. } | Of::Unknown => {}
         }
     }
@@ -203,10 +188,15 @@ fn all_of(index: &Index) -> Vec<Row> {
     devices
 }
 
-pub fn rows(current: Option<&Index>, app_updates: bool) -> Vec<Row> {
+pub fn rows(current: Option<&Index>, app_goes_to: Option<Version>) -> Vec<Row> {
     let mut rows = current.map(all_of).unwrap_or_default();
-    let app = app_updates.then(|| Row::new(What::App, "this app", Shows::Restarting));
-    rows.extend(app);
+    rows.extend(app_goes_to.map(|version| Row {
+        what: What::App,
+        logo: Logo::Extension(MEH.to_owned()),
+        name: "This app".to_owned(),
+        version: Some(version.name()),
+        shows: Shows::Restarting,
+    }));
     rows
 }
 
@@ -214,13 +204,10 @@ pub fn rows(current: Option<&Index>, app_updates: bool) -> Vec<Row> {
 mod tests {
     use super::*;
     use meh_link::{
-        api::updates::{Underway, UpdateState},
-        keys::DeviceKey,
-        pairing::DeviceKind,
-        shared::Device,
+        api::updates::UpdateState, keys::DeviceKey, pairing::DeviceKind, shared::Device,
     };
 
-    fn shown(stages: &[(&str, Stage)], sending: Option<Percent>, app: bool) -> Vec<Row> {
+    fn shown(stages: &[(&str, Stage)], sending: Option<Percent>, app: Option<Version>) -> Vec<Row> {
         let mut index = Index::default();
         for (at, (name, is)) in (1..).zip(stages) {
             let device = DeviceId::made_at(at);
@@ -230,6 +217,7 @@ mod tests {
             index.underway.push(Underway {
                 of: Of::Device { device },
                 is: is.clone(),
+                version: Some("0.4.4".into()),
             });
             let is = sending.map(|percent| Updating::Sending {
                 version: "0.4.4".into(),
@@ -253,78 +241,43 @@ mod tests {
             ("attic", Stage::Checking),
             ("maximus", Stage::Done),
         ];
-        let rows = shown(&all, Some(42), true);
-        let said: Vec<_> = rows
-            .iter()
-            .map(|row| (&*row.words, row.beside(), row.mark()))
-            .collect();
+        let rows = shown(&all, Some(42), "0.4.4".parse().ok());
+        assert_eq!(rows[0].status(), "42%");
+        let said: Vec<_> = rows.iter().map(|row| (row.aloud(), row.mark())).collect();
         assert_eq!(
             said,
             [
                 (
-                    "Updating atlas",
-                    Some("42%".to_owned()),
+                    "atlas, 0.4.4, Updating, 42%".to_owned(),
                     Some(Mark::Turning)
                 ),
-                ("forge updates soon", None, Some(Mark::Waiting)),
-                ("Updating attic", None, Some(Mark::Turning)),
-                ("Updated maximus", None, None),
-                ("Updating this app", None, Some(Mark::Turning)),
+                (
+                    "forge, 0.4.4, Waiting to update".to_owned(),
+                    Some(Mark::Waiting)
+                ),
+                ("attic, 0.4.4, Updating".to_owned(), Some(Mark::Turning)),
+                ("maximus, 0.4.4, Updated".to_owned(), None),
+                ("This app, 0.4.4, Updating".to_owned(), Some(Mark::Turning)),
             ]
         );
-        assert_eq!(shown(&all[..1], None, false)[0].shows, Shows::Restarting);
-    }
-
-    #[test]
-    fn a_device_says_which_one_it_waits_for() {
-        let mut index = Index::default();
-        let [atlas, forge] = [(1, "atlas"), (2, "forge")].map(|(at, name)| {
-            let device = DeviceId::made_at(at);
-            let key = DeviceKey::generate().public();
-            let its = Device::new(name.into(), DeviceKind::Computer, key);
-            index.state.devices.insert(device, its);
-            device
-        });
-        index.underway.push(Underway {
-            of: Of::Device { device: forge },
-            is: Stage::Waits,
-        });
-        let mut says = |after| {
-            let is = Updating::Waits {
-                version: "0.4.4".into(),
-                after,
-                again_ms: None,
-            };
-            let update = UpdateState {
-                is,
-                ..UpdateState::default()
-            };
-            index.updates = Some([(forge, update)].into());
-            rows(Some(&index), false)[0].words.clone()
-        };
-        assert_eq!(says(Some(atlas)), "forge updates after atlas");
-        assert_eq!(says(None), "forge updates soon");
-        assert_eq!(says(Some(DeviceId::made_at(3))), "forge updates soon");
+        assert_eq!(shown(&all[..1], None, None)[0].shows, Shows::Restarting);
     }
 
     #[test]
     fn the_app_still_says_so_when_what_its_gateway_said_is_old() {
-        let rows = rows(None, true);
+        let rows = rows(None, "0.4.4".parse().ok());
         assert_eq!(rows.len(), 1);
-        assert_eq!(
-            (&rows[0].what, &*rows[0].words),
-            (&What::App, "Updating this app")
-        );
+        assert_eq!((&rows[0].what, &*rows[0].name), (&What::App, "This app"));
     }
 
     #[test]
     fn what_failed_is_for_the_rows_that_need_you() {
-        assert_eq!(shown(&[("atlas", Stage::Failed)], None, false), []);
-        assert_eq!(shown(&[("atlas", Stage::Unknown)], None, false), []);
+        assert_eq!(shown(&[("atlas", Stage::Failed)], None, None), []);
+        assert_eq!(shown(&[("atlas", Stage::Unknown)], None, None), []);
     }
 
     #[test]
-    fn an_agent_is_one_row_that_says_where_it_goes_on() {
+    fn an_agent_is_one_row_with_the_newest_version_it_goes_to() {
         let mut index = Index::default();
         let names = ["atlas", "forge", "attic"];
         let ids = names.map(|name| {
@@ -336,31 +289,44 @@ mod tests {
         });
         let agent = Harness::Codex;
         let mut says = |stages: [Stage; 3]| {
-            let all = ids.into_iter().zip(stages);
-            let all = all.map(|(on, is)| Underway {
+            let versions = ["0.99.0", "0.100.0", "0.99.0"];
+            let all = ids.into_iter().zip(stages).zip(versions);
+            let all = all.map(|((on, is), version)| Underway {
                 of: Of::Agent { agent, on },
                 is,
+                version: Some(version.into()),
             });
             index.underway = all.collect();
-            let rows = rows(Some(&index), false);
+            let rows = rows(Some(&index), None);
             assert_eq!(rows.len(), 1);
             (rows[0].aloud(), mark(&rows))
         };
-        let (codex, turning) = (
-            |on: &str| format!("Updating Codex, {on}"),
-            Some(Mark::Turning),
-        );
-        let one = says([Stage::Waits, Stage::Going, Stage::Done]);
-        assert_eq!(one, (codex("forge"), turning));
-        let two = says([Stage::Going, Stage::Going, Stage::Waits]);
-        assert_eq!(two, (codex("2 devices"), turning));
-        let waits = says([Stage::Done, Stage::Waits, Stage::Done]);
-        assert_eq!(
-            waits,
-            ("Codex updates when idle, forge".into(), Some(Mark::Waiting))
-        );
-        let done = says([Stage::Done, Stage::Done, Stage::Done]);
-        assert_eq!(done, ("Updated Codex, 3 devices".into(), None));
+        let (turning, waiting) = (Some(Mark::Turning), Some(Mark::Waiting));
+        let cases = [
+            (
+                [Stage::Waits, Stage::Going, Stage::Done],
+                "0.100.0, Updating",
+                turning,
+            ),
+            (
+                [Stage::Going, Stage::Going, Stage::Waits],
+                "0.100.0, Updating",
+                turning,
+            ),
+            (
+                [Stage::Waits, Stage::Done, Stage::Done],
+                "0.99.0, Waiting to update",
+                waiting,
+            ),
+            (
+                [Stage::Done, Stage::Done, Stage::Done],
+                "0.100.0, Updated",
+                None,
+            ),
+        ];
+        for (stages, said, mark) in cases {
+            assert_eq!(says(stages), (format!("Codex, {said}"), mark));
+        }
     }
 
     #[test]
@@ -380,11 +346,15 @@ mod tests {
                 Stage::Going,
             ),
         ] {
-            index.underway.push(Underway { of, is });
+            index.underway.push(Underway {
+                of,
+                is,
+                version: None,
+            });
         }
-        let rows = rows(Some(&index), false);
-        let said: Vec<_> = rows.iter().map(|row| &*row.words).collect();
-        let sentry = format!("Updated {}", index.state.extension_name("sentry"));
-        assert_eq!(said, [&*sentry, "Updating acme/skills"]);
+        let rows = rows(Some(&index), None);
+        let said: Vec<_> = rows.iter().map(Row::aloud).collect();
+        let sentry = format!("{}, Updated", index.state.extension_name("sentry"));
+        assert_eq!(said, [&*sentry, "acme/skills, Updating"]);
     }
 }

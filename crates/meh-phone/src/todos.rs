@@ -18,11 +18,16 @@ const WARNING: &str = "triangle-alert";
 const KEY: &str = "key-round";
 
 fn mark(index: &Index, row: &Row) -> String {
-    let is_a_service = matches!(row.whats[..], [What::SignIn(_)]);
-    match &row.logo {
+    match (&row.logo, &row.whats[..]) {
+        (Logo::Site(_), [What::SignIn(_)]) => A_SERVICE.to_owned(),
+        (logo, _) => drawing(index, logo),
+    }
+}
+
+pub fn drawing(index: &Index, logo: &Logo) -> String {
+    match logo {
         Logo::Agent(harness) => agent_icon(*harness),
         Logo::Extension(icon) => icon.clone(),
-        Logo::Site(_) if is_a_service => A_SERVICE.to_owned(),
         Logo::Site(_) | Logo::Extensions => EXTENSIONS.to_owned(),
         Logo::Device(device) => icon(index, *device).to_owned(),
         Logo::Devices => "server".to_owned(),

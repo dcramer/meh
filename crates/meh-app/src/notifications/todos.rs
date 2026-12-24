@@ -179,7 +179,7 @@ impl Shell {
         }
     }
 
-    fn render_logo(&self, logo: &Logo, cx: &App) -> AnyElement {
+    pub(super) fn render_logo(&self, logo: &Logo, cx: &App) -> AnyElement {
         let look = look(cx);
         let icon = |name: &str| ui::icon(name).size(LOGO).flex_none();
         match logo {

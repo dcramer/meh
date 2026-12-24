@@ -1,4 +1,4 @@
-use crate::gateway::shared::finished::Finished;
+use crate::gateway::shared::finished::{Finished, version_people_know};
 use meh_link::{
     api::{
         Index, WorkerInfo,
@@ -11,10 +11,7 @@ use meh_link::{
     shared::SkillsFrom,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 
 const DONE_STAYS_MS: u64 = 5 * 1000;
 
@@ -37,7 +34,7 @@ struct Had {
 #[derive(Default)]
 pub struct Following {
     had: Option<Had>,
-    done: BTreeSet<Of>,
+    done: BTreeMap<Of, Option<String>>,
     clears_ms: Option<u64>,
 }
 
@@ -175,8 +172,8 @@ impl Had {
     }
 }
 
-fn row_of(finished: &Finished) -> Option<Of> {
-    Some(match (&finished.what, finished.on) {
+fn row_of(finished: &Finished) -> Option<(Of, Option<String>)> {
+    let of = match (&finished.what, finished.on) {
         (Updated::Meh, Some(device)) => Of::Device { device },
         (Updated::Agent { agent }, Some(on)) => Of::Agent { agent: *agent, on },
         (Updated::Extension { extension }, _) => Of::Extension {
@@ -184,7 +181,8 @@ fn row_of(finished: &Finished) -> Option<Of> {
         },
         (Updated::Skills { from }, _) => Of::Skills { from: from.clone() },
         (Updated::Meh | Updated::Agent { .. }, None) | (Updated::Unknown, _) => return None,
-    })
+    };
+    Some((of, version_people_know(&finished.what, &finished.version)))
 }
 
 fn device(update: &UpdateState, its: &DeviceState) -> Option<Stage> {
@@ -221,7 +219,7 @@ impl Following {
         let mut rows = now(index, updates);
         self.done.extend(finished.iter().filter_map(row_of));
         self.done
-            .retain(|of| !rows.iter().any(|row| row.of == *of) && is_there(index, of));
+            .retain(|of, _| !rows.iter().any(|row| row.of == *of) && is_there(index, of));
         self.clears_ms = match rows.iter().any(is_going) || self.done.is_empty() {
             true => None,
             false => self
@@ -229,9 +227,10 @@ impl Following {
                 .filter(|at| *at > now_ms && finished.is_empty())
                 .or(Some(now_ms + DONE_STAYS_MS)),
         };
-        rows.extend(self.done.iter().map(|of| Underway {
+        rows.extend(self.done.iter().map(|(of, version)| Underway {
             of: of.clone(),
             is: Stage::Done,
+            version: version.clone(),
         }));
         (rows, finished)
     }
@@ -258,9 +257,13 @@ fn is_going(row: &Underway) -> bool {
 fn devices_now(index: &Index, updates: &Updates) -> Vec<Underway> {
     let devices = updates.iter().filter_map(|(id, update)| {
         let is = device(update, &index.device(*id))?;
+        let on_trial = index.workers.get(id).map(|its| &*its.update.release);
+        let on_trial = on_trial.filter(|its| is == Stage::Checking && !its.is_empty());
+        let version = update.is.version().or(on_trial);
         Some(Underway {
             of: Of::Device { device: *id },
             is,
+            version: version.map(str::to_owned),
         })
     });
     let mut rows: Vec<_> = devices.collect();
@@ -286,6 +289,7 @@ fn agents_now(index: &Index) -> Vec<Underway> {
                     Some(_) => Stage::Waits,
                     None => Stage::Going,
                 },
+                version: Some(next.version.clone()),
             });
         }
     }
@@ -300,6 +304,7 @@ fn skills_now(index: &Index) -> impl Iterator<Item = Underway> {
             from: its.from.clone(),
         },
         is: Stage::Going,
+        version: None,
     })
 }
 
@@ -437,6 +442,18 @@ mod tests {
                 waits_since_ms: 0,
                 lacks_its_account: false,
             }];
+        }
+
+        fn versions(&mut self) -> Vec<Option<String>> {
+            let Self {
+                index,
+                updates,
+                following,
+                now_ms,
+                ..
+            } = self;
+            let (rows, _) = following.follow(index, updates, *now_ms);
+            rows.into_iter().map(|row| row.version).collect()
         }
 
         fn after(&mut self, seconds: u64) -> Vec<(Of, Stage)> {
@@ -695,6 +712,42 @@ mod tests {
         group.has_codex(on, "0.150.0", None);
         assert_eq!(group.after(5), []);
         assert_eq!(group.follows().1, [], "an older one is no update");
+    }
+
+    #[test]
+    fn each_row_names_the_version_it_goes_to_until_its_done() {
+        let mut group = Group::new();
+        let id = group.gateway;
+        let is = |version: &str| vec![Some(version.to_owned())];
+        group.shows();
+        group.is(id, arriving(40));
+        assert_eq!(group.versions(), is("0.4.4"));
+        group.at(id).update.release = "0.4.4".into();
+        group.is(id, Updating::Proving);
+        assert_eq!(group.versions(), is("0.4.4"), "it runs the new one now");
+        group.updates.clear();
+        assert_eq!(group.versions(), is("0.4.4"));
+        assert_eq!(group.after(5), []);
+
+        let next = |by_ms| {
+            Some(NextAgent {
+                version: "0.151.0".into(),
+                by_ms,
+                ..NextAgent::default()
+            })
+        };
+        for by_ms in [None, Some(NOW + 1)] {
+            group.has_codex(id, "0.150.0", next(by_ms));
+            assert_eq!(group.versions(), is("0.151.0"));
+        }
+        group.has_codex(id, "0.151.0", None);
+        assert_eq!(group.versions(), is("0.151.0"));
+        assert_eq!(group.after(5), []);
+
+        group.keeps("1", Some("0.4.3"));
+        group.shows();
+        group.keeps("2", Some("0.4.4"));
+        assert_eq!(group.versions(), [None], "a mark is no version");
     }
 
     #[test]

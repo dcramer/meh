@@ -212,6 +212,7 @@ fn a_finished_update_is_read_and_joins_the_others_of_its_version() {
     let on = |its: &FinishedUpdate| its.on.iter().copied().collect::<Vec<_>>();
     let first = logs(&[meh("0.2.0", atlas)]);
     assert_eq!((first.len(), on(&first[0])), (1, vec![atlas]));
+    assert_eq!(first[0].version.as_deref(), Some("0.2.0"));
     let index = bench.gateway.index();
     assert!(index.notifications.unread.is_empty());
     assert!(index.notifications.updated_ms >= first[0].at_ms);
@@ -265,6 +266,9 @@ fn pages_go_on_past_updates_and_past_threads() {
         let page = page(&view, &asked(after), limit).unwrap();
         (page.items.len(), page.updates.len(), page.next)
     };
+    let marks = page(&view, &asked(None), 50).unwrap().updates;
+    let shown = marks.iter().any(|its| its.version.is_some());
+    assert!(!shown, "a mark isn't a version anyone knows");
     let (threads, updates, next) = of(None, 1);
     assert_eq!((threads, updates), (0, 1));
     let (threads, updates, next) = of(next.as_deref(), 2);

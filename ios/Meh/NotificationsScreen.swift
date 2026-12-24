@@ -4,6 +4,8 @@ struct NotificationLine: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let thread: String?
     let title: String
+    let version: String?
+    let logo: String?
     let within: String?
     let what: String
     let words: String?
@@ -303,10 +305,14 @@ private struct NotificationRow: View {
 
     private var content: some View {
         HStack(spacing: 10) {
-            Icon(name: line.icon)
-                .foregroundStyle(line.tone.map(look.colour) ?? (line.isUnread ? look.text : look.faint))
+            if let logo = line.logo {
+                Icon(name: logo).foregroundStyle(look.quiet)
+            } else {
+                Icon(name: line.icon)
+                    .foregroundStyle(line.tone.map(look.colour) ?? (line.isUnread ? look.text : look.faint))
+            }
             VStack(alignment: .leading, spacing: 2) {
-                Text(line.title)
+                NameAndVersion(name: line.title, version: line.version)
                     .font(.sans(Size.control, line.isUnread ? .semibold : .regular))
                     .foregroundStyle(line.isUnread ? look.text : look.thread)
                     .lineLimit(line.security == nil ? 1 : 2)
@@ -320,7 +326,11 @@ private struct NotificationRow: View {
             .font(.note)
             .foregroundStyle(look.faint)
             .fixedSize()
-            StateMark(state: line.state)
+            if line.logo == nil {
+                StateMark(state: line.state)
+            } else {
+                Icon(name: line.icon).foregroundStyle(look.faint)
+            }
         }
         .frame(minHeight: hasBelow ? 56 : 44)
         .contentShape(Rectangle())

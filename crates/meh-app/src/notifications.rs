@@ -457,7 +457,13 @@ impl Shell {
                     .flex()
                     .justify_center()
                     .w(px(10.))
-                    .child(ui::mark(line.state, false, &look, cx)),
+                    .child(match line.logo {
+                        Some(_) => ui::icon(line.icon)
+                            .size(px(14.))
+                            .text_color(look.quiet)
+                            .into_any_element(),
+                        None => ui::mark(line.state, false, &look, cx),
+                    }),
             );
         let within = line.within.as_ref().map(|title| {
             div()
@@ -497,11 +503,16 @@ impl Shell {
             .id("what")
             .flex_none()
             .tooltip(ui::tip_in_list(line.what.clone(), &self.holes))
-            .child(ui::icon(line.icon).text_color(match line.tone {
-                Some(tone) => look.tone(tone),
-                None if is_unread => look.text,
-                None => look.faint,
-            }));
+            .child(match &line.logo {
+                Some(logo) => self.render_logo(logo, cx),
+                None => ui::icon(line.icon)
+                    .text_color(match line.tone {
+                        Some(tone) => look.tone(tone),
+                        None if is_unread => look.text,
+                        None => look.faint,
+                    })
+                    .into_any_element(),
+            });
         let row = div().id(group.clone()).named(line.aloud());
         let row = match thread {
             None if line.takes_a_click() => {
@@ -534,11 +545,9 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        div()
-                            .truncate()
+                        underway::name_and_version(&line.title, line.version.as_ref(), &look)
                             .text_color(if is_unread { look.text } else { look.thread })
-                            .when(is_unread, |title| title.font_weight(FontWeight::SEMIBOLD))
-                            .child(line.title.clone()),
+                            .when(is_unread, |title| title.font_weight(FontWeight::SEMIBOLD)),
                     )
                     .children(below),
             )

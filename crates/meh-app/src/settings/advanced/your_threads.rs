@@ -257,7 +257,11 @@ impl Shell {
             Line {
                 right: note(sign_in.as_ref()).to_owned(),
                 is_experimental,
-                ..line(To::Extension(id), &icon_of(&index.state, id), &name)
+                ..line(
+                    To::Extension(id),
+                    &icon_of(&index.state, id.as_str()),
+                    &name,
+                )
             }
         });
         let off = line(To::Off, "ban", "Off");

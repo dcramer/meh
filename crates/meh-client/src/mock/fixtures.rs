@@ -1286,13 +1286,18 @@ fn updating(index: &mut Index, devices: [DeviceId; 2], now: u64) -> Vec<Finished
     let skills = || SkillsFrom::Repository("acme/skills".to_owned());
     let agent = |agent, on| Of::Agent { agent, on };
     let rows = [
-        (Of::Device { device: first }, Stage::Going),
-        (Of::Device { device: second }, Stage::Waits),
-        (agent(codex, first), Stage::Going),
-        (agent(antigravity, second), Stage::Waits),
-        (Of::Skills { from: skills() }, Stage::Going),
+        (Of::Device { device: first }, Stage::Going, Some("0.2.0")),
+        (Of::Device { device: second }, Stage::Waits, Some("0.2.0")),
+        (agent(codex, first), Stage::Going, Some("0.151.0")),
+        (agent(antigravity, second), Stage::Waits, Some("1.16.2")),
+        (Of::Skills { from: skills() }, Stage::Going, None),
     ];
-    index.underway = rows.map(|(of, is)| Underway { of, is }).into();
+    let rows = rows.map(|(of, is, version)| Underway {
+        of,
+        is,
+        version: version.map(str::to_owned),
+    });
+    index.underway = rows.into();
     let sending = UpdateState {
         is: Updating::Sending {
             version: "0.2.0".into(),
@@ -1302,15 +1307,26 @@ fn updating(index: &mut Index, devices: [DeviceId; 2], now: u64) -> Vec<Finished
     };
     index.updates.get_or_insert_default().insert(first, sending);
     let finished = [
-        (Updated::Meh, devices.into(), 20),
-        (Updated::Skills { from: skills() }, BTreeSet::new(), 95),
-        (Updated::Agent { agent: codex }, [first].into(), 400),
+        (Updated::Meh, devices.into(), 20, Some("0.1.9")),
+        (
+            Updated::Skills { from: skills() },
+            BTreeSet::new(),
+            95,
+            None,
+        ),
+        (
+            Updated::Agent { agent: codex },
+            [first].into(),
+            400,
+            Some("0.150.0"),
+        ),
     ];
-    let finished = finished.map(|(what, on, minutes)| FinishedUpdate {
+    let finished = finished.map(|(what, on, minutes, version)| FinishedUpdate {
         id: format!("update {minutes}"),
         at_ms: now.saturating_sub(minutes * 60 * 1000),
         what,
         on,
+        version: version.map(str::to_owned),
     });
     finished.into()
 }

@@ -402,6 +402,7 @@ async fn a_build_that_arrives_shows_on_the_gateway() {
             device: group.own.id,
         },
         is: Stage::Going,
+        version: Some(NEW.into()),
     };
     assert_eq!(index.underway, [going]);
 }
