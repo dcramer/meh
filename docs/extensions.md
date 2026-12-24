@@ -39,7 +39,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 
 ## What gets around the wall
 
-- **A command it brings runs as you,** from a file with a fixed hash. The sign-in it uses stays on the gateway.
+- **A command it brings runs as you,** from a file with a fixed hash or a package that npm signed. The sign-in it uses stays on the gateway.
 - **A program it brings runs as you outside a sandbox** (and always as you with `"runs_on": "host"`). So its exact command is shown, `npx` and the like need an exact
   version, it gets no variables of its own, and any update of one that isn't from meh waits for a yes.
 - **`say` reaches an agent,** which has no sandbox. A new version that isn't from meh waits for a yes.

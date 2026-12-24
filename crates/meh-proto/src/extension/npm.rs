@@ -1,24 +1,27 @@
 use super::{command::is_a_path, program::is_exact_version};
 use crate::system::System;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 const SYSTEM: &str = "${SYSTEM}";
 const VERSION: &str = "${VERSION}";
 const LONGEST: usize = 200;
+const MEHS_OWN: &str = "program";
 const REGISTRY: &str = "https://registry.npmjs.org";
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Inside {
     OnEach(String),
     By(BTreeMap<String, String>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AtNpm {
+    #[serde(rename = "npm")]
     named: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<Inside>,
 }
 
@@ -85,6 +88,15 @@ impl AtNpm {
         }
     }
 
+    fn files(&self) -> impl Iterator<Item = &String> {
+        let (each, by) = match &self.file {
+            Some(Inside::OnEach(file)) => (Some(file), None),
+            Some(Inside::By(all)) => (None, Some(all.values())),
+            None => (None, None),
+        };
+        each.into_iter().chain(by.into_iter().flatten())
+    }
+
     fn is_there_for(&self, system: System) -> bool {
         !self.is_made_for_a_system() || self.file(system).is_some()
     }
@@ -128,6 +140,9 @@ impl AtNpm {
                 "npm needs the name of a package, such as @acme/agent or @acme/agent-{SYSTEM}, \
                  and never a version of its own"
             ));
+        }
+        if self.files().any(|file| file == MEHS_OWN) {
+            return Err(format!("file can't be {MEHS_OWN}: meh keeps one there"));
         }
         match (&self.file, self.is_made_for_a_system()) {
             (None, false) => Ok(()),
@@ -222,6 +237,7 @@ mod tests {
         for (named, file, why) in [
             ("acme-${SYSTEM}", None, "needs file"),
             ("acme", path("a"), "only for a package for"),
+            ("acme-${SYSTEM}", path("program"), "can't be program"),
             ("acme-${SYSTEM}", path("../a"), "isn't a path"),
             ("acme-${SYSTEM}", path("/bin/a"), "isn't a path"),
             ("acme-${SYSTEM}", by("windows-x64"), "isn't a path"),

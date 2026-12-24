@@ -60,7 +60,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 13;
+pub const API: u32 = 14;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -80,6 +80,7 @@ const SINCE_PLANS_IN_SANDBOXES: u32 = 10;
 const SINCE_FILES: u32 = 10;
 const SINCE_PROGRAMS_OF_OURS: u32 = 13;
 pub const SINCE_NPM: u32 = 13;
+const SINCE_COMMANDS_AT_NPM: u32 = 14;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -304,6 +305,11 @@ impl Ours {
                 SINCE_WHO,
             ),
             (!self.commands.is_empty(), "commands", SINCE_COMMANDS),
+            (
+                self.commands.values().any(|its| its.npm().is_some()),
+                "a command from npm",
+                SINCE_COMMANDS_AT_NPM,
+            ),
             (self.settings_write(), "settings_writes", SINCE_WRITES),
             (
                 self.page_of_its_account().is_some(),

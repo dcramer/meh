@@ -1,6 +1,6 @@
 mod packages;
 
-pub use packages::{Npm, renews_node_in};
+pub use packages::{Npm, has_node_in, renews_node_in};
 
 use super::{NODE, published::Rule};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -160,7 +160,7 @@ impl Dist {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Registry {
     pub at: String,
     pub key: String,

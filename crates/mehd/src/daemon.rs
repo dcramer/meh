@@ -152,6 +152,7 @@ impl Daemon {
         tools.connect(desk.clone());
         landlord.connect(desk.clone());
         installer.asks(desk.asks_for_agents());
+        desk.installs_commands_with(installer.clone());
         runners.begin_all(store_acked, desk.tokens()).await;
 
         let hosts = matches!(config.role, Role::Gateway { .. });
@@ -574,7 +575,7 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
             let mut keep = desk.used_agents();
             keep.extend(desk.state().agents().filter(|of| desk.is_agent_open(*of)));
             installer
-                .keep_only(&keep, desk.runs_extensions(), &desk.runtime().using_paths())
+                .keep_only(&keep, desk.needs_node(), &desk.runtime().using_paths())
                 .await;
         }
         for of in Harness::IN_MEH

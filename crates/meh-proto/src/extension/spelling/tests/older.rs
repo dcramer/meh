@@ -260,6 +260,20 @@ fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
     assert_eq!(kept.as_known_to(1), None, "it has an account");
     assert_eq!(kept.as_known_to(3).unwrap().commands(), kept.commands());
 
+    let mut its = with_a_command("acme");
+    its["api"] = json!(API);
+    let at_npm = json!({"npm": "acme", "since": "1.2.3"});
+    its["commands"]["acme-too"] = at_npm;
+    let commands = its.as_object_mut().unwrap().remove("commands");
+    its["account"]["commands"] = commands.unwrap();
+    let mut both = package.clone();
+    both.manifest = json!({"extensions": {"tools.meh": its}}).to_string().into();
+    assert_eq!(both.is_all_known(), Ok(()));
+    let both = Kept::without_files(&both).with_files_of(&both);
+    for (api, has) in [(API, 2), (13, 1), (3, 1), (2, 0)] {
+        assert_eq!(both.as_known_to(api).unwrap().commands().len(), has);
+    }
+
     let only_a_command = Package::new(package.manifest.clone(), "");
     let kept = Kept::without_files(&only_a_command).with_files_of(&only_a_command);
     assert_eq!(kept.as_known_to(2), None, "nothing is left of it");

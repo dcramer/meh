@@ -8,15 +8,19 @@ use crate::{
         base::work::{Asking, Did, Every, Job, Next},
         shared::trouble::Trouble,
     },
-    install::published::{Rule, newest},
+    install::{
+        npm::Lists,
+        published::{Rule, newest},
+    },
     log_error, now_ms,
 };
 use meh_link::{
     api::work::{Key, Kind},
     release::Version,
-    shared::{self, NewerCommand},
+    shared::{self, NewerCommand, is_kept_for, kept_for},
 };
-use meh_proto::extension::{Command, ExtensionId, is_own, ours_in};
+use meh_proto::extension::{AtNpm, Command, ExtensionId, is_own, ours_in};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -35,13 +39,15 @@ fn key(command: &str) -> Key {
 fn followed(state: &shared::State) -> BTreeMap<String, Command> {
     let mut all = BTreeMap::new();
     for (id, kept) in &state.extensions {
-        let extension = id.parse::<ExtensionId>().ok().filter(|_| !is_own(id));
+        let extension = id.parse::<ExtensionId>().ok();
         let used = extension.filter(|its| state.drawn_for(*its).is_some());
         let Some((extension, ours)) = used.zip(ours_in(&kept.manifest).ok()) else {
             continue;
         };
         let its = ours.commands.into_iter().filter(|(name, command)| {
-            state.whose_command(name) == Some(extension) && command.tag().is_some()
+            let is_published = !is_own(id) && command.tag().is_some();
+            let is_followed = is_published || command.npm().is_some();
+            state.whose_command(name) == Some(extension) && is_followed
         });
         all.extend(its);
     }
@@ -82,37 +88,66 @@ pub(super) fn follow(view: &mut View) {
     });
 }
 
+enum Said {
+    ByNpm(Lists),
+    ByGitHub(Vec<Value>),
+}
+
+impl Said {
+    fn newest(&self, command: &Command, rule: Rule) -> Result<Option<NewerCommand>, String> {
+        let at_npm = command.npm().map(AtNpm::packages);
+        match (self, at_npm, command.tag()) {
+            (Self::ByNpm(lists), Some(packages), _) => {
+                let newest = lists.newest(&packages, command.version(), rule);
+                Ok(newest.map(|version| NewerCommand {
+                    version: version.to_string(),
+                    get: BTreeMap::new(),
+                }))
+            }
+            (Self::ByGitHub(releases), _, Some(tag)) => newest(command, &tag, releases, rule),
+            _ => Ok(None),
+        }
+    }
+}
+
 async fn look(gateway: Gateway, name: String) -> Did {
-    let (command, github) = gateway.with(|core| {
+    let (command, github, npm) = gateway.with(|core| {
         let view = core.view();
         let command = followed(&view.index().state).remove(&name);
-        (command, view.github().clone())
+        let npm = view.mine::<State>().npm.clone();
+        (command, view.github().clone(), npm)
     });
     let Some(command) = command else {
         return Ok(Next::Usual);
     };
-    let Some(tag) = command.tag() else {
-        return Ok(Next::Usual);
+    let said = match (command.npm(), command.tag()) {
+        (Some(at_npm), _) => {
+            let lists = npm.lists(&at_npm.packages()).await;
+            Said::ByNpm(lists.map_err(|error| Trouble::Refused(error.to_string()))?)
+        }
+        (None, Some(tag)) => Said::ByGitHub(github.releases(tag.repository).await?),
+        (None, None) => return Ok(Next::Usual),
     };
-    let releases = github.releases(tag.repository).await?;
     gateway.with(|core| {
         let mut view = core.view();
         let is_asked_for = view.work(|work| work.is_asked_for(&key(&name)));
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let known = step.settings().newer_commands.get(&name);
+            if followed(step.settings()).get(&name) != Some(&command) {
+                return Ok(());
+            }
+            let kept_as = kept_for(&name, &command);
+            let known = step.settings().newer_commands.get(&kept_as);
             let rule = Rule {
                 most: step.mine::<State>().newest_commands.get(&name).copied(),
                 known: known.and_then(|its| its.version.parse().ok()),
                 is_asked_for,
                 now_ms: step.now_ms(),
             };
-            let newest = newest(&command, &tag, &releases, rule);
-            let newest = newest.map_err(Trouble::Refused)?;
+            let newest = said.newest(&command, rule).map_err(Trouble::Refused)?;
             step.edit(|state| {
-                match newest {
-                    Some(newest) => drop(state.newer_commands.insert(name, newest)),
-                    None => drop(state.newer_commands.remove(&name)),
-                }
+                let all = &mut state.newer_commands;
+                all.retain(|kept, _| !is_kept_for(kept, &name));
+                all.extend(newest.map(|newest| (kept_as, newest)));
                 Ok(())
             })
         })?;
@@ -124,21 +159,22 @@ pub fn hold_back(gateway: &Gateway, most: BTreeMap<String, Version>) {
     gateway.with(|core| {
         let mut view = core.view();
         let newer = view.index().state.newer_commands.iter();
-        let is_past = |(name, its): &(&String, &NewerCommand)| {
+        let past = newer.filter_map(|(kept, its)| {
             let version = its.version.parse::<Version>().ok();
-            version > most.get(*name).copied().or(version)
-        };
-        let past: Vec<_> = newer
-            .filter(is_past)
-            .map(|(name, _)| name.clone())
-            .collect();
+            let (name, _) = most
+                .iter()
+                .find(|(name, most)| is_kept_for(kept, name) && version > Some(**most))?;
+            Some(name.clone())
+        });
+        let past: BTreeSet<_> = past.collect();
         view.mine_mut::<State>().newest_commands = most;
         if past.is_empty() {
             return;
         }
         let taken_back = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             step.edit(|state| {
-                state.newer_commands.retain(|name, _| !past.contains(name));
+                let is_past = |kept: &str| past.iter().any(|name| is_kept_for(kept, name));
+                state.newer_commands.retain(|kept, _| !is_past(kept));
                 Ok(())
             })
         });

@@ -154,12 +154,15 @@ fn npms_reason(said: &str) -> Option<&str> {
     })
 }
 
+pub async fn has_node_in(folder: &Path, node: &Path) -> bool {
+    let Ok(has) = tokio::fs::read(folder.join(WHICH_NODE)).await else {
+        return true;
+    };
+    has == node.as_os_str().as_bytes() && folder.join(NODE).is_file()
+}
+
 pub async fn renews_node_in(folder: &Path, node: &Path) -> Result<()> {
-    if !folder.join(NODE).is_file() {
-        return Ok(());
-    }
-    let has = tokio::fs::read(folder.join(WHICH_NODE)).await;
-    match has.is_ok_and(|has| has == node.as_os_str().as_bytes()) {
+    match has_node_in(folder, node).await {
         true => Ok(()),
         false => puts_node_in(folder, node).await,
     }

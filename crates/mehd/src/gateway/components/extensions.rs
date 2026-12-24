@@ -23,7 +23,10 @@ pub use shown::{Agreed, asks_of_a_trial};
 pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, look_now, put_in};
 
-use crate::gateway::{Result, View, base::Tx};
+use crate::{
+    gateway::{Result, View, base::Tx},
+    install::npm::Registry,
+};
 use meh_link::{
     api::{Index, devices::BEFORE_CLIENTS_SAID},
     place,
@@ -43,14 +46,16 @@ pub struct State {
     offered: Vec<Offer>,
     shipped: Vec<Offer>,
     newest_commands: BTreeMap<String, Version>,
+    npm: Registry,
 }
 
-pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
+pub fn load(tx: &Tx, apps: &Apps, npm: Registry) -> Result<State> {
     Ok(State {
         packages: store::packages(tx)?,
         offered: offers::all(),
         shipped: shipped::all(apps),
         newest_commands: BTreeMap::new(),
+        npm,
     })
 }
 

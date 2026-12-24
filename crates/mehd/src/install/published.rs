@@ -10,7 +10,6 @@ use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
 
 const OLD_ENOUGH: Duration = Duration::from_secs(60 * 60);
-const PACKED: &str = ".gz";
 
 fn at_version(its: &Download, shipped: &str, version: &str) -> Download {
     let now = |text: &str| text.replace(shipped, version);
@@ -56,14 +55,10 @@ fn downloads(
     release: &Value,
 ) -> Option<BTreeMap<String, Download>> {
     let sums = sums(release);
-    let all = shipped.downloads().iter().map(|(system, its)| {
-        let whole = at_version(its, shipped.version(), version);
-        let packed = format!("{}{PACKED}", whole.url);
-        let is_smaller = its.packed().is_none() && sums.contains_key(&*packed);
-        let url = if is_smaller { packed } else { whole.url };
-        let sha256 = (*sums.get(&*url)?).to_owned();
-        let file = whole.file;
-        Some((system.clone(), Download { url, sha256, file }))
+    let all = shipped.downloads()?.iter().map(|(system, its)| {
+        let its = at_version(its, shipped.version(), version);
+        let sha256 = (*sums.get(&*its.url)?).to_owned();
+        Some((system.clone(), Download { sha256, ..its }))
     });
     all.collect()
 }

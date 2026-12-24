@@ -1,4 +1,9 @@
-use super::{account::host_of, is_name, program::is_exact_version};
+use super::{
+    account::host_of,
+    is_name,
+    npm::{AtNpm, Inside},
+    program::is_exact_version,
+};
 use crate::system::System;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -18,11 +23,25 @@ pub type Commands = BTreeMap<String, Command>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Said")]
 pub struct Command {
-    version: String,
-    get: BTreeMap<String, Download>,
+    #[serde(flatten)]
+    comes: Comes,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     files: BTreeMap<String, String>,
     env: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+enum Comes {
+    FromNpm {
+        #[serde(flatten)]
+        npm: AtNpm,
+        since: String,
+    },
+    Downloaded {
+        version: String,
+        get: BTreeMap<String, Download>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,8 +97,16 @@ pub struct FilledIn<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Said {
-    version: String,
-    get: BTreeMap<String, Download>,
+    #[serde(default)]
+    npm: Option<String>,
+    #[serde(default)]
+    since: Option<String>,
+    #[serde(default)]
+    file: Option<Inside>,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    get: Option<BTreeMap<String, Download>>,
     #[serde(default)]
     files: BTreeMap<String, String>,
     #[serde(default)]
@@ -111,16 +138,21 @@ impl TryFrom<Said> for Command {
 
     fn try_from(said: Said) -> Result<Self, String> {
         let Said {
+            npm,
+            since,
+            file,
             version,
             get,
             files,
             env,
         } = said;
         let refused = |why: String| Err(format!("commands: {why}"));
-        if !is_exact_version(&version) {
-            return refused("version needs an exact one, such as 1.2.3".to_owned());
-        }
-        are_downloads(&get).map_err(|why| format!("commands: {why}"))?;
+        let comes = match (npm, since, file, version, get) {
+            (Some(npm), Some(since), file, None, None) => Comes::from_npm(npm, file, since),
+            (None, None, None, Some(version), Some(get)) => Comes::downloaded(version, get),
+            _ => Err("each needs either npm and since, or version and get".to_owned()),
+        };
+        let comes = comes.map_err(|why| format!("commands: {why}"))?;
         for (name, text) in &files {
             if !is_a_path(name) {
                 return refused(format!("files: {name:?} isn't a path in ${{FILES}}"));
@@ -145,34 +177,57 @@ impl TryFrom<Said> for Command {
             }
             is_all_filled_in(value)?;
         }
-        Ok(Self {
-            version,
-            get,
-            files,
-            env,
-        })
+        Ok(Self { comes, files, env })
+    }
+}
+
+impl Comes {
+    fn from_npm(npm: String, file: Option<Inside>, since: String) -> Result<Self, String> {
+        let npm = AtNpm::new(npm, file);
+        npm.is_whole(&since)?;
+        Ok(Self::FromNpm { npm, since })
+    }
+
+    fn downloaded(version: String, get: BTreeMap<String, Download>) -> Result<Self, String> {
+        if !is_exact_version(&version) {
+            return Err("version needs an exact one, such as 1.2.3".to_owned());
+        }
+        are_downloads(&get)?;
+        Ok(Self::Downloaded { version, get })
     }
 }
 
 impl Command {
     pub fn version(&self) -> &str {
-        &self.version
+        match &self.comes {
+            Comes::FromNpm { since, .. } => since,
+            Comes::Downloaded { version, .. } => version,
+        }
     }
 
-    pub fn download(&self, system: System) -> Option<&Download> {
-        self.get.get(system.name())
+    pub fn npm(&self) -> Option<&AtNpm> {
+        match &self.comes {
+            Comes::FromNpm { npm, .. } => Some(npm),
+            Comes::Downloaded { .. } => None,
+        }
     }
 
-    pub fn downloads(&self) -> &BTreeMap<String, Download> {
-        &self.get
+    pub fn downloads(&self) -> Option<&BTreeMap<String, Download>> {
+        match &self.comes {
+            Comes::FromNpm { .. } => None,
+            Comes::Downloaded { get, .. } => Some(get),
+        }
     }
 
     pub fn at(self, version: String, get: BTreeMap<String, Download>) -> Self {
-        Self {
-            version,
-            get,
-            ..self
-        }
+        let comes = match self.comes {
+            Comes::FromNpm { npm, .. } => Comes::FromNpm {
+                npm,
+                since: version,
+            },
+            Comes::Downloaded { .. } => Comes::Downloaded { version, get },
+        };
+        Self { comes, ..self }
     }
 
     pub fn env(&self, with: &FilledIn) -> BTreeMap<String, String> {
@@ -272,6 +327,10 @@ mod tests {
         serde_json::from_value(said).map_err(|error| error.to_string())
     }
 
+    fn linux(it: &Command) -> &Download {
+        &it.downloads().unwrap()["linux-x64"]
+    }
+
     const FILLED_IN: FilledIn = FilledIn {
         door: "http://meh:k@127.0.0.1:1",
         socket: "/s",
@@ -283,9 +342,7 @@ mod tests {
     fn it_says_where_it_is_and_what_its_started_with() {
         let it: Command = serde_json::from_value(said()).unwrap();
         assert_eq!(it.version(), "4.8.0");
-        let url = &it.download(System::LinuxX64).unwrap().url;
-        assert_eq!(url, "https://acme.dev/acme%404.8.0");
-        assert!(it.download(System::DarwinX64).is_none());
+        assert_eq!(linux(&it).url, "https://acme.dev/acme%404.8.0");
         assert!(!it.takes_a_socket());
         let env = it.env(&FILLED_IN);
         let env: Vec<_> = env.iter().map(|(name, its)| (&**name, &**its)).collect();
@@ -299,6 +356,48 @@ mod tests {
         assert_eq!(serde_json::from_value::<Command>(again).unwrap(), it);
         let newer = with("version", json!("4.9.0")).unwrap();
         assert_ne!(newer.mark(), it.mark());
+    }
+
+    #[test]
+    fn it_comes_from_npm_or_from_an_address_and_never_from_both() {
+        let read = |its: Value| {
+            let it = serde_json::from_value::<Command>(its);
+            it.map_err(|error| error.to_string())
+        };
+        for its in [
+            json!({"npm": "acme", "since": "4.9.0", "env": {"A": "${KEY}"}}),
+            json!({"npm": "@acme/cli-${SYSTEM}", "file": "bin/acme", "since": "4.9.0", "env": {}}),
+        ] {
+            let it = read(its.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&it).unwrap(), its);
+            assert_eq!((it.version(), it.downloads()), ("4.9.0", None));
+            let newer = it.clone().at("4.10.0".to_owned(), BTreeMap::new());
+            assert_eq!((newer.version(), newer.npm()), ("4.10.0", it.npm()));
+        }
+        let get = said()["get"].clone();
+        for (its, why) in [
+            (json!({}), "either npm and since"),
+            (json!({"npm": "acme"}), "either npm and since"),
+            (json!({"npm": "acme", "version": "4.9.0"}), "either npm"),
+            (json!({"since": "4.9.0", "get": get}), "either npm"),
+            (
+                json!({"npm": "acme", "since": "4.9.0", "get": get}),
+                "either npm",
+            ),
+            (
+                json!({"version": "4.9.0", "get": get, "file": "a"}),
+                "either npm",
+            ),
+            (json!({"npm": "acme", "since": "latest"}), "exact"),
+            (json!({"npm": "acme@4", "since": "4.9.0"}), "name of a"),
+            (
+                json!({"npm": "acme", "since": "4.9.0", "file": "a"}),
+                "only for a package",
+            ),
+        ] {
+            let refused = read(its.clone()).unwrap_err();
+            assert!(refused.contains(why), "{its}: {refused}");
+        }
     }
 
     #[test]
@@ -337,7 +436,7 @@ mod tests {
             ("a", None, None),
         ] {
             let it = at(&format!("https://acme.dev/{name}"), file).unwrap();
-            assert_eq!(it.download(System::LinuxX64).unwrap().packed(), packed);
+            assert_eq!(linux(&it).packed(), packed);
         }
         let tar = "https://acme.dev/a.tar.gz";
         for (url, file, why) in [

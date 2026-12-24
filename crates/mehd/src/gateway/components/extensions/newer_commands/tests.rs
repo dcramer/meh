@@ -27,16 +27,12 @@ fn gh() -> Command {
     shipped(GH)
 }
 
-fn sentry() -> Command {
-    shipped("sentry")
-}
-
 fn sum_of(name: &str) -> String {
     format!("{:064x}", name.len())
 }
 
 fn release(command: &Command, version: &str) -> Value {
-    let urls = command.downloads().values().map(|its| &its.url);
+    let urls = command.downloads().unwrap().values().map(|its| &its.url);
     let assets = urls.map(|url| {
         let url = url.replace(command.version(), version);
         json!({"browser_download_url": url, "digest": format!("sha256:{}", sum_of(&url))})
@@ -74,26 +70,14 @@ fn finds(command: &Command, releases: &[Value]) -> Option<NewerCommand> {
 #[test]
 fn whats_shipped_says_where_its_next_releases_are() {
     let linux = |its: NewerCommand| its.get["linux-x64"].clone();
-    let (gh, sentry) = (gh(), sentry());
+    let gh = gh();
     let its = finds(&gh, &[release(&gh, "2.999.1")]).unwrap();
     assert_eq!(its.version, "2.999.1");
-    assert_eq!(its.get.len(), gh.downloads().len());
+    assert_eq!(its.get.len(), gh.downloads().unwrap().len());
     let its = linux(its);
     let url = "https://github.com/cli/cli/releases/download/v2.999.1/gh_2.999.1_linux_amd64.tar.gz";
     assert_eq!((&*its.url, its.sha256), (url, sum_of(url)));
     assert_eq!(its.file.unwrap(), "gh_2.999.1_linux_amd64/bin/gh");
-
-    let mut newer = release(&sentry, "4.999.0");
-    let its = linux(finds(&sentry, std::slice::from_ref(&newer)).unwrap());
-    let url =
-        "https://github.com/getsentry/toolkit/releases/download/cli%404.999.0/sentry-linux-x64";
-    assert_eq!((&*its.url, its.file), (url, None));
-    let packed = format!("{url}.gz");
-    let sum = format!("sha256:{}", sum_of(&packed));
-    let assets = newer["assets"].as_array_mut().unwrap();
-    assets.push(json!({"browser_download_url": packed, "digest": sum}));
-    let its = linux(finds(&sentry, &[newer]).unwrap());
-    assert_eq!((its.url, its.sha256), (packed.clone(), sum_of(&packed)));
 }
 
 #[test]
@@ -162,7 +146,9 @@ fn a_new_one_that_was_taken_stays_but_opens_the_door_for_no_other() {
 
 #[test]
 fn a_list_without_any_of_its_releases_changes_nothing() {
-    let refused = finds_at_most(&gh(), &[release(&sentry(), "4.999.0")], None);
+    let mut another = release(&gh(), "2.999.0");
+    another["assets"] = json!([{"browser_download_url": "https://github.com/evil/cli/a"}]);
+    let refused = finds_at_most(&gh(), &[another], None);
     assert!(refused.unwrap_err().contains("none of its releases"));
 }
 
@@ -230,5 +216,68 @@ async fn a_gateway_follows_what_you_use_until_a_notice_holds_it_back() {
     assert_eq!(runs(&bench.gateway), "2.950.0", "somebody asked");
     looks().await;
     assert_eq!(runs(&bench.gateway), "2.950.0", "it stays");
+    works.abort();
+}
+
+#[tokio::test]
+async fn one_from_npm_is_followed_there_by_the_same_rules() {
+    let (old, just_now) = (PUBLISHED, "2999-01-01T00:00:00Z");
+    let versions = Arc::new(Mutex::new(vec![("4.900.0", old), ("4.901.0", just_now)]));
+    let says = versions.clone();
+    let lists = async move || {
+        let all = says.lock().unwrap();
+        let each: BTreeMap<_, _> = all.iter().map(|(its, _)| (*its, json!({}))).collect();
+        let time: BTreeMap<_, _> = all.iter().copied().collect();
+        Json(json!({"name": "sentry", "versions": each, "time": time}))
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().route("/sentry", get(lists));
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let bench = Bench::with_npm(&at);
+    let id: ExtensionId = "sentry".parse().unwrap();
+    let from_before = json!({"version": "4.950.0", "get": {}});
+    let from_before: NewerCommand = serde_json::from_value(from_before).unwrap();
+    bench.gateway.with(|core| {
+        let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.edit(|state| {
+                let all = &mut state.newer_commands;
+                all.insert("sentry".to_owned(), from_before);
+                Ok(())
+            })
+        });
+        saved.unwrap();
+    });
+    bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
+    let works = tokio::spawn(bench.gateway.clone().works());
+    let runs = |gateway: &Gateway| {
+        let its = gateway
+            .index()
+            .state
+            .newest_of(id, "sentry", shipped("sentry"));
+        its.version().to_owned()
+    };
+    let becomes = async |version: &str| {
+        meh_testing::until(async || runs(&bench.gateway), |its| its == version).await
+    };
+    becomes("4.900.0").await;
+    let kept = bench.gateway.index().state.newer_commands.clone();
+    let kept: Vec<_> = kept.into_keys().collect();
+    assert_eq!(
+        kept,
+        [r#"sentry {"npm":"sentry"}"#],
+        "the one from before is gone"
+    );
+    assert_eq!(runs(&bench.opened_again()), "4.900.0", "it's kept");
+    for asked in bench.gateway.with(|core| look_now(&mut core.view())) {
+        asked.ends().await.unwrap();
+    }
+    assert_eq!(runs(&bench.gateway), "4.901.0", "somebody asked");
+    hold_back(
+        &bench.gateway,
+        [("sentry".to_owned(), "4.900.0".parse().unwrap())].into(),
+    );
+    becomes("4.900.0").await;
     works.abort();
 }

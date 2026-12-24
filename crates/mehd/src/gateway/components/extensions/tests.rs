@@ -15,6 +15,7 @@ use crate::gateway::{
     },
     shared::{access::Caller, sign_ins},
 };
+use crate::install::npm::Registry;
 use meh_link::{
     api::{
         News, Report, Scope, What, WorkerInfo,
@@ -463,6 +464,7 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
             offered: vec![],
             shipped: vec![],
             newest_commands: BTreeMap::new(),
+            npm: Registry::default(),
         };
         let settings = shared::State {
             extensions: kept,
@@ -680,7 +682,8 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
     let now = gateway.index().state;
     assert_eq!(now.extensions.len(), meh_bundle::names().count());
     let brings = |kept: &Kept| {
-        let ours = ours_in(&kept.manifest).unwrap();
+        let mut ours = ours_in(&kept.manifest).unwrap();
+        ours.commands.retain(|_, its| its.npm().is_none());
         let drawn = ours.drawn_parts();
         let of_an_account = (ours.settings_write(), ours.exports_threads());
         let adapted = ours.agent.filter(|its| its.adapter.is_some());
@@ -792,7 +795,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=13&knows_mixed_choices=true&asks_for_views=true";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=14&knows_mixed_choices=true&asks_for_views=true";
     assert_eq!(Links::OURS.path(), path);
 }
 
@@ -1234,8 +1237,7 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
     assert_eq!((had.0.len(), had.1.is_some()), (1, true));
     assert!(had.2.is_some() && had.3.is_some());
 
-    let newer =
-        sentry_as(|ours| ours["account"]["commands"]["sentry"]["version"] = json!("99.0.0"));
+    let newer = sentry_as(|ours| ours["account"]["commands"]["sentry"]["since"] = json!("99.0.0"));
     for (shipped, version) in [(shipped_with("c1"), None), (newer, Some("99.0.0"))] {
         let mark = its.ships(shipped);
         assert_eq!(has(), had, "nothing is missing until it's there");
@@ -1244,7 +1246,8 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
         assert_eq!(commands.len(), 1);
         assert_eq!(has(), had);
         for older in as_an_older_one_gets_it(gateway, KNOWN_TO_0_2_0) {
-            assert!(older.extensions[SENTRY].is_known_to(KNOWN_TO_0_2_0));
+            let its = &older.extensions[SENTRY];
+            assert!(its.is_known_to(KNOWN_TO_0_2_0) && its.commands().is_empty());
             assert_eq!(older.threads_go_to(), had.3, "the export stays on");
             assert_eq!(older.drawn_for(id), had.2);
         }

@@ -21,7 +21,11 @@ use super::{
     },
     store::Store,
 };
-use crate::{internet::Internet, now_ms};
+use crate::{
+    install::{Sources, npm::Registry},
+    internet::Internet,
+    now_ms,
+};
 use axum::{Router, extract::Request, response::Response};
 use meh_link::{
     answer::Failure,
@@ -190,6 +194,19 @@ impl Bench {
             },
             ..Elsewhere::usual(internet)
         })
+    }
+
+    pub(super) fn with_npm(at: &str) -> Self {
+        let usual = Elsewhere::usual(Internet::nowhere());
+        let npm = Registry {
+            at: at.to_owned(),
+            ..Registry::default()
+        };
+        let agents = Sources {
+            npm,
+            ..usual.agents
+        };
+        Self::in_a(Elsewhere { agents, ..usual })
     }
 
     pub(super) fn with_openai(at: &str) -> Self {

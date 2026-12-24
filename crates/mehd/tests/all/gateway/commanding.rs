@@ -57,6 +57,7 @@ impl Commanding {
         let root = all.join(extension).join(root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::copy(program, root.join(name)).unwrap();
+        std::fs::write(root.join("program"), name).unwrap();
         let door = Door::new(&folder.join("run"), env!("CARGO_BIN_EXE_mehd").into());
         let desk = remote.desk.clone();
         let agent: AgentDoor = Arc::new(move |thread, method, params| {

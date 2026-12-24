@@ -11,6 +11,7 @@ use crate::{
         door::{self, Leads, Opened},
         shell, stand_in,
     },
+    install::{Installer, program_named_in},
     log_error,
     private::{bring_folder_to_disk, bring_to_disk},
     processes::Environment,
@@ -23,7 +24,7 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{
-    extension::{Command, Download, ExtensionId, FilledIn, is_own, ours_in},
+    extension::{AtNpm, Command, Download, ExtensionId, FilledIn, is_own, ours_in},
     id::{DeviceId, ThreadId},
     system::System,
 };
@@ -34,7 +35,7 @@ use std::{
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -53,6 +54,7 @@ pub struct Commands {
     getting: Arc<Getting>,
     running: Running,
     laying: Mutex<()>,
+    installer: OnceLock<Arc<Installer>>,
 }
 
 #[derive(Default)]
@@ -72,7 +74,24 @@ struct Brought {
     extension: ExtensionId,
     command: Command,
     mark: String,
-    download: Download,
+    from: From,
+}
+
+#[derive(Clone)]
+enum From {
+    Npm(AtNpm),
+    Address(Download),
+}
+
+impl From {
+    fn of(command: &Command, system: System) -> Option<Self> {
+        let at_npm = command.npm().filter(|npm| npm.package(system).is_some());
+        let at_an_address = || command.downloads()?.get(system.name()).cloned();
+        at_npm
+            .cloned()
+            .map(Self::Npm)
+            .or_else(|| at_an_address().map(Self::Address))
+    }
 }
 
 struct Runs {
@@ -89,8 +108,7 @@ fn only_yours() -> fs::DirBuilder {
 }
 
 impl Runs {
-    fn begins(root: PathBuf, name: &str, runs: &Path, running: &Running) -> io::Result<Self> {
-        let program = root.join(name);
+    fn begins(root: PathBuf, program: PathBuf, runs: &Path, running: &Running) -> io::Result<Self> {
         let folder = runs.join(format!("{:08x}", rand::random::<u32>()));
         fs::create_dir_all(runs)?;
         only_yours().create(&folder)?;
@@ -154,12 +172,12 @@ fn all_brought(state: &State) -> BTreeMap<String, Brought> {
             let is_its = state.whose_command(&name) == Some(extension);
             let mark = command.mark();
             let command = state.newest_of(extension, &name, command);
-            if let Some(download) = command.download(system).cloned().filter(|_| is_its) {
+            if let Some(from) = From::of(&command, system).filter(|_| is_its) {
                 let brought = Brought {
                     extension,
                     command,
                     mark,
-                    download,
+                    from,
                 };
                 all.insert(name, brought);
             }
@@ -168,16 +186,26 @@ fn all_brought(state: &State) -> BTreeMap<String, Brought> {
     all
 }
 
-fn named(name: &str, command: &Command, download: &Download) -> String {
-    let sum = download.sha256.get(..12).unwrap_or_default();
-    let its = format!("{name}-{}-{sum}", command.version());
-    match &download.file {
-        Some(file) => {
-            let file = Sha256::digest(file);
-            let file = file.iter().take(6).map(|byte| format!("{byte:02x}"));
-            format!("{its}-{}", file.collect::<String>())
+fn short_sum(its: &[u8]) -> String {
+    let sum = Sha256::digest(its);
+    sum.iter()
+        .take(6)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn named(name: &str, command: &Command, from: &From) -> String {
+    let its = format!("{name}-{}", command.version());
+    match from {
+        From::Npm(npm) => {
+            let package = serde_json::to_vec(npm).unwrap_or_default();
+            format!("{its}-npm-{}", short_sum(&package))
         }
-        None => its,
+        From::Address(Download { sha256, file, .. }) => {
+            let its = format!("{its}-{}", sha256.get(..12).unwrap_or_default());
+            let file = file.as_ref().map(|file| short_sum(file.as_bytes()));
+            file.map_or(its.clone(), |file| format!("{its}-{file}"))
+        }
     }
 }
 
@@ -211,26 +239,62 @@ fn keeps(coming: &Path, program: &Path) -> io::Result<()> {
     bring_folder_to_disk(program)
 }
 
-async fn get(name: String, version: String, from: Download, root: PathBuf) -> Result<(), String> {
-    let program = root.join(&name);
-    fs::create_dir_all(&root).map_err(say)?;
-    last_used::is_now(&root).map_err(say)?;
+async fn downloads(from: Download, name: &str, root: &Path) -> Result<PathBuf, String> {
+    let program = root.join(name);
+    fs::create_dir_all(root).map_err(say)?;
+    last_used::is_now(root).map_err(say)?;
     if fs::symlink_metadata(&program).is_ok_and(|its| its.is_file()) {
-        return Ok(());
+        return Ok(program);
     }
     let coming = root.join(format!(".{name}.coming"));
     let got = download(&from.url, &from.sha256, &coming).await;
     let got = match got.map_err(|why| why.to_string()) {
         Ok(()) => {
-            let kept = meh_telemetry::blocking(move || keeps(&unpacks(&from, coming)?, &program));
+            let to = program.clone();
+            let kept = meh_telemetry::blocking(move || keeps(&unpacks(&from, coming)?, &to));
             kept.await.map_err(say)?.map_err(say)
         }
         Err(why) => Err(why),
     };
-    got.map_err(|why| {
-        let _ = fs::remove_dir_all(&root);
-        format!("couldn't get {name} {version}: {why}")
-    })
+    if got.is_err() {
+        let _ = fs::remove_dir_all(root);
+    }
+    got.map(|()| program)
+}
+
+async fn installs(
+    installer: Option<&Arc<Installer>>,
+    npm: &AtNpm,
+    version: &str,
+    root: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(program) = program_named_in(root) {
+        last_used::is_now(root).map_err(say)?;
+        if let Some(installer) = installer {
+            let renewed = installer.renews_node_of_a_command(root).await;
+            log_error("couldn't renew the Node of a command", renewed);
+        }
+        return Ok(program);
+    }
+    let installer = installer.ok_or("this meh can't install programs")?;
+    let coming = root.with_added_extension("coming");
+    for folder in [root, &coming] {
+        match fs::remove_dir_all(folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(say(error)),
+            _ => {}
+        }
+    }
+    fs::create_dir_all(&coming).map_err(say)?;
+    let installed = installer.installs_a_command(npm, version, &coming).await;
+    let installed = installed.map_err(say).and_then(|()| {
+        last_used::is_now(&coming).map_err(say)?;
+        fs::rename(&coming, root).map_err(say)?;
+        program_named_in(root).ok_or_else(|| "its program is missing".to_owned())
+    });
+    if installed.is_err() {
+        let _ = fs::remove_dir_all(&coming);
+    }
+    installed
 }
 
 impl Commands {
@@ -241,20 +305,22 @@ impl Commands {
         root: &Path,
         runs: &Path,
     ) -> Result<Runs, String> {
-        let Brought {
-            command, download, ..
-        } = brought;
-        let root = root.join(named(name, command, download));
+        let Brought { command, from, .. } = brought;
+        let root = root.join(named(name, command, from));
         let (getting, running) = (self.getting.clone(), self.running.clone());
-        let version = command.version().to_owned();
-        let gets = get(name.to_owned(), version, download.clone(), root.clone());
+        let installer = self.installer.get().cloned();
+        let (version, from) = (command.version().to_owned(), from.clone());
         let (name, runs) = (name.to_owned(), runs.to_owned());
         let gets = tokio::spawn(async move {
             let _nothing_goes = getting.any.read().await;
             let one = getting.one(&root);
             let _one = one.lock().await;
-            gets.await?;
-            Runs::begins(root, &name, &runs, &running).map_err(say)
+            let got = match from {
+                From::Address(from) => downloads(from, &name, &root).await,
+                From::Npm(npm) => installs(installer.as_ref(), &npm, &version, &root).await,
+            };
+            let program = got.map_err(|why| format!("couldn't get {name} {version}: {why}"))?;
+            Runs::begins(root, program, &runs, &running).map_err(say)
         });
         gets.await.map_err(say)?
     }
@@ -288,7 +354,7 @@ pub fn all_wanted(state: &State) -> BTreeSet<(String, String)> {
     let all = all_brought(state).into_iter();
     let all = all.map(|(name, its)| {
         let folder = folder_of(state, its.extension.as_str());
-        (folder, named(&name, &its.command, &its.download))
+        (folder, named(&name, &its.command, &its.from))
     });
     all.collect()
 }
@@ -323,6 +389,18 @@ impl Desk {
     ) -> io::Result<()> {
         let runs = self.runs_of_commands();
         self.0.commands.remove_unused(all, &runs, wanted)
+    }
+
+    pub fn installs_commands_with(&self, installer: Arc<Installer>) {
+        let _ = self.0.commands.installer.set(installer);
+    }
+
+    pub(super) fn has_commands_that_need_node(&self) -> bool {
+        let state = self.state();
+        all_brought(&state).into_iter().any(|(name, its)| {
+            let needs_node = matches!(&its.from, From::Npm(npm) if !npm.is_made_for_a_system());
+            needs_node && opened_for(&state, self.own(), its.extension, &name).is_ok()
+        })
     }
 
     fn runs_of_commands(&self) -> PathBuf {
@@ -430,6 +508,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::install::tests::{Shop, SignedBy};
     use flate2::{Compression, write::GzEncoder};
     use meh_link::shared::SignedIn;
     use meh_proto::extension::{Kept, Package};
@@ -456,6 +535,14 @@ mod tests {
         (url, asked)
     }
 
+    fn at(url: &str, sha256: String, file: Option<&str>) -> Download {
+        Download {
+            url: url.to_owned(),
+            sha256,
+            file: file.map(str::to_owned),
+        }
+    }
+
     fn brought(url: &str, sha256: String) -> Brought {
         let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": sha256}});
         let command = json!({"version": "1.2.3", "get": get});
@@ -463,11 +550,7 @@ mod tests {
             extension: "own:acme".parse().unwrap(),
             command: serde_json::from_value(command).unwrap(),
             mark: String::new(),
-            download: Download {
-                url: url.to_owned(),
-                sha256,
-                file: None,
-            },
+            from: From::Address(at(url, sha256, None)),
         }
     }
 
@@ -559,6 +642,81 @@ mod tests {
         assert_eq!(fs::read(&elsewhere).unwrap(), b"mine");
     }
 
+    fn from_npm(version: &str) -> Brought {
+        let command = json!({"npm": "acme-agent", "since": version});
+        let command: Command = serde_json::from_value(command).unwrap();
+        Brought {
+            extension: "own:acme".parse().unwrap(),
+            mark: String::new(),
+            from: From::of(&command, System::OF_THE_MEHD_HERE).unwrap(),
+            command,
+        }
+    }
+
+    #[tokio::test]
+    async fn one_from_npm_is_there_as_a_whole_or_not_at_all() {
+        let (all, shop) = (meh_testing::Folder::new(), Shop::opens().await);
+        let (fetched, runs) = (all.join("fetched"), all.join("runs"));
+        let root = fetched.join("acme");
+        let comes_with = |installer: Option<Installer>| {
+            let commands = Commands::default();
+            installer.map(|its| commands.installer.set(Arc::new(its)).is_ok());
+            commands
+        };
+        let installer = || Some(shop.installer(all.join("agents")));
+        let ready = async |commands: &Commands, version: &str| {
+            let its = from_npm(version);
+            commands.ready("acme", &its, &root, &runs).await
+        };
+        let says = async |its: &Runs| {
+            let mut asks = tokio::process::Command::new(&its.program);
+            String::from_utf8(meh_testing::answer_of(&mut asks).await.stdout).unwrap()
+        };
+        let left = || fs::read_dir(&root).map_or(0, Iterator::count);
+
+        let commands = comes_with(installer());
+        shop.signs("acme-agent", SignedBy::SomebodyElse);
+        let why = ready(&commands, "1.2.0").await.err().unwrap();
+        let begins = "couldn't get acme 1.2.0: acme-agent isn't signed";
+        assert!(why.starts_with(begins), "{why}");
+        assert_eq!(left(), 0);
+        shop.signs("acme-agent", SignedBy::Npm);
+
+        let its = from_npm("1.2.0");
+        let its = root.join(named("acme", &its.command, &its.from));
+        let interrupted = its.with_added_extension("coming");
+        fs::create_dir_all(interrupted.join("node_modules")).unwrap();
+        fs::create_dir_all(&its).unwrap();
+        fs::write(its.join("program"), "").unwrap();
+        let (one, two) = tokio::join!(ready(&commands, "1.2.0"), ready(&commands, "1.2.0"));
+        let (one, two) = (one.unwrap(), two.unwrap());
+        assert_eq!((&one.program, &one.root), (&two.program, &its));
+        assert_eq!(says(&one).await, "acme 1.2.0 with helper 1.0.0\n");
+        assert_eq!(left(), 1, "nothing is left of what was interrupted");
+
+        let newer = ready(&commands, "1.3.0").await.unwrap();
+        assert_eq!(says(&newer).await, "acme 1.3.0 with helper 1.1.0\n");
+        assert_eq!(left(), 2);
+
+        shop.signs("acme-agent", SignedBy::SomebodyElse);
+        let again = comes_with(installer());
+        let node = one.program.with_file_name("which-node");
+        fs::write(&node, "/older/node").unwrap();
+        fs::remove_file(one.program.with_file_name("node")).unwrap();
+        let after_a_restart = ready(&again, "1.2.0").await.unwrap();
+        assert_ne!(fs::read(&node).unwrap(), b"/older/node");
+        assert_eq!(
+            says(&after_a_restart).await,
+            "acme 1.2.0 with helper 1.0.0\n"
+        );
+        drop((one, two, newer));
+        let removes = again.remove_unused(&fetched, &runs, &BTreeSet::new());
+        removes.unwrap();
+        let there: Vec<_> = fs::read_dir(&root).unwrap().flatten().collect();
+        assert_eq!(there.len(), 1, "only the one that runs");
+        assert!(after_a_restart.program.exists());
+    }
+
     #[tokio::test]
     async fn one_that_never_arrives_holds_up_no_other() {
         let (all, (url, _)) = (meh_testing::Folder::new(), listens().await);
@@ -576,10 +734,7 @@ mod tests {
         }
         let removes = commands.remove_unused(&all.join("acme"), &runs, &BTreeSet::new());
         removes.unwrap();
-        assert!(
-            root.join(named("slow", &slow.command, &slow.download))
-                .exists()
-        );
+        assert!(root.join(named("slow", &slow.command, &slow.from)).exists());
     }
 
     #[tokio::test]
@@ -596,19 +751,18 @@ mod tests {
         let sum = sum_of(&packed);
         let (url, _) = listens_with("acme.tar.gz", packed).await;
         let (all, commands) = (meh_testing::Folder::new(), Commands::default());
-        let mut from = brought(&url, sum);
+        let from_its = |file| From::Address(at(&url, sum.clone(), Some(file)));
+        let mut from = brought(&url, sum.clone());
         let (root, runs) = (all.join("acme"), all.join("runs"));
         let ready = async |from: &Brought| commands.ready("acme", from, &root, &runs).await;
-        from.download.file = Some("bin/acme".to_owned());
+        from.from = from_its("bin/acme");
         let why = ready(&from).await.err().unwrap();
         assert!(why.contains("bin/acme isn't in it"), "{why}");
         assert_eq!(fs::read_dir(all.join("acme")).unwrap().count(), 0);
-        from.download.file = Some("acme_1/bin/acme".to_owned());
+        from.from = from_its("acme_1/bin/acme");
         let one = ready(&from).await.unwrap();
-        let mut another = from.download.clone();
-        another.file = Some("acme_1-bin/acme".to_owned());
-        let named = |its: &Download| named("acme", &from.command, its);
-        assert_ne!(named(&another), named(&from.download));
+        let named = |its: &From| named("acme", &from.command, its);
+        assert_ne!(named(&from_its("acme_1-bin/acme")), named(&from.from));
         let said = std::process::Command::new(&one.program).output();
         assert_eq!(said.unwrap().stdout, b"acme\n");
         let left = fs::read_dir(&one.root).unwrap();
@@ -665,7 +819,13 @@ mod tests {
             last_used::is_now(root).unwrap();
         }
         last_used::was_long_ago(&roots[2]);
-        let runs = Runs::begins(roots[3].clone(), "acme", &its_runs, &commands.running).unwrap();
+        let runs = Runs::begins(
+            roots[3].clone(),
+            roots[3].join("acme"),
+            &its_runs,
+            &commands.running,
+        )
+        .unwrap();
         let wanted = ["new", "unused"].map(|name| ("acme.1".to_owned(), name.to_owned()));
         let wanted = BTreeSet::from(wanted);
         let removes = |wanted| commands.remove_unused(&all, &its_runs, wanted).unwrap();

@@ -27,7 +27,7 @@ use meh_link::{
     shared::is_newer_than,
 };
 use meh_proto::{
-    extension::{Agent, Installed, NpmPackage},
+    extension::{Agent, AtNpm, Installed, NpmPackage},
     profile::Harness,
     system::System,
 };
@@ -149,7 +149,7 @@ fn program_in_a_package(of: Harness, folder: &Path) -> Option<PathBuf> {
     program.is_file().then_some(program)
 }
 
-fn program_named_in(folder: &Path) -> Option<PathBuf> {
+pub fn program_named_in(folder: &Path) -> Option<PathBuf> {
     let named = std::fs::read_to_string(folder.join(PROGRAM)).ok()?;
     let program = folder.join(named.trim());
     program.is_file().then_some(program)
@@ -730,6 +730,16 @@ impl Installer {
                 comes_from(said, &self.npm, version, file, takes_npms_latest(of))?
             }
         };
+        self.takes_out(comes, version, file, folder).await
+    }
+
+    async fn takes_out(
+        &self,
+        comes: Comes,
+        version: Version,
+        file: &AgentFile,
+        folder: &Path,
+    ) -> Result<()> {
         let program = match comes {
             Comes::Packed {
                 folders_around_it,
@@ -755,20 +765,53 @@ impl Installer {
         Ok(())
     }
 
-    pub async fn need_node(&self) -> Result<&Path> {
-        if !self.given {
-            let _turn = self.sidecar_turn.lock().await;
-            self.install_node().await?;
+    pub async fn installs_a_command(
+        &self,
+        npm: &AtNpm,
+        version: &str,
+        folder: &Path,
+    ) -> Result<()> {
+        let _nothing_goes = self.clearing.read().await;
+        let version = version.parse().map_err(|()| InstallError::Unreadable)?;
+        let (package, comes) = how_it_comes(npm)?;
+        let file = self.npm.file(&package, version).await?;
+        self.takes_out(comes, version, &file, folder).await?;
+        let program = program_named_in(folder);
+        let broken = || InstallError::Broken(format!("{} {version}", package.name));
+        program.map(drop).ok_or_else(broken)
+    }
+
+    pub async fn renews_node_of_a_command(self: &Arc<Self>, folder: &Path) -> Result<()> {
+        if npm::has_node_in(folder, &self.node).await {
+            return Ok(());
         }
+        if self.node.is_file() {
+            return npm::renews_node_in(folder, &self.node).await;
+        }
+        let its = self.clone();
+        tokio::spawn(async move {
+            if let Ok(_turn) = its.sidecar_turn.try_lock() {
+                log_error("couldn't get Node for a command", its.install_node().await);
+            }
+        });
+        Ok(())
+    }
+
+    pub async fn need_node(&self) -> Result<&Path> {
+        let _turn = self.sidecar_turn.lock().await;
+        self.install_node().await?;
         Ok(&self.node)
     }
 
     async fn install_node(&self) -> Result<()> {
-        if !self.node.is_file() {
-            self.put(&node_name(), async |folder| unpack_node(folder).await)
-                .await?;
+        if let Some(all) = goes_in(&self.node).filter(|_| !self.node.is_file()) {
+            let fill = async |folder: &Path| unpack_node(folder).await;
+            put_in(all, &node_name(), fill).await?;
         }
-        self.renews_node_beside_agents().await
+        match self.given {
+            true => Ok(()),
+            false => self.renews_node_beside_agents().await,
+        }
     }
 
     async fn renews_node_beside_agents(&self) -> Result<()> {
@@ -796,14 +839,7 @@ impl Installer {
     }
 
     async fn put(&self, name: &str, fill: impl AsyncFnOnce(&Path) -> Result<()>) -> Result<()> {
-        let partial = self.all.join(format!("{PARTIAL}{name}"));
-        let _ = tokio::fs::remove_dir_all(&partial).await;
-        tokio::fs::create_dir_all(&partial).await?;
-        if let Err(error) = fill(&partial).await {
-            let _ = tokio::fs::remove_dir_all(&partial).await;
-            return Err(error);
-        }
-        Ok(tokio::fs::rename(&partial, self.all.join(name)).await?)
+        put_in(&self.all, name, fill).await
     }
 
     pub async fn update(&self, of: Harness, is_automatic: bool, is_idle: bool) -> Result<()> {
@@ -922,6 +958,23 @@ impl Installer {
     }
 }
 
+fn goes_in(node: &Path) -> Option<&Path> {
+    let its = node.ancestors().nth(2)?;
+    let is_mehs = its.file_name()? == &*node_name();
+    is_mehs.then(|| its.parent())?
+}
+
+async fn put_in(all: &Path, name: &str, fill: impl AsyncFnOnce(&Path) -> Result<()>) -> Result<()> {
+    let partial = all.join(format!("{PARTIAL}{name}"));
+    let _ = tokio::fs::remove_dir_all(&partial).await;
+    tokio::fs::create_dir_all(&partial).await?;
+    if let Err(error) = fill(&partial).await {
+        let _ = tokio::fs::remove_dir_all(&partial).await;
+        return Err(error);
+    }
+    Ok(tokio::fs::rename(&partial, all.join(name)).await?)
+}
+
 #[derive(Debug, PartialEq)]
 enum Comes {
     Packed {
@@ -938,24 +991,30 @@ fn comes_from(
     file: &AgentFile,
     is_any_version: bool,
 ) -> Result<Comes> {
-    let system = system()?;
-    let unknown = || InstallError::System(system.to_owned());
     let is_said = said.since == version.to_string();
     let is_newer = is_newer_than(&version.to_string(), &said.since);
     if !(is_said || is_newer || is_any_version) {
         return Err(InstallError::AnotherOne);
     }
-    let here = System::HERE.ok_or_else(unknown)?;
     let npm = said.npm.as_ref().ok_or(InstallError::Unreadable)?;
-    let package = npm.package(here).ok_or_else(unknown)?;
+    let (package, comes) = how_it_comes(npm)?;
     registry.made(&package, version, file)?;
-    Ok(match npm.file(here) {
+    Ok(comes)
+}
+
+fn how_it_comes(npm: &AtNpm) -> Result<(NpmPackage, Comes)> {
+    let system = system()?;
+    let unknown = || InstallError::System(system.to_owned());
+    let here = System::HERE.ok_or_else(unknown)?;
+    let package = npm.package(here).ok_or_else(unknown)?;
+    let comes = match npm.file(here) {
         Some(program) => Comes::Packed {
             folders_around_it: 1,
             program: Some(program.to_owned()),
         },
-        None => Comes::WithAllItNeeds(package),
-    })
+        None => Comes::WithAllItNeeds(package.clone()),
+    };
+    Ok((package, comes))
 }
 
 type Turns<'a> = (MutexGuard<'a, ()>, RwLockWriteGuard<'a, ()>);
@@ -1277,7 +1336,7 @@ pub(crate) mod tests {
     const A_DAY_LATER: &str = "2026-12-02T10:00:00Z";
 
     #[derive(Clone, Copy, PartialEq)]
-    enum SignedBy {
+    pub enum SignedBy {
         Npm,
         NpmLongAgo,
         SomebodyElse,
@@ -1290,14 +1349,14 @@ pub(crate) mod tests {
         by: SignedBy,
     }
 
-    struct Shop {
+    pub struct Shop {
         at: String,
         keys: [Signer; 3],
         releases: std::sync::Mutex<Vec<Release>>,
     }
 
     impl Shop {
-        async fn opens() -> Arc<Self> {
+        pub async fn opens() -> Arc<Self> {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let at = |name, version, published, by| Release {
                 name,
@@ -1322,6 +1381,13 @@ pub(crate) mod tests {
                 .with_state(shop.clone());
             tokio::spawn(async move { axum::serve(listener, app).await });
             shop
+        }
+
+        pub fn installer(&self, agents: PathBuf) -> Installer {
+            std::fs::create_dir_all(&agents).unwrap();
+            let mut installer = Installer::new(agents, node_with_npm());
+            installer.npm = self.registry();
+            installer
         }
 
         fn registry(&self) -> Registry {
@@ -1376,7 +1442,7 @@ pub(crate) mod tests {
             }})
         }
 
-        fn signs(&self, name: &str, by: SignedBy) {
+        pub fn signs(&self, name: &str, by: SignedBy) {
             let mut releases = self.releases.lock().unwrap();
             let its = releases.iter_mut().filter(|its| its.name == name);
             its.for_each(|its| its.by = by);
@@ -1451,10 +1517,7 @@ pub(crate) mod tests {
             shop: &Arc<Shop>,
             gets: &Arc<std::sync::Mutex<Version>>,
         ) -> Installer {
-            let all = home.join("agents");
-            std::fs::create_dir_all(&all).unwrap();
-            let mut installer = Installer::new(all, node_with_npm());
-            installer.npm = shop.registry();
+            let installer = shop.installer(home.join("agents"));
             let (sources, gets) = (shop.registry(), gets.clone());
             installer.asks(Box::new(move |asked| {
                 let (npm, version) = (sources.clone(), *gets.lock().unwrap());
@@ -1924,6 +1987,14 @@ pub(crate) mod tests {
         assert_eq!(held.to_string(), "couldn't reach npm");
         bench.installer.take_at_most(BTreeMap::new());
         assert_eq!(bench.need().await.version, Some(NEW));
+    }
+
+    #[test]
+    fn meh_only_gets_a_node_for_where_its_own_would_be() {
+        let its = format!("/home/dana/.meh/agents/{}/bin/node", node_name());
+        let own = goes_in(Path::new(&its));
+        assert_eq!(own, Some(Path::new("/home/dana/.meh/agents")));
+        assert_eq!(goes_in(Path::new("/opt/node/bin/node")), None);
     }
 
     #[tokio::test]

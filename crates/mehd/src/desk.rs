@@ -1683,10 +1683,13 @@ impl Desk {
         Ok(())
     }
 
-    pub fn runs_extensions(&self) -> bool {
+    pub fn needs_node(&self) -> bool {
         let tried = self.0.trials.all_serving();
         let runs_an_adapter = || self.used_agents().into_iter().any(has_an_adapter);
-        !tried.is_empty() || !self.extensions(&self.state()).is_empty() || runs_an_adapter()
+        !tried.is_empty()
+            || !self.extensions(&self.state()).is_empty()
+            || runs_an_adapter()
+            || self.has_commands_that_need_node()
     }
 
     pub fn connectors(&self) -> &Connectors {

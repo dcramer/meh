@@ -31,7 +31,7 @@ use meh_proto::{
     skills::pack_name,
 };
 use meh_telemetry::Uuid;
-pub use newer_command::{NewerCommand, NewerCommands, is_newer_than};
+pub use newer_command::{NewerCommand, NewerCommands, is_kept_for, is_newer_than, kept_for};
 pub use provider_key::{MOST_MODELS, Off, ProviderKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

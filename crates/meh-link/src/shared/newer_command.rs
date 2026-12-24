@@ -12,6 +12,17 @@ pub struct NewerCommand {
 
 pub type NewerCommands = BTreeMap<String, NewerCommand>;
 
+pub fn kept_for(name: &str, command: &Command) -> String {
+    let npm = command
+        .npm()
+        .and_then(|npm| serde_json::to_string(npm).ok());
+    npm.map_or_else(|| name.to_owned(), |npm| format!("{name} {npm}"))
+}
+
+pub fn is_kept_for(kept: &str, name: &str) -> bool {
+    kept.split(' ').next() == Some(name)
+}
+
 pub fn is_newer_than(it: &str, shipped: &str) -> bool {
     let read = |version: &str| version.parse::<Version>().ok();
     let both = read(it).zip(read(shipped));
@@ -23,9 +34,10 @@ pub fn is_newer_than(it: &str, shipped: &str) -> bool {
 
 impl State {
     pub fn newest_of(&self, of: ExtensionId, name: &str, command: Command) -> Command {
-        let newer = self.newer_commands.get(name);
-        let newer = newer
-            .filter(|its| !is_own(of.as_str()) && is_newer_than(&its.version, command.version()));
+        let newer = self.newer_commands.get(&kept_for(name, &command));
+        let is_followed = !is_own(of.as_str()) || command.npm().is_some();
+        let newer =
+            newer.filter(|its| is_followed && is_newer_than(&its.version, command.version()));
         match newer.cloned() {
             Some(NewerCommand { version, get }) => command.at(version, get),
             None => command,
@@ -36,8 +48,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::system::System;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn at(version: &str) -> serde_json::Value {
         let url = format!("https://acme.dev/{version}");
@@ -66,10 +77,54 @@ mod tests {
             };
             let its = state.newest_of(of.parse().unwrap(), "acme", ships.clone());
             assert_eq!(its.version(), runs, "{version} of {of}");
-            let url = &its.download(System::LinuxX64).unwrap().url;
+            let url = &its.downloads().unwrap()["linux-x64"].url;
             assert_eq!(*url, format!("https://acme.dev/{runs}"));
-            let same = its.at("2.8.0".to_owned(), ships.downloads().clone());
+            let same = its.at("2.8.0".to_owned(), ships.downloads().unwrap().clone());
             assert_eq!(same, ships, "all else stays");
         }
+    }
+
+    #[test]
+    fn one_from_npm_only_takes_a_newer_one_of_its_package() {
+        let from = |npm: &str| -> Command {
+            serde_json::from_value(json!({"npm": npm, "since": "2.8.0"})).unwrap()
+        };
+        let (its, another) = (from("acme"), from("@other/acme"));
+        let on = |systems: Value| -> Command {
+            let its = json!({"npm": "acme-${SYSTEM}", "file": systems, "since": "2.8.0"});
+            serde_json::from_value(its).unwrap()
+        };
+        let on_linux = kept_for("acme", &on(json!({"linux-x64": "acme"})));
+        let on_a_mac_too = on(json!({"linux-x64": "acme", "darwin-x64": "acme"}));
+        assert_ne!(on_linux, kept_for("acme", &on_a_mac_too));
+        let at_npm = json!({"version": "2.9.0", "get": {}});
+        let downloaded = json!({"version": "2.9.5", "get": at("2.9.5")});
+        let [at_npm, downloaded] =
+            [at_npm, downloaded].map(|it| serde_json::from_value(it).unwrap());
+        let state = State {
+            newer_commands: [
+                (kept_for("acme", &its), at_npm),
+                ("acme".to_owned(), downloaded),
+            ]
+            .into(),
+            ..State::default()
+        };
+        for of in ["acme", "own:acme"] {
+            let runs = |command: &Command| {
+                let of = of.parse().unwrap();
+                state
+                    .newest_of(of, "acme", command.clone())
+                    .version()
+                    .to_owned()
+            };
+            assert_eq!(runs(&its), "2.9.0", "{of}");
+            assert_eq!(runs(&another), "2.8.0", "{of}");
+        }
+        assert!(
+            state
+                .newer_commands
+                .keys()
+                .all(|its| is_kept_for(its, "acme"))
+        );
     }
 }

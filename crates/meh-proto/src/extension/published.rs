@@ -51,6 +51,6 @@ impl<'a> Tag<'a> {
 
 impl Command {
     pub fn tag(&self) -> Option<Tag<'_>> {
-        Tag::of(self.version(), self.downloads())
+        Tag::of(self.version(), self.downloads()?)
     }
 }
