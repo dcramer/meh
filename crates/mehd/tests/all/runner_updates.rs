@@ -30,10 +30,15 @@ use mehd::{
     update::trial,
     worker::{Limits, NewThread, Worker},
 };
+use rustix::{
+    io::{Errno, FdFlags, fcntl_setfd},
+    net::{AddressFamily, SocketType, bind, socket, sockopt},
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     future::poll_fn,
+    net::{Ipv4Addr, SocketAddr},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     pin::Pin,
@@ -856,13 +861,18 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
         "runner must be detached so exec cannot leave zombie runners"
     );
 
-    let its_port = ("127.0.0.1", place.port.number);
+    let its_port = SocketAddr::from((Ipv4Addr::LOCALHOST, place.port.number));
+    let waits_for_it = socket(AddressFamily::INET, SocketType::STREAM, None).unwrap();
+    fcntl_setfd(&waits_for_it, FdFlags::CLOEXEC).unwrap();
+    sockopt::set_socket_reuseaddr(&waits_for_it, true).unwrap();
     let is_updated = Arc::new(AtomicBool::new(false));
     let is_done = is_updated.clone();
     let takes_it = std::thread::spawn(move || {
         while !is_done.load(Ordering::Relaxed) {
-            if std::net::TcpListener::bind(its_port).is_ok() {
-                return true;
+            match bind(&waits_for_it, &its_port) {
+                Err(Errno::ADDRINUSE) => {}
+                Err(other) => panic!("can't tell if its port is free: {other}"),
+                Ok(()) => return true,
             }
         }
         false
