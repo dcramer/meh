@@ -1,10 +1,11 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { availableParallelism, homedir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import { CHROME } from '../web/conversation/test/browser/installed.ts';
 import { some, watched, whatIsnt, whatsStaged } from './staged.mjs';
+import { takeTurn } from './turn.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const APP = 'meh-app';
@@ -47,7 +48,9 @@ const DECIDES_WHAT_A_MAC_LINKS =
 
 export const linksForAMac = (changes) => !changes || changes.some((file) => DECIDES_WHAT_A_MAC_LINKS.test(file));
 
-const LINKED_FOR_A_MAC = resolve(process.env.XDG_CACHE_HOME || resolve(homedir(), '.cache'), 'meh-dev/linked-for-a-mac');
+const KEPT = resolve(process.env.XDG_CACHE_HOME || resolve(homedir(), '.cache'), 'meh-dev');
+const LINKED_FOR_A_MAC = resolve(KEPT, 'linked-for-a-mac');
+const TURN = resolve(KEPT, 'tests-turn');
 const profilesIn = (manifest) => manifest.split(/^(?=\[)/m).filter((section) => section.startsWith('[profile.'));
 
 export function whatAMacLinks(dependencies, folder, files) {
@@ -120,6 +123,7 @@ export const andWhatUsesThem = (crates) => [...crates].map((name) => `rdeps(=${n
 
 const running = new Set();
 let stopping = false;
+let turn;
 
 function stopAll() {
   stopping = true;
@@ -139,7 +143,10 @@ async function run(name, command, env = {}) {
   if (stopping) throw new Failed(name);
   const began = Date.now();
   const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
-  if (child.pid) running.add(child);
+  if (child.pid) {
+    running.add(child);
+    turn?.began(child.pid);
+  }
   let all = '';
   let said = '';
   child.stdout.setEncoding('utf8').on('data', (data) => {
@@ -152,6 +159,7 @@ async function run(name, command, env = {}) {
     child.on('close', (code, signal) => done(code === 0 ? '' : (signal ?? `exit code ${code}`)));
   });
   running.delete(child);
+  if (child.pid) turn?.ended(child.pid);
   if (stopping) throw new Failed(name);
   if (ended) {
     stopAll();
@@ -160,6 +168,24 @@ async function run(name, command, env = {}) {
   }
   console.log(`  ok  ${name}  ${((Date.now() - began) / 1000).toFixed(1)} s`);
   return said;
+}
+
+async function inTurn(tests) {
+  const next = takeTurn(TURN, root, (who) => console.log(`waiting for the tests of ${who || 'another worktree'}`));
+  running.add(next.holder);
+  try {
+    await next.comes.catch((error) => {
+      if (!stopping) console.log(`failed: waiting for its turn, ${error.message}`);
+      throw new Failed('its turn');
+    });
+    running.delete(next.holder);
+    turn = next;
+    await tests();
+  } finally {
+    running.delete(next.holder);
+    turn = undefined;
+    next.over();
+  }
 }
 
 const together = async (jobs) => {
@@ -236,6 +262,7 @@ async function linkForAMac(changes) {
   writeFileSync(LINKED_FOR_A_MAC, [links, ...linked().filter((one) => one !== links)].slice(0, 20).join('\n'));
 }
 
+const AT_ONCE = Math.max(1, Math.floor(availableParallelism() / 2));
 const COSTS_OR_MEASURES = '/(^|::)real(_github)?::|::how_fast$/';
 
 async function check(changes, isStillThat = () => {}) {
@@ -246,11 +273,11 @@ async function check(changes, isStillThat = () => {}) {
   isStillThat();
   const which = andWhatUsesThem(crates);
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
-  const tests = crates.size ? [run('Rust tests', [...NEXTEST, ...chosen])] : [];
-  for (const name of extensionsToTest(changes, harnesses)) tests.push(testExtension(name));
-  if (browser && has(CHROME)) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
+  const tests = crates.size ? [() => run('Rust tests', [...NEXTEST, '--test-threads', `${AT_ONCE}`, ...chosen])] : [];
+  for (const name of extensionsToTest(changes, harnesses)) tests.push(() => testExtension(name));
+  if (browser && has(CHROME)) tests.push(() => run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
-  await together(tests);
+  if (tests.length) await inTurn(() => together(tests.map((test) => test())));
   isStillThat();
   const left = [];
   if (!crates.size) left.push('Rust');
