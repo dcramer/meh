@@ -185,7 +185,7 @@ private struct LicenseText: View {
                     ForEach(paragraphs.indices, id: \.self) { Text(paragraphs[$0]) }
                 }
                 .font(.note)
-                .lineHeight(.exact(points: Self.line))
+                .exactLineHeight(Self.line, font: UIFont(name: Face.sans, size: Size.note))
                 .foregroundStyle(look.quiet)
             }
         }

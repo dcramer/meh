@@ -5,8 +5,13 @@ struct AppleModel: Sendable {
     let locale: Locale
     let format: AVAudioFormat
 
+    private init(locale: Locale, format: AVAudioFormat) {
+        self.locale = locale
+        self.format = format
+    }
+
     static func find() async -> AppleModel? {
-        guard SpeechTranscriber.isAvailable else { return nil }
+        guard #available(iOS 26.0, *), SpeechTranscriber.isAvailable else { return nil }
         for wanted in [Locale.current] + Locale.preferredLanguages.map(Locale.init(identifier:)) {
             guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) else {
                 continue
@@ -21,6 +26,7 @@ struct AppleModel: Sendable {
     }
 
     func isHere() async -> Bool {
+        guard #available(iOS 26.0, *) else { return false }
         let modules = [Self.transcriber(for: locale)]
         if await AssetInventory.status(forModules: modules) == .installed { return true }
         guard await SpeechTranscriber.installedLocales.contains(where: { $0.identifier == locale.identifier }) else {
@@ -31,6 +37,7 @@ struct AppleModel: Sendable {
     }
 
     func get(tells: @escaping @Sendable (Int) -> Void) async throws {
+        guard #available(iOS 26.0, *) else { return }
         let modules = [Self.transcriber(for: locale)]
         guard let request = try await AssetInventory.assetInstallationRequest(supporting: modules)
         else { return }
@@ -46,17 +53,30 @@ struct AppleModel: Sendable {
     }
 
     func warmUp() async {
+        guard #available(iOS 26.0, *) else { return }
         let (_, analyzer) = analyzer()
         try? await analyzer.prepareToAnalyze(in: format)
         await analyzer.cancelAndFinishNow()
     }
 
+    static func endRetention() async {
+        guard #available(iOS 26.0, *) else { return }
+        await SpeechModels.endRetention()
+    }
+
+    func listen(level: @escaping @Sendable (Double) -> Void) -> (any Listening)? {
+        guard #available(iOS 26.0, *) else { return nil }
+        return AppleTalk(self, level: level)
+    }
+
+    @available(iOS 26.0, *)
     func analyzer() -> (SpeechTranscriber, SpeechAnalyzer) {
         let transcriber = Self.transcriber(for: locale)
         let options = SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .processLifetime)
         return (transcriber, SpeechAnalyzer(modules: [transcriber], options: options))
     }
 
+    @available(iOS 26.0, *)
     private static func transcriber(for locale: Locale) -> SpeechTranscriber {
         SpeechTranscriber(
             locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults],
@@ -64,6 +84,7 @@ struct AppleModel: Sendable {
     }
 }
 
+@available(iOS 26.0, *)
 final class AppleTalk: Listening {
     private let transcriber: SpeechTranscriber
     private let analyzer: SpeechAnalyzer
