@@ -151,12 +151,14 @@ private fun TopBar(
     val look = LocalLook.current
     val focus = LocalFocusManager.current
     val inset = column.margin - (Size.row - Size.iconAlone) / 2
-    val left = if (showSidebar == null) column.margin else inset
+    val back = if (trail.hasPageBehind) trail::backToPage else null
+    val left = if (showSidebar == null && back == null) column.margin else inset
     Row(
         Modifier.fillMaxWidth().height(Size.bar).padding(start = left, end = inset),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (showSidebar != null) IconButton("panel-left", "Show the sidebar", action = showSidebar)
+        if (back != null) IconButton("chevron-left", "Back", action = back)
+        else if (showSidebar != null) IconButton("panel-left", "Show the sidebar", action = showSidebar)
         val info = gateway.info(thread) ?: return@Row
         val parent = info.str("parent")
         val within = info.str("parent_title")

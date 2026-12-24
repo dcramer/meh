@@ -47,23 +47,23 @@ private class Part(val node: JSONObject) {
 private class ReadDiff(val from: String, val lines: List<DiffLine>)
 
 @Composable
-fun UnfoldingFiles(on: OnPanel, children: List<JSONObject>, looking: Looking, unfolds: (List<String>) -> Unit) {
+fun UnfoldingFiles(on: OnPanel, children: List<JSONObject>, step: Step, unfolds: (List<String>) -> Unit) {
     val look = LocalLook.current
     val parts = remember(children) { children.map(::Part) }
     val files = remember(parts) { parts.flatMap { it.files } }
     val most = parts.first { it.unfolds }.node.optInt("most")
-    val asked = looking.unfoldsAt
-    val opened = looking.opened ?: listOf(asked.ifEmpty { files.first().at })
+    val asked = step.asked
+    val opened = step.unfolded ?: listOf(asked.ifEmpty { files.first().at })
     val stillThere = remember(files, opened) {
         val all = files.map { it.at }.toSet()
         opened.filter { it in all }
     }
-    LaunchedEffect(stillThere, looking.opened) { if (stillThere != looking.opened) unfolds(stillThere) }
+    LaunchedEffect(stillThere, step.unfolded) { if (stillThere != step.unfolded) unfolds(stillThere) }
     var typed by rememberSaveable { mutableStateOf(mapOf<Int, String>()) }
     val read = remember { mutableStateMapOf<String, ReadDiff>() }
-    fun lines(at: String) = on.gateway.look(on.panel, at)?.let { its -> read[at]?.takeIf { it.from == its.str("from") } }?.lines
+    fun lines(at: String) = on.gateway.unfolded(at)?.let { its -> read[at]?.takeIf { it.from == its.str("from") } }?.lines
     for (one in opened) key(one) {
-        val its = on.gateway.look(on.panel, one)
+        val its = on.gateway.unfolded(one)
         val view = its?.obj("view")
         LaunchedEffect(view) {
             if (view?.str("view") == "diff") {
@@ -76,7 +76,7 @@ fun UnfoldingFiles(on: OnPanel, children: List<JSONObject>, looking: Looking, un
         DisposableEffect(Unit) { onDispose { read.remove(one) } }
     }
     val isReady = opened.all {
-        val its = on.gateway.look(on.panel, it)
+        val its = on.gateway.unfolded(it)
         val view = its?.obj("view")
         if (view?.str("view") == "diff") lines(it) != null else view != null || its?.isNull("trouble") == false
     }
@@ -118,17 +118,13 @@ fun UnfoldingFiles(on: OnPanel, children: List<JSONObject>, looking: Looking, un
 @Composable
 private fun AroundFiles(on: OnPanel, part: JSONObject) {
     if (part.str("view") == "buttons") {
-        return Column(
-            Modifier.padding(top = 6.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            part.rows("buttons").forEach { PanelButton(on, it, isWide = true) }
-        }
+        return Box(Modifier.padding(top = 6.dp, bottom = 12.dp)) { PanelButtons(on, part, isWide = true) }
     }
     Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) { PanelNode(on, part) }
 }
 
 private fun LazyListScope.unfolded(on: OnPanel, at: String, lines: List<DiffLine>?, ground: Color) {
-    val its = on.gateway.look(on.panel, at)
+    val its = on.gateway.unfolded(at)
     val view = its?.obj("view")
     val trouble = its?.str("trouble").orEmpty()
     item { Spacer(Modifier.fillMaxWidth().height(6.dp).background(ground)) }

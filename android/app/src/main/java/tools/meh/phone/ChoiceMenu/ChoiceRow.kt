@@ -90,7 +90,10 @@ fun ChoiceRow(choice: JSONObject, ground: Color, inset: Dp = besideRow, action: 
         if (isChosen) ground else Color.Transparent, !isRefused, isChosen, action
     ) {
         val mark = if (isChosen) look.text else look.quiet
-        ChoiceMarkView(choice.obj("mark"), color = if (isRefused) mark.copy(alpha = 0.6f) else mark)
+        val its = choice.obj("mark")
+        if (its != null && (its.has("of") || !its.isNull("icon"))) {
+            ChoiceMarkView(its, color = if (isRefused) mark.copy(alpha = 0.6f) else mark)
+        }
         NameAndMore(name, says, if (isRefused) look.quiet else look.text, Modifier.weight(1f))
         if (isChosen) Icon("check", 14.dp)
     }

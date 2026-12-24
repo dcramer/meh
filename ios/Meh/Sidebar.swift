@@ -251,7 +251,8 @@ struct Sidebar: View {
     private static func read(_ at: Int, _ one: [String: Any]) -> Found {
         let place = one["place"] as? [String: Any] ?? [:]
         let goes: Place? =
-            if let thread = place["thread"] as? String { .thread(thread) }
+            if place["page"] != nil { .page(Where(place)) }
+            else if let thread = place["thread"] as? String { .thread(thread) }
             else if place["new_thread"] != nil || place["project"] != nil { .newThread }
             else if place["usage"] != nil { .usage }
             else if let profile = place["profile"] as? String { .profile(profile) }
@@ -274,7 +275,7 @@ struct Sidebar: View {
             state: (one["state"] as? String).flatMap(RowState.init(rawValue:)) ?? .quiet,
             working: one["working"] as? Bool ?? false,
             place: goes,
-            project: place["project"] as? String
+            project: place["page"] == nil ? place["project"] as? String : nil
         )
     }
 

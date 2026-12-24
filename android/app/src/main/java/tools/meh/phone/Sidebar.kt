@@ -66,7 +66,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
     }
     fun found(row: JSONObject) {
         val place = row.obj("place") ?: return
-        if (place.has("project")) {
+        if (place.has("project") && !place.has("page")) {
             gateway.lastProject = place.str("project")
             gateway.ask("compose", "project" to place.str("project"))
         }

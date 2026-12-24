@@ -1,56 +1,78 @@
 import SwiftUI
 
 struct OnPanel {
-    let thread: String
-    let panel: String
-    let at: String
-    let from: String?
-    var asks: (PanelQuestion) -> Void = { _ in }
-    var again: () -> Void = {}
-    var push: (String) -> Void = { _ in }
+    let place: Where
+    var at: String
+    var from: String?
+    let menu: PickMenu
+    var waits: Bool
+    var hasFailed: Bool
+    let asks: (PanelQuestion) -> Void
+    let again: () -> Void
+    let pick: (String) -> Void
+    let push: (String) -> Void
+    let open: (String) -> Void
 
     func with(at: String, from: String?) -> Self {
-        Self(thread: thread, panel: panel, at: at, from: from, asks: asks, again: again, push: push)
+        var its = self
+        (its.at, its.from, its.waits, its.hasFailed) = (at, from, false, false)
+        return its
+    }
+
+    func click(_ action: String, typed: String? = nil) -> PanelClick {
+        PanelClick(place: place, at: at, from: from ?? "", action: action, typed: typed)
+    }
+
+    @MainActor func chooses(_ line: PickLine, through gateway: Gateway) {
+        if let does = line.does {
+            click(does).goes(through: gateway)
+        } else if hasFailed || !line.isChosen {
+            pick(line.opens ?? "")
+        }
+    }
+
+    func follows(_ row: PanelRow) -> (() -> Void)? {
+        if let thread = row.thread { return { open(thread) } }
+        guard let at = row.open else { return nil }
+        return row.isAPick ? { pick(at) } : { push(at) }
     }
 }
 
 struct PanelClick {
-    let on: OnPanel
+    let place: Where
+    let at: String
     let from: String
     let action: String
+    let typed: String?
 
-    @MainActor func goes(through gateway: Gateway, typed: String? = nil) {
-        gateway.tell([
-            "ask": "click", "thread": on.thread, "panel": on.panel, "at": on.at, "from": from, "action": action,
-            "typed": typed ?? NSNull(),
-        ])
+    @MainActor func goes(through gateway: Gateway) {
+        gateway.tell(place.asks("click", ["at": at, "from": from, "action": action, "typed": typed ?? NSNull()]))
     }
 }
 
 struct PanelQuestion {
-    let button: PanelButton
+    let words: String
+    let button: String
     let click: PanelClick
-
-    var words: String { button.confirm ?? button.label }
+    let sent: () -> Void
 }
 
 struct PanelContent: View {
     let on: OnPanel
     let node: PanelNode
-    var asked: String?
-    var opened: [String]?
+    let step: LookStep
     var unfolds: ([String]) -> Void = { _ in }
 
     var body: some View {
         switch node {
         case .column(let parts) where parts.contains(where: \.unfolds):
-            UnfoldingFiles(on: on, parts: parts, asked: asked, had: opened, unfolds: unfolds)
+            UnfoldingFiles(on: on, parts: parts, asked: step.asked, had: step.unfolded, unfolds: unfolds)
         case .diff(let diff):
             ScrollView { LazyVStack(spacing: 0) { DiffLines(diff: diff) }.padding(.vertical, 8) }
         case .code(let lines, let line):
             CodeView(lines: lines, targetLine: line)
         case .picture(let path, let name, let mark):
-            PanelPicture(on: on, path: path, name: name, mark: mark, isAlone: true).id([on.thread, path])
+            PanelPicture(on: on, path: path, name: name, mark: mark, isAlone: true).id([on.place.thread, path])
         default:
             ScrollView {
                 PanelNodeView(on: on, node: node)
@@ -70,9 +92,10 @@ struct PanelNodeView: View {
     var body: some View {
         switch node {
         case .column(let children):
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(children.enumerated()), id: \.offset) { at, child in
                     PanelNodeView(on: on, node: child)
+                        .padding(.top, at == 0 ? 0 : Self.between(children[at - 1], child))
                 }
             }
         case .heading(let text):
@@ -80,7 +103,7 @@ struct PanelNodeView: View {
         case .text(let text):
             Text(text).font(.reading).foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
         case .quiet(let text):
-            Text(text).font(.control).foregroundStyle(look.quiet).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.besideTitle).foregroundStyle(look.quiet).fixedSize(horizontal: false, vertical: true)
         case .markdown(let text):
             Text(LocalizedStringKey(text)).font(.reading).foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
         case .facts(let rows, let code):
@@ -103,17 +126,13 @@ struct PanelNodeView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
         case .rows(let rows, let find):
-            RowsView(rows: rows, find: find, openAt: on.push)
+            RowsView(on: on, rows: rows, find: find)
         case .diff(let diff):
             LazyVStack(spacing: 0) { DiffLines(diff: diff) }
         case .code(let lines, let line):
             CodeLines(lines: lines, targetLine: line)
         case .buttons(let buttons):
-            Wrapping(gap: 10) {
-                ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
-                    PanelButtonView(on: on, button: button)
-                }
-            }
+            PanelButtonsView(on: on, buttons: buttons)
         case .bars(let label, let values, let first, let last):
             Panel {
                 VStack(alignment: .leading, spacing: 10) {
@@ -166,92 +185,35 @@ struct PanelNodeView: View {
             }
             .padding(.vertical, 24)
         case .picture(let path, let name, let mark):
-            PanelPicture(on: on, path: path, name: name, mark: mark, isAlone: false).id([on.thread, path])
+            PanelPicture(on: on, path: path, name: name, mark: mark, isAlone: false).id([on.place.thread, path])
+        case .pick(let pick):
+            PanelPickView(on: on, pick: pick)
+        case .shares(let shares):
+            PanelShares(shares: shares)
+        case .table(let head, let rows):
+            PanelTable(head: head, rows: rows)
         case .unfolds, .unsupported:
             Text("Open this in meh on your computer.")
                 .font(.control)
                 .foregroundStyle(look.quiet)
         }
     }
-}
 
-private struct Wrapping: SwiftUI.Layout {
-    let gap: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let all = places(subviews, within: proposal.width ?? .infinity)
-        return CGSize(width: all.map(\.maxX).max() ?? 0, height: all.map(\.maxY).max() ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (view, its) in zip(subviews, places(subviews, within: bounds.width)) {
-            view.place(at: CGPoint(x: bounds.minX + its.minX, y: bounds.minY + its.minY), proposal: .init(its.size))
+    private static func between(_ before: PanelNode, _ next: PanelNode) -> CGFloat {
+        switch (before, next) {
+        case (_, .heading): 24
+        case (.heading, _): 12
+        case (_, .quiet): 10
+        default: 14
         }
-    }
-
-    private func places(_ subviews: Subviews, within width: CGFloat) -> [CGRect] {
-        var (x, y, tallest) = (CGFloat.zero, CGFloat.zero, CGFloat.zero)
-        return subviews.map { view in
-            let ideal = view.sizeThatFits(.unspecified)
-            let size = ideal.width > width ? view.sizeThatFits(.init(width: width, height: nil)) : ideal
-            if x > 0, x + size.width > width { (x, y, tallest) = (0, y + tallest + gap, 0) }
-            defer { (x, tallest) = (x + size.width + gap, max(tallest, size.height)) }
-            return CGRect(origin: CGPoint(x: x, y: y), size: size)
-        }
-    }
-}
-
-struct PanelButtonView: View {
-    let on: OnPanel
-    let button: PanelButton
-    var isWide = false
-    @Environment(Gateway.self) private var gateway
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        PlainButton(words: button.label, isMain: button.primary, isWide: isWide, action: press)
-            .disabled(button.link == nil && gateway.looks.clicking == on.panel)
-    }
-
-    private func press() {
-        if let link = button.link {
-            if let url = URL(string: link) { openURL(url) }
-            return
-        }
-        guard let action = button.action, let from = on.from else { return }
-        let click = PanelClick(on: on, from: from, action: action)
-        if button.ask == nil, button.confirm == nil {
-            click.goes(through: gateway)
-        } else {
-            on.asks(PanelQuestion(button: button, click: click))
-        }
-    }
-}
-
-struct AsksPanelQuestion: ViewModifier {
-    @Binding var question: PanelQuestion?
-    @Binding var typed: String
-    @Environment(Gateway.self) private var gateway
-
-    func body(content: Content) -> some View {
-        let isAsking = Binding(get: { question != nil }, set: { if !$0 { question = nil } })
-        content
-            .alert(question?.words ?? "", isPresented: isAsking, presenting: question) { asked in
-                if let ask = asked.button.ask { TextField(ask.label, text: $typed).named(ask.label) }
-                Button(asked.button.label) {
-                    asked.click.goes(through: gateway, typed: asked.button.ask == nil ? nil : typed)
-                }
-                Button("Cancel", role: .cancel) {}
-            }
     }
 }
 
 private struct RowsView: View {
+    let on: OnPanel
     let rows: [PanelRow]
     let find: String?
-    let openAt: (String) -> Void
     @State private var query = ""
-    @Environment(\.look) private var look
 
     private var shown: [PanelRow] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -269,67 +231,17 @@ private struct RowsView: View {
             }
             LazyVStack(spacing: 2) {
                 ForEach(Array(shown.enumerated()), id: \.offset) { _, row in
-                    rowView(row)
+                    PanelRowView(on: on, row: row)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
         }
+        .onAppear(perform: tapsForShot)
     }
 
-    @ViewBuilder
-    private func rowView(_ row: PanelRow) -> some View {
-        let body = Panel {
-            HStack(spacing: 10) {
-                if let icon = row.icon {
-                    Icon(name: icon.asset, size: 15)
-                        .foregroundStyle(iconColour(icon))
-                        .frame(width: 18)
-                        .accessibilityHidden(icon.says == nil)
-                        .accessibilityLabel(icon.says ?? "")
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title)
-                        .font(row.mono ? .code : .sans(Size.control, .medium))
-                        .foregroundStyle(look.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if !row.detail.isEmpty {
-                        Text(row.detail)
-                            .font(.note)
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(1)
-                    }
-                    if let text = row.body, !text.isEmpty {
-                        Text(text)
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 8)
-                if let counts = row.counts { Counts(of: [counts]).font(.mono(Size.note)) }
-                if row.open != nil {
-                    Icon(name: "chevron-left", size: 13)
-                        .foregroundStyle(look.quiet)
-                        .rotationEffect(.degrees(180))
-                }
-            }
-            .padding(.leading, CGFloat(row.indent) * 14)
-        }
-        if let target = row.open {
-            Button { openAt(target) } label: { body }
-                .buttonStyle(Press())
-                .named(row.title)
-        } else {
-            body
-        }
-    }
-
-    private func iconColour(_ icon: PanelIcon) -> Color {
-        switch icon {
-        case .passed: look.open
-        case .failed: look.failed
-        default: look.quiet
+    private func tapsForShot() {
+        for row in rows where !row.isAPick {
+            if let opens = on.follows(row), ShotMarks.taps(row.thread == nil ? "step" : "thread") { return opens() }
         }
     }
 }

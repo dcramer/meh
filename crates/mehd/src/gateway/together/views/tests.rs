@@ -531,7 +531,8 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
     };
     let before = settings().await;
     assert_eq!(says(before.clone()), "Sign in");
-    assert!(page().await.is_err());
+    let why = page().await.unwrap_err().to_string();
+    assert!(why.contains("sign in first"), "{why}");
     acme.signs_in().await;
     acme.says("https://acme.dev/things", 200, None, json!([7]));
     let after = settings().await;

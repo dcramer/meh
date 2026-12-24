@@ -53,6 +53,32 @@ struct PanelButton: Decodable, Equatable, Sendable {
     let ask: Ask?
 }
 
+struct TrendPoint: Decodable, Equatable, Sendable {
+    let share: Double?
+    let says: String
+}
+
+struct PanelShare: Decodable, Equatable, Sendable {
+    let label: String
+    let says: String
+    let share: Double?
+}
+
+struct PickLine: Decodable, Equatable, Sendable {
+    let name: String
+    let mark: ChoiceMark
+    let isChosen: Bool
+    let opens: String?
+    let does: String?
+}
+
+struct PanelPick: Decodable, Equatable, Sendable {
+    let label: String
+    let detail: String?
+    let says: String
+    let lines: [PickLine]
+}
+
 struct PanelRow: Decodable, Equatable, Sendable {
     let icon: PanelIcon?
     let title: String
@@ -62,9 +88,17 @@ struct PanelRow: Decodable, Equatable, Sendable {
     let body: String?
     let indent: Int
     let open: String?
+    let isAPick: Bool
+    let thread: String?
+    let state: RowState?
+    let working: Bool
+    let says: String
+    let trend: [TrendPoint]
+    let last: Int
+    let buttons: [PanelButton]
 
     private enum CodingKeys: String, CodingKey {
-        case icon, title, mono, detail, counts, body, indent, open
+        case icon, title, mono, detail, counts, body, indent, open, isAPick, thread, state, working, says, trend, last, buttons
     }
 
     init(from decoder: Decoder) throws {
@@ -77,6 +111,14 @@ struct PanelRow: Decodable, Equatable, Sendable {
         body = try container.decodeIfPresent(String.self, forKey: .body)
         indent = try container.decodeIfPresent(Int.self, forKey: .indent) ?? 0
         open = try container.decodeIfPresent(String.self, forKey: .open)
+        isAPick = try container.decodeIfPresent(Bool.self, forKey: .isAPick) ?? false
+        thread = try container.decodeIfPresent(String.self, forKey: .thread)
+        state = try container.decodeIfPresent(RowState.self, forKey: .state)
+        working = try container.decodeIfPresent(Bool.self, forKey: .working) ?? false
+        says = try container.decodeIfPresent(String.self, forKey: .says) ?? ""
+        trend = try container.decodeIfPresent([TrendPoint].self, forKey: .trend) ?? []
+        last = try container.decodeIfPresent(Int.self, forKey: .last) ?? 0
+        buttons = try container.decodeIfPresent([PanelButton].self, forKey: .buttons) ?? []
     }
 }
 
@@ -96,6 +138,9 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     case nothing(title: String, text: String, button: PanelButton?)
     case unfolds(rows: [PanelRow], find: String?, most: Int)
     case picture(path: String, name: String, mark: String)
+    case pick(PanelPick)
+    case shares([PanelShare])
+    case table(head: [String], rows: [[String]])
     case unsupported
 
     var unfolds: Bool {
@@ -103,7 +148,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case view, children, text, rows, code, find, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most
+        case view, children, text, rows, code, find, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most, shares, head
     }
 
     init(from decoder: Decoder) throws {
@@ -168,6 +213,15 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
                 path: try c.decodeIfPresent(String.self, forKey: .path) ?? "",
                 name: try c.decodeIfPresent(String.self, forKey: .name) ?? "",
                 mark: try c.decodeIfPresent(String.self, forKey: .mark) ?? ""
+            )
+        case "pick":
+            self = .pick(try PanelPick(from: decoder))
+        case "shares":
+            self = .shares(try c.decodeIfPresent([PanelShare].self, forKey: .shares) ?? [])
+        case "table":
+            self = .table(
+                head: try c.decodeIfPresent([String].self, forKey: .head) ?? [],
+                rows: try c.decodeIfPresent([[String]].self, forKey: .rows) ?? []
             )
         default:
             self = .unsupported

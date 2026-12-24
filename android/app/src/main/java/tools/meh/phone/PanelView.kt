@@ -2,6 +2,7 @@ package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -61,14 +62,14 @@ private fun PanelPages(
 
     fun back() {
         focus.clearFocus()
-        pages.removeState(page)
+        pages.removeState(trail.looking?.now?.number ?: page)
         trail.back()
     }
 
     BackHandler { back() }
     val around = AroundPanel(trail.expanded, expand, if (page == "list") null else ::back, trail::closePanel)
     val (one, looking) = panel.one to trail.looking
-    if (looking != null) return LookPage(gateway, thread, trail, looking, page, pages, around)
+    if (looking != null) return LookPage(gateway, trail, looking, pages, around)
     pages.SaveableStateProvider(page) {
         Box(Modifier.fillMaxSize().comesIn()) {
             when {
@@ -94,59 +95,125 @@ private fun Modifier.comesIn(): Modifier {
 
 @Composable
 private fun LookPage(
-    gateway: Gateway, thread: String, trail: Trail, looking: Looking, page: String, pages: SaveableStateHolder,
-    around: AroundPanel
+    gateway: Gateway, trail: Trail, looking: Looking, pages: SaveableStateHolder, around: AroundPanel
+) {
+    LooksAt(gateway, looking, pages, trail::looks, trail::lists, around.back, trail::open) { shown, _, push ->
+        val title = shown?.str("title") ?: trail.panel?.one?.str("name").orEmpty()
+        val sum = shown?.obj("sum")
+        val subtitle = shown?.str("subtitle").orEmpty().ifEmpty { sum?.str("says").orEmpty() }
+        val path = shown?.str("saves").orEmpty()
+        val save = { gateway.ask("save_file", "thread" to looking.where.thread, "path" to path) }.takeIf { path.isNotEmpty() }
+        PanelHeader(around, title, subtitle, save, sum?.counts())
+        val search = shown?.obj("search")
+        if (search != null) FindField(search, looking.now.typed, shown.str("first"), push) { words ->
+            trail.looks { it.finds(words) }
+        }
+    }
+}
+
+@Composable
+fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
+    val looking = trail.page ?: return
+    val focus = LocalFocusManager.current
+    val pages = rememberSaveableStateHolder()
+    val back: (() -> Unit)? = if (looking.steps.size == 1) null else {
+        {
+            focus.clearFocus()
+            pages.removeState(looking.now.number)
+            trail.looksInPage { it.back() ?: it }
+        }
+    }
+    BackHandler(back != null && !LocalCovered.current) { back?.invoke() }
+    BoxWithConstraints(Modifier.fillMaxSize().background(LocalLook.current.ink)) {
+        val margin = ReadingColumn.within(maxWidth).margin
+        val column = Modifier.widthIn(max = 640.dp).padding(horizontal = margin - ReadingColumn.narrow.margin)
+        LooksAt(
+            gateway, looking, pages, trail::looksInPage, trail::leave, back, trail::opensFromPage, column
+        ) { shown, on, _ ->
+            val name = shown?.str("title").orEmpty()
+            SettingsBar(name, back, shown?.str("subtitle").orEmpty(), showSidebar)
+            val picks = shown?.rows("picks").orEmpty()
+            if (picks.isNotEmpty()) {
+                PickRow(on, picks, column.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LooksAt(
+    gateway: Gateway, looking: Looking, pages: SaveableStateHolder, change: ((Looking) -> Looking) -> Unit,
+    leave: () -> Unit, back: (() -> Unit)?, open: (String) -> Unit, inside: Modifier = Modifier,
+    above: @Composable ColumnScope.(JSONObject?, OnPanel, (String) -> Unit) -> Unit
 ) {
     val focus = LocalFocusManager.current
-    val (panel, at) = looking.panel to looking.at
-    val unfoldsAt = looking.unfoldsAt
-    var question by remember(page) { mutableStateOf<Question?>(null) }
-    val shown = gateway.look(panel, at)
-    DisposableEffect(thread) { onDispose { gateway.looksAway() } }
-    LaunchedEffect(gateway.gonePanel) { if (gateway.gonePanel == panel) trail.lists() }
+    val (where, step) = looking.where to looking.now
+    val shown = gateway.look(step)
+    var question by remember(step.number) { mutableStateOf<Question?>(null) }
+    val menu = remember(step.number) { PickMenu() }
+    DisposableEffect(where) { onDispose { gateway.looksAway(where) } }
+    LaunchedEffect(gateway.old) {
+        val old = gateway.old ?: return@LaunchedEffect
+        gateway.old = null
+        if (old.bool("is_gone")) leave() else change { it.startsOver() }
+    }
+    val since = shown?.str("since").orEmpty()
+    LaunchedEffect(since) { if (since.isNotEmpty()) change { it.copy(since = since) } }
     val goesOnTo = shown?.str("goes_on_to").orEmpty()
-    val goesOn = goesOnTo.isNotEmpty() && goesOnTo == unfoldsAt
-    LaunchedEffect(goesOn) { if (goesOn) trail.looks { it.goesOnTo(goesOnTo) } }
+    val goesOn = goesOnTo.isNotEmpty() && goesOnTo == step.asked
+    LaunchedEffect(goesOn) { if (goesOn) change { it.goesOnTo(goesOnTo) } }
     question?.let { QuestionDialog(gateway, it) { question = null } }
 
-    pages.SaveableStateProvider(page) {
-        fun looks(again: Boolean = false) = gateway.looksAt(thread, looking, again)
-        LaunchedEffect(thread, looking.onScreen, unfoldsAt, looking.typedAt) { looks() }
+    pages.SaveableStateProvider(step.number) {
+        fun looks(again: Boolean = false) = gateway.looksAt(looking, again)
+        LaunchedEffect(step.at, step.onScreen, step.asked, step.typed) { looks() }
         DisposableEffect(Unit) {
             gateway.panelReady = false
             onDispose { gateway.panelReady = false }
         }
-        Column(Modifier.fillMaxSize().comesIn()) {
-            val title = shown?.str("title") ?: trail.panel?.one?.str("name").orEmpty()
-            val sum = shown?.obj("sum")
-            val subtitle = shown?.str("subtitle").orEmpty().ifEmpty { sum?.str("says").orEmpty() }
-            val path = shown?.str("saves").orEmpty()
-            val save = { gateway.ask("save_file", "thread" to thread, "path" to path) }.takeIf { path.isNotEmpty() }
-            PanelHeader(around, title, subtitle, save, sum?.counts())
-            fun push(next: String) {
-                focus.clearFocus()
-                if (looking.isBehind(next)) around.back?.invoke() else trail.looks { it.pushes(next) }
-            }
-            val search = shown?.obj("search")
-            if (search != null) FindField(search, looking.typedAt, shown?.str("first").orEmpty(), ::push) { words ->
-                trail.looks { it.finds(words) }
-            }
-            val view = shown?.obj("view")
-            val trouble = shown?.str("trouble").orEmpty()
-            when {
-                view != null -> {
-                    val on = OnPanel(
-                        gateway, thread, panel, at, shown.str("from"), { question = it }, { looks(again = true) }, ::push
-                    )
-                    key(search?.str("typed")) {
-                        PanelContent(on, view, looking) { trail.looks { its -> its.unfolds(it) } }
+        fun goes(next: (Looking) -> Looking) =
+            change { if (it.now.number == step.number && it.now.at == step.at) next(it) else it }
+        fun push(next: String) {
+            focus.clearFocus()
+            if (back != null && looking.isBehind(next)) back() else goes { it.pushes(next) }
+        }
+        val waits = shown != null && (shown.bool("waits") || shown.str("at") != step.at)
+        val trouble = shown?.str("trouble").orEmpty()
+        val on = OnPanel(
+            gateway, where, step.at, shown?.str("from").orEmpty(), menu, waits, trouble.isNotEmpty(),
+            asks = { question = it },
+            again = { looks(again = true) },
+            pick = { at -> if (Step.plain(at) == step.at) looks(again = true) else goes { it.picks(Step.plain(at)) } },
+            push = ::push,
+            open = open
+        )
+        val drawn = remember { arrayOf(step.at) }
+        if (shown != null && !waits) drawn[0] = shown.str("at")
+        WithPicks(menu) {
+            Column(Modifier.fillMaxSize().comesIn(), horizontalAlignment = Alignment.CenterHorizontally) {
+                above(shown, on, ::push)
+                val view = shown?.obj("view")
+                val opacity by animateFloatAsState(
+                    if (shown?.bool("is_old") == true) 0.5f else 1f,
+                    tween(if (LocalStill.current) 0 else Motion.quick, easing = Motion.curve)
+                )
+                Box(inside.fillMaxWidth().graphicsLayer { alpha = opacity }) {
+                    when {
+                        trouble.isNotEmpty() -> {
+                            Column {
+                                if (view != null) Box(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
+                                    PanelNode(on, view)
+                                }
+                                PanelFailure(trouble, on.again)
+                            }
+                            SideEffect { gateway.panelReady = true }
+                        }
+                        view != null -> key(shown.obj("search")?.str("typed"), drawn[0]) {
+                            PanelContent(on, view, step) { all -> change { it.unfolds(all) } }
+                        }
+                        shown?.bool("is_loading") == true -> PanelLoading()
                     }
                 }
-                trouble.isNotEmpty() -> {
-                    PanelFailure(trouble) { looks(again = true) }
-                    SideEffect { gateway.panelReady = true }
-                }
-                shown?.bool("is_loading") == true -> PanelLoading()
             }
         }
     }

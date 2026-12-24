@@ -5,6 +5,7 @@ use meh_client::{
     extensions::Pages,
     notifications::{self, History, Line, Security},
     now_ms,
+    overview::icon_or_puzzle,
     pleasantries::{Moment, say},
     project_name,
     pull_request::Together,
@@ -65,16 +66,23 @@ pub fn icon(index: &Index, device: DeviceId) -> &'static str {
 }
 
 pub fn found(index: &Index, typed: &str, looking: &search::Looking, now: u64) -> Value {
-    let opens = |of| place(of).is_some();
-    let groups = search::groups_of(index, typed, looking, &Pages::default(), now, opens);
+    let pages = match typed.trim().is_empty() {
+        true => Pages::default(),
+        false => Pages::of(index, None),
+    };
+    let opens = |of| place(of, &pages).is_some();
+    let groups = search::groups_of(index, typed, looking, &pages, now, opens);
     let groups = groups.into_iter().map(|group| {
-        let found = group.found.into_iter().map(one_found);
+        let found = group
+            .found
+            .into_iter()
+            .map(|found| one_found(found, &pages));
         json!({"name": group.name, "found": found.collect::<Vec<_>>()})
     });
     groups.collect()
 }
 
-fn place(of: sidebar::Place) -> Option<Value> {
+fn place(of: sidebar::Place, pages: &Pages) -> Option<Value> {
     use sidebar::Page;
     Some(match of {
         sidebar::Place::Thread(thread) => json!({"thread": thread}),
@@ -86,13 +94,18 @@ fn place(of: sidebar::Place) -> Option<Value> {
         }
         sidebar::Place::Profile(id) => json!({"profile": id}),
         sidebar::Place::Notifications => json!({"notifications": true}),
+        sidebar::Place::Extension(project, id) => {
+            json!({"page": pages.get(id)?.extension, "project": project})
+        }
+        sidebar::Place::PageOfAccount(id) => json!({"page": id}),
         _ => return None,
     })
 }
 
-fn one_found(found: search::Found) -> Value {
-    let place = place(found.place);
-    let (title, icon) = (found.title, found.icon);
+fn one_found(found: search::Found, pages: &Pages) -> Value {
+    let place = place(found.place, pages);
+    let icon = found.icon.as_deref().map(icon_or_puzzle);
+    let title = found.title;
     match found.is {
         search::Is::Elsewhere { kind } => {
             json!({"place": place, "title": title, "icon": icon, "detail": kind})
@@ -335,14 +348,15 @@ pub fn build(
 mod tests {
     use super::*;
     use meh_client::board::Stores;
-    use meh_link::api::{Listed, States, WorkerInfo, profiles::ProfileState};
+    use meh_link::api::{Listed, States, WorkerInfo, profiles::ProfileState, views::Inside};
     use meh_proto::{
         event::PrStatus,
+        extension::{Kept, Package},
         id::{ProjectId, ThreadId},
         profile::Harness,
     };
     use meh_testing::Pretend as _;
-    use std::path::Path;
+    use std::{collections::BTreeMap, path::Path};
 
     const ICONS: &str = "../../ios/Meh/Assets.xcassets/Icons";
 
@@ -584,7 +598,7 @@ mod tests {
             0,
         );
         let found = groups.iter().flat_map(|group| &group.found);
-        let places = found.filter_map(|found| found.icon);
+        let places = found.filter_map(|found| found.icon.as_deref());
         let systems = System::ALL.map(System::icon);
         let devices = [
             "smartphone",
@@ -621,6 +635,25 @@ mod tests {
         assert!(all.len() > systems.len() + devices.len());
         for icon in all {
             assert!(has_drawing(icon), "{icon} isn't in the phone's icons");
+        }
+    }
+
+    #[test]
+    fn the_phone_has_the_icon_of_every_page_and_panel_we_ship() {
+        let mut state = meh_link::shared::State::default();
+        for name in meh_bundle::names() {
+            let package = Package::new(meh_bundle::manifest(name), "");
+            let kept = Kept::without_files(&package);
+            state.extensions.insert(name.to_owned(), kept);
+        }
+        let places = state.views(&BTreeMap::new());
+        let views = places
+            .into_iter()
+            .filter(|its| its.inside != Inside::Settings);
+        let icons: Vec<_> = views.map(|its| its.icon).collect();
+        assert!(!icons.is_empty());
+        for icon in icons {
+            assert!(has_drawing(&icon), "{icon} isn't in the phone's icons");
         }
     }
 

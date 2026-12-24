@@ -1,0 +1,215 @@
+use meh_client::{
+    board::Board,
+    query::{Fresh, LiveQuery, Shows},
+    views,
+};
+use meh_link::api::{
+    Index,
+    views::{Inside, LookAtPage, LookAtPanel, Looked, PageOf, Place, Saw},
+};
+use meh_proto::{
+    id::{ProjectId, ThreadId},
+    ui::View,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Where {
+    Panel {
+        thread: ThreadId,
+        panel: String,
+    },
+    Page {
+        page: String,
+        #[serde(default)]
+        project: Option<ProjectId>,
+    },
+}
+
+impl Where {
+    pub fn thread(&self) -> Option<ThreadId> {
+        match self {
+            Self::Panel { thread, .. } => Some(*thread),
+            Self::Page { .. } => None,
+        }
+    }
+
+    pub fn is_a_page(&self) -> bool {
+        matches!(self, Self::Page { .. })
+    }
+
+    pub fn place<'a>(&self, index: &'a Index) -> Option<&'a Place> {
+        match self {
+            Self::Panel { panel, .. } => views::place(index, panel, Inside::Thread),
+            Self::Page {
+                page,
+                project: None,
+            } => views::place(index, page, Inside::Account),
+            Self::Page {
+                page,
+                project: Some(project),
+            } => {
+                let is_there = index.state.projects.contains_key(project);
+                views::place(index, page, Inside::Project).filter(|_| is_there)
+            }
+        }
+    }
+}
+
+enum Look {
+    Panel(LiveQuery<LookAtPanel>),
+    Page(LiveQuery<LookAtPage>),
+}
+
+impl Look {
+    fn at(&self) -> Option<&Value> {
+        match self {
+            Self::Panel(look) => look.of().at.as_ref(),
+            Self::Page(look) => look.of().at.as_ref(),
+        }
+    }
+
+    fn new(board: &Board, on: &Where, at: Option<Value>) -> Self {
+        match on.clone() {
+            Where::Panel { thread, panel } => {
+                Self::Panel(board.shows(LookAtPanel { thread, panel, at }))
+            }
+            Where::Page { page, project } => Self::Page(board.shows(LookAtPage {
+                extension: page,
+                of: project.map_or(PageOf::Account, |project| PageOf::Project { project }),
+                at,
+            })),
+        }
+    }
+
+    fn turns_to(&mut self, at: Option<Value>) {
+        match self {
+            Self::Panel(look) => look.turns_to(LookAtPanel {
+                at,
+                ..look.of().clone()
+            }),
+            Self::Page(look) => look.turns_to(LookAtPage {
+                at,
+                ..look.of().clone()
+            }),
+        }
+    }
+
+    fn now(&self) -> Shows<Looked> {
+        match self {
+            Self::Panel(look) => look.now(),
+            Self::Page(look) => look.now(),
+        }
+    }
+
+    fn without_drawing(&self) -> Shows<Looked> {
+        match self {
+            Self::Panel(look) => look.without_drawing(),
+            Self::Page(look) => look.without_drawing(),
+        }
+    }
+
+    fn asks_again(&self) {
+        match self {
+            Self::Panel(look) => look.asks_again(),
+            Self::Page(look) => look.asks_again(),
+        }
+    }
+}
+
+struct Good {
+    at: Option<Value>,
+    looked: Arc<Looked>,
+}
+
+#[derive(Default)]
+pub struct Step {
+    look: Option<Look>,
+    good: Option<Good>,
+}
+
+pub enum Now {
+    Here(Arc<Looked>),
+    Picked {
+        before: Arc<Looked>,
+        at: Value,
+        is_slow: bool,
+    },
+    NotYet {
+        is_slow: bool,
+    },
+    Failed {
+        before: Option<Arc<Looked>>,
+        why: String,
+    },
+}
+
+pub fn view_of(looked: &Looked) -> Option<&View> {
+    match &looked.is {
+        Saw::View(view) => Some(view),
+        Saw::Failed(_) => None,
+    }
+}
+
+impl Step {
+    pub fn looks(&mut self, board: &Board, on: &Where, at: Option<Value>) {
+        match &mut self.look {
+            Some(look) if look.at() == at.as_ref() => {}
+            Some(look) => look.turns_to(at),
+            look => *look = Some(Look::new(board, on, at)),
+        }
+    }
+
+    pub fn looks_away(&mut self) {
+        self.look = None;
+    }
+
+    pub fn forgets(&mut self) {
+        self.good = None;
+    }
+
+    pub fn asks_again(&self) {
+        self.look.iter().for_each(Look::asks_again);
+    }
+
+    pub fn here(&self) -> Option<Arc<Looked>> {
+        self.look.as_ref()?.without_drawing().here().cloned()
+    }
+
+    pub fn now(&mut self) -> Now {
+        let Some(look) = &self.look else {
+            return Now::NotYet { is_slow: false };
+        };
+        let (at, now) = (look.at().cloned(), look.now());
+        let (is_slow, was_failed) = match now {
+            Shows::Here { answer, is } => match &answer.is {
+                Saw::View(_) => {
+                    let looked = answer.clone();
+                    self.good = Some(Good { at, looked });
+                    return Now::Here(answer);
+                }
+                Saw::Failed(_) if is == Fresh::Coming => (true, true),
+                Saw::Failed(why) => return self.failed(why.clone()),
+            },
+            Shows::Not { why } => return self.failed(why),
+            Shows::Before { is_slow, .. } | Shows::NotYet { is_slow } => (is_slow, false),
+        };
+        match &self.good {
+            None => Now::NotYet { is_slow },
+            Some(good) if good.at == at && !was_failed => Now::Here(good.looked.clone()),
+            Some(good) => Now::Picked {
+                before: good.looked.clone(),
+                at: at.unwrap_or_default(),
+                is_slow,
+            },
+        }
+    }
+
+    fn failed(&self, why: String) -> Now {
+        let before = self.good.as_ref().map(|good| good.looked.clone());
+        Now::Failed { before, why }
+    }
+}

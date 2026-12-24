@@ -92,7 +92,7 @@ final class Choosing {
 @MainActor
 private struct ChoiceCard: @MainActor Identifiable {
     static let width: CGFloat = 290
-    static let row: CGFloat = 46
+    static let row = ChoiceRow.height
     static let line: CGFloat = 11
     static let around: CGFloat = 6
 

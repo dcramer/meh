@@ -65,7 +65,10 @@ use meh_link::{
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
-        views::{ClickInPanel, Clicked, Did, GetPanels, LookAtPanel, NoteOpened, WaitForViews},
+        views::{
+            ClickInPanel, Clicked, Did, GetPanels, LookAtPage, LookAtPanel, NoteOpened,
+            WaitForViews,
+        },
         whats_new::SeeInPanel,
     },
     archived::archived,
@@ -122,6 +125,7 @@ struct World {
     clock_ms: u64,
     news: Vec<UnboundedSender<Told>>,
     thread_news: HashMap<ThreadId, Vec<UnboundedSender<ThreadNews>>>,
+    has_failed: bool,
 }
 
 impl World {
@@ -141,6 +145,7 @@ impl World {
             clock_ms: seed.now_ms,
             news: vec![],
             thread_news: HashMap::new(),
+            has_failed: false,
         }
     }
 
@@ -829,6 +834,22 @@ impl Mock {
             meh_link::api::notifications::SayHere::NAME
             | meh_link::api::notifications::SayWhatRings::NAME
             | meh_link::api::notifications::RegisterPush::NAME => reply(&()),
+            LookAtPage::NAME => {
+                let LookAtPage { at, .. } = parse(body)?;
+                let at = at.as_ref();
+                if views::signs_in_elsewhere(at) {
+                    let now_ms = self.advance_clock(&mut world);
+                    views::signs_in(&mut world.index, now_ms);
+                    let index = Box::new(world.index.clone());
+                    world.broadcast(Told::News(News::All { index }));
+                }
+                let fails = views::fails_once(at) && !world.has_failed;
+                world.has_failed = fails;
+                reply(&match fails {
+                    true => views::fails(&world.index),
+                    false => views::look_at_page(&world.index, &world.threads, at),
+                })
+            }
             StartThread::NAME => {
                 drop(world);
                 self.start(parse(body)?)
@@ -1196,8 +1217,14 @@ impl Fake for Mock {
         if name == GetAccounts::NAME && self.scenario() == Scenario::Accounts {
             return self.finds_accounts(body);
         }
+        let takes = views::takes(name, &body);
         let answer = self.handle_ask(name, body);
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            if let Some(takes) = takes {
+                tokio::time::sleep(takes).await;
+            }
+            answer
+        })
     }
 
     fn file(&self, name: &'static str, _: Value) -> BoxFuture<Result<File, ClientError>> {

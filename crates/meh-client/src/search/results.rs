@@ -30,7 +30,7 @@ pub struct Group {
 pub struct Found {
     pub place: Place,
     pub title: String,
-    pub icon: Option<&'static str>,
+    pub icon: Option<String>,
     pub is: Is,
 }
 
@@ -186,7 +186,7 @@ pub(super) fn found_thread(
     Found {
         place: Place::Thread(id),
         title: summary.title.clone(),
-        icon: is_archived.then_some("archive"),
+        icon: is_archived.then(|| "archive".to_owned()),
         is: Is::Thread(Thread {
             within: looking
                 .knows(index)
@@ -211,7 +211,7 @@ fn elsewhere(index: &Index, place: Place, kind: &str) -> Found {
     Found {
         place,
         title: name(index, place),
-        icon: place.icon(index),
+        icon: place.icon(index).map(str::to_owned),
         is: Is::Elsewhere { kind: kind.into() },
     }
 }
@@ -220,7 +220,7 @@ fn of_a_project(index: &Index, project: ProjectId, page: &Page) -> Found {
     Found {
         place: Place::Extension(project, page.id),
         title: page.name.clone(),
-        icon: Some(page.icon),
+        icon: Some(page.icon.clone()),
         is: Is::Elsewhere {
             kind: project_name(index, project),
         },
@@ -231,7 +231,7 @@ fn of_an_account(page: &PageOfAccount) -> Found {
     Found {
         place: Place::PageOfAccount(page.id),
         title: page.name.clone(),
-        icon: Some(page.icon),
+        icon: Some(page.icon.clone()),
         is: Is::Elsewhere {
             kind: page.by.clone(),
         },

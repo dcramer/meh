@@ -18,7 +18,7 @@ struct OverviewPage: View {
                     ListRow(
                         icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
                         hasFailed: its.failed
-                    ) { open.path = [.look(PanelPage.Look(panel: its.panel, name: its.name))] }
+                    ) { open.looking = Looking(on: Where(thread: open.thread, panel: its.panel), name: its.name) }
                 }
                 if let shown, !shown.live.isEmpty || !shown.things.isEmpty {
                     Text(shown.from)

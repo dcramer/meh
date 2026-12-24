@@ -1,4 +1,4 @@
-use crate::{compose, sidebar::Place};
+use crate::{compose, sidebar::Place, views::places};
 use meh_link::{
     api::{Index, views::Inside},
     shared::State,
@@ -22,7 +22,7 @@ pub struct Page {
     pub id: Id,
     pub extension: ExtensionId,
     pub name: String,
-    pub icon: &'static str,
+    pub icon: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub struct PageOfAccount {
     pub id: ExtensionId,
     pub by: String,
     pub name: String,
-    pub icon: &'static str,
+    pub icon: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -41,6 +41,30 @@ pub struct Pages {
 }
 
 impl Pages {
+    pub fn of(index: &Index, here: Option<ProjectId>) -> Self {
+        let of_accounts = places(index, Inside::Account).filter_map(|its| {
+            Some(PageOfAccount {
+                id: its.extension.parse().ok()?,
+                by: index.state.extension_name(&its.extension),
+                name: its.name.clone(),
+                icon: its.icon.clone(),
+            })
+        });
+        let all = places(index, Inside::Project).filter_map(|its| {
+            Some(Page {
+                id: Id::of(&its.extension),
+                extension: its.extension.parse().ok()?,
+                name: its.name.clone(),
+                icon: its.icon.clone(),
+            })
+        });
+        Self {
+            all: all.collect(),
+            of_accounts: of_accounts.collect(),
+            here,
+        }
+    }
+
     pub fn get(&self, id: Id) -> Option<&Page> {
         self.all.iter().find(|page| page.id == id)
     }
@@ -56,7 +80,7 @@ pub struct Listed {
     pub place: Place,
     pub name: String,
     pub by: String,
-    pub icon: &'static str,
+    pub icon: String,
     pub is_pinned: bool,
 }
 
@@ -73,14 +97,14 @@ impl InSidebar {
         let is_real = |id: &ProjectId| state.real_projects().any(|(its, _)| its == id);
         let project = pages.here.filter(is_real).or(last.filter(is_real));
         let project = project.or_else(|| Some(compose::projects(index).first()?.id));
-        let listed = |extension: ExtensionId, place, name: &String, icon| {
+        let listed = |extension: ExtensionId, place, name: &String, icon: &String| {
             let by = state.extension_name(extension.as_str());
             Listed {
                 extension,
                 place,
                 name: name.clone(),
                 by: if by == *name { String::new() } else { by },
-                icon,
+                icon: icon.clone(),
                 is_pinned: state.pages_pinned.get(&extension) == Some(&true),
             }
         };
@@ -88,13 +112,13 @@ impl InSidebar {
         let of_accounts =
             of_accounts.filter(|its| state.has_use_for_a_page(its.id, Inside::Account));
         let of_accounts = of_accounts
-            .map(|its| listed(its.id, Place::PageOfAccount(its.id), &its.name, its.icon));
+            .map(|its| listed(its.id, Place::PageOfAccount(its.id), &its.name, &its.icon));
         let of_a_project = project.into_iter().flat_map(|project| {
             let all = pages.all.iter();
             all.map(move |its| (its, Place::Extension(project, its.id)))
         });
         let of_a_project =
-            of_a_project.map(|(its, place)| listed(its.extension, place, &its.name, its.icon));
+            of_a_project.map(|(its, place)| listed(its.extension, place, &its.name, &its.icon));
         Self {
             of_accounts: by_name(of_accounts),
             of_a_project: by_name(of_a_project),
@@ -243,13 +267,13 @@ mod tests {
                 id: Id::of("graph"),
                 extension: graph,
                 name: "Graph".to_owned(),
-                icon: "network",
+                icon: "network".to_owned(),
             }],
             of_accounts: vec![PageOfAccount {
                 id: errors,
                 by: "Acme".to_owned(),
                 name: "Errors".to_owned(),
-                icon: "bug",
+                icon: "bug".to_owned(),
             }],
             here,
         };

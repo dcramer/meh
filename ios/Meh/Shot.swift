@@ -22,6 +22,7 @@ enum Screen: String, CaseIterable, Sendable {
     case credits
     case licenses
     case notifications
+    case page
 
     var sidebarOut: Bool {
         [.sidebar, .jump].contains(self)
@@ -33,6 +34,14 @@ enum ShotMarks {
     static var answered = false
     static var showsLive = false
     static var showsLicenses = false
+    private static var tapped = false
+    static var hasTapped: Bool { Shot.asked?.taps == nil || tapped }
+
+    static func taps(_ what: String) -> Bool {
+        guard !tapped, Shot.asked?.taps == what else { return false }
+        tapped = true
+        return true
+    }
 }
 
 struct Shot: Sendable {
@@ -43,6 +52,7 @@ struct Shot: Sendable {
     let typed: String?
     let say: String?
     let panel: String?
+    let taps: String?
     let size: CGSize?
 
     static let asked: Shot? = {
@@ -60,6 +70,7 @@ struct Shot: Sendable {
                 screen: screen, scheme: scheme, file: URL(fileURLWithPath: path),
                 thread: said.string(forKey: "MehShotThread"), typed: said.string(forKey: "MehShotTyped"),
                 say: said.string(forKey: "MehShotSay"), panel: said.string(forKey: "MehShotPanel"),
+                taps: said.string(forKey: "MehShotTaps"),
                 size: said.string(forKey: "MehShotSize").flatMap(Self.size(from:)))
         #else
             return nil

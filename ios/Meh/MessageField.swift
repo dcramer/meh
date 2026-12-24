@@ -88,16 +88,8 @@ private final class WritingView: UITextView {
         let label: String
     }
 
-    fileprivate static let face = UIFont(name: "Geist-Regular", size: Size.body) ?? .systemFont(ofSize: Size.body)
-    private static let tabularFace: UIFont = {
-        let descriptor = face.fontDescriptor.addingAttributes([
-            .featureSettings: [[
-                UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
-                UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
-            ]]
-        ])
-        return UIFont(descriptor: descriptor, size: Size.body)
-    }()
+    fileprivate static let face = UIFont.sans(Size.body)
+    private static let tabularFace = UIFont.figures(Size.body)
     private static let spaceWidth = (" " as NSString).size(withAttributes: [.font: face]).width
 
     private let asking = UILabel()

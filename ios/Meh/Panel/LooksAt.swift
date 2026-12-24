@@ -1,0 +1,114 @@
+import SwiftUI
+
+struct FollowsLooks: ViewModifier {
+    @Binding var looking: Looking?
+    let onScreen: Looks.OnScreen?
+    let pages: UUID
+    let leave: () -> Void
+    @Environment(Gateway.self) private var gateway
+
+    private var shown: PanelLook? { looking.flatMap { gateway.looks.look($0.now.number) } }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: onScreen, initial: true) { _, now in
+                if let now { gateway.looks.shows(now, in: pages) } else { gateway.looks.leaves(pages) }
+            }
+            .onChange(of: gateway.looks.old) { _, old in
+                guard let old, old.on == looking?.on else { return }
+                gateway.looks.old = nil
+                withoutMoving { if old.isGone { leave() } else { looking?.startsOver() } }
+            }
+            .onChange(of: shown?.since) { _, since in
+                if let since { looking?.since = since }
+            }
+            .onChange(of: shown?.goesOnTo, initial: true) { _, next in
+                guard let next else { return }
+                withoutMoving { looking?.goesOn(to: next) }
+            }
+            .onDisappear { gateway.looks.leaves(pages) }
+    }
+}
+
+struct LooksAt<Above: View>: View {
+    private struct Drawn: Equatable {
+        let step: LookStep
+        let look: PanelLook?
+        let at: String?
+
+        var waits: Bool { look.map { $0.waits || $0.at != step.at } ?? false }
+    }
+
+    @Binding var looking: Looking?
+    let number: Int
+    let again: () -> Void
+    let open: (String) -> Void
+    var inset: CGFloat = 0
+    @ViewBuilder let above: (LookStep, PanelLook?, OnPanel) -> Above
+    @State private var last: Drawn?
+    @State private var menu = PickMenu()
+    @State private var question: PanelQuestion?
+    @Environment(Gateway.self) private var gateway
+
+    private var drawn: Drawn? {
+        guard let step = looking?.step(number) else { return last }
+        let look = gateway.looks.look(number) ?? last?.look
+        return Drawn(step: step, look: look, at: look?.waits == true ? last?.at : look?.at)
+    }
+
+    var body: some View {
+        ZStack {
+            if let drawn {
+                let on = onPanel(drawn)
+                VStack(spacing: 0) {
+                    above(drawn.step, drawn.look, on)
+                    content(drawn, on)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .opacity(drawn.look?.isOld == true ? 0.5 : 1)
+                        .follows(drawn.look?.isOld == true, Motion.quick)
+                        .padding(.horizontal, max(inset - Layout.margin, 0))
+                        .frame(maxWidth: inset > 0 ? Layout.form : nil)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityHidden(menu.pick != nil)
+        .overlay { OpenPick(menu: menu) }
+        .modifier(AsksPanelQuestion(question: $question))
+        .onChange(of: drawn, initial: true) { last = $1 }
+        .onDisappear(perform: menu.close)
+    }
+
+    private func onPanel(_ drawn: Drawn) -> OnPanel {
+        let (step, look) = (drawn.step, drawn.look)
+        return OnPanel(
+            place: looking?.on ?? Where([:]), at: step.at, from: look?.from, menu: menu, waits: drawn.waits,
+            hasFailed: look?.trouble != nil, asks: { question = $0 }, again: again,
+            pick: { next in
+                if LookStep.plain(next) == step.at { return again() }
+                looking?.picks(next, from: step)
+            },
+            push: { next in
+                Keyboard.dismiss()
+                looking?.push(next, from: step)
+            },
+            open: open)
+    }
+
+    @ViewBuilder
+    private func content(_ drawn: Drawn, _ on: OnPanel) -> some View {
+        if let look = drawn.look, let trouble = look.trouble {
+            VStack(alignment: .leading, spacing: 0) {
+                if let view = look.view { PanelNodeView(on: on, node: view).padding([.horizontal, .top], Layout.margin) }
+                PanelFailure(words: trouble, again: again).padding(Layout.margin)
+            }
+        } else if let look = drawn.look, let view = look.view {
+            PanelContent(on: on, node: view, step: drawn.step) { all in
+                looking?.changes(number) { $0.unfolded = all }
+            }
+            .id([look.search?.typed, drawn.at])
+        } else if drawn.look?.isLoading == true {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}

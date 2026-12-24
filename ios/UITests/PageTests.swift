@@ -1,0 +1,140 @@
+import XCTest
+
+final class PageTests: PhoneTests {
+    private func leaves(_ phone: Phone) {
+        if phone.hasColumns { phone.back() } else { phone.swipeBack() }
+    }
+
+    func testAnExtensionsPageKeepsItsPlaceWhileAThreadIsOpen() {
+        let phone = Phone(paired: true, mock: "typical")
+        phone.see(phone.named("Jump to anything"), "the search").tap()
+        phone.app.typeText("over time")
+        phone.tap("Over time")
+        let title = phone.app.staticTexts["Over time"].firstMatch
+        phone.shown(title, "the page")
+        phone.tap("Project")
+        phone.shown(phone.app.textFields["Search"].firstMatch, "the search of a long menu").tap()
+        phone.app.typeText("cal")
+        phone.shoot("page-menu")
+        phone.choice("calc").tap()
+        let project = phone.named("Project")
+        Phone.comes(NSPredicate(format: "value == 'calc'"), of: project, "the project you picked")
+
+        phone.tap("cargo clippy takes longer")
+        let chart = phone.shown(phone.named("Chart of cargo clippy takes longer"), "the change's chart")
+        let last = chart.value as? String
+        let from = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        let gap = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: gap, withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertEqual(chart.value as? String, "Too little on December 6", "the finger reads a day without a value")
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 200)))
+        phone.rests(chart, "the chart, after a drag down the page")
+        XCTAssertEqual(chart.value as? String, "Too little on December 6", "a drag down the page isn't for the chart")
+        gap.press(forDuration: 0.05, thenDragTo: from, withVelocity: .fast, thenHoldForDuration: 0)
+        phone.rests(chart, "the chart, which a finger to the right doesn't leave")
+        let now = chart.value as? String
+        XCTAssertTrue(now != last && now != "Too little on December 6", "the finger reads back to the right, not \(now ?? "nothing")")
+        phone.shoot("page-chart")
+        leaves(phone)
+        phone.shown(project, "the start, one step back")
+
+        let thread = phone.named("Clean up the build")
+        for _ in 0..<8 where !(thread.exists && thread.isHittable) { phone.app.swipeUp(velocity: .slow) }
+        phone.rests(thread, "a thread's row")
+        let before = thread.frame
+        thread.tap()
+        phone.shown(phone.named("Message box"), "the thread")
+        phone.shoot("page-thread")
+        phone.back()
+        phone.rests(thread, "its row, once back")
+        XCTAssertEqual(thread.frame.minY, before.minY, accuracy: 2, "the page scrolled while the thread was open")
+        thread.tap()
+        phone.shown(phone.named("Message box"), "the thread again")
+        leaves(phone)
+        phone.rests(thread, "its row, back again")
+        XCTAssertEqual(thread.frame.minY, before.minY, accuracy: 2, "the page scrolled on the way back")
+        XCTAssertEqual(project.value as? String, "calc", "what you picked")
+        phone.shoot("page-after-a-thread")
+    }
+
+    func testASecondTapDoesNothingUntilThePickIsThere() {
+        let phone = Phone(paired: true, mock: "typical")
+        phone.see(phone.named("Jump to anything"), "the search").tap()
+        phone.app.typeText("over time")
+        phone.tap("Over time")
+        phone.tap("Project")
+        phone.shown(phone.app.textFields["Search"].firstMatch, "the search of a long menu").tap()
+        phone.app.typeText("infra")
+        phone.choice("infra").tap()
+        let (project, row) = (phone.named("Project"), phone.named("cargo clippy takes longer"))
+        Phone.comes(NSPredicate(format: "value == 'infra'"), of: project, "the project you picked")
+        for (its, what) in [(phone.named("Time"), "a picker"), (row, "a row")] {
+            its.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+            XCTAssertFalse(phone.named("Close the menu").exists, "\(what) took a second tap")
+            XCTAssertFalse(phone.named("Chart of cargo clippy takes longer").exists, "\(what) took a second tap")
+        }
+        phone.shoot("page-second-tap")
+        Phone.comes(NSPredicate(format: "isEnabled == true"), of: project, "the project's page")
+        XCTAssertEqual(project.value as? String, "infra", "only the first tap counts")
+        XCTAssertEqual(phone.named("Time").value as? String, "Last 30 days", "only the first tap counts")
+    }
+
+    func testAWideTableSlidesUnderItsFirstColumn() {
+        let phone = Phone(paired: true, mock: "typical")
+        phone.openThread("Fix the session timeout banner")
+        phone.tap("Overview")
+        phone.tap("Slow requests")
+        let route = phone.app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Calls'")).firstMatch
+        phone.rests(route, "a row of the table")
+        let before = route.frame
+        func others() -> Data? {
+            let all = phone.app.screenshot().image
+            guard let picture = all.cgImage else { return nil }
+            let part = CGRect(x: before.maxX + 8, y: before.minY, width: phone.window.maxX - before.maxX - 24, height: before.height)
+            let scaled = part.applying(CGAffineTransform(scaleX: all.scale, y: all.scale))
+            return picture.cropping(to: scaled).flatMap { UIImage(cgImage: $0).pngData() }
+        }
+        let columns = others()
+        XCTAssertNotNil(columns, "the other columns have a picture")
+        phone.shoot("table")
+        let from = route.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 110, dy: 0))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -100, dy: 0)))
+        Phone.comes("the other columns never moved") { others() != columns }
+        phone.rests(route, "the row, once it slid")
+        XCTAssertEqual(route.frame.minX, before.minX, accuracy: 1, "the first column stays")
+        phone.shoot("table-slid")
+        let back = from.withOffset(CGVector(dx: -100, dy: 0))
+        back.press(forDuration: 0.05, thenDragTo: from)
+        Phone.comes("the other columns never came back") { others() == columns }
+        phone.rests(route, "the row, once it slid back")
+        XCTAssertEqual(route.frame.minX, before.minX, accuracy: 1, "sliding back doesn't leave the panel")
+        phone.shoot("table-slid-back")
+    }
+
+    func testTheConversationIsThereWhereverItsThreadIsOpenedFrom() {
+        let phone = Phone(paired: true, mock: "typical")
+        let (own, its) = (phone.page(saying: "stale timeout banner"), phone.page(saying: "Updated the CLI help output"))
+        phone.openThread("Fix the session timeout banner")
+        phone.shown(own, "the first conversation")
+        for time in ["first", "second"] {
+            phone.showSidebar()
+            phone.shown(phone.named("Jump to anything"), "the search").tap()
+            phone.app.typeText("over time")
+            phone.tap("Over time")
+            phone.tap("opus-5-5 got slower")
+            let row = phone.app.buttons.matching(NSPredicate(format: "label CONTAINS 'Clean up CLI help text' AND label CONTAINS ' runs'")).firstMatch
+            phone.rests(row, "a thread's row").tap()
+            phone.shown(its, "the conversation over the page, the \(time) time")
+            phone.shoot("over-the-page-\(time)")
+            if !phone.hasColumns {
+                phone.back()
+                phone.shown(row, "the step")
+                phone.back()
+                phone.showSidebar()
+            }
+            phone.shown(phone.row("Fix the session timeout banner"), "another thread, in the sidebar").tap()
+            phone.shown(own, "the conversation without the page, the \(time) time")
+            phone.shoot("without-the-page-\(time)")
+        }
+    }
+}

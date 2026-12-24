@@ -75,15 +75,22 @@ struct PanelLook: Decodable, Equatable, Sendable {
         let typed: String
     }
 
-    let thread: String
-    let panel: String
+    let thread: String?
+    let panel: String?
+    let page: String?
+    let project: String?
+    let step: Int?
     let at: String
+    let since: String?
     let from: String?
     let title: String
     let subtitle: String?
     let saves: String?
     let trouble: String?
     let isLoading: Bool
+    let waits: Bool
+    let isOld: Bool
+    let picks: [PanelPick]?
     let view: PanelNode?
     let sum: Sum?
     let search: Search?
@@ -95,13 +102,16 @@ struct PanelLook: Decodable, Equatable, Sendable {
 @Observable
 final class Looks {
     struct Asked: Equatable {
-        let thread: String
-        let panel: String
-        let at: String
-        let unfolded: [String]
-        let asked: String?
-        let typed: String
-        let kept: Set<String>
+        let looking: Looking
+
+        static func == (one: Self, other: Self) -> Bool {
+            (one.looking.on, one.looking.now) == (other.looking.on, other.looking.now)
+        }
+    }
+
+    struct Old: Equatable {
+        let on: Where
+        let isGone: Bool
     }
 
     enum OnScreen: Equatable {
@@ -120,25 +130,21 @@ final class Looks {
         }
     }
 
-    private struct Page: Hashable {
-        let panel: String
-        let at: String
-    }
-
-    private(set) var gone: String?
-    private(set) var clicking: String?
+    var old: Old?
+    private(set) var clicking: Where?
     var drawn: String?
     private var newIn: String?
     private var overview: Overview?
     private var things: AllThings?
     private var thing: ShownThing?
-    private var all: [Page: PanelLook] = [:]
+    private var steps: [Int: PanelLook] = [:]
+    private var files: [String: PanelLook] = [:]
     @ObservationIgnored private var showing: Set<UUID> = []
     @ObservationIgnored private var onScreen: OnScreen?
     @ObservationIgnored private weak var gateway: Gateway?
 
-    private var asked: Asked? {
-        if case .look(let asked) = onScreen { asked } else { nil }
+    private var asked: Looking? {
+        if case .look(let asked) = onScreen { asked.looking } else { nil }
     }
 
     var hasAnswered: Bool {
@@ -147,8 +153,9 @@ final class Looks {
             if words == nil { return overview(of: thread).map { !$0.things.isEmpty || $0.says != nil } ?? false }
             return things(of: thread).map { !$0.rows.isEmpty || $0.says != nil } ?? false
         case .look(let asked):
-            return ([asked.at] + asked.unfolded).allSatisfy {
-                look(asked.panel, $0).map { $0.view != nil || $0.trouble != nil } ?? false
+            let now = asked.looking.now
+            return ([look(now.number)] + now.onScreen.map(unfolded(at:))).allSatisfy {
+                $0.map { $0.view != nil || $0.trouble != nil } ?? false
             }
         case .thing(let thread, let at): return drawn == at || thing(at, in: thread)?.trouble != nil
         case .screen, nil: return false
@@ -169,9 +176,9 @@ final class Looks {
         (thing?.thread, thing?.thing) == (thread, at) ? thing : nil
     }
 
-    func look(_ panel: String, _ at: String) -> PanelLook? {
-        all[Page(panel: panel, at: at)]
-    }
+    func look(_ step: Int) -> PanelLook? { steps[step] }
+
+    func unfolded(at: String) -> PanelLook? { files[at] }
 
     func shows(_ now: OnScreen, in pages: UUID, again: Bool = false) {
         showing.insert(pages)
@@ -183,17 +190,21 @@ final class Looks {
         case .list(let thread, let words, let atLeast):
             if case .list(_, .some, _)? = before {} else if things?.words != words { things = nil }
             gateway?.tell(["ask": "list", "thread": thread, "words": words ?? NSNull(), "at_least": atLeast])
-        case .look(let now):
-            if case .look(let before)? = before, (before.thread, before.panel) == (now.thread, now.panel) {
-                let kept = now.kept.union(before.kept)
-                all = all.filter { kept.contains($0.key.at) }
+        case .look(let asked):
+            let looking = asked.looking
+            if case .look(let before)? = before, before.looking.on == looking.on {
+                let kept = looking.steps + before.looking.steps
+                let (numbers, opened) = (Set(kept.map(\.number)), Set(kept.flatMap(\.onScreen)))
+                steps = steps.filter { numbers.contains($0.key) }
+                files = files.filter { opened.contains($0.key) }
             } else {
                 forget()
             }
-            gateway?.tell([
-                "ask": "look", "thread": now.thread, "panel": now.panel, "at": now.at, "unfolded": now.unfolded,
+            let now = looking.now
+            gateway?.tell(looking.on.asks("look", [
+                "step": now.number, "at": now.at, "since": looking.since, "unfolded": now.onScreen,
                 "asked": now.asked ?? NSNull(), "typed": now.typed, "again": again,
-            ])
+            ]))
         case .thing(let thread, let at): gateway?.tell(["ask": "open_thing", "thread": thread, "thing": at])
         case .screen: break
         }
@@ -226,19 +237,17 @@ final class Looks {
     }
 
     func hear(look data: Data) {
-        guard let look = Gateway.read(PanelLook.self, from: data), look.thread == asked?.thread, look.panel == asked?.panel
-        else { return }
-        all[Page(panel: look.panel, at: look.at)] = look
+        guard let look = Gateway.read(PanelLook.self, from: data), look.on == asked?.on else { return }
+        if let step = look.step { steps[step] = look } else { files[look.at] = look }
     }
 
     func hear(old said: [String: Any]) {
-        guard let panel = said["panel"] as? String, panel == asked?.panel else { return }
-        all = [:]
-        if said["is_gone"] as? Bool == true { gone = panel }
+        guard let on = asked?.on, on == Where(said) else { return }
+        old = Old(on: on, isGone: said["is_gone"] as? Bool == true)
     }
 
     func hear(clicking said: [String: Any]) {
-        clicking = said["on"] as? Bool == true ? said["panel"] as? String : nil
+        clicking = said["on"] as? Bool == true ? Where(said) : nil
     }
 
     func leavesItsGateway() {
@@ -247,6 +256,6 @@ final class Looks {
     }
 
     private func forget() {
-        (all, gone, clicking) = ([:], nil, nil)
+        (steps, files, old, clicking) = ([:], [:], nil, nil)
     }
 }

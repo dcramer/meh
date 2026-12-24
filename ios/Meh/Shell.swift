@@ -150,8 +150,7 @@ struct Shell: View {
             gateway.panelOpen = nil
             Keyboard.dismiss()
             panelWide = false
-            let opened = OpenPanel(thread: incoming.thread, path: [incoming.page])
-            if trail.panel == nil { trail.open(opened) } else { withoutMoving { trail.open(opened) } }
+            if trail.panel == nil { trail.open(incoming.open) } else { withoutMoving { trail.open(incoming.open) } }
         }
         .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
             guard let wanted else { return }
@@ -210,10 +209,10 @@ struct Shell: View {
         }
     }
 
-    private var isPushed: Bool { !navPath.isEmpty }
+    private var isPushed: Bool { !navPath.isEmpty || !trail.abovePage.isEmpty }
 
     private func show(_ routes: [SettingsRoute]) {
-        guard isPushed || !routes.isEmpty else { return }
+        guard !navPath.isEmpty || !routes.isEmpty else { return }
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) { navPath = NavigationPath(routes) }
@@ -229,7 +228,7 @@ struct Shell: View {
     }
 
     private func popNav() {
-        if isPushed { navPath.removeLast() }
+        if !navPath.isEmpty { navPath.removeLast() }
     }
 
     @ViewBuilder
@@ -263,28 +262,47 @@ struct Shell: View {
     private func move(to place: Place) {
         Keyboard.dismiss()
         isLooking = false
-        if place == .settings, isPushed { navPath = NavigationPath() }
+        if place == .settings, !navPath.isEmpty { navPath = NavigationPath() }
         trail.go(to: place)
     }
 
+    @ViewBuilder
     private var main: some View {
+        if trail.page != nil {
+            PageStack(trail: $trail) { thread in
+                screen(of: thread) {
+                    Keyboard.dismiss()
+                    trail.backInPage()
+                }
+            }
+        } else {
+            others
+        }
+    }
+
+    private func screen(of thread: String, back: (() -> Void)? = nil) -> some View {
+        ThreadScreen(
+            thread: thread, host: host,
+            go: { trail.go(to: .thread($0)) },
+            turnPanel: turnPanel,
+            showsPanel: trail.panel != nil,
+            back: back
+        )
+    }
+
+    private var others: some View {
         NavigationStack(path: $navPath) {
             Group {
                 switch trail.place {
                 case .thread(let thread):
-                    ThreadScreen(
-                        thread: thread, host: host,
-                        go: { trail.go(to: .thread($0)) },
-                        turnPanel: turnPanel,
-                        showsPanel: trail.panel != nil
-                    )
+                    screen(of: thread)
                 case .newThread:
                     NewThreadScreen { trail.go(to: .thread($0)) }
                 case .settings, .usage, .profiles, .profile, .devices, .device, .speech, .about, .credits, .licenses:
                     SettingsScreen { navPath.append($0) }
                 case .notifications:
                     NotificationsScreen { trail.go(to: .thread($0)) }
-                case .nothing:
+                case .nothing, .page:
                     Empty { trail.go(to: .newThread) }
                 }
             }

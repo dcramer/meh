@@ -2,55 +2,77 @@ package tools.meh.phone
 
 import org.json.JSONObject
 
-data class Looking(
-    val panel: String,
-    val asked: String = "",
-    val start: String = "",
-    val stack: List<String> = emptyList(),
-    val unfolded: Map<Int, List<String>> = emptyMap(),
-    val typed: Map<Int, String> = emptyMap()
+data class Where(
+    val thread: String = "", val panel: String = "", val page: String = "", val project: String = ""
 ) {
-    val at get() = stack.lastOrNull() ?: start
-    val unfoldsAt get() = if (stack.isEmpty()) asked else ""
-    val opened get() = unfolded[stack.size]
-    val typedAt get() = typed[stack.size].orEmpty()
-    val onScreen get() = opened ?: listOf(unfoldsAt).filter { it.isNotEmpty() }
-    val kept get() = (stack + start + onScreen + unfolded.values.flatten()).toSet()
-    val page get() = "$panel/${stack.size}/$at/$unfoldsAt"
-
-    fun unfolds(all: List<String>) = copy(unfolded = unfolded + (stack.size to all))
-
-    fun finds(words: String) = copy(typed = typed + (stack.size to words))
-
-    fun pushes(next: String) = copy(stack = stack + next)
-
-    fun goesOnTo(next: String) = copy(stack = listOf(next), asked = "", unfolded = emptyMap(), typed = emptyMap())
-
-    fun isBehind(next: String) = stack.isNotEmpty() && next == (stack.dropLast(1).lastOrNull() ?: start)
-
-    fun back() = if (stack.isEmpty()) null else copy(
-        stack = stack.dropLast(1), unfolded = unfolded.filterKeys { it < stack.size },
-        typed = typed.filterKeys { it < stack.size }
-    )
-
-    fun saved() = json(
-        "panel" to panel, "asked" to asked, "stack" to stack, "start" to start,
-        "unfolded" to JSONObject(unfolded.entries.associate { (depth, all) -> "$depth" to all }),
-        "typed" to JSONObject(typed.entries.associate { (depth, words) -> "$depth" to words })
-    ).toString()
+    fun asks(what: String, vararg more: Pair<String, Any?>): JSONObject {
+        val all = listOf("thread" to thread, "panel" to panel, "page" to page, "project" to project)
+        return json("ask" to what, *all.filter { it.second.isNotEmpty() }.toTypedArray(), *more)
+    }
 
     companion object {
-        fun of(opened: JSONObject) = Looking(opened.str("panel"), opened.str("asked"), opened.str("at"))
+        fun of(said: JSONObject) = Where(said.str("thread"), said.str("panel"), said.str("page"), said.str("project"))
+    }
+}
+
+data class Step(
+    val number: Int, val at: String, val asked: String = "", val unfolded: List<String>? = null, val typed: String = ""
+) {
+    val onScreen get() = unfolded ?: listOf(asked).filter { it.isNotEmpty() }
+
+    fun saved() = json(
+        "number" to number, "at" to at, "asked" to asked, "unfolded" to unfolded, "typed" to typed
+    )
+
+    companion object {
+        private var last = 0
+
+        fun plain(at: String) = if (at == "null") "" else at
+
+        fun at(at: String = "", asked: String = "") = Step(++last, plain(at), asked)
+
+        fun restored(saved: JSONObject): Step {
+            val number = saved.getInt("number")
+            last = maxOf(last, number)
+            val unfolded = if (saved.isNull("unfolded")) null else saved.strings("unfolded")
+            return Step(number, saved.str("at"), saved.str("asked"), unfolded, saved.str("typed"))
+        }
+    }
+}
+
+data class Looking(val where: Where, val steps: List<Step> = listOf(Step.at()), val since: String = "") {
+    val now get() = steps.last()
+    val id get() = steps.first().number
+
+    private fun changes(next: (Step) -> Step) = copy(steps = steps.dropLast(1) + next(now))
+
+    fun unfolds(all: List<String>) = changes { it.copy(unfolded = all) }
+
+    fun finds(words: String) = changes { it.copy(typed = words) }
+
+    fun picks(at: String) = changes { it.copy(at = at, asked = "", unfolded = null, typed = "") }
+
+    fun pushes(next: String) = copy(steps = steps + Step.at(next))
+
+    fun goesOnTo(next: String) =
+        copy(steps = listOf(steps.first().copy(asked = "", unfolded = null, typed = ""), Step.at(next)))
+
+    fun isBehind(next: String) = steps.size > 1 && Step.plain(next) == steps[steps.lastIndex - 1].at
+
+    fun back() = if (steps.size == 1) null else copy(steps = steps.dropLast(1))
+
+    fun startsOver() = Looking(where)
+
+    fun saved() = where.asks("look", "steps" to steps.map { it.saved() }, "since" to since).toString()
+
+    companion object {
+        fun of(thread: String, opened: JSONObject) = Looking(
+            Where(thread, opened.str("panel")), listOf(Step.at(opened.str("at"), opened.str("asked")))
+        )
 
         fun restored(from: String): Looking {
             val saved = JSONObject(from)
-            val unfolded = saved.getJSONObject("unfolded")
-            val typed = saved.getJSONObject("typed")
-            return Looking(
-                saved.str("panel"), saved.str("asked"), saved.str("start"), saved.strings("stack"),
-                unfolded.keys().asSequence().associate { it.toInt() to unfolded.strings(it) },
-                typed.keys().asSequence().associate { it.toInt() to typed.str(it) }
-            )
+            return Looking(Where.of(saved), saved.rows("steps").map(Step::restored), saved.str("since"))
         }
     }
 }

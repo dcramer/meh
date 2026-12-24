@@ -1,0 +1,90 @@
+package tools.meh.phone
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+private fun JSONObject.hasField() = !isNull("ask")
+
+@Composable
+fun PanelButtons(on: OnPanel, node: JSONObject, isWide: Boolean = false) {
+    val runs = remember(node) {
+        node.rows("buttons").fold(emptyList<List<JSONObject>>()) { runs, button ->
+            val goesOn = !button.hasField() && runs.lastOrNull()?.last()?.hasField() == false
+            if (goesOn) runs.dropLast(1) + listOf(runs.last() + button) else runs + listOf(listOf(button))
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(if (isWide) 8.dp else 10.dp)) {
+        for (run in runs) when {
+            run.first().hasField() -> FieldWithButton(on, run.first())
+            isWide -> run.forEach { PanelButton(on, it, isWide = true) }
+            else -> FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                run.forEach { PanelButton(on, it) }
+            }
+        }
+    }
+}
+
+private fun OnPanel.presses(button: JSONObject, typed: String? = null, sent: () -> Unit = {}) {
+    val link = button.str("link")
+    if (link.isNotEmpty()) return gateway.ask("open_link", "url" to link)
+    if (typed?.isBlank() == true) return
+    val click = click(button.str("action"))
+    if (typed != null) click.put("typed", typed)
+    val confirm = button.str("confirm")
+    if (confirm.isNotEmpty()) return asks(Question(confirm, button.str("label"), click, sent))
+    gateway.ask(click)
+    sent()
+}
+
+@Composable
+private fun FieldWithButton(on: OnPanel, button: JSONObject) {
+    val focus = LocalFocusManager.current
+    val field = button.getJSONObject("ask")
+    val initial = field.str("initial")
+    var typed by rememberSaveable(initial) { mutableStateOf(initial) }
+    val send = {
+        on.presses(button, typed) {
+            focus.clearFocus()
+            typed = initial
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f)) {
+            FilterField(field.str("label"), typed, go = { if (!on.isBusy && !on.waits) send() }) { typed = it }
+        }
+        PanelButton(on, button, press = send)
+    }
+}
+
+@Composable
+fun PanelButton(
+    on: OnPanel, button: JSONObject, isWide: Boolean = false, press: () -> Unit = { on.presses(button) }
+) {
+    val look = LocalLook.current
+    val link = button.str("link")
+    if (link.isEmpty() && button.str("action").isEmpty()) return
+    val primary = button.bool("primary")
+    val isOn = link.isNotEmpty() || !on.isBusy
+    Box(
+        Modifier.alpha(if (isOn) 1f else 0.5f).then(if (isWide) Modifier.fillMaxWidth() else Modifier).height(Size.row)
+            .background(if (primary) look.text else look.raise2, RoundedCornerShape(Rounded.control))
+            .press(isOn && (link.isNotEmpty() || !on.waits), press).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val weight = if (isWide && primary) FontWeight.SemiBold else FontWeight.Normal
+        Text(button.str("label"), color = if (primary) look.ink else look.text, style = Type.sans(Size.control, weight))
+    }
+}

@@ -1,16 +1,20 @@
-mod drawn;
+pub mod drawn;
 pub mod large;
 pub mod overview;
+mod step;
 
-use drawn::{MOST_UNFOLDED, Pictures, read, text_of};
+use drawn::{Around as Drawing, MOST_UNFOLDED, Pictures, read, text_of};
 use meh_client::{
     board::Board,
     files::in_view::the_one_that_saves,
     query::{LiveQueries, LiveQuery, Shows},
-    views::{Clicks, needs_a_newer_gateway, place},
+    views::{Clicks, Leads, is_being_tried, needs_a_newer_gateway},
     words::sentence,
 };
-use meh_link::api::views::{ClickInPanel, Inside, LookAtPanel, Looked, Place, Saw};
+use meh_link::api::{
+    Index,
+    views::{ClickInPanel, LookAtPanel, Looked, Saw},
+};
 use meh_proto::{
     id::ThreadId,
     ui::{Asks, Search, View},
@@ -22,16 +26,21 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use step::{Now, Step, Where, view_of};
 use tokio::sync::Semaphore;
 
 const PICTURES_AT_ONCE: usize = 8;
 
 #[derive(Debug, Deserialize)]
 pub struct OnScreen {
-    thread: ThreadId,
-    panel: String,
+    #[serde(flatten)]
+    on: Where,
+    #[serde(default)]
+    step: u32,
     #[serde(default)]
     at: String,
+    #[serde(default)]
+    since: String,
     #[serde(default)]
     unfolded: Vec<String>,
     #[serde(default)]
@@ -57,12 +66,13 @@ pub struct Click {
 #[derive(Default)]
 pub struct Panel {
     on: Option<OnScreen>,
-    page: LiveQueries<LookAtPanel>,
+    step: Step,
     unfolded: LiveQueries<LookAtPanel>,
     found: Option<LiveQuery<LookAtPanel>>,
     is_held: bool,
-    told: BTreeMap<String, Told>,
-    from: String,
+    is_old: bool,
+    told: Option<Told>,
+    told_unfolded: BTreeMap<String, Told>,
     told_clicking: Option<bool>,
     turns: Turns,
     pub overview: Overview,
@@ -81,9 +91,12 @@ impl Default for Turns {
 #[derive(Default)]
 struct Told {
     looked: Option<Arc<Looked>>,
+    picked: Option<Value>,
+    is_old: bool,
     trouble: Option<String>,
     is_loading: bool,
     tried: Vec<u32>,
+    leads: Vec<Leads>,
     search: Option<Search>,
     typed: String,
 }
@@ -95,34 +108,60 @@ impl PartialEq for Told {
             (one, other) => one.is_none() && other.is_none(),
         };
         is_same
+            && self.picked == other.picked
+            && self.is_old == other.is_old
             && self.trouble == other.trouble
             && self.is_loading == other.is_loading
             && self.tried == other.tried
+            && self.leads == other.leads
             && self.search == other.search
             && self.typed == other.typed
     }
 }
 
 impl Told {
-    fn of(now: Shows<Looked>, tried: &BTreeMap<String, u32>) -> Self {
-        let (looked, trouble, is_loading) = match now {
+    fn of(now: Shows<Looked>) -> Self {
+        match now {
             Shows::Here { answer, .. } => match &answer.is {
-                Saw::View(_) => (Some(answer), None, false),
-                Saw::Failed(why) => (None, Some(sentence(why)), false),
+                Saw::View(_) => Self::shows(answer),
+                Saw::Failed(why) => Self::cant(why),
             },
-            Shows::Not { why } => (None, Some(sentence(&why)), false),
-            Shows::Before { is_slow, .. } | Shows::NotYet { is_slow } => (None, None, is_slow),
-        };
-        let mut told = Self {
-            looked,
-            trouble,
-            is_loading,
+            Shows::Not { why } => Self::cant(&why),
+            Shows::Before { is_slow, .. } | Shows::NotYet { is_slow } => Self {
+                is_loading: is_slow,
+                ..Self::default()
+            },
+        }
+    }
+
+    fn on_a_step(now: Now) -> Self {
+        match now {
+            Now::Here(looked) => Self::shows(looked),
+            Now::Picked {
+                before,
+                at,
+                is_slow,
+            } => Self {
+                picked: Some(at),
+                is_old: is_slow,
+                ..Self::shows(before)
+            },
+            Now::NotYet { is_slow } => Self {
+                is_loading: is_slow,
+                ..Self::default()
+            },
+            Now::Failed { before, why } => Self {
+                looked: before,
+                ..Self::cant(&why)
+            },
+        }
+    }
+
+    fn shows(looked: Arc<Looked>) -> Self {
+        Self {
+            looked: Some(looked),
             ..Self::default()
-        };
-        let files = told.view().map(View::files).unwrap_or_default();
-        let times = |path: &str| tried.get(path).copied().unwrap_or_default();
-        told.tried = files.into_iter().map(times).collect();
-        told
+        }
     }
 
     fn cant(why: &str) -> Self {
@@ -132,21 +171,37 @@ impl Told {
         }
     }
 
-    fn view(&self) -> Option<&View> {
-        match &self.looked.as_ref()?.is {
-            Saw::View(view) => Some(view),
-            Saw::Failed(_) => None,
+    fn with(self, index: &Index, tried: &BTreeMap<String, u32>) -> Self {
+        let files = self.view().map(View::files).unwrap_or_default();
+        let times = |path: &str| tried.get(path).copied().unwrap_or_default();
+        let tried = files.into_iter().map(times).collect();
+        let leads = self.view().map(|view| drawn::threads_of(view, index));
+        Self {
+            tried,
+            leads: leads.unwrap_or_default(),
+            ..self
         }
+    }
+
+    fn before(&self) -> Option<&View> {
+        view_of(self.looked.as_ref()?)
+    }
+
+    fn view(&self) -> Option<&View> {
+        self.before().filter(|_| self.trouble.is_none())
     }
 }
 
 impl OnScreen {
-    fn asks_for(&self, at: &str) -> LookAtPanel {
-        LookAtPanel {
-            thread: self.thread,
-            panel: self.panel.clone(),
+    fn asks_for(&self, at: &str) -> Option<LookAtPanel> {
+        let Where::Panel { thread, panel } = &self.on else {
+            return None;
+        };
+        Some(LookAtPanel {
+            thread: *thread,
+            panel: panel.clone(),
             at: read(at),
-        }
+        })
     }
 
     fn unfolds(&self) -> impl Iterator<Item = &String> {
@@ -154,56 +209,84 @@ impl OnScreen {
         unfolded.take(MOST_UNFOLDED)
     }
 
-    fn all(&self) -> impl Iterator<Item = &String> {
-        std::iter::once(&self.at).chain(self.unfolds())
+    fn is_at_the_start(&self) -> bool {
+        read(&self.at).is_none() && self.unfolded.is_empty()
+    }
+
+    fn tells(&self, kind: &str, more: Value) -> Value {
+        let mut said = json!(self.on);
+        said["heard"] = json!(kind);
+        if let (Some(said), Value::Object(more)) = (said.as_object_mut(), more) {
+            said.extend(more);
+        }
+        said
     }
 
     fn says(
         &self,
-        at: &str,
+        unfolded: Option<&str>,
         told: &Told,
-        place: Option<&Place>,
+        index: &Index,
         tried: &BTreeMap<String, u32>,
     ) -> Value {
-        let (its, view) = (read(at), told.view());
+        let at = unfolded.unwrap_or(&self.at);
         let looked = told.looked.as_ref();
-        let (title, subtitle) = match place {
-            Some(place) => drawn::title(place, its.as_ref(), view),
-            None => Default::default(),
+        let (before, view) = (told.before(), told.view());
+        let (title, subtitle) = match (self.on.place(index), &self.on) {
+            (Some(place), Where::Page { page, .. }) => {
+                (place.name.clone(), Some(index.state.extension_name(page)))
+            }
+            (Some(place), Where::Panel { .. }) => drawn::title(place, read(at).as_ref(), view),
+            (None, _) => Default::default(),
         };
-        let asked = self.asked.as_deref().and_then(read);
-        let mut said = json!({
-            "heard": "look",
-            "thread": self.thread,
-            "panel": self.panel,
-            "at": at,
-            "from": looked.map(|looked| &looked.from),
-            "title": title,
-            "subtitle": subtitle,
-            "saves": view.and_then(the_one_that_saves),
-            "trouble": told.trouble,
-            "is_loading": told.is_loading,
-            "search": told.search.as_ref().map(|its| json!({"label": its.label, "typed": told.typed})),
-        });
-        let (Some(looked), Some(view)) = (looked, view) else {
+        let mut said = self.tells(
+            "look",
+            json!({
+                "step": unfolded.is_none().then_some(self.step),
+                "at": at,
+                "since": self.since,
+                "from": looked.map(|looked| &looked.from),
+                "title": title,
+                "subtitle": subtitle,
+                "saves": view.and_then(the_one_that_saves),
+                "trouble": told.trouble,
+                "is_loading": told.is_loading,
+                "waits": told.picked.is_some(),
+                "is_old": told.is_old,
+                "search": told.search.as_ref().map(|its| json!({"label": its.label, "typed": told.typed})),
+            }),
+        );
+        let (Some(looked), Some(before)) = (looked, before) else {
             return said;
         };
-        let pictures = Pictures {
-            thread: self.thread,
+        let pictures = self.on.thread().map(|thread| Pictures {
+            thread,
             as_of: &looked.as_of,
             tried,
-        };
-        if at != self.at {
-            said["view"] = drawn::whole(view, &pictures);
+        });
+        let around = Drawing::of(before, index, pictures, told.picked.as_ref());
+        if unfolded.is_some() {
+            said["view"] = json!(view.map(|view| drawn::whole(view, &around)));
             return said;
         }
-        if told.search.is_some() {
+        let is_a_page = self.on.is_a_page();
+        if is_a_page {
+            said["picks"] = json!(drawn::picks(before, &around));
+        }
+        let below = is_a_page.then(|| before.below_the_top());
+        let below = below.as_ref().unwrap_or(before);
+        let Some(view) = view.map(|_| below) else {
+            said["view"] = json!(drawn::still_open(below, &around));
+            return said;
+        };
+        if is_a_page || told.search.is_some() {
             let first = drawn::first(view).filter(|_| !told.typed.is_empty());
             said["first"] = json!(first.map(text_of));
-            said["view"] = drawn::whole(view, &pictures);
+            said["view"] = drawn::whole(view, &around);
             return said;
         }
-        let drawn = drawn::page(view, &pictures, asked.as_ref());
+        let asked = self.asked.as_deref().and_then(read);
+        let drawn = drawn::page(view, &around, asked.as_ref());
         let goes_on = drawn.sum.is_none() && !matches!(view, View::Nothing { .. });
         said["view"] = drawn.view;
         said["sum"] = json!(drawn.sum);
@@ -215,21 +298,23 @@ impl OnScreen {
 impl Panel {
     pub fn looks_at(&mut self, now: OnScreen) {
         let had = self.on.as_ref();
-        let is_same = had.is_some_and(|had| (had.thread, &had.panel) == (now.thread, &now.panel));
-        if !is_same {
+        if had.is_none_or(|had| had.on != now.on) {
             self.looks_away();
         }
-        if had_another_page(self.on.as_ref(), &now) {
-            self.told.remove(&now.at);
-            self.found = None;
+        let had = self.on.as_ref();
+        if had.is_none_or(|had| had.step != now.step) {
+            self.step = Step::default();
+        }
+        if had.is_none_or(|had| (had.step, &had.at) != (now.step, &now.at)) {
+            (self.found, self.told) = (None, None);
         }
         if now.again {
-            self.page.asks_again();
+            self.step.asks_again();
             self.found.iter().for_each(LiveQuery::asks_again);
             self.unfolded.asks_again();
             self.tries_pictures_again();
         }
-        (self.on, self.is_held) = (Some(now), false);
+        (self.on, self.is_held, self.is_old) = (Some(now), false, false);
     }
 
     pub fn looks_away(&mut self) {
@@ -243,36 +328,67 @@ impl Panel {
         self.overview.of()
     }
 
+    fn is_from_another(&self, index: &Index) -> bool {
+        let Some(on) = self.on.as_ref().filter(|on| !on.since.is_empty()) else {
+            return false;
+        };
+        let its = on.on.place(index);
+        its.is_none_or(|its| its.from != on.since)
+    }
+
+    fn is_answered_by_another(&self, index: &Index) -> bool {
+        let Some(on) = self.on.as_ref().filter(|on| !on.since.is_empty()) else {
+            return false;
+        };
+        let is_tried = match &on.on {
+            Where::Panel { thread, panel } => is_being_tried(index, *thread, panel),
+            Where::Page { .. } => false,
+        };
+        if is_tried {
+            return false;
+        }
+        let step = self.step.here().filter(|_| !on.is_at_the_start());
+        let unfolded = on.unfolds().filter_map(|at| on.asks_for(at));
+        let unfolded = unfolded.map(|look| self.unfolded.without_drawing(&look));
+        let found = self.found.iter().map(LiveQuery::without_drawing);
+        let beside = unfolded.chain(found).filter_map(|now| now.here().cloned());
+        let mut all = step.into_iter().chain(beside);
+        all.any(|looked| !looked.from.is_empty() && looked.from != on.since)
+    }
+
     pub fn follows(&mut self, board: &Board, is_looked_at: bool) {
         self.overview.follows(board, is_looked_at);
-        let is_wanted = is_looked_at && !needs_a_newer_gateway(&board.index);
-        let on = self.on.as_ref().filter(|_| is_wanted);
+        let index = &board.index;
+        let is_there = |on: &&OnScreen| {
+            let is_stale = self.is_old || self.is_from_another(index) && !on.is_at_the_start();
+            is_looked_at && !needs_a_newer_gateway(index) && !is_stale
+        };
+        let on = self.on.as_ref().filter(is_there);
         if on.is_some() == self.is_held {
             return self.finds(board);
         }
         self.is_held = on.is_some();
-        self.page.are(board, on.map(|on| on.asks_for(&on.at)));
+        match on {
+            Some(on) => self.step.looks(board, &on.on, read(&on.at)),
+            None => self.step.looks_away(),
+        }
         let unfolded = on.into_iter().flat_map(|on| {
             let all = on.unfolds();
-            all.map(|at| on.asks_for(at))
+            all.filter_map(|at| on.asks_for(at))
         });
         self.unfolded.are(board, unfolded);
         self.finds(board);
-    }
-
-    fn search(&self, on: &OnScreen) -> Option<Search> {
-        let its = self.page.without_drawing(&on.asks_for(&on.at));
-        its.answer()?.around.search.clone()
     }
 
     fn finds(&mut self, board: &Board) {
         let on = self.on.as_ref();
         let on = on.filter(|on| self.is_held && !on.typed.trim().is_empty());
         let next = on.and_then(|on| {
-            let at = self.search(on)?.at(&on.typed);
+            let at = self.step.here()?.around.search.as_ref()?.at(&on.typed);
+            let at = Some(at);
             Some(LookAtPanel {
-                at: Some(at),
-                ..on.asks_for("")
+                at,
+                ..on.asks_for("")?
             })
         });
         match (&mut self.found, next) {
@@ -283,24 +399,26 @@ impl Panel {
         }
     }
 
-    fn told_on(&self, on: &OnScreen) -> Option<Told> {
-        let page = Told::of(self.page.now(&on.asks_for(&on.at)), &self.tried);
+    fn told_on(&mut self, index: &Index) -> Option<Told> {
+        let typed = self.on.as_ref()?.typed.clone();
+        let page = Told::on_a_step(self.step.now());
         let fills_the_page = page.view().is_some_and(drawn::fills_the_page);
-        let search = self.search(on).filter(|_| !fills_the_page);
+        let search = self.step.here().filter(|_| !fills_the_page);
+        let search = search.and_then(|its| its.around.search.clone());
         let (now, typed) = match self.found.as_ref().map(LiveQuery::now) {
             None => (page, String::new()),
             Some(Shows::Before { .. } | Shows::NotYet { .. }) => {
-                if self.told.contains_key(&on.at) {
+                if self.told.is_some() {
                     return None;
                 }
                 (page, String::new())
             }
-            Some(found) => (Told::of(found, &self.tried), on.typed.clone()),
+            Some(found) => (Told::of(found), typed),
         };
         Some(Told {
             search,
             typed,
-            ..now
+            ..now.with(index, &self.tried)
         })
     }
 
@@ -309,7 +427,8 @@ impl Panel {
     }
 
     pub fn picture_failed(&mut self, thread: ThreadId, path: String) {
-        if self.on.as_ref().is_some_and(|on| on.thread == thread) {
+        let on = self.on.as_ref().and_then(|on| on.on.thread());
+        if on == Some(thread) {
             self.failed.insert(path);
         }
     }
@@ -324,61 +443,72 @@ impl Panel {
         let Around {
             board, why_none, ..
         } = *around;
+        let index = &*board.index;
         let mut news: Vec<_> = self.overview.news(around).into_iter().collect();
-        let Some(on) = &self.on else {
+        let is_from_another = self.is_from_another(index);
+        let Some(on) = self.on.as_mut().filter(|_| !self.is_old) else {
             return news;
         };
-        let its = place(&board.index, &on.panel, Inside::Thread);
-        let is_gone = its.is_none() && !needs_a_newer_gateway(&board.index);
-        let from = its.map(|its| its.from.as_str()).unwrap_or_default();
-        if is_gone || (!self.from.is_empty() && self.from != from) {
-            news.push(json!({
-                "heard": "looks_are_old",
-                "panel": on.panel,
-                "is_gone": is_gone,
-            }));
-            self.told.clear();
+        let its = on.on.place(index);
+        let is_gone = its.is_none() && !needs_a_newer_gateway(index);
+        if is_gone || is_from_another {
+            news.push(on.tells("looks_are_old", json!({"is_gone": is_gone})));
+            (self.told, self.told_unfolded) = (None, BTreeMap::new());
         }
         if is_gone {
             self.looks_away();
             return news;
         }
-        self.from = from.to_owned();
-        let is_clicking = is_clicking(board, on.thread, &on.panel);
+        if is_from_another && !on.is_at_the_start() {
+            self.is_old = true;
+            return news;
+        }
+        on.since = its.map(|its| its.from.clone()).unwrap_or_default();
+        let is_clicking = match &on.on {
+            Where::Panel { thread, panel } => is_clicking(board, *thread, panel),
+            Where::Page { .. } => false,
+        };
         if self.told_clicking.replace(is_clicking) != Some(is_clicking) {
-            news.push(json!({"heard": "clicking", "panel": on.panel, "on": is_clicking}));
+            news.push(on.tells("clicking", json!({"on": is_clicking})));
+        }
+        if is_from_another {
+            self.step.forgets();
         }
         if !self.is_held && why_none.is_none() {
             return news;
         }
-        let its_page = why_none.is_none().then(|| self.told_on(on));
-        let mut its_page = its_page.flatten();
-        let mut told = std::mem::take(&mut self.told);
-        for at in on.all() {
-            let now = match why_none {
-                Some(why) => Told::cant(why),
-                None if *at == on.at => match its_page.take() {
-                    Some(now) => now,
-                    None => {
-                        let had = told.remove(at).map(|had| (at.clone(), had));
-                        self.told.extend(had);
-                        continue;
-                    }
-                },
-                None => Told::of(self.unfolded.now(&on.asks_for(at)), &self.tried),
+        if self.is_answered_by_another(index) {
+            let on = self.on.iter();
+            news.extend(on.map(|on| on.tells("looks_are_old", json!({"is_gone": false}))));
+            (self.told, self.told_unfolded, self.is_old) = (None, BTreeMap::new(), true);
+            return news;
+        }
+        let page = match why_none {
+            Some(why) => Some(Told::cant(why)),
+            None => self.told_on(index),
+        };
+        let Some(on) = &self.on else {
+            return news;
+        };
+        if let Some(now) = page.filter(|now| self.told.as_ref() != Some(now)) {
+            news.push(on.says(None, &now, index, &self.tried));
+            self.told = Some(now);
+        }
+        let mut told = std::mem::take(&mut self.told_unfolded);
+        for at in on.unfolds() {
+            let look = on.asks_for(at).filter(|_| why_none.is_none());
+            let now = match (why_none, look) {
+                (Some(why), _) => Told::cant(why),
+                (None, Some(look)) => Told::of(self.unfolded.now(&look)).with(index, &self.tried),
+                (None, None) => continue,
             };
-            let had = told.remove(at);
-            if had.as_ref() != Some(&now) {
-                news.push(on.says(at, &now, its, &self.tried));
+            if told.remove(at).as_ref() != Some(&now) {
+                news.push(on.says(Some(at), &now, index, &self.tried));
             }
-            self.told.insert(at.clone(), now);
+            self.told_unfolded.insert(at.clone(), now);
         }
         news
     }
-}
-
-fn had_another_page(had: Option<&OnScreen>, now: &OnScreen) -> bool {
-    had.is_none_or(|had| (&had.at, &had.asked) != (&now.at, &now.asked))
 }
 
 pub fn is_clicking(board: &Board, thread: ThreadId, panel: &str) -> bool {

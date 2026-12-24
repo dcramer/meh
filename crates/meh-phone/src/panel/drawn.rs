@@ -1,9 +1,12 @@
 use meh_client::{
     files::in_view::{ToBring, to_bring},
     find::is_many,
-    views::{CHANGE, FILE},
+    views::{
+        CHANGE, FILE, Leads, Pick, Then, To, leads_to,
+        numbers::{last_said, placed},
+    },
 };
-use meh_link::api::views::Place;
+use meh_link::api::{Index, views::Place};
 use meh_proto::{
     id::ThreadId,
     ui::{Row, View},
@@ -16,9 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MOST_UNFOLDED: usize = 64;
 const FIND_A_FILE: &str = "Filter files";
 
-const DRAWS: [&str; 14] = [
+const DRAWS: [&str; 17] = [
     "column", "heading", "text", "quiet", "markdown", "facts", "rows", "diff", "code", "file",
-    "buttons", "bars", "meter", "nothing",
+    "buttons", "bars", "meter", "nothing", "pick", "shares", "table",
 ];
 
 fn draws(kind: &str) -> bool {
@@ -62,15 +65,33 @@ impl Pictures<'_> {
     }
 }
 
-struct Drawing<'a> {
-    pictures: &'a Pictures<'a>,
+pub struct Around<'a> {
+    index: &'a Index,
+    pictures: Option<Pictures<'a>>,
     brings: ToBring,
+    on_top: Vec<Pick>,
+    picked: Option<&'a Value>,
 }
 
-impl<'a> Drawing<'a> {
-    fn of(view: &View, pictures: &'a Pictures<'a>) -> Self {
-        let brings = to_bring(view);
-        Self { pictures, brings }
+impl<'a> Around<'a> {
+    pub fn of(
+        view: &View,
+        index: &'a Index,
+        pictures: Option<Pictures<'a>>,
+        picked: Option<&'a Value>,
+    ) -> Self {
+        Self {
+            index,
+            pictures,
+            brings: to_bring(view),
+            on_top: view.on_top().iter().filter_map(Pick::of).collect(),
+            picked,
+        }
+    }
+
+    fn is_a_pick(&self, open: &Value) -> bool {
+        let mut on_top = self.on_top.iter();
+        on_top.any(|pick| pick.that_opens(open).is_some())
     }
 }
 
@@ -78,7 +99,10 @@ fn unfolds(view: &View) -> Option<&[Row]> {
     let View::Rows { rows, .. } = view else {
         return None;
     };
-    let is_a_change = |row: &Row| row.counts.is_some() && row.open.is_some();
+    let is_a_change = |row: &Row| {
+        let is_plain = row.trend.is_empty() && row.buttons.is_empty() && row.says.is_empty();
+        row.counts.is_some() && row.open.is_some() && row.thread.is_none() && is_plain
+    };
     (!rows.is_empty() && rows.iter().all(is_a_change)).then_some(rows)
 }
 
@@ -103,19 +127,18 @@ pub fn first(view: &View) -> Option<&Value> {
     })
 }
 
-pub fn page(view: &View, pictures: &Pictures, asked: Option<&Value>) -> Drawn {
+pub fn page(view: &View, around: &Around, asked: Option<&Value>) -> Drawn {
     let all = || parts(view).iter().filter_map(unfolds).flatten();
     if all().next().is_none() {
-        let view = whole(view, pictures);
+        let view = whole(view, around);
         return Drawn { view, sum: None };
     }
     let mut asked = asked.filter(|at| all().all(|row| row.open.as_ref() != Some(at)));
-    let drawing = Drawing::of(view, pictures);
     let mut had = BTreeSet::new();
     let mut sum = Sum::default();
     let children = parts(view).iter().map(|part| {
         let Some(rows) = unfolds(part) else {
-            return drawn(part, &drawing);
+            return drawn(part, around);
         };
         let is_new = |row: &&Row| had.insert(row.open.as_ref().map(text_of));
         let rows: Vec<_> = rows.iter().filter(is_new).collect();
@@ -134,10 +157,96 @@ pub fn page(view: &View, pictures: &Pictures, asked: Option<&Value>) -> Drawn {
     }
 }
 
-pub fn whole(view: &View, pictures: &Pictures) -> Value {
-    let mut view = drawn(view, &Drawing::of(view, pictures));
+pub fn whole(view: &View, around: &Around) -> Value {
+    let mut view = drawn(view, around);
     keeps_as_text(&mut view);
     view
+}
+
+pub fn picks(view: &View, around: &Around) -> Vec<Value> {
+    let picks = view.on_top().iter();
+    picks.map(|pick| drawn(pick, around)).collect()
+}
+
+fn picks_that_open(view: &View, around: &Around) -> Vec<Value> {
+    if let View::Column { children } = view {
+        let all = children.iter().map(|part| picks_that_open(part, around));
+        return all.flatten().collect();
+    }
+    let mut its = Pick::of(view).map(|its| pick(&its, around));
+    let lines = its.as_mut().and_then(|its| its["lines"].as_array_mut());
+    if let Some(lines) = lines {
+        lines.retain(|line| !line["opens"].is_null());
+    }
+    let its = its.filter(|its| its["lines"] != json!([]));
+    its.into_iter().collect()
+}
+
+pub fn still_open(view: &View, around: &Around) -> Option<Value> {
+    let picks = picks_that_open(view, around);
+    (!picks.is_empty()).then(|| json!({"view": "column", "children": picks}))
+}
+
+pub fn threads_of(view: &View, index: &Index) -> Vec<Leads> {
+    match view {
+        View::Column { children } => {
+            let all = children.iter().flat_map(|part| threads_of(part, index));
+            all.collect()
+        }
+        View::Rows { rows, .. } => {
+            let rows = rows.iter().filter(|row| row.thread.is_some());
+            rows.map(|row| leads_to(index, row)).collect()
+        }
+        _ => vec![],
+    }
+}
+
+fn pick(its: &Pick, around: &Around) -> Value {
+    let picked = around.picked.and_then(|at| its.that_opens(at));
+    let chosen = picked.unwrap_or(its.chosen.as_ref());
+    let lines = its.lines(chosen).into_iter().map(|line| {
+        let (opens, does) = match line.then {
+            Then::Opens(at) => (Some(text_of(&at.unwrap_or_default())), None),
+            Then::Does(action) => (None, Some(text_of(&action))),
+        };
+        json!({
+            "name": line.label,
+            "mark": {"icon": line.icon},
+            "is_chosen": line.is_on,
+            "opens": opens,
+            "does": does,
+        })
+    });
+    json!({
+        "view": "pick",
+        "label": its.label,
+        "detail": its.detail,
+        "says": its.says(chosen),
+        "lines": lines.collect::<Vec<_>>(),
+    })
+}
+
+fn row(row: &Row, around: &Around) -> Value {
+    let Leads { title, mark, to } = leads_to(around.index, row);
+    let mut said = json!(row);
+    said["title"] = json!(title);
+    said["state"] = json!(mark.map(|(state, _)| crate::view::state(state)));
+    said["working"] = json!(mark.is_some_and(|(_, moves)| moves));
+    let (thread, open) = match to {
+        Some(To::Thread(thread)) => (Some(thread), None),
+        Some(To::View(open)) => (None, Some(open)),
+        None => (None, None),
+    };
+    said["is_a_pick"] = json!(open.as_ref().is_some_and(|open| around.is_a_pick(open)));
+    (said["thread"], said["open"]) = (json!(thread), json!(open));
+    if !row.trend.is_empty() {
+        let shares = placed(row.trend.iter().map(|point| point.value));
+        let points = row.trend.iter().zip(shares);
+        let points = points.map(|(point, share)| json!({"share": share, "says": point.says}));
+        said["trend"] = json!(points.collect::<Vec<_>>());
+        said["last"] = json!(last_said(&row.trend));
+    }
+    said
 }
 
 fn unfolding(rows: &[&Row], asked: Option<&Value>) -> Value {
@@ -151,20 +260,35 @@ fn unfolding(rows: &[&Row], asked: Option<&Value>) -> Value {
     json!({"view": "unfolds", "rows": rows, "find": find, "most": MOST_UNFOLDED})
 }
 
-fn drawn(view: &View, drawing: &Drawing) -> Value {
+fn drawn(view: &View, around: &Around) -> Value {
     match view {
         View::Column { children } => {
-            let children = children.iter().map(|part| drawn(part, drawing));
+            let children = children.iter().map(|part| drawn(part, around));
             json!({"view": "column", "children": children.collect::<Vec<_>>()})
         }
         View::File { path } => {
             let name = last_of(path);
-            let left_out = drawing.brings.others.iter().find(|(its, _)| its == path);
+            let Some(pictures) = &around.pictures else {
+                return json!(View::Unknown);
+            };
+            let left_out = around.brings.others.iter().find(|(its, _)| its == path);
             if let Some((_, why)) = left_out {
                 return json!(View::nothing(name, *why));
             }
-            let mark = drawing.pictures.mark(path);
+            let mark = pictures.mark(path);
             json!({"view": "picture", "path": path, "name": name, "mark": mark})
+        }
+        View::Pick { .. } => json!(Pick::of(view).map(|its| pick(&its, around))),
+        View::Rows { rows, find } => {
+            let rows = rows.iter().map(|its| row(its, around));
+            json!({"view": "rows", "rows": rows.collect::<Vec<_>>(), "find": find})
+        }
+        View::Shares { shares } => {
+            let long = placed(shares.iter().map(|its| Some(its.value)));
+            let shares = shares.iter().zip(long);
+            let shares = shares
+                .map(|(its, long)| json!({"label": its.label, "says": its.says, "share": long}));
+            json!({"view": "shares", "shares": shares.collect::<Vec<_>>()})
         }
         its => {
             let said = json!(its);
@@ -235,11 +359,13 @@ mod tests {
     }
 
     fn page(view: &View, asked: Option<&Value>) -> Drawn {
-        super::page(view, &pictures(&BTreeMap::new()), asked)
+        let index = Index::default();
+        super::page(view, &around(view, &index, &BTreeMap::new()), asked)
     }
 
     fn whole(view: &View) -> Value {
-        super::whole(view, &pictures(&BTreeMap::new()))
+        let index = Index::default();
+        super::whole(view, &around(view, &index, &BTreeMap::new()))
     }
 
     fn thread() -> ThreadId {
@@ -247,12 +373,13 @@ mod tests {
         its.parse().expect("an ID")
     }
 
-    fn pictures(tried: &BTreeMap<String, u32>) -> Pictures<'_> {
-        Pictures {
+    fn around<'a>(view: &View, index: &'a Index, tried: &'a BTreeMap<String, u32>) -> Around<'a> {
+        let pictures = Pictures {
             thread: thread(),
             as_of: "m",
             tried,
-        }
+        };
+        Around::of(view, index, Some(pictures), None)
     }
 
     #[test]
@@ -365,7 +492,9 @@ mod tests {
         let children = vec![file("a.png"), file("b.png")];
         let view = View::Column { children };
         let tried = BTreeMap::from([("b.png".to_owned(), 1)]);
-        let (had, now) = (whole(&view), super::whole(&view, &pictures(&tried)));
+        let index = Index::default();
+        let now = super::whole(&view, &around(&view, &index, &tried));
+        let had = whole(&view);
         assert_eq!(had["children"][0], now["children"][0]);
         assert_ne!(had["children"][1]["mark"], now["children"][1]["mark"]);
     }
@@ -415,12 +544,12 @@ mod tests {
         for odd in ["graph", "terminal", "a kind from later"] {
             assert!(!can_show(&place(&["rows", odd])), "{odd}");
         }
-        let table = json!({"view": "table", "head": ["A"], "rows": [["1"]]});
-        assert_eq!(whole(&view(table)), json!({"view": "unknown"}));
+        let terminal = view(json!({"view": "terminal", "terminal": "1"}));
+        assert_eq!(whole(&terminal), json!({"view": "unknown"}));
         let missing = DRAWS.into_iter().filter(|kind| {
             let its = json!({
                 "view": kind, "children": [], "text": "", "rows": [], "path": "a.png", "buttons": [],
-                "label": "", "values": [], "first": "", "last": "", "percent": 1.0, "title": "",
+                "label": "", "values": [], "first": "", "last": "", "percent": 1.0, "title": "", "choices": [], "shares": [], "head": [],
             });
             whole(&view(its))["view"] == "unknown"
         });

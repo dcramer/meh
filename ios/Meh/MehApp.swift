@@ -207,6 +207,7 @@ struct Root: View {
             trail.place = shown.map { .device($0.id) } ?? .nothing
         case .profile: trail.place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
         case .notifications: trail.place = .notifications
+        case .page: trail.place = .page(Where(page: shot?.panel ?? ""))
         default:
             trail.place = first.map(Place.thread) ?? (last == nil ? .nothing : .newThread)
             if last?.covered == false { trail.stay() }
@@ -217,16 +218,21 @@ struct Root: View {
         "standing \(gateway.standing), placed \(placed), page loaded \(host?.loaded == true), at \(trail), waiting \(gateway.pageWaiting)"
     }
 
+    private var showsThread: Bool {
+        guard gateway.standing == .online, placed, host?.loaded == true else { return false }
+        return trail.place.thread.map { gateway.pageWaiting[$0] == "no" } ?? true
+    }
+
     private var isReady: Bool {
         guard let shot else { return false }
         switch shot.screen {
         case .pair:
             return gateway.standing == .unpaired
         case .thread, .sidebar, .jump:
-            guard gateway.standing == .online, placed, host?.loaded == true else { return false }
             if shot.say != nil, !ShotMarks.answered { return false }
-            if case .thread(let thread) = trail.place { return gateway.pageWaiting[thread] == "no" }
-            return true
+            return showsThread
+        case .page:
+            return ShotMarks.hasTapped && (trail.place.thread == nil ? gateway.looks.hasAnswered : showsThread)
         case .live:
             return ShotMarks.showsLive
         case .panel:

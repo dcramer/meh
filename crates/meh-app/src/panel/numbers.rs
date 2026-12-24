@@ -6,6 +6,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use meh_client::views::numbers::placed;
 use meh_proto::ui::{Point as Told, Share};
 
 const TREND: Size<Pixels> = size(px(180.), px(36.));
@@ -23,20 +24,18 @@ struct Placed {
     y: f32,
 }
 
-fn placed(trend: &[Told]) -> Vec<Option<Placed>> {
-    let values = trend.iter().filter_map(|point| point.value);
-    let most = values.fold(0., f64::max).max(f64::MIN_POSITIVE);
+fn on_the_line(trend: &[Told]) -> Vec<Option<Placed>> {
     let edge = DOT / 2.;
     let (wide, tall) = (f32::from(TREND.width), f32::from(TREND.height));
     let each = wide / trend.len().max(1) as f32;
-    let place = |(at, point): (usize, &Told)| {
-        let share = (point.value? / most).clamp(0., 1.) as f32;
+    let place = |(at, share): (usize, Option<f32>)| {
         Some(Placed {
             x: each * (at as f32 + 0.5),
-            y: tall - edge - share * (tall - DOT),
+            y: tall - edge - share? * (tall - DOT),
         })
     };
-    trend.iter().enumerate().map(place).collect()
+    let shares = placed(trend.iter().map(|point| point.value));
+    shares.into_iter().enumerate().map(place).collect()
 }
 
 fn alone(all: &[Option<Placed>]) -> Vec<Placed> {
@@ -61,7 +60,7 @@ fn dot(at: Placed, wide: f32, colour: Rgba) -> Div {
 
 pub fn trend(trend: &[Told], key: &str, holes: &Holes, cx: &App) -> AnyElement {
     let look = look(cx);
-    let all = placed(trend);
+    let all = on_the_line(trend);
     let last = all.iter().rev().flatten().next().copied();
     let each = f32::from(TREND.width) / trend.len().max(1) as f32;
     let days = trend.iter().zip(&all).enumerate().map(|(at, (told, is))| {
@@ -128,10 +127,8 @@ fn card(cx: &App) -> Div {
 
 pub fn shares(shares: &[Share], cx: &App) -> AnyElement {
     let look = look(cx);
-    let most = shares.iter().map(|share| share.value);
-    let most = most.fold(0., f64::max).max(f64::MIN_POSITIVE);
-    let bars = shares.iter().map(|it| {
-        let share = (it.value / most).clamp(0., 1.) as f32;
+    let long = placed(shares.iter().map(|share| Some(share.value)));
+    let bars = shares.iter().zip(long).map(|(it, long)| {
         div()
             .flex()
             .items_center()
@@ -149,7 +146,7 @@ pub fn shares(shares: &[Share], cx: &App) -> AnyElement {
                 div().flex_1().min_w_0().child(
                     div()
                         .h(px(BAR))
-                        .w(relative(share))
+                        .w(relative(long.unwrap_or_default()))
                         .min_w(px(NARROWEST))
                         .rounded_r(px(4.))
                         .bg(look.bar),
@@ -195,14 +192,9 @@ pub fn bars(
     cx: &App,
 ) -> AnyElement {
     let look = look(cx);
-    let most = values
-        .iter()
-        .copied()
-        .fold(0., f64::max)
-        .max(f64::MIN_POSITIVE);
+    let shares = placed(values.iter().copied().map(Some));
     let latest = values.len().saturating_sub(1);
-    let bars = values.iter().enumerate().map(|(at, value)| {
-        let share = (value / most).clamp(0., 1.) as f32;
+    let bars = shares.into_iter().enumerate().map(|(at, share)| {
         let colour = if at == latest { look.quiet } else { look.bar };
         div()
             .id(("bar", at))
@@ -215,7 +207,7 @@ pub fn bars(
             .child(
                 div()
                     .w_full()
-                    .h(relative(share.max(0.02)))
+                    .h(relative(share.unwrap_or_default().max(0.02)))
                     .rounded_t(px(3.))
                     .bg(colour)
                     .group_hover("bar", |bar| bar.bg(look.text)),
@@ -278,18 +270,18 @@ mod tests {
     use std::prelude::v1::test;
 
     #[test]
-    fn a_line_starts_from_zero_and_leaves_a_gap_where_nothing_was() {
+    fn a_dot_fits_at_the_top_and_the_bottom_of_a_trend() {
         let told = [Some(2.), None, Some(4.), Some(0.)].map(|value| Told {
             value,
             says: String::new(),
         });
-        let all = placed(&told);
+        let all = on_the_line(&told);
         let ys: Vec<_> = all.iter().map(|it| it.map(|it| it.y)).collect();
         let (top, bottom) = (DOT / 2., f32::from(TREND.height) - DOT / 2.);
         let middle = (top + bottom) / 2.;
         assert_eq!(ys, [Some(middle), None, Some(top), Some(bottom)]);
         assert_eq!(all[0].map(|it| it.x), Some(22.5));
-        assert!(placed(&[]).is_empty());
+        assert!(on_the_line(&[]).is_empty());
         assert_eq!(alone(&all), [all[0].unwrap()], "a line needs two");
     }
 }

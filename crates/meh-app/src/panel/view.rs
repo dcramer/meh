@@ -1,4 +1,4 @@
-use super::{code, numbers, pick::Pick, typed::Typed};
+use super::{code, numbers, typed::Typed};
 use crate::{
     look::{Look, look},
     names::{self, Named as _},
@@ -11,12 +11,14 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::words;
+use meh_client::{
+    views::{Leads, Pick, To, leads_to},
+    words,
+};
 use meh_proto::{
-    id::ThreadId,
+    thread::State,
     ui::{Button, Does, Icon, Row, View},
 };
-use serde_json::Value;
 
 impl Shell {
     pub fn render_view(
@@ -83,7 +85,8 @@ impl Shell {
                 let is_told = |row: &Row| !row.trend.is_empty() || !row.says.is_empty();
                 let found: Vec<_> = match rows.iter().any(is_told) {
                     true => {
-                        let opens = rows.iter().any(|row| self.leads_to(row, cx).to.is_some());
+                        let index = &self.hub.read(cx).index;
+                        let opens = rows.iter().any(|row| leads_to(index, row).to.is_some());
                         let rows =
                             keyed.map(|(row, key)| self.render_told_row(row, &key, opens, cx));
                         let rows: Vec<_> = rows.collect();
@@ -311,26 +314,10 @@ impl Shell {
         }))
     }
 
-    fn leads_to(&self, row: &Row, cx: &App) -> Leads {
-        let index = &self.hub.read(cx).index;
-        let thread = row.thread.as_ref().and_then(|id| id.parse().ok());
-        let listed = thread.and_then(|id| Some((id, index.threads.get(&id)?)));
-        let mark = row.thread.as_ref().map(|_| {
-            let mark = listed.map(|(_, its)| {
-                let status = &its.status;
-                ui::mark(status.is, status.moves(), &look(cx), cx)
-            });
-            let place = div().flex().flex_none().justify_center().w(ui::MARK);
-            place.children(mark).into_any_element()
-        });
-        Leads {
-            title: listed.map_or_else(|| row.title.clone(), |(_, its)| its.summary.title.clone()),
-            mark: mark.or_else(|| row.icon.map(|icon| icon_of(icon, &look(cx)))),
-            to: match (listed, row.open.clone()) {
-                (Some((thread, _)), _) => Some(To::Thread(thread)),
-                (None, open) => open.map(To::View),
-            },
-        }
+    fn render_mark(&self, (state, moves): (State, bool), cx: &App) -> AnyElement {
+        let place = div().flex().flex_none().justify_center().w(ui::MARK);
+        let mark = ui::mark(state, moves, &look(cx), cx);
+        place.child(mark).into_any_element()
     }
 
     fn follow(&self, to: To, cx: &mut Context<Self>) -> rows::Open {
@@ -349,12 +336,10 @@ impl Shell {
         others_open: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let Leads { title, mark, to } = self.leads_to(row, cx);
-        let is_here = matches!(to, Some(To::Thread(_)));
-        let (state, icon) = match row.thread {
-            Some(_) => (mark.filter(|_| is_here), None),
-            None => (None, mark),
-        };
+        let Leads { title, mark, to } = leads_to(&self.hub.read(cx).index, row);
+        let state = mark.map(|mark| self.render_mark(mark, cx));
+        let icon = row.icon.filter(|_| row.thread.is_none());
+        let icon = icon.map(|icon| icon_of(icon, &look(cx)));
         let buttons = self.buttons_of_row(row, key, cx);
         let trend =
             (!row.trend.is_empty()).then(|| numbers::trend(&row.trend, key, &self.holes, cx));
@@ -404,9 +389,12 @@ impl Shell {
         let look = look(cx);
         let Leads {
             title: name,
-            mark: icon,
+            mark,
             to,
-        } = self.leads_to(row, cx);
+        } = leads_to(&self.hub.read(cx).index, row);
+        let mark = mark.map(|mark| self.render_mark(mark, cx));
+        let icon = row.icon.filter(|_| row.thread.is_none());
+        let icon = mark.or_else(|| icon.map(|icon| icon_of(icon, &look)));
         let title = if row.mono {
             mono(name.clone())
         } else {
@@ -484,17 +472,6 @@ impl Shell {
             None => line.into_any_element(),
         }
     }
-}
-
-enum To {
-    Thread(ThreadId),
-    View(Value),
-}
-
-struct Leads {
-    title: String,
-    mark: Option<AnyElement>,
-    to: Option<To>,
 }
 
 fn icon_of(icon: Icon, look: &Look) -> AnyElement {

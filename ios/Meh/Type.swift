@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum Size {
     static let title: CGFloat = 22
@@ -64,5 +65,21 @@ extension Font {
 
     static func name(_ size: CGFloat) -> Font {
         .custom(Face.slab, fixedSize: size).weight(.heavy)
+    }
+}
+
+extension UIFont {
+    static func sans(_ size: CGFloat) -> UIFont {
+        UIFont(name: "Geist-Regular", size: size) ?? .systemFont(ofSize: size)
+    }
+
+    static func figures(_ size: CGFloat) -> UIFont {
+        let descriptor = sans(size).fontDescriptor.addingAttributes([
+            .featureSettings: [[
+                UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+            ]]
+        ])
+        return UIFont(descriptor: descriptor, size: size)
     }
 }

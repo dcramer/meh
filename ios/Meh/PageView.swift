@@ -317,11 +317,38 @@ struct PageView: UIViewRepresentable {
     let host: PageHost
     @Environment(Choosing.self) private var choosing: Choosing?
 
-    func makeUIView(context: Context) -> WKWebView {
-        host.webView
+    func makeUIView(context: Context) -> PageHolder {
+        PageHolder(host.webView)
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
+    func updateUIView(_ view: PageHolder, context: Context) {
         view.accessibilityElementsHidden = context.environment.isOutOfSight || choosing?.isOpen == true
+    }
+}
+
+final class PageHolder: UIView {
+    private weak var page: UIView?
+
+    init(_ page: UIView) {
+        self.page = page
+        super.init(frame: .zero)
+        holds()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { holds() }
+    }
+
+    private func holds() {
+        guard let page, page.superview !== self else { return }
+        page.frame = bounds
+        page.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(page)
     }
 }

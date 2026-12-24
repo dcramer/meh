@@ -14,11 +14,18 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const THERE: [(&str, &str, &str, &str, &[&str]); 3] = [
+mod drawn;
+
+pub use drawn::{fails, fails_once, look as look_at_page, signs_in, signs_in_elsewhere, takes};
+
+const THERE: [(&str, &str, &str, &str, &[&str]); 4] = [
     ("changes", "Changes", "diff", CHANGE, &[]),
     ("files", "Files", "folder", FILE, &[]),
     ("graph", "Graph", "network", "", &["graph"]),
+    (SLOW, "Slow requests", "gauge", "", &[]),
 ];
+const OVER_TIME: &str = "sentry";
+const SLOW: &str = "own:slow-requests";
 const OPENS_ONE: &str = "Commit what's left, then open a pull request with meh's pr_open tool.";
 
 #[derive(Deserialize)]
@@ -34,10 +41,34 @@ pub fn adds(index: &mut Index) {
         let manifest = json!({"name": id, "extensions": {"tools.meh": {
             "api": 11, "panel": {"name": name, "icon": icon, "opens": opens, "draws": draws},
         }}});
-        let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
-        index.state.extensions.insert(id.to_owned(), kept);
+        keeps(index, id, &manifest);
     }
+    let sentry = json!({"name": OVER_TIME, "extensions": {"tools.meh": {
+        "api": 14, "name": "Sentry", "icon": "sentry",
+        "page": {"name": "Over time", "icon": "chart-line", "of": "account"},
+    }}});
+    keeps(index, OVER_TIME, &sentry);
     follows(index);
+}
+
+fn keeps(index: &mut Index, id: &str, manifest: &Value) {
+    let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+    index.state.extensions.insert(id.to_owned(), kept);
+}
+
+fn from(index: &Index, id: &str) -> String {
+    let mut there = index.views.iter().flatten();
+    let its = there.find(|its| its.extension == id);
+    its.map(|its| its.from.clone()).unwrap_or_default()
+}
+
+fn looked(view: View, around: Around, from: String) -> Looked {
+    Looked {
+        is: Saw::View(Box::new(view)),
+        around,
+        from,
+        as_of: String::new(),
+    }
 }
 
 pub fn follows(index: &mut Index) {
@@ -90,6 +121,7 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel) -> Looked {
     let (view, around) = match its {
         _ if is_away => (None, Around::default()),
         Some(its) if its.opens == [CHANGE] => (changed(log, &at), Around::default()),
+        Some(its) if its.extension == SLOW => (Some(drawn::slow_requests(&at)), Around::default()),
         Some(_) => files(log, &index.state.project_name(log.project), &at),
         None => (None, Around::default()),
     };
@@ -136,7 +168,11 @@ fn changed(log: &ThreadLog, at: &Value) -> Option<View> {
 }
 
 pub fn says(action: &Value) -> Option<&'static str> {
-    (action["does"] == "open").then_some(OPENS_ONE)
+    match action["does"].as_str()? {
+        "open" => Some(OPENS_ONE),
+        "measure" => Some("Measure this route again."),
+        _ => None,
+    }
 }
 
 fn above(path: &str) -> &str {

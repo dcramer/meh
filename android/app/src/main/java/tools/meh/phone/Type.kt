@@ -74,6 +74,7 @@ object Type {
     val besideTitle = sans(Size.besideTitle)
     val reading = sans(Size.body)
     val control = sans(Size.control)
+    val figures = control.copy(fontFeatureSettings = "tnum")
     val note = sans(Size.note)
     val code = mono(Size.control)
     val greeting = TextStyle(fontFamily = Face.slab, fontSize = Size.greeting, fontWeight = FontWeight.ExtraBold)

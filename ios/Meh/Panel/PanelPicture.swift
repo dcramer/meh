@@ -27,7 +27,7 @@ struct PanelPicture: View {
     private func load() async {
         trouble = nil
         do {
-            let answer = try await gateway.askObject(["ask": "picture", "thread": on.thread, "path": path])
+            let answer = try await gateway.askObject(["ask": "picture", "thread": on.place.thread ?? "", "path": path])
             data = Data.handed(answer["picture"]) ?? Data()
         } catch {
             if !Task.isCancelled { (data, trouble) = (nil, error.localizedDescription) }

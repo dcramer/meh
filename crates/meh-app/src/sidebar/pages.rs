@@ -73,7 +73,8 @@ impl Shell {
                 shell.pin_page(extension, false, cx);
             }));
         let on = self.is_at_page(its);
-        line(group.clone(), its.icon, its.name.clone(), "", on, cx)
+        let icon = ui::known_icon(&its.icon);
+        line(group.clone(), icon, its.name.clone(), "", on, cx)
             .group(group)
             .child(div().ml_auto().mr(px(-3.)).flex_none().child(unpin))
             .on_click(cx.listener(move |shell, _, window, cx| {
@@ -97,7 +98,7 @@ impl Shell {
             let lines = its.iter().map(|its| {
                 let place = its.place;
                 Line {
-                    icon: Some(its.icon),
+                    icon: Some(ui::known_icon(&its.icon)),
                     place: Some(place),
                     right: its.by.clone(),
                     also: its.by.clone(),

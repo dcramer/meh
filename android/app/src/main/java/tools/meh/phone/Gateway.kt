@@ -51,6 +51,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val shotTypes = if (testing) extras?.getString("MehShotTypes") else null
     val shotOpens = if (testing) extras?.getString("MehShotOpens")?.split('/') else null
     val shotPanel = if (testing) extras?.getString("MehShotPanel") else null
+    private var shotTaps = if (testing) extras?.getString("MehShotTaps") else null
     val says = if (testing) extras?.getString("MehSays") else null
     var shotAnswered by mutableStateOf(false)
     private val preferences = context.getSharedPreferences(if (testing) "shots" else "phone", Context.MODE_PRIVATE)
@@ -135,12 +136,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private var overview by mutableStateOf<JSONObject?>(null)
     private var things by mutableStateOf<JSONObject?>(null)
     private var thing by mutableStateOf<JSONObject?>(null)
-    var gonePanel by mutableStateOf<String?>(null)
+    var old by mutableStateOf<JSONObject?>(null)
+    var clicking by mutableStateOf<Where?>(null)
         private set
-    var clicking by mutableStateOf<String?>(null)
-        private set
-    private val looks = mutableStateMapOf<Pair<String, String>, JSONObject>()
-    private var looking: Pair<String, String>? = null
+    private val steps = mutableStateMapOf<Int, JSONObject>()
+    private val unfolded = mutableStateMapOf<String, JSONObject>()
+    private var looking: Where? = null
     val pageWaiting = mutableStateMapOf<String, String>()
     val answered = mutableStateMapOf<String, Boolean>()
     val drafts = mutableStateMapOf<String, String>()
@@ -305,28 +306,39 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     fun thing(thread: String, which: String) =
         thing?.takeIf { it.str("thread") == thread && it.str("thing") == which }
 
-    fun look(panel: String, at: String) = looks[panel to at]
-
-    fun looksAt(thread: String, now: Looking, again: Boolean) {
-        val panel = now.panel
-        if (looking != thread to panel) {
-            looksAway()
-            looking = thread to panel
-        }
-        val kept = now.kept
-        looks.keys.retainAll { (_, at) -> at in kept }
-        ask(
-            "look", "thread" to thread, "panel" to panel, "at" to now.at, "unfolded" to now.onScreen,
-            "asked" to now.unfoldsAt.ifEmpty { null }, "typed" to now.typedAt, "again" to again
-        )
+    fun taps(what: String): Boolean {
+        val isIt = shotTaps == what
+        if (isIt) shotTaps = null
+        return isIt
     }
 
-    fun looksAway() {
-        looks.clear()
-        gonePanel = null
+    fun look(step: Step) = steps[step.number]
+
+    fun unfolded(at: String) = unfolded[at]
+
+    fun looksAt(what: Looking, again: Boolean) {
+        val where = what.where
+        if (looking != where) {
+            looking?.let(::looksAway)
+            looking = where
+        }
+        steps.keys.retainAll(what.steps.map { it.number }.toSet())
+        unfolded.keys.retainAll(what.steps.flatMap { it.onScreen }.toSet())
+        val now = what.now
+        ask(where.asks(
+            "look", "step" to now.number, "at" to now.at, "since" to what.since, "unfolded" to now.onScreen,
+            "asked" to now.asked.ifEmpty { null }, "typed" to now.typed, "again" to again
+        ))
+    }
+
+    fun looksAway(from: Where) {
+        if (looking != from) return
+        steps.clear()
+        unfolded.clear()
+        old = null
         clicking = null
-        if (looking != null) ask("look_away")
         looking = null
+        ask("look_away")
     }
 
     fun isEmpty(key: String) = drafts[key].isNullOrBlank() && attached[key].isNullOrEmpty()
@@ -502,15 +514,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "overview" -> overview = event
             "things" -> things = event
             "thing" -> thing = event
-            "look" -> {
-                val id = event.str("panel")
-                if (looking == thread to id) looks[id to event.str("at")] = event
+            "look" -> if (looking == Where.of(event)) {
+                if (event.isNull("step")) unfolded[event.str("at")] = event else steps[event.getInt("step")] = event
             }
-            "looks_are_old" -> if (event.str("panel") == looking?.second) {
-                looks.clear()
-                if (event.bool("is_gone")) gonePanel = event.str("panel")
-            }
-            "clicking" -> clicking = event.str("panel").takeIf { event.bool("on") }
+            "looks_are_old" -> if (looking == Where.of(event)) old = event
+            "clicking" -> clicking = Where.of(event).takeIf { event.bool("on") }
             "answered" -> answered[thread] = true
             "trouble" -> trouble = event.str("text")
             "drafts" -> {

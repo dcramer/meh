@@ -198,7 +198,7 @@ impl Shell {
         let pages = self.pages(cx);
         let page = pages.of_account(id)?;
         let row = Row::new(page.name.clone())
-            .icon(page.icon, cx)
+            .icon(ui::known_icon(&page.icon), cx)
             .detail("Across all your projects")
             .opens(
                 "its-page",

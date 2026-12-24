@@ -1,5 +1,8 @@
 mod clicks;
+mod leads;
 mod looks;
+pub mod numbers;
+mod pick;
 #[cfg(test)]
 mod tests;
 
@@ -10,6 +13,8 @@ use meh_link::api::{
 use meh_proto::{id::ThreadId, ui::MEHS_PANELS};
 
 pub use clicks::{ClickIn, Clicks};
+pub use leads::{Leads, To, leads_to};
+pub use pick::{Line, Pick, Then};
 
 pub const FILE: &str = "file";
 pub const CHANGE: &str = "change";
@@ -33,7 +38,7 @@ pub fn what_opens<'a>(index: &'a Index, what: &str) -> Option<&'a str> {
     its.map(|its| its.extension.as_str())
 }
 
-pub(crate) fn is_being_tried(index: &Index, thread: ThreadId, panel: &str) -> bool {
+pub fn is_being_tried(index: &Index, thread: ThreadId, panel: &str) -> bool {
     let its = index.threads.get(&thread);
     its.is_some_and(|its| its.summary.trying.is_some()) && meh_proto::extension::is_own(panel)
 }

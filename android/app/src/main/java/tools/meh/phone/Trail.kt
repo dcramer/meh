@@ -12,10 +12,12 @@ sealed interface Place {
     data object New : Place
     data class Settings(val route: String = "settings") : Place
     data object Notifications : Place
+    data class Page(val of: Where) : Place
     data object Empty : Place
 
     companion object {
         fun found(place: JSONObject): Place? = when {
+            place.has("page") -> Page(Where.of(place))
             place.has("thread") -> Thread(place.str("thread"))
             place.has("new_thread") || place.has("project") -> New
             place.has("notifications") -> Notifications
@@ -30,6 +32,7 @@ sealed interface Place {
                 "settings", "themes", "usage", "profiles", "profile", "devices", "device", "about", "credits", "licenses", "speech" ->
                     return Settings(shot)
                 "notifications" -> return Notifications
+                "page" -> return Page(Where(page = gateway.shotPanel.orEmpty()))
             }
             val rows = gateway.state.rows("sections").flatMap { it.rows("rows") }
             val title = gateway.thread ?: when (gateway.shot) {
@@ -66,6 +69,8 @@ data class PanelAt(
 }
 
 class Trail(initial: Place, drawer: Boolean) {
+    var page by mutableStateOf((initial as? Place.Page)?.of?.let { Looking(it) })
+        private set
     var place by mutableStateOf(initial)
         private set
     val thread get() = (place as? Place.Thread)?.id
@@ -83,11 +88,29 @@ class Trail(initial: Place, drawer: Boolean) {
     val panelPage: String
         get() {
             val one = panel?.one ?: return if (panel?.isAll == true) "all" else "list"
-            return looking?.page ?: one.toString()
+            return looking?.run { "look ${now.number}" } ?: one.toString()
         }
 
     fun looks(next: (Looking) -> Looking) {
         looking = looking?.let(next)
+    }
+
+    val hasPageBehind get() = page != null && place !is Place.Page
+
+    fun looksInPage(next: (Looking) -> Looking) {
+        page = page?.let(next)
+    }
+
+    fun opensFromPage(id: String) {
+        val from = page
+        open(id)
+        page = from
+    }
+
+    fun backToPage() {
+        val from = page ?: return
+        go(Place.Page(from.where))
+        page = from
     }
 
     fun lists() = shows(PanelAt())
@@ -112,7 +135,8 @@ class Trail(initial: Place, drawer: Boolean) {
 
     private fun shows(next: PanelAt) {
         panel = next
-        looking = next.one?.takeUnless { it.str("panel") == "screen" || it.has("thing") }?.let(Looking::of)
+        val one = next.one?.takeUnless { it.str("panel") == "screen" || it.has("thing") }
+        looking = one?.let { Looking.of(thread.orEmpty(), it) }
     }
 
     fun back() {
@@ -144,7 +168,9 @@ class Trail(initial: Place, drawer: Boolean) {
     }
 
     fun go(next: Place) {
-        if (place != next) closePanel()
+        val isAnother = place != next
+        if (isAnother) closePanel()
+        if (next !is Place.Page) page = null else if (isAnother) page = Looking(next.of)
         place = next
         atThreads = false
     }
@@ -153,6 +179,7 @@ class Trail(initial: Place, drawer: Boolean) {
 
     fun leave() {
         closePanel()
+        page = null
         place = Place.New
     }
 
@@ -164,16 +191,20 @@ class Trail(initial: Place, drawer: Boolean) {
                     Place.New -> "new"
                     is Place.Settings -> "settings:" + place.route
                     Place.Notifications -> "notifications"
+                    is Place.Page -> "page"
                     Place.Empty -> ""
                 }
                 val panel = it.panel?.saved().orEmpty()
-                listOf(name, it.atThreads, it.listHidden, panel, it.expanded, it.looking?.saved().orEmpty()) +
+                listOf(name, it.atThreads, it.listHidden, panel, it.expanded, it.looking?.saved().orEmpty(), it.page?.saved().orEmpty()) +
                     listOf(it.listAt, it.allAt).flatMap { at -> listOf(at.firstVisibleItemIndex, at.firstVisibleItemScrollOffset) }
             },
-            restore = {
+            restore = restore@{
+                if (it.size != 11) return@restore null
+                val page = (it[6] as String).takeIf(String::isNotEmpty)?.let(Looking::restored)
                 val place = when (val name = it[0] as String) {
                     "new" -> Place.New
                     "notifications" -> Place.Notifications
+                    "page" -> page?.let { its -> Place.Page(its.where) } ?: Place.New
                     "" -> Place.Empty
                     else -> if (name.startsWith("settings:")) Place.Settings(name.substringAfter(':')) else Place.Thread(name)
                 }
@@ -182,8 +213,9 @@ class Trail(initial: Place, drawer: Boolean) {
                     panel = (it[3] as String).takeIf(String::isNotEmpty)?.let(PanelAt::restored)
                     looking = (it[5] as String).takeIf(String::isNotEmpty)?.let(Looking::restored)
                     expanded = it[4] as Boolean
-                    listAt = LazyListState(it[6] as Int, it[7] as Int)
-                    allAt = LazyListState(it[8] as Int, it[9] as Int)
+                    this.page = page
+                    listAt = LazyListState(it[7] as Int, it[8] as Int)
+                    allAt = LazyListState(it[9] as Int, it[10] as Int)
                 }
             }
         )

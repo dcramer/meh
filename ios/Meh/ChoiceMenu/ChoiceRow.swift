@@ -35,30 +35,49 @@ private struct Bars: View {
 }
 
 struct ChoiceRow: View {
-    let choice: Choice
+    static let height: CGFloat = 46
+
+    let mark: ChoiceMark
+    let name: String
+    let says: String
+    let isChosen: Bool
+    let isRefused: Bool
     let ground: Color
-    var inset: CGFloat = 12
+    let inset: CGFloat
     let action: () -> Void
     @Environment(\.look) private var look
+
+    init(choice: Choice, ground: Color, inset: CGFloat = 12, action: @escaping () -> Void) {
+        (mark, name, says) = (choice.mark, choice.name, choice.says)
+        (isChosen, isRefused) = (choice.isChosen, choice.isRefused)
+        (self.ground, self.inset, self.action) = (ground, inset, action)
+    }
+
+    init(line: PickLine, ground: Color, action: @escaping () -> Void) {
+        (mark, name, says, isChosen, isRefused) = (line.mark, line.name, "", line.isChosen, false)
+        (self.ground, inset, self.action) = (ground, 12, action)
+    }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 11) {
-                ChoiceMarkView(mark: choice.mark)
-                    .foregroundStyle(choice.isChosen ? look.text : look.quiet)
-                    .opacity(choice.isRefused ? 0.6 : 1)
-                NameAndMore(name: choice.name, says: choice.says)
-                    .foregroundStyle(choice.isRefused ? look.quiet : look.text)
-                if choice.isChosen { Icon(name: "check", size: 14).foregroundStyle(look.quiet) }
+                if mark.icon != nil || mark.full != nil {
+                    ChoiceMarkView(mark: mark)
+                        .foregroundStyle(isChosen ? look.text : look.quiet)
+                        .opacity(isRefused ? 0.6 : 1)
+                }
+                NameAndMore(name: name, says: says)
+                    .foregroundStyle(isRefused ? look.quiet : look.text)
+                if isChosen { Icon(name: "check", size: 14).foregroundStyle(look.quiet) }
             }
             .inChoiceRow(inset: inset)
-            .background(choice.isChosen ? ground : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
+            .background(isChosen ? ground : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
         }
         .buttonStyle(Press())
-        .disabled(choice.isRefused)
-        .accessibilityLabel([choice.name, choice.says].filter { !$0.isEmpty }.joined(separator: ", "))
-        .accessibilityAddTraits(choice.isChosen ? .isSelected : [])
-        .named(choice.name)
+        .disabled(isRefused)
+        .accessibilityLabel([name, says].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .named(name)
     }
 }
 
@@ -143,6 +162,6 @@ private struct NameAndMore: View {
 
 private extension View {
     func inChoiceRow(inset: CGFloat) -> some View {
-        padding(.horizontal, inset).frame(height: 46).contentShape(Rectangle())
+        padding(.horizontal, inset).frame(height: ChoiceRow.height).contentShape(Rectangle())
     }
 }

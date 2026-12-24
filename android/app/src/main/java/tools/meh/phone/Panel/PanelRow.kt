@@ -1,0 +1,101 @@
+package tools.meh.phone
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+@Composable
+fun PanelRow(on: OnPanel, row: JSONObject) {
+    val opens = on.follows(row)
+    if (opens != null && !row.bool("is_a_pick")) {
+        val kind = if (row.str("thread").isEmpty()) "step" else "thread"
+        LaunchedEffect(Unit) { if (on.gateway.taps(kind)) opens() }
+    }
+    val buttons = row.rows("buttons")
+    val press = if (opens == null) Modifier else Modifier.press(!on.waits, opens)
+    val indent = 14.dp * row.optInt("indent").coerceAtLeast(0)
+    Row(
+        Modifier.fillMaxWidth().background(LocalLook.current.panel), verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            Modifier.weight(1f).then(press).heightIn(min = 60.dp)
+                .padding(start = 16.dp + indent, top = 10.dp, end = if (buttons.isEmpty()) 16.dp else 12.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            val hasTrend = row.rows("trend").isNotEmpty()
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!row.isNull("state")) StateMark(row.str("state"), row.bool("working")) else RowIcon(row.str("icon"))
+                Words(row, Modifier.weight(1f))
+                row.counts()?.let { LineCounts(it) }
+                if (hasTrend && opens != null) SmallTrend(row)
+                val says = row.str("says")
+                if (says.isNotEmpty()) Text(says, style = Type.figures, color = LocalLook.current.text, maxLines = 1)
+                if (opens != null) Icon("chevron-right", 14.dp)
+            }
+            if (hasTrend && opens == null) BigTrend(row)
+        }
+        if (buttons.isNotEmpty()) Row(
+            Modifier.padding(end = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            for (button in buttons) PanelButton(on, button)
+        }
+    }
+}
+
+@Composable
+private fun Words(row: JSONObject, modifier: Modifier) {
+    val look = LocalLook.current
+    val isPath = row.bool("mono")
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            row.str("title"), style = if (isPath) Type.code else Type.sans(Size.control, FontWeight.SemiBold),
+            color = look.text, maxLines = 1,
+            overflow = if (isPath) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis
+        )
+        val detail = row.str("detail")
+        if (detail.isNotEmpty()) {
+            Text(detail, color = look.quiet, style = Type.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        val body = row.str("body")
+        if (body.isNotEmpty()) Text(body, color = look.quiet, style = Type.control)
+    }
+}
+
+@Composable
+private fun RowIcon(icon: String) {
+    if (icon.isEmpty()) return
+    val look = LocalLook.current
+    val asset = when (icon) {
+        "folder" -> "folder"
+        "passed" -> "circle-check"
+        "failed" -> "circle-alert"
+        "running" -> "ring"
+        "skipped" -> "circle-dot"
+        "person" -> "meh-face"
+        else -> "file"
+    }
+    val color = when (icon) {
+        "passed" -> look.open
+        "failed" -> look.failed
+        else -> look.quiet
+    }
+    val says = when (icon) {
+        "passed" -> "Passed"
+        "failed" -> "Failed"
+        "running" -> "Running"
+        "skipped" -> "Skipped"
+        else -> null
+    }
+    val said = if (says == null) Modifier else Modifier.semantics { contentDescription = says }
+    Box(said.width(18.dp), contentAlignment = Alignment.Center) { Icon(asset, 15.dp, color) }
+}

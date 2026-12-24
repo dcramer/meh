@@ -126,7 +126,7 @@ fn an_archived_thread_says_so_and_still_how_old_it_is() {
         );
         assert_eq!(titles(&groups), [("Threads", expected)]);
         let last = groups[0].found.last().unwrap();
-        assert_eq!(last.icon, Some("archive"));
+        assert_eq!(last.icon.as_deref(), Some("archive"));
         let Is::Thread(its) = &last.is else {
             unreachable!()
         };
@@ -187,7 +187,7 @@ fn a_page_is_found_once_for_each_project_and_yours_is_first() {
         id: extensions::Id::of("graph"),
         extension: "graph".parse().unwrap(),
         name: "Graph".into(),
-        icon: "network",
+        icon: "network".into(),
     };
     let place = |project| Place::Extension(project, graph.id);
     let found = |typed: &str, here| -> Vec<Place> {
@@ -222,7 +222,7 @@ fn a_page_of_an_account_is_found_once_however_many_projects_there_are() {
         id,
         by: "Sentry".into(),
         name: "Over time".into(),
-        icon: "chart-line",
+        icon: "chart-line".into(),
     };
     let pages = Pages {
         of_accounts: vec![page],

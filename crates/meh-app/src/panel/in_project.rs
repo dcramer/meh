@@ -1,4 +1,4 @@
-use super::{its_view::Rendered, looks::seen, pick::Pick};
+use super::{its_view::Rendered, looks::seen};
 use crate::{
     hub::Status,
     look::look,
@@ -9,9 +9,9 @@ use crate::{
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    extensions::{Id, Page, PageOfAccount, Pages},
+    extensions::{Id, Pages},
     query::{LiveQuery, Shows},
-    views::places,
+    views::{Pick, places},
 };
 use meh_link::api::{
     Index,
@@ -52,22 +52,6 @@ fn page_of(index: &Index, id: Id) -> Option<&Place> {
 impl Shell {
     pub fn pages(&self, cx: &App) -> Pages {
         let index = &self.hub.read(cx).index;
-        let of_accounts = places(index, Inside::Account).filter_map(|its| {
-            Some(PageOfAccount {
-                id: its.extension.parse().ok()?,
-                by: index.state.extension_name(&its.extension),
-                name: its.name.clone(),
-                icon: ui::known_icon(&its.icon),
-            })
-        });
-        let all = places(index, Inside::Project).filter_map(|its| {
-            Some(Page {
-                id: Id::of(&its.extension),
-                extension: its.extension.parse().ok()?,
-                name: its.name.clone(),
-                icon: ui::known_icon(&its.icon),
-            })
-        });
         let threads = &index.threads;
         let here = match self.at {
             At::Thread(thread) => threads.get(&thread).map(|its| its.project),
@@ -75,11 +59,7 @@ impl Shell {
             At::Extension(project, _) | At::Project(project) => Some(project),
             _ => None,
         };
-        Pages {
-            all: all.collect(),
-            of_accounts: of_accounts.collect(),
-            here,
-        }
+        Pages::of(index, here)
     }
 
     pub fn name_of_page(&self, cx: &App) -> Option<String> {

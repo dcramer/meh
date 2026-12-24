@@ -1054,9 +1054,9 @@ fn a_file_shows_or_comes_to_the_phone_to_be_saved() {
     let list = trial.hear("overview");
     assert_eq!(list["panels"][1]["name"], "Files");
     let files = list["panels"][1]["panel"].clone();
-    let looks = |name: &str| {
+    let looks = |step: u32, name: &str| {
         let at = json!({"file": format!("{FILES}{name}")}).to_string();
-        let look = json!({"ask": "look", "thread": thread, "panel": files, "at": at});
+        let look = json!({"ask": "look", "thread": thread, "panel": files, "step": step, "at": at});
         trial.phone.ask(&look.to_string());
         loop {
             let said = trial.hear("look");
@@ -1067,9 +1067,12 @@ fn a_file_shows_or_comes_to_the_phone_to_be_saved() {
         }
     };
 
-    assert_eq!(looks("notes.md")["view"], "code");
-    assert_eq!(looks("mehd-linux-x64")["text"], "Can't show this one here.");
-    assert_eq!(looks("banner.jpg")["view"], "picture");
+    assert_eq!(looks(1, "notes.md")["view"], "code");
+    assert_eq!(
+        looks(2, "mehd-linux-x64")["text"],
+        "Can't show this one here."
+    );
+    assert_eq!(looks(3, "banner.jpg")["view"], "picture");
     let shown = &asks(5, "picture", "banner.jpg")["ok"];
     assert_eq!(shown["mime"], "image/jpeg");
     assert!(Path::new(shown["picture"].as_str().unwrap()).exists());

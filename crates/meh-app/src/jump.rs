@@ -241,7 +241,7 @@ impl Shell {
         let place = found.place;
         let icon = match place {
             Place::Device(id) => Some(logos::device(self.hub.read(cx), id)),
-            _ => found.icon,
+            _ => found.icon.as_deref().map(ui::known_icon),
         };
         let line = Line {
             icon,

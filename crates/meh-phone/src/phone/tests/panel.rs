@@ -1,4 +1,5 @@
 mod overview;
+mod page;
 
 use super::*;
 use meh_client::link::says::Says;
@@ -391,8 +392,9 @@ fn an_extension_that_changed_or_went_leaves_nothing_on_the_screen() {
         ..place(TOY, &[])
     };
     its.has(Some(vec![newer]));
-    let old = json!({"heard": "looks_are_old", "panel": TOY, "is_gone": false});
-    assert_eq!(its.hears("looks_are_old"), old);
+    let thread = its.thread;
+    let old = |is_gone: bool| json!({"heard": "looks_are_old", "thread": thread, "panel": TOY, "is_gone": is_gone});
+    assert_eq!(its.hears("looks_are_old"), old(false));
     let said = its.hears("look");
     assert_eq!(
         said["view"],
@@ -406,8 +408,7 @@ fn an_extension_that_changed_or_went_leaves_nothing_on_the_screen() {
     its.sees("New");
 
     its.has(Some(vec![]));
-    let gone = json!({"heard": "looks_are_old", "panel": TOY, "is_gone": true});
-    assert_eq!(its.hears("looks_are_old"), gone);
+    assert_eq!(its.hears("looks_are_old"), old(true));
     its.hears_no_more("look");
     its.has(Some(vec![]));
     its.hears_no_more("looks_are_old");

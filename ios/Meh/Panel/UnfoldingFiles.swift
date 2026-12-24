@@ -88,13 +88,9 @@ struct UnfoldingFiles: View {
     @ViewBuilder
     private func around(_ node: PanelNode) -> some View {
         if case .buttons(let buttons) = node {
-            VStack(spacing: 8) {
-                ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
-                    PanelButtonView(on: on, button: button, isWide: true)
-                }
-            }
-            .padding(.top, 6)
-            .padding(.bottom, 12)
+            PanelButtonsView(on: on, buttons: buttons, isWide: true)
+                .padding(.top, 6)
+                .padding(.bottom, 12)
         } else {
             PanelNodeView(on: on, node: node)
                 .padding(8)
@@ -136,7 +132,7 @@ struct UnfoldingFiles: View {
     private func lines(of file: File) -> some View {
         cap(6, isBottom: false)
         Group {
-            let its = gateway.looks.look(on.panel, file.at)
+            let its = gateway.looks.unfolded(at: file.at)
             switch its?.view {
             case .diff(let diff)?:
                 DiffLines(diff: diff)

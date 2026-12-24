@@ -39,8 +39,9 @@ mise ios look start             start a throwaway gateway with pretend agents an
   --browser                     with the browser extension on. It needs Chrome
   --simulator                   with the iOS Simulator extension on. Its phone counts as one of the two that may run
 mise ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
-                                pair, lock, locked, sidebar, jump, thread, live, overview, things, thing, changes, files, new, usage, limits, settings, profile, devices,
-                                device, speech, about, credits, licenses or notifications, the look dark or light. All but pair and locked need mise ios look start first
+                                pair, lock, locked, sidebar, jump, thread, live, overview, things, thing, changes, files, requests, page, page-step,
+                                page-pick, page-thread, new, usage, limits, settings, profile, devices,
+                                device, speech, about, credits, licenses or notifications, the look dark or light. All but pair, locked, requests and the page need mise ios look start first
   --thread words                the thread whose title has these words, for thread, live, overview, things, thing, changes and files
   --typed words                 what's typed in Jump to anything, in a new thread or in licenses
   --say words                   send these in the thread first, as if typed, then take the shot
@@ -597,6 +598,15 @@ PLIST
         esac
         set -- "$@" -MehShotPanel "$screen"
         screen=panel
+        ;;
+      requests)
+        set -- "$@" -MehShotPanel own:slow-requests
+        screen=panel mock=${mock:-typical}
+        ;;
+      page | page-step | page-pick | page-thread)
+        [ "$screen" = page ] || set -- "$@" -MehShotTaps "${screen#page-}"
+        set -- "$@" -MehShotPanel sentry
+        screen=page mock=${mock:-typical}
         ;;
     esac
     set -- -MehShot "$screen" -MehLook "$look" -MehOwner "$owner" "$@"
