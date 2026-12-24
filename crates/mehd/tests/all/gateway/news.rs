@@ -26,6 +26,7 @@ impl Apart {
         let client = net.join("gpu-01", DeviceKind::Computer).await;
         let there = net.desk(client.paired().device, "gpu-01");
         let here = net.own_desk();
+        meh_testing::until(async || here.gateway().is_some(), |is_there| *is_there).await;
         for desk in [&here, &there] {
             tokio::spawn(desk.clone().post());
         }
