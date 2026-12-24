@@ -1442,16 +1442,15 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
     pin(true).await;
 
     let at_once = Archiving {
-        merged_after_ms: Some(0),
-        closed_after_ms: Some(0),
+        completed_after_ms: Some(0),
         unused_after_ms: Some(0),
     };
     let archived = || all.map(|id| remote.desk.worker().summary(id).unwrap().archived);
-    remote.desk.archive_finished(&at_once).await.unwrap();
+    remote.desk.archive_finished(|| at_once).await.unwrap();
     assert_eq!(archived(), [None, Some(Archived::Unused), None, None]);
 
     pin(false).await;
-    remote.desk.archive_finished(&at_once).await.unwrap();
+    remote.desk.archive_finished(|| at_once).await.unwrap();
     let unused = Some(Archived::Unused);
     assert_eq!(archived(), [unused, unused, None, None]);
 }

@@ -1,13 +1,18 @@
-use crate::size::{GB, MB, words};
+use crate::{
+    shared::Archiving,
+    size::{GB, MB, words},
+};
 use meh_proto::readable::in_an_app;
 use serde::{Deserialize, Serialize};
 use std::{fmt::Display, ops::RangeInclusive};
 
-const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+const HOUR_MS: u64 = 60 * 60 * 1000;
+const DAY_MS: u64 = 24 * HOUR_MS;
 
 const TEMPORARY: RangeInclusive<u64> = GB..=100_000 * GB;
 const ARCHIVED: RangeInclusive<u64> = 100 * MB..=100_000 * GB;
 const FINISHED_DAYS: RangeInclusive<u32> = 1..=365;
+const COMPLETED_HOURS: RangeInclusive<u32> = 1..=8760;
 const UNUSED_DAYS: RangeInclusive<u32> = 1..=3650;
 const ARCHIVED_DAYS: RangeInclusive<u32> = 1..=3650;
 const APP_CACHE: RangeInclusive<u64> = 100 * MB..=20 * GB;
@@ -30,6 +35,7 @@ pub struct Advanced {
     #[serde(rename = "worktrees", deserialize_with = "in_an_app::or_usual")]
     pub temporary: TemporaryLimit,
     pub unused_days: Option<u32>,
+    pub completed_hours: Option<u32>,
     pub archived_days: Option<u32>,
     pub archived_bytes: Option<u64>,
     pub app_cache_bytes: u64,
@@ -52,6 +58,7 @@ pub enum Limit {
     #[serde(rename = "worktrees")]
     Temporary(TemporaryLimit),
     UnusedDays(Option<u32>),
+    CompletedHours(Option<u32>),
     ArchivedDays(Option<u32>),
     ArchivedBytes(Option<u64>),
     AppCacheBytes(u64),
@@ -78,6 +85,7 @@ impl Advanced {
         finished_days: Some(1),
         temporary: TemporaryLimit::Automatic,
         unused_days: Some(30),
+        completed_hours: Some(1),
         archived_days: Some(30),
         archived_bytes: None,
         app_cache_bytes: 200 * MB,
@@ -90,8 +98,12 @@ impl Advanced {
         self.finished_days.map(|days| u64::from(days) * DAY_MS)
     }
 
-    pub fn unused_stays_ms(&self) -> Option<u64> {
-        self.unused_days.map(|days| u64::from(days) * DAY_MS)
+    pub fn archiving(&self) -> Archiving {
+        let completed = self.completed_hours;
+        Archiving {
+            completed_after_ms: completed.map(|hours| u64::from(hours) * HOUR_MS),
+            unused_after_ms: self.unused_days.map(|days| u64::from(days) * DAY_MS),
+        }
     }
 
     pub fn expiry(&self) -> Expiry {
@@ -133,6 +145,12 @@ impl Advanced {
                     within(&UNUSED_DAYS, days, number)?;
                 }
                 self.unused_days = days;
+            }
+            Limit::CompletedHours(hours) => {
+                if let Some(hours) = &hours {
+                    within(&COMPLETED_HOURS, hours, number)?;
+                }
+                self.completed_hours = hours;
             }
             Limit::ArchivedDays(days) => {
                 if let Some(days) = &days {
@@ -195,6 +213,15 @@ impl Limit {
                 format!("let threads be archived after {days} days without use")
             }
             Self::UnusedDays(None) => "turned off archiving unused threads".to_owned(),
+            Self::CompletedHours(Some(1)) => {
+                "let completed threads be archived after 1 hour without use".to_owned()
+            }
+            Self::CompletedHours(Some(hours)) => {
+                format!("let completed threads be archived after {hours} hours without use")
+            }
+            Self::CompletedHours(None) => {
+                "let completed threads be archived like other threads".to_owned()
+            }
             Self::ArchivedDays(Some(1)) => {
                 "let threads expire 1 day after they're archived".to_owned()
             }
@@ -258,6 +285,7 @@ mod tests {
             Limit::FinishedDays(Some(0)),
             Limit::Temporary(TemporaryLimit::Bytes(0)),
             Limit::UnusedDays(Some(0)),
+            Limit::CompletedHours(Some(0)),
             Limit::ArchivedDays(Some(0)),
             Limit::ArchivedBytes(Some(MB)),
             Limit::AppCacheBytes(0),

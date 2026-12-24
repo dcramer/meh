@@ -381,8 +381,7 @@ async fn a_thread_stays_until_a_subthread_on_another_device_is_known_to_be_over(
     meh_testing::until(known, Summary::goes_on_by_itself).await;
 
     let at_once = Archiving {
-        merged_after_ms: Some(0),
-        closed_after_ms: Some(0),
+        completed_after_ms: Some(0),
         unused_after_ms: Some(0),
     };
     let there = apart.there.clone();
@@ -391,7 +390,7 @@ async fn a_thread_stays_until_a_subthread_on_another_device_is_known_to_be_over(
         settled(worker).await;
         let upto = worker.summary(parent).unwrap().seq;
         worker.read(parent, upto).await.unwrap();
-        there.archive_finished(&at_once).await.unwrap();
+        there.archive_finished(|| at_once).await.unwrap();
         worker.summary(parent).unwrap().archived
     };
     assert_eq!(tidied().await, None, "its subthread waits");

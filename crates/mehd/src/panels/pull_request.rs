@@ -425,8 +425,8 @@ fn archives(after_ms: Option<u64>) -> Option<String> {
     let after = after_ms?;
     let after = match after / HOUR {
         0 => "shortly".to_owned(),
-        hours @ 1..24 => plural(hours as usize, "hour"),
-        hours => plural(hours as usize / 24, "day"),
+        hours if hours % 24 == 0 => plural(hours as usize / 24, "day"),
+        hours => plural(hours as usize, "hour"),
     };
     Some(format!("Archives {after} after"))
 }
@@ -658,7 +658,7 @@ fn pull_request(pr: &PrDetail, after_ms: Option<u64>) -> PullRequestView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::shared::{Archiving, SignedIn};
+    use meh_link::shared::SignedIn;
     use meh_proto::{
         extension::{Kept, Package},
         pr::{Check, MergeMethod, Merging, Queued},
@@ -740,7 +740,7 @@ mod tests {
 
     #[test]
     fn once_its_over_theres_only_when_the_thread_goes_and_its_checks() {
-        let rules = Archiving::default();
+        let hour = 60 * 60 * 1000;
         let shown = |state, after_ms| {
             let shown = pull_request(&with(|it| it.state = state), after_ms);
             assert!(shown.buttons.is_empty() && shown.comments.is_empty());
@@ -751,14 +751,14 @@ mod tests {
         for (state, after_ms, stands, first) in [
             (
                 PrState::Merged,
-                rules.merged_after_ms,
+                Some(hour),
                 Standing::Passed,
                 "Merged: Archives 1 hour after",
             ),
             (PrState::Merged, None, Standing::Passed, "Merged: Into main"),
             (
                 PrState::Closed,
-                rules.closed_after_ms,
+                Some(3 * 24 * hour),
                 Standing::Nothing,
                 "Closed: Archives 3 days after",
             ),

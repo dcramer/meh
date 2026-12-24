@@ -15,8 +15,7 @@ activity:
 
 | Thread state | Archived after |
 | --- | --- |
-| Pull request merged, none open | 1 hour (even if unread) |
-| Pull request closed, none open | 3 days (even if unread) |
+| Pull request merged or closed, none open | 1 hour (even if unread) |
 | Any pull request open or draft | Never |
 | No pull request, unread | Never |
 | No pull request, read | 30 days unused |
@@ -77,6 +76,7 @@ Adjust retention defaults under **Settings > Advanced**:
 | Setting | Default | Choices |
 | --- | --- | --- |
 | **Archive threads** | After 30 days idle | After 7, 30 or 90 days idle, Never |
+| **Archive completed threads** | After 1 hour idle | After 1 hour, 1 day or 7 days idle, Like other threads |
 | **Expire archived threads** | 30 days after archiving | 7, 30 or 90 days or 1 year after archiving, Never |
 | **Size limit for archived threads** | No limit | A size on each device, No limit |
 | **Remove unused worktrees and sandboxes** | After 1 day idle | After 1, 3 or 7 days idle, When archived |

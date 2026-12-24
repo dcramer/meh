@@ -18,13 +18,17 @@ fn may_leave(summary: &Summary) -> bool {
     !wanted && summary.now().doing == Doing::Over
 }
 
-fn leaves_after(summary: &Summary, rules: &Archiving) -> Option<u64> {
-    let its = summary.stays_for().filter(|_| may_leave(summary))?;
-    match its.state {
-        PrState::Merged => rules.merged_after_ms,
-        PrState::Closed => rules.closed_after_ms,
+fn completed(summary: &Summary) -> Option<Archived> {
+    match summary.stays_for()?.state {
+        PrState::Merged => Some(Archived::Merged),
+        PrState::Closed => Some(Archived::Closed),
         PrState::Open | PrState::Draft => None,
     }
+}
+
+fn leaves_after(summary: &Summary, rules: &Archiving) -> Option<u64> {
+    let is_completed = may_leave(summary) && completed(summary).is_some();
+    rules.completed_after_ms.filter(|_| is_completed)
 }
 
 fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Option<Archived> {
@@ -32,19 +36,13 @@ fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Optio
         return None;
     }
     let idle = now_ms.saturating_sub(summary.last_active_ms);
-    let waited = |rule: Option<u64>| rule.is_some_and(|after| idle >= after);
-    let since_kept = now_ms.saturating_sub(kept_ms);
-    let is_unused = |after| idle.min(since_kept) >= after;
-    match summary.stays_for().map(|pr| pr.state) {
-        Some(PrState::Merged) => waited(rules.merged_after_ms).then_some(Archived::Merged),
-        Some(PrState::Closed) => waited(rules.closed_after_ms).then_some(Archived::Closed),
-        Some(PrState::Open | PrState::Draft) => None,
-        None if summary.unread.is_some() => None,
-        None => rules
-            .unused_after_ms
-            .is_some_and(is_unused)
-            .then_some(Archived::Unused),
+    if let Some(after) = leaves_after(summary, rules) {
+        return completed(summary).filter(|_| idle >= after);
     }
+    let unused = idle.min(now_ms.saturating_sub(kept_ms));
+    let has_open = summary.open_pull_requests().next().is_some();
+    let is_due = rules.unused_after_ms.is_some_and(|after| unused >= after);
+    (is_due && !has_open && summary.unread.is_none()).then_some(Archived::Unused)
 }
 
 fn goes_by_itself(all: &Threads, thread: ThreadId) -> bool {
@@ -77,10 +75,10 @@ fn has_family_to_stay_for(all: &Threads, thread: ThreadId) -> bool {
 }
 
 impl Desk {
-    pub async fn archive_finished(&self, times: &Archiving) -> Result<(), WorkerError> {
+    pub async fn archive_finished(&self, times: impl Fn() -> Archiving) -> Result<(), WorkerError> {
         let (state, mut due_in) = (self.state(), BTreeMap::<_, Vec<_>>::new());
         for its in self.worker().look_up(|reads| reads.open_threads())? {
-            let is_due = due(&its.summary, its.kept_ms, times, now_ms()).is_some();
+            let is_due = due(&its.summary, its.kept_ms, &times(), now_ms()).is_some();
             let is_shared = state.projects.contains_key(&its.project);
             if is_due && is_shared && !self.stays_with_its_root(&its.summary) {
                 due_in
@@ -92,7 +90,8 @@ impl Desk {
         for (project, due) in due_in {
             let mut leave = vec![];
             for (thread, kept_ms) in due {
-                if self.why_it_leaves(thread, kept_ms, times).await?.is_some() {
+                let why = self.why_it_leaves(thread, kept_ms, &times()).await?;
+                if why.is_some() {
                     leave.push((thread, kept_ms));
                 }
             }
@@ -105,7 +104,7 @@ impl Desk {
             for (thread, kept_ms) in leave {
                 if goes_by_itself(&all, thread)
                     && !has_family_to_stay_for(&all, thread)
-                    && let Some(why) = self.why_it_leaves(thread, kept_ms, times).await?
+                    && let Some(why) = self.why_it_leaves(thread, kept_ms, &times()).await?
                 {
                     self.archive(thread, why).await?;
                 }
@@ -158,13 +157,14 @@ impl Desk {
 
     pub async fn archives_after(&self, thread: ThreadId) -> Result<Option<u64>, Failure> {
         let summary = self.worker().summary(thread)?;
-        let after = leaves_after(&summary, &Archiving::default());
+        let after = leaves_after(&summary, &self.worker().advanced().archiving());
         if after.is_none() || summary.archived.is_some() {
             return Ok(None);
         }
         let project = self.worker().project(thread)?;
         let all = self.project_threads(project).await?.all()?;
-        Ok(after.filter(|_| goes_by_itself(&all, thread)))
+        let goes = goes_by_itself(&all, thread) && !has_family_to_stay_for(&all, thread);
+        Ok(after.filter(|_| goes))
     }
 
     pub(super) async fn find_stale(&self) -> Result<(), WorkerError> {
@@ -253,13 +253,13 @@ pub mod tests {
     }
 
     #[test]
-    fn each_kind_of_finished_has_its_own_wait() {
+    fn a_completed_thread_leaves_after_an_hour_or_like_any_other() {
         let rules = Archiving::default();
         let at = |pr, now| due(&thread(pr), 0, &rules, now);
         assert_eq!(at(Some(PrState::Merged), HOUR - 1), None);
         assert_eq!(at(Some(PrState::Merged), HOUR), Some(Archived::Merged));
-        assert_eq!(at(Some(PrState::Closed), 71 * HOUR), None);
-        assert_eq!(at(Some(PrState::Closed), 72 * HOUR), Some(Archived::Closed));
+        assert_eq!(at(Some(PrState::Closed), HOUR - 1), None);
+        assert_eq!(at(Some(PrState::Closed), HOUR), Some(Archived::Closed));
         assert_eq!(at(Some(PrState::Open), 1000 * HOUR), None);
         let several = |states: &[PrState]| {
             let mut its = thread(None);
@@ -274,14 +274,29 @@ pub mod tests {
         assert_eq!(several(&[merged, closed]), Some(Archived::Closed));
         assert_eq!(several(&[closed, merged]), Some(Archived::Merged));
         assert_eq!(several(&[open, merged]), None);
-        let off = Archiving {
-            merged_after_ms: None,
+        let month = 30 * 24 * HOUR;
+        let like_others = Archiving {
+            completed_after_ms: None,
             ..rules
         };
-        assert_eq!(
-            due(&thread(Some(PrState::Merged)), 0, &off, 1000 * HOUR),
-            None
-        );
+        for state in [merged, closed] {
+            let mut its = thread(Some(state));
+            assert_eq!(due(&its, 0, &like_others, month - 1), None);
+            let unused = Some(Archived::Unused);
+            assert_eq!(due(&its, 0, &like_others, month), unused);
+            its.unread = Some(1);
+            assert_eq!(due(&its, 0, &like_others, month), None);
+        }
+        let never = Archiving {
+            completed_after_ms: None,
+            unused_after_ms: None,
+        };
+        assert_eq!(due(&thread(Some(merged)), 0, &never, 99 * month), None);
+        let later = Archiving {
+            completed_after_ms: Some(2 * month),
+            ..rules
+        };
+        assert_eq!(due(&thread(Some(merged)), 0, &later, month), None);
     }
 
     #[test]
@@ -341,7 +356,7 @@ pub mod tests {
     fn it_says_when_a_thread_leaves_only_if_it_would() {
         let rules = Archiving::default();
         let mut its = thread(Some(PrState::Merged));
-        assert_eq!(leaves_after(&its, &rules), rules.merged_after_ms);
+        assert_eq!(leaves_after(&its, &rules), Some(HOUR));
         assert_eq!(leaves_after(&thread(Some(PrState::Open)), &rules), None);
         assert_eq!(leaves_after(&thread(None), &rules), None);
         its.waits = vec![a_wait()];
@@ -496,8 +511,7 @@ pub mod tests {
         let desk = crate::no_agents::desk(&folder);
         let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
         let at_once = Archiving {
-            merged_after_ms: Some(0),
-            closed_after_ms: Some(0),
+            completed_after_ms: Some(0),
             unused_after_ms: Some(0),
         };
         desk.worker().stop_turn(thread).await.unwrap();

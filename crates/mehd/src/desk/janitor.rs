@@ -15,7 +15,6 @@ use crate::{
     worker::WorkerError,
 };
 pub use measuring::{Owners, Part};
-use meh_link::shared::Archiving;
 use meh_proto::id::ThreadId;
 use std::{
     collections::HashMap,
@@ -151,11 +150,8 @@ impl Janitor {
         match chore {
             Chore::ForgetSecrets => desk.forget_old_secrets(now_ms()).await,
             Chore::ArchiveFinished => {
-                let times = Archiving {
-                    unused_after_ms: desk.worker().advanced().unused_stays_ms(),
-                    ..Archiving::default()
-                };
-                desk.archive_finished(&times).await
+                let times = || desk.worker().advanced().archiving();
+                desk.archive_finished(times).await
             }
             Chore::KeepDiskSpare => {
                 let spare = desk.home().spare();

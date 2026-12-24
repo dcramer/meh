@@ -280,11 +280,9 @@ pub struct Setup {
     pub cleanup: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Archiving {
-    pub merged_after_ms: Option<u64>,
-    pub closed_after_ms: Option<u64>,
+    pub completed_after_ms: Option<u64>,
     pub unused_after_ms: Option<u64>,
 }
 
@@ -301,12 +299,7 @@ impl Project {
 
 impl Default for Archiving {
     fn default() -> Self {
-        const HOUR: u64 = 60 * 60 * 1000;
-        Self {
-            merged_after_ms: Some(HOUR),
-            closed_after_ms: Some(3 * 24 * HOUR),
-            unused_after_ms: advanced::Advanced::USUAL.unused_stays_ms(),
-        }
+        advanced::Advanced::USUAL.archiving()
     }
 }
 

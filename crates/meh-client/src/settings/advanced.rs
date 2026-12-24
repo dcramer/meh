@@ -8,6 +8,7 @@ use meh_link::{
 
 const FINISHED_DAYS: [u32; 3] = [1, 3, 7];
 const UNUSED_DAYS: [u32; 3] = [7, 30, 90];
+const COMPLETED_HOURS: [u32; 3] = [1, 24, 7 * 24];
 const ARCHIVED_DAYS: [u32; 4] = [7, 30, 90, 365];
 const SUBTHREADS: [u32; 5] = [2, 4, 6, 12, 24];
 const TEMPORARY: [u64; 3] = [50 * GB, 100 * GB, 200 * GB];
@@ -84,6 +85,14 @@ fn said(limit: Limit) -> String {
         Limit::UnusedDays(Some(most)) | Limit::FinishedDays(Some(most)) => {
             format!("After {} idle", days(most))
         }
+        Limit::CompletedHours(Some(hours)) => {
+            let after = match hours % 24 {
+                0 => days(hours / 24),
+                _ => words::count(u64::from(hours), "hour"),
+            };
+            format!("After {after} idle")
+        }
+        Limit::CompletedHours(None) => "Like other threads".to_owned(),
         Limit::ArchivedDays(Some(most)) => format!("{} after archiving", days(most)),
         Limit::FinishedDays(None) => "When archived".to_owned(),
         Limit::Temporary(TemporaryLimit::Automatic) => "When disk is low".to_owned(),
@@ -143,13 +152,13 @@ fn among<T: Ord + Copy>(usual: &[T], now: Option<T>) -> Vec<T> {
     all
 }
 
-fn days(
+fn times(
     usual: &[u32],
     now: Option<u32>,
     limit: impl Fn(Option<u32>) -> Limit,
 ) -> impl Iterator<Item = Pick> {
-    let days = among(usual, now).into_iter().map(Some).chain([None]);
-    days.map(move |days| Pick::Set(limit(days)))
+    let times = among(usual, now).into_iter().map(Some).chain([None]);
+    times.map(move |time| Pick::Set(limit(time)))
 }
 
 pub fn sections(now: &Advanced) -> [Section; 4] {
@@ -164,7 +173,19 @@ pub fn sections(now: &Advanced) -> [Section; 4] {
                         "Except pinned, unread, or with an open pull request.",
                     ],
                     Limit::UnusedDays(now.unused_days),
-                    days(&UNUSED_DAYS, now.unused_days, Limit::UnusedDays),
+                    times(&UNUSED_DAYS, now.unused_days, Limit::UnusedDays),
+                ),
+                Row::new(
+                    [
+                        "archives-completed",
+                        "Archive completed threads",
+                        match now.completed_hours {
+                            Some(_) => "When the pull request is merged or closed, even if unread.",
+                            None => "When the pull request is merged or closed.",
+                        },
+                    ],
+                    Limit::CompletedHours(now.completed_hours),
+                    times(&COMPLETED_HOURS, now.completed_hours, Limit::CompletedHours),
                 ),
                 Row::new(
                     [
@@ -173,7 +194,7 @@ pub fn sections(now: &Advanced) -> [Section; 4] {
                         "You can still read them, but not continue them. Attachments, output and uncommitted changes are deleted.",
                     ],
                     Limit::ArchivedDays(now.archived_days),
-                    days(&ARCHIVED_DAYS, now.archived_days, Limit::ArchivedDays),
+                    times(&ARCHIVED_DAYS, now.archived_days, Limit::ArchivedDays),
                 ),
                 Row::new(
                     [
@@ -198,7 +219,7 @@ pub fn sections(now: &Advanced) -> [Section; 4] {
                         "Your next message brings one back with its uncommitted changes, but not files Git ignores.",
                     ],
                     Limit::FinishedDays(now.finished_days),
-                    days(&FINISHED_DAYS, now.finished_days, Limit::FinishedDays),
+                    times(&FINISHED_DAYS, now.finished_days, Limit::FinishedDays),
                 ),
                 Row::new(
                     [
@@ -340,6 +361,7 @@ mod tests {
             .collect();
         let wanted = [
             "After 30 days idle",
+            "After 1 hour idle",
             "30 days after archiving",
             "No limit",
             "After 1 day idle",
@@ -377,6 +399,13 @@ mod tests {
             "No limit",
         ];
         assert_eq!(choices(&own, "archived-limit"), sizes);
+        let completed = [
+            "After 1 hour idle",
+            "After 1 day idle",
+            "After 7 days idle",
+            "Like other threads",
+        ];
+        assert_eq!(choices(&own, "archives-completed"), completed);
         for row in rows(&own) {
             let on: Vec<_> = row.choices.iter().filter(|it| it.is_on).collect();
             assert!(matches!(&*on, [on] if on.words == row.now), "{}", row.id);
