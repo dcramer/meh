@@ -93,12 +93,18 @@ function inline(node, origin) {
 }
 
 function inlineText(node, origin) {
-  return children(node)
-    .map((c) => inline(c, origin))
-    .join("")
+  let out = "";
+  let prevBold = false;
+  for (const c of children(node)) {
+    const piece = inline(c, origin);
+    if (!piece) continue;
+    if (prevBold && !out.endsWith(" ") && /^[A-Za-z0-9]/.test(piece)) out += " ";
+    out += piece;
+    prevBold = isEl(c, "strong") || isEl(c, "b");
+  }
+  return out
     .replace(/ *\n */g, "\n")
     .replace(/[ \t]{2,}/g, " ")
-    .replace(/\*\*(\S[^*]*)\*\*(?=[A-Za-z0-9])/g, "**$1** ")
     .trim();
 }
 

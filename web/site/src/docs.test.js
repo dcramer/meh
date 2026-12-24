@@ -161,6 +161,12 @@ test("built HTML turns into clean Markdown for agents, without losing drawings o
   const index = llmsTxt([{ label: "Overview", pages: [{ title: "Skills", mdPath: "/docs/skills.md", description: "Add a skill once." }] }]);
   assert.match(index, /- \[Skills\]\(https:\/\/meh\.tools\/docs\/skills\.md\): Add a skill once\./);
 
+  const list = htmlToMarkdown(
+    `<main><div class="content-panel"><div class="sl-markdown-content"><p>Choose <strong>Start thread</strong>, <strong>Do it here</strong>, or <strong>Dismiss</strong>.</p><p><b>Heading</b><span>Body text</span></p></div></div></main>`,
+  );
+  assert.match(list, /Choose \*\*Start thread\*\*, \*\*Do it here\*\*, or \*\*Dismiss\*\*\./);
+  assert.match(list, /\*\*Heading\*\* Body text/);
+
   const [, body] = page("extensions/building").match(/^---[\s\S]*?\n---\n([\s\S]*)$/);
   const text = read("../dist/docs/extensions/building.md");
   const isCode = (_, at) => at % 2 === 1;

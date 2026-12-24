@@ -7,6 +7,7 @@ if (!tool) throw new Error(`Unknown agent tool “${name}” in Tool.astro`);
 
 function kindLabel(arg) {
   if (arg.values?.length) return arg.values.join(" | ");
+  if (arg.shape) return arg.shape;
   return arg.kind;
 }
 ---

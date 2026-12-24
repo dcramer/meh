@@ -135,7 +135,7 @@ Agents use these tools to push commits and track [pull requests](/docs/pull-requ
 
 A thread started by another thread via `thread_start` is a **subthread**. The parent commits any changes it wants to share first,
 so the subthread branches from that commit in its own worktree, even on another worker (such as a machine with a GPU). Subthread
-commits stay on their own branch instead of merging automatically into the parent.
+commits stay on their own branch instead of merging automatically into the parent, so the parent decides what to merge or review.
 
 A subthread inherits its parent's device, profile, and model unless the agent asks for different ones. If the chosen worker still
 needs a sign-in for that profile, the subthread waits and meh prompts you. The parent hears automatically when its subthread
@@ -194,13 +194,13 @@ Agents load enabled [skills](/docs/skills/#how-an-agent-loads-a-skill) on demand
 
 <Tool name="profile_list" />
 
-## Guardrails
+## Guardrails<a id="what-keeps-them-in-check" />
 
 Built-in limits stop accidental mistakes:
 
 - Each thread can have up to **6 subthreads running at once** by default (configurable in **Settings > Advanced > Subthreads at
-  once**), nested at most **2 levels deep** (a thread can start a subthread, and that subthread can start one more level beneath
-  it).
+  once**), nested at most **2 levels deep** (fixed: a thread can start a subthread, and that subthread can start one more level
+  beneath it).
 - All thread tools stay inside the thread's own project, or inside the same group's chats when running in a
   [chat](/docs/new-thread/#without-a-project).
 - A thread inside a [sandbox](/docs/sandbox/) can reach only other sandboxed threads in its project and can start subthreads only

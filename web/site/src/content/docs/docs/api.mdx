@@ -47,7 +47,7 @@ Errors return HTTP 400 or higher using [RFC 9457](https://www.rfc-editor.org/rfc
 | `not_a_repository` | 409 | Path is not a Git repository, or has uncommitted files with no initial commit |
 | `no_model` | 409 | No eligible device has that model available yet |
 | `archived` | 409 | When sending `seen`: the thread was archived since that event |
-| `moved_on` | 409 | When sending `seen`: another message arrived since that event |
+| `moved_on` | 409 | When sending `seen`: someone wrote to the thread from another device since that event |
 | `asked` | 409 | When sending `seen`: the thread asked a question since that event |
 | `no_message` | 409 | Target message does not exist |
 | `taken` | 409 | Agent already consumed that message, so it cannot be edited or removed |
@@ -76,8 +76,8 @@ reused.
 
 1. Start SPAKE2 (Ed25519 group, side A) matching the Rust [`spake2`](https://docs.rs/spake2) crate (not RFC 9382), using the
    uppercase pairing code as password and identities `meh device` and `meh gateway`. Send `POST /v2/pairings` with `{"message"}`
-   and receive `{"pairing", "message"}`. If your client generated and displayed its own code, include `"own_code": true` and poll
-   until approved.
+   and receive `{"pairing", "message"}`. If your client generated and displayed its own code, include `"own_code": true` and
+   repeat the request until someone has typed the code in.
 2. Finish SPAKE2 with the gateway's message to derive the shared key.
 3. Send `POST /v2/pairings/{pairing}/finish` with `{"introduction", "confirmation"}`, where `introduction` is
    `{"id", "key", "name", "kind"}` and `kind` is `app`, `phone`, `computer`, or `script`.
@@ -168,13 +168,13 @@ routes.
 ### Following a thread
 
 `GET /v2/threads/{thread}/events?after=0` streams thread events in strict sequential order starting from 1 with no gaps; on
-reconnect, pass your last received `seq` as `after`. For non-streaming pagination, call `GET /v2/threads/{thread}/log` and pass the
-returned `next` value as `after`.
+reconnect, pass your last received `seq` as `after`. For non-streaming pagination, call `GET /v2/threads/{thread}/log`, which
+returns events in `items`, and pass the returned `next` value as `after`.
 
 | Event `type` | Meaning |
 | --- | --- |
-| `event` | Next persisted thread event in order |
-| `live` | Transient streaming tokens as the agent writes (replaced by the full persisted event) |
+| `event` | Next persisted thread event in order, in the `event` field |
+| `live` | Transient streaming text as the agent writes, in the `live` field (not persisted; replaced by the full event) |
 | `caught_up` | All stored events up to this point have been sent |
 | `offline` | Worker is offline; the stream stays open and resumes with no gaps when it returns |
 | `gone` | Thread was deleted |
@@ -192,7 +192,7 @@ alongside `summary` in the index (or in `listed` from `/v2/news`) instead of inf
 
 - **`is`:** `needs_you`, `failed`, `unread`, `working`, or `later` (omitted when idle and read).
 - **`needs`:** what requires your action (`answer`, `sign_in`, or `message`).
-- **`is_away`:** `true` when the thread's worker is offline.
+- **`is_away`:** `true` when the thread is busy and its worker is offline, so it stands still until the worker returns.
 - **`goes_on_ms`:** scheduled wake-up time in milliseconds, when known.
 
 ### Blobs

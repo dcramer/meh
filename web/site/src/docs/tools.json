@@ -8,7 +8,8 @@
           "name": "items",
           "kind": "step[]",
           "required": false,
-          "about": "The whole plan, in order: 1 to 12 steps of at most 7 words, with one in_progress. It replaces the last one, so send it again when the plan changes"
+          "about": "The whole plan, in order: 1 to 12 steps of at most 7 words, with one in_progress. It replaces the last one, so send it again when the plan changes",
+          "shape": "{ content: string, status: pending | in_progress | completed }[]"
         },
         {
           "name": "scope",

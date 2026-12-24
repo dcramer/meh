@@ -649,14 +649,18 @@ mod tests {
     #[test]
     fn tool_docs_metadata_matches_definitions() {
         let argument = |arg: &Argument| {
-            let (kind, values) = match arg.kind {
-                Kind::Text => ("string", None),
-                Kind::OneOf(all) => ("enum", Some(all)),
-                Kind::List => ("string[]", None),
-                Kind::Numbers => ("integer[]", None),
-                Kind::Steps => ("step[]", None),
-                Kind::Number => ("integer", None),
-                Kind::Flag => ("boolean", None),
+            let (kind, values, shape) = match arg.kind {
+                Kind::Text => ("string", None, None),
+                Kind::OneOf(all) => ("enum", Some(all), None),
+                Kind::List => ("string[]", None, None),
+                Kind::Numbers => ("integer[]", None, None),
+                Kind::Steps => (
+                    "step[]",
+                    None,
+                    Some("{ content: string, status: pending | in_progress | completed }[]"),
+                ),
+                Kind::Number => ("integer", None, None),
+                Kind::Flag => ("boolean", None, None),
             };
             let mut item = json!({
                 "name": arg.name,
@@ -666,6 +670,9 @@ mod tests {
             });
             if let Some(values) = values {
                 item["values"] = json!(values);
+            }
+            if let Some(shape) = shape {
+                item["shape"] = json!(shape);
             }
             item
         };

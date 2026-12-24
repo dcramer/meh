@@ -31,9 +31,10 @@ It talks to your own gateway. It sends us nothing directly unless you turn on **
 register your Apple push token and gateway public key with our push relay so your gateway can wake a locked phone).
 
 - **What it keeps:** its device key, your gateway address, appearance preferences, last project, drafts, unsent messages, and cached
-  copies of up to 50 recent threads (capped at 100 MB total) so threads open quickly. Full conversations stay on your workers.
-  **Settings > Unpair this iPhone** deletes its key and gateway address (and removing the phone from your gateway clears its cached
-  copies on next contact); deleting the app deletes everything on the phone.
+  copies of threads (preloading up to 50 recent threads plus any thread you open, capped at 100 MB total) so threads open quickly.
+  Full conversations stay on your workers. **Settings > Unpair this iPhone** deletes its key, gateway address, cached copies,
+  drafts, and unsent messages right away. Deleting the app removes its local storage (iOS Keychain entries such as the push secret
+  can outlive an uninstall; unpairing clears the gateway key from Keychain).
 - **The camera** is used only for scanning a pairing QR code. No image is saved or sent.
 - **Notifications:** alerts while the app is open come directly from your gateway. Alerts while the app is closed pass through our
   relay encrypted so neither we nor Apple can read them, unless you turn notifications off.
