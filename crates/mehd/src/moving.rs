@@ -315,6 +315,14 @@ fn let_go(gateway: &Gateway) {
     }
 }
 
+pub(crate) fn carries_on(gateway: &Gateway, home: &Home) {
+    log_error(
+        "couldn't save that this is still the gateway",
+        step_back(home),
+    );
+    let_go(gateway);
+}
+
 pub async fn could_move(
     gateway: &Gateway,
     device: DeviceId,
@@ -340,10 +348,10 @@ pub async fn hand_over(
     reach::everybody_reaches(&gateway, device, &own, &new).await?;
     let _still = gateway.stands_still().await?;
     hold_still(&gateway, &own, &name)?;
+    let home = Home(gateway.folder().to_owned());
     let result = async {
         gateway.note_move(device, &name);
         let database = gateway.all_it_keeps()?;
-        let home = Home(gateway.folder().to_owned());
         let paired = new.paired(gateway.id());
         heads_for(&home, &own, &paired, |_| ())?;
         let handed = gateway.hand(to, new.clone(), database).await;
@@ -352,7 +360,6 @@ pub async fn hand_over(
             Err(_) => false,
         };
         if !started {
-            step_back(&home)?;
             handed?;
             return Err(refuse(format!(
                 "{name} didn't start as the gateway, so {own} still is"
@@ -363,7 +370,7 @@ pub async fn hand_over(
     }
     .await;
     if let Err(error) = result {
-        let_go(&gateway);
+        carries_on(&gateway, &home);
         return Err(error);
     }
     pass_it_on(&gateway, &new).await;
@@ -411,7 +418,7 @@ fn heads_for(
     }
 }
 
-pub(crate) fn step_back(home: &Home) -> io::Result<()> {
+fn step_back(home: &Home) -> io::Result<()> {
     Config::change(home, |config| {
         if let Role::Gateway { to, .. } = &mut config.role {
             *to = None;

@@ -4,7 +4,7 @@ use crate::{
     home::Home,
     log_error,
     moving::{
-        self, again_in,
+        self, again_in, carries_on,
         carrying::{Carried, Sending},
         hold_still, let_go, not_on_trial, reach, refuse,
     },
@@ -86,7 +86,7 @@ pub async fn move_out(
     let _still = gateway.stands_still().await?;
     hold_still(&gateway, &own, &new.name)?;
     if let Err(error) = hand_everything(&gateway, &home, app, &own, &mut new, ticket).await {
-        let_go(&gateway);
+        carries_on(&gateway, &home);
         call_off(&home, gateway.key());
         return Err(error);
     }
@@ -130,7 +130,6 @@ async fn hand_everything(
     };
     let started = handed.is_ok() && moving::answers(&paired, gateway.key()).await;
     if !started {
-        moving::step_back(home)?;
         return Err(refuse(match handed {
             Err(error) => error.to_string(),
             Ok(()) => format!(
