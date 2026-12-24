@@ -16,12 +16,12 @@ use crate::{
             Tx,
             db::Stored,
             kept::{self, KeptKind},
-            secrets::{Given, Secret, SecretId},
+            secrets::{self, Given, Secret, SecretId},
             work::{Did, Every, Job, Next},
         },
         shared::{
             access::Caller,
-            account::{refused, whole},
+            account::{changed_meanwhile, refused, whole},
             sign_ins,
         },
     },
@@ -187,10 +187,12 @@ pub(super) async fn add(
     }: NewKey,
 ) -> Result<ProfileId> {
     let secret = secret.trim().to_owned();
-    let (http, provider, name) = gateway.with(|core| {
+    let (http, provider, name, held) = gateway.with(|core| {
         let view = core.view();
-        let (provider, name) = provider_of(&view.index().state, &extension)?;
-        Result::Ok((guarded(&view)?, provider, name))
+        let settings = &view.index().state;
+        let (provider, name) = provider_of(settings, &extension)?;
+        let held = held_by(settings, id, |its| view.secrets().as_kept(its));
+        Result::Ok((guarded(&view)?, provider, name, held))
     })?;
     takes(&http, &provider, &name, &secret).await?;
     let list = lists(&http, &provider, &name, &secret).await.ok();
@@ -198,8 +200,12 @@ pub(super) async fn add(
     let caller = gateway.lets_in(caller.device(), &[Scope::Manage])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
+            if provider_of(step.settings(), &extension)?.0 != provider {
+                return Err(changed_meanwhile());
+            }
             let asked = Asked {
                 id,
+                held,
                 group,
                 called,
                 agents,
@@ -221,10 +227,22 @@ pub(super) async fn add(
 
 struct Asked {
     id: ProfileId,
+    held: Option<Held>,
     group: Option<String>,
     called: Option<String>,
     agents: BTreeSet<Harness>,
     list: Option<List>,
+}
+
+type Held = (KeyId, Option<secrets::Kept>);
+
+fn held_by<'a>(
+    settings: &Settings,
+    id: ProfileId,
+    kept: impl FnOnce(&SecretId) -> Option<&'a secrets::Kept>,
+) -> Option<Held> {
+    let key = settings.profiles.get(&id)?.account.provider_key()?;
+    Some((key, kept(&SecretId::Provider { key }).cloned()))
 }
 
 fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> Result<ProfileId> {
@@ -239,6 +257,11 @@ fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> 
         }
         let name = settings.key_name(key);
         return Err(refused(format!("you have this key already, as {name}")));
+    }
+    let settings = step.settings().clone();
+    let secrets = step.secrets();
+    if held_by(&settings, id, |its| secrets.as_kept(its)) != asked.held {
+        return Err(changed_meanwhile());
     }
     let settings = step.settings();
     if let Some(its) = settings.profiles.get(&id) {

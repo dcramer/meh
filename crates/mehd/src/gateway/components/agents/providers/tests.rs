@@ -90,6 +90,10 @@ impl Pretend {
         match &*to {
             "openrouter.ai/api/v1/key" if !is_known => Status::UNAUTHORIZED.into_response(),
             "openrouter.ai/api/v1/key" => {
+                let holds = self.holds.lock().unwrap().take();
+                if let Some(holds) = holds {
+                    holds.await.unwrap();
+                }
                 axum::Json(json!({"data": {"limit_remaining": 38.2}})).into_response()
             }
             GOS_USAGE if !is_gos => Status::UNAUTHORIZED.into_response(),
@@ -420,6 +424,59 @@ async fn a_key_is_replaced_for_all_its_agents_once_the_provider_takes_it() {
     assert!(after.profiles.values().all(|its| its.account == account));
     let secret = office.bench.holds(&SecretId::Provider { key });
     assert_eq!(secret.as_deref(), Some("sk-or-new-9c1d"));
+}
+
+impl Office {
+    async fn adds_slowly(&self, id: ProfileId, key: &str, meanwhile: impl AsyncFnOnce()) -> String {
+        let before = self.times_asked_for_credit();
+        let (may_answer, holds) = oneshot::channel();
+        *self.pretend.holds.lock().unwrap() = Some(holds);
+        let meanwhile = async {
+            until(async || self.times_asked_for_credit(), |now| *now > before).await;
+            meanwhile().await;
+            may_answer.send(()).unwrap();
+        };
+        let (refused, ()) = tokio::join!(self.adds(id, key), meanwhile);
+        refused.unwrap_err().to_string()
+    }
+}
+
+#[tokio::test]
+async fn a_key_whose_check_took_long_never_undoes_what_changed_meanwhile() {
+    let office = Office::new().await;
+    let id = ProfileId::made_at(1);
+    let adds = async |key: &str| {
+        office.adds(id, key).await.unwrap();
+    };
+    let first = async || adds(KEY).await;
+    let refused = office.adds_slowly(id, "sk-or-slow-9c1d", first).await;
+    assert!(refused.contains("changed meanwhile"), "{refused}");
+
+    let key = office.key();
+    let holds = || office.bench.holds(&SecretId::Provider { key });
+    assert_eq!(holds().as_deref(), Some(KEY));
+    let newer = async || adds("sk-or-newer-77aa").await;
+    let refused = office.adds_slowly(id, "sk-or-slow-9c1d", newer).await;
+    assert!(refused.contains("changed meanwhile"), "{refused}");
+    assert_eq!(holds().as_deref(), Some("sk-or-newer-77aa"));
+
+    let there_and_back = async || {
+        adds(KEY).await;
+        adds("sk-or-newer-77aa").await;
+    };
+    let refused = office.adds_slowly(id, "sk-or-slow-9c1d", there_and_back);
+    let refused = refused.await;
+    assert!(refused.contains("changed meanwhile"), "{refused}");
+    assert_eq!(holds().as_deref(), Some("sk-or-newer-77aa"));
+
+    let is_off = async || {
+        let turned = |state: &mut Settings| {
+            state.extensions_off.insert(PROVIDER.into());
+        };
+        office.bench.edits(turned).unwrap();
+    };
+    office.adds_slowly(id, "sk-or-slow-9c1d", is_off).await;
+    assert_eq!(holds().as_deref(), Some("sk-or-newer-77aa"));
 }
 
 #[tokio::test]

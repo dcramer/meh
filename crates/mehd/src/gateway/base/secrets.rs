@@ -112,7 +112,7 @@ impl fmt::Display for Given {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Kept {
+pub struct Kept {
     value: Secret,
     since_ms: Option<u64>,
     given: Option<Given>,
@@ -178,6 +178,10 @@ impl Secrets {
         self.held.get(name).map(|kept| &kept.value)
     }
 
+    pub fn as_kept(&self, id: &SecretId) -> Option<&Kept> {
+        self.held.get(&id.to_string())
+    }
+
     pub fn sign_ins(&self) -> impl Iterator<Item = &Secret> {
         let its = self.held.iter();
         let its = its.filter(|(name, _)| whose_sign_in(name).is_some());
@@ -238,6 +242,10 @@ impl<'a> StagedSecrets<'a> {
 
     pub fn called(&self, name: &str) -> Option<&Secret> {
         self.held(name).map(|kept| &kept.value)
+    }
+
+    pub fn as_kept(&self, id: &SecretId) -> Option<&Kept> {
+        self.held(&id.to_string())
     }
 
     fn held(&self, name: &str) -> Option<&Kept> {
