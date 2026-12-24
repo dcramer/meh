@@ -3,7 +3,13 @@ mod tests;
 
 use super::serving::{runs_there, until_its_listed};
 use crate::{
-    gateway::{Gateway, View, shared::sign_ins},
+    gateway::{
+        Gateway, View,
+        shared::{
+            cut_off::{CHANGED, once_it_may_not},
+            sign_ins,
+        },
+    },
     internet::is_usual,
     mcp::Token,
     streamed::Moved,
@@ -21,12 +27,9 @@ use meh_link::{
     shared::Whose,
 };
 use meh_proto::{extension::ours_in, id::DeviceId};
-use std::time::Duration;
 use tokio::sync::watch;
 use url::Url;
 
-const CHANGED: &str = "that changed in meh while this ran. Run it again";
-const QUIET_FOR: Duration = Duration::from_secs(30 * 60);
 type Allowed<T> = Result<T, String>;
 
 struct Signed {
@@ -80,39 +83,6 @@ fn signs(view: &View, worker: DeviceId, asked: &AskThroughDoor, at: &Url) -> All
     Ok(Signed { http, token })
 }
 
-async fn closes(
-    gateway: Gateway,
-    worker: DeviceId,
-    asked: AskThroughDoor,
-    mut until_out: Option<watch::Receiver<()>>,
-    moved: Moved,
-) -> String {
-    let mut who_may = gateway.with(|core| core.view().hears_who_may());
-    let may_not = async {
-        loop {
-            let may = gateway.with(|core| may(&core.view(), worker, &asked));
-            if let Err(why) = may {
-                return why;
-            }
-            if who_may.changed().await.is_err() {
-                return CHANGED.to_owned();
-            }
-        }
-    };
-    let is_out = async {
-        match &mut until_out {
-            Some(until_out) => drop(until_out.changed().await),
-            None => std::future::pending().await,
-        }
-        gateway.why_its_out(worker).to_string()
-    };
-    tokio::select! {
-        why = may_not => why,
-        why = is_out => why,
-        () = moved.stops_for(QUIET_FOR) => "nothing came through for too long".to_owned(),
-    }
-}
-
 fn no(why: &str) -> Response {
     said(StatusCode::FORBIDDEN, why)
 }
@@ -147,13 +117,11 @@ pub async fn carry(
         return no("meh can't send that sign-in");
     };
     let moved = Moved::now();
-    let ends = closes(
-        gateway.clone(),
-        worker,
-        asked.clone(),
-        until_out,
-        moved.clone(),
-    );
+    let still_may = {
+        let asked = asked.clone();
+        move |view: &View| may(view, worker, &asked).map(drop)
+    };
+    let ends = once_it_may_not(gateway.clone(), worker, until_out, moved.clone(), still_may);
     let mut ends = Box::pin(ends);
     let asks = Asks {
         method,

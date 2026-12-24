@@ -28,7 +28,7 @@ impl Bench {
         });
         let signed_in = SignedIn {
             installation: state.installation(extension),
-            since_ms: 1,
+            since_ms: number.into(),
             is_over: false,
         };
         let id: ExtensionId = extension.parse().unwrap();

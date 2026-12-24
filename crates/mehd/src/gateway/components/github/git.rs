@@ -4,26 +4,33 @@ use super::{
 };
 use crate::{
     gateway::{
-        Gateway, Result,
+        Gateway, Result, View,
         shared::{
+            cut_off::{CHANGED, once_it_may_not},
             github::{GitHub, whose},
             sign_ins,
             trouble::{Result as Sent, Trouble},
         },
     },
     passage::{Errand, UNCLEAR, UNKNOWN, back, there},
+    streamed::{Moved, Replacing, passed_on, until},
     way::said,
 };
 use axum::{
+    body::Body,
     http::{HeaderMap, Method, StatusCode, header},
     response::Response,
 };
+use meh_link::api::Hidden;
 use meh_proto::{id::DeviceId, remote::github_repository};
+use tokio::sync::watch;
 use url::Url;
 
 const NOT_LET_IN: &str =
     "GitHub doesn't accept your sign-in. Run it again, or sign in to it again in meh";
 const NOT_ITS_OWN: &str = "no project here has that repository";
+
+type Allowed<T> = std::result::Result<T, String>;
 
 pub fn carries(gateway: &Gateway, worker: DeviceId, repository: &str) -> bool {
     gateway.with(|core| {
@@ -32,42 +39,97 @@ pub fn carries(gateway: &Gateway, worker: DeviceId, repository: &str) -> bool {
     })
 }
 
-pub async fn carry(gateway: &Gateway, worker: DeviceId, mut errand: Errand) -> Result<Response> {
-    may_act(gateway, worker)?;
-    let no = |words: &str| Ok(said(StatusCode::FORBIDDEN, words));
+fn account(view: &View) -> Option<String> {
+    let id = whose().extension()?;
+    view.index().state.drawn_for(id)
+}
+
+pub async fn carry(
+    gateway: Gateway,
+    worker: DeviceId,
+    until_out: Option<watch::Receiver<()>>,
+    mut errand: Errand,
+) -> Result<Response> {
+    may_act(&gateway, worker)?;
     if !errand.is_known() {
-        return no(UNKNOWN);
+        return Ok(no(UNKNOWN));
     }
-    let its = |errand: &Errand| {
-        gateway.with(|core| {
-            let view = core.view();
-            works_on(view.index(), worker, &errand.repository).then(|| view.github().clone())
-        })
+    let began_as = gateway.with(|core| account(&core.view()));
+    let repository = errand.repository.clone();
+    let may = move |view: &View| {
+        view.still_works().map_err(|error| error.to_string())?;
+        if !works_on(view.index(), worker, &repository) {
+            return Err(NOT_ITS_OWN.to_owned());
+        }
+        let is_the_same = account(view) == began_as;
+        is_the_same.then_some(()).ok_or_else(|| CHANGED.to_owned())
     };
-    let Some(github) = its(&errand) else {
-        return no(NOT_ITS_OWN);
+    let moved = Moved::now();
+    let passes =
+        |body: Body| passed_on(body.into_data_stream(), Replacing::default(), moved.clone());
+    errand.body = passes(errand.body);
+    let ends = once_it_may_not(
+        gateway.clone(),
+        worker,
+        until_out,
+        moved.clone(),
+        may.clone(),
+    );
+    let mut ends = Box::pin(ends);
+    let answer = passes_on(&gateway, worker, errand, may);
+    let answer = tokio::select! {
+        biased;
+        why = &mut ends => return Ok(no(&why)),
+        answer = answer => match answer? {
+            Ok(answer) => answer,
+            Err(why) => return Ok(no(&why)),
+        },
     };
+    let (parts, body) = answer.into_parts();
+    Ok(Response::from_parts(parts, until(ends, passes(body))))
+}
+
+fn no(words: &str) -> Response {
+    said(StatusCode::FORBIDDEN, words)
+}
+
+async fn passes_on(
+    gateway: &Gateway,
+    worker: DeviceId,
+    mut errand: Errand,
+    may: impl Fn(&View) -> Allowed<()>,
+) -> Result<Allowed<Response>> {
     sign_ins::until_renewed(gateway, whose()).await;
+    let pushes = match errand.is_a_push() {
+        true => match errand.would_change().await {
+            Some(names) => names,
+            None => return Ok(Err(UNCLEAR.to_owned())),
+        },
+        false => vec![],
+    };
+    let caller = may_act(gateway, worker)?;
+    let allowed = gateway.with(|core| {
+        let view = core.view();
+        may(&view)?;
+        if !may_push(view.index(), worker, &pushes) {
+            return Err("meh only pushes a thread's own branch".to_owned());
+        }
+        Ok((view.github().clone(), view.github().token()))
+    });
+    let (github, token) = match allowed {
+        Ok((github, token)) => (github, token?),
+        Err(why) => return Ok(Err(why)),
+    };
     if errand.is_a_push() {
-        let Some(names) = errand.would_change().await else {
-            return no(UNCLEAR);
-        };
-        let caller = may_act(gateway, worker)?;
-        if its(&errand).is_none() {
-            return no(NOT_ITS_OWN);
-        }
-        if !gateway.with(|core| may_push(core.view().index(), worker, &names)) {
-            return no("meh only pushes a thread's own branch");
-        }
         let repository = &errand.repository;
-        let pushed = names.iter();
+        let pushed = pushes.iter();
         let pushed = pushed.map(|name| format!("pushed {name} to {repository}"));
         note(gateway, &caller, &pushed.collect::<Vec<_>>());
     }
-    Ok(sends(&github, errand).await?)
+    Ok(Ok(sends(&github, &token, errand).await?))
 }
 
-async fn sends(github: &GitHub, errand: Errand) -> Sent<Response> {
+async fn sends(github: &GitHub, token: &Hidden, errand: Errand) -> Sent<Response> {
     let path = errand.path();
     let headers = there(&errand.headers);
     let is_first = errand.rest == "info/refs";
@@ -77,6 +139,7 @@ async fn sends(github: &GitHub, errand: Errand) -> Sent<Response> {
     let method = errand.method;
     let mut reply = git(
         github,
+        token,
         method.clone(),
         &repository,
         &path,
@@ -88,7 +151,7 @@ async fn sends(github: &GitHub, errand: Errand) -> Sent<Response> {
         && reply.status().is_redirection()
         && let Some(name) = renamed(github, &errand.repository, reply.headers(), &path)
     {
-        reply = git(github, method, &name, &path, headers, None).await?;
+        reply = git(github, token, method, &name, &path, headers, None).await?;
     }
     Ok(match reply.status() {
         StatusCode::UNAUTHORIZED => said(StatusCode::FORBIDDEN, NOT_LET_IN),
@@ -102,13 +165,13 @@ async fn sends(github: &GitHub, errand: Errand) -> Sent<Response> {
 
 async fn git(
     github: &GitHub,
+    token: &Hidden,
     method: Method,
     repository: &str,
     path: &str,
     headers: HeaderMap,
     body: Option<reqwest::Body>,
 ) -> Sent<reqwest::Response> {
-    let token = github.token()?;
     let at = format!("{}/{repository}.git/{path}", github.site());
     let unreachable = || Trouble::Unreachable("GitHub");
     let site = Url::parse(github.site()).map_err(|_| unreachable())?;
@@ -120,7 +183,7 @@ async fn git(
         ask = ask.body(body);
     }
     let reply = keyed.sends(ask).await.map_err(|_| unreachable())?;
-    github.answered_with(&token, reply.status());
+    github.answered_with(token, reply.status());
     Ok(reply)
 }
 

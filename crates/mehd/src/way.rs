@@ -230,7 +230,7 @@ impl Way {
         let failed = |error: String| said(StatusCode::BAD_GATEWAY, error);
         match self {
             Self::Here(gateway) => {
-                let carried = github::carry(gateway, gateway.id(), errand).await;
+                let carried = github::carry(gateway.clone(), gateway.id(), None, errand).await;
                 carried.unwrap_or_else(|error| failed(error.to_string()))
             }
             Self::There(client) => {

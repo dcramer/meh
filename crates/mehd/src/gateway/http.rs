@@ -299,6 +299,7 @@ async fn carries(
 async fn carry(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
+    UntilRemoved(until_out): UntilRemoved,
     Path((owner, repository, rest)): Path<(String, String, String)>,
     request: Request,
 ) -> Result<Response> {
@@ -311,7 +312,7 @@ async fn carry(
         headers: parts.headers,
         body,
     };
-    github::carry(&gateway, device, errand).await
+    github::carry(gateway, device, Some(until_out), errand).await
 }
 
 async fn through_door(

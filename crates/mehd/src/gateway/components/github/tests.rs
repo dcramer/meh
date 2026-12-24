@@ -3,7 +3,7 @@ mod looked_for;
 use super::*;
 use crate::gateway::bench::{Adds, Bench, Worker, on_the_internet, project, summary};
 use crate::gateway::components::extensions::App;
-use crate::{internet::Internet, passage::Errand};
+use crate::{gateway::shared::github::whose, internet::Internet, passage::Errand};
 use axum::{
     Json, Router,
     body::{Body, to_bytes},
@@ -14,7 +14,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_core::Stream;
-use meh_link::api::{Report, What, WorkerInfo, projects::RemoveProject};
+use meh_link::api::{Report, What, WorkerInfo, members::RemoveDevice, projects::RemoveProject};
 use meh_proto::{
     event::{Archived, Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
     id::{ProfileId, ProjectId, ThreadId, WaitId},
@@ -24,11 +24,12 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    future::poll_fn,
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll},
 };
-use tokio::{net::TcpListener, sync::Semaphore};
+use tokio::{net::TcpListener, sync::Semaphore, task::JoinHandle};
 
 #[derive(Clone)]
 pub(super) struct Pretend {
@@ -242,11 +243,23 @@ impl Pretend {
 }
 
 async fn git(Shared(github): Shared<Pretend>, uri: Uri) -> Response {
-    github.set(|seen| seen.queries.push(format!("git {uri}")));
+    let asks = format!("git {uri}");
+    let holds = {
+        let mut seen = github.seen.lock().unwrap();
+        seen.queries.push(asks.clone());
+        seen.holds
+    };
+    if holds.is_some_and(|holds| asks.contains(holds)) {
+        github.may_answer.acquire().await.unwrap().forget();
+    }
     let said = github.seen.lock().unwrap().rest.get(uri.path()).cloned();
     match said {
         Some(said) => Json(said).into_response(),
         None if uri.path().contains("/actions/") => StatusCode::NOT_FOUND.into_response(),
+        None if holds == Some("half of it") => {
+            let half = Slow(Some(Box::new(|| "half of it".to_owned())));
+            Body::from_stream(StaysOpen(half)).into_response()
+        }
         None => "refs".into_response(),
     }
 }
@@ -839,7 +852,9 @@ async fn the_gateway_before_this_one_changes_nothing_until_its_settled() {
         headers: HeaderMap::new(),
         body: Body::empty(),
     };
-    carry(gateway, desk.worker.id, errand).await.unwrap_err();
+    let gateway = gateway.clone();
+    let refused = carry(gateway, desk.worker.id, None, errand).await;
+    refused.unwrap_err();
     let asked = desk.github.times("createPullRequest") + desk.github.times("git ");
     assert_eq!(asked, 0);
 }
@@ -887,6 +902,29 @@ async fn nothing_is_opened_for_a_project_that_goes_while_its_name_is_asked_for()
     assert_eq!(desk.github.times("createPullRequest"), 0);
 }
 
+struct Never;
+
+impl Stream for Never {
+    type Item = std::io::Result<String>;
+
+    fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Pending
+    }
+}
+
+struct StaysOpen(Slow);
+
+impl Stream for StaysOpen {
+    type Item = std::io::Result<String>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match Pin::new(&mut self.0).poll_next(cx) {
+            Poll::Ready(None) => Poll::Pending,
+            its => its,
+        }
+    }
+}
+
 struct Slow(Option<Box<dyn FnOnce() -> String + Send>>);
 
 impl Stream for Slow {
@@ -913,10 +951,105 @@ async fn nothing_is_pushed_for_a_project_that_goes_while_the_push_comes_in() {
         headers: HeaderMap::new(),
         body: Body::from_stream(Slow(Some(Box::new(comes_in)))),
     };
-    let answer = carry(&desk.bench.gateway, desk.worker.id, errand).await;
+    let answer = carry(desk.bench.gateway.clone(), desk.worker.id, None, errand).await;
     let said = to_bytes(answer.unwrap().into_body(), 1024).await.unwrap();
     assert_eq!(said, "no project here has that repository\n");
     assert_eq!(desk.github.times("git "), 0);
+}
+
+fn signs_out_of_github(bench: &Bench) {
+    bench
+        .edits(|state| {
+            let id = whose().extension().unwrap();
+            state.accounts.remove(&id);
+        })
+        .unwrap();
+}
+
+fn fetches() -> Errand {
+    Errand {
+        method: Method::POST,
+        repository: "acme/api".into(),
+        rest: "git-upload-pack".into(),
+        query: None,
+        headers: HeaderMap::new(),
+        body: Body::from("0000"),
+    }
+}
+
+impl Desk {
+    fn carries(&self, errand: Errand) -> JoinHandle<Result<Response>> {
+        let gateway = self.bench.gateway.clone();
+        tokio::spawn(carry(gateway, self.worker.id, None, errand))
+    }
+
+    async fn is_refused(&self, waits: JoinHandle<Result<Response>>) -> String {
+        let answer = meh_testing::soon(waits).await.unwrap().unwrap();
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+        let said = to_bytes(answer.into_body(), 1024).await.unwrap();
+        String::from_utf8(said.into()).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn git_is_cut_off_as_soon_as_it_may_not() {
+    type Ends = fn(&Desk);
+    let ends: [(Ends, &str); 5] = [
+        (|desk| loses_its_project(&desk.bench), "no project here"),
+        (
+            |desk| {
+                let device = desk.worker.id;
+                desk.bench.gateway.set(RemoveDevice { device }).unwrap();
+            },
+            "no project here",
+        ),
+        (|desk| signs_out_of_github(&desk.bench), "changed in meh"),
+        (
+            |desk| desk.bench.is_in_github("robin", 2, now_ms() + 8 * HOUR),
+            "changed in meh",
+        ),
+        (|desk| desk.bench.gateway.hold("laptop").unwrap(), "laptop"),
+    ];
+    for (end, why) in ends {
+        let desk = Desk::for_a_project_at("acme/api").await;
+        desk.github.holds_back("git-upload-pack");
+        let waits = desk.carries(fetches());
+        desk.github.is_asked("git-upload-pack").await;
+        end(&desk);
+        let said = desk.is_refused(waits).await;
+        assert!(said.contains(why), "{said}");
+
+        let desk = Desk::for_a_project_at("acme/api").await;
+        let push = Errand {
+            rest: "git-receive-pack".into(),
+            body: Body::from_stream(Never),
+            ..fetches()
+        };
+        let waits = desk.carries(push);
+        meh_testing::comes_to_rest().await;
+        assert!(!waits.is_finished());
+        end(&desk);
+        let said = desk.is_refused(waits).await;
+        assert!(said.contains(why), "{said}");
+        let asked = desk.github.seen.lock().unwrap().queries.clone();
+        let pushed = asked.iter().any(|it| it.contains("receive-pack"));
+        assert!(!pushed, "{asked:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_thats_on_its_way_breaks_off_too() {
+    let desk = Desk::for_a_project_at("acme/api").await;
+    desk.github.holds_back("half of it");
+    let answer = meh_testing::soon(desk.carries(fetches())).await;
+    let mut body = answer.unwrap().unwrap().into_body().into_data_stream();
+    let mut next = async || {
+        let next = poll_fn(|cx| Pin::new(&mut body).poll_next(cx));
+        meh_testing::soon(next).await.unwrap()
+    };
+    assert_eq!(next().await.unwrap(), "half of it");
+    loses_its_project(&desk.bench);
+    assert!(next().await.is_err());
 }
 
 #[tokio::test]
