@@ -689,15 +689,15 @@ mod tests {
                 })
             })
             .collect();
-        let mut rendered = serde_json::to_string_pretty(&json!({"tools": tools})).unwrap();
-        rendered.push('\n');
+        let tools = json!({"tools": tools});
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../web/site/src/docs/tools.json");
         if std::env::var_os("MEH_WRITE_TYPES").is_some() {
-            std::fs::write(&path, &rendered).unwrap();
+            let rendered = serde_json::to_string_pretty(&tools).unwrap();
+            std::fs::write(&path, rendered + "\n").unwrap();
         }
-        let saved = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(saved, rendered, "run mise types after changing agent tools");
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved, tools, "run mise types after changing agent tools");
     }
 
     #[test]

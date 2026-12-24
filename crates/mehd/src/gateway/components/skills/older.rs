@@ -405,7 +405,8 @@ mod tests {
         assert!(now.is_on("ship"), "wherever it's from today");
         let settings = "SELECT json FROM settings WHERE id = 'acme/skills'";
         let settings: String = before.db.query_row(settings, [], |row| row.get(0)).unwrap();
-        assert_eq!(settings, r#"{"picked":{"only":[]},"group":"Work"}"#);
+        let settings: Value = serde_json::from_str(&settings).unwrap();
+        assert_eq!(settings, json!({"picked": {"only": []}, "group": "Work"}));
     }
 
     #[test]
