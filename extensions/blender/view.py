@@ -49,6 +49,7 @@ STRAIGHT = 1
 SPECK = 8
 HAS_A_SHAPE = {"MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES", "POINTCLOUD", "VOLUME", "GREASEPENCIL"}
 SHADINGS = {"solid": "SOLID", "materials": "MATERIAL"}
+ALIKE = "alike"
 LIKE_MATERIALS = ("TEXTURE", "paint.sl")
 SIDES = {
     "around": (62, 0, 40),
@@ -301,11 +302,14 @@ class Studio:
         self.took = {"materials": math.inf}
         self.has_card = gpu.platform.device_type_get() != "SOFTWARE"
 
+    def quickly(self, shading):
+        return ALIKE if shading == "materials" and not self.has_card else shading
+
     def is_slow(self, shading):
         return self.took.get(shading, 0) > SLOW
 
     def can_sharpen(self, shading):
-        return shading == "solid" and self.took.get(shading, math.inf) * SHARP_TAKES < SHARPENS_WITHIN
+        return shading != "materials" and self.took.get(shading, math.inf) * SHARP_TAKES < SHARPENS_WITHIN
 
     def draw_well(self, look, shading):
         quick = self.draw(look, shading)
@@ -317,10 +321,10 @@ class Studio:
         bpy.context.preferences.system.viewport_aa = "8" if is_sharp else "FXAA"
         space, region = space_and_region()
         space.overlay.show_overlays = False
-        space.shading.type = "SOLID" if is_light else SHADINGS[shading]
+        space.shading.type = "SOLID" if is_light else SHADINGS.get(shading, "SOLID")
         if space.shading.type == "SOLID":
             space.shading.light = "STUDIO"
-            space.shading.color_type, space.shading.studio_light = LIKE_MATERIALS if shading == "materials" else ("MATERIAL", "Default")
+            space.shading.color_type, space.shading.studio_light = ("MATERIAL", "Default") if shading == "solid" else LIKE_MATERIALS
         context = bpy.context
         off.draw_view3d(
             context.scene, context.view_layer, space, region, *look.matrices(), do_color_management=True
@@ -417,7 +421,7 @@ class View:
         self.wants_next = False
         self.is_news = True
         self.is_drawing = self.is_slow = self.is_copying = False
-        self.may_sharpen = self.is_light = self.has_moved = False
+        self.may_sharpen = self.is_light = self.has_moved = self.takes_its_time = False
         self.took, self.bits = {}, {}
         self.fits = math.inf
         self.moved_at = -math.inf
@@ -448,7 +452,6 @@ class View:
             "side": "agent" if self.own is None else look.side,
             "shading": shading,
             "slow": self.is_slow,
-            "only_solid": not self.studio.has_card and shading == "solid",
         }
         if about != self.told:
             self.told = about
@@ -465,8 +468,12 @@ class View:
             return None
         return max(STILL_AFTER, min(self.takes(), STILL_AT_MOST)) if self.is_light else STILL_AFTER
 
-    def takes(self):
+    def draws(self):
         shading = self.sees()[1]
+        return shading if self.takes_its_time else self.studio.quickly(shading)
+
+    def takes(self):
+        shading = self.draws()
         return max(self.took.get(shading, math.inf), self.bits.get(shading, 0) / self.fits)
 
     def moves(self):
@@ -480,7 +487,7 @@ class View:
         began = time.monotonic()
         if not is_whole and began < self.may_draw_at:
             return
-        look, shading = self.sees()
+        look, shading = self.sees()[0], self.draws()
         moves = bool(not is_better and self.moves())
         too_slow = SMOOTH if self.has_moved else TOO_SLOW_TO_TRY
         was_light = self.is_light
@@ -605,11 +612,12 @@ class View:
         self.settle()
         self.own = self.own or copy.copy(self.seen)
         self.own.let_go()
-        self.is_news = True
+        self.is_news, self.takes_its_time = True, False
         return self.own
 
     def on_press(self, button, **_):
         self.is_let_go()
+        self.takes_its_time = button in SHADINGS
         if button in SHADINGS:
             self.own_shading = button
         elif button == "follow" and self.own:
@@ -712,7 +720,7 @@ class View:
         bpy.context.view_layer.update()
         self.own = self.picked = self.over = self.glides = None
         self.seen = Look()
-        self.is_news = True
+        self.is_news, self.takes_its_time = True, False
 
     def is_saved(self):
         self.saved_at, self.was_saved, self.is_unsaved = self.on_disk(), True, False
@@ -751,6 +759,7 @@ class View:
             place = {} if look.side == "camera" else {"place": look.place()}
             return {"picture": jpeg(self.studio.draw_well(look, shading)), **place}
         self.seen, self.seen_shading = Look("around" if side == "sides" else side, around), shading
+        self.takes_its_time = False
         if side == "sides":
             return {"picture": jpeg(sheet([self.studio.draw_well(Look(one, around), shading) for one in SHEET]))}
         if not frames:
@@ -791,7 +800,7 @@ view = View()
 def changed(*_):
     if view.is_drawing:
         return
-    view.is_news = True
+    view.is_news, view.takes_its_time = True, False
     for known in filter(None, (view.picked, view.over)):
         known.batch = None
     view.is_unsaved = view.is_unsaved or view.may_change

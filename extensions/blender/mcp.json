@@ -4,7 +4,7 @@
     "blender": {
       "type": "stdio",
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/server.mjs", "${PLUGIN_ROOT}/view.py"]
+      "args": ["${PLUGIN_ROOT}/server.mjs", "${PLUGIN_ROOT}/view.py", "${PLUGIN_ROOT}/card.mjs"]
     }
   }
 }

@@ -131,8 +131,6 @@ test("each choice is told before it's drawn, and then looks different", { skip }
     assert.notEqual(picture, last, button);
     last = picture;
   }
-  const { card } = said.find((it) => it.ready);
-  assert.equal(about().only_solid, !card);
 });
 
 const followsFrom = async (side) => {
@@ -187,7 +185,7 @@ kept = its.say, its.time
 its.say, its.time = lambda **_: None, types.SimpleNamespace(monotonic=lambda: now[0])
 view = its.View()
 view.studio.close()
-view.studio = types.SimpleNamespace(draw=draw, has_card=True, took={"solid": 0.01}, is_slow=lambda _: False, can_sharpen=lambda _: True)
+view.studio = types.SimpleNamespace(draw=draw, quickly=lambda it: it, took={"solid": 0.01}, is_slow=lambda _: False, can_sharpen=lambda _: True)
 def shows(drawn_in, is_still=False):
     takes[0] = drawn_in
     view.shows(is_whole=True, is_still=is_still)
@@ -225,6 +223,42 @@ test("one slow picture is forgotten, and nothing stays lighter once it's let go"
   await runs(PACED, false);
   const drawn = JSON.parse(readFileSync(join(folder, "paced"), "utf8"));
   assert.deepEqual(drawn, ["whole", "light", "whole", "sharp", "whole", "light", "whole", "whole"]);
+});
+
+const ASKED = `
+import json, types, numpy, __main__ as its
+drawn = []
+def draw(look, shading, is_sharp=False, is_light=False):
+    drawn.append(shading)
+    return numpy.zeros((800, 1280, 4), dtype=numpy.uint8)
+kept, its.say = its.say, lambda **_: None
+view = its.View()
+view.studio.close()
+def shows(has_card):
+    view.studio = types.SimpleNamespace(draw=draw, has_card=has_card, took={}, is_slow=lambda _: False, can_sharpen=lambda _: False)
+    view.studio.quickly = types.MethodType(its.Studio.quickly, view.studio)
+    view.shows(is_whole=True)
+    view.on_next()
+try:
+    view.on_watch()
+    for has_card in (False, True):
+        view.on_press("materials")
+        shows(has_card)
+        view.is_news = True
+        shows(has_card)
+        view.on_wheel(10)
+        shows(has_card)
+        view.on_press("solid")
+        shows(has_card)
+finally:
+    its.say = kept
+open(${JSON.stringify(join(folder, "asked"))}, "w").write(json.dumps(drawn))
+`;
+
+test("without a card, materials are only drawn in full when somebody asks", { skip }, async () => {
+  await runs(ASKED, false);
+  const drawn = JSON.parse(readFileSync(join(folder, "asked"), "utf8"));
+  assert.deepEqual(drawn, ["materials", "materials", "alike", "solid", "materials", "materials", "materials", "solid"]);
 });
 
 test("a script that changes how the view is lit doesn't end it", { skip }, async () => {
