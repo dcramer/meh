@@ -41,14 +41,6 @@ impl DeviceLoad {
     }
 }
 
-fn short_name(what: ResourcePressure) -> &'static str {
-    match what {
-        ResourcePressure::Cpu => "cpu",
-        ResourcePressure::Memory => "memory",
-        ResourcePressure::Disk => "disk",
-    }
-}
-
 fn wanted(load: &SystemLoad) -> String {
     let cores = count(load.cores.into(), "core");
     format!("Load {:.0} on {cores}", load.average)
@@ -66,41 +58,30 @@ fn meter(
     let (name, value, percent, note) = match what {
         ResourcePressure::Cpu => (
             "CPU",
-            if is_now {
-                format!("{}%", load.cpu_percent)
-            } else {
-                String::new()
-            },
-            if is_now { load.cpu_percent } else { 0 },
+            format!("{}%", load.cpu_percent),
+            load.cpu_percent,
             if is_now { wanted(load) } else { String::new() },
         ),
         ResourcePressure::Memory => (
             "Memory",
-            if is_now {
-                format!("{} left", load.memory_left())
-            } else {
-                String::new()
-            },
-            if is_now {
-                load.memory.percent_used()
-            } else {
-                0
-            },
+            format!("{} left", load.memory_left()),
+            load.memory.percent_used(),
             format!("Of {}", load.memory_in_all()),
         ),
         ResourcePressure::Disk => (
             "Disk",
-            if is_now {
-                format!("{} left", load.disk_left())
-            } else {
-                String::new()
-            },
-            if is_now { load.disk.percent_used() } else { 0 },
+            format!("{} left", load.disk_left()),
+            load.disk.percent_used(),
             format!("Of {}", load.disk_in_all()),
         ),
     };
+    let (value, percent) = if is_now {
+        (value, percent)
+    } else {
+        (String::new(), 0)
+    };
     json!({
-        "kind": short_name(what),
+        "kind": what,
         "name": name,
         "value": value,
         "percent": percent,
@@ -267,7 +248,7 @@ fn said(
         "heard": "device_load",
         "device": id,
         "is_now": is_now,
-        "opens_on": short_name(load::opens_on(&device)),
+        "opens_on": load::opens_on(&device),
         "beside": running.filter(|_| as_of.is_none()),
         "is_old": as_of.is_some(),
         "why_none": shown.why_not().filter(|_| report.is_none()),

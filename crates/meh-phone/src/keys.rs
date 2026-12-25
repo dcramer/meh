@@ -179,10 +179,6 @@ fn limits_of(index: &Index, key: KeyId, now_ms: u64) -> Option<Value> {
     Some(json!({"windows": windows, "note": note}))
 }
 
-pub fn icon(state: &State, provider: &str) -> String {
-    provider_keys::provider_icon(state, provider)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

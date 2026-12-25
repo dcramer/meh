@@ -190,10 +190,8 @@ async fn add_extension(link: &Link, gateway: DeviceId, name: &str) -> Result<()>
 
 async fn add_second_device(link: &Link, home: &Path) -> Result<()> {
     let code = link.tell(MakeCode { kind: None }).await?;
-    let invitation = client::invitation(&code.addresses, &code.code.0);
-    let (addresses, code) = client::read_invitation(&invitation).ok_or("that isn't a link")?;
-    let address = addresses.first().ok_or("the code has no address")?;
-    let code: Code = code.ok_or("the link has no code")?;
+    let address = code.addresses.first().ok_or("the code has no address")?;
+    let code: Code = code.code.0.parse()?;
     fs::create_dir_all(home)?;
     let key = DeviceKey::renew(&home.join("device.key"))?;
     let device = DeviceId::made_at(now_ms());

@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 #[derive(Clone, Serialize)]
 struct Need {
     words: String,
-    state: &'static str,
+    state: State,
     sign_in: Option<String>,
     button: Option<&'static str>,
 }
@@ -34,7 +34,7 @@ impl Need {
     fn of(state: State, words: String) -> Self {
         Self {
             words,
-            state: crate::view::state(state),
+            state,
             sign_in: None,
             button: None,
         }
@@ -174,7 +174,7 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
     let (worker, app) = (index.workers.get(&id), index.apps.get(&id));
     let its = index.device(id);
     let needs = needs(index, id, own, now);
-    let needs_you = (its.needs_you && id != own).then(|| crate::view::state(State::NeedsYou));
+    let needs_you = (its.needs_you && id != own).then_some(State::NeedsYou);
     let is_away = is_computer(device) && its.is == DeviceIs::Offline;
     let reason = needs.first.as_ref().filter(|_| !is_away);
     let agents = |are: fn(Presence) -> bool| {

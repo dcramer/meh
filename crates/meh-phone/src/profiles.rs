@@ -1,12 +1,14 @@
 pub mod adding;
 
-use crate::{keys, usage::windows};
+use crate::usage::windows;
 use meh_client::{
-    agents::{self, Act, Behind},
+    agents::{self, Act},
     billing_options::{self, KeyFrom},
     compose, devices, formatting,
     harness::{BillingKind, agent_icon, limits_seen_elsewhere},
-    limits, provider_keys, sign_ins,
+    limits,
+    provider_keys::{self, provider_icon},
+    sign_ins,
     system::{System, device_icon},
 };
 use meh_link::{
@@ -35,16 +37,11 @@ pub fn listed_as(state: &State, id: ProfileId) -> ProfileId {
 }
 
 pub fn agent(slug: &str) -> Result<Harness, String> {
-    let agent = slug.parse::<Harness>();
-    agent.map_err(|_| "not an agent meh knows".to_owned())
+    slug.parse::<Harness>().map_err(|error| error.to_string())
 }
 
 pub fn or_a_new_one(profile: Option<ProfileId>) -> ProfileId {
     profile.unwrap_or_else(|| ProfileId::made_at(meh_client::now_ms()))
-}
-
-pub fn groups(index: &Index) -> Vec<String> {
-    placement::groups(&index.state).into_iter().collect()
 }
 
 pub fn agent_choices(state: &State) -> Vec<Value> {
@@ -83,7 +80,7 @@ pub fn ways_to_pay(state: &State) -> Value {
 fn key_from(state: &State, from: &KeyFrom) -> Value {
     let (harness, starts, icon, needs_a_name) = match from {
         KeyFrom::Maker(agent, key) => (Some(agent.slug()), &*key.starts, agent_icon(*agent), false),
-        KeyFrom::Provider(its) => (None, "", keys::icon(state, &its.id), its.has_one_already),
+        KeyFrom::Provider(its) => (None, "", provider_icon(state, &its.id), its.has_one_already),
     };
     let agents = from.agents().iter().map(
         |agent| json!({"harness": agent.slug(), "name": agent.name(), "icon": agent_icon(*agent)}),
@@ -150,7 +147,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     let lacks_a_model = key.is_some_and(|key| provider_keys::no_agent_has_a_model(index, key));
     let can_sign_in = key.is_some() || sign_in_on.is_some();
     let icon = match profile.account.provider() {
-        Some(provider) => keys::icon(state, provider),
+        Some(provider) => provider_icon(state, provider),
         None => agent_icon(profile.harness),
     };
     let is_its_agents = key.is_none();
@@ -236,24 +233,15 @@ fn agent_update_view(index: &Index, of: Harness, now: u64) -> Option<Value> {
     let behind: Vec<Value> = standing
         .behind
         .into_iter()
-        .map(
-            |Behind {
-                 device,
-                 name,
-                 version,
-                 words,
-                 went_wrong,
-                 ..
-             }| {
-                json!({
-                    "device": device,
-                    "name": name,
-                    "version": version,
-                    "words": words,
-                    "went_wrong": went_wrong,
-                })
-            },
-        )
+        .map(|its| {
+            json!({
+                "device": its.device,
+                "name": its.name,
+                "version": its.version,
+                "words": its.words,
+                "went_wrong": its.went_wrong,
+            })
+        })
         .collect();
     Some(json!({
         "name": of.name(),

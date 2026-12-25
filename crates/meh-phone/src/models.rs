@@ -168,19 +168,18 @@ fn shortened(list: List) -> List {
 
 fn of_threads(index: &Index) -> Value {
     let mut menus: Vec<List> = vec![];
-    let mut known: Vec<(&Listed, usize)> = vec![];
+    let mut known: Vec<&Listed> = vec![];
     let mut threads = Map::new();
     let open = index.threads.iter();
     for (id, listed) in open.filter(|(_, listed)| listed.summary.archived.is_none()) {
-        let has_same = |other: &Listed| {
+        let has_same = |other: &&Listed| {
             other.worker == listed.worker
                 && other.summary.profile == listed.summary.profile
                 && other.summary.choice == listed.summary.choice
         };
-        let same = known.iter().find(|(other, _)| has_same(other));
-        let at = same.map(|(_, at)| *at).unwrap_or_else(|| {
+        let at = known.iter().position(has_same).unwrap_or_else(|| {
             menus.push(of_thread(index, listed));
-            known.push((listed, menus.len() - 1));
+            known.push(listed);
             menus.len() - 1
         });
         if menus[at].has_a_choice() {

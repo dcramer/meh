@@ -1,10 +1,9 @@
-use crate::keys;
 use meh_client::{
     client_state::ClientState,
     formatting,
     harness::agent_icon,
     limits::{self, LOW, Limits},
-    provider_keys::listed,
+    provider_keys::{listed, provider_icon},
     query::{LiveQuery, Shows},
     usage::{self, DAYS_SHOWN, EachDayKept, Used},
 };
@@ -147,7 +146,7 @@ fn card(
         "name": profile.name,
         "account": formatting::pays_with(&index.state, profile),
         "icon": match profile.account.provider() {
-            Some(provider) => keys::icon(&index.state, provider),
+            Some(provider) => provider_icon(&index.state, provider),
             None => agent_icon(profile.harness),
         },
         "left": if waits { String::new() } else { limits::in_short(&its.room, now) },

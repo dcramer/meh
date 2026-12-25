@@ -1,4 +1,3 @@
-use crate::view::state;
 use meh_client::{
     client_state::ClientState,
     empty_states::{Moment, say},
@@ -16,7 +15,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Index, OnScreen, UnseenItems,
+        Index, Listed, OnScreen, UnseenItems,
         threads::ThingPage,
         views::{GetPanels, Inside},
     },
@@ -216,13 +215,12 @@ impl Overview {
         }
         let had = self.had.as_ref().filter(|(of, _)| *of == on.thread);
         let had = had.map(|(_, screens)| screens.as_slice());
-        let is_new = |key: &Key| key.new_in(listed, None).is_some();
         let has_none = around.why_no_screens.is_some() || around.board.as_of().is_some();
         let screens = had.or(has_none.then_some(&[]));
         let all = self.held.as_ref().and_then(|held| held.all.clone());
         let now = match all.or_else(|| on.all()) {
-            None => self.overview(on, around, screens, is_new),
-            Some(asked) => self.everything(on, &asked, around, screens, is_new),
+            None => self.overview(on, around, screens, listed),
+            Some(asked) => self.everything(on, &asked, around, screens, listed),
         };
         (self.told != now).then(|| {
             self.told.clone_from(&now);
@@ -251,7 +249,7 @@ impl Overview {
         on: &Listing,
         around: &Around,
         screens: Option<&[OnScreen]>,
-        is_new: impl Fn(&Key) -> bool,
+        listed: &Listed,
     ) -> Value {
         let index = &around.board.index;
         let things = self.things();
@@ -284,10 +282,7 @@ impl Overview {
         let why = why.or(why_not.filter(|_| is_here));
         let nothing = (is_nothing && is_all_quiet).then(|| NOTHING_YET.to_owned());
         let shown_keys: Vec<_> = made.things.iter().map(|row| row.tab.key.clone()).collect();
-        let new = index
-            .threads
-            .get(&on.thread)
-            .and_then(|its| its.whats_new.as_ref());
+        let new = listed.whats_new.as_ref();
         let new = new.map_or(&[][..], UnseenItems::things).iter();
         let mut new = new.filter(|its| !is_only_for_a_computer(its));
         let has_older_news = new.any(|its| !shown_keys.contains(&Tab::thing(its).key));
@@ -296,9 +291,9 @@ impl Overview {
             "thread": on.thread,
             "panels": panels,
             "subthreads": subthreads,
-            "from": from(index, on.thread),
-            "live": rows(&made.live, &is_new),
-            "things": rows(&made.things, &is_new),
+            "from": from(index, listed),
+            "live": rows(&made.live, listed),
+            "things": rows(&made.things, listed),
             "all": made.all,
             "all_has_news": made.all.is_some() && has_older_news,
             "says": why.or(nothing),
@@ -369,7 +364,7 @@ impl Overview {
         asked: &ThreadArtifacts,
         around: &Around,
         screens: Option<&[OnScreen]>,
-        is_new: impl Fn(&Key) -> bool,
+        listed: &Listed,
     ) -> Value {
         let index = &around.board.index;
         let newest = self.things();
@@ -416,9 +411,9 @@ impl Overview {
             "heard": "things",
             "thread": on.thread,
             "words": asked.words,
-            "from": from(index, on.thread),
+            "from": from(index, listed),
             "search": search,
-            "rows": rows(&all, &is_new),
+            "rows": rows(&all, listed),
             "asks_from": all.len().saturating_sub(ASKS_BEFORE_THE_END),
             "at_least": more,
             "says": why.or_else(|| nothing.map(str::to_owned)),
@@ -434,7 +429,7 @@ fn subthread_rows(all: &[subthreads::Row], is_live: bool) -> Vec<Value> {
                 "thread": row.thread,
                 "title": row.title,
                 "group": row.group.key(),
-                "state": state(row.state),
+                "state": row.state,
                 "working": row.state == meh_proto::thread::State::Working && is_live,
                 "says": row.says,
                 "asks": row.asks,
@@ -445,12 +440,11 @@ fn subthread_rows(all: &[subthreads::Row], is_live: bool) -> Vec<Value> {
         .collect()
 }
 
-fn from(index: &Index, thread: ThreadId) -> String {
-    let profile = index.threads.get(&thread).map(|its| its.summary.profile);
-    shown_by(profile.and_then(|profile| index.state.profiles.get(&profile)))
+fn from(index: &Index, listed: &Listed) -> String {
+    shown_by(index.state.profiles.get(&listed.summary.profile))
 }
 
-fn rows(all: &[Row], is_new: impl Fn(&Key) -> bool) -> Vec<Value> {
+fn rows(all: &[Row], listed: &Listed) -> Vec<Value> {
     let rows = all.iter().map(|row| {
         let Row { tab, about, .. } = row;
         let opens = match &tab.key {
@@ -470,7 +464,7 @@ fn rows(all: &[Row], is_new: impl Fn(&Key) -> bool) -> Vec<Value> {
             "icon": tab.icon,
             "about": about,
             "when": row.when(age),
-            "is_new": is_new(&tab.key),
+            "is_new": tab.key.new_in(listed, None).is_some(),
             "opens": opens,
         })
     });

@@ -18,6 +18,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Index, Scope, profiles::Room},
+    placement,
     shared::ToolOwner,
 };
 use meh_proto::{
@@ -47,25 +48,6 @@ fn only_to_read(shown: Value) -> Value {
         }
         shown => shown,
     }
-}
-
-pub fn state(state: State) -> &'static str {
-    match state {
-        State::NeedsYou => "needs_you",
-        State::Failed => "failed",
-        State::Unread => "unread",
-        State::Working => "working",
-        State::Later => "later",
-        State::Quiet => "quiet",
-    }
-}
-
-pub fn device_name(index: &Index, device: DeviceId) -> String {
-    index
-        .state
-        .devices
-        .get(&device)
-        .map_or_else(|| "A device".to_owned(), |it| it.name.clone())
 }
 
 pub fn icon(index: &Index, device: DeviceId) -> &'static str {
@@ -168,7 +150,7 @@ fn one_found(
             "detail": its.within,
             "age": its.age,
             "archived": its.is_archived,
-            "state": state(its.mark),
+            "state": its.mark,
             "working": its.mark == State::Working && connected,
         }),
     };
@@ -333,7 +315,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                         "id": format!("row:{group}:{}", row.thread),
                         "thread": row.thread,
                         "title": row.title,
-                        "state": state(row.state),
+                        "state": row.state,
                         "for_you": row.state.is_for_you(),
                         "working": row.state == State::Working && synced && !disconnected,
                         "says": row.says,
@@ -386,7 +368,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "project_icon": meh_client::icon_within(index, *id),
                     "project_tile": project_icons.get(&listed.project).map(project_icon_json),
                     "worker": listed.worker,
-                    "worker_name": device_name(index, listed.worker),
+                    "worker_name": compose::name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),
                     "worker_state": devices::in_a_word(device.is),
                     "is_there": device.is_there(),
@@ -424,7 +406,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .collect();
     let manages = !index.device(own).has_off(Scope::Manage);
     let profiles = profiles::list(index);
-    let groups = profiles::groups(index);
+    let groups = placement::groups(&index.state);
     let agent_choices = profiles::agent_choices(&index.state);
     let todos = todos::view(index, own, in_browser, history, now);
     let devices = crate::devices::list(index, own, now);
@@ -469,7 +451,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "groups": groups,
         "agent_choices": agent_choices,
         "ways_to_pay": profiles::ways_to_pay(&index.state),
-        "news": notifications::news(index, own).map(state),
+        "news": notifications::news(index, own),
         "updates": updates(index, &underway),
         "updating": active_updates::mark(&underway).map(mark),
         "unread": lines(index, notifications::unread(index, now)),

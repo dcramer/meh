@@ -48,6 +48,7 @@ use meh_client::{
     access_revoked::{AccessRevoked, AccessRevokedStore},
     actions::{Act, Ended},
     client_state::{ClientState, Happened, Notice, Problem, Stores},
+    compose,
     conversation::{Around, Came, Conversation, Own, View, Waiting},
     device_alerts::how_to_resume,
     domain_proxy::{DomainProxy, Gates},
@@ -184,11 +185,10 @@ impl Phone {
         let stores = paired::stores_in(&home)?;
         let glass = Arc::<Mutex<Glass>>::default();
         let screens = Screens::seen_through(glass.clone());
-        let words = YourWords::default();
-        let speech = Speech::start(&home, ear.clone(), &network.handle(), words.clone());
         let runtime = network.handle();
-        let (mut actor, outcomes) = Actor::new(home, (ear.clone(), eye), runtime, stores, screens);
-        actor.words = words;
+        let (actor, outcomes) = Actor::new(home, (ear.clone(), eye), runtime, stores, screens);
+        let words = actor.words.clone();
+        let speech = Speech::start(&actor.home, ear.clone(), &network.handle(), words);
         let fence = actor.fence.clone();
         network.handle().spawn(actor.run(heard, outcomes));
         Ok(Self {
@@ -535,25 +535,16 @@ impl Actor {
                 Some("This app is too old for your gateway. Update it.".to_owned()),
             ),
         };
-        let gateway = self
-            .board
-            .link
-            .as_ref()
-            .map(|link| link.paired().gateway_name.clone());
-        let gateway_key = self
-            .board
-            .link
-            .as_ref()
-            .map(|link| link.paired().gateway_key.to_string());
-        let address = self.board.link.as_ref().and_then(Link::address);
+        let link = self.board.link.as_ref();
+        let paired = link.map(Link::paired);
         self.tell(json!({
             "heard": "standing",
             "standing": standing,
             "shut_out": self.shut_out.get().map(AccessRevoked::as_str),
             "why": why,
-            "gateway": gateway,
-            "gateway_key": gateway_key,
-            "address": address,
+            "gateway": paired.map(|paired| &paired.gateway_name),
+            "gateway_key": paired.map(|paired| paired.gateway_key.to_string()),
+            "address": link.and_then(Link::address),
             "last_heard_ms": self.last_heard_ms,
             "outbox_waiting": self.told_outbox,
             "you": self.own(),
@@ -779,9 +770,7 @@ impl Actor {
         self.tell(view);
         let starting = self.starting.news(&self.board.index);
         let models = self.models.news(&self.board.index);
-        for said in starting.into_iter().chain(models) {
-            self.tell(said);
-        }
+        self.tell_each(starting.into_iter().chain(models));
         let usage = self.usage.news(&self.board.index, is_looked_at, now_ms());
         let load = self.load.news(&self.board, is_looked_at, now_ms());
         let key = self.keys.news(&self.board, is_looked_at, now_ms());
@@ -817,7 +806,8 @@ impl Actor {
             self.board.index.threads.values().any(|listed| {
                 listed.summary.archived.is_none() && listed.summary.last_active_ms > 0
             });
-        self.dirty |= self.board.as_of().is_some() || self.panel.lists().is_some() || has_ages;
+        self.dirty |=
+            self.board.as_of().is_some() || self.panel.overview.of().is_some() || has_ages;
     }
 
     fn say_its_used(&self) {
@@ -984,12 +974,10 @@ impl Actor {
         let asked = asks(link);
         let ear = self.ear.clone();
         self.runtime.spawn(async move {
-            let said = match asked.await {
-                Ok(value) => json!({"heard": "reply", "id": id, "ok": value}),
-                Err(error) => json!({"heard": "reply", "id": id, "error": paired::words(&error)}),
-            };
+            let answer = asked.await.map(|value| json!(value));
+            let answer = answer.map_err(|error| paired::words(&error));
             if id.is_some() {
-                ear(said.to_string());
+                ear(answer_to(id, answer).to_string());
             }
         });
     }
@@ -1155,7 +1143,6 @@ impl Actor {
                     self.news = None;
                 }
                 self.wakes();
-                self.dirty = true;
                 self.lock.is_back(Moment::now());
                 self.tell_lock();
                 self.looks_again();
@@ -1409,7 +1396,7 @@ impl Actor {
                 pinned,
             }),
             Ask::GetAccounts { device } => {
-                let device_name = view::device_name(&self.board.index, device);
+                let device_name = compose::name(&self.board.index, device);
                 let state = self.board.index.state.clone();
                 return self.asking(id, |link| {
                     let asked = link.ask(GetAccounts { device });
@@ -1490,11 +1477,10 @@ impl Actor {
                 self.dirty |= self.panel.project() != before;
             }
             Ask::List(now) => {
-                if self.panel.lists() != Some(now.thread) {
+                if self.panel.overview.of() != Some(now.thread) {
                     self.draws_once_its_slow();
                 }
                 self.panel.overview.lists(now);
-                self.panel.follows(&self.board, self.is_looked_at());
                 self.dirty = true;
             }
             Ask::ListAway => self.panel.overview.leaves(),

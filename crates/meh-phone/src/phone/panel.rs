@@ -133,7 +133,7 @@ impl Actor {
 
     pub(super) fn tell_panel(&mut self) {
         let why_none = self.why_no_panels();
-        let (screens, why_no_screens) = match self.panel.lists() {
+        let (screens, why_no_screens) = match self.panel.overview.of() {
             Some(of) => (self.screens.on(of), self.screens.why_not(of)),
             None => (None, None),
         };
@@ -144,9 +144,8 @@ impl Actor {
             screens,
             why_no_screens,
         };
-        for said in self.panel.news(&around) {
-            self.tell(said);
-        }
+        let said = self.panel.news(&around);
+        self.tell_each(said);
         if let Some(said) = self.large.as_mut().and_then(Large::news) {
             self.tell(said);
         }

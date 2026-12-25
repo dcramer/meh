@@ -10,7 +10,7 @@ use meh_client::{
     system::{System, device_icon, place_icon},
 };
 use meh_link::{api::Index, placement, recent_defaults, shared::Where};
-use meh_proto::id::{ProfileId, ProjectId};
+use meh_proto::id::ProjectId;
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -240,11 +240,6 @@ impl Starting {
         has_several.then(|| List::new("Device", mark, says, rows).shortened(&many))
     }
 
-    fn profile(&self, index: &Index, project: ProjectId) -> Option<List> {
-        let profile = self.start.profile?;
-        Some(self.profiles(index, project, profile))
-    }
-
     fn model(&self, index: &Index, project: ProjectId) -> Option<List> {
         let profile = self.start.profile?;
         let choice = self.start.choice(index, project)?;
@@ -252,7 +247,8 @@ impl Starting {
         Some(models::list(index, profile, &choice, offered))
     }
 
-    fn profiles(&self, index: &Index, project: ProjectId, now_on: ProfileId) -> List {
+    fn profile(&self, index: &Index, project: ProjectId) -> Option<List> {
+        let now_on = self.start.profile?;
         let now = now_ms();
         let (all, _) = compose::candidates(index, project, self.start.on.as_ref(), now);
         let state = &index.state;
@@ -286,7 +282,7 @@ impl Starting {
         let its = state.profiles.get(&now_on);
         let icon = its.map_or_else(|| "server".to_owned(), |its| agent_icon(its.harness));
         let says = its.map_or_else(String::new, |its| its.name.clone());
-        List::new(PROFILE, Mark::icon(icon), says, rows).shortened(&many)
+        Some(List::new(PROFILE, Mark::icon(icon), says, rows).shortened(&many))
     }
 }
 
@@ -309,7 +305,7 @@ mod tests {
         shared::{Device, Profile, Project},
     };
     use meh_proto::{
-        id::{DeviceId, KeyId},
+        id::{DeviceId, KeyId, ProfileId},
         profile::{Account, Harness},
         quota::Reading,
     };

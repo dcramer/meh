@@ -472,17 +472,12 @@ impl Panel {
         Some(Clicks::in_panel(on.asks_for(&on.at)?, from, action))
     }
 
-    pub fn lists(&self) -> Option<ThreadId> {
-        self.overview.of()
-    }
-
     pub fn project(&self) -> Option<ProjectId> {
         match &self.on.as_ref()?.on {
             Where::Page { project, .. } => *project,
             Where::Panel { .. } => None,
         }
     }
-
     fn is_from_another(&self, index: &Index) -> bool {
         let Some(on) = self.on.as_ref().filter(|on| !on.since.is_empty()) else {
             return false;

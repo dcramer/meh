@@ -532,7 +532,6 @@ impl Actor {
     fn remove(&mut self) {
         self.give_up();
         self.rest();
-        self.drop_wish();
         if let Err(error) = self.models.remove_unused(None) {
             meh_telemetry::report!(error, "couldn't remove a speech model");
         }

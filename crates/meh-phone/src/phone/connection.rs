@@ -330,9 +330,7 @@ impl Actor {
                         if self.dirty || self.board.has_changed() {
                             self.flush();
                         }
-                        if let Some(said) = notifications::alert(&self.board.index, &news) {
-                            self.tell(said);
-                        }
+                        self.tell_each(notifications::alert(&self.board.index, &news));
                     }
                     _ => {}
                 }

@@ -165,6 +165,7 @@ struct Fling {
     since: Instant,
 }
 
+#[derive(Default)]
 pub struct Glass {
     which: Option<Which>,
     open: Vec<OnScreen>,
@@ -187,34 +188,6 @@ pub struct Glass {
     has_moved: bool,
     unsaid: String,
     is_held: watch::Sender<bool>,
-}
-
-impl Default for Glass {
-    fn default() -> Self {
-        Self {
-            which: None,
-            open: vec![],
-            of: None,
-            is_closed: false,
-            its: OnScreen::default(),
-            sight: Viewport::default(),
-            hand: AgentCursor::default(),
-            agent: None,
-            mode: Mode::default(),
-            pace: 1.,
-            landed: (0., 0.),
-            touch: Touch::None,
-            pressed: None,
-            typed_at: None,
-            fling: None,
-            stopped_a_fling: false,
-            asked: vec![],
-            note: None,
-            has_moved: false,
-            unsaid: String::new(),
-            is_held: watch::Sender::new(false),
-        }
-    }
 }
 
 impl Glass {
