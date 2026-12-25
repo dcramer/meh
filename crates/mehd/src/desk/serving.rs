@@ -143,7 +143,7 @@ impl Desk {
         let folder = match connector.used_in.only_for() {
             Some(project) => {
                 let held = self.0.held.lock().unwrap();
-                let folder = held.checkouts.get(&project).cloned();
+                let folder = held.checkouts.of(project).cloned();
                 folder.ok_or("this device doesn't have its project")?
             }
             None => self.0.user.clone(),

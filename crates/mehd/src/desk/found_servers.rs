@@ -148,7 +148,7 @@ impl Desk {
         let held = self.0.held.lock().unwrap();
         let own = held.places.iter();
         let own = own.filter_map(|place| Some((place.harness, place.folder.clone()?)));
-        Places::of_the_agents(&self.0.user, own, &held.checkouts)
+        Places::of_the_agents(&self.0.user, own, held.checkouts.all())
     }
 
     pub(super) async fn found_servers(&self) -> Result<Vec<Found>, String> {

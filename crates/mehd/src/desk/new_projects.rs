@@ -143,7 +143,7 @@ impl Desk {
 
     pub(super) fn uses_folder(&self, path: &Path) -> Option<(ProjectId, String)> {
         let held = self.0.held.lock().unwrap();
-        let mut checkouts = held.checkouts.iter().filter(|(_, at)| *at == path);
+        let mut checkouts = held.checkouts.all().iter().filter(|(_, at)| *at == path);
         checkouts.find_map(|(id, _)| {
             let project = held.state.projects.get(id)?;
             project.is_folder.then(|| (*id, project.name.clone()))
@@ -152,7 +152,7 @@ impl Desk {
 
     fn uses(&self, path: &Path) -> Option<(ProjectId, String)> {
         let held = self.0.held.lock().unwrap();
-        let mut checkouts = held.checkouts.iter().filter(|(_, at)| *at == path);
+        let mut checkouts = held.checkouts.all().iter().filter(|(_, at)| *at == path);
         checkouts.find_map(|(id, _)| Some((*id, held.state.projects.get(id)?.name.clone())))
     }
 
@@ -221,7 +221,7 @@ impl Desk {
             .lock()
             .unwrap()
             .checkouts
-            .get(&make.project)
+            .of(make.project)
             .cloned();
         if let Some(path) = made_before {
             let at = path.clone();

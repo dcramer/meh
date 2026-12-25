@@ -173,7 +173,7 @@ fn offered_as(all: Vec<Offered>, connectors: &BTreeSet<String>, name: &str) -> O
 
 impl Desk {
     fn plugins(&self, project: ProjectId) -> BTreeSet<String> {
-        let checkout = self.0.held.lock().unwrap().checkouts.get(&project).cloned();
+        let checkout = self.0.held.lock().unwrap().checkouts.of(project).cloned();
         let in_the_project = Harness::IN_MEH.into_iter().filter_map(|of| {
             let folder = on_device(of).folder_in_a_project()?;
             Some(on_device(of).plugins_in(&checkout.as_ref()?.join(folder)))

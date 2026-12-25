@@ -2,16 +2,20 @@ use super::{
     Desk, Held, Toward,
     clones::{self, Spot},
     guarded::Guard,
-    repository_at, say,
 };
 use crate::{
     habitat,
     home::Home,
     log_error, repository,
+    words::say,
     worker::{Worker, WorkerError},
 };
 use meh_link::{
-    api::projects::{FailedSetup, ProjectFolder},
+    answer::{Failure, FailureKind},
+    api::{
+        FoundRepository, KnownProject, SeenFolder,
+        projects::{FailedSetup, ProjectFolder},
+    },
     shared::same_remote,
 };
 use meh_proto::id::{ProjectId, ThreadId};
@@ -20,32 +24,79 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use tokio::sync::{RwLock, RwLockReadGuard};
 
 const CLONES_TO: &str = "clones-to";
-pub const CHECKOUTS: &str = "checkouts";
+const CHECKOUTS: &str = "checkouts";
 const MOVING: &str = "repo-moving";
 const STARTS_WITHIN: Duration = Duration::from_secs(10);
 
-type Checkouts = BTreeMap<ProjectId, PathBuf>;
+type Folders = BTreeMap<ProjectId, PathBuf>;
+
+#[derive(Default)]
+pub(super) struct Repos {
+    cloning: tokio::sync::Mutex<()>,
+    stay: RwLock<()>,
+}
+
+impl Repos {
+    pub(super) async fn stay(&self) -> RwLockReadGuard<'_, ()> {
+        self.stay.read().await
+    }
+}
+
+pub(super) struct Checkouts(Folders);
+
+impl Checkouts {
+    pub(super) fn all(&self) -> &Folders {
+        &self.0
+    }
+
+    pub(super) fn of(&self, project: ProjectId) -> Option<&PathBuf> {
+        self.0.get(&project)
+    }
+
+    pub(super) fn go_with(
+        &mut self,
+        project: ProjectId,
+        to: ProjectId,
+        worker: &Worker,
+    ) -> Result<(), WorkerError> {
+        let Some(path) = self.0.remove(&project) else {
+            return Ok(());
+        };
+        self.0.entry(to).or_insert(path);
+        self.save(worker)
+    }
+
+    fn save(&self, worker: &Worker) -> Result<(), WorkerError> {
+        worker.set_setting(CHECKOUTS, &self.0)
+    }
+
+    pub(super) fn load(worker: &Worker) -> Result<Self, WorkerError> {
+        let mut all = Self(worker.setting(CHECKOUTS)?);
+        let moving = worker.setting::<Option<(PathBuf, PathBuf)>>(MOVING)?;
+        let Some((from, to)) = moving else {
+            return Ok(all);
+        };
+        if !from.exists() && to.is_dir() {
+            follow(worker, &from, &to)?;
+            all.point(&from, &to);
+            all.save(worker)?;
+        }
+        worker.set_setting(MOVING, &None::<(PathBuf, PathBuf)>)?;
+        Ok(all)
+    }
+
+    fn point(&mut self, from: &Path, to: &Path) {
+        let its = self.0.values_mut().filter(|path| *path == from);
+        its.for_each(|path| *path = to.to_owned());
+    }
+}
 
 pub fn clones_folder(worker: &Worker, home: &Home) -> Result<PathBuf, WorkerError> {
     let chosen = worker.setting::<Option<PathBuf>>(CLONES_TO)?;
     Ok(chosen.unwrap_or_else(|| home.repositories()))
-}
-
-pub fn checkouts(worker: &Worker) -> Result<Checkouts, WorkerError> {
-    let mut all: Checkouts = worker.setting(CHECKOUTS)?;
-    let moving = worker.setting::<Option<(PathBuf, PathBuf)>>(MOVING)?;
-    let Some((from, to)) = moving else {
-        return Ok(all);
-    };
-    if !from.exists() && to.is_dir() {
-        follow(worker, &from, &to)?;
-        point(&mut all, &from, &to);
-        worker.set_setting(CHECKOUTS, &all)?;
-    }
-    worker.set_setting(MOVING, &None::<(PathBuf, PathBuf)>)?;
-    Ok(all)
 }
 
 fn follow(worker: &Worker, from: &Path, to: &Path) -> Result<(), WorkerError> {
@@ -55,14 +106,20 @@ fn follow(worker: &Worker, from: &Path, to: &Path) -> Result<(), WorkerError> {
     })
 }
 
-fn point(checkouts: &mut Checkouts, from: &Path, to: &Path) {
-    let its = checkouts.values_mut().filter(|path| *path == from);
-    its.for_each(|path| *path = to.to_owned());
-}
-
 fn is_in(path: &Path, folder: &Path) -> bool {
     let really = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
     really(path).parent() == Some(&really(folder))
+}
+
+fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => user.join(rest),
+        None => PathBuf::from(path),
+    };
+    repository::top(&path).map_err(|_| {
+        let why = format!("{} isn't a git repository", path.display());
+        Failure::new(FailureKind::NotARepository, why)
+    })
 }
 
 impl Desk {
@@ -76,7 +133,7 @@ impl Desk {
 
     pub(super) fn project_folders(&self, held: &Held) -> BTreeMap<ProjectId, ProjectFolder> {
         let clones = log_error("couldn't read where repos are cloned", self.clones_folder());
-        let its = held.checkouts.iter();
+        let its = held.checkouts.all().iter();
         let its = its.filter(|(id, path)| held.state.projects.contains_key(id) && path.is_dir());
         let own = self.0.home.repositories();
         let its = its.map(|(id, path)| {
@@ -151,7 +208,7 @@ impl Desk {
 
     fn whats_in(&self, folder: &Path, to: &Path) -> Result<Vec<(ProjectId, PathBuf)>, String> {
         let held = self.0.held.lock().unwrap();
-        let its = held.checkouts.iter();
+        let its = held.checkouts.all().iter();
         let its = its.filter(|(id, path)| {
             held.state.projects.contains_key(id)
                 && !held.state.is_folder(**id)
@@ -179,7 +236,7 @@ impl Desk {
     }
 
     async fn move_repo(&self, project: ProjectId, to: PathBuf) -> Result<(), String> {
-        let nobody_starts = tokio::time::timeout(STARTS_WITHIN, self.0.repos_stay.write());
+        let nobody_starts = tokio::time::timeout(STARTS_WITHIN, self.0.repos.stay.write());
         let _nobody_starts = nobody_starts
             .await
             .map_err(|_| "a thread is starting there. Try again in a moment")?;
@@ -193,7 +250,7 @@ impl Desk {
             let moved = worker.repo_moves(&from, &to, || repository::move_to(&from, &to));
             if moved.is_ok() {
                 let mut held = desk.0.held.lock().unwrap();
-                point(&mut held.checkouts, &from, &to);
+                held.checkouts.point(&from, &to);
                 desk.save_checkouts(&mut held)?;
             }
             worker
@@ -238,7 +295,7 @@ impl Desk {
             let remote = remote.ok_or_else(|| {
                 format!("{name} has no remote to clone it from, so it can only be moved")
             })?;
-            let _one_at_a_time = self.0.cloning.lock().await;
+            let _one_at_a_time = self.0.repos.cloning.lock().await;
             self.clone_at(remote, to.clone())
                 .await
                 .map_err(|why| format!("couldn't clone {name} to {shown}: {why}"))?;
@@ -306,7 +363,7 @@ impl Desk {
     pub(super) fn known_checkout(&self, project: ProjectId) -> Result<Option<PathBuf>, String> {
         let held = self.0.held.lock().unwrap();
         let known = held.state.projects.get(&project).ok_or("no such project")?;
-        match held.checkouts.get(&project) {
+        match held.checkouts.of(project) {
             Some(path) if !path.is_dir() => Err(format!(
                 "{} isn't at {} anymore",
                 known.name,
@@ -321,7 +378,7 @@ impl Desk {
             return Ok(());
         }
         let (_, its) = self.name_and_remote(project)?;
-        let gone = self.0.held.lock().unwrap().checkouts.get(&project).cloned();
+        let gone = self.0.held.lock().unwrap().checkouts.of(project).cloned();
         let Some(gone) = gone.filter(|path| !path.is_dir()) else {
             return Ok(());
         };
@@ -340,7 +397,7 @@ impl Desk {
         if let Some((path, _)) = found.iter().find(|(path, _)| is_it(path)) {
             follow(&self.0.worker, &gone, path).map_err(say)?;
             let mut held = self.0.held.lock().unwrap();
-            point(&mut held.checkouts, &gone, path);
+            held.checkouts.point(&gone, path);
             return self.save_checkouts(&mut held);
         }
         let is_the_same = |remote: &Option<String>| {
@@ -371,7 +428,7 @@ impl Desk {
         if let Ok(Some(path)) = self.known_checkout(project) {
             return Ok(path);
         }
-        let _one_at_a_time = self.0.cloning.lock().await;
+        let _one_at_a_time = self.0.repos.cloning.lock().await;
         if let Some(path) = self.find_checkout(project).await? {
             return Ok(path);
         }
@@ -409,25 +466,94 @@ impl Desk {
 
     pub(super) fn set_checkout(&self, project: ProjectId, path: PathBuf) -> Result<(), String> {
         let mut held = self.0.held.lock().unwrap();
-        held.checkouts.insert(project, path);
+        held.checkouts.0.insert(project, path);
         self.save_checkouts(&mut held)
     }
 
     pub(super) fn add_checkout(&self, project: ProjectId, path: PathBuf) -> Result<(), String> {
         let mut held = self.0.held.lock().unwrap();
-        if held.checkouts.contains_key(&project) {
+        if held.checkouts.of(project).is_some() {
             return Ok(());
         }
-        held.checkouts.insert(project, path);
+        held.checkouts.0.insert(project, path);
         self.save_checkouts(&mut held)
     }
 
-    pub(super) fn save_checkouts(&self, held: &mut Held) -> Result<(), String> {
-        let worker = &self.0.worker;
-        worker
-            .set_setting(CHECKOUTS, &held.checkouts)
-            .map_err(say)?;
+    fn save_checkouts(&self, held: &mut Held) -> Result<(), String> {
+        held.checkouts.save(&self.0.worker).map_err(say)?;
         self.match_up(held);
         Ok(())
+    }
+
+    pub(super) fn look_for(&self, missing: &[(ProjectId, String)]) -> Result<(), String> {
+        for found in self.known_folders()?.look() {
+            let FoundRepository { path, remote, .. } = found.repository;
+            let Some(remote) = remote else { continue };
+            for (project, its) in missing {
+                if same_remote(&remote, its) {
+                    self.add_checkout(*project, PathBuf::from(&path))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn use_checkout(
+        &self,
+        project: ProjectId,
+        path: String,
+    ) -> Result<(), String> {
+        let user = self.0.user.clone();
+        if self.is_folder(project) {
+            let folder = clones::read(&path, &user)?;
+            if !folder.is_dir() {
+                return Err(format!("{} isn't a folder", clones::shown(&folder, &user)));
+            }
+            return self.set_checkout(project, folder);
+        }
+        let top = meh_telemetry::blocking(move || repository_at(&path, &user));
+        let top = top.await.map_err(say)?.map_err(say)?;
+        self.set_checkout(project, top)
+    }
+
+    pub(super) async fn look_at_folder(&self, path: String) -> Result<SeenFolder, Failure> {
+        let user = self.0.user.clone();
+        if let Ok(read) = clones::read(&path, &user)
+            && let Some((id, name)) = self.uses_folder(&read)
+        {
+            return Ok(SeenFolder {
+                path: read.display().to_string(),
+                repository: KnownProject {
+                    name,
+                    remote: None,
+                    is_for_chats: false,
+                    is_folder: true,
+                },
+                used_for: Some(id),
+            });
+        }
+        let looking = meh_telemetry::blocking(move || {
+            let top = repository_at(&path, &user)?;
+            let remote = repository::remote(&top);
+            Ok::<_, Failure>((top, remote))
+        });
+        let (top, remote) = looking.await.map_err(say)??;
+        self.refuse_files_without_a_commit(&top).await?;
+        let name = top.file_name().unwrap_or(top.as_os_str());
+        let name = name.to_string_lossy().into_owned();
+        let held = self.0.held.lock().unwrap();
+        let is_live = |id: &ProjectId| held.state.projects.contains_key(id);
+        let mut checkouts = held.checkouts.all().iter();
+        let used_for = checkouts.find(|(id, path)| **path == top && is_live(id));
+        Ok(SeenFolder {
+            path: top.display().to_string(),
+            repository: KnownProject {
+                name,
+                remote,
+                is_for_chats: false,
+                is_folder: false,
+            },
+            used_for: used_for.map(|(id, _)| *id),
+        })
     }
 }

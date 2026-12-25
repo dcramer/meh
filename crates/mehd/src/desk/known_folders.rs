@@ -1,10 +1,10 @@
 use super::{
-    clones,
+    Desk, clones,
     found_servers::Places,
     guarded::{Chosen, Guard, Way},
 };
-use crate::repository;
-use meh_link::api::{CloneFolder, FoundRepository};
+use crate::{repository, words::say};
+use meh_link::api::{CloneFolder, CloneFolders, FoundRepository};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -128,4 +128,48 @@ fn touched(repo: &Path) -> u64 {
         .max();
     let since = last.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
     since.map_or(0, |since| since.as_millis() as u64)
+}
+
+impl Desk {
+    pub(super) fn known_folders(&self) -> Result<KnownFolders, String> {
+        let own = self.0.home.repositories();
+        Ok(KnownFolders {
+            guard: Guard::of(&self.0.user),
+            user: self.0.user.clone(),
+            clones: self.clones_folder()?,
+            own,
+            places: self.places_of_the_agents(),
+        })
+    }
+
+    pub(super) fn known_repositories(&self) -> Result<Vec<FoundRepository>, String> {
+        let mut all = self.known_folders()?.look();
+        let held = self.0.held.lock().unwrap();
+        for known in all.iter_mut().filter(|known| known.is_guarded) {
+            let is_there = |path: &PathBuf| Path::new(&known.repository.path).starts_with(path);
+            let mut its = held
+                .checkouts
+                .all()
+                .iter()
+                .filter(|(_, path)| is_there(path));
+            let project = its.find_map(|(id, _)| held.state.projects.get(id));
+            known.repository.remote = project.and_then(|project| project.remote.clone());
+        }
+        for known in &mut all {
+            let mut its = held.checkouts.all().iter();
+            let its = its.find(|(id, path)| {
+                **path == Path::new(&known.repository.path) && held.state.projects.contains_key(id)
+            });
+            known.repository.used_for = its.map(|(id, _)| *id);
+        }
+        Ok(all.into_iter().map(|known| known.repository).collect())
+    }
+
+    pub(super) async fn clone_folders(&self) -> Result<CloneFolders, String> {
+        let own = clones::shown(&self.0.home.repositories(), &self.0.user);
+        let known = self.known_folders()?;
+        let found = meh_telemetry::blocking(move || known.for_clones());
+        let found = found.await.map_err(say)?;
+        Ok(CloneFolders { own, found })
+    }
 }

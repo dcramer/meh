@@ -327,6 +327,11 @@ impl Desk {
         self.used(&self.0.held.lock().unwrap())
     }
 
+    pub(super) fn folders_of_the_person(&self) -> BTreeSet<PathBuf> {
+        let held = self.0.held.lock().unwrap();
+        held.described.folders_of_the_person()
+    }
+
     pub(super) fn runs_threads(&self, state: &State) -> bool {
         let own = state.devices.get(&self.0.own);
         own.is_none_or(|device| !device.no_threads)
@@ -584,14 +589,14 @@ impl Desk {
             }
         }
         let organizations = organizations_missing(held);
-        let here = |id: &&ProjectId| held.checkouts.get(id).is_some_and(|path| path.is_dir());
+        let here = |id: &&ProjectId| held.checkouts.of(**id).is_some_and(|path| path.is_dir());
         let mut projects: BTreeSet<_> = held.state.projects.keys().filter(here).copied().collect();
         let unknown = projects.iter().filter(|id| {
             let project = &held.state.projects[id];
             project.remote.is_none() && !project.is_folder
         });
         let remotes = unknown
-            .filter_map(|id| Some((*id, repository::remote(&held.checkouts[id])?)))
+            .filter_map(|id| Some((*id, repository::remote(held.checkouts.of(*id)?)?)))
             .collect();
         projects.extend(held.state.chats());
         let mut info = WorkerInfo {

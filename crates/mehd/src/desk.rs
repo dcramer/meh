@@ -70,17 +70,15 @@ pub use commands::all_wanted as commands_wanted;
 use elsewhere::Asked;
 use extensions::Here;
 use folders::Folders;
-use guarded::Guard;
 use hardware::OwnHardware;
 pub use janitor::Tried;
-use known_folders::KnownFolders;
 use lending::{Keys, Lending};
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
-        CloneFolders, Commits, FoundRepository, HeardPr, KnownProject, Order, ProjectsThere,
-        PutAway, Report, SeenFolder, StartThread, TerminalAction, TerminalChunk, ThreadCommand,
-        ThreadsThere, UpdateThere, What, WorkerCommand, WorkerInfo,
+        Commits, HeardPr, KnownProject, Order, ProjectsThere, PutAway, Report, StartThread,
+        TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UpdateThere, What,
+        WorkerCommand, WorkerInfo,
         agents::AgentsThere,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
@@ -93,7 +91,7 @@ use meh_link::{
     load::Load,
     pairing::Bytes,
     place,
-    shared::{self, Profile, Project, State, shares},
+    shared::{Profile, Project, State, shares},
 };
 use meh_proto::{
     event::Archived,
@@ -106,6 +104,7 @@ use meh_thread::HadSeen;
 pub use prs::Opened;
 use reporting::Reporting;
 pub use reporting::{Refused, Session};
+use repos::{Checkouts, Repos};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -162,8 +161,7 @@ struct Inner {
     began_to_use_sandboxes: Notify,
     has_checked: Notify,
     limits_due: limits::Due,
-    cloning: tokio::sync::Mutex<()>,
-    repos_stay: tokio::sync::RwLock<()>,
+    repos: Repos,
     making: tokio::sync::Mutex<()>,
     forgetting: tokio::sync::Mutex<()>,
     bringing_memory: Mutex<()>,
@@ -184,7 +182,7 @@ struct Held {
     info: WorkerInfo,
     folders: Folders,
     load: Option<Load>,
-    checkouts: BTreeMap<ProjectId, PathBuf>,
+    checkouts: Checkouts,
     known: BTreeMap<ProjectId, KnownProject>,
     known_profiles: WithLater<BTreeMap<ProfileId, Profile>>,
     listed_profiles: BTreeSet<ProfileId>,
@@ -204,7 +202,7 @@ struct Held {
 impl Held {
     fn knows(&self, project: ProjectId) -> Option<KnownProject> {
         self.known.get(&project).cloned().or_else(|| {
-            let path = self.checkouts.get(&project)?;
+            let path = self.checkouts.of(project)?;
             let is_folder = self.state.is_folder(project) || !path.join(".git").exists();
             Some(KnownProject {
                 name: path.file_name()?.to_string_lossy().into_owned(),
@@ -295,7 +293,7 @@ impl Desk {
             },
             ..WorkerInfo::default()
         };
-        let (state, checkouts) = (State::default(), repos::checkouts(&worker)?);
+        let (state, checkouts) = (State::default(), Checkouts::load(&worker)?);
         let held = Mutex::new(Held {
             folders: Folders::new(),
             state,
@@ -346,8 +344,7 @@ impl Desk {
             began_to_use_sandboxes: Notify::new(),
             has_checked: Notify::new(),
             limits_due: limits::Due::default(),
-            cloning: tokio::sync::Mutex::default(),
-            repos_stay: tokio::sync::RwLock::default(),
+            repos: Repos::default(),
             making: tokio::sync::Mutex::default(),
             forgetting: tokio::sync::Mutex::default(),
             bringing_memory: Mutex::default(),
@@ -455,12 +452,7 @@ impl Desk {
             };
             self.0.worker.move_threads(id, to)?;
             known.remove(&id);
-            if let Some(path) = held.checkouts.remove(&id) {
-                held.checkouts.entry(to).or_insert(path);
-                self.0
-                    .worker
-                    .set_setting(repos::CHECKOUTS, &held.checkouts)?;
-            }
+            held.checkouts.go_with(id, to, &self.0.worker)?;
             moved.push(to);
         }
         if known != held.known {
@@ -482,54 +474,6 @@ impl Desk {
                     project,
                     summary,
                 });
-            }
-        }
-        Ok(())
-    }
-
-    fn folders_of_the_person(&self) -> BTreeSet<PathBuf> {
-        let held = self.0.held.lock().unwrap();
-        held.described.folders_of_the_person()
-    }
-
-    fn known_folders(&self) -> Result<KnownFolders, String> {
-        let own = self.0.home.repositories();
-        Ok(KnownFolders {
-            guard: Guard::of(&self.0.user),
-            user: self.0.user.clone(),
-            clones: self.clones_folder()?,
-            own,
-            places: self.places_of_the_agents(),
-        })
-    }
-
-    fn known_repositories(&self) -> Result<Vec<FoundRepository>, String> {
-        let mut all = self.known_folders()?.look();
-        let held = self.0.held.lock().unwrap();
-        for known in all.iter_mut().filter(|known| known.is_guarded) {
-            let is_there = |path: &PathBuf| Path::new(&known.repository.path).starts_with(path);
-            let mut its = held.checkouts.iter().filter(|(_, path)| is_there(path));
-            let project = its.find_map(|(id, _)| held.state.projects.get(id));
-            known.repository.remote = project.and_then(|project| project.remote.clone());
-        }
-        for known in &mut all {
-            let mut its = held.checkouts.iter();
-            let its = its.find(|(id, path)| {
-                **path == Path::new(&known.repository.path) && held.state.projects.contains_key(id)
-            });
-            known.repository.used_for = its.map(|(id, _)| *id);
-        }
-        Ok(all.into_iter().map(|known| known.repository).collect())
-    }
-
-    fn look_for(&self, missing: &[(ProjectId, String)]) -> Result<(), String> {
-        for found in self.known_folders()?.look() {
-            let FoundRepository { path, remote, .. } = found.repository;
-            let Some(remote) = remote else { continue };
-            for (project, its) in missing {
-                if shared::same_remote(&remote, its) {
-                    self.add_checkout(*project, PathBuf::from(&path))?;
-                }
             }
         }
         Ok(())
@@ -588,7 +532,7 @@ impl Desk {
         search_path::to_start(start.id).await;
         let is_chat = project.is_for_chats;
         let is_folder = project.is_folder;
-        let _its_repo_stays = self.0.repos_stay.read().await;
+        let _its_repo_stays = self.0.repos.stay().await;
         let worker = &self.0.worker;
         let (from, parent) = match base {
             Base::Parent(from) => (from, start.parent),
@@ -797,7 +741,7 @@ impl Desk {
             .state
             .projects
             .iter()
-            .filter(|(id, _)| !held.checkouts.contains_key(id))
+            .filter(|(id, _)| held.checkouts.of(**id).is_none())
             .filter_map(|(id, project)| Some((*id, project.remote.clone()?)))
             .collect();
         drop(held);
@@ -1273,69 +1217,6 @@ impl Desk {
         }
     }
 
-    async fn clone_folders(&self) -> Result<CloneFolders, String> {
-        let own = clones::shown(&self.0.home.repositories(), &self.0.user);
-        let known = self.known_folders()?;
-        let found = meh_telemetry::blocking(move || known.for_clones());
-        let found = found.await.map_err(say)?;
-        Ok(CloneFolders { own, found })
-    }
-
-    async fn use_checkout(&self, project: ProjectId, path: String) -> Result<(), String> {
-        let user = self.0.user.clone();
-        if self.is_folder(project) {
-            let folder = clones::read(&path, &user)?;
-            if !folder.is_dir() {
-                return Err(format!("{} isn't a folder", clones::shown(&folder, &user)));
-            }
-            return self.set_checkout(project, folder);
-        }
-        let top = meh_telemetry::blocking(move || repository_at(&path, &user));
-        let top = top.await.map_err(say)?.map_err(say)?;
-        self.set_checkout(project, top)
-    }
-
-    async fn look_at_folder(&self, path: String) -> Result<SeenFolder, Failure> {
-        let user = self.0.user.clone();
-        if let Ok(read) = clones::read(&path, &user)
-            && let Some((id, name)) = self.uses_folder(&read)
-        {
-            return Ok(SeenFolder {
-                path: read.display().to_string(),
-                repository: KnownProject {
-                    name,
-                    remote: None,
-                    is_for_chats: false,
-                    is_folder: true,
-                },
-                used_for: Some(id),
-            });
-        }
-        let looking = meh_telemetry::blocking(move || {
-            let top = repository_at(&path, &user)?;
-            let remote = repository::remote(&top);
-            Ok::<_, Failure>((top, remote))
-        });
-        let (top, remote) = looking.await.map_err(say)??;
-        self.refuse_files_without_a_commit(&top).await?;
-        let name = top.file_name().unwrap_or(top.as_os_str());
-        let name = name.to_string_lossy().into_owned();
-        let held = self.0.held.lock().unwrap();
-        let is_live = |id: &ProjectId| held.state.projects.contains_key(id);
-        let mut checkouts = held.checkouts.iter();
-        let used_for = checkouts.find(|(id, path)| **path == top && is_live(id));
-        Ok(SeenFolder {
-            path: top.display().to_string(),
-            repository: KnownProject {
-                name,
-                remote,
-                is_for_chats: false,
-                is_folder: false,
-            },
-            used_for: used_for.map(|(id, _)| *id),
-        })
-    }
-
     pub fn proxy(&self) -> &Proxy {
         &self.0.proxy
     }
@@ -1401,17 +1282,6 @@ impl Desk {
         }
         Ok(None)
     }
-}
-
-fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
-    let path = match path.strip_prefix("~/") {
-        Some(rest) => user.join(rest),
-        None => PathBuf::from(path),
-    };
-    repository::top(&path).map_err(|_| {
-        let why = format!("{} isn't a git repository", path.display());
-        Failure::new(FailureKind::NotARepository, why)
-    })
 }
 
 impl Session {
