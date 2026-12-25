@@ -1,10 +1,14 @@
-use super::guarded::{Chosen, Guard};
+use super::{
+    Desk,
+    guarded::{Chosen, Guard},
+};
 use crate::{
     harness::{
         on_device,
         servers::{self, Known, OwnSettings, Server},
     },
     repository,
+    words::say,
 };
 use meh_link::{
     api::{FoundServer, Lent},
@@ -137,6 +141,31 @@ fn id(name: &str, server: &McpServer, project: Option<ProjectId>) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+impl Desk {
+    pub(super) fn places_of_the_agents(&self) -> Places {
+        let held = self.0.held.lock().unwrap();
+        let own = held.places.iter();
+        let own = own.filter_map(|place| Some((place.harness, place.folder.clone()?)));
+        Places::of_the_agents(&self.0.user, own, &held.checkouts)
+    }
+
+    pub(super) async fn found_servers(&self) -> Result<Vec<Found>, String> {
+        let places = self.places_of_the_agents();
+        meh_telemetry::blocking(move || places.look())
+            .await
+            .map_err(say)
+    }
+
+    pub(super) async fn secrets_of_found(
+        &self,
+        id: &str,
+    ) -> Result<BTreeMap<String, String>, String> {
+        let mut all = self.found_servers().await?.into_iter();
+        let found = all.find(|found| found.is.id == id);
+        Ok(found.ok_or("it isn't set up there any more")?.secrets.0)
+    }
 }
 
 #[cfg(test)]

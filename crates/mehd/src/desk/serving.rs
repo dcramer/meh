@@ -1,0 +1,249 @@
+use super::{Desk, lending::secrets_for};
+use crate::{
+    connectors::{self, Connectors, Serving, Source},
+    mcp::{Hidden, Refusal},
+    proxy::{self, At},
+    secrets::Hears,
+    words::say,
+};
+use meh_link::{
+    answer::Failure,
+    api::{ConnectorUse, ConnectorsThere, Lent, order::CopyOfSkill, tools::ConnectorTools},
+    servers::CONNECTORS,
+};
+use meh_proto::id::{ConnectorId, ThreadId};
+use std::{collections::BTreeSet, sync::Arc};
+
+impl Desk {
+    pub fn connectors(&self) -> &Connectors {
+        &self.0.connectors
+    }
+
+    pub fn servers(&self, thread: ThreadId) -> Vec<Serving> {
+        let Ok(project) = self.0.worker.project(thread) else {
+            return vec![];
+        };
+        let state = self.state();
+        let extensions = self.extensions(&state);
+        let mut all = connectors::serving(&state, project, extensions, self.tried(thread));
+        if self.0.worker.is_sandboxed(thread).unwrap_or(true) {
+            all.retain(Serving::keeps_secrets_from_its_thread);
+        }
+        all
+    }
+
+    pub fn serves_as(&self, thread: ThreadId, at: &At) -> Option<Serving> {
+        let mut servers = self.servers(thread).into_iter();
+        servers.find(|serving| at.is(serving))
+    }
+
+    pub fn serves(&self, thread: ThreadId, serving: &Serving) -> bool {
+        self.servers(thread).contains(serving)
+    }
+
+    pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
+        let all = self
+            .servers(thread)
+            .into_iter()
+            .filter(|serving| !self.lacks_something(serving))
+            .map(|its| match its.source {
+                Source::Extension { .. } => its.name,
+                Source::Connector(_) | Source::Service { .. } => CONNECTORS.to_owned(),
+            });
+        let mut seen = BTreeSet::new();
+        all.filter(|name| seen.insert(name.clone())).collect()
+    }
+
+    pub fn mcp_server(&self, thread: ThreadId, at: &At) -> Result<proxy::Setup, Refusal> {
+        let name = &at.name;
+        let serving = self.serves_as(thread, at).ok_or_else(|| match &at.leads {
+            Some(_) => "it was removed or changed since this agent started".to_owned(),
+            None if self.0.trials.serves_as(thread, name) => {
+                "its program changed, so somebody has to agree to it again beside this \
+                     thread"
+                    .to_owned()
+            }
+            None => format!("this project has no server called {name}"),
+        })?;
+        let (secrets, token, signed_in_ms) = self.lent_for(&serving)?;
+        let local = self.0.worker.local(thread).map_err(say)?;
+        Ok(proxy::Setup {
+            serving,
+            secrets,
+            token,
+            signed_in_ms,
+            folder: self.0.worker.habitat_of(thread, &local).runs_in(),
+            port: local.port,
+        })
+    }
+
+    fn all_on_this_device(&self) -> Vec<Serving> {
+        let held = self.0.held.lock().unwrap();
+        let connectors = held.state.connectors.iter();
+        let connectors = connectors.map(|(id, connector)| Serving::connector(*id, connector));
+        let extensions = self.extensions(&held.state);
+        let tried = self.0.trials.all_serving();
+        connectors
+            .filter(|serving| !serving.is_a_service())
+            .chain(extensions)
+            .chain(tried)
+            .collect()
+    }
+
+    pub fn tell_connectors(&self) {
+        let used = self.0.connectors.used(&self.all_on_this_device());
+        let heard = self.0.connectors.heard();
+        self.set_info(|info| info.connectors = ConnectorsThere { used, heard });
+    }
+
+    pub fn hears_of_a_sign_in(&self, connector: ConnectorId) -> Hears {
+        let desk = Arc::downgrade(&self.0);
+        Arc::new(move |said| {
+            if let Some(desk) = desk.upgrade().map(Desk)
+                && desk.connectors().hears(connector, said)
+            {
+                desk.tell_connectors();
+            }
+        })
+    }
+
+    pub(super) fn describe_what_was_saved(&self) {
+        let mut all = self.all_on_this_device();
+        all.retain(|serving| self.connectors().has_saved_what_to_describe(serving));
+        if all.is_empty() {
+            return;
+        }
+        let lent = self.0.lending.all();
+        let hidden = |serving: Serving| {
+            let (secrets, token) = secrets_for(&serving, &lent).ok()?;
+            let hidden = Hidden::new(secrets.values(), token.as_ref());
+            Some((serving, hidden))
+        };
+        let ready: Vec<_> = all.into_iter().filter_map(hidden).collect();
+        if ready.is_empty() {
+            return;
+        }
+        let desk = self.clone();
+        meh_telemetry::blocking(move || {
+            let mut has_news = false;
+            for (serving, hidden) in ready {
+                has_news |= desk.connectors().describe_what_was_saved(&serving, &hidden);
+            }
+            if has_news {
+                desk.tell_connectors();
+            }
+        });
+    }
+
+    fn set_up_by_itself(&self, id: ConnectorId, lent: &Lent) -> Result<proxy::Setup, String> {
+        let found = self.state().connectors.get(&id).cloned();
+        let connector = found.ok_or("that connector was removed")?;
+        let serving = Serving::connector(id, &connector);
+        let (secrets, token) = secrets_for(&serving, lent)?;
+        let folder = match connector.used_in.only_for() {
+            Some(project) => {
+                let held = self.0.held.lock().unwrap();
+                let folder = held.checkouts.get(&project).cloned();
+                folder.ok_or("this device doesn't have its project")?
+            }
+            None => self.0.user.clone(),
+        };
+        Ok(proxy::Setup {
+            serving,
+            secrets,
+            token,
+            signed_in_ms: None,
+            folder,
+            port: None,
+        })
+    }
+
+    pub(super) async fn look_at_connector(
+        &self,
+        id: ConnectorId,
+        lent: Lent,
+    ) -> Result<ConnectorUse, String> {
+        let setup = self.set_up_by_itself(id, &lent)?;
+        let used = self.0.proxy.look(self, &setup).await;
+        self.tell_connectors();
+        used
+    }
+
+    pub(super) async fn copy_of_a_skill(&self, asked: CopyOfSkill) -> Result<String, Failure> {
+        let setup = self.set_up_by_itself(asked.connector, &asked.lent)?;
+        self.0.proxy.copy_of_a_skill(self, &setup, &asked).await
+    }
+
+    pub(super) fn describe_connector(&self, id: ConnectorId) -> Result<ConnectorTools, String> {
+        let found = self.state().connectors.get(&id).cloned();
+        let connector = found.ok_or("that connector was removed")?;
+        let serving = Serving::connector(id, &connector);
+        let described = self.connectors().described(&serving);
+        described.ok_or_else(|| "nobody has looked at its tools here".into())
+    }
+
+    pub(super) fn forgets_removed_servers(&self) {
+        self.0.connectors.keep_only(&self.all_on_this_device());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{mcp::Listed, no_agents, secrets::connector_secret};
+    use meh_link::shared::{Connector, McpServer, State, UsedIn};
+
+    #[tokio::test]
+    async fn saved_tools_are_described_once_their_keys_are_here_and_nothing_starts() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let (id, started) = (ConnectorId::made_at(1), folder.join("started"));
+        let connector = Connector {
+            name: "Notes".into(),
+            server: McpServer::Command {
+                command: "touch".into(),
+                args: vec![started.display().to_string()],
+                secrets: vec!["NOTES_KEY".into()],
+            },
+            used_in: UsedIn::default(),
+        };
+        let serving = Serving::connector(id, &connector);
+        let hello = serde_json::json!({});
+        let tool = serde_json::json!({"name": "find", "description": "As ntn-secret-1"});
+        let listed = Listed {
+            tools: vec![tool],
+            fresh_for_ms: None,
+            skills: None,
+        };
+        let connectors = desk.connectors();
+        connectors.learn(&serving, &hello, listed, &Hidden::default());
+        connectors.forget_descriptions();
+        let state = State {
+            connectors: [(id, connector)].into(),
+            ..State::default()
+        };
+        desk.set_state(state);
+        assert!(connectors.has_saved_what_to_describe(&serving));
+
+        let key = (connector_secret(id, "NOTES_KEY"), "ntn-secret-1".into());
+        desk.is_lent([key].into());
+        desk.describe_what_was_saved();
+        let told = async || {
+            desk.0
+                .held
+                .lock()
+                .unwrap()
+                .info
+                .connectors
+                .used
+                .get(&id)
+                .cloned()
+        };
+        let is_described =
+            |its: &Option<ConnectorUse>| its.as_ref().is_some_and(|its| !its.described.is_empty());
+        meh_testing::until(told, is_described).await;
+        let described = connectors.described(&serving).unwrap();
+        assert_eq!(described.tools[0].about, "As •••");
+        assert!(!started.exists());
+    }
+}
