@@ -140,7 +140,7 @@ impl Web {
 
     pub fn focus(&self) {
         if let Some(made) = self.made.get() {
-            let _ = made.view.focus();
+            made.cutter.focus(&made.view);
         }
     }
 

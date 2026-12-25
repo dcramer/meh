@@ -5,7 +5,10 @@ use gtk::{
     prelude::{GtkSettingsExt as _, ToValue as _, WidgetExt as _},
 };
 use raw_window_handle::XlibWindowHandle;
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use wry::WebViewExtUnix as _;
 use x11rb::{
     connection::Connection,
@@ -17,7 +20,7 @@ use x11rb::{
 };
 
 pub struct Cutter {
-    x: RustConnection,
+    x: Rc<RustConnection>,
     parent: u32,
     child: u32,
 }
@@ -41,8 +44,10 @@ pub fn build(
     let child = children(&x)?.into_iter().find(|id| !before.contains(id));
     let child = child.ok_or_else(|| anyhow::anyhow!("the web view has no window"))?;
     listen(&view.webview(), false);
-    view.webview().connect_button_press_event(|view, _| {
-        listen(view, true);
+    let x = Rc::new(x);
+    let its = x.clone();
+    view.webview().connect_button_press_event(move |view, _| {
+        takes_keyboard(&its, child, view);
         gtk::glib::Propagation::Proceed
     });
     Ok((view, Cutter { x, parent, child }))
@@ -63,6 +68,19 @@ pub fn take_down(drop: impl FnOnce()) {
 
 pub fn zoom(scale: f32, _: f32) -> f64 {
     scale.into()
+}
+
+fn takes_keyboard(x: &RustConnection, child: u32, view: &impl IsA<gtk::Widget>) {
+    listen(view, true);
+    let take = || -> anyhow::Result<()> {
+        let inside = x.query_tree(child)?.reply()?.children;
+        let page = inside.first().copied().unwrap_or(child);
+        x.set_input_focus(InputFocus::PARENT, page, x11rb::CURRENT_TIME)?;
+        Ok(x.flush()?)
+    };
+    if let Err(error) = take() {
+        meh_telemetry::report!(error, "couldn't give the page the keyboard");
+    }
 }
 
 fn listen(view: &impl IsA<gtk::Widget>, wanted: bool) {
@@ -108,6 +126,11 @@ fn keystroke(event: &EventKey) -> Option<Keystroke> {
 }
 
 impl Cutter {
+    pub fn focus(&self, view: &WebView) {
+        let _ = view.focus();
+        takes_keyboard(&self.x, self.child, &view.webview());
+    }
+
     pub fn let_go(&self, view: &WebView) {
         listen(&view.webview(), false);
         let back = || -> anyhow::Result<()> {

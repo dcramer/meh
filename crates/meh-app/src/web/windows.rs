@@ -28,6 +28,10 @@ pub fn zoom(_: f32, zoom: f32) -> f64 {
 }
 
 impl Cutter {
+    pub fn focus(&self, view: &WebView) {
+        let _ = view.focus();
+    }
+
     pub fn let_go(&self, view: &WebView) {
         let _ = view.focus_parent();
     }

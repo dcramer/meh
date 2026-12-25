@@ -45,6 +45,10 @@ impl Drop for Cutter {
 }
 
 impl Cutter {
+    pub fn focus(&self, view: &WebView) {
+        let _ = view.focus();
+    }
+
     pub fn let_go(&self, view: &WebView) {
         let _ = view.focus_parent();
     }
