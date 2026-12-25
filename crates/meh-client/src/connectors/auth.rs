@@ -220,26 +220,21 @@ fn origin(index: &Index, key: &Key, now: u64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::tests::is, *};
+    use super::{
+        super::tests::{is, remote},
+        *,
+    };
     use meh_link::{
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };
     use meh_proto::{id::DeviceId, profile::Harness};
-    use std::{collections::BTreeMap, sync::LazyLock};
+    use std::sync::LazyLock;
 
     const NOW: u64 = 1_797_300_000_000;
     const DAY: u64 = 24 * 60 * 60 * 1000;
 
     static FORGE: LazyLock<DeviceId> = LazyLock::new(|| DeviceId::made_at(1));
-
-    fn remote() -> McpServer {
-        McpServer::Http {
-            url: "https://mcp.linear.app/mcp".into(),
-            secrets: BTreeMap::new(),
-            sign_in: false,
-        }
-    }
 
     fn command() -> McpServer {
         McpServer::Command {
@@ -285,7 +280,7 @@ mod tests {
         let session = |who: Option<&str>, since_ms| {
             let who = who.map(str::to_owned);
             let way_in = api::WayIn::SignedIn { who, since_ms };
-            shown(remote(), &can(way_in, &[api::Act::SignOut]))
+            shown(remote(false), &can(way_in, &[api::Act::SignOut]))
         };
         let day = format!("Since {}", formatting::day(since, NOW));
         let dana = session(Some("dana@acme.dev"), Some(since));
@@ -304,7 +299,7 @@ mod tests {
             who: None,
             since_ms: None,
         };
-        let way = shown(remote(), &can(session, &both));
+        let way = shown(remote(false), &can(session, &both));
         assert_eq!(way.acts, [Act::SignOut, Act::SwitchAccount]);
         assert!(!way.needs_you);
     }
@@ -319,7 +314,7 @@ mod tests {
             since_ms,
         };
         for way_in in [session, api::WayIn::Expired { who }] {
-            let way = shown(remote(), &can(way_in, &both));
+            let way = shown(remote(false), &can(way_in, &both));
             assert_eq!(said(&way), ("Its sign-in expired", "dana@acme.dev"));
             assert_eq!(way.acts, [Act::SignInAgain, Act::SignOut]);
             assert!(way.needs_you && way.in_a_list.is_none());
@@ -333,15 +328,15 @@ mod tests {
             ..is(way_in)
         };
         let about = "Its access at mcp.linear.app may still be live";
-        let way = shown(remote(), &open(api::WayIn::SignedOut));
+        let way = shown(remote(false), &open(api::WayIn::SignedOut));
         assert_eq!(said(&way), (SIGNED_OUT, about));
         assert_eq!((way.needs_you, way.in_a_list), (false, Some(SIGNED_OUT)));
         assert_eq!(way.acts, [Act::SignIn]);
-        let way = shown(remote(), &open(api::WayIn::NotSignedIn));
+        let way = shown(remote(false), &open(api::WayIn::NotSignedIn));
         assert_eq!(said(&way), ("Not signed in", about));
         assert!(way.needs_you && way.in_a_list.is_none());
         let (who, since_ms) = (None, None);
-        let way = shown(remote(), &open(api::WayIn::SignedIn { who, since_ms }));
+        let way = shown(remote(false), &open(api::WayIn::SignedIn { who, since_ms }));
         assert_eq!(said(&way), ("Signed in", ""));
     }
 
@@ -372,7 +367,7 @@ mod tests {
         };
         let say = |key: &Key| {
             let each = vec![key.clone()];
-            let way = shown(remote(), &is(api::WayIn::Keys { each }));
+            let way = shown(remote(false), &is(api::WayIn::Keys { each }));
             assert_eq!(way.words, "Uses a key");
             assert_eq!(way.acts, [Act::ChangeKey("Linear Authorization".into())]);
             way.about
@@ -418,8 +413,8 @@ mod tests {
             ..nothing.clone()
         };
         let ways = [
-            shown(remote(), &nothing),
-            shown(remote(), &unheard),
+            shown(remote(false), &nothing),
+            shown(remote(false), &unheard),
             shown(command(), &nothing),
         ];
         assert_eq!(
@@ -436,7 +431,7 @@ mod tests {
         let add = api::Act::AddKey { as_a };
         let menu = |way_in, acts: &[api::Act]| {
             let state = can(way_in, acts);
-            in_the_menu(&state, &shown(remote(), &state))
+            in_the_menu(&state, &shown(remote(false), &state))
         };
         let both = [api::Act::SignIn, add.clone()];
         let all = menu(api::WayIn::Nothing, &both);

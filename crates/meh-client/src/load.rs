@@ -2,7 +2,7 @@ use crate::{Named, disk, formatting::bytes, project_name};
 use meh_link::{
     api::{Index, devices::DeviceState},
     system_load::{
-        LoadReport, LoadSample, MOMENT_MS, MOMENTS, ResourcePressure, SystemLoad, ThreadLoad,
+        LoadReport, LoadSample, MOMENT_MS, ResourcePressure, SystemLoad, ThreadLoad, day_until,
         memory_size,
     },
 };
@@ -43,9 +43,7 @@ pub struct Split {
 }
 
 pub fn day(report: &LoadReport, now_ms: u64) -> Vec<Step> {
-    let now = now_ms / MOMENT_MS;
-    let steps = (0..MOMENTS as u64).rev();
-    let steps = steps.map(|back| now.saturating_sub(back) * MOMENT_MS);
+    let steps = day_until(now_ms).step_by(MOMENT_MS as usize);
     let step = |at_ms| Step {
         at_ms,
         moment: report.moments.iter().find(|it| it.at_ms == at_ms).copied(),
@@ -175,7 +173,10 @@ pub fn most_lines(index: &Index, report: &LoadReport, now_ms: u64) -> usize {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
-    use meh_link::{storage_usage::ThreadStorage, system_load::Capacity};
+    use meh_link::{
+        storage_usage::ThreadStorage,
+        system_load::{Capacity, MOMENTS},
+    };
     use meh_proto::event::Archived;
 
     const GIB: u64 = 1 << 30;

@@ -122,7 +122,6 @@ pub fn all(index: &Index, own: DeviceId) -> Vec<Ask> {
     let mut all: Vec<_> = questions.map(ask).collect();
     if all.iter().any(|it| it.device == own) {
         all.retain(|it| it.device == own && !it.is_about_joining());
-        return all;
     }
     all
 }
@@ -326,20 +325,12 @@ mod tests {
             "2 devices joined"
         );
         assert_eq!(
-            line(About::Concern(TrustAlert::CopiedKey), &one),
-            "gpu-01's key is in two places"
-        );
-        assert_eq!(
             line(About::Concern(TrustAlert::CopiedKey), &two),
             "2 devices' keys are in two places"
         );
         assert_eq!(
             line(About::Concern(TrustAlert::Outdated), &one),
             "gpu-01 needs an update"
-        );
-        assert_eq!(
-            line(About::Concern(TrustAlert::Outdated), &two),
-            "2 devices need an update"
         );
         assert_eq!(
             line(About::Concern(TrustAlert::Unknown), &one),

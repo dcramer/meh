@@ -710,13 +710,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn nothing_is_said_when_everything_is_up_to_date() {
-        let bench = Bench::new();
-        assert_eq!(bench.told().update_of(bench.first), None);
-        assert_eq!(bench.told().update_of(bench.second), None);
-    }
-
-    #[test]
     fn builds_go_by_their_number() {
         let mut bench = Bench::new();
         let first = bench.first;

@@ -51,13 +51,7 @@ pub fn list_markers(text: &str) -> Vec<ListMarker> {
 
 pub fn newline(text: &str, selected: Range<usize>) -> Option<Edit> {
     let (start, end) = (selected.start, selected.end);
-    if start > end
-        || end > text.len()
-        || !text.is_char_boundary(start)
-        || !text.is_char_boundary(end)
-    {
-        return None;
-    }
+    text.get(start..end)?;
     let line_start = line_start_of(text, start);
     let line_end = line_end_of(text, start);
     if end > line_end || in_code_fence(&text[..line_start]) {
@@ -266,7 +260,6 @@ fn update_fence(open: &mut Option<(u8, usize)>, line: &str) {
 fn in_code_fence(before: &str) -> bool {
     let mut open: Option<(u8, usize)> = None;
     for line in before.lines() {
-        let line = line.strip_suffix('\r').unwrap_or(line);
         update_fence(&mut open, line);
     }
     open.is_some()

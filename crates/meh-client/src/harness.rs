@@ -1,6 +1,6 @@
-pub use meh_link::agent_copy::{AgentCopy, AuthMethodCopy, Key, OwnPlan, shown};
+pub use meh_link::agent_copy::{AuthMethodCopy, Key, shown};
+pub use meh_proto::profile::BillingKind;
 use meh_proto::profile::{Account, Harness};
-pub use meh_proto::profile::{BillingKind, OAuthFlow, OAuthSite};
 
 pub struct SeenElsewhere {
     pub on: &'static str,

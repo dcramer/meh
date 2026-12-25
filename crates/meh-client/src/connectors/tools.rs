@@ -74,10 +74,6 @@ impl Tools {
         self.all.len() + self.left_out
     }
 
-    pub fn is_called(&self, sum: &str) -> bool {
-        self.sum == sum
-    }
-
     pub fn that_can_change(&self) -> usize {
         let all = self.all.iter();
         all.filter(|tool| tool.is(Only::Changes)).count()

@@ -185,14 +185,12 @@ impl Start {
         let needs_a_model = |id| placement::needs_a_model(index, id).is_some();
         if self.on.is_none() || self.profile.is_none() || guessed_wrong {
             let usual = Self::usual(index, project, last);
-            if guessed_wrong {
-                self.on = usual.on.clone().or(self.on.take());
+            if self.on.is_none() || guessed_wrong {
+                self.on = usual.on.or(self.on.take());
             }
-            if guessed_wrong && !self.picked.profile {
+            if self.profile.is_none() || (guessed_wrong && !self.picked.profile) {
                 self.profile = usual.profile.or(self.profile);
             }
-            self.on = self.on.take().or(usual.on);
-            self.profile = self.profile.or(usual.profile);
         }
         if !self.picked.profile && self.profile.is_some_and(needs_a_model) {
             self.profile = usual_profile(index, project, self.on.as_ref()).or(self.profile);
@@ -346,8 +344,7 @@ pub struct ProjectChoice {
 pub fn projects(index: &Index) -> Vec<ProjectChoice> {
     let mut last: BTreeMap<ProjectId, ThreadId> = BTreeMap::new();
     for (&thread, listed) in &index.threads {
-        let newest = last.entry(listed.project).or_insert(thread);
-        *newest = thread.max(*newest);
+        last.insert(listed.project, thread);
     }
     let mut projects: Vec<_> = index
         .state
@@ -564,34 +561,30 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start, now: u64) -> Opt
     })
 }
 
-pub fn sign_outs(index: &Index, profile: ProfileId) -> Vec<(String, String)> {
-    let mut by_command: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for (id, info) in &index.workers {
-        if let Some(command) = info.agents.sign_outs.get(&profile) {
-            by_command
-                .entry(command)
-                .or_default()
-                .push(name(index, *id));
-        }
+fn names_by_command<'a>(all: impl Iterator<Item = (&'a String, String)>) -> Vec<(String, String)> {
+    let mut by_command: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (command, name) in all {
+        by_command.entry(command).or_default().push(name);
     }
-    by_command
-        .into_iter()
-        .map(|(command, names)| (names.join(" and "), command.to_owned()))
+    let all = by_command.into_iter();
+    all.map(|(command, names)| (formatting::all(&names), command.clone()))
         .collect()
 }
 
+pub fn sign_outs(index: &Index, profile: ProfileId) -> Vec<(String, String)> {
+    names_by_command(index.workers.iter().filter_map(|(id, info)| {
+        let command = info.agents.sign_outs.get(&profile)?;
+        Some((command, name(index, *id)))
+    }))
+}
+
 pub fn sign_outs_on(index: &Index, worker: DeviceId) -> Vec<(String, String)> {
-    let mut by_command: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let own = index.workers.get(&worker).into_iter();
-    for (id, command) in own.flat_map(|info| &info.agents.sign_outs) {
-        if let Some(profile) = index.state.profiles.get(id) {
-            by_command.entry(command).or_default().push(&profile.name);
-        }
-    }
-    by_command
-        .into_iter()
-        .map(|(command, names)| (names.join(" and "), command.to_owned()))
-        .collect()
+    let own = own.flat_map(|info| &info.agents.sign_outs);
+    names_by_command(own.filter_map(|(id, command)| {
+        let profile = index.state.profiles.get(id)?;
+        Some((command, profile.name.clone()))
+    }))
 }
 
 pub fn is_anywhere(index: &Index, harness: Harness) -> bool {

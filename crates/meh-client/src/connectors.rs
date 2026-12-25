@@ -14,7 +14,7 @@ use auth::{cant_sign_in, in_the_menu, way_in};
 use meh_link::{
     api::{
         Index,
-        connectors::{self as api, ConnectorState, Needs, OfferFrom, Trouble},
+        connectors::{self as api, ConnectorState, OfferFrom, Trouble},
     },
     shared::{AccountSummary, Connector, McpServer, ProjectScope, State, ToolOwner},
 };
@@ -34,7 +34,6 @@ pub struct Row {
     pub leads_to: LeadsTo,
     pub host: Option<String>,
     pub site: Option<String>,
-    pub known_as: Option<String>,
     pub only_for: Option<String>,
     pub way_in: WayIn,
     pub in_the_menu: Vec<Act>,
@@ -45,7 +44,6 @@ pub struct Row {
     pub is_on_the_device: bool,
     pub has_answered: bool,
     pub is_being_tried: bool,
-    pub page: String,
 }
 
 impl Row {
@@ -218,8 +216,6 @@ fn drawn(
         is_being_tried: state.is_being_tried,
         leads_to: state.leads_to,
         site: state.site,
-        known_as: state.known_as,
-        page: state.page,
         way_in,
     }
 }
@@ -305,10 +301,6 @@ impl Offer {
         all.join(". ")
     }
 
-    pub fn signs_in(&self) -> bool {
-        self.is.needs == Needs::SignIn
-    }
-
     pub fn asks_first(&self) -> bool {
         self.is.ask_first.is_some() || !self.is.places.is_empty()
     }
@@ -339,7 +331,6 @@ impl JustAdded {
             name: offer.name.clone(),
             address: agreed.map_or_else(String::new, |its| its.runs.clone()),
             leads_to: offer.leads_to.clone(),
-            known_as: offer.known_as.clone(),
             host: None,
             site: offer.site.clone(),
             only_for: limited_to(&index.state, &self.used_in),
@@ -352,7 +343,6 @@ impl JustAdded {
             is_on_the_device: true,
             has_answered: false,
             is_being_tried: true,
-            page: String::new(),
         })
     }
 }
@@ -412,7 +402,7 @@ mod tests {
     use meh_link::{
         api::{
             WorkerInfo,
-            connectors::{CANT_SIGN_IN, EXPIRED},
+            connectors::{CANT_SIGN_IN, EXPIRED, Needs},
             settings::Change,
         },
         keys::DeviceKey,
@@ -636,7 +626,7 @@ mod tests {
         let linear = Offer::of(&index, &known("Linear"));
         assert_eq!(linear.says(), "Issues and projects");
         assert_eq!(linear.source, None);
-        assert!(linear.signs_in() && !linear.asks_first());
+        assert!(!linear.asks_first());
         let from = in_settings("Claude Code", None);
         let found = api::Offer {
             from,
@@ -860,14 +850,15 @@ mod tests {
         assert!(shown[0].was_never_signed_in && !shown[1].was_never_signed_in);
     }
 
-    fn acme(client: &str, server: &str) -> (Index, ToolOwner) {
+    fn acme(client: &str) -> (Index, ToolOwner) {
         let ours = json!({"api": 11, "name": "Acme", "icon": "box", "account": {
             "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
             "client": client, "hosts": {"mcp.acme.dev": "Bearer"},
         }});
         let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
         let mut package = Package::new(manifest.to_string(), "");
-        let servers = json!({"mcpServers": {"tools": {"type": "http", "url": server}}});
+        let server = json!({"type": "http", "url": "https://mcp.acme.dev/mcp"});
+        let servers = json!({"mcpServers": {"tools": server}});
         let servers = servers.to_string().into();
         package.files.insert("mcp.json".to_owned(), servers);
         let (mut index, id) = (Index::default(), "own:acme");
@@ -876,8 +867,6 @@ mod tests {
         (index, ToolOwner::Extension(id.parse().unwrap()))
     }
 
-    const ACME: &str = "https://mcp.acme.dev/mcp";
-
     fn seen(index: &mut Index, whose: ToolOwner, state: ConnectorState) -> Row {
         index.services.insert(whose.to_string(), state);
         row_of(index, whose).unwrap()
@@ -885,7 +874,7 @@ mod tests {
 
     #[test]
     fn an_extension_with_an_account_has_a_row() {
-        let (mut index, whose) = acme("c1", ACME);
+        let (mut index, whose) = acme("c1");
         let can = ConnectorState {
             can: vec![api::Act::SignIn],
             ..is(api::WayIn::NotSignedIn)
@@ -916,7 +905,7 @@ mod tests {
 
     #[test]
     fn a_build_that_cant_sign_in_says_so_everywhere() {
-        let (mut index, whose) = acme("", ACME);
+        let (mut index, whose) = acme("");
         for way_in in [api::WayIn::NotSignedIn, api::WayIn::SignedOut] {
             let cant = seen(&mut index, whose, is(way_in));
             assert_eq!(
@@ -952,7 +941,7 @@ mod tests {
 
     #[test]
     fn an_account_is_used_while_its_signed_in_and_on() {
-        let (mut index, whose) = acme("c1", ACME);
+        let (mut index, whose) = acme("c1");
         let id = whose.to_string();
         let who = Some("dana".to_owned());
         let expired = api::WayIn::Expired { who: who.clone() };
@@ -973,7 +962,7 @@ mod tests {
 
     #[test]
     fn an_account_is_enough_for_a_place_to_sign_in() {
-        let (mut index, whose) = acme("c1", ACME);
+        let (mut index, whose) = acme("c1");
         let id = whose.extension().unwrap();
         let kept = index.state.extensions.get_mut(id.as_str()).unwrap();
         kept.service = None;
