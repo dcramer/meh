@@ -1,5 +1,5 @@
 import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, Made, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isRunning, isSamePr, isUnseen, lastWords, needsFix, standsAlone, withItsOwn } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isRunning, isSamePr, isUnseen, lastWords, lastingName, needsFix, standsAlone, withItsOwn } from "./items.ts";
 import { introduction } from "./words.ts";
 import { date } from "./time.ts";
 
@@ -952,7 +952,7 @@ export class Turns {
       const { pr } = turn;
       if (!pr || turn.quiet) continue;
       const passedPrOn = later.some((other) => isSamePr(other, pr));
-      const card = (!passedPrOn && this.#made.find(({ names }) => names.includes(pr.url) || (!!pr.node && names.includes(pr.node)))) || null;
+      const card = (!passedPrOn && this.#made.find(({ names }) => names.includes(pr.url) || names.includes(lastingName(pr)))) || null;
       later.push(pr);
       if (turn.card === card && turn.passedPrOn === passedPrOn) continue;
       Object.assign(turn, { card, passedPrOn });

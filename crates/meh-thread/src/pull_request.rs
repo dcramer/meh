@@ -3,6 +3,7 @@ use meh_proto::{
     event::{Awaited, EventKind, PrState, PullRequest},
     id::WaitId,
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrDetail, PrId, RESOLVE},
+    remote::is_on_github,
     thread::{Doing, Later, Summary},
 };
 use serde::{Deserialize, Serialize};
@@ -323,7 +324,8 @@ pub(crate) fn is_about(id: &PrId, pr: &PullRequest, summary: &Summary) -> bool {
 pub(crate) fn waits_for(what: &Awaited, pr: &PullRequest, summary: &Summary) -> bool {
     match what {
         Awaited::Checks { pr: of } | Awaited::Review { pr: of } => {
-            of.as_ref().is_none_or(|of| is_about(of, pr, summary))
+            let is_its = |of| is_about(of, pr, summary);
+            of.as_ref().map_or_else(|| is_on_github(&pr.url), is_its)
         }
         Awaited::Threads { .. } | Awaited::Build { .. } | Awaited::Time | Awaited::Unknown => false,
     }

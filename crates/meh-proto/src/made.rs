@@ -3,6 +3,7 @@ use crate::{
     pr::{
         PrCard, Size,
         drawn::{Drawn, Tone},
+        lasting_name,
     },
     remote::parts_of_a_link,
 };
@@ -38,7 +39,8 @@ impl Made {
         let now = card.map_or_else(|| pr.clone(), |card| card.is_now(pr));
         let link = card.map_or(&pr.url, |card| &card.url);
         let its = Drawn::from(&now);
-        let mut names: Vec<_> = [&pr.node, &pr.url, link].map(Clone::clone).into();
+        let its_own = lasting_name(&pr.node, &pr.url).into_owned();
+        let mut names = vec![its_own, pr.url.clone(), link.clone()];
         names.retain(|name| !name.is_empty());
         names.dedup();
         let number = Fact::Words {
@@ -134,6 +136,10 @@ mod tests {
         let pr = pr(PrState::Open, PrStatus::ChecksFail);
         let made = Made::by(&pr, Some(&card(ADDRESS, None))).unwrap();
         assert_eq!(made.names, ["PR_1", ADDRESS]);
+        let mut elsewhere = pr.clone();
+        elsewhere.url = "https://git.acme.dev/Acme/api/pull/12".into();
+        let its = Made::by(&elsewhere, Some(&card(&elsewhere.url, None))).unwrap();
+        assert_eq!(its.names, ["https://git.acme.dev/#PR_1", &elsewhere.url]);
         assert_eq!(made.title, "Refresh tokens");
         assert_eq!(made.icon, "git-pull-request-draft");
         assert_eq!(made.tone, Tone::Failed);

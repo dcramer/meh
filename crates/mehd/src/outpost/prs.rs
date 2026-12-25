@@ -49,7 +49,7 @@ struct News<'a> {
 }
 
 fn key(thread: ThreadId, pr: &PrDetail) -> (ThreadId, String) {
-    (thread, pr.lasting_name().to_owned())
+    (thread, pr.lasting_name().into_owned())
 }
 
 pub(super) fn open_from<'a>(its: &'a [PrDetail], branch: &str) -> Option<&'a PrDetail> {

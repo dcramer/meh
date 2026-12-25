@@ -1,9 +1,9 @@
 use crate::{
     event::{Checks, PrState, PrStatus, PullRequest},
-    remote::{Repository, parts_of_a_link},
+    remote::{Repository, are_at_one_site, is_on_github, parts_of_a_link, site_of},
 };
 use serde::{Deserialize, Serialize};
-use std::{fmt, str::FromStr};
+use std::{borrow::Cow, fmt, str::FromStr};
 
 pub mod drawn;
 
@@ -351,6 +351,14 @@ pub fn state_of(checks: &[Check]) -> Checks {
     }
 }
 
+pub(crate) fn lasting_name<'a>(node: &'a str, url: &'a str) -> Cow<'a, str> {
+    match node {
+        "" => Cow::from(url),
+        node if is_on_github(url) => Cow::from(node),
+        node => Cow::from(format!("{}#{node}", site_of(url))),
+    }
+}
+
 impl PrDetail {
     pub fn checks_state(&self) -> Checks {
         state_of(&self.checks)
@@ -435,15 +443,13 @@ impl PrDetail {
         }
     }
 
-    pub fn lasting_name(&self) -> &str {
-        match self.node.as_str() {
-            "" => &self.url,
-            node => node,
-        }
+    pub fn lasting_name(&self) -> Cow<'_, str> {
+        lasting_name(&self.node, &self.url)
     }
 
     pub fn is_the_same_as(&self, other: &Self) -> bool {
-        self.url == other.url || (!self.node.is_empty() && self.node == other.node)
+        let has_its_name = !self.node.is_empty() && self.node == other.node;
+        self.url == other.url || (has_its_name && are_at_one_site(&self.url, &other.url))
     }
 
     pub fn is_open(&self) -> bool {
@@ -674,8 +680,28 @@ mod tests {
             let is_listed_so = one.short().is_the_same_as(&other.short());
             assert_eq!(is_so, is_listed_so, "{one:?} {other:?}");
         }
-        let names = [at("N1", "api"), at("", "api")].map(|pr| pr.lasting_name().to_owned());
+        let names = [at("N1", "api"), at("", "api")].map(|pr| pr.lasting_name().into_owned());
         assert_eq!(names, ["N1", "https://github.com/acme/api/pull/482"]);
+        let elsewhere = PrDetail {
+            url: "https://Git.acme.dev/acme/api/pull/482".into(),
+            ..at("N1", "api")
+        };
+        let from_before = |node: &str| PrDetail {
+            url: String::new(),
+            ..at(node, "api")
+        };
+        assert!(from_before("N1").is_the_same_as(&at("N1", "api")));
+        assert!(!from_before("N1").is_the_same_as(&elsewhere));
+        for node in ["N1", ""] {
+            let old = from_before(node).short();
+            assert!(old.is_the_same_as(&at("N1", "api").short()), "{node:?}");
+            assert!(!old.is_the_same_as(&elsewhere.short()), "{node:?}");
+        }
+        assert!(known.iter().all(|its| !its.is_the_same_as(&elsewhere)));
+        let short = elsewhere.short();
+        assert!(!short.is_the_same_as(&at("N1", "api").short()));
+        assert!(!short.is_the_same_as(&at("", "api").short()));
+        assert_eq!(elsewhere.lasting_name(), "https://git.acme.dev/#N1");
     }
 
     #[test]

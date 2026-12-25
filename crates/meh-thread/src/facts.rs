@@ -195,12 +195,12 @@ impl Decided {
 
     fn tries_of(&self, thread: &Known<'_>, pr: &PrDetail) -> u32 {
         let tries = self.tries.as_ref().unwrap_or(thread.tries);
-        tries.get(pr.lasting_name()).copied().unwrap_or_default()
+        tries.get(&*pr.lasting_name()).copied().unwrap_or_default()
     }
 
     fn tries(&mut self, thread: &Known<'_>, pr: &PrDetail, now: fn(u32) -> u32) -> bool {
         let tries = self.tries.get_or_insert_with(|| thread.tries.clone());
-        let its = tries.entry(pr.lasting_name().to_owned()).or_default();
+        let its = tries.entry(pr.lasting_name().into_owned()).or_default();
         *its = now(*its);
         true
     }

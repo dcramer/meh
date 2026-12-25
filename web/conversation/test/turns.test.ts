@@ -911,7 +911,7 @@ test("a turn with nothing for you leaves the card where you can see it", () => {
 });
 
 test("a pull request keeps its card when its repository is renamed", () => {
-  const its = { ...pr, node: "PR_1" };
+  const its = { ...pr, node: "PR_1", url: "https://github.com/acme/api/pull/1" };
   const renamed = { ...its, url: "https://github.com/acme/backend/pull/1" };
   const changed = (pr: PullRequest, note = ""): EventKind => ({ kind: "pr_changed", pr, note });
   const turns = turnsOf(...edited("1"), changed(its, "Checks failed."), ...edited("2"));
@@ -920,6 +920,17 @@ test("a pull request keeps its card when its repository is renamed", () => {
   const after = turnsOf(...edited("1"), changed(its, "Checks failed."), changed({ ...renamed, status: "ready" }), ...edited("2"));
   assert.deepEqual(cardsOf(after), [[pr.number, true, null], [pr.number, false, null]]);
   assert.equal(after.all.flatMap((turn) => turn.items).some((item) => item.is === "pr" && item.canAct), false);
+});
+
+test("one at another site with the same name has its own turn, card and news", () => {
+  const its = { ...pr, node: "PR_1", url: "https://github.com/acme/api/pull/1" };
+  const elsewhere = { ...its, url: "https://git.acme.dev/acme/api/pull/1", status: "ready" as const };
+  const changed = (pr: PullRequest, note = ""): EventKind => ({ kind: "pr_changed", pr, note });
+  const turns = turnsOf(you("1"), started, changed(its, "Checks failed."), said("m1"), finished, you("2"), started, changed(elsewhere), said("m2"), finished);
+  turns.showMade([madeOf("There", "https://git.acme.dev/#PR_1"), madeOf("Here", "PR_1")]);
+  assert.deepEqual(turns.all.map((turn) => [turn.pr?.url, turn.card?.title]), [[its.url, "Here"], [elsewhere.url, "There"]]);
+  const canAct = (pr: PullRequest) => turnsOf(...edited("1"), changed(its, "Checks failed."), changed(pr)).all.flatMap((turn) => turn.items).some((item) => item.is === "pr" && item.canAct);
+  assert.deepEqual([canAct(elsewhere), canAct({ ...its, status: "ready" })], [true, false]);
 });
 
 test("a change that isn't news updates the pull request and adds no line", () => {

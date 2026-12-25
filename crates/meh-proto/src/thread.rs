@@ -21,6 +21,7 @@ use crate::{
     id::{ProfileId, QuestionId, SecretRequestId, ThreadId},
     pr::PrId,
     readable::in_an_app,
+    remote::is_on_github,
 };
 use serde::{Deserialize, Serialize};
 
@@ -488,8 +489,8 @@ impl Summary {
         let is_it = |pr: &&PullRequest| pr.id().as_ref() == Some(id);
         let may_be_it = |its: PrId| its.repository().is_at_the_host_of(id.repository());
         let had_its_number = |pr: &&PullRequest| {
-            let is_on_github = id.repository().on_github().is_some();
-            pr.number == id.number() && pr.id().map_or(is_on_github, may_be_it)
+            let are_both_there = id.repository().on_github().is_some() && is_on_github(&pr.url);
+            pr.number == id.number() && pr.id().map_or(are_both_there, may_be_it)
         };
         self.pull_requests()
             .find(is_it)
@@ -786,7 +787,12 @@ mod tests {
         pr.url.clear();
         let number = pr.number;
         let mut from_before = log.0.clone();
-        from_before.has_pull_requests(vec![pr]);
+        from_before.has_pull_requests(vec![pr.clone()]);
+        pr.url = format!("https://git.acme.dev/acme/api/pull/{number}");
+        let mut elsewhere = log.0.clone();
+        elsewhere.has_pull_requests(vec![pr]);
+        let github = format!("acme/api#{number}").parse().unwrap();
+        assert_eq!(elsewhere.pull_request(&github), None);
         let has = |id: String| from_before.pull_request(&id.parse().unwrap()).is_some();
         assert!(has(format!("acme/api#{number}")), "it had no address");
         assert!(!has(format!("git.acme.dev/acme/api#{number}")));

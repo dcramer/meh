@@ -126,7 +126,14 @@ function isTalk(item: Item): boolean {
 }
 
 export const isDone = ({ state }: Pick<PullRequest, "state">): boolean => state === "merged" || state === "closed";
-export const isSamePr = (one: PullRequest, other: PullRequest): boolean => one.url === other.url || (!!one.node && one.node === other.node);
+const ON_GITHUB = "https://github.com/";
+const siteOf = (url: string): string => (url ? (/^[^:/]+:\/\/[^/]+\//.exec(url)?.[0].toLowerCase() ?? "") : ON_GITHUB);
+export const lastingName = ({ node, url }: Pick<PullRequest, "node" | "url">): string => {
+  if (!node) return url;
+  const site = siteOf(url);
+  return site === ON_GITHUB ? node : `${site}#${node}`;
+};
+export const isSamePr = (one: PullRequest, other: PullRequest): boolean => one.url === other.url || (!!one.node && lastingName(one) === lastingName(other));
 export const needsFix = (pr: Pick<PullRequest, "status">): boolean => PR[pr.status].tone === "failed";
 
 export interface Stretch {

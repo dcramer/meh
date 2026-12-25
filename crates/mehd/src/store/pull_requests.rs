@@ -1,5 +1,5 @@
 use super::{Result, Store};
-use meh_proto::id::ThreadId;
+use meh_proto::{id::ThreadId, remote::are_at_one_site};
 use meh_thread::{Fixing, ItsPullRequest, Problem};
 use rusqlite::{Connection, params};
 
@@ -12,12 +12,16 @@ const FORGET: &str = "DELETE FROM pull_requests WHERE thread = ?1 AND url = ?2";
 
 pub fn know(db: &Connection, thread: ThreadId, its: &ItsPullRequest) -> Result<()> {
     let (thread, pr) = (thread.to_string(), &its.known);
-    db.execute(
-        "DELETE FROM pull_requests
+    let mut with_its_name = db.prepare_cached(
+        "SELECT url FROM pull_requests
          WHERE thread = ?1 AND url <> ?2 AND ?3 <> ''
          AND iif(json_valid(known), known ->> '$.node' = ?3, 0)",
-        params![thread, pr.url, pr.node],
     )?;
+    let urls = with_its_name.query_map(params![thread, pr.url, pr.node], |row| row.get(0))?;
+    let urls = urls.collect::<rusqlite::Result<Vec<String>>>()?;
+    for url in urls.iter().filter(|url| are_at_one_site(url, &pr.url)) {
+        db.execute(FORGET, params![thread, url])?;
+    }
     let (known, fixing) = (
         serde_json::to_string(pr)?,
         serde_json::to_string(&its.fixing)?,

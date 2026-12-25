@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Fixing, News, Other, Problem, Seen as SeenThread};
+use crate::{Fixing, News, Other, Problem, Seen as SeenThread, waits_for_its_pull_request};
 use meh_proto::{
     event::{PrState, Usage, Wait, WaitEnd},
     id::{ProfileId, QuestionId, ThreadId, WaitId},
@@ -433,6 +433,16 @@ fn a_wait_for_one_pull_request_isnt_ended_by_another() {
         assert_eq!(decided.over.len(), usize::from(ends), "{case}");
         assert_eq!(decided.news.is_empty(), ends, "{case}");
     }
+}
+
+#[test]
+fn a_wait_that_names_no_pull_request_is_for_one_at_github() {
+    let mut summary = summary(json!({}));
+    summary.waits = vec![wait(CHECKS), wait(REVIEW)];
+    let mut pr = passed().short();
+    assert_eq!(waits_for_its_pull_request(&summary, &pr).len(), 2);
+    pr.url = "https://git.acme.dev/acme/api/pull/1".into();
+    assert_eq!(waits_for_its_pull_request(&summary, &pr), []);
 }
 
 #[rustfmt::skip]

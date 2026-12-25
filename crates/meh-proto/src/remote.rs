@@ -1,6 +1,7 @@
 use std::{fmt, num::NonZeroU16, str::FromStr};
 
 const GITHUB: &str = "github.com";
+const ON_GITHUB: &str = "https://github.com/";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Repository {
@@ -89,9 +90,28 @@ pub(crate) fn is_plain(name: &str) -> bool {
 }
 
 pub(crate) fn parts_of_a_link(url: &str) -> Option<Vec<&str>> {
-    let path = url.strip_prefix("https://github.com/")?;
+    let path = url.strip_prefix(ON_GITHUB)?;
     let path = path.split(['?', '#']).next()?;
     Some(path.trim_end_matches('/').split('/').collect())
+}
+
+pub(crate) fn site_of(link: &str) -> String {
+    if link.is_empty() {
+        return ON_GITHUB.to_owned();
+    }
+    let its = link.split_once("://").and_then(|(scheme, rest)| {
+        let host = rest.find('/').filter(|end| *end > 0)?;
+        link.get(..=scheme.len() + "://".len() + host)
+    });
+    its.unwrap_or_default().to_ascii_lowercase()
+}
+
+pub fn are_at_one_site(one: &str, other: &str) -> bool {
+    site_of(one) == site_of(other)
+}
+
+pub fn is_on_github(link: &str) -> bool {
+    site_of(link) == ON_GITHUB
 }
 
 pub fn without_a_user(remote: &str) -> &str {
@@ -207,6 +227,23 @@ mod tests {
         ] {
             assert_eq!(web_address(remote), None, "{remote}");
         }
+    }
+
+    #[test]
+    fn a_link_says_at_which_site_it_is() {
+        for (link, site) in [
+            ("https://github.com/acme/api/pull/7", "https://github.com/"),
+            ("https://Git.acme.dev:84/A/b", "https://git.acme.dev:84/"),
+            ("https://github.com", ""),
+            ("file:///srv/api", ""),
+            ("acme/api", ""),
+            ("", "https://github.com/"),
+        ] {
+            assert_eq!(site_of(link), site, "{link}");
+        }
+        assert!(is_on_github("https://GitHub.com/acme/api/pull/7"));
+        assert!(is_on_github(""), "it's from before links were kept");
+        assert!(!is_on_github("https://github.com.evil.example/a/b"));
     }
 
     #[test]

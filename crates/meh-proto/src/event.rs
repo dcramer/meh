@@ -7,6 +7,7 @@ use crate::{
     },
     outline::Skipped,
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrId, READ_THE_REVIEWS, RESOLVE},
+    remote::are_at_one_site,
     tally::Tally,
     watched::Watched,
     words,
@@ -715,11 +716,11 @@ impl PullRequest {
 
     pub fn is_the_same_as(&self, other: &Self) -> bool {
         let has_its_address = self.id().is_some() && self.id() == other.id();
-        has_its_address
-            || match self.node.is_empty() || other.node.is_empty() {
-                true => self.number == other.number,
-                false => self.node == other.node,
-            }
+        let has_its_name = match self.node.is_empty() || other.node.is_empty() {
+            true => self.number == other.number,
+            false => self.node == other.node,
+        };
+        has_its_address || (has_its_name && are_at_one_site(&self.url, &other.url))
     }
 
     pub fn by_urgency(&self, other: &Self) -> Ordering {

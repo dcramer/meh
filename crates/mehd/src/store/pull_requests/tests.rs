@@ -1,4 +1,7 @@
+use super::know;
 use crate::{migrate::migrate, store::STEPS};
+use meh_proto::{id::ThreadId, pr::PrDetail};
+use meh_thread::{Fixing, ItsPullRequest, Problem};
 use rusqlite::Connection;
 
 const WHOLE: usize = 15;
@@ -371,4 +374,40 @@ mod earlier {
         assert_eq!(its(one), [(8, PrState::Open)]);
         assert_eq!(its(none), []);
     }
+}
+
+#[test]
+fn one_at_another_site_never_takes_the_place_of_one_with_the_same_name() {
+    let mut db = Connection::open_in_memory().unwrap();
+    migrate(&mut db, None, &STEPS).unwrap();
+    let id = ThreadId::made_at(1);
+    thread(&db, &id.to_string(), "{}");
+    let knows = |url: &str| {
+        let mut known: PrDetail = serde_json::from_str(PR).unwrap();
+        (known.node, known.url) = ("N1".into(), url.into());
+        let its = ItsPullRequest {
+            fixing: Fixing::told(Problem::of(&known)),
+            failure_told: None,
+            known,
+        };
+        know(&db, id, &its).unwrap();
+        let mut query = db
+            .prepare("SELECT url FROM pull_requests ORDER BY url")
+            .unwrap();
+        let rows = query.query_map([], |row| row.get(0)).unwrap();
+        rows.collect::<Result<Vec<String>, _>>().unwrap()
+    };
+    let (before, now) = (
+        "https://github.com/acme/api/pull/482",
+        "https://github.com/acme/backend/pull/482",
+    );
+    let elsewhere = "https://git.acme.dev/acme/api/pull/482";
+    assert_eq!(knows(before), [before]);
+    assert_eq!(knows(elsewhere), [elsewhere, before]);
+    assert_eq!(knows(now), [elsewhere, now], "it was renamed");
+    let shouted = "https://GitHub.com/acme/api/pull/482";
+    assert_eq!(knows(shouted), [shouted, elsewhere]);
+    assert_eq!(knows(""), ["", elsewhere], "GitHub's had no link once");
+    assert_eq!(knows(elsewhere), ["", elsewhere]);
+    assert_eq!(knows(now), [elsewhere, now]);
 }
