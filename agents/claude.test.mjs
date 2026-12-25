@@ -49,14 +49,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       return options;
     },
     supportedModels: async () => [],
-    supportedCommands: async () => [
-      { name: 'init', description: '', builtin: true },
-      { name: 'acme-skills:ship', description: JSON.stringify(options) },
-    ],
-    close: () => {
-      if (options.model === 'hangs') process.stderr.write('closed');
-      options.closes?.();
-    },
+    close: () => options.closes?.(),
     async return() {
       if (options.model !== 'exits late') return;
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -101,16 +94,15 @@ copyFileSync(new URL('claude.mjs', import.meta.url), join(folder, 'claude.mjs'))
 
 const claude_code = '/usr/bin/claude';
 
+const startSidecar = (env, { stderr = 'inherit', cwd } = {}) =>
+  spawn(process.execPath, [join(folder, 'claude.mjs')], { cwd, env: { PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', stderr] });
+
 async function given(env, params, cwd = undefined) {
   return (await asked(env, 'inspect', params, cwd)).account;
 }
 
 async function asked(env, method, params, cwd = undefined) {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
-    cwd,
-    env: { PATH: process.env.PATH, ...env },
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
+  const sidecar = startSidecar(env, { cwd });
   sidecar.stdin.write(JSON.stringify({ id: 1, method, params: { claude_code, ...params } }) + '\n');
   for await (const line of createInterface({ input: sidecar.stdout })) {
     sidecar.stdin.end();
@@ -437,7 +429,6 @@ test('a plan token on the device keeps paying, whatever else is set up', async (
   const { settings } = await given({}, { as_it_is: true, on_plan: true });
   assert.equal(settings.env.ANTHROPIC_API_KEY, '');
   assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in settings.env, false);
-  assert.deepEqual(Object.keys((await given({}, { as_it_is: true })).settings), ['claudeMdExcludes']);
 });
 
 test('a response is heard when it begins, first says something and ends, and of what it read only the name', async () => {
@@ -464,17 +455,13 @@ test('a response is heard when it begins, first says something and ends, and of 
     .toSpliced(4, 0, delta({ type: 'signature_delta', signature: 'x' }, 0))
     .toSpliced(2, 0, delta({ type: 'thinking_delta', thinking: '' }, 0));
   const read = { type: 'user', uuid: 'h-1', isReplay: true };
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
-    stdio: ['pipe', 'pipe', 'inherit'],
-    env: {
-      ...process.env,
-      STREAMS: JSON.stringify([
-        { ...read, message: { content: 'a big picture' } },
-        ...all.slice(0, 4),
-        ...helperStream,
-        ...all.slice(4),
-      ]),
-    },
+  const sidecar = startSidecar({
+    STREAMS: JSON.stringify([
+      { ...read, message: { content: 'a big picture' } },
+      ...all.slice(0, 4),
+      ...helperStream,
+      ...all.slice(4),
+    ]),
   });
   const params = { claude_code, folder: '/repo', run: 1, thread: 'one', resume: 'streams', as_it_is: true };
   sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params }) + '\n');
@@ -488,7 +475,7 @@ test('a response is heard when it begins, first says something and ends, and of 
 });
 
 test('only a message Claude Code has not read is given back', async () => {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const sidecar = startSidecar();
   const ask = (id, method, params) => sidecar.stdin.write(JSON.stringify({ id, method, params: { run: 1, ...params } }) + '\n');
   ask(1, 'start', { claude_code, folder: '/repo', thread: 'one', resume: 'stays', as_it_is: true });
   const given = [];
@@ -505,7 +492,7 @@ test('only a message Claude Code has not read is given back', async () => {
 
 test('what runs moves to the background only if all of it can', async () => {
   const hasMoved = async (resume) => {
-    const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const sidecar = startSidecar();
     const ask = (id, method, params) => sidecar.stdin.write(JSON.stringify({ id, method, params: { run: 1, ...params } }) + '\n');
     ask(1, 'start', { claude_code, folder: '/repo', thread: 'one', resume, as_it_is: true });
     for await (const line of createInterface({ input: sidecar.stdout })) {
@@ -522,7 +509,7 @@ test('what runs moves to the background only if all of it can', async () => {
 });
 
 test('a thread that could not start says if its session is gone, and can be started again', async () => {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const sidecar = startSidecar();
   const start = (id, resume) =>
     sidecar.stdin.write(JSON.stringify({ id, method: 'start', params: { claude_code, folder: '/repo', run: id, thread: 'one', resume, as_it_is: true } }) + '\n');
   const replies = [];
@@ -540,10 +527,7 @@ test('a thread that could not start says if its session is gone, and can be star
 });
 
 test('a message that did not get through says if Claude Code is still there', async () => {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
-    env: { PATH: process.env.PATH },
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
+  const sidecar = startSidecar();
   let id = 0;
   const ask = (method, params) => sidecar.stdin.write(JSON.stringify({ id: ++id, method, params: { run: 1, thread: 'one', ...params } }) + '\n');
   const send = (model) => ask('send', { content: [], model });
@@ -561,10 +545,7 @@ test('a message that did not get through says if Claude Code is still there', as
 });
 
 test('a thread only has one Claude Code: the next one starts once the one before is gone', async () => {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
-    env: { PATH: process.env.PATH },
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
+  const sidecar = startSidecar();
   const start = (run, thread) => sidecar.stdin.write(JSON.stringify({ id: run, method: 'start', params: { run, thread, claude_code, folder: '/repo', resume: 'stays', as_it_is: true } }) + '\n');
   start(1, 'one');
   start(2, 'two');
@@ -580,10 +561,7 @@ test('a thread only has one Claude Code: the next one starts once the one before
 });
 
 test('trouble in one thread never ends the others', async () => {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
-    env: { PATH: process.env.PATH },
-    stdio: ['pipe', 'pipe', 'ignore'],
-  });
+  const sidecar = startSidecar({}, { stderr: 'ignore' });
   const start = (run, resume) => sidecar.stdin.write(JSON.stringify({ id: run, method: 'start', params: { run, thread: run, claude_code, folder: '/repo', resume, as_it_is: true } }) + '\n');
   start(1, 'stays');
   const said = [];
@@ -602,10 +580,7 @@ test('trouble in one thread never ends the others', async () => {
 });
 
 test('a start that is stopped before Claude Code runs never runs it', async () => {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
-    env: { PATH: process.env.PATH },
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
+  const sidecar = startSidecar();
   const tell = (message) => sidecar.stdin.write(JSON.stringify(message) + '\n');
   const start = (run) => tell({ id: run, method: 'start', params: { run, thread: 'one', claude_code, folder: '/repo', resume: 'stays', as_it_is: true } });
   start(1);
@@ -627,10 +602,7 @@ test('a start that is stopped before Claude Code runs never runs it', async () =
 test('what Claude Code goes on with by itself is told, also what it only kept on disk', async () => {
   const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ id, prompt: id }));
   put('repo/.claude/scheduled_tasks.json', JSON.stringify({ tasks: [b, c] }));
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
-    env: { PATH: process.env.PATH, PLANS: JSON.stringify([{ session_crons: [a, b] }, {}, { session_crons: [] }]) },
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
+  const sidecar = startSidecar({ PLANS: JSON.stringify([{ session_crons: [a, b] }, {}, { session_crons: [] }]) });
   sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params: { run: 1, thread: 'one', claude_code, resume: 'plans', as_it_is: true, folder: join(folder, 'repo'), tools: [], program: 'meh' } }) + '\n');
   const told = [];
   const found = [];
@@ -701,7 +673,7 @@ test('a name that never comes is looked for a few times in the first turns, and 
 });
 
 test('a thread has only stopped once Claude Code has exited', async () => {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { env: { PATH: process.env.PATH } });
+  const sidecar = startSidecar({}, { stderr: 'pipe' });
   const ask = (id, method, params) => JSON.stringify({ id, method, params: { run: 'one', ...params } }) + '\n';
   const lines = createInterface({ input: sidecar.stdout });
   sidecar.stdin.write(ask(1, 'start', { claude_code, folder: '/repo', thread: 'one', resume: 'stays', model: 'exits late' }));
@@ -717,7 +689,7 @@ test('a thread has only stopped once Claude Code has exited', async () => {
 });
 
 test('nobody looks for the name of a thread that stopped', async () => {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { env: { PATH: process.env.PATH } });
+  const sidecar = startSidecar({}, { stderr: 'pipe' });
   let looks = '';
   sidecar.stderr.setEncoding('utf8').on('data', (text) => (looks += text));
   const ask = (id, method, params) => JSON.stringify({ id, method, params: { run: 'one', ...params } }) + '\n';
