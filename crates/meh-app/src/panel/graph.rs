@@ -166,7 +166,7 @@ impl Shell {
 
     fn with_seen<T>(&mut self, key: &str, cx: &App, look: impl FnOnce(&Seen) -> T) -> T {
         let hub = self.hub.read(cx);
-        self.showing.unsent = hub.outbox().not_sent();
+        self.showing.unsent = hub.not_sent();
         let canvas = self.canvas(key);
         look(&Seen {
             index: &hub.index,

@@ -145,7 +145,7 @@ impl Shell {
     pub fn listed(&mut self, cx: &App) -> Vec<Section> {
         let hub = self.hub.read(cx);
         self.showing.open = self.at.thread();
-        self.showing.unsent = hub.outbox().not_sent();
+        self.showing.unsent = hub.not_sent();
         sidebar::sections(&hub.index, &self.showing)
     }
 

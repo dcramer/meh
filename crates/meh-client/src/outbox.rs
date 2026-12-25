@@ -550,7 +550,7 @@ impl Outbox {
         its.count()
     }
 
-    pub fn not_sent(&self) -> BTreeSet<ThreadId> {
+    pub(crate) fn not_sent(&self) -> BTreeSet<ThreadId> {
         let all = self.all.iter().filter(|unsent| unsent.not_sent.is_some());
         all.map(Unsent::thread).collect()
     }

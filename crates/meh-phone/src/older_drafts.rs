@@ -148,6 +148,7 @@ impl OlderDrafts {
 mod tests {
     use super::*;
     use meh_client::outbox;
+    use meh_link::api::Index;
     use serde_json::{Value, json};
 
     const NOW: u64 = 1_797_300_000_000;
@@ -268,7 +269,8 @@ mod tests {
         let (drafts, outbox) = home.hands_over(&there);
         assert_eq!(drafts, OlderDrafts::default());
         let its: ThreadId = serde_json::from_value(there["starting"]["id"].clone()).unwrap();
-        assert_eq!(outbox.not_sent(), [its].into(), "yours to send");
+        let rows = outbox.rows(its, &Index::default(), "atlas", true);
+        assert!(rows[0].not_sent.is_some(), "yours to send");
 
         let home = Home::new();
         let (drafts, outbox) = home.hands_over(&start(json!({"on": "anywhere"})));

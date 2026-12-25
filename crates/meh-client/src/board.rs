@@ -1591,6 +1591,27 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_message_the_gateway_couldnt_deliver_is_one_that_wasnt_sent() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("Fix the race", |_| {});
+        let (mut board, _happened) = board(bench);
+        let id = board.write(thread, vec![Block::text("Go on")]).unwrap();
+        let held = |not_sent: Option<&str>| {
+            let message = json!({
+                "id": id, "thread": thread, "at_ms": 1, "content": [], "not_sent": not_sent,
+            });
+            serde_json::from_value(json!({
+                "news": "held_messages", "thread": thread, "messages": [message],
+            }))
+            .unwrap()
+        };
+        board.hears(held(None));
+        assert_eq!(board.not_sent(), [].into());
+        board.hears(held(Some("it has no model")));
+        assert_eq!(board.not_sent(), [thread].into());
+    }
+
+    #[tokio::test]
     async fn what_waits_goes_as_soon_as_the_gateway_answers() {
         let mut bench = Bench::new();
         let thread = bench.thread("a", |_| {});
