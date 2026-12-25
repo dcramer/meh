@@ -8,9 +8,10 @@ use crate::{
     door::Door,
     harness::{
         Accounts, Described, KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files,
-        has_an_adapter, model_service::Told, on_device,
+        model_service::Told, on_device,
     },
     install::{self, Installer, Program},
+    native_agents::uses_adapter,
     processes::Environment,
     runner::{PlanSpec, ProgramSpec, Runtime, SessionSetup, SidecarSpec, SignInSpec, StartSession},
     search_path,
@@ -252,7 +253,7 @@ impl Agents {
         if let Some(session) = &launch.resume {
             self.bring(harness, &sign_in, session).await?;
         }
-        let adapter = match has_an_adapter(harness) {
+        let adapter = match uses_adapter(harness) {
             true => Some(self.setup.adapter(harness, sign_in.clone()).await?),
             false => None,
         };

@@ -134,7 +134,7 @@ asks again when it got no answer.
 ## What's true of one agent
 
 Nothing outside these names an agent. One of meh's own implements the traits of `meh-harness` in a crate in its extension, and
-`NATIVE` in `mehd/src/harness.rs` lists it.
+`NATIVE_AGENTS` in `mehd/src/native_agents.rs` lists it.
 
 | | Where | Says |
 | --- | --- | --- |

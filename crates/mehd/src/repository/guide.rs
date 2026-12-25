@@ -5,8 +5,8 @@ use super::{
 use crate::{
     adapter::skills::{BY_ITSELF, InAProject, called, in_a_project, leads_inside},
     harness::on_device,
-    mcp::shortened,
     packs::{NOT_TEXT, about::whole, as_shown, as_text, stays_inside},
+    words::truncate,
 };
 use meh_link::api::{
     connector_skills::{FileToReview, SkillToReview},
@@ -215,7 +215,7 @@ fn headings(text: &str) -> Vec<String> {
     let at = |level: usize| all.iter().filter(move |(its, _)| *its == level);
     let level = [2, 1, 3].into_iter().find(|level| at(*level).count() > 0);
     let its = level.into_iter().flat_map(at).take(MOST_HEADINGS);
-    its.map(|(_, words)| shortened(words, LONGEST_HEADING))
+    its.map(|(_, words)| truncate(words, LONGEST_HEADING))
         .collect()
 }
 

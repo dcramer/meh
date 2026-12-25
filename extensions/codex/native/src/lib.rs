@@ -5,8 +5,8 @@ mod translator;
 
 use axum::http::Method;
 use meh_harness::{
-    AlsoTakes, Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native, NotStarted,
-    Probes as ProbesTrait, ProgramSpec, Reply, Setup, Shop, SignInSpec, SignOfASignIn,
+    AdditionalAccountKind, Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native,
+    NotStarted, Probes as ProbesTrait, ProgramSpec, Reply, Setup, Shop, SignInSpec, SignOfASignIn,
     StartSession, folder_from, given_in,
     model_service::{GetsToItsModels, KeyIn, ModelService, ToTell, Told},
     process::{Process, pipes},
@@ -159,8 +159,8 @@ impl meh_harness::OnDevice for OnDevice {
         servers::plugins(&its["plugins"], |its| its["enabled"] != false)
     }
 
-    fn also_takes(&self) -> Option<AlsoTakes> {
-        Some(AlsoTakes::ChatGptPlan)
+    fn additional_account(&self) -> Option<AdditionalAccountKind> {
+        Some(AdditionalAccountKind::ChatGptPlan)
     }
 
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {

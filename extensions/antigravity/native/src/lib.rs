@@ -4,9 +4,9 @@ mod terms;
 mod translator;
 
 use meh_harness::{
-    Accounts as AccountsTrait, AlsoTakes, Asks, Inspected, KeyCheck, Known, LiveEnv, LiveHarness,
-    LiveStart, Native, NotStarted, OnDevice as OnDeviceTrait, Probes as ProbesTrait, Reply, Shop,
-    SignInSpec, SignOfASignIn, Source, StartSession,
+    Accounts as AccountsTrait, AdditionalAccountKind, Asks, Inspected, KeyCheck, Known, LiveEnv,
+    LiveHarness, LiveStart, Native, NotStarted, OnDevice as OnDeviceTrait, Probes as ProbesTrait,
+    Reply, Shop, SignInSpec, SignOfASignIn, Source, StartSession,
     process::{Process, pipes},
     processes::Environment,
     rpc::{self, Peer, RpcError},
@@ -56,8 +56,8 @@ impl OnDeviceTrait for OnDevice {
         session::remove_hooks(&Accounts.settings_folder())
     }
 
-    fn also_takes(&self) -> Option<AlsoTakes> {
-        Some(AlsoTakes::CloudProject)
+    fn additional_account(&self) -> Option<AdditionalAccountKind> {
+        Some(AdditionalAccountKind::CloudProject)
     }
 
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {

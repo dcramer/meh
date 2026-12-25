@@ -51,8 +51,8 @@ fn names_its_agent(manifest: &str) {
         name: String,
     }
     let ours = ours_in(manifest).ok();
-    let has_an_adapter = |ours: &Ours| ours.agent.as_ref().is_some_and(Agent::has_an_adapter);
-    let ours = ours.filter(has_an_adapter);
+    let uses_adapter = |ours: &Ours| ours.agent.as_ref().is_some_and(Agent::uses_adapter);
+    let ours = ours.filter(uses_adapter);
     let plugin = serde_json::from_str::<Named>(manifest).ok();
     if let Some((ours, plugin)) = ours.zip(plugin) {
         Harness::is_called(&plugin.name, &ours.shown_as().name);
@@ -81,7 +81,7 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
     if api < ONE_SHAPE && ours.agent.as_ref().is_some_and(Agent::runs_in_a_sandbox) {
         leaves_out("agent", "sandbox");
     }
-    let is_in_meh = |its: &Agent| !its.has_an_adapter();
+    let is_in_meh = |its: &Agent| !its.uses_adapter();
     if api < ONE_SHAPE && ours.agent.as_ref().is_some_and(is_in_meh) {
         for field in ["sign_in", "local", "sandbox"] {
             leaves_out("agent", field);
@@ -191,7 +191,7 @@ impl Kept {
 
     pub fn agent_with_an_adapter(&self) -> Option<Agent> {
         let agent = ours_in(&self.manifest).ok()?.agent?;
-        agent.has_an_adapter().then_some(agent)
+        agent.uses_adapter().then_some(agent)
     }
 
     pub fn name(&self) -> Option<String> {

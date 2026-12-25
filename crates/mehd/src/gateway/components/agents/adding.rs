@@ -16,7 +16,7 @@ use crate::{
             api::{DeviceRelay, asks, relayed},
         },
     },
-    harness::{AlsoTakes, one_that_takes},
+    native_agents::{AdditionalAccountKind, agent_accepting},
 };
 use meh_link::{
     answer::Failure,
@@ -198,7 +198,7 @@ pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> 
             project,
             location,
         } => {
-            let harness = one_that_takes(AlsoTakes::CloudProject);
+            let harness = agent_accepting(AdditionalAccountKind::CloudProject);
             is_wanted(&gateway, &caller, device, harness)?;
             let tries = UseAgentPlatform { project, location };
             let tried = asks(&gateway, &caller, device, tries, ANSWERS_WITHIN).await?;

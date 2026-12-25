@@ -17,8 +17,9 @@ use crate::{
         base::secrets::{Given, Secret, SecretId},
         shared::{access::Caller, signing_in::NOT_OPEN},
     },
-    harness::{AlsoTakes, one_that_takes},
-    log_error, now_ms,
+    log_error,
+    native_agents::{AdditionalAccountKind, agent_accepting},
+    now_ms,
     packs::sum_of,
     secrets::chatgpt_name,
 };
@@ -104,7 +105,7 @@ fn refused(why: &str) -> GatewayError {
 }
 
 fn agent() -> Harness {
-    one_that_takes(AlsoTakes::ChatGptPlan)
+    agent_accepting(AdditionalAccountKind::ChatGptPlan)
 }
 
 fn until_its_closed(now_ms: u64) -> u64 {

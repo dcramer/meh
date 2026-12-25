@@ -1,4 +1,5 @@
-use super::{Accounts, NATIVE, adapted, has_an_adapter, model_service::GetsToItsModels, on_device};
+use super::{Accounts, adapted, model_service::GetsToItsModels, on_device};
+use crate::native_agents::{NATIVE_AGENTS, native_agent, uses_adapter};
 use meh_proto::{
     extension::{Agent, Installed, Provider},
     profile::{Account, Harness},
@@ -18,7 +19,7 @@ impl Described {
     }
 
     pub fn accounts(&self, of: Harness) -> Box<dyn Accounts> {
-        match NATIVE.iter().find(|its| its.of == of) {
+        match native_agent(of) {
             Some(its) => (its.accounts)(),
             None => Box::new(adapted::Accounts(of, self.0.get(&of).cloned())),
         }
@@ -30,7 +31,7 @@ impl Described {
         account: &Account,
         provider: Option<&Provider>,
     ) -> Option<GetsToItsModels> {
-        let its = self.0.get(&of).filter(|_| has_an_adapter(of));
+        let its = self.0.get(&of).filter(|_| uses_adapter(of));
         if its.is_some_and(|its| !its.runs_in_a_sandbox()) {
             return None;
         }
@@ -45,7 +46,7 @@ impl Described {
     }
 
     pub fn has(&self, of: Harness) -> bool {
-        NATIVE.iter().any(|its| its.of == of) || self.0.contains_key(&of)
+        native_agent(of).is_some() || self.0.contains_key(&of)
     }
 
     pub fn that_sign_in(&self) -> impl Iterator<Item = Harness> {
@@ -59,7 +60,7 @@ impl Described {
     }
 
     pub fn folders_of_the_person(&self) -> BTreeSet<PathBuf> {
-        let all = NATIVE.iter().map(|its| its.of);
+        let all = NATIVE_AGENTS.iter().map(|its| its.of);
         let all = all.chain(self.that_run_as_it_is());
         all.map(|of| self.accounts(of).settings_folder()).collect()
     }

@@ -1,7 +1,7 @@
 pub mod copy;
 pub mod listed;
 
-use crate::mcp::shortened;
+use crate::words::truncate;
 pub use meh_harness::skills::about;
 use meh_link::{
     build::{hex, unpack_at_most},
@@ -41,7 +41,7 @@ pub fn as_text(content: Vec<u8>) -> Result<String, String> {
 }
 
 pub fn as_shown(text: &str) -> String {
-    shortened(&seen::lines(text), LONGEST_SHOWN)
+    truncate(&seen::lines(text), LONGEST_SHOWN)
 }
 
 pub fn is_a_sum(text: &str) -> bool {

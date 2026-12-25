@@ -1,9 +1,9 @@
 use crate::{
-    harness::{AlsoTakes, one_that_takes},
+    native_agents::{AdditionalAccountKind, agent_accepting},
     now_ms,
     packs::sum_of,
-    runner::Cloud,
 };
+use meh_harness::Cloud;
 use meh_link::{
     api::Heard,
     shared::{Connector, McpServer, Profile, Whose},
@@ -18,7 +18,10 @@ pub const EXPORT_KEY: &str = "export/";
 const PROVIDER_KEYS: &str = "provider/";
 
 fn chatgpt() -> String {
-    format!("{}-chatgpt-", one_that_takes(AlsoTakes::ChatGptPlan).slug())
+    format!(
+        "{}-chatgpt-",
+        agent_accepting(AdditionalAccountKind::ChatGptPlan).slug()
+    )
 }
 
 pub fn profile_key(id: ProfileId) -> String {
@@ -47,7 +50,7 @@ pub fn cloud_name(cloud: &Cloud) -> String {
     let part = |text: &str| text.replace(|c| !safe(c), "_");
     format!(
         "{}-cloud-{}-in-{}",
-        one_that_takes(AlsoTakes::CloudProject).slug(),
+        agent_accepting(AdditionalAccountKind::CloudProject).slug(),
         part(&cloud.project),
         part(&cloud.location)
     )

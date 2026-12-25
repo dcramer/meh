@@ -21,7 +21,7 @@ mod values;
 pub use era::Era;
 pub use hidden::Hidden;
 pub use http::{Address, BEARER, Room, Token, answer_of_the_gateway, gateway_lost};
-pub use last_words::{Words, shortened};
+pub use last_words::Words;
 pub use stdio::{Program, Run, Start};
 
 const APPS: &str = "io.modelcontextprotocol/ui";

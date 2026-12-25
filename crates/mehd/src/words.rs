@@ -7,6 +7,14 @@ pub fn say(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+pub fn truncate(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let end = text.floor_char_boundary(max_bytes);
+    format!("{}…", &text[..end])
+}
+
 pub fn asked(asks: &Asks) -> String {
     let choices = (1..).zip(&asks.choices).map(|(number, choice)| {
         let is_its_pick = asks.pick.map(|pick| pick + 1) == Some(number);

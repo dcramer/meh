@@ -1,33 +1,27 @@
 pub mod adapted;
 mod described;
 
-use crate::{adapter::agents::Programs, door::Door, runner::SessionSetup, search_path};
+use crate::{
+    adapter::agents::Programs,
+    door::Door,
+    native_agents::{NATIVE_AGENTS, native_agent},
+    runner::SessionSetup,
+    search_path,
+};
 pub use described::Described;
 pub use meh_harness::{
-    Accounts, AlsoTakes, KeyCheck, LiveAgent, LiveEnv, LiveHarness, LiveStart, OnDevice, Probes,
+    Accounts, KeyCheck, LiveAgent, LiveEnv, LiveHarness, LiveStart, OnDevice, Probes,
     SignOfASignIn, Source, model_service, servers,
 };
-use meh_harness::{DoorSpec, Native, Program, Shop, SidecarSpec};
+use meh_harness::{DoorSpec, Program, Shop, SidecarSpec};
 use meh_proto::profile::Harness;
 use std::{collections::BTreeMap, sync::Arc};
 
-const NATIVE: [Native; 3] = [meh_claude::AGENT, meh_codex::AGENT, meh_antigravity::AGENT];
-
-pub fn one_that_takes(what: AlsoTakes) -> Harness {
-    let takes = |of: &Harness| on_device(*of).also_takes() == Some(what);
-    let one = Harness::IN_MEH.into_iter().find(takes);
-    one.expect("each of these is for one harness")
-}
-
 pub fn on_device(of: Harness) -> Box<dyn OnDevice> {
-    match NATIVE.iter().find(|its| its.of == of) {
+    match native_agent(of) {
         Some(its) => (its.on_device)(),
         None => Box::new(adapted::OnDevice(of)),
     }
-}
-
-pub fn has_an_adapter(of: Harness) -> bool {
-    NATIVE.iter().all(|its| its.of != of)
 }
 
 pub struct ProbesSet {
@@ -37,7 +31,7 @@ pub struct ProbesSet {
 
 impl ProbesSet {
     pub fn new(setup: Arc<dyn SessionSetup>) -> Self {
-        let native = NATIVE.iter().map(|its| (its.of, (its.probes)()));
+        let native = NATIVE_AGENTS.iter().map(|its| (its.of, (its.probes)()));
         Self {
             native: native.collect(),
             setup,
@@ -90,7 +84,12 @@ pub struct LiveHarnesses(BTreeMap<Harness, Box<dyn LiveHarness>>);
 
 impl Default for LiveHarnesses {
     fn default() -> Self {
-        Self(NATIVE.iter().map(|its| (its.of, (its.live)())).collect())
+        Self(
+            NATIVE_AGENTS
+                .iter()
+                .map(|its| (its.of, (its.live)()))
+                .collect(),
+        )
     }
 }
 

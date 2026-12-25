@@ -1,6 +1,7 @@
 use super::{here, unpack};
 use crate::{
-    harness::{Described, has_an_adapter},
+    harness::Described,
+    native_agents::uses_adapter,
     outpost::Outpost,
     runner::{AdapterSpec, SignInSpec},
     words::say,
@@ -18,7 +19,7 @@ impl Outpost {
         let used = self.0.here.in_use(state);
         let all = state
             .agents()
-            .filter(|of| has_an_adapter(*of))
+            .filter(|of| uses_adapter(*of))
             .filter_map(|of| {
                 let agent = ours_in(&used.get(of.slug())?.manifest).ok()?.agent?;
                 Some((of, agent))
@@ -35,7 +36,7 @@ impl Outpost {
         let package = package.ok_or_else(|| format!("{} was removed", of.name()))?;
         let agent = ours_in(&package.manifest)?
             .agent
-            .filter(Agent::has_an_adapter);
+            .filter(Agent::uses_adapter);
         let none = || format!("{} has no adapter", of.name());
         let agent = agent.ok_or_else(none)?;
         let adapter = agent.adapter.as_ref().ok_or_else(none)?;

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     gateway::{View, shared::sign_ins},
-    mcp::shortened,
+    words::truncate,
 };
 use meh_link::{
     api::{
@@ -49,14 +49,14 @@ pub fn cleaned(info: &mut WorkerInfo, settings: &Settings) {
 }
 
 fn clean(its: &mut ConnectorUse) {
-    let cut = |text: &str, most| shortened(&seen::on_one_line(text), most);
+    let cut = |text: &str, most| truncate(&seen::on_one_line(text), most);
     its.tools.truncate(MOST_TOOLS);
     for name in &mut its.tools {
         *name = cut(name, LONGEST_NAME);
     }
     its.problem = its.problem.as_deref().map(|it| cut(it, LONGEST_PROBLEM));
     let printed = seen::lines(&its.printed);
-    its.printed = shortened(printed.trim_matches('\n'), LONGEST_PRINTED);
+    its.printed = truncate(printed.trim_matches('\n'), LONGEST_PRINTED);
     its.described = cut(&its.described, LONGEST_SUM);
     its.server = cut(&its.server, LONGEST_SUM);
 }
@@ -143,7 +143,7 @@ impl<'a> Known<'a> {
             devices: self.devices(whose),
             tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
             described: newest.map(|its| its.described.clone()).unwrap_or_default(),
-            scopes: scopes.map(|it| shortened(it, LONGEST_NAME)).collect(),
+            scopes: scopes.map(|it| truncate(it, LONGEST_NAME)).collect(),
         };
         let mut hasher = DefaultHasher::new();
         page.hash(&mut hasher);
@@ -473,7 +473,7 @@ impl State {
 }
 
 pub(super) fn couldnt_try(view: &mut View, whose: Whose, why: &str) {
-    let why = shortened(&seen::on_one_line(why), LONGEST_PROBLEM);
+    let why = truncate(&seen::on_one_line(why), LONGEST_PROBLEM);
     let state = view.mine_mut::<State>();
     state.couldnt_try.insert(whose, why);
     show_each(view);

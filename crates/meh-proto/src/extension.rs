@@ -383,7 +383,7 @@ impl Ours {
             ),
             (agent(Agent::comes_from_npm), "npm", SINCE_NPM),
             (
-                agent(Agent::has_an_adapter),
+                agent(Agent::uses_adapter),
                 "an agent with an adapter",
                 SINCE_ADDED_AGENTS,
             ),

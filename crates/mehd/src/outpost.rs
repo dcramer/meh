@@ -50,8 +50,9 @@ use crate::{
     adapter::Catalog,
     connectors::Connectors,
     gateway_client::GatewayClient,
-    harness::{Described, has_an_adapter},
+    harness::Described,
     home::Home,
+    native_agents::uses_adapter,
     one_at_a_time::OneAtATime,
     processes::Environment,
     proxy::Proxy,
@@ -309,7 +310,7 @@ impl Outpost {
 
     pub fn needs_node(&self) -> bool {
         let tried = self.0.trials.all_serving();
-        let runs_an_adapter = || self.used_agents().into_iter().any(has_an_adapter);
+        let runs_an_adapter = || self.used_agents().into_iter().any(uses_adapter);
         !tried.is_empty()
             || !self.extensions(&self.state()).is_empty()
             || runs_an_adapter()

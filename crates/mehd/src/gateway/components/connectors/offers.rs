@@ -9,9 +9,9 @@ use super::{
 use crate::{
     connectors::services,
     gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
-    mcp::shortened,
     now_ms,
     packs::sum_of,
+    words::truncate,
 };
 use meh_link::{
     answer::read,
@@ -80,7 +80,7 @@ fn cleaned(mut is: FoundServer) -> Option<FoundServer> {
     let keys = secrets(&is.server);
     is.unset.retain(|name| keys.contains(name));
     is.name = readable(&is.name);
-    is.from = shortened(&seen::on_one_line(&is.from), LONGEST_FROM);
+    is.from = truncate(&seen::on_one_line(&is.from), LONGEST_FROM);
     Some(is)
 }
 

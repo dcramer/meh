@@ -1,11 +1,10 @@
 use super::{Held, Outpost};
 use crate::{
     adapter::sessions::{self, Search},
-    harness::{
-        AlsoTakes, SignOfASignIn, has_an_adapter, model_service::GetsToItsModels, on_device,
-        one_that_takes,
-    },
-    log_error, repository,
+    harness::{SignOfASignIn, model_service::GetsToItsModels, on_device},
+    log_error,
+    native_agents::{AdditionalAccountKind, agent_accepting, uses_adapter},
+    repository,
     runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},
     secrets::{account_name, chatgpt_name, cloud_name, is_chatgpt, key_name, provider_key},
     store::tidying::OpenThread,
@@ -106,7 +105,7 @@ fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
     let provider = provider_of(state, account)?;
     let id = account.provider()?;
     let key = state.keys.get(&account.provider_key()?);
-    if has_an_adapter(profile.harness) {
+    if uses_adapter(profile.harness) {
         let agent = state
             .extensions
             .get(profile.harness.slug())?
@@ -477,7 +476,7 @@ impl Outpost {
             let session = provider_of(state, &profile.account)?.session_header;
             let headers = session.map(|header| says_its_session(&header, &id.to_string()));
             let lent_as = provider_key(key);
-            let offers = match has_an_adapter(profile.harness) {
+            let offers = match uses_adapter(profile.harness) {
                 true => self.offers_of(&lent_as, state, profile.harness),
                 false => vec![],
             };
@@ -708,7 +707,7 @@ impl Outpost {
     }
 
     pub(super) async fn try_agent_platform(&self, cloud: Cloud) -> Result<FoundAccount, String> {
-        let harness = one_that_takes(AlsoTakes::CloudProject);
+        let harness = agent_accepting(AdditionalAccountKind::CloudProject);
         let own = self
             .sign_in_of_its_own(harness, &cloud_name(&cloud))
             .await?;
@@ -755,7 +754,7 @@ impl Outpost {
         };
         let name = chatgpt_name(id);
         self.lends_more(lent);
-        let harness = one_that_takes(AlsoTakes::ChatGptPlan);
+        let harness = agent_accepting(AdditionalAccountKind::ChatGptPlan);
         let sign_in = SignInSpec {
             plan: Some(self.0.catalog.plan(&name)),
             ..self.sign_in_of_its_own(harness, &name).await?

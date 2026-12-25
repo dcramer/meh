@@ -1,8 +1,9 @@
 use super::{Serving, Source};
 use crate::{
     log_error,
-    mcp::{Cause, Refusal, shortened},
+    mcp::{Cause, Refusal},
     now_ms,
+    words::truncate,
     worker::Worker,
 };
 use meh_link::{api::ConnectorUse, seen};
@@ -51,7 +52,7 @@ impl Tried {
     pub fn failed(&mut self, now: u64, why: &Refusal) {
         self.failed = Some(Failed {
             at_ms: now,
-            problem: shortened(&seen::on_one_line(&why.message), LONGEST_PROBLEM),
+            problem: truncate(&seen::on_one_line(&why.message), LONGEST_PROBLEM),
             cause: why.cause,
             printed: why.printed.clone(),
         });

@@ -1,6 +1,6 @@
 use crate::{
     cli::devices::say,
-    gateway::components::notifications,
+    gateway::whats_news,
     tools::{self, devices::State},
     words::when,
 };
@@ -116,7 +116,7 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
         index.threads.insert(id, listed);
     }
     index.workers.insert(worker, info);
-    let news = notifications::whats_news(child, &index.threads[&child]);
+    let news = whats_news(child, &index.threads[&child]);
     let news = news.map(|what| Notification {
         id: String::new(),
         thread: child,

@@ -192,7 +192,7 @@ pub type Inspected = (Option<Account>, Vec<Model>);
 pub type Work<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AlsoTakes {
+pub enum AdditionalAccountKind {
     ChatGptPlan,
     CloudProject,
 }
@@ -261,7 +261,7 @@ pub trait OnDevice: Send + Sync {
         vec![]
     }
 
-    fn also_takes(&self) -> Option<AlsoTakes> {
+    fn additional_account(&self) -> Option<AdditionalAccountKind> {
         None
     }
     fn gets_to_its_models(&self, _: &Account, _: Option<&Provider>) -> Option<GetsToItsModels> {

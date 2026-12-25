@@ -2,8 +2,9 @@ use super::{Held, Outpost};
 use crate::{
     files::ONLY_YOU,
     habitat::{delete, sandbox::away_from_the_keychain},
-    harness::{Described, has_an_adapter, model_service::GetsToItsModels},
+    harness::{Described, model_service::GetsToItsModels},
     log_error,
+    native_agents::uses_adapter,
     words::say,
 };
 use meh_link::{
@@ -116,7 +117,7 @@ impl Outpost {
             return Err("it left no sign-in for sandboxes".to_owned());
         }
         only_yours(folder).map_err(say)?;
-        if has_an_adapter(profile.harness) {
+        if uses_adapter(profile.harness) {
             leaves_only(folder, Some(file)).map_err(say)?;
         }
         if to.is_dir() && !to.is_symlink() {
@@ -147,7 +148,7 @@ impl Outpost {
         for (id, now) in &state.profiles {
             let is_the_same = |before: &Profile| before.account.is_exactly(&now.account);
             let was = held.settings.known_profiles().get(id);
-            if has_an_adapter(now.harness) && !was.is_none_or(is_the_same) {
+            if uses_adapter(now.harness) && !was.is_none_or(is_the_same) {
                 let folder = self.0.home.sign_ins_of_sandboxes().join(id.to_string());
                 let emptied = match leaves_only(&folder, None) {
                     Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),

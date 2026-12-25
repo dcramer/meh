@@ -1,7 +1,7 @@
 use super::threads::starts_what_waits;
 use crate::{
     gateway::{View, components::agents, shared::sign_ins},
-    harness::has_an_adapter,
+    native_agents::uses_adapter,
     secrets::{
         account_name, connector_secrets, is_chatgpt, is_provider_key, key_of, profile_key,
         provider_key,
@@ -93,7 +93,7 @@ fn has_a_use_for(view: &View, worker: DeviceId, profiles: &Its) -> Lend {
     let theirs = connectors.iter();
     let theirs = theirs.flat_map(|(id, connector)| connector_secrets(**id, connector));
     let provider_keys = profiles.iter().filter_map(|(_, its)| {
-        let is_for_it = knows_providers && has_an_adapter(its.harness);
+        let is_for_it = knows_providers && uses_adapter(its.harness);
         its.account.provider_key().filter(|_| is_for_it)
     });
     let offers = provider_keys.map(|key| {

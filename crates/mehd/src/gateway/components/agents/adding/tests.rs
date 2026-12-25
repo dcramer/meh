@@ -292,7 +292,7 @@ async fn a_cloud_project_is_tried_before_its_added() {
         location: "global".into(),
     };
     let adding = office.adds(id, None, from);
-    let harness = one_that_takes(AlsoTakes::CloudProject);
+    let harness = agent_accepting(AdditionalAccountKind::CloudProject);
     let account = Account::AgentPlatform {
         project: "acme".into(),
         location: "global".into(),

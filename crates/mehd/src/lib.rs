@@ -35,6 +35,7 @@ mod mcp;
 mod media;
 mod migrate;
 mod names;
+mod native_agents;
 mod one_at_a_time;
 pub mod open_files;
 mod operation_lock;
@@ -46,6 +47,8 @@ mod pc;
 pub mod ports;
 mod post;
 pub use meh_link::problem;
+#[cfg(test)]
+mod consistent_status_tests;
 #[cfg(test)]
 mod no_agents;
 mod private;

@@ -1,5 +1,8 @@
 use super::hidden::Hidden;
-use crate::rpc::{self, Said};
+use crate::{
+    rpc::{self, Said},
+    words::truncate,
+};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -37,7 +40,7 @@ impl Words {
         };
         rpc::log_error(name, &line);
         let mut lines = self.lines.lock().unwrap();
-        lines.push_back(shortened(&line, LONGEST_LINE));
+        lines.push_back(truncate(&line, LONGEST_LINE));
         let mut size: usize = lines.iter().map(|line| line.len() + 1).sum();
         while (size > MOST_KEPT || lines.len() > MOST_LINES)
             && let Some(first) = lines.pop_front()
@@ -77,14 +80,6 @@ impl LastWords {
         }
         self.words.so_far()
     }
-}
-
-pub fn shortened(text: &str, longest: usize) -> String {
-    if text.len() <= longest {
-        return text.to_owned();
-    }
-    let end = text.floor_char_boundary(longest);
-    format!("{}…", &text[..end])
 }
 
 #[cfg(test)]

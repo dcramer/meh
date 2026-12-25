@@ -10,6 +10,8 @@ mod store;
 mod together;
 mod transfer;
 
+#[cfg(test)]
+pub use components::notifications::whats_news;
 pub use components::programs::agent_file;
 pub use components::{
     connectors::{ask as ask_connector, carry as go_through_door, icons},

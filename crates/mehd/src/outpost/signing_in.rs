@@ -5,9 +5,10 @@ use super::{
 };
 use crate::{
     habitat::delete,
-    harness::has_an_adapter,
     install::kept_as,
-    log_error, now_ms,
+    log_error,
+    native_agents::uses_adapter,
+    now_ms,
     runner::{SignInSpec, TerminalSpec},
     search_path,
     words::say,
@@ -280,7 +281,7 @@ impl Outpost {
             let Some(mut ended) = self.has_ended(its) else {
                 continue;
             };
-            if ended == Is::SignedIn && has_an_adapter(its.harness) {
+            if ended == Is::SignedIn && uses_adapter(its.harness) {
                 (its.is, has_changed) = (Is::Checking, true);
                 continue;
             }

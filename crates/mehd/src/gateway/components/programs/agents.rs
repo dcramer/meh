@@ -15,8 +15,8 @@ use crate::{
         },
         shared::{access::Caller, api::asks},
     },
-    harness::has_an_adapter,
     install::{knows_system, oldest, on_offer, takes_npms_latest},
+    native_agents::uses_adapter,
     now_ms,
 };
 use meh_link::{
@@ -91,7 +91,7 @@ fn brought(state: &shared::State, of: Harness) -> Option<Installed> {
 }
 
 pub(super) fn followed(state: &shared::State, of: Harness) -> Option<Followed> {
-    let (from, mark) = match has_an_adapter(of) {
+    let (from, mark) = match uses_adapter(of) {
         false => (From::TheNewest(of), format!("agent {of}")),
         true => {
             let Installed { since, npm } = brought(state, of)?;
@@ -131,7 +131,7 @@ fn is_there_now(view: &View, of: Harness) -> NewestAgent {
     let trouble = state.agents.trouble.get(&of);
     let trouble = trouble.filter(|its| its.mark == mark);
     let trouble = trouble.map(|its| its.why.clone());
-    if has_an_adapter(of) {
+    if uses_adapter(of) {
         let is_past = its.is_some_and(|its| its.is_past(state, its.found(state, settings)));
         let found = found.filter(|_| !is_past);
         let since = || brought(settings, of).map(|its| its.since);
@@ -164,7 +164,7 @@ fn shown(view: &View) -> BTreeMap<String, NewestAgent> {
     let used = used(view);
     let is_shown = |of: &Harness| {
         let looked_for = known.found.contains_key(of) || known.trouble.contains_key(of);
-        let comes_with_one = has_an_adapter(*of) && used.contains(of);
+        let comes_with_one = uses_adapter(*of) && used.contains(of);
         (looked_for || comes_with_one) && followed(state, *of).is_some()
     };
     let all = state.agents_on().filter(is_shown);
@@ -221,7 +221,7 @@ pub(super) fn keeps(
 ) -> Result<()> {
     let settings = step.settings();
     let all = &step.mine::<State>().agents.found;
-    let is_gone = |of: &Harness| has_an_adapter(*of) && brought(settings, *of).is_none();
+    let is_gone = |of: &Harness| uses_adapter(*of) && brought(settings, *of).is_none();
     let gone: Vec<_> = all.keys().copied().filter(is_gone).collect();
     let before = all.get(&of).filter(|its| its.mark == mark);
     let mut elsewhere = before.map(|its| its.elsewhere.clone()).unwrap_or_default();
@@ -287,7 +287,7 @@ pub(super) async fn check(gateway: &Gateway, of: Harness) -> NewestAgent {
         let known = view.mine::<State>().agents.of(of, &its.mark);
         let oldest = now.saturating_sub(JUST_NOW.as_millis() as u64);
         let is_new = |its: &&Found| its.at_ms > oldest && its.at_ms <= now;
-        if !has_an_adapter(of) && known.filter(is_new).is_some() {
+        if !uses_adapter(of) && known.filter(is_new).is_some() {
             return None;
         }
         let (key, is_used) = (its.key(), used(&view).contains(&of));
@@ -363,7 +363,7 @@ async fn find_added(
 async fn find(gateway: &Gateway, asked: AskForAgent) -> std::result::Result<AgentFile, String> {
     let of = asked.harness;
     knows_system(&asked.system).map_err(|error| error.to_string())?;
-    if has_an_adapter(of) {
+    if uses_adapter(of) {
         return find_added(gateway, &asked).await;
     }
     let checked = match takes_npms_latest(of) {

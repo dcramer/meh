@@ -144,7 +144,7 @@ impl Agent {
         self.protocol() > PROTOCOL_WITH_KEYS_ONLY || self.has_accounts()
     }
 
-    pub fn has_an_adapter(&self) -> bool {
+    pub fn uses_adapter(&self) -> bool {
         self.in_meh.is_none()
     }
 

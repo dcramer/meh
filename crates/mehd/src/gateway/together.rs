@@ -1,5 +1,3 @@
-#[cfg(test)]
-mod alike;
 mod checking;
 mod connectors_skills;
 mod counting;
