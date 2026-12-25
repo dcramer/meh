@@ -316,6 +316,10 @@ impl Shell {
     fn line(&self, line: Line, columns: Columns, cx: &App) -> Stateful<Div> {
         let look = look(cx);
         let name = div()
+            .id(SharedString::from(format!("name-{}", line.id)))
+            .min_w_0()
+            .truncate()
+            .tooltip(ui::tip(line.name.clone(), &self.holes))
             .text_size(ui::CONTROL)
             .font_weight(match line.is_nested {
                 true => FontWeight::MEDIUM,
@@ -326,7 +330,7 @@ impl Shell {
         let warning = self.warning(&line.id, line.warnings, cx);
         let words = div()
             .flex_1()
-            .min_w_0()
+            .min_w(px(40.))
             .flex()
             .flex_wrap()
             .items_center()

@@ -847,7 +847,7 @@ impl Shell {
             .flex_wrap()
             .items_center()
             .gap_x(px(6.))
-            .child(text(words, cx))
+            .child(text(words, cx).min_w_0())
             .child(ui::get_tailscale(cx));
         Some(line.into_any_element())
     }
