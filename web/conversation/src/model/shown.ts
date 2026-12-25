@@ -53,7 +53,6 @@ export class Shown {
     for (const clip of animations) this.#mixer.clipAction(clip).play();
     this.moves = animations.length > 0;
     this.#mixer.setTime(0);
-    if (!isWhole) this.#leaveScrollingAlone();
     this.#controls = new OrbitControls(this.#camera, this.canvas);
     this.#controls.enablePan = isWhole;
     this.#controls.cursorStyle = "grab";
@@ -114,10 +113,5 @@ export class Shown {
     this.#controls.minDistance = radius / 20;
     this.#controls.maxDistance = away * 5;
     this.#controls.update();
-  }
-
-  #leaveScrollingAlone() {
-    const scrolls = (event: WheelEvent) => !event.ctrlKey && event.stopImmediatePropagation();
-    this.canvas.addEventListener("wheel", scrolls, { capture: true });
   }
 }

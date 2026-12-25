@@ -590,7 +590,7 @@ async function drawn(tab: Tab): Promise<number> {
   return tab.inFrame<number>(drawing);
 }
 
-test("a model turns under the pointer, and lets the conversation scroll", async () => {
+test("a model turns under the pointer, and the wheel zooms it while the conversation stays", async () => {
   const { tab } = await host.open("models", { before: KEEPS_WHAT_IT_DREW, height: 380, edit: only("pawn.glb") });
   const first = await drawn(tab);
   assert.equal(await tab.run(`return ${stageHeight}`), 320);
@@ -598,8 +598,9 @@ test("a model turns under the pointer, and lets the conversation scroll", async 
   const turned = await tab.untilInFrame<number>(drawsOtherThan(first));
   const from = await tab.run<number>("return document.querySelector('.scroll').scrollTop");
   await tab.wheel(".stage", -60);
-  await tab.until(`return document.querySelector('.scroll').scrollTop < ${from}`);
-  assert.equal(await tab.inFrame(drawing), turned);
+  await tab.untilInFrame(drawsOtherThan(turned));
+  await tab.run(atRest);
+  assert.equal(await tab.run("return document.querySelector('.scroll').scrollTop"), from);
   assert.deepEqual(tab.errors, []);
 });
 
