@@ -168,7 +168,7 @@ async fn a_project_a_worker_brings_joins_its_owners_group_too() {
 
     let (_new, app, client) = moved_to_a_new_gateway(&remote, "gpu-01").await;
     has_in_work(&app, "https://github.com/acme/site").await;
-    let _link = link_to(&client, &remote.desk);
+    let _link = link_to(&client, &remote.outpost);
     let mut news = app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     let here = |index: &Index| index.state.projects.contains_key(&remote.project);
@@ -300,8 +300,8 @@ async fn a_worker_from_before_folders_could_be_looked_at_needs_an_update() {
     let app = net.join("laptop", DeviceKind::App).await;
     let client = net.join("gpu-01", DeviceKind::Computer).await;
     let worker = client.paired().device;
-    let desk = net.desk(worker, "gpu-01");
-    let (session, mut reports) = desk.open(None).await;
+    let outpost = net.outpost(worker, "gpu-01");
+    let (session, mut reports) = outpost.open(None).await;
     let (link, mut orders) = net.gateway.link(worker);
     let gateway = net.gateway.clone();
     tokio::spawn(async move {
@@ -439,7 +439,7 @@ async fn of_two_checkouts_an_agent_worked_in_the_newest_is_used() {
     crate::an_agent_worked_in(&r.net.dir.join("user"), worked_in);
     let id = add(&r.app, &from(API)).await;
     uses(&r, id).await;
-    let worker = r.desk.worker();
+    let worker = r.outpost.worker();
     let its: std::collections::BTreeMap<ProjectId, String> = worker.setting("checkouts").unwrap();
     assert_eq!(its[&id], folders[1]);
 }

@@ -21,10 +21,10 @@ use meh_proto::{
 use meh_testing::Timeline;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply},
-    desk::Desk,
     gateway::{Gateway, http},
     home::Home,
     link,
+    outpost::Outpost,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
         Uses,
@@ -234,7 +234,7 @@ impl Atlas {
             let store = Store::open(&home.join("threads.db")).unwrap();
             let launcher = Arc::new(Echoes);
             let worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
-            let desk = Desk::new(
+            let outpost = Outpost::new(
                 own,
                 Home(home.clone()),
                 home,
@@ -245,9 +245,9 @@ impl Atlas {
             .unwrap();
             tokio::spawn(link::stay_here(link::Here::joins(
                 gateway.clone(),
-                desk.clone(),
+                outpost.clone(),
             )));
-            tokio::spawn(desk.follow());
+            tokio::spawn(outpost.follow());
 
             let key = DeviceKey::load_or_create(&dir.join("app.key")).unwrap();
             let introduction = Introduction {

@@ -7,9 +7,9 @@ mod updates;
 
 use crate::{
     adapter::{Asks, Catalog, Command, Inspected, Known, Launch, NotStarted, Prepared, Reply},
-    desk::Desk,
     home::Home,
     now_ms,
+    outpost::Outpost,
     runner::{
         Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
         NumberedOutput, ProgramMatch, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
@@ -339,20 +339,20 @@ fn fixes_pull_requests(before: State) -> State {
     }
 }
 
-fn has_settled(desk: &Desk, thread: ThreadId) -> bool {
-    let its = desk.worker().pull_requests(thread).unwrap_or_default();
+fn has_settled(outpost: &Outpost, thread: ThreadId) -> bool {
+    let its = outpost.worker().pull_requests(thread).unwrap_or_default();
     its.iter().all(|its| !its.fixing.is_unsettled())
 }
 
-async fn be_its_gateway(desk: Desk, github: GitHub) {
+async fn be_its_gateway(outpost: Outpost, github: GitHub) {
     let all = github.now();
     if all.is_empty() {
         return;
     }
-    let (_session, mut reports) = desk.open(None).await;
+    let (_session, mut reports) = outpost.open(None).await;
     let all = all.iter().map(|pr| github.told(pr.number, BTreeMap::new()));
     let all: Vec<_> = all.flatten().collect();
-    desk.take_prs(&all).await.unwrap();
+    outpost.take_prs(&all).await.unwrap();
     let mut looks_for = BTreeMap::new();
     while let Some(report) = reports.recv().await {
         let reported: Vec<_> = match &report {
@@ -373,10 +373,10 @@ async fn be_its_gateway(desk: Desk, github: GitHub) {
             };
             let then = looks(&then);
             let is_new = looks_for.insert(thread, then.clone()) != Some(then);
-            if !is_new && has_settled(&desk, thread) {
+            if !is_new && has_settled(&outpost, thread) {
                 continue;
             }
-            let Ok(now) = desk.worker().summary(thread) else {
+            let Ok(now) = outpost.worker().summary(thread) else {
                 continue;
             };
             let told = looks(&now).into_iter().filter_map(|(number, waits, _)| {
@@ -384,7 +384,7 @@ async fn be_its_gateway(desk: Desk, github: GitHub) {
             });
             let told: Vec<_> = told.collect();
             if !told.is_empty() {
-                desk.take_prs(&told).await.unwrap();
+                outpost.take_prs(&told).await.unwrap();
             }
         }
         let Report::Ask { ask, what } = report else {
@@ -394,7 +394,7 @@ async fn be_its_gateway(desk: Desk, github: GitHub) {
             Ask::Pr(its) => written::<ask::Pr>(github.look_at(its.pr.number()).unwrap()),
             _ => Err(Failure::new(FailureKind::Unreachable, "not in this test")),
         };
-        desk.answered(ask, Some(answer));
+        outpost.answered(ask, Some(answer));
     }
 }
 
@@ -413,7 +413,7 @@ struct World {
     crowd: Crowd,
     github: GitHub,
     fixes_itself: bool,
-    devices: Vec<Desk>,
+    devices: Vec<Outpost>,
     stops: Arc<Mutex<Vec<Stop>>>,
     running: JoinSet<()>,
     _whole: Option<meh_testing::Folder>,
@@ -429,10 +429,10 @@ fn copy_databases(from: &[PathBuf], to: &Path) {
     }
 }
 
-async fn carry_letters(from: Desk, to: Vec<Desk>) {
+async fn carry_letters(from: Outpost, to: Vec<Outpost>) {
     loop {
         for (letter, _) in from.worker().letters().unwrap().next {
-            let has_it = |to: &&Desk| to.worker().summary(letter.to).is_ok();
+            let has_it = |to: &&Outpost| to.worker().summary(letter.to).is_ok();
             if let Some(to) = to.iter().find(has_it) {
                 let sent = to.worker().put_news(letter.finished.clone(), None);
                 sent.unwrap();
@@ -517,7 +517,7 @@ impl World {
             let crowd = Arc::new(self.crowd.clone());
             let worker = Worker::start(store, crowd.clone(), crowd.clone()).unwrap();
             let own = DeviceId::made_at(at as u64 + 1);
-            let desk = Desk::new(
+            let outpost = Outpost::new(
                 own,
                 Home(home),
                 self.dir.join("user"),
@@ -526,18 +526,18 @@ impl World {
                 crowd,
             )
             .unwrap();
-            self.running.spawn(desk.clone().bring_facts_to_threads());
-            self.devices.push(desk);
+            self.running.spawn(outpost.clone().bring_facts_to_threads());
+            self.devices.push(outpost);
         }
-        for desk in &self.devices {
-            let from = desk.clone();
+        for outpost in &self.devices {
+            let from = outpost.clone();
             self.running
                 .spawn(carry_letters(from, self.devices.clone()));
             if self.fixes_itself && !self.github.now().is_empty() {
-                desk.set_state(fixes_pull_requests(desk.state()));
+                outpost.set_state(fixes_pull_requests(outpost.state()));
             }
             self.running
-                .spawn(be_its_gateway(desk.clone(), self.github.clone()));
+                .spawn(be_its_gateway(outpost.clone(), self.github.clone()));
         }
     }
 
@@ -658,10 +658,10 @@ impl World {
         }
         self.tell(HERE, parent, "anything else?").await;
         self.settles().await;
-        for desk in &self.devices {
-            for (thread, (_, summary)) in desk.worker().all().unwrap() {
+        for outpost in &self.devices {
+            for (thread, (_, summary)) in outpost.worker().all().unwrap() {
                 if summary.parent == Some(parent) {
-                    self.was_told_once(parent, desk, thread, &summary.title);
+                    self.was_told_once(parent, outpost, thread, &summary.title);
                 }
             }
         }
@@ -687,9 +687,9 @@ impl World {
         }
     }
 
-    fn was_told_once(&self, parent: ThreadId, desk: &Desk, child: ThreadId, title: &str) {
+    fn was_told_once(&self, parent: ThreadId, outpost: &Outpost, child: ThreadId, title: &str) {
         let place = self.dir.display();
-        let log = desk.worker().after(child, 0, 1000).unwrap();
+        let log = outpost.worker().after(child, 0, 1000).unwrap();
         let lines = |wanted: fn(&EventKind) -> bool| {
             let its = log.iter().filter(move |event| wanted(&event.kind));
             its.map(|event| event.seq).collect::<Vec<_>>()
@@ -757,12 +757,12 @@ struct Row {
     heard_as: Option<i64>,
 }
 
-fn database(desk: &Desk) -> Connection {
-    Connection::open(desk.home().0.join(DATABASE)).unwrap()
+fn database(outpost: &Outpost) -> Connection {
+    Connection::open(outpost.home().0.join(DATABASE)).unwrap()
 }
 
-fn rows(desk: &Desk, thread: ThreadId) -> Vec<Row> {
-    let db = database(desk);
+fn rows(outpost: &Outpost, thread: ThreadId) -> Vec<Row> {
+    let db = database(outpost);
     let mut query = db
         .prepare(
             "SELECT id, state, heard_as FROM inbox
@@ -779,8 +779,8 @@ fn rows(desk: &Desk, thread: ThreadId) -> Vec<Row> {
     rows.unwrap().collect::<Result<_, _>>().unwrap()
 }
 
-fn is_settled(desk: &Desk) -> bool {
-    let all = desk.worker().all().unwrap();
+fn is_settled(outpost: &Outpost) -> bool {
+    let all = outpost.worker().all().unwrap();
     let goes_on = all
         .values()
         .any(|(_, summary)| summary.goes_on_by_itself() || summary.now().is_in_a_turn());
@@ -788,7 +788,7 @@ fn is_settled(desk: &Desk) -> bool {
              + (SELECT count(*) FROM threads WHERE owes_news)
              + (SELECT count(*) FROM inbox WHERE state = 'handed')
              + (SELECT count(*) FROM inbox WHERE state = 'waiting' AND event IS NULL)";
-    let open: i64 = database(desk)
+    let open: i64 = database(outpost)
         .query_row(open, [], |row| row.get(0))
         .unwrap();
     !goes_on && open == 0

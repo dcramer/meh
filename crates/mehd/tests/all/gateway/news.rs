@@ -13,8 +13,8 @@ use tokio::task::AbortHandle;
 struct Apart {
     net: Net,
     app: Client,
-    here: Desk,
-    there: Desk,
+    here: Outpost,
+    there: Outpost,
     project: ProjectId,
     client: Client,
     link: Option<AbortHandle>,
@@ -25,11 +25,11 @@ impl Apart {
         let net = Net::new().await;
         let app = net.join("laptop", DeviceKind::App).await;
         let client = net.join("gpu-01", DeviceKind::Computer).await;
-        let there = net.desk(client.paired().device, "gpu-01");
-        let here = net.own_desk();
+        let there = net.outpost(client.paired().device, "gpu-01");
+        let here = net.own_outpost();
         meh_testing::until(async || here.reaches_gateway(), |is_there| *is_there).await;
-        for desk in [&here, &there] {
-            tokio::spawn(desk.clone().post());
+        for outpost in [&here, &there] {
+            tokio::spawn(outpost.clone().post());
         }
         net.repository();
         Self {
@@ -53,8 +53,8 @@ impl Apart {
     }
 
     async fn links(&mut self) {
-        let (client, desk) = (self.client.clone(), self.there.clone());
-        let link = link::stay_linked(client, desk, Default::default(), |_| {});
+        let (client, outpost) = (self.client.clone(), self.there.clone());
+        let link = link::stay_linked(client, outpost, Default::default(), |_| {});
         self.link = Some(tokio::spawn(async move { drop(link.await) }).abort_handle());
         self.is_online(true).await;
     }
@@ -64,7 +64,7 @@ impl Apart {
         self.is_online(false).await;
     }
 
-    async fn starts(&self, on: &Desk, title: &str, parent: Option<ThreadId>) -> ThreadId {
+    async fn starts(&self, on: &Outpost, title: &str, parent: Option<ThreadId>) -> ThreadId {
         let new = NewThread {
             sandbox: None,
             message: None,
@@ -96,13 +96,13 @@ impl Apart {
         meh_testing::until(is_known, |is| *is).await;
     }
 
-    async fn hears(&self, on: &Desk, parent: ThreadId, titles: &[&str]) {
+    async fn hears(&self, on: &Outpost, parent: ThreadId, titles: &[&str]) {
         meh_testing::until(async || news(on, parent), |news| news == titles).await;
     }
 }
 
-fn news(desk: &Desk, parent: ThreadId) -> Vec<String> {
-    let log = desk.worker().after(parent, 0, 1000).unwrap();
+fn news(outpost: &Outpost, parent: ThreadId) -> Vec<String> {
+    let log = outpost.worker().after(parent, 0, 1000).unwrap();
     let news = log.into_iter().filter_map(|event| match event.kind {
         EventKind::SubthreadFinished { title, .. } => Some(title),
         _ => None,
@@ -110,9 +110,9 @@ fn news(desk: &Desk, parent: ThreadId) -> Vec<String> {
     news.collect()
 }
 
-async fn letters(desk: &Desk, are: impl Fn(&[(Finished, u32)]) -> bool) {
+async fn letters(outpost: &Outpost, are: impl Fn(&[(Finished, u32)]) -> bool) {
     let letters = async || {
-        let letters = desk.worker().letters().unwrap().next.into_iter();
+        let letters = outpost.worker().letters().unwrap().next.into_iter();
         let letters = letters.map(|(letter, _)| (letter.finished, letter.tries));
         letters.collect::<Vec<_>>()
     };
@@ -135,9 +135,9 @@ fn is_waiting(letters: &[(Finished, u32)]) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_is_connected_once_its_gateway_has_heard_from_it() {
     let mut apart = Apart::new().await;
-    let is_linked = |desk: &Desk| {
-        let desk = desk.clone();
-        async move || desk.is_linked()
+    let is_linked = |outpost: &Outpost| {
+        let outpost = outpost.clone();
+        async move || outpost.is_linked()
     };
     let opened = apart.there.open(None).await;
     assert!(!apart.there.is_linked(), "its gateway knows nothing yet");

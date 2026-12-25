@@ -4,8 +4,8 @@ mod wanted;
 
 use super::{At, Proxy};
 use crate::{
-    desk::{
-        Desk,
+    outpost::{
+        Outpost,
         skills::{kept::File, offered::Offered},
     },
     packs::copy::Copy,
@@ -22,11 +22,11 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 const LOOKS_WITHIN: Duration = Duration::from_secs(10);
 const TOOK_TOO_LONG: &str = "it took too long to get it. Try again";
 
-async fn loads(desk: &Desk, thread: ThreadId, its: &Offered) -> Result<Copy, String> {
-    let copy = desk.copy_of(&its.is).await?;
+async fn loads(outpost: &Outpost, thread: ThreadId, its: &Offered) -> Result<Copy, String> {
+    let copy = outpost.copy_of(&its.is).await?;
     if let Some(serving) = its.serving.as_ref().filter(|its| !its.is_a_service()) {
-        let (its, at) = (desk.clone(), At::of(serving));
-        desk.proxy().works(thread, async move {
+        let (its, at) = (outpost.clone(), At::of(serving));
+        outpost.proxy().works(thread, async move {
             its.proxy().learned(&its, thread, &at).await.map(drop)
         });
     }
@@ -39,26 +39,30 @@ fn asked_for(arguments: &Value) -> &str {
 }
 
 impl Proxy {
-    pub fn list_skills(desk: &Desk, thread: ThreadId, asked: &Value) -> Result<String, String> {
-        let project = desk.worker().project(thread);
+    pub fn list_skills(
+        outpost: &Outpost,
+        thread: ThreadId,
+        asked: &Value,
+    ) -> Result<String, String> {
+        let project = outpost.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
-        Ok(listed::told(&desk.skills_offered(project), asked))
+        Ok(listed::told(&outpost.skills_offered(project), asked))
     }
 
     pub async fn load_skill(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         asked: &Value,
     ) -> Result<String, String> {
         let asked = asked_for(asked);
-        let project = desk.worker().project(thread);
+        let project = outpost.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
-        let offers = || desk.skill_offered_as(project, asked);
+        let offers = || outpost.skill_offered_as(project, asked);
         let loads = async {
             let mut offered = offers();
             while let Some(its) = offered {
-                let loaded = loads(desk, thread, &its).await;
+                let loaded = loads(outpost, thread, &its).await;
                 offered = offers();
                 if offered.as_ref() == Some(&its) {
                     return loaded.map(|loaded| Some((its, loaded)));
@@ -69,9 +73,9 @@ impl Proxy {
         let loaded = timeout(ANSWERS_WITHIN, Box::pin(loads)).await;
         let loaded: Result<_, String> = loaded.map_err(|_| TOOK_TOO_LONG)?;
         let Some((offered, copy)) = loaded? else {
-            return Err(Box::pin(self.asks_for(desk, thread, asked)).await);
+            return Err(Box::pin(self.asks_for(outpost, thread, asked)).await);
         };
-        let desk = desk.clone();
+        let outpost = outpost.clone();
         let tells = meh_telemetry::blocking(move || {
             let files = copy.files().iter();
             let files: Vec<_> = files
@@ -81,7 +85,7 @@ impl Proxy {
                     runs: its.is_program || its.content.0.starts_with(b"#!"),
                 })
                 .collect();
-            let place = desk.lays_out(thread, &offered, &files)?;
+            let place = outpost.lays_out(thread, &offered, &files)?;
             io::Result::Ok(answer::told(&offered.from(), &place, &files))
         });
         tells.await.map_err(say)?.map_err(say)

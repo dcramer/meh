@@ -45,15 +45,16 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     for thread in [one, two] {
         remote.idle_after(thread, 0).await;
     }
-    let (desk, project) = (&remote.desk, remote.project);
+    let (outpost, project) = (&remote.outpost, remote.project);
     let threads = async || {
-        desk.ask(ask::Threads {
-            project,
-            only: None,
-            in_its_group: false,
-            with_families: false,
-        })
-        .await
+        outpost
+            .ask(ask::Threads {
+                project,
+                only: None,
+                in_its_group: false,
+                with_families: false,
+            })
+            .await
     };
     let search = async |project| {
         let search = SearchThreads {
@@ -61,7 +62,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             project,
             file: None,
         };
-        desk.ask(ask::Search { search }).await
+        outpost.ask(ask::Search { search }).await
     };
     let send = async |thread, from: Option<ThreadId>| {
         let from = from.map(|thread| Sender {
@@ -75,12 +76,13 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             content: vec![Block::text("hello")],
             from,
         };
-        desk.ask(ask::Thread {
-            thread,
-            command,
-            parcel: None,
-        })
-        .await
+        outpost
+            .ask(ask::Thread {
+                thread,
+                command,
+                parcel: None,
+            })
+            .await
     };
     let start = async |parent| {
         let start = StartThread {
@@ -107,12 +109,13 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             commit: String::new(),
             bundle: Bytes(vec![]),
         };
-        desk.ask(ask::Start {
-            start,
-            from: Some(from),
-            parcel: None,
-        })
-        .await
+        outpost
+            .ask(ask::Start {
+                start,
+                from: Some(from),
+                parcel: None,
+            })
+            .await
     };
 
     assert_eq!(threads().await.unwrap().len(), 2);
@@ -138,7 +141,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             command,
             parcel: None,
         };
-        let why = desk.ask(told).await.unwrap_err().words;
+        let why = outpost.ask(told).await.unwrap_err().words;
         assert!(why.contains("can't do that to another thread"), "{why}");
     }
     let why = search(None).await.unwrap_err().words;
@@ -165,7 +168,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let gone = send(two, Some(one)).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
     let commits = order::Commits { thread: two };
-    let gone = desk.ask(commits).await.unwrap_err();
+    let gone = outpost.ask(commits).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
     let enclosed = GetEnclosed {
         thread: two,
@@ -174,7 +177,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
         from: 0,
         mark: String::new(),
     };
-    let Err(gone) = desk.way().unwrap().enclosed(enclosed).await else {
+    let Err(gone) = outpost.way().unwrap().enclosed(enclosed).await else {
         panic!("it may not get the files of another project");
     };
     assert!(
@@ -187,6 +190,6 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let why = threads().await.unwrap_err().words;
     assert!(why.contains("isn't for that project"), "{why}");
     let commits = order::Commits { thread: two };
-    let gone = desk.ask(commits).await.unwrap_err();
+    let gone = outpost.ask(commits).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
 }

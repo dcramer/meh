@@ -5,7 +5,7 @@ use meh_link::{
     load::{LoadReport, MOMENT_MS, Moment, ThreadLoad, moment_of},
     shared::advanced::{Limit, TemporaryLimit},
 };
-use mehd::{desk::Tried, runner::Uses};
+use mehd::{outpost::Tried, runner::Uses};
 
 const GIB: u64 = 1 << 30;
 
@@ -35,8 +35,8 @@ pub async fn leaves(remote: &Remote, news: &mut Stream<News>, index: &mut Index)
 }
 
 pub fn comes_back(remote: &mut Remote) {
-    let (client, desk) = (remote.client.clone(), remote.desk.clone());
-    let linked = link::stay_linked(client, desk, Default::default(), |_| {});
+    let (client, outpost) = (remote.client.clone(), remote.outpost.clone());
+    let linked = link::stay_linked(client, outpost, Default::default(), |_| {});
     remote.link = tokio::spawn(linked);
 }
 
@@ -58,11 +58,11 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
         agents_bytes: GIB,
         ..Own::default()
     };
-    remote.desk.set_load(load.clone());
+    remote.outpost.set_load(load.clone());
     remote
-        .desk
+        .outpost
         .has_measured_folders([(thread, Taken::by_a_worktree(12 * GIB))].into(), own);
-    remote.desk.has_measured(at[0], &load, uses(9 * GIB));
+    remote.outpost.has_measured(at[0], &load, uses(9 * GIB));
     let first = until_moments(&remote, &at[..1]).await;
     let its = |memory_bytes| ThreadLoad {
         thread,
@@ -85,7 +85,7 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
     leaves(&remote, &mut news, &mut index).await;
     assert_eq!(load_of(&remote.app, worker).await, first);
     for (at, gib) in [(at[1], 5), (at[2], 6), (at[3], 7)] {
-        remote.desk.has_measured(at, &load, uses(gib * GIB));
+        remote.outpost.has_measured(at, &load, uses(gib * GIB));
     }
     comes_back(&mut remote);
     let all = until_moments(&remote, &at).await;
@@ -102,13 +102,13 @@ async fn what_a_thread_uses_goes_once_its_deleted() {
     let remote = remote().await;
     remote.ready().await;
     let (thread, load) = (remote.start("hello").await, nearly_out_of_memory());
-    settled(remote.desk.worker()).await;
-    remote.desk.set_load(load.clone());
+    settled(remote.outpost.worker()).await;
+    remote.outpost.set_load(load.clone());
     remote
-        .desk
+        .outpost
         .has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into(), Own::default());
     remote
-        .desk
+        .outpost
         .has_measured(now_ms(), &load, of_memory([(thread, GIB)].into()));
     let uses = async || {
         let threads = load_of(&remote.app, remote.worker).await.threads;
@@ -117,7 +117,7 @@ async fn what_a_thread_uses_goes_once_its_deleted() {
             .map(|it| (it.memory_bytes, it.taken.all_bytes()))
     };
     meh_testing::until(uses, |uses| *uses == Some((GIB, GIB))).await;
-    remote.desk.worker().delete(thread).await.unwrap();
+    remote.outpost.worker().delete(thread).await.unwrap();
     meh_testing::until(uses, Option::is_none).await;
 }
 
@@ -135,7 +135,7 @@ async fn a_phone_can_ask_how_busy_a_device_was_and_another_device_cant() {
 async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
-    let (worker, desk) = (remote.desk.worker(), &remote.desk);
+    let (worker, outpost) = (remote.outpost.worker(), &remote.outpost);
     let mut threads = vec![];
     for text in ["Fix the race", "Write tests", "Try pnpm"] {
         let thread = remote.start(text).await;
@@ -148,18 +148,21 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
     }
     settled(worker).await;
     const GB: u64 = 1_000_000_000;
-    desk.has_measured_folders(
+    outpost.has_measured_folders(
         threads
             .iter()
             .map(|it| (*it, Taken::by_a_worktree(2 * GB)))
             .collect(),
         Own::default(),
     );
-    desk.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
+    outpost.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
     let hours_later = now_ms() + 2 * 60 * 60 * 1000;
     let removed = async || {
         let mut tried = Tried::default();
-        desk.clean_worktrees(&mut tried, hours_later).await.unwrap();
+        outpost
+            .clean_worktrees(&mut tried, hours_later)
+            .await
+            .unwrap();
         let is_removed = |thread: &ThreadId| worker.local(*thread).unwrap().removed;
         threads.iter().map(is_removed).collect::<Vec<_>>()
     };
@@ -189,7 +192,7 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
 async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
-    let (worker, desk) = (remote.desk.worker(), &remote.desk);
+    let (worker, outpost) = (remote.outpost.worker(), &remote.outpost);
     let thread = remote.start("Fix the race").await;
     let finished = |index: &Index| {
         let listed = index.threads.get(&thread);
@@ -197,16 +200,16 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     };
     until(&mut news, &mut index, finished).await;
     settled(worker).await;
-    desk.set_load(nearly_out_of_memory());
-    desk.has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into(), Own::default());
-    desk.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
+    outpost.set_load(nearly_out_of_memory());
+    outpost.has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into(), Own::default());
+    outpost.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
     let folder = worker.habitat(thread).unwrap().runs_in();
     let edited = folder.join("notes.txt");
     std::fs::write(&edited, "by hand").unwrap();
     let is_removed_in = async |hours: u64| {
         let later = now_ms() + hours * 60 * 60 * 1000;
         let mut tried = Tried::default();
-        desk.clean_worktrees(&mut tried, later).await.unwrap();
+        outpost.clean_worktrees(&mut tried, later).await.unwrap();
         worker.local(thread).unwrap().removed
     };
     let in_a_day = std::time::SystemTime::now() + std::time::Duration::from_secs(24 * 60 * 60);
@@ -232,7 +235,7 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     meh_testing::until(async || edited.exists(), |it| *it).await;
     let is_back = async || !worker.local(thread).unwrap().removed;
     meh_testing::until(is_back, |it| *it).await;
-    desk.note_what_came_back().unwrap();
+    outpost.note_what_came_back().unwrap();
     meh_testing::until(report, |it| it.cleaned[0].came_back).await;
 }
 
@@ -240,7 +243,7 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
 async fn a_pinned_threads_worktree_stays_until_its_archived_and_then_always_goes() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
-    let (worker, desk) = (remote.desk.worker(), &remote.desk);
+    let (worker, outpost) = (remote.outpost.worker(), &remote.outpost);
     let thread = remote.start("Fix the race").await;
     let finished = |index: &Index| {
         let listed = index.threads.get(&thread);
@@ -257,7 +260,8 @@ async fn a_pinned_threads_worktree_stays_until_its_archived_and_then_always_goes
     std::fs::write(nested.join("file"), "can't be saved").unwrap();
     let is_removed_in = async |minutes: u64| {
         let later = now_ms() + minutes * 60 * 1000;
-        desk.clean_worktrees(&mut Tried::default(), later)
+        outpost
+            .clean_worktrees(&mut Tried::default(), later)
             .await
             .unwrap();
         worker.local(thread).unwrap().removed

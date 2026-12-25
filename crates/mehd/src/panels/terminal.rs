@@ -27,16 +27,19 @@ impl Panel for Terminal {
 
     fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
-            let Context { desk, thread, .. } = context;
-            let local = desk.worker().local(thread).map_err(say)?;
-            let has_expired = desk.worker().summary(thread).map_err(say)?.has_expired();
+            let Context {
+                outpost, thread, ..
+            } = context;
+            let local = outpost.worker().local(thread).map_err(say)?;
+            let has_expired = outpost.worker().summary(thread).map_err(say)?.has_expired();
             if local.removed || has_expired {
                 return Ok(show(View::no_folder()));
             }
             let id = terminal_of(thread);
-            let environment = desk.environment(thread, local.port);
-            let habitat = desk.worker().habitat_of(thread, &local);
-            desk.runtime()
+            let environment = outpost.environment(thread, local.port);
+            let habitat = outpost.worker().habitat_of(thread, &local);
+            outpost
+                .runtime()
                 .start_terminal(TerminalSpec {
                     id: id.clone(),
                     command: vec![],
@@ -50,12 +53,12 @@ impl Panel for Terminal {
 
     fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, Failure> {
         Box::pin(async move {
-            let local = context.desk.worker().local(context.thread);
+            let local = context.outpost.worker().local(context.thread);
             if local.map_err(say)?.removed {
                 return Ok(View::no_folder().in_words());
             }
             let id = terminal_of(context.thread);
-            let replay = context.desk.runtime().replay_terminal(&id).await?;
+            let replay = context.outpost.runtime().replay_terminal(&id).await?;
             let Some(replay) = replay else {
                 return Ok("No shell is running here".to_owned());
             };

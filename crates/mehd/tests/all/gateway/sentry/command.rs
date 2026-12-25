@@ -41,7 +41,7 @@ impl Runs {
         remote.net.works();
         remote.ready().await;
         remote.signs_in_to(&sentry).await;
-        let is_signed_in = async || remote.desk.state().drawn_for(SENTRY.parse().unwrap());
+        let is_signed_in = async || remote.outpost.state().drawn_for(SENTRY.parse().unwrap());
         meh_testing::until(is_signed_in, Option::is_some).await;
         let its = Commanding::begins(remote, SENTRY, program, "sentry-access").await;
         Self { sentry, its }

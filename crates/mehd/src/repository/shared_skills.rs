@@ -1,6 +1,6 @@
 use super::SKILL;
 use crate::{
-    adapter::skills::BY_ITSELF, desk::last_used, harness::on_device, home::Home, packs::sum_of,
+    adapter::skills::BY_ITSELF, harness::on_device, home::Home, outpost::last_used, packs::sum_of,
 };
 use meh_proto::profile::Harness;
 use std::{

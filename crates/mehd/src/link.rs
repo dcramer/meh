@@ -1,6 +1,6 @@
 use crate::{
-    desk::{Desk, Refused, Session},
     gateway::{Gateway, Orders},
+    outpost::{Outpost, Refused, Session},
     update::Updates,
     way::Way,
 };
@@ -53,17 +53,17 @@ async fn follow_orders(session: Session, mut orders: mpsc::Receiver<Order>) {
 #[derive(Clone)]
 pub struct Here {
     pub gateway: Gateway,
-    desk: Desk,
+    outpost: Outpost,
     joined: Arc<Mutex<Option<(u64, Orders)>>>,
 }
 
 impl Here {
-    pub fn joins(gateway: Gateway, desk: Desk) -> Self {
-        desk.reach_through(Way::Here(gateway.clone()));
+    pub fn joins(gateway: Gateway, outpost: Outpost) -> Self {
+        outpost.reach_through(Way::Here(gateway.clone()));
         let joined = gateway.link(gateway.id());
         Self {
             gateway,
-            desk,
+            outpost,
             joined: Arc::new(Mutex::new(Some(joined))),
         }
     }
@@ -75,12 +75,12 @@ impl Here {
 }
 
 pub async fn stay_here(here: Here) {
-    let (gateway, desk) = (&here.gateway, &here.desk);
+    let (gateway, outpost) = (&here.gateway, &here.outpost);
     let mut patience = Patience::of_a_device();
     loop {
         let (link, orders) = here.link();
         patience.connected();
-        let (session, mut reports) = desk.open(Some(THREADS_AT_ONCE)).await;
+        let (session, mut reports) = outpost.open(Some(THREADS_AT_ONCE)).await;
         let mut following = JoinSet::new();
         following.spawn(follow_orders(session.clone(), orders));
         let report = async {
@@ -119,18 +119,18 @@ fn is_what_any_build_would_hear(error: &ClientError) -> bool {
 
 pub async fn stay_linked(
     client: Client,
-    desk: Desk,
+    outpost: Outpost,
     updates: Updates,
     found: impl Fn(Vec<String>) + Sync,
 ) -> Moved {
-    desk.reach_through(Way::There(client.clone()));
+    outpost.reach_through(Way::There(client.clone()));
     let mut patience = Patience::of_a_device();
     let mut last_error = String::new();
     loop {
         let mut linked = false;
         let ended = link(
             &client,
-            &desk,
+            &outpost,
             &updates,
             &found,
             (&mut linked, &mut patience),
@@ -149,11 +149,11 @@ pub async fn stay_linked(
                     tracing::warn!("the gateway refused this device: {message}");
                     last_error = message;
                 }
-                desk.was_refused(Some(Refused {
+                outpost.was_refused(Some(Refused {
                     code,
                     message: last_error.clone(),
                 }));
-                desk.forget_lent();
+                outpost.forget_lent();
                 let again = match code {
                     ErrorCode::Suspended => SUSPENDED_RETRY,
                     _ => REMOVED_RETRY,
@@ -164,7 +164,7 @@ pub async fn stay_linked(
             Err(ClientError::Moved(to)) => return *to,
             Err(error) => error.to_string(),
         };
-        desk.was_refused(None);
+        outpost.was_refused(None);
         if linked || error != last_error {
             tracing::warn!("exception.message" = %error, "lost the gateway, trying again");
             last_error = error;
@@ -178,7 +178,7 @@ pub async fn stay_linked(
 
 async fn link(
     client: &Client,
-    desk: &Desk,
+    outpost: &Outpost,
     updates: &Updates,
     found: &(impl Fn(Vec<String>) + Sync),
     (linked, patience): (&mut bool, &mut Patience),
@@ -191,10 +191,10 @@ async fn link(
     } = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
     *linked = true;
     patience.connected();
-    desk.was_refused(None);
+    outpost.was_refused(None);
     tracing::info!("linked to the gateway");
     meh_telemetry::happened("reach the gateway").tell();
-    let (session, mut reports) = desk.open(threads_at_once).await;
+    let (session, mut reports) = outpost.open(threads_at_once).await;
     let report = async {
         while let Some(reports) = batch(&mut reports).await {
             let says_hello = reports.iter().any(is_hello);

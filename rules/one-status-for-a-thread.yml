@@ -13,7 +13,7 @@ files:
   - 'crates/mehd/src/cli/**'
   - 'crates/mehd/src/gateway/**'
   - 'crates/mehd/src/tools.rs'
-  - 'crates/mehd/src/desk/waits.rs'
+  - 'crates/mehd/src/outpost/waits.rs'
 rule:
   any:
     - kind: call_expression

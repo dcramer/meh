@@ -71,23 +71,23 @@ impl Panel for PullRequest {
     }
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
-        if context.desk.worker().is_chat(context.thread)
-            || context.desk.worker().is_folder(context.thread)
-            || context.desk.uses_github().is_err()
+        if context.outpost.worker().is_chat(context.thread)
+            || context.outpost.worker().is_folder(context.thread)
+            || context.outpost.uses_github().is_err()
         {
             return None;
         }
-        let summary = context.desk.worker().summary(context.thread).ok();
+        let summary = context.outpost.worker().summary(context.thread).ok();
         let leading = summary.as_ref().and_then(|summary| summary.pr.as_ref());
-        let pr = leading.and_then(|pr| context.desk.known_pr(context.thread, pr));
+        let pr = leading.and_then(|pr| context.outpost.known_pr(context.thread, pr));
         let is_running = summary.as_ref().is_some_and(|it| it.now().is_running());
         let mut all = summary.iter().flat_map(|it| it.pull_requests());
         let has_several = all.nth(1).is_some();
         let next = match &pr {
-            _ if not_signed_in(&context.desk.state()).is_some() => None,
+            _ if not_signed_in(&context.outpost.state()).is_some() => None,
             Some(pr) => next(pr, is_running),
             None if leading.is_some() => None,
-            None => (!is_running && context.desk.repository_of(context.thread).is_some())
+            None => (!is_running && context.outpost.repository_of(context.thread).is_some())
                 .then(|| Button::new("Open a pull request", json!(Tell::Open))),
         };
         Some(Tab {
@@ -107,7 +107,7 @@ impl Panel for PullRequest {
             if has_done_it {
                 perform(&context, serde_json::from_value(action).map_err(say)?).await?;
             }
-            context.desk.look_for_pushes(vec![context.thread]).await;
+            context.outpost.look_for_pushes(vec![context.thread]).await;
             let view = overview(&context).await;
             match view {
                 Err(why) if has_done_it => Ok(show(View::nothing_since(
@@ -224,13 +224,13 @@ fn to_not_merge(pr: &PrDetail, label: &str) -> Button {
 
 async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
     let Context {
-        desk,
+        outpost,
         thread,
         device,
         ..
     } = *context;
     let which = || {
-        let summary = desk.worker().summary(thread).map_err(say)?;
+        let summary = outpost.worker().summary(thread).map_err(say)?;
         let mut its = summary.pull_requests();
         let pr = match (&asked.pr, its.next(), its.next()) {
             (Some(id), ..) => summary.pull_request(id),
@@ -239,7 +239,7 @@ async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
         };
         let pr = pr.ok_or("this thread has no such pull request")?;
         let id = pr.id().ok_or("this thread has no such pull request")?;
-        Ok((id, desk.known_pr(thread, pr)))
+        Ok((id, outpost.known_pr(thread, pr)))
     };
     let known = || {
         let (_, known) = which()?;
@@ -247,7 +247,10 @@ async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
     };
     let text = match asked.what {
         Action::Change(change) => {
-            return desk.change_pr(thread, which()?.0, change).await.map(drop);
+            return outpost
+                .change_pr(thread, which()?.0, change)
+                .await
+                .map(drop);
         }
         Action::Tell(Tell::Open) => OPEN.to_owned(),
         Action::Tell(Tell::Fix { ref comment }) => {
@@ -257,7 +260,9 @@ async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
         }
         Action::Tell(Tell::FixIt) => fix_it(&known()?).ok_or("there's nothing left to fix")?,
     };
-    let sent = desk.worker().send(thread, vec![Block::text(text)], device);
+    let sent = outpost
+        .worker()
+        .send(thread, vec![Block::text(text)], device);
     sent.await.map_err(say)?;
     Ok(())
 }
@@ -343,13 +348,16 @@ fn not_signed_in(settings: &State) -> Option<View> {
 
 async fn overview(context: &Context<'_>) -> Result<Shown, Failure> {
     let Context {
-        desk, thread, at, ..
+        outpost,
+        thread,
+        at,
+        ..
     } = context;
-    desk.uses_github()?;
-    if let Some(view) = not_signed_in(&desk.state()) {
+    outpost.uses_github()?;
+    if let Some(view) = not_signed_in(&outpost.state()) {
         return Ok(show(view));
     }
-    let summary = desk.worker().summary(*thread).map_err(say)?;
+    let summary = outpost.worker().summary(*thread).map_err(say)?;
     let all: Vec<_> = summary.pull_requests().collect();
     let looks_at = At::deserialize(at).unwrap_or_default();
     let chosen = looks_at.pr.and_then(|id| summary.pull_request(&id));
@@ -359,15 +367,15 @@ async fn overview(context: &Context<'_>) -> Result<Shown, Failure> {
         }
         (Some(pr), _) => pr,
         (None, [_, _, ..]) if looks_at.all => {
-            return Ok(show(listed(&all, &desk.known_prs(*thread))));
+            return Ok(show(listed(&all, &outpost.known_prs(*thread))));
         }
         (None, [leading, ..]) => leading,
     };
     let id = pr.id().ok_or("this thread has no such pull request")?;
     let Known {
         is: pr, trouble, ..
-    } = desk.read_pr(*thread, id).await?;
-    let after_ms = desk.archives_after(*thread).await?;
+    } = outpost.read_pr(*thread, id).await?;
+    let after_ms = outpost.archives_after(*thread).await?;
     let view = PullRequestView {
         trouble,
         ..pull_request(&pr, after_ms)

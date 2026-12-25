@@ -14,7 +14,7 @@ pub enum Restarts {
 
 pub struct Office {
     pub remote: Remote,
-    pub own: Desk,
+    pub own: Outpost,
     own_link: JoinHandle<()>,
     pub parent: ThreadId,
     its_link: JoinHandle<()>,
@@ -26,14 +26,14 @@ fn is_about_a_thread(order: &Order) -> bool {
 
 async fn stays_linked(
     gateway: Gateway,
-    desk: Desk,
+    outpost: Outpost,
     worker: DeviceId,
     loses_answers: bool,
     is_back: oneshot::Sender<()>,
 ) {
     let mut is_back = Some(is_back);
     let (link, mut orders) = gateway.link(worker);
-    let (session, mut reports) = desk.open(None).await;
+    let (session, mut reports) = outpost.open(None).await;
     let mut lost = vec![];
     loop {
         tokio::select! {
@@ -68,7 +68,7 @@ impl Office {
         let remote = remote().await;
         let _ = remote.ready().await;
         let gateway = remote.net.gateway.clone();
-        let own = remote.net.desk(gateway.id(), "own");
+        let own = remote.net.outpost(gateway.id(), "own");
         let own_link = tokio::spawn(link::stay_here(link::Here::joins(
             gateway.clone(),
             own.clone(),
@@ -108,9 +108,9 @@ impl Office {
 
     pub async fn links(&mut self, gateway: Gateway, loses_answers: bool) {
         ends(&mut self.its_link).await;
-        let (desk, worker) = (self.remote.desk.clone(), self.remote.worker);
+        let (outpost, worker) = (self.remote.outpost.clone(), self.remote.worker);
         let (says_it, is_back) = oneshot::channel();
-        let linked = stays_linked(gateway, desk, worker, loses_answers, says_it);
+        let linked = stays_linked(gateway, outpost, worker, loses_answers, says_it);
         self.its_link = tokio::spawn(linked);
         soon(is_back).await.unwrap();
     }
@@ -125,8 +125,8 @@ impl Office {
         })
     }
 
-    pub async fn restarts(&mut self, what: Restarts) -> Desk {
-        let there = self.remote.desk.clone();
+    pub async fn restarts(&mut self, what: Restarts) -> Outpost {
+        let there = self.remote.outpost.clone();
         let gateway = self.remote.net.gateway.clone();
         let (own, key) = (gateway.id(), gateway.key().clone());
         let gateway = match what {
@@ -152,8 +152,8 @@ impl Office {
     }
 }
 
-pub fn said(desk: &Desk, thread: ThreadId) -> Vec<String> {
-    let all = desk.worker().after(thread, 0, 1000).unwrap_or_default();
+pub fn said(outpost: &Outpost, thread: ThreadId) -> Vec<String> {
+    let all = outpost.worker().after(thread, 0, 1000).unwrap_or_default();
     let said = all.into_iter().filter_map(|event| match event.kind {
         EventKind::UserMessage { content, .. } => Some(format!("{content:?}")),
         _ => None,
@@ -161,8 +161,8 @@ pub fn said(desk: &Desk, thread: ThreadId) -> Vec<String> {
     said.collect()
 }
 
-pub async fn has_heard(desk: &Desk, thread: ThreadId, times: usize) {
-    let heard = async || said(desk, thread).len();
+pub async fn has_heard(outpost: &Outpost, thread: ThreadId, times: usize) {
+    let heard = async || said(outpost, thread).len();
     meh_testing::until(heard, |heard| *heard == times).await;
 }
 
@@ -170,7 +170,7 @@ pub async fn has_heard(desk: &Desk, thread: ThreadId, times: usize) {
 async fn a_subthread_starts_once_whoever_restarts_before_its_answer() {
     for restarts in [Restarts::Device, Restarts::Gateway, Restarts::Sender] {
         let mut office = Office::new().await;
-        let there = office.remote.desk.clone();
+        let there = office.remote.outpost.clone();
         let starting = office.uses("thread_start", json!({"prompt": TASK, "on": "gpu-01"}));
         let all = async || {
             there
@@ -196,7 +196,7 @@ async fn a_subthread_starts_once_whoever_restarts_before_its_answer() {
 async fn an_agents_message_is_heard_once_whoever_restarts_before_its_answer() {
     for restarts in [Restarts::Device, Restarts::Gateway, Restarts::Sender] {
         let mut office = Office::new().await;
-        let there = office.remote.desk.clone();
+        let there = office.remote.outpost.clone();
         let gateway = office.remote.net.gateway.clone();
         office.links(gateway.clone(), false).await;
         let start = office.uses("thread_start", json!({"prompt": TASK, "on": "gpu-01"}));
@@ -218,7 +218,7 @@ async fn an_agents_message_is_heard_once_whoever_restarts_before_its_answer() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_replayed_tool_call_starts_and_sends_once_after_the_sender_restarts_before_saving() {
     let mut office = Office::new().await;
-    let there = office.remote.desk.clone();
+    let there = office.remote.outpost.clone();
     let gateway = office.remote.net.gateway.clone();
     let start_id = ThreadId::made_at(crate::place::now_ms()).to_string();
     let start_ctx = mehd::runner::CallContext {

@@ -5,10 +5,10 @@ pub(crate) mod stepping_in;
 
 use crate::{
     config::{self, Before, Config, Role},
-    desk::Desk,
     gateway::{Gateway, GatewayError, empty_secrets},
     home::Home,
     log_error,
+    outpost::Outpost,
     ports::{self, PORTS},
     private,
     spare::why_not_written,
@@ -187,10 +187,10 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
     Ok(there(&addresses, config.name))
 }
 
-pub async fn take_over(desk: &Desk, take: TakeOver) -> Result<(), String> {
+pub async fn take_over(outpost: &Outpost, take: TakeOver) -> Result<(), String> {
     let _turn = Turn::to_move("this device").map_err(say)?;
     let TakeOver { to, size } = take;
-    let home = desk.home();
+    let home = outpost.home();
     let config = Config::load(home).map_err(say)?;
     let Role::Worker { paired, hosted } = config.role else {
         return Err("this device doesn't belong to that gateway".into());
@@ -201,19 +201,19 @@ pub async fn take_over(desk: &Desk, take: TakeOver) -> Result<(), String> {
     });
     let port = port.ok_or("it didn't say which port to use")?;
     not_on_trial(home)?;
-    if !desk.worker().hold_turns() {
+    if !outpost.worker().hold_turns() {
         return Err("a thread is running there. Wait for it, or stop it".into());
     }
     let held = HELD.lock().unwrap().take();
     let before = Before { paired, hosted };
     let becomes = async {
-        let database = brings(desk, size).await;
+        let database = brings(outpost, size).await;
         let database =
             database.map_err(|error| format!("couldn't get the gateway's data: {error}"))?;
         becomes_it(home, &to, port, before, database)
     };
     if let Err(error) = becomes.await {
-        desk.worker().let_turns();
+        outpost.worker().let_turns();
         return Err(error);
     }
     if let Some(mut held) = held {
@@ -224,10 +224,10 @@ pub async fn take_over(desk: &Desk, take: TakeOver) -> Result<(), String> {
     Ok(())
 }
 
-async fn brings(desk: &Desk, size: u64) -> Result<Carried, String> {
-    let way = desk.way().ok_or("it isn't linked to that gateway")?;
+async fn brings(outpost: &Outpost, size: u64) -> Result<Carried, String> {
+    let way = outpost.way().ok_or("it isn't linked to that gateway")?;
     let database = way.database().await?;
-    let received = Carried::received(&desk.home().0, Some(size), database).await;
+    let received = Carried::received(&outpost.home().0, Some(size), database).await;
     received.map_err(|error| why_not_written(&error))
 }
 
@@ -785,8 +785,8 @@ mod tests {
     #[tokio::test]
     async fn a_device_that_cant_keep_what_it_was_given_stays_a_worker() {
         let folder = meh_testing::Folder::new();
-        let desk = crate::no_agents::desk(&folder);
-        let home = desk.home();
+        let outpost = crate::no_agents::outpost(&folder);
+        let home = outpost.home();
         let config = save(home, |device| Role::Worker {
             paired: Box::new(paired(device, "atlas")),
             hosted: None,
@@ -805,10 +805,10 @@ mod tests {
             to: Box::new(to.clone()),
             size: 1,
         };
-        let refused = take_over(&desk, take).await.unwrap_err();
+        let refused = take_over(&outpost, take).await.unwrap_err();
         assert!(refused.starts_with("couldn't get"), "{refused}");
         assert_eq!(Config::load(home).unwrap(), config);
-        assert!(desk.worker().hold_turns(), "it lets turns begin again");
+        assert!(outpost.worker().hold_turns(), "it lets turns begin again");
 
         std::fs::create_dir_all(home.0.join("gateway.db/full")).unwrap();
         let database = Carried::empty(&home.0).unwrap();

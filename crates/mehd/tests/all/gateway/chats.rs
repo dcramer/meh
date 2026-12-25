@@ -31,7 +31,7 @@ async fn chats() -> Chats {
 
 impl Chats {
     fn worker(&self) -> &Worker {
-        self.remote.desk.worker()
+        self.remote.outpost.worker()
     }
 
     async fn start(&self, text: &str) -> (ThreadId, PathBuf) {
@@ -50,7 +50,7 @@ impl Chats {
 
     fn tools(&self) -> Arc<Tools> {
         let tools = Tools::new();
-        tools.connect(self.remote.desk.clone());
+        tools.connect(self.remote.outpost.clone());
         tools
     }
 
@@ -167,7 +167,7 @@ async fn an_archived_chats_files_are_saved_restored_and_then_forgotten() {
     assert_eq!(c.clean(chat, OnUnsaved::SaveSome).await, Cleanup::Removed);
     assert!(!folder.exists());
     was_made_yesterday(&repository);
-    c.remote.desk.clean_chats().await.unwrap();
+    c.remote.outpost.clean_chats().await.unwrap();
     assert!(repository.exists(), "its files can still come back");
 
     c.remote.send(chat, "Go on").await.unwrap();
@@ -178,12 +178,12 @@ async fn an_archived_chats_files_are_saved_restored_and_then_forgotten() {
     archive().await;
     assert_eq!(c.clean(chat, OnUnsaved::Save).await, Cleanup::Removed);
     worker.forget_folder(chat).await.unwrap();
-    c.remote.desk.clean_chats().await.unwrap();
+    c.remote.outpost.clean_chats().await.unwrap();
     assert!(repository.exists(), "it's only archived");
     let archived_at = worker.summary(chat).unwrap().archived_at_ms.unwrap();
     worker.expire(chat, archived_at).await.unwrap();
     worker.forget_folder(chat).await.unwrap();
-    c.remote.desk.clean_chats().await.unwrap();
+    c.remote.outpost.clean_chats().await.unwrap();
     assert!(!repository.exists());
 }
 
@@ -194,13 +194,13 @@ async fn a_deleted_chat_leaves_nothing_behind() {
     let repository = c.repository(chat);
     fs::write(folder.join("phones.csv"), "a,b").unwrap();
     c.worker().delete(chat).await.unwrap();
-    c.remote.desk.clean_chats().await.unwrap();
+    c.remote.outpost.clean_chats().await.unwrap();
     assert!(
         repository.exists(),
         "a new one may be of a chat that's starting"
     );
     was_made_yesterday(&repository);
-    c.remote.desk.clean_chats().await.unwrap();
+    c.remote.outpost.clean_chats().await.unwrap();
     assert!(!folder.exists() && !repository.exists());
 }
 

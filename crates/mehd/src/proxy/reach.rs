@@ -1,7 +1,7 @@
 use super::At;
 use crate::{
-    desk::Desk,
     mcp::{Answer, Client, Listed, Refusal, Token, skills},
+    outpost::Outpost,
     runner::Runtime,
 };
 use meh_link::api::mcp::AskConnector;
@@ -22,7 +22,7 @@ pub enum Reach {
 impl Reach {
     pub async fn request(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         at: &At,
         method: &str,
@@ -31,11 +31,12 @@ impl Reach {
         match self {
             Self::Ours(client) => client.request(method, params).await,
             Self::Runner { slot, .. } => {
-                desk.runtime()
+                outpost
+                    .runtime()
                     .local_server_request(slot, method, params)
                     .await
             }
-            Self::Gateways => ask(desk, thread, at, method, params).await,
+            Self::Gateways => ask(outpost, thread, at, method, params).await,
         }
     }
 
@@ -122,8 +123,8 @@ impl Reach {
     }
 }
 
-async fn ask(desk: &Desk, thread: ThreadId, at: &At, method: &str, params: Value) -> Answer {
-    let way = desk
+async fn ask(outpost: &Outpost, thread: ThreadId, at: &At, method: &str, params: Value) -> Answer {
+    let way = outpost
         .way()
         .ok_or("this device isn't connected to your gateway")?;
     let connector = at
@@ -134,17 +135,21 @@ async fn ask(desk: &Desk, thread: ThreadId, at: &At, method: &str, params: Value
     way.connector(asked, method, params).await
 }
 
-pub async fn learn(desk: &Desk, thread: ThreadId, at: &At) -> Result<(Value, Listed), Refusal> {
+pub async fn learn(
+    outpost: &Outpost,
+    thread: ThreadId,
+    at: &At,
+) -> Result<(Value, Listed), Refusal> {
     let (hello, mut listed) = tokio::try_join!(
-        ask(desk, thread, at, "initialize", json!({})),
-        ask(desk, thread, at, "tools/list", json!({})),
+        ask(outpost, thread, at, "initialize", json!({})),
+        ask(outpost, thread, at, "tools/list", json!({})),
     )?;
     let Value::Array(tools) = listed["tools"].take() else {
         return Err("the gateway didn't say which tools it has".into());
     };
     let mut its = skills::Listing::of_gateway(&hello);
     while let Some(params) = its.asks() {
-        its.hears(ask(desk, thread, at, skills::LIST, params).await);
+        its.hears(ask(outpost, thread, at, skills::LIST, params).await);
     }
     let listed = Listed {
         tools,

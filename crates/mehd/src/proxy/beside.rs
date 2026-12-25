@@ -1,8 +1,8 @@
 use crate::{
     connectors::{Runs, Serving},
-    desk::Desk,
     habitat::{Taken, Wants},
     mcp::Refusal,
+    outpost::Outpost,
     words::say,
 };
 use meh_proto::id::ThreadId;
@@ -32,7 +32,7 @@ fn given<'a>(params: &'a mut Value, name: &str) -> Result<Option<&'a mut String>
 }
 
 pub async fn prepare(
-    desk: &Desk,
+    outpost: &Outpost,
     thread: ThreadId,
     (serving, tool): (&Serving, &Value),
     mut params: Value,
@@ -46,14 +46,14 @@ pub async fn prepare(
             let Some(path) = given(&mut params, &name)? else {
                 continue;
             };
-            let its = desk.take_out(thread, path, Wants::AN_APP).await?;
+            let its = outpost.take_out(thread, path, Wants::AN_APP).await?;
             let its = its.map_err(|why| why.about(path))?;
             *path = its.path().to_string_lossy().into_owned();
             taken.push(its);
         }
         for name in addresses {
             if let Some(address) = given(&mut params, &name)? {
-                desk.may_open(thread, address).await?;
+                outpost.may_open(thread, address).await?;
             }
         }
     }

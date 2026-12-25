@@ -1,12 +1,12 @@
 use crate::{
     connectors::{Learned, Runs, Serving, Source},
-    desk::Desk,
-    desk::extensions::{FOR, WORKTREE_NAME},
     log_error,
     mcp::{
         self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words,
         skills::{Found, GET, LookUps, are_served},
     },
+    outpost::Outpost,
+    outpost::extensions::{FOR, WORKTREE_NAME},
     processes, rpc,
     runner::{
         LocalServerSpec, Runtime, ServerInventory, StartedLocalServer,
@@ -108,7 +108,12 @@ pub struct Setup {
 }
 
 impl Setup {
-    async fn starts(&self, desk: &Desk, thread: ThreadId, run: Run) -> Result<mcp::Start, String> {
+    async fn starts(
+        &self,
+        outpost: &Outpost,
+        thread: ThreadId,
+        run: Run,
+    ) -> Result<mcp::Start, String> {
         let McpServer::Command { command, args, .. } = &self.serving.server else {
             return Err("not a local server".to_owned());
         };
@@ -125,7 +130,7 @@ impl Setup {
             run,
         };
         if let Source::Extension { id, mark } = &self.serving.source {
-            let ready = desk.get_ready(thread, id, mark).await?;
+            let ready = outpost.get_ready(thread, id, mark).await?;
             ready.fill(&mut start);
             let worktree = self.folder.file_name().unwrap_or_default();
             let told = [
@@ -141,16 +146,16 @@ impl Setup {
         Ok(start)
     }
 
-    async fn place(&self, desk: &Desk, thread: ThreadId, run: &Run) -> Result<Place, String> {
+    async fn place(&self, outpost: &Outpost, thread: ThreadId, run: &Run) -> Result<Place, String> {
         Ok(match &self.serving.server {
             McpServer::Command { .. } => {
-                Place::Program(self.starts(desk, thread, run.clone()).await?)
+                Place::Program(self.starts(outpost, thread, run.clone()).await?)
             }
             McpServer::Http { url, .. } => {
                 let hears = self
                     .serving
                     .connector_id()
-                    .map(|id| desk.hears_of_a_sign_in(id));
+                    .map(|id| outpost.hears_of_a_sign_in(id));
                 let address = mcp::Address {
                     url: url.clone(),
                     secrets: self.secrets.clone(),
@@ -167,11 +172,11 @@ impl Setup {
 
     async fn local_spec(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         slot: String,
     ) -> Result<LocalServerSpec, String> {
-        let start = self.starts(desk, thread, Run::default()).await?;
+        let start = self.starts(outpost, thread, Run::default()).await?;
         let screen_by = match &self.serving.source {
             Source::Extension { id, .. } => Some(id.to_string()),
             _ => None,
@@ -187,7 +192,7 @@ impl Setup {
             environment: start.environment,
             opens: start.opens,
             secret_values: self.secrets.values().cloned().collect(),
-            era: desk
+            era: outpost
                 .connectors()
                 .era(&self.serving)
                 .map(|era| format_era(era).to_owned()),
@@ -309,11 +314,16 @@ impl Proxy {
         }
     }
 
-    async fn server(&self, desk: &Desk, thread: ThreadId, at: &At) -> Result<Arc<Server>, Refusal> {
-        let looked = desk.look_at_what_is_tried(thread).await;
+    async fn server(
+        &self,
+        outpost: &Outpost,
+        thread: ThreadId,
+        at: &At,
+    ) -> Result<Arc<Server>, Refusal> {
+        let looked = outpost.look_at_what_is_tried(thread).await;
         log_error("couldn't look at what's being tried", looked);
-        let started = match desk.mcp_server(thread, at) {
-            Ok(setup) => self.start(desk, thread, setup).await,
+        let started = match outpost.mcp_server(thread, at) {
+            Ok(setup) => self.start(outpost, thread, setup).await,
             Err(why) => Err(why),
         };
         match started {
@@ -322,27 +332,28 @@ impl Proxy {
                 self.said.lock().unwrap().remove(&told);
                 Ok(server)
             }
-            Err(why) => Err(self.tell_why_its_missing(desk, thread, at, why).await),
+            Err(why) => Err(self.tell_why_its_missing(outpost, thread, at, why).await),
         }
     }
 
     async fn tell_why_its_missing(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         at: &At,
         why: Refusal,
     ) -> Refusal {
         if why.cause != Cause::NotLetIn {
-            return self.didnt_start(desk, thread, &at.name, &why).await;
+            return self.didnt_start(outpost, thread, &at.name, &why).await;
         }
-        self.tell_if_locked_out(desk, thread, at, Some(&why)).await;
+        self.tell_if_locked_out(outpost, thread, at, Some(&why))
+            .await;
         why
     }
 
     async fn didnt_start(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         name: &str,
         why: &Refusal,
@@ -354,14 +365,14 @@ impl Proxy {
         let before = self.said.lock().unwrap().insert(told, error.clone());
         if before.as_ref() != Some(&error) {
             let text = format!("{}.", seen::on_one_line(&error));
-            let _ = desk.worker().record(thread, EventKind::note(text)).await;
+            let _ = outpost.worker().record(thread, EventKind::note(text)).await;
         }
         error.into()
     }
 
     async fn start(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         mut setup: Setup,
     ) -> Result<Arc<Server>, Refusal> {
@@ -370,23 +381,23 @@ impl Proxy {
         let slot = self.slots.lock().unwrap().entry(key).or_default().clone();
         let mut slot = slot.lock().await;
         let is_an_extension = matches!(setup.serving.source, Source::Extension { .. });
-        if is_an_extension && !desk.serves(thread, &setup.serving) {
+        if is_an_extension && !outpost.serves(thread, &setup.serving) {
             return Err("it was removed or replaced".into());
         }
         if setup.serving.signs_in() {
-            (setup.secrets, setup.token, setup.signed_in_ms) = desk.lent_for(&setup.serving)?;
+            (setup.secrets, setup.token, setup.signed_in_ms) = outpost.lent_for(&setup.serving)?;
         }
         if let Some((was, server)) = slot.as_ref()
             && was.still_fits(&setup)
-            && !server.reach.is_closed(desk.runtime())
+            && !server.reach.is_closed(outpost.runtime())
         {
             server.reach.use_token(setup.token);
             return Ok(server.clone());
         }
         if let Some((_, before)) = slot.take() {
             let is_unused = Arc::strong_count(&before) == 1;
-            if is_unused || is_an_extension || before.reach.is_closed(desk.runtime()) {
-                before.reach.end(desk.runtime()).await;
+            if is_unused || is_an_extension || before.reach.is_closed(outpost.runtime()) {
+                before.reach.end(outpost.runtime()).await;
             }
         }
         let run = setup.run();
@@ -396,10 +407,10 @@ impl Proxy {
             if let Some(inv) = existing {
                 if inv.config_hash == config_hash
                     && !inv.is_closed
-                    && !desk.runtime().local_server_is_closed(&wire_slot)
+                    && !outpost.runtime().local_server_is_closed(&wire_slot)
                 {
                     if let Some(era) = parse_era(&inv.era) {
-                        desk.connectors().speaks(&setup.serving, era);
+                        outpost.connectors().speaks(&setup.serving, era);
                     }
                     let server = Arc::new(Server {
                         serving: setup.serving.clone(),
@@ -415,46 +426,50 @@ impl Proxy {
                     *slot = Some((setup, server.clone()));
                     return Ok(server);
                 }
-                let _ = desk.runtime().stop_local_server(&inv.slot).await;
+                let _ = outpost.runtime().stop_local_server(&inv.slot).await;
             }
             let server =
-                Arc::new(Server::start_in_runner(desk, thread, &setup, &run, wire_slot).await?);
+                Arc::new(Server::start_in_runner(outpost, thread, &setup, &run, wire_slot).await?);
             *slot = Some((setup, server.clone()));
             return Ok(server);
         }
-        let server = Arc::new(Server::start_direct(desk, thread, &setup, &run).await?);
+        let server = Arc::new(Server::start_direct(outpost, thread, &setup, &run).await?);
         *slot = Some((setup, server.clone()));
         Ok(server)
     }
 
-    fn running(&self, desk: &Desk, setup: &Setup, thread: ThreadId) -> Option<Arc<Server>> {
+    fn running(&self, outpost: &Outpost, setup: &Setup, thread: ThreadId) -> Option<Arc<Server>> {
         let key = SlotKey::of(&setup.serving, thread);
         let slot = self.slots.lock().unwrap().get(&key)?.clone();
         let slot = slot.try_lock().ok()?;
         let (was, server) = slot.as_ref()?;
-        (was.still_fits(setup) && !server.reach.is_closed(desk.runtime())).then(|| server.clone())
+        (was.still_fits(setup) && !server.reach.is_closed(outpost.runtime()))
+            .then(|| server.clone())
     }
 
-    fn known(&self, desk: &Desk, thread: ThreadId, at: &At) -> Option<(Learned, bool)> {
-        let setup = desk.mcp_server(thread, at).ok()?;
-        let learned = desk.connectors().learned(&setup.serving)?;
+    fn known(&self, outpost: &Outpost, thread: ThreadId, at: &At) -> Option<(Learned, bool)> {
+        let setup = outpost.mcp_server(thread, at).ok()?;
+        let learned = outpost.connectors().learned(&setup.serving)?;
         let changed = self
-            .running(desk, &setup, thread)
-            .is_some_and(|server| server.reach.tools_changed(desk.runtime()));
+            .running(outpost, &setup, thread)
+            .is_some_and(|server| server.reach.tools_changed(outpost.runtime()));
         let never_changes = matches!(setup.serving.source, Source::Extension { .. });
-        let is_old = learned.is_old() || desk.connectors().has_to_describe(&setup.serving);
+        let is_old = learned.is_old() || outpost.connectors().has_to_describe(&setup.serving);
         let is_current = !changed && (never_changes || !is_old);
         Some((learned, is_current))
     }
 
-    async fn look_up(desk: Desk, thread: ThreadId, at: At) -> Result<Learned, Refusal> {
-        let server = desk.proxy().server(&desk, thread, &at).await?;
-        let learned = server.learn(&desk, thread).await;
-        desk.proxy().end_if_unused(&desk, thread, server).await;
+    async fn look_up(outpost: Outpost, thread: ThreadId, at: At) -> Result<Learned, Refusal> {
+        let server = outpost.proxy().server(&outpost, thread, &at).await?;
+        let learned = server.learn(&outpost, thread).await;
+        outpost
+            .proxy()
+            .end_if_unused(&outpost, thread, server)
+            .await;
         learned
     }
 
-    async fn end_if_unused(&self, desk: &Desk, thread: ThreadId, server: Arc<Server>) {
+    async fn end_if_unused(&self, outpost: &Outpost, thread: ThreadId, server: Arc<Server>) {
         let key = SlotKey::of(&server.serving, thread);
         let SlotKey::Extension(..) = key else { return };
         let slot = self.slots.lock().unwrap().get(&key).cloned();
@@ -465,16 +480,21 @@ impl Proxy {
         let was_used = server.was_used.load(Ordering::Relaxed);
         if slot.as_ref().is_some_and(is_it) && only_ours_and_its && !was_used {
             *slot = None;
-            server.reach.end(desk.runtime()).await;
+            server.reach.end(outpost.runtime()).await;
         }
     }
 
-    async fn learned(&self, desk: &Desk, thread: ThreadId, at: &At) -> Result<Learned, Refusal> {
-        let known = self.known(desk, thread, at);
+    async fn learned(
+        &self,
+        outpost: &Outpost,
+        thread: ThreadId,
+        at: &At,
+    ) -> Result<Learned, Refusal> {
+        let known = self.known(outpost, thread, at);
         if let Some((learned, true)) = known {
             return Ok(learned);
         }
-        let looking = Self::look_up(desk.clone(), thread, at.clone());
+        let looking = Self::look_up(outpost.clone(), thread, at.clone());
         let carries_on_without_us = self.works(thread, looking);
         let Some((learned, _)) = known else {
             let looked = carries_on_without_us.await;
@@ -485,12 +505,17 @@ impl Proxy {
         Ok(looked.unwrap_or(learned))
     }
 
-    async fn shown(&self, desk: &Desk, thread: ThreadId, at: &At) -> Result<Arc<Shown>, Refusal> {
+    async fn shown(
+        &self,
+        outpost: &Outpost,
+        thread: ThreadId,
+        at: &At,
+    ) -> Result<Arc<Shown>, Refusal> {
         let key = (thread, at.name.clone());
         if let Some(shown) = self.shown.lock().unwrap().get(&key) {
             return Ok(shown.clone());
         }
-        let Learned { hello, tools, .. } = self.learned(desk, thread, at).await?;
+        let Learned { hello, tools, .. } = self.learned(outpost, thread, at).await?;
         let tools = tools.iter().map(as_objects::tool).collect();
         let new = Shown { hello, tools };
         let mut shown = self.shown.lock().unwrap();
@@ -510,17 +535,17 @@ impl Proxy {
             .retain(|(its, _), _| *its != thread);
     }
 
-    pub async fn look(&self, desk: &Desk, setup: &Setup) -> Result<ConnectorUse, String> {
-        self.checks.check(desk, setup).await
+    pub async fn look(&self, outpost: &Outpost, setup: &Setup) -> Result<ConnectorUse, String> {
+        self.checks.check(outpost, setup).await
     }
 
     pub async fn copy_of_a_skill(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         setup: &Setup,
         asked: &order::CopyOfSkill,
     ) -> Result<String, Failure> {
-        checks::copy_of_a_skill(desk, setup, asked).await
+        checks::copy_of_a_skill(outpost, setup, asked).await
     }
 
     fn works<T: Send + 'static>(
@@ -545,7 +570,7 @@ impl Proxy {
         });
     }
 
-    pub fn forget(&self, desk: &Desk, thread: ThreadId) {
+    pub fn forget(&self, outpost: &Outpost, thread: ThreadId) {
         self.stop_working(|its, _| its == thread);
         self.agent_starts(thread);
         self.slots
@@ -564,26 +589,26 @@ impl Proxy {
             .lock()
             .unwrap()
             .retain(|(its, _)| *its != thread);
-        let desk = desk.clone();
+        let outpost = outpost.clone();
         tokio::spawn(async move {
-            let _ = desk.runtime().stop_thread_servers(thread).await;
+            let _ = outpost.runtime().stop_thread_servers(thread).await;
         });
     }
 
-    pub fn end_replaced_extensions(&self, desk: &Desk) {
+    pub fn end_replaced_extensions(&self, outpost: &Outpost) {
         let slots = self.slots.lock().unwrap();
         let its_own = slots.iter().filter_map(|(key, slot)| match key {
             SlotKey::Extension(thread, _) => Some((*thread, slot.clone())),
             _ => None,
         });
         for (thread, slot) in its_own {
-            let desk = desk.clone();
+            let outpost = outpost.clone();
             tokio::spawn(async move {
                 let mut slot = slot.lock().await;
                 let still_serves =
-                    |(setup, _): &mut (Setup, _)| desk.serves(thread, &setup.serving);
+                    |(setup, _): &mut (Setup, _)| outpost.serves(thread, &setup.serving);
                 if let Some((_, server)) = slot.take_if(|held| !still_serves(held)) {
-                    server.reach.end(desk.runtime()).await;
+                    server.reach.end(outpost.runtime()).await;
                 }
             });
         }
@@ -599,7 +624,7 @@ impl Proxy {
                         let its = SlotKey::of(serving, thread).wire_id(serving.runs);
                         its.as_ref() == Some(slot)
                     };
-                    let still_on = desk.servers(thread).iter().any(is_its);
+                    let still_on = outpost.servers(thread).iter().any(is_its);
                     (!still_on).then(|| slot.clone())
                 })
                 .collect();
@@ -609,9 +634,9 @@ impl Proxy {
             gone
         };
         for slot in orphaned {
-            let desk = desk.clone();
+            let outpost = outpost.clone();
             tokio::spawn(async move {
-                let _ = desk.runtime().stop_local_server(&slot).await;
+                let _ = outpost.runtime().stop_local_server(&slot).await;
             });
         }
     }
@@ -662,21 +687,21 @@ impl Proxy {
 
     async fn request(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         at: &At,
         method: &str,
         params: Value,
     ) -> Answer {
-        let server = self.server(desk, thread, at).await?;
-        self.request_of(server, desk, thread, at, method, params)
+        let server = self.server(outpost, thread, at).await?;
+        self.request_of(server, outpost, thread, at, method, params)
             .await
     }
 
     async fn request_of(
         &self,
         server: Arc<Server>,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         at: &At,
         method: &str,
@@ -686,34 +711,37 @@ impl Proxy {
         server.was_used.store(true, Ordering::Relaxed);
         let asked = server
             .reach
-            .request(desk, thread, at, method, params.clone());
+            .request(outpost, thread, at, method, params.clone());
         let first = asked.await;
         if !first.as_ref().is_err_and(|why| why.wants_a_new_greeting) {
-            return server.heard(desk, first);
+            return server.heard(outpost, first);
         }
         let had = &server.serving.source;
-        let server = match self.server(desk, thread, at).await? {
+        let server = match self.server(outpost, thread, at).await? {
             same if same.serving.source == *had => same,
             _ => return Err("that server was just replaced. Try again".into()),
         };
-        let second = server.reach.request(desk, thread, at, method, params).await;
-        server.heard(desk, second)
+        let second = server
+            .reach
+            .request(outpost, thread, at, method, params)
+            .await;
+        server.heard(outpost, second)
     }
 
     pub async fn agent(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         name: &str,
         method: &str,
         params: Value,
     ) -> Answer {
-        Box::pin(self.agent_with_call(desk, thread, None, name, method, params)).await
+        Box::pin(self.agent_with_call(outpost, thread, None, name, method, params)).await
     }
 
     pub async fn agent_with_call(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         call_id: Option<&str>,
         name: &str,
@@ -723,28 +751,30 @@ impl Proxy {
         mcp::check(&params)?;
         if [CONNECTORS, CONNECTORS_BEFORE].contains(&name) {
             let called = (call_id, name);
-            return self.connectors(desk, thread, called, method, params).await;
+            return self
+                .connectors(outpost, thread, called, method, params)
+                .await;
         }
         let at = &At::called(name);
-        let serving = desk.serves_as(thread, at);
+        let serving = outpost.serves_as(thread, at);
         if serving.is_some_and(|its| At::of(&its).leads.is_some()) {
             return Err(format!("{name} is one of the {CONNECTORS}").into());
         }
         match method {
             "initialize" => {
-                let shown = self.shown(desk, thread, at).await?;
+                let shown = self.shown(outpost, thread, at).await?;
                 Ok(agents_side::greeting(&params, &shown.hello, name))
             }
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let shown = self.shown(desk, thread, at).await?;
+                let shown = self.shown(outpost, thread, at).await?;
                 let tools = shown.tools.iter().filter(|tool| is_for(tool, "model"));
                 let tools: Vec<_> = tools.collect();
                 Ok(json!({"tools": tools}))
             }
             "tools/call" => {
                 self.call_tool(
-                    desk,
+                    outpost,
                     thread,
                     ToolCall {
                         id: call_id,
@@ -757,7 +787,7 @@ impl Proxy {
                 .await
             }
             method if mcp::is_passed_on(method) => {
-                self.request(desk, thread, at, method, params).await
+                self.request(outpost, thread, at, method, params).await
             }
             _ => Err(unsupported(method)),
         }
@@ -765,7 +795,7 @@ impl Proxy {
 
     async fn tell_if_locked_out(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         at: &At,
         refused: Option<&Refusal>,
@@ -773,7 +803,7 @@ impl Proxy {
         let name = &at.name;
         let key = (thread, name.clone());
         let is_in_the_bell = |why: &Refusal| {
-            let serving = desk.serves_as(thread, at);
+            let serving = outpost.serves_as(thread, at);
             serving.is_some_and(|its| its.is_about_its_sign_in(why))
         };
         let refused = refused.filter(|why| why.cause == Cause::NotLetIn && !is_in_the_bell(why));
@@ -783,54 +813,54 @@ impl Proxy {
         };
         if self.locked_out.lock().unwrap().insert(key) {
             let text = format!("{name}: {}.", seen::on_one_line(&refused.message));
-            let _ = desk.worker().record(thread, EventKind::note(text)).await;
+            let _ = outpost.worker().record(thread, EventKind::note(text)).await;
         }
     }
 
     async fn call_tool(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         call: ToolCall<'_>,
         params: Value,
     ) -> Answer {
         let at = call.at.clone();
-        let answer = self.calls_tool(desk, thread, call, params).await;
+        let answer = self.calls_tool(outpost, thread, call, params).await;
         let refused = answer.as_ref().err();
-        self.tell_if_locked_out(desk, thread, &at, refused).await;
+        self.tell_if_locked_out(outpost, thread, &at, refused).await;
         answer
     }
 
     async fn dispatch(
         &self,
         server: &Arc<Server>,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         at: &At,
         tool: &Value,
         params: Value,
     ) -> Answer {
         let its = (&server.serving, tool);
-        let prepared = beside::prepare(desk, thread, its, params).await?;
+        let prepared = beside::prepare(outpost, thread, its, params).await?;
         let params = prepared.params.clone();
-        self.request_of(server.clone(), desk, thread, at, "tools/call", params)
+        self.request_of(server.clone(), outpost, thread, at, "tools/call", params)
             .await
     }
 
     async fn calls_tool(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         call: ToolCall<'_>,
         params: Value,
     ) -> Answer {
-        let server = self.server(desk, thread, call.at).await?;
+        let server = self.server(outpost, thread, call.at).await?;
         let tool = match call.tool {
             Some(tool) => tool.clone(),
-            None => server.tool(desk, thread, &params, "model").await?,
+            None => server.tool(outpost, thread, &params, "model").await?,
         };
         let result = self
-            .dispatch(&server, desk, thread, call.at, &tool, params.clone())
+            .dispatch(&server, outpost, thread, call.at, &tool, params.clone())
             .await;
         let mut result = as_objects::result(result?, &tool);
         let worked = result["isError"] != true;
@@ -841,13 +871,13 @@ impl Proxy {
             mark(&mut result);
         }
         if worked {
-            saves_answer(desk, thread, call.id, &result).await;
+            saves_answer(outpost, thread, call.id, &result).await;
         }
         let (Some(shows), Some(whole)) = (shows, whole) else {
             return Ok(result);
         };
         let from = card::From {
-            desk,
+            outpost,
             thread,
             at: call.at,
             server: &server,
@@ -861,14 +891,14 @@ impl Proxy {
                     id: id.to_owned(),
                     answer: result.clone(),
                 });
-                if let Err(error) = desk.worker().record_tool(thread, shown, saved).await {
-                    couldnt_show(desk, thread, call.at, &error.to_string()).await;
+                if let Err(error) = outpost.worker().record_tool(thread, shown, saved).await {
+                    couldnt_show(outpost, thread, call.at, &error.to_string()).await;
                 }
             }
-            Err(NotShown::Page(error)) => couldnt_show(desk, thread, call.at, &error).await,
+            Err(NotShown::Page(error)) => couldnt_show(outpost, thread, call.at, &error).await,
             Err(NotShown::Card(why)) => {
                 card::tells(&mut result, &format!("Its card wasn't shown: {why}."));
-                saves_answer(desk, thread, call.id, &result).await;
+                saves_answer(outpost, thread, call.id, &result).await;
             }
         }
         Ok(result)
@@ -876,18 +906,18 @@ impl Proxy {
 
     pub async fn app(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         at: (u64, usize),
         method: &str,
         params: Value,
         device: Option<DeviceId>,
     ) -> Result<Value, String> {
-        let (desk, method) = (desk.clone(), method.to_owned());
+        let (outpost, method) = (outpost.clone(), method.to_owned());
         let asks = async move {
-            let proxy = desk.proxy();
+            let proxy = outpost.proxy();
             proxy
-                .app_asks(&desk, thread, at, &method, params, device)
+                .app_asks(&outpost, thread, at, &method, params, device)
                 .await
         };
         let asked = self.works(thread, asks).await;
@@ -896,7 +926,7 @@ impl Proxy {
 
     async fn app_asks(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         (seq, index): (u64, usize),
         method: &str,
@@ -904,7 +934,7 @@ impl Proxy {
         device: Option<DeviceId>,
     ) -> Result<Value, String> {
         mcp::check(&params)?;
-        let worker = desk.worker();
+        let worker = outpost.worker();
         let say = |error: crate::worker::WorkerError| error.to_string();
         let event = worker
             .after(thread, seq.saturating_sub(1), 1)
@@ -925,7 +955,7 @@ impl Proxy {
             return Err("there's no app there".to_owned());
         };
         let at = At { name, leads };
-        let at = &match desk.serves_as(thread, &at) {
+        let at = &match outpost.serves_as(thread, &at) {
             Some(serving) => At::of(&serving),
             None => at,
         };
@@ -934,15 +964,15 @@ impl Proxy {
         }
         match method {
             "tools/call" => {
-                let server = self.server(desk, thread, at).await?;
-                let tool = server.tool(desk, thread, &params, "app").await?;
+                let server = self.server(outpost, thread, at).await?;
+                let tool = server.tool(outpost, thread, &params, "app").await?;
                 let result = self
-                    .dispatch(&server, desk, thread, at, &tool, params)
+                    .dispatch(&server, outpost, thread, at, &tool, params)
                     .await;
                 let result = result.map_err(Refusal::for_whoever_called)?;
                 Ok(as_objects::result(result, &tool))
             }
-            "resources/read" => Ok(self.request(desk, thread, at, method, params).await?),
+            "resources/read" => Ok(self.request(outpost, thread, at, method, params).await?),
             "ui/message" => {
                 let text = texts(&params["content"]);
                 if text.is_empty() {
@@ -982,7 +1012,7 @@ struct ToolCall<'a> {
     mark: Option<&'a (dyn Fn(&mut Value) + Sync)>,
 }
 
-async fn saves_answer(desk: &Desk, thread: ThreadId, id: Option<&str>, answer: &Value) {
+async fn saves_answer(outpost: &Outpost, thread: ThreadId, id: Option<&str>, answer: &Value) {
     let Some(id) = id else {
         return;
     };
@@ -990,16 +1020,16 @@ async fn saves_answer(desk: &Desk, thread: ThreadId, id: Option<&str>, answer: &
         id: id.to_owned(),
         answer: answer.clone(),
     };
-    let _ = desk.worker().save_tool_call(thread, call).await;
+    let _ = outpost.worker().save_tool_call(thread, call).await;
 }
 
-async fn couldnt_show(desk: &Desk, thread: ThreadId, at: &At, why: &str) {
+async fn couldnt_show(outpost: &Outpost, thread: ThreadId, at: &At, why: &str) {
     let text = format!(
         "Couldn't show {}'s app: {}",
         at.name,
         seen::on_one_line(why)
     );
-    let _ = desk.worker().record(thread, EventKind::note(text)).await;
+    let _ = outpost.worker().record(thread, EventKind::note(text)).await;
 }
 
 fn unsupported(method: &str) -> Refusal {
@@ -1067,7 +1097,7 @@ fn read_page(reply: &Value) -> Result<Page, String> {
 
 impl Server {
     async fn start_direct(
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         setup: &Setup,
         run: &Run,
@@ -1075,17 +1105,17 @@ impl Server {
         if setup.serving.is_a_service() {
             return Ok(Self::at(setup, Reach::Gateways, run));
         }
-        let known = desk.connectors().era(&setup.serving);
+        let known = outpost.connectors().era(&setup.serving);
         let started = async {
             let hidden = run.words.hidden();
-            let place = setup.place(desk, thread, run).await;
+            let place = setup.place(outpost, thread, run).await;
             let place = place.map_err(|why| hidden.out_of(&why))?;
             Client::connect(&place, hidden.clone(), known).await
         };
         let client = started
             .await
-            .map_err(|why| didnt_work(desk, &setup.serving, why))?;
-        desk.connectors().speaks(&setup.serving, client.era());
+            .map_err(|why| didnt_work(outpost, &setup.serving, why))?;
+        outpost.connectors().speaks(&setup.serving, client.era());
         Ok(Self::at(setup, Reach::Ours(Box::new(client)), run))
     }
 
@@ -1100,7 +1130,7 @@ impl Server {
     }
 
     async fn start_in_runner(
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         setup: &Setup,
         run: &Run,
@@ -1108,16 +1138,16 @@ impl Server {
     ) -> Result<Self, Refusal> {
         let hidden = run.words.hidden();
         let spec = setup
-            .local_spec(desk, thread, slot.clone())
+            .local_spec(outpost, thread, slot.clone())
             .await
-            .map_err(|why| didnt_work(desk, &setup.serving, hidden.out_of(&why).into()))?;
-        let StartedLocalServer { era, hello } = desk
+            .map_err(|why| didnt_work(outpost, &setup.serving, hidden.out_of(&why).into()))?;
+        let StartedLocalServer { era, hello } = outpost
             .runtime()
             .start_local_server(spec)
             .await
-            .map_err(|why| didnt_work(desk, &setup.serving, why))?;
+            .map_err(|why| didnt_work(outpost, &setup.serving, why))?;
         if let Some(era) = parse_era(&era) {
-            desk.connectors().speaks(&setup.serving, era);
+            outpost.connectors().speaks(&setup.serving, era);
         }
         Ok(Self::at(
             setup,
@@ -1130,7 +1160,7 @@ impl Server {
         ))
     }
 
-    fn heard(&self, desk: &Desk, answer: Answer) -> Answer {
+    fn heard(&self, outpost: &Outpost, answer: Answer) -> Answer {
         if self.serving.is_a_service() {
             return answer;
         }
@@ -1139,71 +1169,71 @@ impl Server {
             Err(why) => why.cause.says_it_works(),
         };
         match works {
-            Some(true) if desk.connectors().worked(&self.serving) => desk.tell_connectors(),
-            Some(false) => return answer.map_err(|why| self.didnt_work(desk, why)),
+            Some(true) if outpost.connectors().worked(&self.serving) => outpost.tell_connectors(),
+            Some(false) => return answer.map_err(|why| self.didnt_work(outpost, why)),
             _ => {}
         }
         answer
     }
 
-    fn didnt_work(&self, desk: &Desk, why: Refusal) -> Refusal {
-        didnt_work(desk, &self.serving, why)
+    fn didnt_work(&self, outpost: &Outpost, why: Refusal) -> Refusal {
+        didnt_work(outpost, &self.serving, why)
     }
 
-    async fn learn(&self, desk: &Desk, thread: ThreadId) -> Result<Learned, Refusal> {
-        self.learn_with(desk, thread, None).await
+    async fn learn(&self, outpost: &Outpost, thread: ThreadId) -> Result<Learned, Refusal> {
+        self.learn_with(outpost, thread, None).await
     }
 
-    fn addresses(&self, desk: &Desk, also: Option<&str>) -> BTreeSet<String> {
+    fn addresses(&self, outpost: &Outpost, also: Option<&str>) -> BTreeSet<String> {
         let Some(whose) = self.serving.whose() else {
             return BTreeSet::new();
         };
-        let mut all = desk.state().addresses_of(whose);
-        all.extend(desk.given_by(whose));
+        let mut all = outpost.state().addresses_of(whose);
+        all.extend(outpost.given_by(whose));
         all.extend(also.map(str::to_owned));
         all
     }
 
     async fn learn_with(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         also: Option<&str>,
     ) -> Result<Learned, Refusal> {
         if matches!(self.reach, Reach::Gateways) {
-            let (hello, listed) = reach::learn(desk, thread, &At::of(&self.serving)).await?;
+            let (hello, listed) = reach::learn(outpost, thread, &At::of(&self.serving)).await?;
             return Ok(Learned::new(&self.serving, &hello, listed, None));
         }
-        let listed = timeout(checks::LONGEST, self.reach.list_tools(desk.runtime())).await;
+        let listed = timeout(checks::LONGEST, self.reach.list_tools(outpost.runtime())).await;
         let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));
         let listed = listed.unwrap_or_else(too_long);
-        let mut listed = listed.map_err(|why| self.didnt_work(desk, why))?;
+        let mut listed = listed.map_err(|why| self.didnt_work(outpost, why))?;
         let hello = self.reach.hello().expect("local server has hello");
-        let addresses = self.addresses(desk, also);
+        let addresses = self.addresses(outpost, also);
         if !are_served(hello) {
             listed.skills = Some(Found::none_of(addresses));
         } else if !addresses.is_empty() {
-            let before = desk.connectors().learned(&self.serving);
+            let before = outpost.connectors().learned(&self.serving);
             let before = before.map(|its| its.found_skills()).unwrap_or_default();
             let mut its = LookUps::of(&addresses, listed.skills, before);
             let at = At::of(&self.serving);
             while let Some(uri) = its.asks() {
                 let asked = json!({"uri": uri});
-                let answer = self.reach.request(desk, thread, &at, GET, asked);
+                let answer = self.reach.request(outpost, thread, &at, GET, asked);
                 its.hears(&uri, answer).await;
             }
             listed.skills = Some(its.found());
         }
-        let learned = desk
+        let learned = outpost
             .connectors()
             .learn(&self.serving, hello, listed, self.words.hidden());
-        desk.tell_connectors();
+        outpost.tell_connectors();
         Ok(learned)
     }
 
     async fn tool(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         params: &Value,
         whom: &str,
@@ -1212,10 +1242,10 @@ impl Server {
             let mut tools = tools.into_iter();
             tools.find(|tool| tool["name"] == params["name"])
         };
-        let known = self.reach.known_tools(desk.runtime()).and_then(named);
+        let known = self.reach.known_tools(outpost.runtime()).and_then(named);
         let found = match known {
             Some(tool) => Some(tool),
-            None => named(self.learn(desk, thread).await?.tools),
+            None => named(self.learn(outpost, thread).await?.tools),
         };
         found.filter(|tool| is_for(tool, whom)).ok_or_else(|| {
             let name = params["name"].as_str().unwrap_or("that");
@@ -1225,7 +1255,7 @@ impl Server {
 
     async fn page(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         at: &At,
         uri: &str,
@@ -1234,28 +1264,28 @@ impl Server {
         if let Some(page) = known {
             return Ok(page);
         }
-        let page = read_page(&self.reads(desk, thread, at, uri).await?)?;
+        let page = read_page(&self.reads(outpost, thread, at, uri).await?)?;
         let mut pages = self.pages.lock().await;
         pages.insert(uri.to_owned(), page.clone());
         Ok(page)
     }
 
-    async fn reads(&self, desk: &Desk, thread: ThreadId, at: &At, uri: &str) -> Answer {
+    async fn reads(&self, outpost: &Outpost, thread: ThreadId, at: &At, uri: &str) -> Answer {
         let asked = json!({"uri": uri});
         let asked = self
             .reach
-            .request(desk, thread, at, "resources/read", asked);
+            .request(outpost, thread, at, "resources/read", asked);
         let answer = asked.await;
-        self.heard(desk, answer)
+        self.heard(outpost, answer)
     }
 }
 
-fn didnt_work(desk: &Desk, serving: &Serving, why: Refusal) -> Refusal {
+fn didnt_work(outpost: &Outpost, serving: &Serving, why: Refusal) -> Refusal {
     if why.cause == Cause::Ended {
         return why;
     }
-    if !serving.is_about_its_sign_in(&why) && desk.connectors().failed(serving, &why) {
-        desk.tell_connectors();
+    if !serving.is_about_its_sign_in(&why) && outpost.connectors().failed(serving, &why) {
+        outpost.tell_connectors();
     }
     if why.printed.is_empty() {
         return why;

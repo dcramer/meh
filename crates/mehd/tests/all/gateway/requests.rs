@@ -124,7 +124,7 @@ async fn what_an_app_changes_about_a_thread_and_its_usage_come_back() {
 async fn the_gateway_hears_what_a_threads_branch_is_called_now() {
     let remote = remote().await;
     remote.ready().await;
-    tokio::spawn(remote.desk.clone().follow());
+    tokio::spawn(remote.outpost.clone().follow());
     let thread = remote.start("one").await;
     let branch = async || {
         let index = remote.net.gateway.index();

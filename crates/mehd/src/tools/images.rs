@@ -1,5 +1,5 @@
 use crate::{
-    desk::{Desk, parcels::Contents},
+    outpost::{Outpost, parcels::Contents},
     problem::{self, Problem},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -15,14 +15,18 @@ pub struct Show {
     files: Vec<String>,
 }
 
-pub async fn shown(desk: &Desk, thread: ThreadId, show: &Show) -> problem::Result<Vec<Block>> {
+pub async fn shown(
+    outpost: &Outpost,
+    thread: ThreadId,
+    show: &Show,
+) -> problem::Result<Vec<Block>> {
     if show.files.is_empty() {
         return Err(Problem::usage("give at least one file"));
     }
     let mut all = vec![];
     for file in &show.files {
         all.push(block_of(
-            desk.read_file(thread, file, LARGEST_FILE as u64).await?,
+            outpost.read_file(thread, file, LARGEST_FILE as u64).await?,
         )?);
     }
     Ok(all)

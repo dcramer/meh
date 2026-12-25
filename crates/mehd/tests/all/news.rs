@@ -7,8 +7,8 @@ use meh_proto::{
 };
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply},
-    desk::Desk,
     home::Home,
+    outpost::Outpost,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
         Uses,
@@ -109,7 +109,7 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
     let store = Store::open(&dir.join("threads.db")).unwrap();
     let worker = Worker::start(store, office.clone(), office.clone()).unwrap();
     let home = Home(dir.to_path_buf());
-    let desk = Desk::new(
+    let outpost = Outpost::new(
         DeviceId::made_at(1),
         home,
         dir.join("user"),
@@ -118,7 +118,7 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
         office.clone(),
     )
     .unwrap();
-    let following = tokio::spawn(desk.follow());
+    let following = tokio::spawn(outpost.follow());
     let project = ProjectId::made_at(1);
     let start = |id: ThreadId, parent| NewThread {
         sandbox: None,

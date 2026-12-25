@@ -7,10 +7,10 @@ mod sidecar;
 
 use crate::{
     adapter::{Reply, agents::Programs},
-    desk::NO_GATEWAY,
     harness::{Source, on_device},
     home::Home,
     log_error,
+    outpost::NO_GATEWAY,
     patience::answer_within,
     private::replaces,
     runner::ProgramMatch,

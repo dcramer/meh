@@ -10,14 +10,14 @@ mod search;
 use crate::{
     adapter::Work,
     commands::{AskToRun, Run},
-    desk::{
-        Desk, On, Opened,
-        parcels::{Found, Sending, links},
-    },
     log_error,
     mcp::Refusal,
     names::{self, Named},
     new_thread, now_ms,
+    outpost::{
+        On, Opened, Outpost,
+        parcels::{Found, Sending, links},
+    },
     panels::reading,
     problem::{self, Exit, Problem},
     processes::Environment,
@@ -60,7 +60,7 @@ use tracing::Instrument;
 
 #[derive(Default)]
 pub struct Tools {
-    desk: OnceLock<Desk>,
+    outpost: OnceLock<Outpost>,
 }
 
 type Answer = problem::Result<String>;
@@ -221,12 +221,12 @@ impl Tools {
         Arc::default()
     }
 
-    pub fn connect(&self, desk: Desk) {
-        let _ = self.desk.set(desk);
+    pub fn connect(&self, outpost: Outpost) {
+        let _ = self.outpost.set(outpost);
     }
 
-    fn desk(&self) -> Result<&Desk, String> {
-        self.desk
+    fn outpost(&self) -> Result<&Outpost, String> {
+        self.outpost
             .get()
             .ok_or_else(|| "meh is still starting".to_owned())
     }
@@ -244,29 +244,29 @@ impl Tools {
         name: &str,
         arguments: Value,
     ) -> Answer {
-        let desk = self.desk()?;
-        let worker = desk.worker();
+        let outpost = self.outpost()?;
+        let worker = outpost.worker();
         let (name, mut arguments) = as_now(name, arguments).map_err(Problem::usage)?;
         let wanted = arguments["project"].as_str();
         let project = match name {
             "thread_send" | "thread_read" | "thread_search" | "thread_list" | "thread_start"
-            | "profile_list" | "device_list" => projects::looks_in(desk, thread, wanted)?,
+            | "profile_list" | "device_list" => projects::looks_in(outpost, thread, wanted)?,
             _ => worker.project(thread).map_err(say)?,
         };
-        name_threads(desk, thread, project, &mut arguments).await?;
+        name_threads(outpost, thread, project, &mut arguments).await?;
         match name {
-            "thread_start" => start(desk, thread, project, read(arguments)?, call_id).await,
-            "project_list" => projects::list(desk, thread).await,
-            "profile_list" => profiles::list(desk, thread, project).await,
-            "device_list" => devices::list(desk, project, arguments["tag"].as_str()).await,
+            "thread_start" => start(outpost, thread, project, read(arguments)?, call_id).await,
+            "project_list" => projects::list(outpost, thread).await,
+            "profile_list" => profiles::list(outpost, thread, project).await,
+            "device_list" => devices::list(outpost, project, arguments["tag"].as_str()).await,
             "thread_send" => {
                 let Send {
                     thread: to,
                     message,
                     files,
                 } = read(arguments)?;
-                let listed = find(desk, thread, project, to).await?;
-                let files = desk.find_files(thread, &files).await?;
+                let listed = find(outpost, thread, project, to).await?;
+                let files = outpost.find_files(thread, &files).await?;
                 let shown = links(&files)?;
                 let from = Sender {
                     thread,
@@ -277,7 +277,7 @@ impl Tools {
                     true => from.introduces(&message),
                     false => {
                         let can_answer = !listed.summary.is_sandboxed;
-                        from.introduces_from(&projects::name(desk, own), can_answer, &message)
+                        from.introduces_from(&projects::name(outpost, own), can_answer, &message)
                     }
                 };
                 let words = Block::text(words);
@@ -287,9 +287,9 @@ impl Tools {
                         .unwrap_or_else(|| MessageId::made_at(now_ms())),
                 );
                 let from = Some(from);
-                let reply = if listed.worker == desk.own() {
+                let reply = if listed.worker == outpost.own() {
                     let with = id.map(|id| id.to_string()).unwrap_or_default();
-                    let its = desk.share_files((to, desk.can_see(to)?), &with, &files)?;
+                    let its = outpost.share_files((to, outpost.can_see(to)?), &with, &files)?;
                     let content = its.into_iter().chain([words]).collect();
                     let said = Said {
                         id,
@@ -299,7 +299,7 @@ impl Tools {
                     worker.hear(to, said).await.map_err(say)?;
                     sent(worker.summary(to).map_err(say)?.waits_for_you)
                 } else {
-                    let sending = offer(desk, thread, project, files).await?;
+                    let sending = offer(outpost, thread, project, files).await?;
                     let command = ThreadCommand::Send {
                         id,
                         content: vec![words],
@@ -312,13 +312,13 @@ impl Tools {
                         command,
                         parcel: sending.as_ref().map(|its| its.parcel.clone()),
                     };
-                    let left = match desk.hears_once(to, listed.project).await {
-                        true => desk.ask_until_answered(asked).await?,
+                    let left = match outpost.hears_once(to, listed.project).await {
+                        true => outpost.ask_until_answered(asked).await?,
                         false if replayed => return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED)),
-                        false => desk.ask(asked).await?,
+                        false => outpost.ask(asked).await?,
                     };
                     match left.unwrap_or_default() {
-                        left if left.is_held => is_held(&desk.computer(&listed)),
+                        left if left.is_held => is_held(&outpost.computer(&listed)),
                         left => sent(left.waits_for_you),
                     }
                 };
@@ -354,7 +354,7 @@ impl Tools {
                     answer,
                     from,
                 };
-                let left = tell_as_thread(desk, to, command).await?;
+                let left = tell_as_thread(outpost, to, command).await?;
                 let reply = got_its("answer", left.waits_for_you);
                 if let Some(saved) = saved_call(call_id, &reply) {
                     let _ = worker.save_tool_call(thread, saved).await;
@@ -385,7 +385,7 @@ impl Tools {
                     (None, true) => (ThreadCommand::ArchiveAsThread { from }, "Archived."),
                     _ => return Err(Problem::usage("give either a title, or archive as true")),
                 };
-                tell_as_thread(desk, which, command).await?;
+                tell_as_thread(outpost, which, command).await?;
                 if let Some(saved) = saved_call(call_id, reply) {
                     let _ = worker.save_tool_call(thread, saved).await;
                 }
@@ -393,7 +393,9 @@ impl Tools {
             }
             "wait" => {
                 let arguments = with_minutes(arguments)?;
-                Ok(desk.begin_wait(thread, read(arguments)?, call_id).await?)
+                Ok(outpost
+                    .begin_wait(thread, read(arguments)?, call_id)
+                    .await?)
             }
             "thread_read" => {
                 let One {
@@ -402,16 +404,16 @@ impl Tools {
                     at,
                 } = read(arguments)?;
                 let limit = limit.unwrap_or(3).clamp(1, 20);
-                let listed = find(desk, thread, project, which).await?;
-                let said = if listed.worker == desk.own() {
+                let listed = find(outpost, thread, project, which).await?;
+                let said = if listed.worker == outpost.own() {
                     log_error(
                         "couldn't bring a thread's commits to another",
                         worker.brings_commits(which, thread).await,
                     );
-                    let said = describe(desk, which, limit, at).await?;
+                    let said = describe(outpost, which, limit, at).await?;
                     match listed.project == worker.project(thread).map_err(say)? {
                         true => said,
-                        false => format!("{said}\n\n{}", in_another(desk, &listed)),
+                        false => format!("{said}\n\n{}", in_another(outpost, &listed)),
                     }
                 } else {
                     let what = order::Describe {
@@ -419,8 +421,8 @@ impl Tools {
                         limit,
                         at,
                     };
-                    let said = desk.ask(what).await?;
-                    let work = work(desk, thread, which, &listed).await;
+                    let said = outpost.ask(what).await?;
+                    let work = work(outpost, thread, which, &listed).await;
                     format!("{said}\n\n{work}")
                 };
                 let read = EventKind::ThreadRead {
@@ -435,12 +437,12 @@ impl Tools {
             }
             "thread_search" => {
                 let Look { words, file } = read(arguments)?;
-                search(desk, thread, project, words, file).await
+                search(outpost, thread, project, words, file).await
             }
-            "thread_list" => list(desk, thread, project, arguments["scope"] == "project").await,
+            "thread_list" => list(outpost, thread, project, arguments["scope"] == "project").await,
             "thread_stop" => {
                 let One { thread: which, .. } = read(arguments)?;
-                let known = everyone(desk, thread, project).await?;
+                let known = everyone(outpost, thread, project).await?;
                 let mut below = known.all.iter();
                 let below = below.find(|it| it.id == which && known.family.contains(&which));
                 let Some(below) = below else {
@@ -450,10 +452,10 @@ impl Tools {
                     let problem = Problem::refused("you can only stop threads you started");
                     return Err(problem.hint("thread_list, to see them"));
                 };
-                if below.listed.worker == desk.own() {
+                if below.listed.worker == outpost.own() {
                     worker.stop_turn_for_a_thread(which).await.map_err(say)?;
                 } else {
-                    tell(desk, which, ThreadCommand::Stop).await?;
+                    tell(outpost, which, ThreadCommand::Stop).await?;
                 }
                 let reply = "Stopped.".to_owned();
                 let stopped = EventKind::ThreadStopped {
@@ -505,10 +507,10 @@ impl Tools {
                     .map_err(say)?;
                 Ok(reply)
             }
-            "plan_update" => plan::update(desk, thread, read(arguments)?, call_id).await,
-            "thread_offer" => plan::offer(desk, thread, read(arguments)?, call_id).await,
-            "thread_suggest" => plan::suggest(desk, thread, read(arguments)?, call_id).await,
-            "thread_unsuggest" => plan::unsuggest(desk, thread, read(arguments)?, call_id).await,
+            "plan_update" => plan::update(outpost, thread, read(arguments)?, call_id).await,
+            "thread_offer" => plan::offer(outpost, thread, read(arguments)?, call_id).await,
+            "thread_suggest" => plan::suggest(outpost, thread, read(arguments)?, call_id).await,
+            "thread_unsuggest" => plan::unsuggest(outpost, thread, read(arguments)?, call_id).await,
             "user_reply" => {
                 let text = arguments["message"].as_str().ok_or("message is missing")?;
                 if text.trim().is_empty() {
@@ -541,8 +543,8 @@ impl Tools {
             }
             "html_show" | "image_show" => {
                 let content = match name {
-                    "html_show" => vec![html::shown(desk, thread, read(arguments)?).await?],
-                    _ => images::shown(desk, thread, &read(arguments)?).await?,
+                    "html_show" => vec![html::shown(outpost, thread, read(arguments)?).await?],
+                    _ => images::shown(outpost, thread, &read(arguments)?).await?,
                 };
                 let by = "show".to_owned();
                 let reply = "Shown.".to_owned();
@@ -560,7 +562,8 @@ impl Tools {
                 let url = &arguments["url"];
                 let text = url.as_str().map_or_else(|| url.to_string(), str::to_owned);
                 let uri = page_address(&text).map_err(Problem::usage)?;
-                desk.may_open(thread, &uri)
+                outpost
+                    .may_open(thread, &uri)
                     .await
                     .map_err(Problem::refused)?;
                 let title = arguments["title"].as_str().map(str::trim);
@@ -583,18 +586,18 @@ impl Tools {
                     .map_err(say)?;
                 Ok(reply)
             }
-            "panel_list" => Ok(reading::list(desk, thread).await),
+            "panel_list" => Ok(reading::list(outpost, thread).await),
             "skill_load" => {
-                let loads = desk.proxy().load_skill(desk, thread, &arguments);
+                let loads = outpost.proxy().load_skill(outpost, thread, &arguments);
                 Ok(Box::pin(loads).await?)
             }
-            "skill_list" => Ok(Proxy::list_skills(desk, thread, &arguments)?),
+            "skill_list" => Ok(Proxy::list_skills(outpost, thread, &arguments)?),
             "extension_try" => {
                 if replayed {
                     return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
                 }
                 let folder = arguments["folder"].as_str().ok_or("folder is missing")?;
-                let reply = desk.try_extension(thread, folder).await?;
+                let reply = outpost.try_extension(thread, folder).await?;
                 if let Some(saved) = saved_call(call_id, &reply) {
                     let _ = worker.save_tool_call(thread, saved).await;
                 }
@@ -608,7 +611,7 @@ impl Tools {
             )),
             "pr_open" => {
                 let Open { title, body, ready } = read(arguments)?;
-                let (pr, opened) = desk.open_pr(thread, &title, &body, !ready).await?;
+                let (pr, opened) = outpost.open_pr(thread, &title, &body, !ready).await?;
                 let (number, url) = (pr.number, &pr.url);
                 let reply = match opened {
                     Opened::Now => format!("Opened #{number}: {url}"),
@@ -633,10 +636,10 @@ impl Tools {
                         let its = its.find(|pr| pr.number == number).cloned();
                         Some(its.ok_or(not_its)?)
                     }
-                    None => desk.pr_at_hand(thread).await?,
+                    None => outpost.pr_at_hand(thread).await?,
                 };
                 let id = pr.and_then(|pr| pr.id()).ok_or_else(none)?;
-                let pr = desk.read_pr(thread, id).await?;
+                let pr = outpost.read_pr(thread, id).await?;
                 Ok(serde_json::to_string_pretty(&pr).map_err(say)?)
             }
             _ => Err(Problem::usage(format!("meh has no tool called {name}"))),
@@ -651,15 +654,15 @@ impl Tools {
         name: &str,
         arguments: Value,
     ) -> problem::Result<Vec<Value>> {
-        let turn = self.desk().ok();
-        let turn = turn.and_then(|desk| desk.worker().traceparent(thread));
+        let turn = self.outpost().ok();
+        let turn = turn.and_then(|outpost| outpost.worker().traceparent(thread));
         let span = traced::mcp("server", "tools/call", Some(name), turn.as_deref());
         let run = async {
             if name == "panel_read" {
-                return reading::read(self.desk()?, thread, read(arguments)?).await;
+                return reading::read(self.outpost()?, thread, read(arguments)?).await;
             }
             if name == "html_check" {
-                return html::check(self.desk()?, thread, read(arguments)?).await;
+                return html::check(self.outpost()?, thread, read(arguments)?).await;
             }
             let run = self.run_with_call(thread, call_id, replayed, name, arguments);
             Ok(vec![in_text(&run.await?)])
@@ -681,19 +684,20 @@ impl HostCall for Arc<Tools> {
         method: String,
         params: Value,
     ) -> Work<Result<Value, Refusal>> {
-        let desk = self.desk().cloned();
+        let outpost = self.outpost().cloned();
         Box::pin(async move {
-            let desk = desk?;
+            let outpost = outpost?;
             if let Some(run_id) = context.run_id
                 && context.after_seq > 0
             {
-                desk.worker()
+                outpost
+                    .worker()
                     .wait_saved(thread, run_id, context.after_seq)
                     .await;
             }
             if method == "tools/call" {
                 if let Some(call_id) = context.call_id.as_deref()
-                    && let Ok(Some(saved)) = desk.worker().tool_call_answer(thread, call_id)
+                    && let Ok(Some(saved)) = outpost.worker().tool_call_answer(thread, call_id)
                 {
                     return Ok(saved);
                 }
@@ -703,15 +707,16 @@ impl HostCall for Arc<Tools> {
                     );
                 }
             }
-            if (context.replayed || context.after_attach) && !desk.reaches_gateway() {
-                desk.wait_until_linked(std::time::Duration::from_secs(5))
+            if (context.replayed || context.after_attach) && !outpost.reaches_gateway() {
+                outpost
+                    .wait_until_linked(std::time::Duration::from_secs(5))
                     .await;
             }
-            let turn = desk.worker().traceparent(thread);
+            let turn = outpost.worker().traceparent(thread);
             let tool = traced::tool_in(&method, &params);
             let span = traced::mcp("client", &method, tool, turn.as_deref());
-            let ask = desk.proxy().agent_with_call(
-                &desk,
+            let ask = outpost.proxy().agent_with_call(
+                &outpost,
                 thread,
                 context.call_id.as_deref(),
                 &name,
@@ -740,16 +745,17 @@ impl HostCall for Arc<Tools> {
     ) -> Work<Value> {
         let tools = self.clone();
         Box::pin(async move {
-            if let Ok(desk) = tools.desk() {
+            if let Ok(outpost) = tools.outpost() {
                 if let Some(run_id) = context.run_id
                     && context.after_seq > 0
                 {
-                    desk.worker()
+                    outpost
+                        .worker()
                         .wait_saved(thread, run_id, context.after_seq)
                         .await;
                 }
                 if let Some(call_id) = context.call_id.as_deref()
-                    && let Ok(Some(saved)) = desk.worker().tool_call_answer(thread, call_id)
+                    && let Ok(Some(saved)) = outpost.worker().tool_call_answer(thread, call_id)
                 {
                     return saved;
                 }
@@ -759,8 +765,9 @@ impl HostCall for Arc<Tools> {
                         "isError": true
                     });
                 }
-                if (context.replayed || context.after_attach) && !desk.reaches_gateway() {
-                    desk.wait_until_linked(std::time::Duration::from_secs(5))
+                if (context.replayed || context.after_attach) && !outpost.reaches_gateway() {
+                    outpost
+                        .wait_until_linked(std::time::Duration::from_secs(5))
                         .await;
                 }
             }
@@ -782,16 +789,16 @@ impl HostCall for Arc<Tools> {
     }
 
     fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Option<Run>, String>> {
-        let desk = self.desk().cloned();
+        let outpost = self.outpost().cloned();
         Box::pin(async move {
-            let desk = desk.map_err(|problem| problem.to_string())?;
-            desk.run_command(thread, asked).await
+            let outpost = outpost.map_err(|problem| problem.to_string())?;
+            outpost.run_command(thread, asked).await
         })
     }
 
     fn call_done(&self, thread: ThreadId, call_id: CallId) {
-        if let Ok(desk) = self.desk() {
-            let worker = desk.worker().clone();
+        if let Ok(outpost) = self.outpost() {
+            let worker = outpost.worker().clone();
             tokio::spawn(async move {
                 let _ = worker.delete_tool_call(thread, &call_id);
             });
@@ -801,10 +808,10 @@ impl HostCall for Arc<Tools> {
 
 impl SessionSetup for Arc<Tools> {
     fn adapter(&self, of: Harness, sign_in: SignInSpec) -> Work<Result<AdapterSpec, String>> {
-        let desk = self.desk().cloned();
+        let outpost = self.outpost().cloned();
         Box::pin(async move {
-            let desk = desk.map_err(|problem| problem.to_string())?;
-            desk.adapter(of, &sign_in).await
+            let outpost = outpost.map_err(|problem| problem.to_string())?;
+            outpost.adapter(of, &sign_in).await
         })
     }
 
@@ -813,7 +820,9 @@ impl SessionSetup for Arc<Tools> {
     }
 
     fn instructions(&self, thread: ThreadId) -> &'static str {
-        let is_chat = self.desk().is_ok_and(|desk| desk.worker().is_chat(thread));
+        let is_chat = self
+            .outpost()
+            .is_ok_and(|outpost| outpost.worker().is_chat(thread));
         match is_chat {
             true => CHAT_INSTRUCTIONS,
             false => INSTRUCTIONS,
@@ -821,31 +830,31 @@ impl SessionSetup for Arc<Tools> {
     }
 
     fn servers(&self, thread: ThreadId) -> Vec<String> {
-        let Ok(desk) = self.desk() else {
+        let Ok(outpost) = self.outpost() else {
             return vec![];
         };
-        desk.proxy().agent_starts(thread);
-        desk.mcp_servers(thread)
+        outpost.proxy().agent_starts(thread);
+        outpost.mcp_servers(thread)
     }
 
     fn commands_in(&self, path: &str) -> Option<PathBuf> {
-        Some(self.desk().ok()?.commands_in(path))
+        Some(self.outpost().ok()?.commands_in(path))
     }
 
     fn shell(&self, path: Option<&str>) -> Result<Environment, String> {
-        let desk = self.desk().map_err(|problem| problem.to_string())?;
-        desk.shell_for_agents(path)
+        let outpost = self.outpost().map_err(|problem| problem.to_string())?;
+        outpost.shell_for_agents(path)
     }
 
     fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {
-        self.desk().ok()?.about_skills(thread, said)
+        self.outpost().ok()?.about_skills(thread, said)
     }
 
     fn skills(&self, thread: ThreadId) -> Work<Vec<PathBuf>> {
-        let desk = self.desk().cloned();
+        let outpost = self.outpost().cloned();
         Box::pin(async move {
-            match desk {
-                Ok(desk) => desk.skills(thread).await,
+            match outpost {
+                Ok(outpost) => outpost.skills(thread).await,
                 Err(_) => vec![],
             }
         })
@@ -862,7 +871,7 @@ fn is_a_thread(on: &Value) -> bool {
 }
 
 async fn name_threads(
-    desk: &Desk,
+    outpost: &Outpost,
     own: ThreadId,
     project: ProjectId,
     arguments: &mut Value,
@@ -893,8 +902,8 @@ async fn name_threads(
     if names.is_empty() {
         return Ok(());
     }
-    let known = everyone(desk, own, project).await?;
-    let is_own = desk.worker().project(own).map_err(say)? == project;
+    let known = everyone(outpost, own, project).await?;
+    let is_own = outpost.worker().project(own).map_err(say)? == project;
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
         let found = names::find(&known.all, wanted).or_else(|problem| match problem.exit {
@@ -944,18 +953,22 @@ impl Everyone {
     }
 }
 
-async fn everyone(desk: &Desk, own: ThreadId, project: ProjectId) -> problem::Result<Everyone> {
-    let is_own = desk.worker().project(own).map_err(say)? == project;
+async fn everyone(
+    outpost: &Outpost,
+    own: ThreadId,
+    project: ProjectId,
+) -> problem::Result<Everyone> {
+    let is_own = outpost.worker().project(own).map_err(say)? == project;
     let known = match is_own {
-        true => desk.with_families(project).await,
-        false => desk.project_threads(project).await,
+        true => outpost.with_families(project).await,
+        false => outpost.project_threads(project).await,
     };
     let known = known.map_err(say)?;
     let why_not_all = known.why_not_all().cloned();
-    let state = desk.state();
+    let state = outpost.state();
     let mut threads = known.those_known();
     let mut family: BTreeSet<_> = family(&threads, own).into_iter().collect();
-    let may_reach_others = !desk.worker().is_sandboxed(own).map_err(say)?;
+    let may_reach_others = !outpost.worker().is_sandboxed(own).map_err(say)?;
     threads.retain(|id, its| {
         let is_beside = || place::shares_a_group(&state, project, its.project);
         its.project == project || may_reach_others && family.contains(id) && is_beside()
@@ -964,14 +977,14 @@ async fn everyone(desk: &Desk, own: ThreadId, project: ProjectId) -> problem::Re
     let threads = threads.into_iter();
     let named = |id| state.projects.get(&id).map(|it| it.name.clone());
     let named = |id| named(id).unwrap_or_default();
-    let in_reach = threads.filter(|(id, _)| desk.worker().can_reach(own, *id));
+    let in_reach = threads.filter(|(id, _)| outpost.worker().can_reach(own, *id));
     let all = in_reach.map(|(id, listed)| {
         let branch = listed.there.branch.as_deref();
         Named {
             id,
             branch: branch.map(|branch| names::without_prefix(branch).to_owned()),
             project: named(listed.project),
-            computer: desk.computer(&listed),
+            computer: outpost.computer(&listed),
             listed,
         }
     });
@@ -1030,24 +1043,25 @@ fn is_held(computer: &str) -> String {
     )
 }
 
-async fn tell(desk: &Desk, thread: ThreadId, command: ThreadCommand) -> problem::Result<()> {
+async fn tell(outpost: &Outpost, thread: ThreadId, command: ThreadCommand) -> problem::Result<()> {
     let parcel = None;
-    desk.ask(ask::Thread {
-        thread,
-        command,
-        parcel,
-    })
-    .await?;
+    outpost
+        .ask(ask::Thread {
+            thread,
+            command,
+            parcel,
+        })
+        .await?;
     Ok(())
 }
 
 async fn tell_as_thread(
-    desk: &Desk,
+    outpost: &Outpost,
     thread: ThreadId,
     command: ThreadCommand,
 ) -> problem::Result<PutAway> {
     let parcel = None;
-    let told = desk.ask_until_answered(ask::Thread {
+    let told = outpost.ask_until_answered(ask::Thread {
         thread,
         command,
         parcel,
@@ -1056,7 +1070,7 @@ async fn tell_as_thread(
 }
 
 async fn offer(
-    desk: &Desk,
+    outpost: &Outpost,
     thread: ThreadId,
     project: ProjectId,
     files: Vec<Found>,
@@ -1064,12 +1078,12 @@ async fn offer(
     if files.is_empty() {
         return Ok(None);
     }
-    let all = known_computers(desk, project).await?;
+    let all = known_computers(outpost, project).await?;
     if !all.iter().any(|computer| computer.streams_files) {
         let why = "files can't go to another device yet. Update meh on the gateway first, then on this device and the other one";
         return Err(Problem::refused(why));
     }
-    Ok(Some(desk.offer(thread, files).await?))
+    Ok(Some(outpost.offer(thread, files).await?))
 }
 
 fn nothing() -> Failure {
@@ -1085,24 +1099,28 @@ fn may_be_away() -> Failure {
 }
 
 fn give_it_again(
-    desk: &Desk,
+    outpost: &Outpost,
     own: ThreadId,
     project: ProjectId,
 ) -> Result<Option<String>, WorkerError> {
-    let is_own = desk.worker().project(own)? == project;
+    let is_own = outpost.worker().project(own)? == project;
     Ok((!is_own).then(|| {
-        let place = projects::name(desk, project);
+        let place = projects::name(outpost, project);
         format!("\nThese are in {place}. Give the same project to read or message one.")
     }))
 }
 
-pub fn in_another(desk: &Desk, listed: &Listed) -> String {
-    let place = projects::name(desk, listed.project);
+pub fn in_another(outpost: &Outpost, listed: &Listed) -> String {
+    let place = projects::name(outpost, listed.project);
     format!("It's in {place}, so its branch and files aren't in your folder.")
 }
 
-pub fn find_here(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Option<Listed>, Failure> {
-    let worker = desk.worker();
+pub fn find_here(
+    outpost: &Outpost,
+    from: ThreadId,
+    to: ThreadId,
+) -> Result<Option<Listed>, Failure> {
+    let worker = outpost.worker();
     let project = worker.project(from).map_err(say)?;
     if !worker.can_reach(from, to) {
         return Err(nothing());
@@ -1114,25 +1132,27 @@ pub fn find_here(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Option<Lis
         if worker.is_sandboxed(from).map_err(say)? {
             return Err(nothing());
         }
-        let state = desk.heard_state().ok_or_else(Desk::has_heard_nothing)?;
+        let state = outpost
+            .heard_state()
+            .ok_or_else(Outpost::has_heard_nothing)?;
         if !place::shares_a_group(&state, project, its) {
             return Err(nothing());
         }
     }
     let summary = worker.summary(to).map_err(say)?;
-    Ok(Some(desk.listed(to, its, summary)))
+    Ok(Some(outpost.listed(to, its, summary)))
 }
 
 pub async fn find(
-    desk: &Desk,
+    outpost: &Outpost,
     from: ThreadId,
     project: ProjectId,
     to: ThreadId,
 ) -> Result<Listed, Failure> {
-    if let Some(here) = find_here(desk, from, to)? {
+    if let Some(here) = find_here(outpost, from, to)? {
         return Ok(here);
     }
-    if let Some(known) = desk.known_in_its_group(project, to).await? {
+    if let Some(known) = outpost.known_in_its_group(project, to).await? {
         return Ok(known.listed);
     }
     let is_there = order::Describe {
@@ -1140,30 +1160,33 @@ pub async fn find(
         limit: 1,
         at: None,
     };
-    if let Err(error) = desk.ask(is_there).await {
+    if let Err(error) = outpost.ask(is_there).await {
         return Err(match error.kind {
             FailureKind::NoThread => nothing(),
             FailureKind::Unreachable | FailureKind::TimedOut => may_be_away(),
             _ => error,
         });
     }
-    let known = desk.known_in_its_group(project, to).await?;
+    let known = outpost.known_in_its_group(project, to).await?;
     known.map(|known| known.listed).ok_or_else(nothing)
 }
 
-pub async fn work(desk: &Desk, own: ThreadId, thread: ThreadId, listed: &Listed) -> String {
-    let computer = desk.computer(listed);
-    if desk.worker().project(own).ok() != Some(listed.project) {
-        return format!("It runs on {computer}. {}", in_another(desk, listed));
+pub async fn work(outpost: &Outpost, own: ThreadId, thread: ThreadId, listed: &Listed) -> String {
+    let computer = outpost.computer(listed);
+    if outpost.worker().project(own).ok() != Some(listed.project) {
+        return format!("It runs on {computer}. {}", in_another(outpost, listed));
     }
-    match desk.bring(own, thread, listed).await {
+    match outpost.bring(own, thread, listed).await {
         Ok(branch) => format!("It runs on {computer}. Its commits are here as {branch}."),
         Err(error) => format!("It runs on {computer}. Its commits couldn't be fetched: {error}"),
     }
 }
 
-async fn known_computers(desk: &Desk, project: ProjectId) -> problem::Result<Vec<KnownComputer>> {
-    Ok(desk.ask(ask::Computers { project }).await?)
+async fn known_computers(
+    outpost: &Outpost,
+    project: ProjectId,
+) -> problem::Result<Vec<KnownComputer>> {
+    Ok(outpost.ask(ask::Computers { project }).await?)
 }
 
 fn or_none(lines: Vec<String>) -> String {
@@ -1175,14 +1198,14 @@ fn or_none(lines: Vec<String>) -> String {
 }
 
 async fn nowhere(
-    desk: &Desk,
+    outpost: &Outpost,
     project: ProjectId,
     on: &Where,
     wanted: &str,
     why: Failure,
 ) -> Problem {
     let problem = Problem::from(Failure::new(why.kind, words::sentence(&why.words)));
-    let Ok(all) = known_computers(desk, project).await else {
+    let Ok(all) = known_computers(outpost, project).await else {
         return problem;
     };
     let fits = |computer: &&KnownComputer| match on {
@@ -1212,18 +1235,18 @@ fn going_below(all: &Threads, parent: ThreadId) -> usize {
 }
 
 async fn waits_for_a_sign_in(
-    desk: &Desk,
+    outpost: &Outpost,
     project: ProjectId,
     device: DeviceId,
     profile: &str,
 ) -> bool {
-    let all = known_computers(desk, project).await.unwrap_or_default();
+    let all = known_computers(outpost, project).await.unwrap_or_default();
     let mut its = all.iter().filter(|computer| computer.its.id == device);
     its.any(|computer| computer.its.to_sign_in.iter().any(|name| name == profile))
 }
 
-async fn can_start_there(desk: &Desk, project: ProjectId) -> problem::Result<()> {
-    let all = known_computers(desk, project).await?;
+async fn can_start_there(outpost: &Outpost, project: ProjectId) -> problem::Result<()> {
+    let all = known_computers(outpost, project).await?;
     if all.is_empty() || all.iter().any(|computer| computer.starts_in_others) {
         return Ok(());
     }
@@ -1233,27 +1256,27 @@ async fn can_start_there(desk: &Desk, project: ProjectId) -> problem::Result<()>
 }
 
 async fn start(
-    desk: &Desk,
+    outpost: &Outpost,
     parent: ThreadId,
     project: ProjectId,
     start: Start,
     call_id: Option<&str>,
 ) -> Answer {
-    let worker = desk.worker();
+    let worker = outpost.worker();
     let own = worker.summary(parent).map_err(say)?;
     let its_own = worker.project(parent).map_err(say)?;
-    let state = desk.state();
+    let state = outpost.state();
     if !state.projects.contains_key(&its_own) {
         return Err("this project was removed".into());
     }
     let is_in_another = project != its_own;
     if is_in_another {
-        can_start_there(desk, project).await?;
+        can_start_there(outpost, project).await?;
     }
     let new_id = call_id
         .and_then(|id| id.parse().ok())
         .unwrap_or_else(new_thread);
-    let all = desk
+    let all = outpost
         .with_families(its_own)
         .await
         .map_err(say)?
@@ -1281,16 +1304,16 @@ async fn start(
             effort: start.effort.or(own.choice.effort),
             ..own.choice
         },
-        None => profiles::usual_choice(desk, project, profile, start.effort).await?,
+        None => profiles::usual_choice(outpost, project, profile, start.effort).await?,
     };
     if worker.is_chat(parent) && !is_in_another {
         let habitat = worker.habitat(parent).map_err(say)?;
         let commit = habitat.commit_all("What a subthread starts from");
         commit.await.map_err(say)?;
     }
-    let files = desk.find_files(parent, &start.files).await?;
+    let files = outpost.find_files(parent, &start.files).await?;
     let shown = links(&files)?;
-    let here = Where::Computer { id: desk.own() };
+    let here = Where::Computer { id: outpost.own() };
     let on = start
         .on
         .as_deref()
@@ -1305,14 +1328,14 @@ async fn start(
     }
     let is_here = on == here;
     let (shared, from, sending) = if is_in_another {
-        (vec![], None, offer(desk, parent, project, files).await?)
+        (vec![], None, offer(outpost, parent, project, files).await?)
     } else if is_here {
-        let can_see = desk.can_see(parent)?;
-        let shared = desk.share_files((new_id, can_see), &new_id.to_string(), &files)?;
+        let can_see = outpost.can_see(parent)?;
+        let shared = outpost.share_files((new_id, can_see), &new_id.to_string(), &files)?;
         (shared, None, None)
     } else {
-        let from = desk.commits(parent).await?;
-        let sending = offer(desk, parent, project, files).await?;
+        let from = outpost.commits(parent).await?;
+        let sending = offer(outpost, parent, project, files).await?;
         (vec![], Some(from), sending)
     };
     let prompt = Block::text(start.prompt);
@@ -1341,14 +1364,14 @@ async fn start(
         from,
         parcel: sending.as_ref().map(|its| its.parcel.clone()),
     };
-    let picked = match desk.ask_until_answered(ask).await {
+    let picked = match outpost.ask_until_answered(ask).await {
         Ok(picked) => picked,
         Err(why) => {
             let wanted = start.on.as_deref().unwrap_or_default();
-            return Err(nowhere(desk, project, &on, wanted, why).await);
+            return Err(nowhere(outpost, project, &on, wanted, why).await);
         }
     };
-    let all = everyone(desk, parent, its_own)
+    let all = everyone(outpost, parent, its_own)
         .await
         .unwrap_or_default()
         .all;
@@ -1361,11 +1384,11 @@ async fn start(
         _ => String::new(),
     };
     let within = match is_in_another {
-        true => format!(" in {}", projects::name(desk, project)),
+        true => format!(" in {}", projects::name(outpost, project)),
         false => String::new(),
     };
     let waits = match state.name_for_agents(profile) {
-        Some(its) if waits_for_a_sign_in(desk, project, picked, &its).await => format!(
+        Some(its) if waits_for_a_sign_in(outpost, project, picked, &its).await => format!(
             " It waits until the person signs in to {} there. meh asked them, so don't ask again.",
             its
         ),
@@ -1389,36 +1412,36 @@ async fn start(
 }
 
 pub async fn describe(
-    desk: &Desk,
+    outpost: &Outpost,
     thread: ThreadId,
     limit: usize,
     at: Option<u64>,
 ) -> Result<String, String> {
-    let local = desk.worker().local(thread).map_err(say)?;
+    let local = outpost.worker().local(thread).map_err(say)?;
     let changes = match local.removed {
         true => None,
         false => {
-            let habitat = desk.worker().habitat_of(thread, &local);
+            let habitat = outpost.worker().habitat_of(thread, &local);
             Some(habitat.changes().await.unwrap_or_default())
         }
     };
-    let desk = desk.clone();
+    let outpost = outpost.clone();
     let describing =
-        meh_telemetry::blocking(move || described(&desk, thread, changes.as_deref(), limit, at));
+        meh_telemetry::blocking(move || described(&outpost, thread, changes.as_deref(), limit, at));
     describing.await.map_err(say)?
 }
 
 fn described(
-    desk: &Desk,
+    outpost: &Outpost,
     thread: ThreadId,
     changes: Option<&[FileChange]>,
     limit: usize,
     at: Option<u64>,
 ) -> Result<String, String> {
-    let worker = desk.worker();
+    let worker = outpost.worker();
     let summary = worker.summary(thread).map_err(say)?;
     let project = worker.project(thread).map_err(say)?;
-    let listed = desk.listed(thread, project, summary);
+    let listed = outpost.listed(thread, project, summary);
     let mut messages = vec![];
     let mut after = 0;
     loop {
@@ -1488,14 +1511,14 @@ fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)
     &messages[start..(start + limit).min(messages.len())]
 }
 
-async fn list(desk: &Desk, own: ThreadId, project: ProjectId, whole_project: bool) -> Answer {
+async fn list(outpost: &Outpost, own: ThreadId, project: ProjectId, whole_project: bool) -> Answer {
     let Everyone {
         all,
         family,
         why_not_all,
         ..
-    } = everyone(desk, own, project).await?;
-    let again = give_it_again(desk, own, project).map_err(say)?;
+    } = everyone(outpost, own, project).await?;
+    let again = give_it_again(outpost, own, project).map_err(say)?;
     let whole_project = whole_project || again.is_some();
     let is_wanted = |thread: &&Named| {
         let is_in_reach = if whole_project {
@@ -1506,7 +1529,7 @@ async fn list(desk: &Desk, own: ThreadId, project: ProjectId, whole_project: boo
         is_in_reach && thread.summary().archived.is_none()
     };
     let line = |thread: &&Named| {
-        let there = thread.listed.worker != desk.own();
+        let there = thread.listed.worker != outpost.own();
         let place = if there {
             format!(", on {}", thread.computer)
         } else {
@@ -1514,7 +1537,7 @@ async fn list(desk: &Desk, own: ThreadId, project: ProjectId, whole_project: boo
         };
         let within = match thread.listed.project == project {
             true => String::new(),
-            false => format!(", in {}", projects::name(desk, thread.listed.project)),
+            false => format!(", in {}", projects::name(outpost, thread.listed.project)),
         };
         let (name, title) = (names::name(&all, thread), &thread.summary().title);
         format!(

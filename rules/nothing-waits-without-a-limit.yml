@@ -7,8 +7,8 @@ message: >-
 files:
   - 'crates/mehd/src/gateway.rs'
   - 'crates/mehd/src/gateway/**'
-  - 'crates/mehd/src/desk.rs'
-  - 'crates/mehd/src/desk/**'
+  - 'crates/mehd/src/outpost.rs'
+  - 'crates/mehd/src/outpost/**'
   - 'crates/mehd/src/link.rs'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:

@@ -23,7 +23,7 @@ use meh_proto::{
     event::{Archived, EventKind},
     id::{ConnectorId, ProjectId, ThreadId},
 };
-use mehd::desk::Desk;
+use mehd::outpost::Outpost;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -255,16 +255,16 @@ impl Bench {
     }
 
     async fn thread_has(&self, thread: ThreadId, connector: ConnectorId, has_it: bool) {
-        let desk = &self.remote.desk;
+        let outpost = &self.remote.outpost;
         let has = async || {
-            let mut all = desk.servers(thread).into_iter();
+            let mut all = outpost.servers(thread).into_iter();
             all.any(|its| its.connector_id() == Some(connector))
         };
         meh_testing::until(has, |has| *has == has_it).await;
     }
 
     async fn ask(&self, thread: ThreadId, method: &str, params: Value) -> Result<Value, String> {
-        Box::pin(asks(&self.remote.desk, thread, method, params)).await
+        Box::pin(asks(&self.remote.outpost, thread, method, params)).await
     }
 
     async fn tools(&self, thread: ThreadId) -> Vec<String> {
@@ -275,7 +275,7 @@ impl Bench {
     }
 
     fn notes_in(&self, thread: ThreadId) -> Vec<String> {
-        let events = self.remote.desk.worker().after(thread, 0, 100).unwrap();
+        let events = self.remote.outpost.worker().after(thread, 0, 100).unwrap();
         let notes = events.into_iter().filter_map(|event| match event.kind {
             EventKind::Note { text, .. } => Some(text),
             _ => None,
@@ -284,8 +284,15 @@ impl Bench {
     }
 }
 
-async fn asks(desk: &Desk, thread: ThreadId, method: &str, params: Value) -> Result<Value, String> {
-    let asked = desk.proxy().agent(desk, thread, CONNECTORS, method, params);
+async fn asks(
+    outpost: &Outpost,
+    thread: ThreadId,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
+    let asked = outpost
+        .proxy()
+        .agent(outpost, thread, CONNECTORS, method, params);
     asked.await.map_err(|why| why.message)
 }
 
@@ -301,7 +308,7 @@ fn text(answer: &Value) -> &str {
 async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_server() {
     let bench = Bench::new().await;
     let thread = bench.remote.start("One").await;
-    assert_eq!(bench.remote.desk.mcp_servers(thread), [CONNECTORS]);
+    assert_eq!(bench.remote.outpost.mcp_servers(thread), [CONNECTORS]);
     let hello = bench.ask(thread, "initialize", json!({})).await.unwrap();
     let said = "tracker_, notes_: each tool's name starts with its connector's.\n\n\
                 # Tracker\nAsk for a board.\n\n# Notes\nLook first.";
@@ -358,8 +365,8 @@ async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_serv
     assert!(
         bench
             .remote
-            .desk
-            .mcp_server(thread, &mehd::desk::At::called("Tracker"))
+            .outpost
+            .mcp_server(thread, &mehd::outpost::At::called("Tracker"))
             .unwrap()
             .secrets
             .is_empty()
@@ -372,21 +379,21 @@ async fn an_app_a_service_shows_goes_on_asking_that_service() {
     let thread = bench.remote.start("One").await;
     let shown = bench.ask(thread, "tools/call", call("tracker_chart")).await;
     shown.unwrap();
-    let desk = &bench.remote.desk;
-    let events = desk.worker().after(thread, 0, 100).unwrap();
+    let outpost = &bench.remote.outpost;
+    let events = outpost.worker().after(thread, 0, 100).unwrap();
     let mut shown = events.iter();
     let shown = shown.find(|event| matches!(event.kind, EventKind::Shown { .. }));
     let at = (shown.expect("it's shown").seq, 0);
-    let asks = desk
+    let asks = outpost
         .proxy()
-        .app(desk, thread, at, "tools/call", call("find"), None);
+        .app(outpost, thread, at, "tools/call", call("find"), None);
     assert_eq!(text(&asks.await.unwrap()), "through the gateway");
     let gone = Asks::RemoveConnector(bench.tracker);
     change(&bench.remote.app, [gone]).await;
     let refused = async || {
-        let asks = desk
+        let asks = outpost
             .proxy()
-            .app(desk, thread, at, "tools/call", call("find"), None);
+            .app(outpost, thread, at, "tools/call", call("find"), None);
         asks.await.is_err()
     };
     meh_testing::until(refused, |is_refused| *is_refused).await;
@@ -411,7 +418,7 @@ async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails
         !index.state.connectors.contains_key(&id)
     })
     .await;
-    let has = async || bench.remote.desk.state().connectors;
+    let has = async || bench.remote.outpost.state().connectors;
     let is_there = |all: &BTreeMap<ConnectorId, Connector>| {
         let is_named = all.get(&other).is_some_and(|its| its.name == "Tracker");
         is_named && !all.contains_key(&id)
@@ -425,7 +432,7 @@ async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails
     }
     assert_eq!(bench.tools(thread).await, before);
 
-    bench.remote.desk.proxy().agent_starts(thread);
+    bench.remote.outpost.proxy().agent_starts(thread);
     let again = bench.tools(thread).await;
     assert!(again.contains(&"tracker-2_find".to_owned()), "{again:?}");
     let refused = bench.ask(thread, "tools/call", call("tracker_find")).await;
@@ -561,9 +568,9 @@ async fn a_thread_only_has_what_its_project_has() {
     let thread = bench.remote.start("One").await;
     let work = For::Group("Work".to_owned()).into();
     bench.uses(bench.tracker, work).await;
-    let desk = &bench.remote.desk;
+    let outpost = &bench.remote.outpost;
     let names = async || {
-        let all = desk.servers(thread).into_iter().map(|its| its.name);
+        let all = outpost.servers(thread).into_iter().map(|its| its.name);
         all.collect::<Vec<_>>()
     };
     meh_testing::until(names, |all| *all == ["Notes"]).await;
@@ -586,7 +593,7 @@ async fn a_project_uses_its_own_instead_of_everyones_also_before_its_signed_in()
     assert!(names.iter().all(|it| it.starts_with("notes_")), "{names:?}");
 
     bench.sets_the_key_of(own).await;
-    bench.remote.desk.proxy().agent_starts(thread);
+    bench.remote.outpost.proxy().agent_starts(thread);
     let found = bench.ask(thread, "tools/call", call("tracker_find")).await;
     assert_eq!(text(&found.unwrap()), "through the gateway");
     assert_eq!(service.times("tools/call"), 1);
@@ -612,7 +619,7 @@ async fn one_that_moves_to_every_project_and_back_stays_in_a_thread_that_has_it(
             false => For::Project(project),
         };
         bench.uses(own, used_in.into()).await;
-        let state = async || bench.remote.desk.state();
+        let state = async || bench.remote.outpost.state();
         let is_told = |state: &meh_link::shared::State| {
             state.projects[&other].connectors.contains(&own) == others_have_it
         };
@@ -636,9 +643,11 @@ async fn stopping_a_call_ends_it_at_the_service() {
     let bench = Bench::new().await;
     let thread = bench.remote.start("One").await;
     bench.tools(thread).await;
-    let desk = bench.remote.desk.clone();
+    let outpost = bench.remote.outpost.clone();
     let slow =
-        tokio::spawn(async move { asks(&desk, thread, "tools/call", call("tracker_slow")).await });
+        tokio::spawn(
+            async move { asks(&outpost, thread, "tools/call", call("tracker_slow")).await },
+        );
     let times = |method: &'static str| {
         let service = bench.service.clone();
         async move || service.times(method)
@@ -651,12 +660,12 @@ async fn stopping_a_call_ends_it_at_the_service() {
 
     let shown = bench.ask(thread, "tools/call", call("tracker_chart")).await;
     shown.unwrap();
-    let desk = bench.remote.desk.clone();
-    let events = desk.worker().after(thread, 0, 100).unwrap();
+    let outpost = bench.remote.outpost.clone();
+    let events = outpost.worker().after(thread, 0, 100).unwrap();
     let mut shown = events.iter();
     let shown = shown.find(|event| matches!(event.kind, EventKind::Shown { .. }));
     let at = (shown.unwrap().seq, 0);
-    let asks = desk.clone();
+    let asks = outpost.clone();
     let slow = tokio::spawn(async move {
         let asks = asks
             .proxy()
@@ -664,7 +673,7 @@ async fn stopping_a_call_ends_it_at_the_service() {
         asks.await
     });
     meh_testing::until(times("tools/call"), |times| *times == 3).await;
-    desk.archive(thread, Archived::ByHand).await.unwrap();
+    outpost.archive(thread, Archived::ByHand).await.unwrap();
     assert!(slow.await.unwrap().is_err());
     let given_up = times("notifications/cancelled");
     meh_testing::until(given_up, |times| *times == 2).await;
@@ -727,7 +736,7 @@ async fn a_device_that_has_to_update_misses_the_services_and_another_only_asks_f
     let updated = "/link/orders?asks_for_tools=true";
     assert_eq!(names(given(updated).await), ["Tracker", "Notes"]);
 
-    let its = bench.remote.desk.servers(thread);
+    let its = bench.remote.outpost.servers(thread);
     let connector = its[0].leads();
     let path = AskConnector { thread, connector }.path();
     let asked = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});

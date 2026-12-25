@@ -23,7 +23,7 @@ async fn a_terminal_shows_all_it_printed_whenever_you_look() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("one").await;
-    settled(remote.desk.worker()).await;
+    settled(remote.outpost.worker()).await;
     let opens = UsePanel {
         thread,
         panel: "terminal".into(),
@@ -74,7 +74,7 @@ async fn threads_are_listed_a_page_at_a_time() {
     kept.sort_unstable();
     let [first, last] = kept;
     let archived = remote.start("three").await;
-    settled(remote.desk.worker()).await;
+    settled(remote.outpost.worker()).await;
     remote
         .app
         .ask(ArchiveThread { thread: archived })

@@ -26,7 +26,7 @@ use meh_proto::{
     known::Known,
     pr::{NewPr, PrCard, PrChange, PrId},
 };
-use mehd::{desk::Opened, gateway::github};
+use mehd::{gateway::github, outpost::Opened};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -627,7 +627,7 @@ async fn reaches(by: &ByHand, name: &str) -> bool {
 
 async fn catch_what_a_hook_sees(remote: &Remote, thread: ThreadId) -> PathBuf {
     remote.is_on_github("acme/api").await;
-    let folder = remote.desk.worker().habitat(thread).unwrap().runs_in();
+    let folder = remote.outpost.worker().habitat(thread).unwrap().runs_in();
     let hooks = remote.net.dir.join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
     let seen = remote.net.dir.join("seen");
@@ -764,24 +764,30 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
-    let (desk, app) = (&remote.desk, &remote.app);
+    let (outpost, app) = (&remote.outpost, &remote.app);
     let thread = remote.start("one").await;
     remote.idle_after(thread, 0).await;
     let there = github.repositories.join("acme/api.git");
-    let tree = desk.worker().habitat(thread).unwrap().runs_in();
-    let branch = desk.worker().local(thread).unwrap().worktree.branch;
+    let tree = outpost.worker().habitat(thread).unwrap().runs_in();
+    let branch = outpost.worker().local(thread).unwrap().worktree.branch;
     git(&tree, "remote add origin https://github.com/acme/api.git");
     let nearby = format!("config remote.origin.pushurl '{}'", there.display());
     git(&tree, &nearby);
     let before = git(&there, "rev-parse main");
 
-    let why = desk.open_pr(thread, "Fix it", "", true).await.unwrap_err();
+    let why = outpost
+        .open_pr(thread, "Fix it", "", true)
+        .await
+        .unwrap_err();
     assert!(why.words.contains("GitHub isn't signed in"), "{why}");
     git(&tree, "config --unset remote.origin.pushurl");
     git(&there, &format!("update-ref -d 'refs/heads/{}'", branch));
     let seen = catch_what_a_hook_sees(&remote, thread).await;
     sign_in(&github, app, &mut news, &mut index).await;
-    let (opened, how) = desk.open_pr(thread, "Fix it", "Why", true).await.unwrap();
+    let (opened, how) = outpost
+        .open_pr(thread, "Fix it", "Why", true)
+        .await
+        .unwrap();
     assert_eq!((opened.number, opened.state), (482, PrState::Draft));
     assert_eq!(how, Opened::Now);
     let to_main = std::fs::read_to_string(format!("{}-main", seen.display())).unwrap();
@@ -815,11 +821,14 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     until(&mut news, &mut index, is(PrState::Draft)).await;
 
     git(&tree, "switch --quiet -c second");
-    let why = desk.open_pr(thread, "Another", "", true).await.unwrap_err();
+    let why = outpost
+        .open_pr(thread, "Another", "", true)
+        .await
+        .unwrap_err();
     assert!(why.words.contains("Nothing was pushed"), "{why}");
     assert_eq!(git(&there, &format!("rev-parse '{branch}'")), pushed);
     git(&tree, &format!("switch --quiet {branch}"));
-    let again = desk.open_pr(thread, "Another", "", true).await.unwrap();
+    let again = outpost.open_pr(thread, "Another", "", true).await.unwrap();
     assert_eq!((again.0.number, again.1), (482, Opened::Before));
     let look_again = || {
         let of = GetPullRequest::of(&number(482));
@@ -827,18 +836,24 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     };
     github.set(|how| how.is_down = true);
     look_again().await.unwrap();
-    let unsure = desk.open_pr(thread, "Another", "", true).await.unwrap_err();
+    let unsure = outpost
+        .open_pr(thread, "Another", "", true)
+        .await
+        .unwrap_err();
     assert!(unsure.words.contains("can't tell if #482"), "{unsure}");
     github.set(|how| how.is_down = false);
     github.change(482, json!({"state": "CLOSED"}));
     let mut old_news = look_again().await.unwrap();
     until(&mut news, &mut index, is(PrState::Closed)).await;
     old_news.is.state = PrState::Open;
-    desk.take_pr(thread, &old_news).await.unwrap();
-    let anew = desk.open_pr(thread, "Fix it", "Why", true).await.unwrap();
+    outpost.take_pr(thread, &old_news).await.unwrap();
+    let anew = outpost
+        .open_pr(thread, "Fix it", "Why", true)
+        .await
+        .unwrap();
     assert_eq!((anew.0.state, anew.1), (PrState::Draft, Opened::Now));
 
-    let by_itself = desk
+    let by_itself = outpost
         .change_pr(thread, number(482), PrChange::Ready)
         .await
         .unwrap_err();
@@ -904,11 +919,17 @@ async fn a_pull_request_opened_without_meh_is_the_threads_too() {
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     sign_in(&github, &remote.app, &mut news, &mut index).await;
-    tokio::spawn(remote.desk.clone().notice_pushes());
+    tokio::spawn(remote.outpost.clone().notice_pushes());
     let thread = remote.start("one").await;
     remote.idle_after(thread, 0).await;
-    let tree = remote.desk.worker().habitat(thread).unwrap().runs_in();
-    let branch = remote.desk.worker().local(thread).unwrap().worktree.branch;
+    let tree = remote.outpost.worker().habitat(thread).unwrap().runs_in();
+    let branch = remote
+        .outpost
+        .worker()
+        .local(thread)
+        .unwrap()
+        .worktree
+        .branch;
     let there = github.repositories.join("acme/api.git");
     git(&tree, "remote add origin https://github.com/acme/api.git");
     let nearby = format!("config remote.origin.pushurl '{}'", there.display());
@@ -946,7 +967,7 @@ async fn a_pull_request_opened_without_meh_is_the_threads_too() {
     until(&mut news, &mut index, has(484, PrState::Open)).await;
     let sought = github.how.lock().unwrap().sought;
     remote.send(thread, "three").await.unwrap();
-    settled(remote.desk.worker()).await;
+    settled(remote.outpost.worker()).await;
     assert_eq!(github.how.lock().unwrap().sought, sought, "it has one");
 }
 
@@ -971,7 +992,7 @@ async fn a_worker_clones_with_the_gateways_sign_in_and_only_what_a_project_has()
     };
     let thread = there.start("one").await;
     there.idle_after(thread, 0).await;
-    let local = there.desk.worker().local(thread).unwrap();
+    let local = there.outpost.worker().local(thread).unwrap();
     assert_eq!(git(&local.repo, "config remote.origin.url"), address);
     let asked = github.how.lock().unwrap().git.clone();
     assert!(
@@ -1027,7 +1048,7 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
-    let (gateway, desk, app) = (&remote.net.gateway, &remote.desk, &remote.app);
+    let (gateway, outpost, app) = (&remote.net.gateway, &remote.outpost, &remote.app);
     github.change(482, checked(None));
     sign_in(&github, app, &mut news, &mut index).await;
     let one = remote.idle_with_a_pull_request().await;
@@ -1047,8 +1068,8 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
     };
     let (first, second, third) = tokio::join!(
         ask(60),
-        desk.read_pr(one, number(482)),
-        desk.read_pr(two, number(482))
+        outpost.read_pr(one, number(482)),
+        outpost.read_pr(two, number(482))
     );
     let first = first.unwrap();
     assert_eq!(first.trouble, None);
@@ -1117,7 +1138,7 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
     until(&mut news, &mut index, away).await;
     github.change(482, checked(Some("FAILURE")));
     remote.gateway_looks().await;
-    let summary = || remote.desk.worker().summary(thread).unwrap();
+    let summary = || remote.outpost.worker().summary(thread).unwrap();
     assert_eq!(summary().pr.unwrap().checks, Checks::Passing);
 
     let hears = async |checks| {
@@ -1125,8 +1146,13 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
         meh_testing::until(its, |its| *its == checks).await;
     };
     for is_back in ["once", "twice"] {
-        let (client, desk) = (remote.client.clone(), remote.desk.clone());
-        let linked = tokio::spawn(link::stay_linked(client, desk, Default::default(), |_| {}));
+        let (client, outpost) = (remote.client.clone(), remote.outpost.clone());
+        let linked = tokio::spawn(link::stay_linked(
+            client,
+            outpost,
+            Default::default(),
+            |_| {},
+        ));
         let back = |index: &Index| index.workers[&remote.worker].online;
         until(&mut news, &mut index, back).await;
         if is_back == "twice" {
@@ -1137,7 +1163,7 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
             hears(Checks::Failing).await;
         }
         remote.idle_after(thread, 0).await;
-        let log = remote.desk.worker().after(thread, 0, 1000).unwrap();
+        let log = remote.outpost.worker().after(thread, 0, 1000).unwrap();
         let fails = log.iter().filter(|event| {
             matches!(&event.kind, EventKind::PrChanged { pr, .. } if pr.checks == Checks::Failing)
         });
@@ -1159,7 +1185,11 @@ async fn waiting_for_a_review_again_misses_none_that_came_before() {
     let thread = remote.idle_with_a_pull_request().await;
     let wait = async || {
         let review = serde_json::from_value(json!({"on": ["review"]})).unwrap();
-        remote.desk.begin_wait(thread, review, None).await.unwrap();
+        remote
+            .outpost
+            .begin_wait(thread, review, None)
+            .await
+            .unwrap();
     };
     wait().await;
 
@@ -1171,12 +1201,17 @@ async fn waiting_for_a_review_again_misses_none_that_came_before() {
     github.change(482, reviewed);
     wait().await;
 
-    let watching = tokio::spawn(remote.desk.clone().bring_facts_to_threads());
+    let watching = tokio::spawn(remote.outpost.clone().bring_facts_to_threads());
     remote.idle_after(thread, 1).await;
     watching.abort();
-    let heard = remote.desk.worker().last_message(thread).unwrap().unwrap();
+    let heard = remote
+        .outpost
+        .worker()
+        .last_message(thread)
+        .unwrap()
+        .unwrap();
     assert!(heard.contains("maria approved #482."), "{heard}");
-    assert_eq!(remote.desk.worker().summary(thread).unwrap().waits, []);
+    assert_eq!(remote.outpost.worker().summary(thread).unwrap().waits, []);
 }
 
 fn there(name: &str, is_archived: bool) -> Value {
@@ -1236,7 +1271,7 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
     assert!(why.contains("couldn't clone"), "{why}");
     github.set(|how| how.breaks_git = false);
     let thread = remote.app.ask(start(project)).await.unwrap().thread;
-    let repo = |thread| remote.desk.worker().local(thread).unwrap().repo;
+    let repo = |thread| remote.outpost.worker().local(thread).unwrap().repo;
     let clones = remote.net.dir.join("gpu-01/repositories");
     assert_eq!(repo(thread), clones.join("api"));
     assert_eq!(std::fs::read_dir(&clones).unwrap().count(), 1);
@@ -1380,7 +1415,11 @@ async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     github.change(482, checked(Some("SUCCESS")));
     let thread = remote.idle_with_a_pull_request().await;
-    let look = || remote.desk.pr_at_most(thread, number(482), Duration::ZERO);
+    let look = || {
+        remote
+            .outpost
+            .pr_at_most(thread, number(482), Duration::ZERO)
+    };
 
     let no_project = "acme/api isn't one of this device's projects";
     let why = look().await.unwrap_err().words;
@@ -1402,9 +1441,9 @@ async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
         };
         ask::OpenPr { new: Box::new(new) }
     };
-    let why = remote.desk.ask(new("acme/api")).await.unwrap_err().words;
+    let why = remote.outpost.ask(new("acme/api")).await.unwrap_err().words;
     assert!(why.contains(no_project), "{why}");
-    let why = remote.desk.ask(new("acme/web")).await.unwrap_err().words;
+    let why = remote.outpost.ask(new("acme/web")).await.unwrap_err().words;
     assert!(why.contains("isn't a fork"), "{why}");
     assert_eq!(github.told(), Vec::<String>::new());
 
@@ -1429,7 +1468,13 @@ async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     let thread = remote.start("one").await;
     remote.idle_after(thread, 0).await;
-    let its = remote.desk.worker().local(thread).unwrap().worktree.branch;
+    let its = remote
+        .outpost
+        .worker()
+        .local(thread)
+        .unwrap()
+        .worktree
+        .branch;
     remote.link.abort();
     let says = [Report::There {
         thread,
@@ -1571,13 +1616,13 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
     let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
-    let (desk, gateway) = (&remote.desk, &remote.net.gateway);
+    let (outpost, gateway) = (&remote.outpost, &remote.net.gateway);
     remote.is_on_github("acme/api").await;
     github.change(482, checked(None));
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     let thread = remote.idle_with_a_pull_request().await;
     let tools = Tools::new();
-    tools.connect(desk.clone());
+    tools.connect(outpost.clone());
     let uses = async |name: &str, about: Value| tools.run(thread, name, about).await;
     let has_a_panel = async || {
         let tabs = remote.app.ask(ListPanels { thread }).await.unwrap();
@@ -1587,21 +1632,21 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
         let extension = "github".to_owned();
         let turn = Asks::Set(Change::TurnExtension { extension, on });
         change(&remote.app, [turn]).await;
-        let is_off = async || desk.uses_github().is_err();
+        let is_off = async || outpost.uses_github().is_err();
         meh_testing::until(is_off, |is_off| *is_off != on).await;
     };
 
-    tokio::spawn(desk.clone().bring_facts_to_threads());
+    tokio::spawn(outpost.clone().bring_facts_to_threads());
     let asked = github.asked();
     uses("wait", json!({"on": ["checks"]})).await.unwrap();
     meh_testing::until(async || github.asked(), |now| *now != asked).await;
     assert!(has_a_panel().await);
     assert!(github::carries(gateway, remote.worker, "acme/api"));
-    assert_eq!(desk.worker().summary(thread).unwrap().waits.len(), 1);
+    assert_eq!(outpost.worker().summary(thread).unwrap().waits.len(), 1);
 
     turned(false).await;
     remote.idle_after(thread, 1).await;
-    let worker = desk.worker();
+    let worker = outpost.worker();
     assert_eq!(worker.summary(thread).unwrap().waits, []);
     let heard = worker.last_message(thread).unwrap().unwrap();
     assert!(heard.contains("GitHub was removed"), "{heard}");
@@ -1636,11 +1681,11 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
     github.set(|how| how.live.clear());
     gateway.refuse_github_token();
     gateway.renew_sign_ins().await;
-    let is_in = async || desk.state().accounts.values().any(|its| !its.is_over);
+    let is_in = async || outpost.state().accounts.values().any(|its| !its.is_over);
     meh_testing::until(is_in, |is_in| !is_in).await;
     says("GitHub's sign-in expired").await;
     remote.app.ask(SignOutOfGitHub {}).await.unwrap();
-    let is_out = async || desk.state().accounts.is_empty();
+    let is_out = async || outpost.state().accounts.is_empty();
     meh_testing::until(is_out, |is_out| *is_out).await;
     says("GitHub isn't signed in").await;
     turned(false).await;

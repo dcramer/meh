@@ -14,7 +14,7 @@ const NEWER: &str = "#!/bin/sh\necho mehd 99.0.0\n";
 #[tokio::test]
 async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     let world = World::new(1);
-    let desk = world.devices[HERE].clone();
+    let outpost = world.devices[HERE].clone();
     let home = Home(world.dir.join("home"));
     let own = world.dir.join("mehd");
     let in_its_way = home.0.join("updates/previous");
@@ -43,11 +43,12 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     assert!(proven.await.is_err());
 
     let ready = tokio::spawn({
-        let (updates, home, desk, own) = (updates.clone(), home.clone(), desk.clone(), own.clone());
-        async move { updates.ready(&home, &desk, &own).await }
+        let (updates, home, outpost, own) =
+            (updates.clone(), home.clone(), outpost.clone(), own.clone());
+        async move { updates.ready(&home, &outpost, &own).await }
     });
     let told = until(
-        async || desk.info().update.next,
+        async || outpost.info().update.next,
         |new| new.as_ref().is_some_and(NewVersion::went_wrong),
     );
     let told = told.await.unwrap();
@@ -68,9 +69,9 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
 #[tokio::test]
 async fn an_agents_update_waits_for_its_turns_but_not_for_one_that_is_only_open() {
     let world = World::new(1);
-    let desk = &world.devices[HERE];
+    let outpost = &world.devices[HERE];
     let agent = Harness::IN_MEH[0];
-    let now = || (desk.has_a_turn(agent), desk.is_agent_open(agent));
+    let now = || (outpost.has_a_turn(agent), outpost.is_agent_open(agent));
     assert_eq!(now(), (false, false));
 
     world.crowd.is_led(true);

@@ -72,8 +72,8 @@ impl Repos {
     }
 
     fn repo_of(&self, thread: ThreadId) -> PathBuf {
-        let local = self.r.desk.worker().local(thread).unwrap();
-        let habitat = self.r.desk.worker().habitat(thread).unwrap();
+        let local = self.r.outpost.worker().local(thread).unwrap();
+        let habitat = self.r.outpost.worker().habitat(thread).unwrap();
         git(&habitat.runs_in(), "status --porcelain");
         local.repo.canonicalize().unwrap()
     }
@@ -116,7 +116,7 @@ async fn threads_stay_with_their_repo_when_a_project_gets_another() {
     let (old, new) = (repos.dir("gpu-01/repositories/repo"), repos.dir("work/api"));
     let tree = repos
         .r
-        .desk
+        .outpost
         .worker()
         .habitat(repos.first)
         .unwrap()
@@ -159,16 +159,16 @@ async fn a_repo_moved_by_hand_is_found_with_its_threads() {
 async fn a_move_that_was_cut_off_is_finished_at_the_next_start() {
     let repos = Repos::new().await;
     let (old, new) = (repos.dir("gpu-01/repositories/repo"), repos.dir("moved"));
-    let worker = repos.r.desk.worker();
+    let worker = repos.r.outpost.worker();
     worker
         .set_setting("repo-moving", &Some((&old, &new)))
         .unwrap();
     std::fs::rename(&old, &new).unwrap();
     repos.r.goes().await;
-    let desk = repos.r.comes_back();
-    let local = desk.worker().local(repos.first).unwrap();
+    let outpost = repos.r.comes_back();
+    let local = outpost.worker().local(repos.first).unwrap();
     assert_eq!(local.repo, new);
-    let habitat = desk.worker().habitat(repos.first).unwrap();
+    let habitat = outpost.worker().habitat(repos.first).unwrap();
     git(&habitat.runs_in(), "status --porcelain");
     repos.is_shown_at(&new, None).await;
 }

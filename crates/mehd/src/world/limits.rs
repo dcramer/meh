@@ -18,8 +18,8 @@ fn reading(window: &str, used_percent: f64, as_of_ms: u64) -> Reading {
 async fn a_device_that_comes_back_says_how_much_of_each_limit_is_used() {
     let world = World::new(1);
     let thread = world.thread(HERE, "One", None).await;
-    let desk = &world.devices[HERE];
-    let mut updates = desk.worker().updates();
+    let outpost = &world.devices[HERE];
+    let mut updates = outpost.worker().updates();
     let newest = [reading("5-hour", 40., 2), reading("week", 9., 1)];
     for readings in [
         vec![reading("5-hour", 30., 1), newest[1].clone()],
@@ -35,7 +35,7 @@ async fn a_device_that_comes_back_says_how_much_of_each_limit_is_used() {
         };
         meh_testing::soon(is_read).await;
     }
-    let (_session, mut reports) = desk.open(None).await;
+    let (_session, mut reports) = outpost.open(None).await;
     let said = async {
         loop {
             if let Report::Quota { readings, .. } = reports.recv().await.unwrap() {

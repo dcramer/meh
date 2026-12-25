@@ -187,13 +187,13 @@ async fn a_thread_that_was_cut_off_is_due_when_it_resumes() {
 #[tokio::test]
 async fn apps_hear_that_a_thread_was_woken_though_nothing_was_said() {
     let world = World::new(1);
-    let desk = &world.devices[HERE];
-    let worker = desk.worker();
+    let outpost = &world.devices[HERE];
+    let worker = outpost.worker();
     let woken = world.thread(HERE, "Woken", None).await;
     world.ends(HERE, woken, "Woken").await;
     worker.set_most_turns(Some(1)).unwrap();
     world.thread(HERE, "Busy", None).await;
-    let (_session, mut reports) = desk.open(None).await;
+    let (_session, mut reports) = outpost.open(None).await;
     let mut next = async |wanted: bool| {
         let next = async {
             loop {

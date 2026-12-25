@@ -1,0 +1,142 @@
+use super::*;
+use crate::{no_agents, outpost::tests::with_a_thread};
+use meh_link::api::{Order, ThreadCommand, order};
+use serde_json::Value;
+
+#[tokio::test]
+async fn a_devices_answer_comes_after_what_it_changed() {
+    let folder = meh_testing::Folder::new();
+    let outpost = no_agents::outpost(&folder);
+    let thread = with_a_thread(&outpost, &folder).await;
+    let (session, mut reports) = outpost.open(None).await;
+    for id in 1..=50 {
+        let title = format!("Title {id}");
+        let command = ThreadCommand::Rename {
+            title: title.clone(),
+        };
+        let what = order::Thread {
+            thread,
+            command: command.into(),
+            parcel: None,
+        };
+        let order = Order {
+            id,
+            device: None,
+            traceparent: None,
+            what: what.into(),
+        };
+        session.take(order).await;
+        let mut shown = String::new();
+        loop {
+            match meh_testing::soon(reports.recv()).await.unwrap() {
+                Report::Thread { summary, .. } => shown = summary.title,
+                Report::Answer { order, result } => {
+                    result.unwrap();
+                    assert_eq!((order, shown), (id, title));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_falls_behind_pauses_before_it_says_all_it_has_again() {
+    let folder = meh_testing::Folder::new();
+    let outpost = no_agents::outpost(&folder);
+    let (_session, mut reports) = outpost.open(None).await;
+    let mut hellos = vec![];
+    while hellos.len() < 3 {
+        let report = meh_testing::soon(reports.recv()).await.unwrap();
+        if matches!(report, Report::Hello { .. }) {
+            hellos.push(tokio::time::Instant::now());
+            let load = Report::Load {
+                load: Default::default(),
+            };
+            for _ in 0..3000 {
+                let _ = outpost.0.reporting.reports.send(load.clone());
+            }
+        }
+    }
+    for two in hellos.windows(2) {
+        assert!(two[1] - two[0] >= BETWEEN_HELLOS);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_thread_was_in_a_pause_never_comes_after_what_it_is() {
+    let folder = meh_testing::Folder::new();
+    let outpost = no_agents::outpost(&folder);
+    let thread = with_a_thread(&outpost, &folder).await;
+    let (project, was) = outpost.0.worker.all().unwrap()[&thread].clone();
+    let (session, mut reports) = outpost.open(None).await;
+    let is_hello = |report: &Report| matches!(report, Report::Hello { .. });
+    while !is_hello(&reports.recv().await.unwrap()) {}
+    for _ in 0..3000 {
+        outpost.report(Report::Thread {
+            thread,
+            project,
+            summary: Box::new(was.clone()),
+        });
+    }
+    let renamed = outpost.worker().rename(thread, "New title".into());
+    renamed.await.unwrap();
+    session.answer(1, Ok(Value::Null)).await;
+    let mut title = String::new();
+    loop {
+        match reports.recv().await.unwrap() {
+            Report::Hello { threads, .. } => title = threads[&thread].1.title.clone(),
+            Report::Thread { summary, .. } => title = summary.title,
+            Report::Answer { .. } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(title, "New title");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_terminal_that_never_stops_holds_up_no_answers() {
+    let folder = meh_testing::Folder::new();
+    let outpost = no_agents::outpost(&folder);
+    let (session, mut reports) = outpost.open(None).await;
+    let says = |many: usize| {
+        for at in 0..many {
+            let bytes = meh_link::pairing::Bytes(vec![b'a']);
+            let chunk = meh_link::api::TerminalChunk {
+                at: at as u64,
+                bytes,
+            };
+            let terminal = "one".to_owned();
+            let _ = outpost
+                .0
+                .reporting
+                .reports
+                .send(Report::Terminal { terminal, chunk });
+        }
+    };
+    let is_hello = |report: &Report| matches!(report, Report::Hello { .. });
+    while !is_hello(&reports.recv().await.unwrap()) {}
+    says(3000);
+    for order in 0..10 {
+        session.answer(order, Ok(Value::Null)).await;
+    }
+    let (mut hellos, mut answers, mut chunks) = (0, 0, 0);
+    let mut each = tokio::time::interval(Duration::from_millis(100));
+    let mut ticks = 0;
+    while ticks < 100 {
+        tokio::select! {
+            _ = each.tick() => {
+                ticks += 1;
+                says(100);
+            }
+            Some(report) = reports.recv() => {
+                hellos += usize::from(is_hello(&report));
+                answers += usize::from(matches!(report, Report::Answer { .. }));
+                chunks += usize::from(matches!(report, Report::Terminal { .. }));
+            }
+        }
+    }
+    assert_eq!((hellos, answers), (1, 10));
+    assert!(chunks > 9000, "{chunks}");
+}

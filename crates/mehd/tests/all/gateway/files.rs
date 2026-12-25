@@ -27,12 +27,12 @@ use std::{fs, io::Cursor, path::Path, time::SystemTime};
 const TASK: &str = "Look at the build";
 const SOME_CHUNKS: usize = 600 * 1024;
 
-fn folder_of(desk: &Desk, thread: ThreadId) -> PathBuf {
-    desk.worker().habitat(thread).unwrap().runs_in()
+fn folder_of(outpost: &Outpost, thread: ThreadId) -> PathBuf {
+    outpost.worker().habitat(thread).unwrap().runs_in()
 }
 
-fn paths_said(desk: &Desk, thread: ThreadId, nth: usize) -> Vec<PathBuf> {
-    let all = desk.worker().after(thread, 0, 1000).unwrap();
+fn paths_said(outpost: &Outpost, thread: ThreadId, nth: usize) -> Vec<PathBuf> {
+    let all = outpost.worker().after(thread, 0, 1000).unwrap();
     let mut said = all.into_iter().filter_map(|event| match event.kind {
         EventKind::UserMessage { content, .. } => Some(content),
         _ => None,
@@ -46,7 +46,7 @@ fn paths_said(desk: &Desk, thread: ThreadId, nth: usize) -> Vec<PathBuf> {
 }
 
 fn received(office: &Office) -> PathBuf {
-    office.remote.desk.home().0.join("files")
+    office.remote.outpost.home().0.join("files")
 }
 
 fn count(folder: &Path) -> usize {
@@ -57,7 +57,7 @@ async fn child_of(office: &Office, files: Value) -> ThreadId {
     let with = json!({"prompt": TASK, "on": "gpu-01", "files": files});
     let started = soon(office.uses("thread_start", with)).await.unwrap();
     started.unwrap();
-    let there = office.remote.desk.worker();
+    let there = office.remote.outpost.worker();
     there.all().unwrap().into_keys().next().unwrap()
 }
 
@@ -72,7 +72,7 @@ async fn linked() -> Office {
 async fn files_git_ignores_reach_an_agent_on_another_device() {
     let office = linked().await;
     let own = folder_of(&office.own, office.parent);
-    let there = office.remote.desk.clone();
+    let there = office.remote.outpost.clone();
     let big: Vec<u8> = (0..SOME_CHUNKS).map(|at| (at % 251) as u8).collect();
     fs::create_dir_all(own.join("out")).unwrap();
     fs::write(own.join("app.bin"), &big).unwrap();
@@ -99,9 +99,9 @@ async fn files_git_ignores_reach_an_agent_on_another_device() {
     assert_eq!(fs::read(first).unwrap(), big);
     assert!(fs::read(second).unwrap().is_empty() && first != second);
     assert_eq!(count(&received(&office)), 1, "nothing is left of the way");
-    let looks = async |desk: &Desk, thread, path: &Path| {
+    let looks = async |outpost: &Outpost, thread, path: &Path| {
         let path = path.display().to_string();
-        let seen = desk.look_in_folder(thread, Look::Read { path }).await;
+        let seen = outpost.look_in_folder(thread, Look::Read { path }).await;
         seen.unwrap().found
     };
     let not_text = Found::Answer(json!({"not_text": true}));
@@ -215,7 +215,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
     });
     let why = sent.await.unwrap_err().words;
     assert!(why.contains("it isn't being sent any more"), "{why}");
-    assert_eq!(said(&office.remote.desk, child).len(), 1);
+    assert_eq!(said(&office.remote.outpost, child).len(), 1);
     assert_eq!(count(&received(&office)), 0, "and nothing is left of it");
 
     let id = office.remote.worker;
@@ -227,7 +227,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
         })],
     )
     .await;
-    let is_off = async || office.remote.desk.state().devices[&id].no_threads;
+    let is_off = async || office.remote.outpost.state().devices[&id].no_threads;
     meh_testing::until(is_off, |is_off| *is_off).await;
     fs::write(own.join("app.bin"), "built").unwrap();
     let tell = json!({"thread": child, "message": "Look", "files": ["app.bin"]});
@@ -241,7 +241,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
 #[tokio::test(flavor = "multi_thread")]
 async fn files_come_once_when_the_answer_is_lost() {
     let mut office = linked().await;
-    let there = office.remote.desk.clone();
+    let there = office.remote.outpost.clone();
     let own = folder_of(&office.own, office.parent);
     fs::write(own.join("app.bin"), "built").unwrap();
     let child = child_of(&office, json!([])).await;
@@ -261,7 +261,7 @@ async fn files_come_once_when_the_answer_is_lost() {
 #[tokio::test(flavor = "multi_thread")]
 async fn received_files_go_with_the_worktree() {
     let office = linked().await;
-    let there = office.remote.desk.clone();
+    let there = office.remote.outpost.clone();
     let own = folder_of(&office.own, office.parent);
     fs::write(own.join("app.bin"), "built").unwrap();
     let child = child_of(&office, json!(["app.bin"])).await;
@@ -364,7 +364,7 @@ async fn an_agent_gets_the_path_of_an_attached_pdf() {
         ..remote.new_thread("Report")
     };
     let thread = remote.app.ask(start).await.unwrap().thread;
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     settled(worker).await;
     let heard = worker.last_message(thread).unwrap().unwrap();
     let path = heard.lines().find(|line| line.ends_with("/My report.pdf"));
@@ -427,7 +427,7 @@ async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
         name: None,
         looks: Looks::default(),
     };
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     let starts = async || {
         let start = StartThread {
             content: vec![sent.clone(), Block::text("Make it like this")],
@@ -504,8 +504,8 @@ async fn a_file_another_thread_sent_downloads_from_the_device_it_is_on() {
     let big: Vec<u8> = (0..SOME_CHUNKS).map(|at| (at % 251) as u8).collect();
     fs::write(own.join("app.bin"), &big).unwrap();
     let child = child_of(&office, json!(["app.bin"])).await;
-    settled(office.remote.desk.worker()).await;
-    let [app] = &paths_said(&office.remote.desk, child, 0)[..] else {
+    settled(office.remote.outpost.worker()).await;
+    let [app] = &paths_said(&office.remote.outpost, child, 0)[..] else {
         panic!("it has one file")
     };
 
@@ -554,7 +554,7 @@ async fn a_file_another_thread_sent_downloads_from_the_device_it_is_on() {
         .await
         .unwrap()
         .unwrap();
-    settled(office.remote.desk.worker()).await;
+    settled(office.remote.outpost.worker()).await;
     let (about, got) = downloads(&office, child, &report, Had::default()).await;
     assert_eq!(
         (about.mime.as_str(), &got[..]),
@@ -588,7 +588,7 @@ async fn a_big_file_passes_the_gateway_in_little_memory() {
         .await
         .unwrap()
         .unwrap();
-    settled(office.remote.desk.worker()).await;
+    settled(office.remote.outpost.worker()).await;
 
     let before = resident();
     let asked = GetFile {

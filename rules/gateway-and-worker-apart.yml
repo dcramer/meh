@@ -10,7 +10,7 @@ files:
 ignores: ['**/tests.rs', '**/tests/**', 'crates/mehd/src/gateway/together/alike.rs']
 utils:
   a-device-is-made-of-it:
-    regex: '^(adapter|cli|commands|daemon|desk|doctor|door|git|habitat|let_in|link|load|panels|pc|post|programs|proxy|repository|runner|search_path|service|store|terminal|tools|worker)\b'
+    regex: '^(adapter|cli|commands|daemon|doctor|door|git|habitat|let_in|link|load|outpost|panels|pc|post|programs|proxy|repository|runner|search_path|service|store|terminal|tools|worker)\b'
 rule:
   any:
     - matches: a-device-is-made-of-it
@@ -41,8 +41,8 @@ message: >-
   A worker may run where no gateway is, so it uses nothing of it. It asks through its link, and reports what it knows. What
   both sides say goes beside them, such as refuses.rs.
 files:
-  - 'crates/mehd/src/{adapter,cli,commands,desk,doctor,door,files,git,habitat,harness,let_in,load,names,open_files,panels,pc,post,programs,proxied,proxy,refuses,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}.rs'
-  - 'crates/mehd/src/{adapter,cli,commands,desk,doctor,door,files,git,habitat,harness,let_in,load,names,open_files,panels,pc,post,programs,proxied,proxy,refuses,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}/**'
+  - 'crates/mehd/src/{adapter,cli,commands,doctor,door,files,git,habitat,harness,let_in,load,names,open_files,outpost,panels,pc,post,programs,proxied,proxy,refuses,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}.rs'
+  - 'crates/mehd/src/{adapter,cli,commands,doctor,door,files,git,habitat,harness,let_in,load,names,open_files,outpost,panels,pc,post,programs,proxied,proxy,refuses,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   any:

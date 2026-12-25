@@ -1,5 +1,5 @@
 use super::{At, Page, Server, page_of};
-use crate::desk::Desk;
+use crate::outpost::Outpost;
 use meh_cards::said::{self, CARD, Said};
 use meh_link::seen;
 use meh_proto::{
@@ -26,7 +26,7 @@ pub enum NotShown {
 }
 
 pub struct From<'a> {
-    pub desk: &'a Desk,
+    pub outpost: &'a Outpost,
     pub thread: ThreadId,
     pub at: &'a At,
     pub server: &'a Server,
@@ -85,7 +85,7 @@ impl From<'_> {
         let has_card = card.is_some();
         let page = match page {
             Some(uri) => {
-                let page = self.server.page(self.desk, self.thread, self.at, &uri);
+                let page = self.server.page(self.outpost, self.thread, self.at, &uri);
                 let page = timeout_at(until, page).await;
                 let page = page.unwrap_or_else(|_| Err("reading it took too long".into()));
                 let page = page.map_err(|why| match has_card {
@@ -205,7 +205,7 @@ impl From<'_> {
         until: Instant,
         its: impl Fn(&Value) -> Result<File, String>,
     ) -> Result<File, String> {
-        let asked = self.server.reads(self.desk, self.thread, self.at, uri);
+        let asked = self.server.reads(self.outpost, self.thread, self.at, uri);
         let answer = match timeout_at(until, asked).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(why)) => {

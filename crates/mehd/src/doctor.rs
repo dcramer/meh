@@ -1,10 +1,10 @@
 use crate::{
     adapter::agents::Programs,
     config::{Config, Role},
-    desk::Refused,
     door,
     home::Home,
     install, log,
+    outpost::Refused,
     patience::answer_within,
     problem::{Exit, Problem},
     search_path::{self, Answer},

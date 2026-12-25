@@ -60,7 +60,7 @@ impl Remote {
 
     fn checkout(&self, project: ProjectId) -> PathBuf {
         let its = self
-            .desk
+            .outpost
             .worker()
             .setting::<BTreeMap<ProjectId, PathBuf>>("checkouts");
         its.unwrap()[&project].clone()
@@ -97,8 +97,8 @@ async fn a_name_and_a_device_are_enough_to_start_a_first_thread() {
 
     r.project = id;
     let thread = r.start("one").await;
-    let tree = r.desk.worker().habitat(thread).unwrap().runs_in();
-    let base = r.desk.worker().local(thread).unwrap().worktree.base;
+    let tree = r.outpost.worker().habitat(thread).unwrap().runs_in();
+    let base = r.outpost.worker().local(thread).unwrap().worktree.base;
     assert!(tree.join(".git").exists());
     assert_eq!(base, git(&repo, "rev-parse HEAD"));
 
@@ -332,7 +332,7 @@ async fn a_phone_starts_one_as_the_desktop_app_does() {
 
     r.project = named;
     let thread = r.start("one").await;
-    assert!(r.desk.worker().local(thread).is_ok());
+    assert!(r.outpost.worker().local(thread).is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -412,15 +412,15 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
 
     r.project = id;
     let thread = r.start("work across repos").await;
-    let local = r.desk.worker().local(thread).unwrap();
+    let local = r.outpost.worker().local(thread).unwrap();
     assert_eq!(local.lives_in, LivesIn::Folder);
     assert!(local.worktree.branch.is_empty());
-    let habitat = r.desk.worker().habitat(thread).unwrap();
+    let habitat = r.outpost.worker().habitat(thread).unwrap();
     assert_eq!(habitat.runs_in(), code);
     assert!(!code.join(".git").exists());
 
     let read = r
-        .desk
+        .outpost
         .look_in_folder(
             thread,
             Look::Read {
@@ -430,16 +430,20 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
         .await
         .unwrap();
     assert_eq!(read.found, Found::Answer(json!({"text": "api"})));
-    let changes = r.desk.look_in_folder(thread, Look::Changes).await.unwrap();
+    let changes = r
+        .outpost
+        .look_in_folder(thread, Look::Changes)
+        .await
+        .unwrap();
     assert_eq!(changes.found, Found::Answer(json!([])));
 
-    r.desk
+    r.outpost
         .worker()
         .archive(thread, meh_proto::event::Archived::ByHand)
         .await
         .unwrap();
     let cleaned = r
-        .desk
+        .outpost
         .worker()
         .clean(
             thread,
@@ -449,15 +453,18 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
         .await
         .unwrap();
     assert_eq!(cleaned, mehd::worker::Cleanup::Kept);
-    assert!(!r.desk.worker().local(thread).unwrap().removed);
+    assert!(!r.outpost.worker().local(thread).unwrap().removed);
     assert!(code.join("api/file.txt").exists());
 
-    let mut tried = mehd::desk::Tried::default();
-    r.desk.clean_worktrees(&mut tried, u64::MAX).await.unwrap();
-    assert!(!r.desk.worker().local(thread).unwrap().removed);
+    let mut tried = mehd::outpost::Tried::default();
+    r.outpost
+        .clean_worktrees(&mut tried, u64::MAX)
+        .await
+        .unwrap();
+    assert!(!r.outpost.worker().local(thread).unwrap().removed);
     assert!(code.join("api/file.txt").exists());
 
-    r.desk.worker().delete(thread).await.unwrap();
+    r.outpost.worker().delete(thread).await.unwrap();
     assert!(code.join("api/file.txt").exists());
     assert!(code.join(".github/file.txt").exists());
     assert!(code.join("README.md").exists());

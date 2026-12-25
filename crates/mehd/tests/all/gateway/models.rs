@@ -36,7 +36,7 @@ async fn a_device_says_which_models_it_has_and_the_gateway_looks_for_a_keys() {
     })
     .await;
     assert_eq!(index.models[&plan].all[0].model.id, "big-1");
-    assert!(remote.desk.without_current_models().is_empty());
+    assert!(remote.outpost.without_current_models().is_empty());
 
     let typed = AddProfile {
         id: ProfileId::made_at(1),
@@ -52,7 +52,7 @@ async fn a_device_says_which_models_it_has_and_the_gateway_looks_for_a_keys() {
         said_by(index, key) == [worker]
     })
     .await;
-    assert!(remote.desk.without_current_models().is_empty());
+    assert!(remote.outpost.without_current_models().is_empty());
     let newer = install::Agents {
         installed: [Harness::Codex].into(),
         versions: [(
@@ -66,11 +66,11 @@ async fn a_device_says_which_models_it_has_and_the_gateway_looks_for_a_keys() {
         ..Default::default()
     };
     *remote.net.echoes.agents.lock().unwrap() = Some(newer);
-    let lacking = async || remote.desk.without_current_models();
+    let lacking = async || remote.outpost.without_current_models();
     meh_testing::until(lacking, |lacking| *lacking == [plan].into()).await;
     remote.net.works();
-    remote.desk.look_for_models_of(&[plan].into()).await;
-    assert!(remote.desk.without_current_models().is_empty());
+    remote.outpost.look_for_models_of(&[plan].into()).await;
+    assert!(remote.outpost.without_current_models().is_empty());
     let database = Connection::open(remote.net.dir.join("atlas/gateway.db")).unwrap();
     let looked_with = async || -> String {
         let its = "SELECT agent FROM models WHERE profile = ?1";
@@ -86,7 +86,7 @@ async fn a_device_says_which_models_it_has_and_the_gateway_looks_for_a_keys() {
     comes_back(&mut remote);
     let online = |index: &Index| index.workers[&worker].online;
     until(&mut news, &mut index, online).await;
-    remote.desk.sign_in_changed(plan, false);
+    remote.outpost.sign_in_changed(plan, false);
     until(&mut news, &mut index, |index| {
         !index.workers[&worker].agents.profiles.contains(&plan)
     })
@@ -187,7 +187,7 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
 
     let thread = remote.start("Hello").await;
     let tools = Tools::new();
-    tools.connect(remote.desk.clone());
+    tools.connect(remote.outpost.clone());
     let below = async |model: &str| {
         let start = json!({"prompt": "Check it", "model": model});
         tools.run(thread, "thread_start", start).await
@@ -269,7 +269,7 @@ async fn a_subthread_waits_while_the_gateway_is_away() {
     let parent = remote.start("Hello").await;
     leaves(&remote, &mut news, &mut index).await;
     let tools = Tools::new();
-    tools.connect(remote.desk.clone());
+    tools.connect(remote.outpost.clone());
     let starts = async move {
         let start = json!({"prompt": "Check it"});
         tools.run(parent, "thread_start", start).await

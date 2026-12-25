@@ -256,13 +256,13 @@ async fn look_again(remote: &Remote, once_it_rests: &str) {
     remote.app.ask(all).await.unwrap();
 }
 
-async fn loads(desk: &Desk, thread: ThreadId, skill: &str) -> Result<String, String> {
+async fn loads(outpost: &Outpost, thread: ThreadId, skill: &str) -> Result<String, String> {
     let skill = json!({"skill": format!("acme-skills:{skill}")});
-    mehs(desk, thread, "skill_load", skill).await
+    mehs(outpost, thread, "skill_load", skill).await
 }
 
-async fn has(desk: &Desk, thread: ThreadId, skill: &str) -> Option<String> {
-    loads(desk, thread, skill).await.ok()
+async fn has(outpost: &Outpost, thread: ThreadId, skill: &str) -> Option<String> {
+    loads(outpost, thread, skill).await.ok()
 }
 
 fn folder_in(said: &str) -> PathBuf {
@@ -271,12 +271,12 @@ fn folder_in(said: &str) -> PathBuf {
 }
 
 async fn has_in_time(
-    desk: &Desk,
+    outpost: &Outpost,
     thread: ThreadId,
     skill: &str,
     is_wanted: impl Fn(Option<&String>) -> bool,
 ) {
-    let look = async || has(desk, thread, skill).await;
+    let look = async || has(outpost, thread, skill).await;
     meh_testing::until(look, |has| is_wanted(has.as_ref())).await;
 }
 
@@ -289,7 +289,7 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     let watching = tokio::spawn(gateway.clone().works());
     let app = &remote.app;
     let thread = remote.start("one").await;
-    assert!(remote.desk.skills(thread).await.is_empty());
+    assert!(remote.outpost.skills(thread).await.is_empty());
 
     change(app, adds("acme/skills")).await;
     until(&mut news, &mut index, |index| known(index).is_some()).await;
@@ -300,7 +300,7 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
         .map(|its| (its.name.as_str(), its.about.as_str()))
         .collect();
     assert_eq!(abouts, [("ship", "Ships it"), ("test", "")]);
-    assert!(remote.desk.skills(thread).await.is_empty(), "none is on");
+    assert!(remote.outpost.skills(thread).await.is_empty(), "none is on");
     let whole = |skill: &str| ReadSkill {
         from: acme(),
         id: skill.into(),
@@ -321,20 +321,24 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     assert!(missing.contains("doesn't have that skill"), "{missing}");
 
     turns(&remote, &["ship"], &[]).await;
-    has_in_time(&remote.desk, thread, "ship", |ship| {
+    has_in_time(&remote.outpost, thread, "ship", |ship| {
         ship.is_some_and(|ship| ship.ends_with('1'))
     })
     .await;
-    assert_eq!(has(&remote.desk, thread, "test").await, None);
+    assert_eq!(has(&remote.outpost, thread, "test").await, None);
     assert_eq!(repository.archives(), 1);
 
-    let stand_in = remote.desk.skills(thread).await[0].join("skills/ship/SKILL.md");
+    let stand_in = remote.outpost.skills(thread).await[0].join("skills/ship/SKILL.md");
     let stand_in = std::fs::read_to_string(stand_in).unwrap();
     assert!(stand_in.contains("description: \"Ships it"), "{stand_in}");
     assert!(stand_in.contains(r#"{"skill":"acme/skills:ship"}"#));
     let none: [&str; 0] = [];
-    assert_eq!(remote.desk.mcp_servers(thread), none, "no connector is on");
-    let said = loads(&remote.desk, thread, "ship").await.unwrap();
+    assert_eq!(
+        remote.outpost.mcp_servers(thread),
+        none,
+        "no connector is on"
+    );
+    let said = loads(&remote.outpost, thread, "ship").await.unwrap();
     let from = "From the repository Acme/skills.";
     assert!(
         said.to_lowercase().starts_with(&from.to_lowercase()),
@@ -345,10 +349,10 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     assert_eq!(std::fs::read_to_string(&how).unwrap(), "How.");
     std::fs::set_permissions(&how, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::write(&how, "Changed by an agent").unwrap();
-    let again = loads(&remote.desk, thread, "ship").await.unwrap();
+    let again = loads(&remote.outpost, thread, "ship").await.unwrap();
     assert_eq!(folder_in(&again), first);
     assert_eq!(std::fs::read_to_string(&how).unwrap(), "How.");
-    let own = remote.desk.own();
+    let own = remote.outpost.own();
     let found = flagged(&remote, own, "The skill ship was changed").await;
     let [is] = &found[..] else {
         panic!("once: {found:?}");
@@ -364,7 +368,7 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     repository.push('2', SHIP_CHANGED);
     look_again(&remote, "acme/skills").await;
     until(&mut news, &mut index, |index| has_changed(index, "ship")).await;
-    let old = has(&remote.desk, thread, "ship").await.unwrap();
+    let old = has(&remote.outpost, thread, "ship").await.unwrap();
     assert!(old.ends_with('1'), "{old}");
     let approves = |sum: &str| SetSkills {
         from: acme(),
@@ -380,11 +384,11 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     let old = app.ask(file("SKILL.md")).await;
     assert!(refusal(old).contains("changed just now"));
     let is_new = |said: &Result<String, String>| said.as_ref().is_ok_and(|it| it.ends_with('2'));
-    let more = async || loads(&remote.desk, thread, "ship").await;
+    let more = async || loads(&remote.outpost, thread, "ship").await;
     let said = meh_testing::until(more, is_new).await.unwrap();
     assert!(said.contains("name: ship"), "the whole skill again: {said}");
     assert_eq!(std::fs::read_to_string(how).unwrap(), "How.");
-    let second = folder_in(&has(&remote.desk, thread, "ship").await.unwrap());
+    let second = folder_in(&has(&remote.outpost, thread, "ship").await.unwrap());
     assert_ne!(first, second, "each version stays whole");
 
     repository.0.lock().unwrap().is_gone = true;
@@ -392,11 +396,11 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     let has_trouble = |index: &Index| trouble(index, "acme/skills").is_some();
     until(&mut news, &mut index, has_trouble).await;
     assert_eq!(known(&index).unwrap().skills.len(), 2);
-    assert!(has(&remote.desk, thread, "ship").await.is_some());
+    assert!(has(&remote.outpost, thread, "ship").await.is_some());
 
     change(app, removes("acme/skills")).await;
     until(&mut news, &mut index, |index| known(index).is_none()).await;
-    has_in_time(&remote.desk, thread, "ship", |ship| ship.is_none()).await;
+    has_in_time(&remote.outpost, thread, "ship", |ship| ship.is_none()).await;
     watching.abort();
 }
 
@@ -406,18 +410,18 @@ async fn an_agent_asks_once_for_a_skill_of_a_repository_that_isnt_on() {
     let remote = remote_in(Net::with_github(&at).await).await;
     let (mut news, mut index) = remote.ready().await;
     let watching = tokio::spawn(remote.net.gateway.clone().works());
-    let (app, desk) = (&remote.app, &remote.desk);
+    let (app, outpost) = (&remote.app, &remote.outpost);
     let thread = remote.start("one").await;
     adds_with(&remote, &["ship"]).await;
-    has_in_time(desk, thread, "ship", |ship| ship.is_some()).await;
+    has_in_time(outpost, thread, "ship", |ship| ship.is_some()).await;
 
     let what = What::Skills {
         skills_from: acme().as_mark(),
     };
     let is_wanted = |index: &Index| index.todos.iter().any(|its| its.what == what);
-    let said = loads(desk, thread, "nope").await.unwrap_err();
+    let said = loads(outpost, thread, "nope").await.unwrap_err();
     assert!(said.contains("there's no skill called"), "{said}");
-    let said = loads(desk, thread, "test").await.unwrap_err();
+    let said = loads(outpost, thread, "test").await.unwrap_err();
     assert!(
         said.contains("acme-skills:test isn't on. The person has been asked"),
         "{said}"
@@ -425,12 +429,12 @@ async fn an_agent_asks_once_for_a_skill_of_a_repository_that_isnt_on() {
     until(&mut news, &mut index, is_wanted).await;
     app.ask(PutOff { what }).await.unwrap();
     until(&mut news, &mut index, |index| !is_wanted(index)).await;
-    let said = loads(desk, thread, "test").await.unwrap_err();
+    let said = loads(outpost, thread, "test").await.unwrap_err();
     assert!(said.contains("was asked before"), "{said}");
     assert!(!is_wanted(&remote.net.gateway.index()));
 
     turns(&remote, &["test"], &[]).await;
-    has_in_time(desk, thread, "test", |test| {
+    has_in_time(outpost, thread, "test", |test| {
         test.is_some_and(|test| test.ends_with("Test."))
     })
     .await;
@@ -445,7 +449,7 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     let watching = tokio::spawn(remote.net.gateway.clone().works());
     let thread = remote.start("one").await;
     adds_with(&remote, &["ship"]).await;
-    has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
+    has_in_time(&remote.outpost, thread, "ship", |ship| ship.is_some()).await;
 
     let phone = access::phone(&remote.net, &remote.app).await;
     let names = |there: SkillsThere| {
@@ -486,7 +490,7 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     git(&repository, "commit -q -m Look");
     has_a_skill(&repository, "not-committed");
     let cleaned = remote.start("two").await;
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     let worktree = |thread| worker.habitat(thread).unwrap().runs_in();
     has_a_skill(&worktree(thread), "own");
     has_a_skill(&worktree(cleaned), "back");
@@ -599,7 +603,7 @@ async fn a_device_without_a_clone_has_the_skills_another_found_in_its_own() {
     git(&repository, "commit -q -m Look");
     let remote = remote_of(net, Some(repository.display().to_string())).await;
     let working = tokio::spawn(remote.net.gateway.clone().works());
-    let _without = remote.net.own_desk();
+    let _without = remote.net.own_outpost();
     let without = remote.net.gateway.id();
     let its = async || remote.net.gateway.index().workers.get(&without).cloned();
     let is_online = |its: &Option<WorkerInfo>| its.as_ref().is_some_and(|its| its.online);
@@ -717,26 +721,26 @@ async fn trusted_ones_follow_by_themselves_and_a_gateway_fetches_what_it_damaged
         off: [].into(),
     };
     remote.app.ask(trusts).await.unwrap();
-    has_in_time(&remote.desk, thread, "test", |test| test.is_some()).await;
+    has_in_time(&remote.outpost, thread, "test", |test| test.is_some()).await;
     repository.push('2', SHIP_CHANGED);
     look_again(&remote, "acme/skills").await;
-    has_in_time(&remote.desk, thread, "ship", |ship| {
+    has_in_time(&remote.outpost, thread, "ship", |ship| {
         ship.is_some_and(|ship| ship.ends_with('2'))
     })
     .await;
     let before = repository.archives();
-    let everywhere = [gateway.folder(), &remote.desk.home().0];
+    let everywhere = [gateway.folder(), &remote.outpost.home().0];
     for folder in everywhere.map(|home| home.join("skills")) {
         damages_all_in(&folder);
     }
     let again = remote.start("two").await;
-    has_in_time(&remote.desk, again, "ship", |ship| {
+    has_in_time(&remote.outpost, again, "ship", |ship| {
         ship.is_some_and(|ship| ship.ends_with('2'))
     })
     .await;
     assert_eq!(repository.archives(), before + 1, "for what was damaged");
     let copy = "A damaged copy of the skill ship wasn't used";
-    for on in [gateway.id(), remote.desk.own()] {
+    for on in [gateway.id(), remote.outpost.own()] {
         flagged(&remote, on, copy).await;
     }
     watching.abort();
@@ -785,7 +789,7 @@ async fn a_worker_gets_only_the_skills_its_projects_use() {
     remote.ready().await;
     let thread = remote.start("one").await;
     adds_with(&remote, &["ship", "test"]).await;
-    has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
+    has_in_time(&remote.outpost, thread, "ship", |ship| ship.is_some()).await;
 
     let sum = newest(&gateway.index(), "ship");
     let copy = format!("/link/skills/{sum}");
@@ -806,14 +810,14 @@ async fn a_worker_gets_only_the_skills_its_projects_use() {
     change(&remote.app, apart).await;
     let why = remote.client.bytes(&copy).await.unwrap_err().to_string();
     assert!(why.contains("doesn't use that skill"), "{why}");
-    has_in_time(&remote.desk, thread, "ship", |ship| ship.is_none()).await;
+    has_in_time(&remote.outpost, thread, "ship", |ship| ship.is_none()).await;
 
     let together = Asks::Set(Change::Group {
         of: Grouped::Device(worker),
         group: group("acme"),
     });
     change(&remote.app, [together]).await;
-    has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
+    has_in_time(&remote.outpost, thread, "ship", |ship| ship.is_some()).await;
     remote.client.bytes(&copy).await.unwrap();
     watching.abort();
 }
@@ -846,10 +850,10 @@ async fn a_worker_that_started_again_has_its_skills_before_its_gateway() {
     remote.ready().await;
     let thread = remote.start("one").await;
     adds_with(&remote, &["ship", "test"]).await;
-    has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
+    has_in_time(&remote.outpost, thread, "ship", |ship| ship.is_some()).await;
     remote.link.abort();
 
-    let again = remote.net.desk(remote.worker, "gpu-01");
+    let again = remote.net.outpost(remote.worker, "gpu-01");
     assert!(!again.is_linked());
     assert!(has(&again, thread, "ship").await.is_some());
     watching.abort();

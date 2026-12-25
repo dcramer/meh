@@ -105,10 +105,10 @@ impl Watched {
     }
 
     async fn hears(&self, pr: &PrDetail) {
-        let desk = &self.world.devices[HERE];
+        let outpost = &self.world.devices[HERE];
         self.world.github.change(pr);
         let now = self.world.github.look().unwrap();
-        desk.take_pr(self.thread, &now).await.unwrap();
+        outpost.take_pr(self.thread, &now).await.unwrap();
     }
 
     async fn asks_to_wait_for(&self, what: &str) {
@@ -145,16 +145,16 @@ impl Watched {
     }
 
     async fn hears_the_rest(&self) {
-        let desk = &self.world.devices[HERE];
+        let outpost = &self.world.devices[HERE];
         let is_known = || {
-            let known = desk.known_prs(self.thread);
+            let known = outpost.known_prs(self.thread);
             let now = self.world.github.now();
             now.iter().all(|pr| known.contains(pr))
         };
         self.world
             .until("GitHub's news should come", is_known)
             .await;
-        let has_settled = || has_settled(desk, self.thread);
+        let has_settled = || has_settled(outpost, self.thread);
         self.world.until("it should settle", has_settled).await;
         self.world.settles().await;
         self.world.tell(HERE, self.thread, "anything else?").await;
@@ -290,17 +290,17 @@ async fn while_auto_fix_is_off_a_failure_goes_with_your_next_message_wherever_me
 #[tokio::test]
 async fn a_fix_that_waits_for_its_turn_never_begins_once_you_turn_auto_fix_off() {
     let its = Watched::new().await;
-    let desk = &its.world.devices[HERE];
-    let worker = desk.worker();
+    let outpost = &its.world.devices[HERE];
+    let worker = outpost.worker();
     let waits = || worker.look_up(|reads| reads.about_to_fix()).unwrap();
     assert!(worker.hold_turns());
     let turns = its.heard().len();
     its.hears(&failed(opened())).await;
     let is_queued = || waits() == [its.thread];
     its.world.until("a fix should wait", is_queued).await;
-    desk.set_state(State {
+    outpost.set_state(State {
         options_on: BTreeMap::new(),
-        ..desk.state()
+        ..outpost.state()
     });
     its.world.until("none should", || waits().is_empty()).await;
     worker.let_turns();
@@ -317,10 +317,10 @@ async fn a_failure_from_before_a_thread_was_archived_starts_nothing_once_its_bac
     let mut its = Watched::new().await;
     its.world.running.abort_all();
     its.hears(&failed(opened())).await;
-    let desk = &its.world.devices[HERE];
-    assert!(!has_settled(desk, its.thread));
-    desk.archive(its.thread, Archived::ByHand).await.unwrap();
-    assert!(has_settled(desk, its.thread));
+    let outpost = &its.world.devices[HERE];
+    assert!(!has_settled(outpost, its.thread));
+    outpost.archive(its.thread, Archived::ByHand).await.unwrap();
+    assert!(has_settled(outpost, its.thread));
 }
 
 #[tokio::test]
@@ -676,9 +676,9 @@ async fn the_gateways_message_arrives_after_the_repository_is_renamed() {
         .await;
     let renamed = named("https://github.com/acme/backend/pull/482");
     its.world.github.change(&failed(renamed));
-    let desk = &its.world.devices[HERE];
+    let outpost = &its.world.devices[HERE];
     let news = its.world.github.told(482, BTreeMap::new()).unwrap();
-    desk.take_prs(&[news]).await.unwrap();
+    outpost.take_prs(&[news]).await.unwrap();
     its.until_told(FAILED).await;
 }
 

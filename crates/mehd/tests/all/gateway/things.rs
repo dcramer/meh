@@ -6,14 +6,14 @@ async fn what_an_agent_showed_is_listed_searched_and_opened_through_the_gateway(
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("hello").await;
-    settled(remote.desk.worker()).await;
-    let folder = remote.desk.worker().habitat(thread).unwrap().runs_in();
+    settled(remote.outpost.worker()).await;
+    let folder = remote.outpost.worker().habitat(thread).unwrap().runs_in();
     let names: Vec<_> = (0..3).map(|at| format!("picture-{at}.gif")).collect();
     for name in &names {
         std::fs::write(folder.join(name), b"GIF89a\x01\x00\x01\x00").unwrap();
     }
     let tools = Tools::new();
-    tools.connect(remote.desk.clone());
+    tools.connect(remote.outpost.clone());
     let show = tools.run(thread, "image_show", json!({ "files": names }));
     assert_eq!(soon(show).await.unwrap(), "Shown.");
 

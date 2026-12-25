@@ -5,7 +5,7 @@ pub mod pull_request;
 pub mod reading;
 mod terminal;
 
-use crate::{adapter::Reply, desk::Desk};
+use crate::{adapter::Reply, outpost::Outpost};
 use meh_link::answer::Failure;
 use meh_proto::{
     id::{DeviceId, ThreadId},
@@ -14,7 +14,7 @@ use meh_proto::{
 use serde_json::Value;
 
 pub struct Context<'a> {
-    pub desk: &'a Desk,
+    pub outpost: &'a Outpost,
     pub thread: ThreadId,
     pub device: Option<DeviceId>,
     pub at: Value,
@@ -40,11 +40,11 @@ const ALL: [&dyn Panel; 4] = [
     &info::Info,
 ];
 
-pub async fn tabs(desk: &Desk, thread: ThreadId) -> Vec<Tab> {
-    let desk = desk.clone();
+pub async fn tabs(outpost: &Outpost, thread: ThreadId) -> Vec<Tab> {
+    let outpost = outpost.clone();
     let tabs = meh_telemetry::blocking(move || {
         let context = Context {
-            desk: &desk,
+            outpost: &outpost,
             thread,
             device: None,
             at: Value::Null,
@@ -64,7 +64,7 @@ pub async fn tabs(desk: &Desk, thread: ThreadId) -> Vec<Tab> {
 }
 
 pub async fn act(
-    desk: &Desk,
+    outpost: &Outpost,
     (thread, device): (ThreadId, Option<DeviceId>),
     id: &str,
     action: Value,
@@ -75,7 +75,7 @@ pub async fn act(
         .ok_or("this device's meh doesn't have that tool")?
         .act(
             Context {
-                desk,
+                outpost,
                 thread,
                 device,
                 at,

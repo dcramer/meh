@@ -1,5 +1,5 @@
 use super::TOOL;
-use crate::{desk::skills::offered::Offered, packs::about::shortened};
+use crate::{outpost::skills::offered::Offered, packs::about::shortened};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 

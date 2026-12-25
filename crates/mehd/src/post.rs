@@ -1,6 +1,6 @@
 use crate::{
-    desk::Desk,
     log_error, now_ms,
+    outpost::Outpost,
     store::{inbox::Letter, news},
     tools::in_another,
 };
@@ -23,7 +23,7 @@ fn next_try(tries: u32) -> Duration {
     wait.min(SLOWEST_RETRY)
 }
 
-impl Desk {
+impl Outpost {
     pub async fn post(self) {
         let mut sending = JoinSet::new();
         let mut busy = BTreeSet::<ThreadId>::new();
@@ -52,10 +52,10 @@ impl Desk {
                     continue;
                 }
                 busy.insert(letter.to);
-                let desk = self.clone();
+                let outpost = self.clone();
                 sending.spawn(async move {
                     let to = letter.to;
-                    desk.send_letter(letter).await;
+                    outpost.send_letter(letter).await;
                     to
                 });
             }

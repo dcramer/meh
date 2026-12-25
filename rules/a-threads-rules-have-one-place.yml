@@ -7,7 +7,7 @@ message: >-
 files: ['crates/mehd/src/store.rs', 'crates/mehd/src/store/**']
 rule:
   kind: identifier
-  regex: '^(worker|desk|gateway|harness)$'
+  regex: '^(worker|outpost|gateway|harness)$'
   inside:
     any:
       - kind: scoped_identifier

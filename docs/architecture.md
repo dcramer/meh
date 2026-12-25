@@ -173,7 +173,7 @@ like any other.
 | | Goes in |
 | --- | --- |
 | **What's decided** | Plain functions in `meh-thread`. `next` says what to do with what's waiting, `Hold` has a stop, what it lets go next and who ends a hold, `decides` says which waits are over and what's news of a pull request, and others go beside them. `ready` in the actor's `writing.rs` applies `Hold` to every change, so no caller does |
-| **What needs the inbox** | The thread's loop in `mehd/src/worker/actor`. Only there is it known what's waiting. The desk brings each `Fact`, such as a pull request, and decides nothing about a thread |
+| **What needs the inbox** | The thread's loop in `mehd/src/worker/actor`. Only there is it known what's waiting. The outpost brings each `Fact`, such as a pull request, and decides nothing about a thread |
 | **What's saved** | `mehd/src/store`. What belongs together is one `Change`, so a crash can't leave half of it |
 | **An item's words** | `worker/actor/words.rs`. What's true of one agent is [in its folder](#whats-true-of-one-agent), also the name of a tool |
 
@@ -203,7 +203,7 @@ people. The gateway decides which one a new thread gets, and says so when it sta
 ## The janitor
 
 What meh deletes on a device without being asked, so nobody has to look after their agents' leftovers.
-[The site](../web/site/src/content/docs/docs/janitor.mdx) says what people can count on. `mehd/src/desk/janitor.rs` has the list,
+[The site](../web/site/src/content/docs/docs/janitor.mdx) says what people can count on. `mehd/src/outpost/janitor.rs` has the list,
 `Chore`, and each worker goes round it every minute.
 
 | | Where |
@@ -211,7 +211,7 @@ What meh deletes on a device without being asked, so nobody has to look after th
 | **When a worktree may go** | `meh-thread/src/worktree.rs`. The janitor and the gateway both ask it, so a device's page says what will happen |
 | **Archiving what's finished** | `janitor/archiving.rs` |
 | **Worktrees** | `janitor/worktrees.rs`, whatever the reason. Their snapshots in `janitor/snapshots.rs` |
-| **What an extension made** | `mehd/src/desk/extensions/tidying.rs` |
+| **What an extension made** | `mehd/src/outpost/extensions/tidying.rs` |
 | **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `gateway/together/threads/expiring/by_itself.rs` with `meh-thread/src/letting_go.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
 | **An expired thread's output and attachments** | Not a `Chore`: `mehd/src/worker/output.rs`, which moves output between databases anyway |
 | **Which threads a chore is about** | `mehd/src/store/tidying.rs`, so no chore reads all of them every minute |

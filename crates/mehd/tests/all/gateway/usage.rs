@@ -39,7 +39,7 @@ async fn what_was_used_counts_once_even_if_nobody_saw_it_and_its_thread_is_gone(
     remote.link.abort();
     let is_off = |index: &Index| !index.workers[&remote.worker].online;
     until(&mut news, &mut index, is_off).await;
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     let content = vec![Block::text("two")];
     worker.send(thread, content, None).await.unwrap();
     settled(worker).await;
@@ -47,8 +47,8 @@ async fn what_was_used_counts_once_even_if_nobody_saw_it_and_its_thread_is_gone(
     until_used(&remote.app, 1).await;
 
     for _ in 0..2 {
-        let (client, desk) = (remote.client.clone(), remote.desk.clone());
-        let linked = link::stay_linked(client, desk, Default::default(), |_| {});
+        let (client, outpost) = (remote.client.clone(), remote.outpost.clone());
+        let linked = link::stay_linked(client, outpost, Default::default(), |_| {});
         remote.link = tokio::spawn(linked);
         until_used(&remote.app, 2).await;
         remote.link.abort();
@@ -87,7 +87,7 @@ async fn a_phone_may_see_what_was_used_and_a_worker_may_not() {
 async fn a_threads_usage_counts_what_ran_below_it_and_was_deleted_since() {
     let remote = remote().await;
     remote.ready().await;
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     let top = remote.start("top").await;
     settled(worker).await;
     let mut below = vec![];
@@ -146,7 +146,7 @@ async fn activity_says_what_was_done_by_whom_and_still_counts_whats_gone() {
     let other = asks(Some(meh_proto::id::ProjectId::made_at(1)));
     assert_eq!(remote.app.ask(other).await.unwrap().all.tokens, 0);
 
-    remote.desk.worker().delete(thread).await.unwrap();
+    remote.outpost.worker().delete(thread).await.unwrap();
     let is_unnamed = |after: &Activity| after.threads[0].name.is_none();
     let after = meh_testing::until(look, is_unnamed).await;
     assert_eq!(after.all, found.all);

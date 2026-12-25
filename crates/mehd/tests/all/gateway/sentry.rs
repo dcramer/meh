@@ -293,9 +293,9 @@ impl Remote {
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
-        let proxy = self.desk.proxy();
+        let proxy = self.outpost.proxy();
         let answer = proxy
-            .agent(&self.desk, thread, CONNECTORS, method, params)
+            .agent(&self.outpost, thread, CONNECTORS, method, params)
             .await;
         answer.map_err(|why| why.message)
     }
@@ -324,7 +324,7 @@ async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_si
     remote.net.works();
     remote.ready().await;
     let thread = remote.start("One").await;
-    let is_served = async || remote.desk.servers(thread).len();
+    let is_served = async || remote.outpost.servers(thread).len();
     let state = async || remote.net.gateway.index().services.get(SENTRY).cloned();
     meh_testing::until(state, Option::is_some).await;
     assert_eq!(is_served().await, 0, "nobody signed in");

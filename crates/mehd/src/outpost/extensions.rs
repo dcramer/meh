@@ -1,0 +1,420 @@
+mod adapters;
+mod here;
+mod locked;
+mod tidying;
+
+pub use here::{Here, fits_here, folder_of};
+pub use tidying::Leftover;
+
+use super::Outpost;
+use crate::{
+    habitat::{LivesIn, Lodging},
+    let_in::{WayIn, way_into},
+    mcp::{self, Start},
+    process::Process,
+    processes::{self, Environment},
+    programs,
+    search_path::{self, Answer, Variable},
+    words::say,
+    worker::WorkerError,
+};
+use meh_proto::{
+    extension::{
+        Checked, Needed, Ours, PROGRAMS, Package, SERVERS, Server, Works, in_root, lacking,
+        name_of, ours_in,
+    },
+    hlc::Stamp,
+    id::ThreadId,
+};
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
+use tokio::{io::AsyncReadExt, time::timeout};
+
+pub const FOR: &str = "MEH_FOR";
+pub const WORKTREE_NAME: &str = "MEH_WORKTREE_NAME";
+const DATA: &str = "data";
+const CACHE: &str = "cache";
+const IS_DONE_WITHIN: Duration = Duration::from_secs(60);
+const MOST_SAID: u64 = 64 * 1024;
+const GONE: &str = "extensions-gone";
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+enum NotChecked {
+    Unsure(String),
+    Failed(String),
+}
+
+impl From<String> for NotChecked {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+pub struct Ready {
+    pub root: PathBuf,
+    pub data: PathBuf,
+    pub cache: PathBuf,
+    pub node: PathBuf,
+    pub programs: Vec<Needed>,
+    pub opens: Option<PathBuf>,
+}
+
+impl Ready {
+    async fn unpack(&self, package: Package) -> Result<(), String> {
+        let root = self.root.clone();
+        let folders = [self.data.clone(), self.cache.clone()];
+        let unpacking = meh_telemetry::blocking(move || {
+            folders.iter().try_for_each(fs::create_dir_all)?;
+            unpack(&package, &root)
+        });
+        unpacking.await.map_err(say)?.map_err(say)
+    }
+
+    fn starts(
+        &self,
+        name: &str,
+        path: Option<Variable>,
+        more: Environment,
+    ) -> Result<Start, String> {
+        let servers = fs::read_to_string(self.root.join(SERVERS)).map_err(say)?;
+        let program = Server::read(&servers)?.program();
+        let program = program.ok_or("it has no program")?;
+        let mut environment = more;
+        environment.extend(path);
+        let mut start = Start {
+            name: name.to_owned(),
+            command: program.command,
+            args: program.args,
+            folder: self.data.clone(),
+            environment,
+            opens: None,
+            run: mcp::Run::default(),
+        };
+        self.fill(&mut start);
+        Ok(start)
+    }
+
+    async fn check(&self, name: &str, ours: &Ours) -> Result<Checked, NotChecked> {
+        let answer = search_path::answers_now().await;
+        let path = answer.as_ref().map(Answer::variable);
+        let checked = self.look(name, ours, path).await?;
+        let doubt = answer.as_ref().and_then(Answer::doubt);
+        match (&checked.works, doubt) {
+            (Works::Missing { .. }, Some(why)) => Err(NotChecked::Unsure(why.to_owned())),
+            _ => Ok(checked),
+        }
+    }
+
+    async fn look(
+        &self,
+        name: &str,
+        ours: &Ours,
+        path: Option<Variable>,
+    ) -> Result<Checked, String> {
+        let folders = folders_in(path.as_ref().map(|(_, path)| path));
+        let found = programs::places(&ours.server.requires, &folders);
+        let lacks = programs::lacks(&ours.server.requires, &found, &folders).await;
+        if !lacks.is_empty() {
+            return Ok(Checked {
+                works: lacking(&lacks),
+                reads: vec![],
+            });
+        }
+        let mut checked = match ours.server.check {
+            true => self.run_with(name, path).await?,
+            false => Checked {
+                works: Works::READY,
+                reads: vec![],
+            },
+        };
+        checked.reads.extend(programs::read_by(&found));
+        Ok(checked)
+    }
+
+    async fn run_with(&self, name: &str, path: Option<Variable>) -> Result<Checked, String> {
+        let why = [(FOR.to_owned(), "check".to_owned())];
+        let start = self.starts(name, path, why.into())?;
+        let mut child = start
+            .command()
+            .await
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("{} couldn't start: {error}", start.command))?;
+        processes::started(child.id(), &start.environment);
+        let printed = child.stdout.take().ok_or("it has no pipes")?;
+        let mut said = vec![];
+        let asked = timeout(IS_DONE_WITHIN, async {
+            let mut printed = printed.take(MOST_SAID);
+            let (read, ended) = tokio::join!(printed.read_to_end(&mut said), child.wait());
+            read.and(ended)
+        });
+        let ended = asked.await;
+        Process::new(child).end().await;
+        let ended = ended.map_err(|_| "it took over a minute".to_owned())?;
+        match ended.map_err(say)?.success() {
+            true => Checked::said(&String::from_utf8_lossy(&said)),
+            false => Err("it stopped with an error".to_owned()),
+        }
+    }
+
+    async fn clean_up(&self, name: &str, more: Environment) -> Result<(), String> {
+        let mut more = more;
+        more.insert("MEH_CLEAN_UP".to_owned(), "1".to_owned());
+        let start = self.starts(name, search_path::now().await, more)?;
+        let running = mcp::Program::start(&start)
+            .await
+            .map_err(|why| why.message)?;
+        let is_done = timeout(IS_DONE_WITHIN, running.exits()).await.is_ok();
+        running.end().await;
+        match is_done {
+            true => Ok(()),
+            false => Err(format!("{name} took over a minute")),
+        }
+    }
+
+    pub fn fill(&self, start: &mut Start) {
+        start.opens.clone_from(&self.opens);
+        let root = self.root.to_string_lossy();
+        start.command = in_root(&start.command, &root);
+        start
+            .args
+            .iter_mut()
+            .for_each(|arg| *arg = in_root(arg, &root));
+        let fetched_by_npx = self.cache.join("npm");
+        let its: [(&str, &Path); 4] = [
+            ("PLUGIN_ROOT", &self.root),
+            ("PLUGIN_DATA", &self.data),
+            ("MEH_CACHE", &self.cache),
+            ("npm_config_cache", &fetched_by_npx),
+        ];
+        let its = its.map(|(name, value)| (name.to_owned(), value.display().to_string()));
+        start.environment.extend(its);
+        let path = folders_in(start.environment.get("PATH"));
+        if !self.programs.is_empty() {
+            let found = json!(programs::places(&self.programs, &path)).to_string();
+            start.environment.insert(PROGRAMS.to_owned(), found);
+        }
+        if let Some(bin) = self.node.parent().filter(|bin| bin.is_absolute()) {
+            let path = format!("{}:{path}", bin.display());
+            start.environment.insert("PATH".to_owned(), path);
+        }
+    }
+}
+
+fn folders_in(path: Option<&String>) -> String {
+    let own = || std::env::var("PATH").unwrap_or_default();
+    path.cloned().unwrap_or_else(own)
+}
+
+impl Outpost {
+    pub async fn get_ready(&self, thread: ThreadId, id: &str, mark: &str) -> Result<Ready, String> {
+        let state = self.state();
+        let kept = self.0.here.in_use(&state).remove(id);
+        let kept = kept.filter(|package| package.mark() == mark);
+        let opens = kept.as_ref().and_then(|_| self.0.here.opens(&state, id));
+        let package = kept.or_else(|| self.0.trials.package(thread, mark));
+        let package = package.ok_or("that extension was replaced")?;
+        let node = self.0.catalog.node().await?;
+        let (all, folder) = (self.home().extensions(), here::folder_of(&state, id));
+        let root = self
+            .home()
+            .code_of_extensions()
+            .join(here::code_of(id))
+            .join(mark);
+        let (data, cache, opens) = match self.worker().local(thread).map_err(say)?.lives_in {
+            LivesIn::Sandbox(Lodging { room, .. }) if !package.runs_on_the_device() => {
+                (room.data_of(&folder), room.cache_of(&folder), None)
+            }
+            LivesIn::Host | LivesIn::Folder | LivesIn::Sandbox(_) => {
+                let data = all.join(DATA).join(thread.to_string()).join(&folder);
+                (data, all.join(CACHE).join(folder), opens)
+            }
+        };
+        let programs = ours_in(&package.manifest)?.server.requires;
+        let ready = Ready {
+            root,
+            data,
+            cache,
+            node,
+            programs,
+            opens,
+        };
+        ready.unpack(package).await?;
+        Ok(ready)
+    }
+
+    pub(super) async fn forget_notes_of_removed(&self) -> Result<(), WorkerError> {
+        let _only_one = self.0.forgetting.lock().await;
+        let gone = self.state().extensions_gone;
+        let known: BTreeMap<String, Stamp> = self.worker().setting(GONE)?;
+        if gone == known {
+            return Ok(());
+        }
+        let is_news = |by: &str| gone.get(by).is_some_and(|at| known.get(by) != Some(at));
+        self.worker().forget_notes(is_news).await?;
+        self.worker().set_setting(GONE, &gone)
+    }
+
+    async fn run_check(
+        &self,
+        wanted: &here::Wanted,
+        package: &Package,
+        ours: Ours,
+    ) -> Result<(Checked, Option<PathBuf>), NotChecked> {
+        let (id, mark) = (&*wanted.id, &*wanted.mark);
+        let (all, name) = (self.home().extensions(), name_of(id));
+        let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
+        let opens = self.0.here.opens(&self.state(), id);
+        let mut ready = Ready {
+            root: self
+                .home()
+                .code_of_extensions()
+                .join(here::code_of(id))
+                .join(mark),
+            data: cache.clone(),
+            cache,
+            node: self.0.catalog.node().await?,
+            programs: ours.server.requires.clone(),
+            opens: opens.clone(),
+        };
+        ready.unpack(package.clone()).await?;
+        let checked = ready.check(name, &ours).await?;
+        let locked = checked.works.locked();
+        let is_news = |path: &&Path| opens.as_deref() != Some(*path);
+        if let Some(path) = locked.filter(is_news).map(Path::to_owned)
+            && matches!(way_into(&path), WayIn::Joined(_))
+        {
+            ready.opens = Some(path);
+            if let Ok(again) = ready.check(name, &ours).await
+                && again.works.locked() != ready.opens.as_deref()
+            {
+                return Ok((again, ready.opens));
+            }
+        }
+        let opens = opens.filter(|path| checked.works.locked() != Some(path));
+        Ok((checked, opens))
+    }
+}
+
+fn unpack(package: &Package, root: &Path) -> io::Result<()> {
+    let _only_one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    if root.is_dir() {
+        return Ok(());
+    }
+    let all = package.unpacked().map_err(io::Error::other)?;
+    let partial = root.with_extension("partial");
+    let _ = fs::remove_dir_all(&partial);
+    for file in all {
+        let to = partial.join(file);
+        fs::create_dir_all(to.parent().unwrap_or(&partial))?;
+        fs::write(to, &*package.files[file])?;
+    }
+    fs::create_dir_all(&partial)?;
+    match fs::rename(&partial, root) {
+        Err(_) if root.is_dir() => Ok(()),
+        done => done,
+    }
+}
+
+pub(super) fn within(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+        entries => entries?
+            .map(|entry| {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                Ok((name, entry.path()))
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_files_it_names_are_written() {
+        let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/a/server.mjs"]});
+        let servers = json!({"mcpServers": {"toy": server}}).to_string();
+        let package = Package {
+            files: [
+                ("mcp.json".to_owned(), servers.into()),
+                ("a/server.mjs".to_owned(), "1".into()),
+                ("../../elsewhere".to_owned(), "2".into()),
+            ]
+            .into(),
+            ..Package::new("{}", "")
+        };
+        let all = meh_testing::Folder::new();
+        let root = all.join("toy/0f");
+        unpack(&package, &root).unwrap();
+        unpack(&package, &root).unwrap();
+        assert_eq!(fs::read_to_string(root.join("a/server.mjs")).unwrap(), "1");
+        assert!(root.join(SERVERS).is_file());
+        assert!(!all.join("elsewhere").exists());
+        assert_eq!(fs::read_dir(all.join("toy")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn what_npx_fetches_for_it_goes_when_it_goes() {
+        let server = json!({"command": "npx", "args": ["-y", "toy@1.2.3"]});
+        let servers = json!({"mcpServers": {"toy": server}}).to_string();
+        let all = meh_testing::Folder::new();
+        let [root, data, cache, node] =
+            ["root", "data", "cache", "node/bin/node"].map(|name| all.join(name));
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join(SERVERS), servers).unwrap();
+        let ready = Ready {
+            root,
+            data,
+            cache,
+            node,
+            programs: vec![],
+            opens: None,
+        };
+        let start = ready.starts("toy", None, Environment::new()).unwrap();
+        let its = Path::new(&start.environment["npm_config_cache"]);
+        assert!(its.starts_with(&ready.cache), "{its:?}");
+    }
+
+    #[test]
+    fn several_threads_can_start_it_at_once() {
+        let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]});
+        let servers = json!({"mcpServers": {"toy": server}}).to_string();
+        let package = Package {
+            files: [
+                ("mcp.json".to_owned(), servers.into()),
+                ("server.mjs".to_owned(), "1".repeat(1 << 16).into()),
+            ]
+            .into(),
+            ..Package::new("{}", "")
+        };
+        let all = meh_testing::Folder::new();
+        for mark in 0..50 {
+            let root = all.join(format!("toy/{mark}"));
+            let together = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                let start = || {
+                    together.wait();
+                    unpack(&package, &root)
+                };
+                let starts = [(); 8].map(|()| scope.spawn(start));
+                for start in starts {
+                    start.join().unwrap().unwrap();
+                }
+            });
+            let its = fs::read_to_string(root.join("server.mjs")).unwrap();
+            assert_eq!(its.len(), 1 << 16);
+        }
+    }
+}

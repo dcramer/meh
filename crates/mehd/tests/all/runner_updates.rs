@@ -2195,10 +2195,10 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
 async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     use meh_link::{keys::DeviceKey, shared::McpServer};
     use mehd::{
-        desk::Desk,
         door::Door,
         gateway::{Gateway, http},
         link,
+        outpost::Outpost,
         runner::{engine::Engine, server::runner_socket},
         tools::Tools,
     };
@@ -2373,7 +2373,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     let key = DeviceKey::load_or_create(&gw_home.0.join("device.key")).unwrap();
     let gateway = Gateway::open(&gw_home.0, own, key, "box").unwrap();
     gateway.has_worker(worker.clone());
-    let desk = Desk::new(
+    let outpost = Outpost::new(
         own,
         gw_home.clone(),
         folder.join("user"),
@@ -2382,10 +2382,10 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
         runners.runtime(),
     )
     .unwrap();
-    tools.connect(desk.clone());
+    tools.connect(outpost.clone());
     let stay = tokio::spawn(link::stay_here(link::Here::joins(
         gateway.clone(),
-        desk.clone(),
+        outpost.clone(),
     )));
 
     let calls_log = folder.join("connector-calls.log");
@@ -2443,8 +2443,8 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
     change(&itself(&gateway, address), added).await;
     meh_testing::until(
         async || {
-            desk.state().projects.contains_key(&project_id)
-                && desk.state().connectors.contains_key(&connector_id)
+            outpost.state().projects.contains_key(&project_id)
+                && outpost.state().connectors.contains_key(&connector_id)
         },
         |ready| *ready,
     )
@@ -2612,7 +2612,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
     stay.abort();
     working.abort();
     worker.stop().await;
-    desk.proxy().stop(runners.runtime()).await;
+    outpost.proxy().stop(runners.runtime()).await;
     runners.shutdown_all().await;
     guard.0.clear();
 }

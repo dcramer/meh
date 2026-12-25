@@ -2,7 +2,7 @@ pub mod chrome;
 
 use super::{in_picture, in_text};
 use crate::{
-    desk::Desk,
+    outpost::Outpost,
     problem::{self, Problem},
 };
 use chrome::{Drawn, Page};
@@ -50,11 +50,11 @@ pub struct Check {
 }
 
 impl Written {
-    async fn read(self, desk: &Desk, thread: ThreadId) -> problem::Result<String> {
+    async fn read(self, outpost: &Outpost, thread: ThreadId) -> problem::Result<String> {
         let html = match (self.html, self.file) {
             (Some(html), None) => html,
             (None, Some(file)) => {
-                let read = desk.read_file(thread, &file, MOST_BYTES).await?;
+                let read = outpost.read_file(thread, &file, MOST_BYTES).await?;
                 let read = String::from_utf8(read.bytes).ok();
                 read.ok_or_else(|| Problem::usage(format!("{file} isn't text")))?
             }
@@ -67,21 +67,25 @@ impl Written {
     }
 }
 
-pub async fn shown(desk: &Desk, thread: ThreadId, show: Show) -> problem::Result<Block> {
+pub async fn shown(outpost: &Outpost, thread: ThreadId, show: Show) -> problem::Result<Block> {
     let title = show.title.filter(|title| !title.is_empty());
     Ok(Block::Resource {
         uri: format!("meh://shown/{}", title.as_deref().unwrap_or("untitled")),
         mime: "text/html".to_owned(),
-        data: Data::Text(show.page.read(desk, thread).await?),
+        data: Data::Text(show.page.read(outpost, thread).await?),
         looks: Looks::default(),
         card: None,
     })
 }
 
-pub async fn check(desk: &Desk, thread: ThreadId, check: Check) -> problem::Result<Vec<Value>> {
+pub async fn check(
+    outpost: &Outpost,
+    thread: ThreadId,
+    check: Check,
+) -> problem::Result<Vec<Value>> {
     let width = check.width.unwrap_or(CONVERSATION);
     let page = Page {
-        html: check.page.read(desk, thread).await?,
+        html: check.page.read(outpost, thread).await?,
         width: width.clamp(NARROWEST, WIDEST),
         is_dark: matches!(check.theme, Theme::Dark),
     };

@@ -48,12 +48,12 @@ use meh_testing::soon;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply, Work},
     config::{Config, Role},
-    desk::{At, Desk},
     gateway::{App, Apps, Elsewhere, Gateway, github::Places, http, updates},
     home::Home,
     install,
     internet::Internet,
     link,
+    outpost::{At, Outpost},
     problem::{Exit, Problem},
     runner::{
         Cloud, LocalServerSpec, ProgramMatch, Refusal, RunningScript, Runtime, SignInSpec,
@@ -516,7 +516,7 @@ async fn a_computer_has_only_the_agents_you_use() {
     let open = || {
         let store = Store::open(&dir.join("threads.db")).unwrap();
         let worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
-        Desk::new(
+        Outpost::new(
             DeviceId::made_at(1),
             Home(dir.to_path_buf()),
             dir.join("user"),
@@ -526,32 +526,38 @@ async fn a_computer_has_only_the_agents_you_use() {
         )
         .unwrap()
     };
-    let desk = open();
-    desk.use_agent(Harness::ClaudeCode, true);
-    desk.use_agent(Harness::Codex, false);
-    desk.use_agent(Harness::Antigravity, false);
-    assert_eq!(desk.used_agents(), [Harness::ClaudeCode].into());
+    let outpost = open();
+    outpost.use_agent(Harness::ClaudeCode, true);
+    outpost.use_agent(Harness::Codex, false);
+    outpost.use_agent(Harness::Antigravity, false);
+    assert_eq!(outpost.used_agents(), [Harness::ClaudeCode].into());
     assert_eq!(
-        desk.info().agents.installing,
+        outpost.info().agents.installing,
         Some(vec!["Claude Code".to_owned()])
     );
     assert!(
-        desk.look_for_accounts().await.is_empty(),
+        outpost.look_for_accounts().await.is_empty(),
         "nothing to ask yet"
     );
 
     launcher.install(Harness::ClaudeCode).await.unwrap();
-    desk.show_agents();
-    assert_eq!(desk.info().agents.installed, ["Claude Code"]);
-    assert_eq!(desk.info().agents.installing, Some(vec![]));
+    outpost.show_agents();
+    assert_eq!(outpost.info().agents.installed, ["Claude Code"]);
+    assert_eq!(outpost.info().agents.installing, Some(vec![]));
     let found =
         |found: Vec<FoundAccount>| found.into_iter().map(|its| its.harness).collect::<Vec<_>>();
-    assert_eq!(found(desk.look_for_accounts().await), [Harness::ClaudeCode]);
+    assert_eq!(
+        found(outpost.look_for_accounts().await),
+        [Harness::ClaudeCode]
+    );
 
     launcher.install(Harness::Codex).await.unwrap();
-    desk.show_agents();
-    assert_eq!(desk.info().agents.installed, ["Claude Code"]);
-    assert_eq!(found(desk.look_for_accounts().await), [Harness::ClaudeCode]);
+    outpost.show_agents();
+    assert_eq!(outpost.info().agents.installed, ["Claude Code"]);
+    assert_eq!(
+        found(outpost.look_for_accounts().await),
+        [Harness::ClaudeCode]
+    );
 
     let why = "couldn't reach nodejs.org".to_owned();
     launcher
@@ -560,27 +566,27 @@ async fn a_computer_has_only_the_agents_you_use() {
         .unwrap()
         .failed
         .insert(Harness::Codex, why);
-    desk.show_agents();
-    assert!(desk.info().problems.is_empty(), "it isn't wanted");
+    outpost.show_agents();
+    assert!(outpost.info().problems.is_empty(), "it isn't wanted");
     launcher.0.lock().unwrap().installed.remove(&Harness::Codex);
-    desk.use_agent(Harness::Codex, true);
-    let codex = |desk: &Desk| {
-        let info = desk.info();
+    outpost.use_agent(Harness::Codex, true);
+    let codex = |outpost: &Outpost| {
+        let info = outpost.info();
         let said: Vec<_> = info.agent_failures().collect();
         assert_eq!(info.all_problems().collect::<Vec<_>>(), said);
         info.agents.failed_agents.unwrap().remove("Codex").unwrap()
     };
-    assert_eq!(codex(&desk).why, "couldn't reach nodejs.org");
-    assert!(!codex(&desk).is_outdated);
+    assert_eq!(codex(&outpost).why, "couldn't reach nodejs.org");
+    assert!(!codex(&outpost).is_outdated);
     launcher.0.lock().unwrap().outdated.insert(Harness::Codex);
-    desk.show_agents();
-    assert!(codex(&desk).is_outdated);
-    desk.set_trouble(vec!["git is missing".into()]);
-    let info = desk.info();
+    outpost.show_agents();
+    assert!(codex(&outpost).is_outdated);
+    outpost.set_trouble(vec!["git is missing".into()]);
+    let info = outpost.info();
     assert_eq!(info.problems, ["git is missing"]);
 
-    desk.use_agent(Harness::Codex, false);
-    drop(desk);
+    outpost.use_agent(Harness::Codex, false);
+    drop(outpost);
     assert_eq!(open().used_agents(), [Harness::ClaudeCode].into());
 }
 
@@ -698,24 +704,24 @@ impl Net {
         (paired, key)
     }
 
-    fn desk(&self, own: DeviceId, name: &str) -> Desk {
+    fn outpost(&self, own: DeviceId, name: &str) -> Outpost {
         let (home, user) = (self.dir.join(name), self.dir.join("user"));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&user).unwrap();
         let store = Store::open(&home.join("threads.db")).unwrap();
         let launcher = self.echoes.clone();
         let worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
-        Desk::new(own, Home(home), user, worker, launcher.clone(), launcher).unwrap()
+        Outpost::new(own, Home(home), user, worker, launcher.clone(), launcher).unwrap()
     }
 
-    fn own_desk(&self) -> Desk {
-        let desk = self.desk(self.gateway.id(), "own");
+    fn own_outpost(&self) -> Outpost {
+        let outpost = self.outpost(self.gateway.id(), "own");
         tokio::spawn(link::stay_here(link::Here::joins(
             self.gateway.clone(),
-            desk.clone(),
+            outpost.clone(),
         )));
-        tokio::spawn(desk.clone().follow());
-        desk
+        tokio::spawn(outpost.clone().follow());
+        outpost
     }
 
     fn repository(&self) -> PathBuf {
@@ -771,7 +777,7 @@ const API: &str = "https://github.com/acme/api";
 struct Remote {
     net: Net,
     app: Client,
-    desk: Desk,
+    outpost: Outpost,
     worker: DeviceId,
     link: JoinHandle<Moved>,
     client: Client,
@@ -791,10 +797,10 @@ async fn remote_of(net: Net, clones: Option<String>) -> Remote {
     let app = net.join("laptop", DeviceKind::App).await;
     let client = net.join("gpu-01", DeviceKind::Computer).await;
     let worker = client.paired().device;
-    let desk = net.desk(worker, "gpu-01");
+    let outpost = net.outpost(worker, "gpu-01");
     let link = tokio::spawn(link::stay_linked(
         client.clone(),
-        desk.clone(),
+        outpost.clone(),
         Default::default(),
         |_| {},
     ));
@@ -823,7 +829,7 @@ async fn remote_of(net: Net, clones: Option<String>) -> Remote {
     Remote {
         net,
         app,
-        desk,
+        outpost,
         worker,
         link,
         client,
@@ -997,14 +1003,14 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
     assert!(index.threads.contains_key(&thread), "still listed");
     let content = vec![Block::text("four")];
     remote
-        .desk
+        .outpost
         .worker()
         .send(thread, content, None)
         .await
         .unwrap();
     remote.link = tokio::spawn(link::stay_linked(
         remote.client.clone(),
-        remote.desk.clone(),
+        remote.outpost.clone(),
         Default::default(),
         |_| {},
     ));
@@ -1040,7 +1046,7 @@ async fn threads_can_go_on_when_their_computer_joins_another_gateway() {
         let client = other.join("gpu-01", DeviceKind::Computer).await;
         let link = tokio::spawn(link::stay_linked(
             client,
-            r.desk.clone(),
+            r.outpost.clone(),
             Default::default(),
             |_| {},
         ));
@@ -1061,7 +1067,7 @@ async fn threads_can_go_on_when_their_computer_joins_another_gateway() {
             change(&app, [Asks::RemoveProfile(r.profile)]).await;
             let known = async || {
                 let known: BTreeMap<ProfileId, Value> =
-                    r.desk.worker().setting("profiles").unwrap();
+                    r.outpost.worker().setting("profiles").unwrap();
                 known
             };
             let forgets = |known: &BTreeMap<ProfileId, Value>| !known.contains_key(&r.profile);
@@ -1363,7 +1369,7 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_is_named_once_after_what_you_asked() {
     let remote = remote().await;
-    tokio::spawn(remote.desk.clone().follow());
+    tokio::spawn(remote.outpost.clone().follow());
     *remote.net.echoes.name.lock().unwrap() = Some("Fix the token race");
     let (mut news, mut index) = remote.ready().await;
     let thread = remote.start("tokens race").await;
@@ -1385,7 +1391,7 @@ async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("Fix the race").await;
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     for title in ["Fix the footer", "Fix the header", "Fix the menu"] {
         let prompt = format!("{title} on phones");
         let suggested = worker.suggest(thread, title.into(), "It's broken.".into(), prompt);
@@ -1412,10 +1418,10 @@ async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
     let id: ThreadId = ids[0].to_string().parse().unwrap();
     let own = worker.summary(id).unwrap();
     assert_eq!((own.title.as_str(), own.parent), ("Fix the footer", None));
-    assert!(told(&remote.desk, id).contains("Fix the footer on phones"));
+    assert!(told(&remote.outpost, id).contains("Fix the footer on phones"));
 
     act(1, SuggestionAct::Here).await.unwrap();
-    assert!(told(&remote.desk, thread).contains("Fix the header\\n\\nFix the header on phones"));
+    assert!(told(&remote.outpost, thread).contains("Fix the header\\n\\nFix the header on phones"));
     act(2, SuggestionAct::Dismiss).await.unwrap();
     assert!(open().is_empty());
 }
@@ -1445,12 +1451,12 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
         completed_after_ms: Some(0),
         unused_after_ms: Some(0),
     };
-    let archived = || all.map(|id| remote.desk.worker().summary(id).unwrap().archived);
-    remote.desk.archive_finished(|| at_once).await.unwrap();
+    let archived = || all.map(|id| remote.outpost.worker().summary(id).unwrap().archived);
+    remote.outpost.archive_finished(|| at_once).await.unwrap();
     assert_eq!(archived(), [None, Some(Archived::Unused), None, None]);
 
     pin(false).await;
-    remote.desk.archive_finished(|| at_once).await.unwrap();
+    remote.outpost.archive_finished(|| at_once).await.unwrap();
     let unused = Some(Archived::Unused);
     assert_eq!(archived(), [unused, unused, None, None]);
 }
@@ -1471,7 +1477,7 @@ async fn archiving_passes_over_the_subthreads_that_already_are() {
         })
     };
     until(&mut news, &mut index, finished).await;
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     worker.archive(done, Archived::ByHand).await.unwrap();
     let before = worker.summary(done).unwrap();
 
@@ -1500,7 +1506,7 @@ async fn a_thread_is_only_open_while_an_app_shows_it() {
     .await;
     let open = async |wanted: bool| {
         meh_testing::until(
-            async || remote.desk.is_open(thread),
+            async || remote.outpost.is_open(thread),
             |is_open| *is_open == wanted,
         )
         .await;
@@ -1528,10 +1534,10 @@ async fn a_gateway_that_moves_is_found_again() {
         .unwrap();
     let client = Client::new(paired.clone(), key.clone()).unwrap();
     let (tell, mut told) = mpsc::unbounded_channel();
-    let desk = net.desk(paired.device, "gpu-01");
+    let outpost = net.outpost(paired.device, "gpu-01");
     let first = tokio::spawn(link::stay_linked(
         client.clone(),
-        desk,
+        outpost,
         Default::default(),
         move |addresses| drop(tell.send(addresses)),
     ));
@@ -1643,15 +1649,15 @@ async fn a_thread_deleted_while_its_computer_is_off_goes_when_it_is_back() {
     .await;
     remote.app.ask(DeleteThread { thread }).await.unwrap();
     until(&mut news, &mut index, |index| index.threads.is_empty()).await;
-    assert!(remote.desk.worker().summary(thread).is_ok(), "not yet");
+    assert!(remote.outpost.worker().summary(thread).is_ok(), "not yet");
     remote.link = tokio::spawn(link::stay_linked(
         remote.client.clone(),
-        remote.desk.clone(),
+        remote.outpost.clone(),
         Default::default(),
         |_| {},
     ));
     meh_testing::until(
-        async || remote.desk.worker().summary(thread),
+        async || remote.outpost.worker().summary(thread),
         Result::is_err,
     )
     .await
@@ -1678,7 +1684,7 @@ async fn how_busy_a_device_is_reaches_apps_and_is_forgotten_when_it_leaves() {
     let mut remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
     let (worker, load) = (remote.worker, nearly_out_of_memory());
-    remote.desk.set_load(load.clone());
+    remote.outpost.set_load(load.clone());
     let knows = |index: &Index| index.loads.get(&worker) == Some(&load);
     until(&mut news, &mut index, knows).await;
 
@@ -1689,7 +1695,7 @@ async fn how_busy_a_device_is_reaches_apps_and_is_forgotten_when_it_leaves() {
 
     remote.link = tokio::spawn(link::stay_linked(
         remote.client.clone(),
-        remote.desk.clone(),
+        remote.outpost.clone(),
         Default::default(),
         |_| {},
     ));
@@ -1705,7 +1711,7 @@ async fn info_shows_the_memory_its_device_last_measured() {
     let memory = [(thread, 640_000_000), (ThreadId::made_at(2), 1 << 30)];
     let load = nearly_out_of_memory();
     remote
-        .desk
+        .outpost
         .has_measured(1, &load, load::of_memory(memory.into()));
     let says = async || {
         let tabs = remote.app.ask(ListPanels { thread }).await.unwrap();
@@ -1721,8 +1727,8 @@ async fn stopping_a_threads_server_leaves_the_rest_it_runs() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("hello").await;
-    settled(remote.desk.worker()).await;
-    let port = remote.desk.worker().local(thread).unwrap().port.unwrap();
+    settled(remote.outpost.worker()).await;
+    let port = remote.outpost.worker().local(thread).unwrap().port.unwrap();
     let run = |program: &str, words: &[&str]| {
         let mut command = Command::new(program);
         command.args(words).env("MEH_THREAD", thread.to_string());
@@ -1868,8 +1874,8 @@ fn git(folder: &std::path::Path, line: &str) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-fn told(desk: &Desk, thread: ThreadId) -> String {
-    let events = desk.worker().after(thread, 0, 1000).unwrap();
+fn told(outpost: &Outpost, thread: ThreadId) -> String {
+    let events = outpost.worker().after(thread, 0, 1000).unwrap();
     events
         .iter()
         .map(|event| format!("{:?}\n", event.kind))
@@ -1891,8 +1897,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     remote.net.works();
     let (_, _) = remote.ready().await;
     let (here, there, gateway) = (
-        remote.net.own_desk(),
-        remote.desk.clone(),
+        remote.net.own_outpost(),
+        remote.outpost.clone(),
         remote.net.gateway.clone(),
     );
     tokio::spawn(there.clone().follow());
@@ -1964,13 +1970,13 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     assert_eq!(listed["meh"], name_and_commit(VERSION));
     let has = |tag: &str| listed["tags"].as_array().unwrap().contains(&json!(tag));
     assert!(has("big") && !has("huge"), "{listed}");
-    let own = remote.desk.info().hardware.unwrap().in_short();
+    let own = remote.outpost.info().hardware.unwrap().in_short();
     assert_eq!(
         listed["hardware"],
         json!(own),
         "what the device said of itself"
     );
-    remote.desk.set_load(nearly_out_of_memory());
+    remote.outpost.set_load(nearly_out_of_memory());
     meh_testing::until(
         async || gateway.index().loads,
         |loads| loads.contains_key(&remote.worker),
@@ -2290,12 +2296,12 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
     };
     let told = async |op: Asks, is_there: fn(&State) -> bool| {
         change(&remote.app, [op]).await;
-        meh_testing::until(async || remote.desk.state(), is_there).await;
+        meh_testing::until(async || remote.outpost.state(), is_there).await;
     };
     let own = Where::Computer { id: remote.worker };
     let direct = async || {
         let started = remote
-            .desk
+            .outpost
             .start(start(own.clone()), None, None, None)
             .await;
         started.unwrap_err()
@@ -2369,7 +2375,7 @@ async fn a_key_typed_once_works_on_every_computer() {
     until(&mut news, &mut index, has(remote.worker)).await;
     assert!(kept("sk-good-4f2a"));
 
-    let own = remote.net.own_desk();
+    let own = remote.net.own_outpost();
     until(&mut news, &mut index, has(own.own())).await;
 
     let group = |group: Option<&str>| {
@@ -2405,7 +2411,7 @@ async fn a_key_typed_once_works_on_every_computer() {
     meh_testing::until(
         async || {
             remote
-                .desk
+                .outpost
                 .mcp_server(thread, &At::called("docs"))
                 .map(drop)
         },
@@ -2413,7 +2419,10 @@ async fn a_key_typed_once_works_on_every_computer() {
     )
     .await
     .unwrap();
-    let setup = remote.desk.mcp_server(thread, &At::called("docs")).unwrap();
+    let setup = remote
+        .outpost
+        .mcp_server(thread, &At::called("docs"))
+        .unwrap();
     assert_eq!(setup.secrets["TOKEN"], "hush");
 
     for computer in ["gpu-01", "own"] {
@@ -2443,7 +2452,7 @@ async fn a_removed_device_forgets_the_keys_it_was_lent() {
 
     change(&remote.net.itself(), [Asks::RemoveDevice(remote.worker)]).await;
     meh_testing::until(
-        async || remote.desk.info().agents.profiles,
+        async || remote.outpost.info().agents.profiles,
         |profiles| !profiles.contains(&id),
     )
     .await;
@@ -2680,7 +2689,7 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     };
     assert_eq!(gateway.index().state.profiles[&id].account, expected);
 
-    let own = remote.net.own_desk();
+    let own = remote.net.own_outpost();
     let has = |worker: DeviceId, wanted: bool| {
         move |index: &Index| {
             let info = index.workers.get(&worker);
@@ -2693,8 +2702,8 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     };
     until(&mut news, &mut index, both(true)).await;
     let lent = async |token: Option<&str>| {
-        for desk in [&remote.desk, &own] {
-            let its = async || desk.token("codex-chatgpt-oaiapp_one");
+        for outpost in [&remote.outpost, &own] {
+            let its = async || outpost.token("codex-chatgpt-oaiapp_one");
             meh_testing::until(its, |its| its.as_deref() == token).await;
         }
     };
@@ -2932,7 +2941,7 @@ async fn a_second_install_on_the_same_device_is_turned_away() {
     let (mut news, mut index) = remote.ready().await;
     let machine = Some("the same one".to_owned());
     remote
-        .desk
+        .outpost
         .set_info(|info| info.machine.clone_from(&machine));
     until(&mut news, &mut index, |index| {
         index.workers[&remote.worker].machine == machine
@@ -2967,7 +2976,7 @@ async fn a_device_thats_set_up_again_gets_in_once_the_old_one_is_gone() {
     let (mut news, mut index) = remote.ready().await;
     let machine = Some("the same one".to_owned());
     remote
-        .desk
+        .outpost
         .set_info(|info| info.machine.clone_from(&machine));
     until(&mut news, &mut index, |index| {
         index.workers[&remote.worker].machine == machine
@@ -2999,7 +3008,7 @@ async fn a_device_thats_set_up_again_goes_on_with_its_threads() {
     let threads = [remote.start("one").await, remote.start("two").await];
     let machine = Some("the same one".to_owned());
     let says = |info: &mut WorkerInfo| info.machine.clone_from(&machine);
-    remote.desk.set_info(says);
+    remote.outpost.set_info(says);
     until(&mut news, &mut index, |index| {
         index.workers[&remote.worker].machine == machine
     })
@@ -3018,7 +3027,7 @@ async fn a_device_thats_set_up_again_goes_on_with_its_threads() {
     assert!(refused.contains("isn't the same computer"), "{refused}");
     let linked = link::stay_linked(
         again.clone(),
-        remote.desk.clone(),
+        remote.outpost.clone(),
         Default::default(),
         |_| {},
     );
@@ -3065,10 +3074,10 @@ async fn a_first_message_brings_its_agent_to_the_device() {
     let remote = remote_in(Net::new().await).await;
     remote.ready().await;
     *remote.net.echoes.agents.lock().unwrap() = Some(install::Agents::default());
-    remote.desk.use_agent(Harness::Codex, false);
-    assert!(!remote.desk.used_agents().contains(&Harness::Codex));
+    remote.outpost.use_agent(Harness::Codex, false);
+    assert!(!remote.outpost.used_agents().contains(&Harness::Codex));
     remote.start("One").await;
-    assert!(remote.desk.used_agents().contains(&Harness::Codex));
+    assert!(remote.outpost.used_agents().contains(&Harness::Codex));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3090,11 +3099,11 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
     })
     .await;
     meh_testing::until(
-        async || remote.desk.state().devices[&id].clone(),
+        async || remote.outpost.state().devices[&id].clone(),
         |device| device.no_threads,
     )
     .await;
-    assert!(remote.desk.used_agents().is_empty());
+    assert!(remote.outpost.used_agents().is_empty());
     let refused = remote.send(thread, "more").await.unwrap_err().to_string();
     assert!(
         refused.starts_with("gpu-01 doesn't run threads any more"),
@@ -3106,9 +3115,9 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
 async fn a_device_follows_the_limit_you_set_and_says_so() {
     let remote = remote_in(Net::new().await).await;
     let (mut news, mut index) = remote.ready().await;
-    let (id, usual) = (remote.worker, remote.desk.worker().most_turns());
-    remote.desk.set_load(Load::default());
-    tokio::spawn(remote.desk.clone().follow_room());
+    let (id, usual) = (remote.worker, remote.outpost.worker().most_turns());
+    remote.outpost.set_load(Load::default());
+    tokio::spawn(remote.outpost.clone().follow_room());
     for (most, expected) in [(Some(3), 3), (None, usual)] {
         change(
             &remote.app,
@@ -3121,7 +3130,7 @@ async fn a_device_follows_the_limit_you_set_and_says_so() {
         })
         .await;
         assert_eq!(index.state.devices[&id].most_turns, most);
-        assert_eq!(remote.desk.worker().most_turns(), expected);
+        assert_eq!(remote.outpost.worker().most_turns(), expected);
     }
 }
 
@@ -3130,7 +3139,7 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     let remote = remote_in(Net::new().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
-    let (desk, profile) = (&remote.desk, remote.profile);
+    let (outpost, profile) = (&remote.outpost, remote.profile);
     let is_here = |index: &Index| {
         index.workers[&remote.worker]
             .agents
@@ -3139,11 +3148,11 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     };
     assert!(is_here(&index));
 
-    desk.sign_in_changed(profile, false);
+    outpost.sign_in_changed(profile, false);
     until(&mut news, &mut index, |index| !is_here(index)).await;
-    let found = desk.look_for_accounts().await;
+    let found = outpost.look_for_accounts().await;
     assert!(found.is_empty(), "what the agent says isn't enough");
-    assert!(!desk.info().agents.profiles.contains(&profile));
+    assert!(!outpost.info().agents.profiles.contains(&profile));
 
     let again = SignInToAgent {
         profile,
@@ -3161,19 +3170,19 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
         is_done(index) && is_here(index)
     })
     .await;
-    assert_eq!(desk.look_for_accounts().await.len(), 1);
+    assert_eq!(outpost.look_for_accounts().await.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_an_agent_already_uses_on_a_device_is_an_account_too() {
     let remote = remote_in(Net::new().await).await;
     let (mut news, mut index) = remote.ready().await;
-    let (desk, echoes) = (&remote.desk, &remote.net.echoes);
-    let plan = desk.look_for_accounts().await;
+    let (outpost, echoes) = (&remote.outpost, &remote.net.echoes);
+    let plan = outpost.look_for_accounts().await;
     assert_eq!(plan.len(), 1, "only the plan: {plan:?}");
 
     *echoes.way.lock().unwrap() = Some("bedrock");
-    let found = desk.look_for_accounts().await;
+    let found = outpost.look_for_accounts().await;
     let account = Account::on_device("bedrock");
     let both: Vec<_> = found.iter().map(|its| its.account.clone()).collect();
     assert_eq!(both, [plan[0].account.clone(), account.clone()]);
@@ -3198,13 +3207,13 @@ async fn what_an_agent_already_uses_on_a_device_is_an_account_too() {
         "meh didn't sign it in"
     );
 
-    desk.sign_in_changed(id, false);
+    outpost.sign_in_changed(id, false);
     until(&mut news, &mut index, |index| !is_here(index)).await;
-    desk.look_for_accounts().await;
+    outpost.look_for_accounts().await;
     until(&mut news, &mut index, is_here).await;
 
     *echoes.way.lock().unwrap() = None;
-    assert_eq!(desk.look_for_accounts().await, plan);
+    assert_eq!(outpost.look_for_accounts().await, plan);
     until(&mut news, &mut index, |index| !is_here(index)).await;
 }
 
@@ -3235,18 +3244,18 @@ async fn agent_platform_is_a_sign_in_of_the_device_it_was_tried_on() {
     until(&mut news, &mut index, is_here).await;
     let sign_outs = &index.workers[&remote.worker].agents.sign_outs;
     assert!(!sign_outs.contains_key(&id), "that would sign out gcloud");
-    let found = remote.desk.look_for_accounts().await;
+    let found = remote.outpost.look_for_accounts().await;
     assert_eq!(found.len(), 2, "it's still there after a look: {found:?}");
 }
 
 pub async fn mehs(
-    desk: &Desk,
+    outpost: &Outpost,
     thread: ThreadId,
     tool: &str,
     arguments: serde_json::Value,
 ) -> Result<String, String> {
     let tools = Tools::new();
-    tools.connect(desk.clone());
+    tools.connect(outpost.clone());
     let answer = tools.run(thread, tool, arguments).await;
     answer.map_err(|problem| problem.to_string())
 }
@@ -3307,7 +3316,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let remote = remote_in(Net::new().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
-    let (gateway, app, desk) = (&remote.net.gateway, &remote.app, &remote.desk);
+    let (gateway, app, outpost) = (&remote.net.gateway, &remote.app, &remote.outpost);
     let id = ConnectorId::made_at(1);
     let server = McpServer::Http {
         url: format!("{}/mcp", tracker.at),
@@ -3349,7 +3358,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let threads = [remote.start("One").await, remote.start("Two").await];
     meh_testing::until(
         async || {
-            desk.mcp_server(threads[0], &At::called("Tracker"))
+            outpost
+                .mcp_server(threads[0], &At::called("Tracker"))
                 .map(drop)
         },
         Result::is_ok,
@@ -3358,7 +3368,9 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     .unwrap();
     let ask = async |thread, method: &str| {
         let params = json!({"name": "tracker_find", "arguments": {}});
-        let asked = desk.proxy().agent(desk, thread, CONNECTORS, method, params);
+        let asked = outpost
+            .proxy()
+            .agent(outpost, thread, CONNECTORS, method, params);
         asked.await.unwrap()
     };
     for thread in threads {
@@ -3379,7 +3391,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
 
     gateway.renew_sign_ins().await;
     let token = async || {
-        desk.mcp_server(threads[0], &At::called("Tracker"))
+        outpost
+            .mcp_server(threads[0], &At::called("Tracker"))
             .unwrap()
             .token
             .map(|token| token.value)
@@ -3411,8 +3424,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         "it says you aren't allowed in. Try again, or sign in again in Settings, under Connectors";
     let calls = async || {
         let params = json!({"name": "tracker_find", "arguments": {}});
-        let proxy = desk.proxy();
-        let asked = proxy.agent(desk, threads[0], CONNECTORS, "tools/call", params);
+        let proxy = outpost.proxy();
+        let asked = proxy.agent(outpost, threads[0], CONNECTORS, "tools/call", params);
         asked.await
     };
     let shown = || gateway.index().connectors[&id].clone();
@@ -3422,7 +3435,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         asks_for_a_sign_in()
     };
     meh_testing::until(refuses, |asks| *asks).await;
-    let events = desk.worker().after(threads[0], 0, 100).unwrap();
+    let events = outpost.worker().after(threads[0], 0, 100).unwrap();
     let lines = events.into_iter().filter_map(|event| match event.kind {
         EventKind::Note { text, .. } if text.contains(refused) => Some(text),
         _ => None,
@@ -3481,7 +3494,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     .await;
     meh_testing::until(
         async || {
-            desk.mcp_server(threads[0], &At::called("Tracker"))
+            outpost
+                .mcp_server(threads[0], &At::called("Tracker"))
                 .map(drop)
         },
         Result::is_err,
@@ -3561,7 +3575,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     meh_testing::until(
         async || {
             remote
-                .desk
+                .outpost
                 .mcp_server(thread, &At::called("notes-in-a-test"))
                 .map(drop)
         },
@@ -3570,7 +3584,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     .await
     .unwrap();
     let setup = remote
-        .desk
+        .outpost
         .mcp_server(thread, &At::called("notes-in-a-test"))
         .unwrap();
     assert_eq!(setup.secrets["TOKEN"], "imported-hush");
@@ -3587,10 +3601,10 @@ async fn moved_to_a_new_gateway(remote: &Remote, name: &str) -> (Net, Client, Cl
     (new, app, client)
 }
 
-fn link_to(client: &Client, desk: &Desk) -> JoinHandle<Moved> {
+fn link_to(client: &Client, outpost: &Outpost) -> JoinHandle<Moved> {
     tokio::spawn(link::stay_linked(
         client.clone(),
-        desk.clone(),
+        outpost.clone(),
         Default::default(),
         |_| {},
     ))
@@ -3612,7 +3626,7 @@ async fn threads_come_to_a_new_gateway_with_their_project() {
     until(&mut news, &mut index, idle).await;
 
     let (_new, app, client) = moved_to_a_new_gateway(&remote, "gpu-01").await;
-    let link = link_to(&client, &remote.desk);
+    let link = link_to(&client, &remote.outpost);
     let mut news = app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     let here = |index: &Index| {
@@ -3630,7 +3644,7 @@ async fn threads_come_to_a_new_gateway_with_their_project() {
     until(&mut news, &mut index, |index| !online(index)).await;
     let gone = |index: &Index| !index.state.projects.contains_key(&remote.project);
     assert!(gone(&index));
-    let _link = link_to(&client, &remote.desk);
+    let _link = link_to(&client, &remote.outpost);
     until(&mut news, &mut index, online).await;
     let index: Index = app.ask(GetIndex::OURS).await.unwrap();
     assert!(gone(&index), "a removed project stays removed");
@@ -3656,7 +3670,7 @@ async fn threads_join_the_project_a_new_gateway_has_for_the_same_repository() {
         remote: "git@github.com:acme/api.git".into(),
     }];
     change(&app, ops).await;
-    let _link = link_to(&client, &remote.desk);
+    let _link = link_to(&client, &remote.outpost);
     let mut news = app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     let moved = |index: &Index| {
@@ -3667,7 +3681,7 @@ async fn threads_join_the_project_a_new_gateway_has_for_the_same_repository() {
     };
     until(&mut news, &mut index, moved).await;
     assert!(!index.state.projects.contains_key(&remote.project));
-    assert_eq!(remote.desk.worker().project(thread).unwrap(), theirs);
+    assert_eq!(remote.outpost.worker().project(thread).unwrap(), theirs);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3680,7 +3694,7 @@ async fn an_app_that_only_looks_on_is_notified_too() {
     drop(news);
     let thread = remote.start("one").await;
     remote
-        .desk
+        .outpost
         .worker()
         .ask_user(thread, "Which?".into(), vec![], None)
         .await
@@ -3784,14 +3798,17 @@ fn just_now(pr: &PrDetail) -> Known<PrDetail> {
     }
 }
 
-async fn looks_after(minutes: u64, desk: &Desk, thread: ThreadId, pr: &PrDetail) {
+async fn looks_after(minutes: u64, outpost: &Outpost, thread: ThreadId, pr: &PrDetail) {
     let pr = Known {
         as_of_ms: ages::now_ms() + minutes * 60_000,
         ..just_now(pr)
     };
     let looked_for = [(thread, vec![])].into();
     let pr = Box::new(pr);
-    desk.take_prs(&[HeardPr { pr, looked_for }]).await.unwrap();
+    outpost
+        .take_prs(&[HeardPr { pr, looked_for }])
+        .await
+        .unwrap();
 }
 
 fn pull_request(test: CheckState) -> PrDetail {
@@ -3854,13 +3871,13 @@ impl Remote {
         let thread = self.start("one").await;
         self.idle_after(thread, 0).await;
         let pr = pull_request(CheckState::Passed);
-        self.desk.take_pr(thread, &just_now(&pr)).await.unwrap();
+        self.outpost.take_pr(thread, &just_now(&pr)).await.unwrap();
         thread
     }
 
     #[track_caller]
     fn idle_after(&self, thread: ThreadId, wakes: u32) -> impl Future<Output = ()> {
-        let worker = self.desk.worker();
+        let worker = self.outpost.worker();
         let woken = move || worker.local(thread).unwrap().wakes;
         let is_woken = meh_testing::until(async move || woken(), move |woken| *woken >= wakes);
         let is_settled = settled(worker);
@@ -3882,7 +3899,7 @@ async fn an_agent_hears_that_its_device_cant_reach_the_gateway() {
     remote.link.abort();
     let refused = soon(
         remote
-            .desk
+            .outpost
             .read_pr(thread, pull_request(CheckState::Passed).id().unwrap()),
     )
     .await
@@ -3900,7 +3917,11 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
     let thread = remote.idle_with_a_pull_request().await;
     let hear = async |author| {
         let pr = asking_for_changes(author);
-        remote.desk.take_pr(thread, &just_now(&pr)).await.unwrap();
+        remote
+            .outpost
+            .take_pr(thread, &just_now(&pr))
+            .await
+            .unwrap();
     };
     hear("maria").await;
     assert_eq!(alerted(&mut news).await, "maria asked for changes on #482.");
@@ -3911,7 +3932,7 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
         text: "a review of #482".into(),
         until_ms: u64::MAX,
     };
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     worker.wait(thread, wait.clone()).await.unwrap();
     remote.idle_after(thread, 1).await;
     assert_eq!(worker.summary(thread).unwrap().waits, []);
@@ -3933,9 +3954,9 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     let remote = remote().await;
     remote.net.works();
     let (mut news, _) = remote.ready().await;
-    turns_auto_fix_on(&remote.app, &remote.desk).await;
+    turns_auto_fix_on(&remote.app, &remote.outpost).await;
     let thread = remote.idle_with_a_pull_request().await;
-    let (desk, worker) = (&remote.desk, remote.desk.worker());
+    let (outpost, worker) = (&remote.outpost, remote.outpost.worker());
     let looks = Cell::new(0);
     let look = async |commit: &str, checks| {
         looks.set(looks.get() + 1);
@@ -3943,7 +3964,7 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
             head: commit.to_owned(),
             ..pull_request(checks)
         };
-        looks_after(4 * looks.get(), desk, thread, &pr).await;
+        looks_after(4 * looks.get(), outpost, thread, &pr).await;
     };
     let still_fails = "Checks still fail on #482: test.";
     let folder = worker.habitat(thread).unwrap().runs_in();
@@ -3986,7 +4007,7 @@ async fn a_thread_follows_its_pull_request_even_without_news() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.idle_with_a_pull_request().await;
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     let notes = || {
         let log = worker.after(thread, 0, 100).unwrap().into_iter();
         let note = |event: Event| match event.kind {
@@ -3996,7 +4017,11 @@ async fn a_thread_follows_its_pull_request_even_without_news() {
         log.filter_map(note).collect::<Vec<_>>()
     };
     let hear = async |pr: PrDetail| {
-        remote.desk.take_pr(thread, &just_now(&pr)).await.unwrap();
+        remote
+            .outpost
+            .take_pr(thread, &just_now(&pr))
+            .await
+            .unwrap();
         worker.summary(thread).unwrap()
     };
     let active = worker.summary(thread).unwrap().last_active_ms;
@@ -4020,7 +4045,7 @@ async fn a_thread_follows_its_pull_request_even_without_news() {
 async fn a_newer_commit_that_fails_wakes_the_agent_again() {
     let remote = remote().await;
     remote.ready().await;
-    turns_auto_fix_on(&remote.app, &remote.desk).await;
+    turns_auto_fix_on(&remote.app, &remote.outpost).await;
     let thread = remote.idle_with_a_pull_request().await;
     let failed_at = |commit: &str| PrDetail {
         head: commit.repeat(40),
@@ -4028,18 +4053,18 @@ async fn a_newer_commit_that_fails_wakes_the_agent_again() {
     };
     for (commit, wakes) in [("b", 1), ("c", 2)] {
         let pr = failed_at(commit);
-        looks_after(10 * wakes, &remote.desk, thread, &pr).await;
+        looks_after(10 * wakes, &remote.outpost, thread, &pr).await;
         remote.idle_after(thread, wakes as u32 - 1).await;
-        looks_after(10 * wakes + 4, &remote.desk, thread, &pr).await;
+        looks_after(10 * wakes + 4, &remote.outpost, thread, &pr).await;
         remote.idle_after(thread, wakes as u32).await;
         let seen_again = PrDetail {
             mergeable: Mergeable::Blocked,
             ..pr
         };
-        looks_after(10 * wakes + 8, &remote.desk, thread, &seen_again).await;
+        looks_after(10 * wakes + 8, &remote.outpost, thread, &seen_again).await;
         remote.idle_after(thread, wakes as u32).await;
     }
-    let log = remote.desk.worker().after(thread, 0, 100).unwrap();
+    let log = remote.outpost.worker().after(thread, 0, 100).unwrap();
     let is_news = |kind: &EventKind| matches!(kind, EventKind::PrChanged { note, .. } if note == "Checks failed on #482: test.");
     assert_eq!(log.iter().filter(|event| is_news(&event.kind)).count(), 2);
 }
@@ -4054,7 +4079,7 @@ fn has_codex(remote: &Remote) {
         versions: [(Harness::Codex, version)].into(),
         ..install::Agents::default()
     });
-    remote.desk.show_agents();
+    remote.outpost.show_agents();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4074,15 +4099,15 @@ async fn a_device_thats_back_removes_an_agent_whose_last_profile_went() {
     })
     .await;
     change(&remote.app, [Asks::RemoveProfile(profile)]).await;
-    assert!(remote.desk.used_agents().contains(&Harness::Codex));
+    assert!(remote.outpost.used_agents().contains(&Harness::Codex));
 
     remote.link = tokio::spawn(link::stay_linked(
         remote.client.clone(),
-        remote.desk.clone(),
+        remote.outpost.clone(),
         Default::default(),
         |_| {},
     ));
-    let used = async || remote.desk.used_agents();
+    let used = async || remote.outpost.used_agents();
     meh_testing::until(used, |used| !used.contains(&Harness::Codex)).await;
     remote.link.abort();
 }
@@ -4110,8 +4135,8 @@ async fn a_device_where_someone_signs_in_keeps_its_agent() {
         index.agent_sign_ins.get(&profile).cloned()
     };
     let is_let_go = || {
-        remote.desk.lets_go_of(Harness::Codex);
-        !remote.desk.used_agents().contains(&Harness::Codex)
+        remote.outpost.lets_go_of(Harness::Codex);
+        !remote.outpost.used_agents().contains(&Harness::Codex)
     };
     signs_in().await;
     meh_testing::until(sign_in, |its| {

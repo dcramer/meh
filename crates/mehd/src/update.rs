@@ -5,9 +5,9 @@ pub use starting::Broken;
 
 use crate::{
     arriving::{self, Arriving, SentFile},
-    desk::Desk,
     home::Home,
     moving::Turn,
+    outpost::Outpost,
     ports,
     spare::why_not_written,
 };
@@ -496,7 +496,7 @@ impl Updates {
         }
     }
 
-    pub async fn ready(&self, home: &Home, desk: &Desk, own: &Path) -> Version {
+    pub async fn ready(&self, home: &Home, outpost: &Outpost, own: &Path) -> Version {
         self.proven().await;
         let mut wanted = self.wanted.subscribe();
         let mut notice = self.notice.subscribe();
@@ -513,7 +513,7 @@ impl Updates {
                 let offered = notice.borrow().as_ref().map(|notice| notice.version);
                 let failed = last.one_to_tell(offered);
                 let failed = failed.cloned().map(Failed::told);
-                desk.set_info(|info| info.update.next = failed);
+                outpost.set_info(|info| info.update.next = failed);
                 let ended = tokio::select! {
                     changed = wanted.changed() => changed,
                     changed = notice.changed() => changed,
@@ -529,7 +529,7 @@ impl Updates {
                     sum: sent.sum().to_owned(),
                     ..how
                 };
-                desk.set_info(|info| info.update.next = Some(update));
+                outpost.set_info(|info| info.update.next = Some(update));
             };
             if !*self.now.borrow()
                 && let Some(failed) = last.keeps_back(sent.sum())
@@ -547,7 +547,7 @@ impl Updates {
             let error = match put_in_place(home, own, sent.path(), version, sent.sum()).await {
                 Ok(()) => {
                     turn.until_it_restarts();
-                    desk.set_info(|info| info.update.is_restarting = true);
+                    outpost.set_info(|info| info.update.is_restarting = true);
                     return version;
                 }
                 Err(error) => error,

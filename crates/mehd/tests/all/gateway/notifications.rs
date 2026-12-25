@@ -48,7 +48,7 @@ impl Remote {
 
     async fn finished(&self, text: &str) -> ThreadId {
         let thread = self.start(text).await;
-        settled(self.desk.worker()).await;
+        settled(self.outpost.worker()).await;
         let is_unread = async || {
             let index = self.net.gateway.index();
             index.threads[&thread].summary.is_unread()
@@ -99,7 +99,7 @@ async fn all_of_them_are_read_at_once_but_not_a_question() {
     let remote = remote().await;
     remote.ready().await;
     let (one, two) = (remote.finished("one").await, remote.finished("two").await);
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     let asks = remote.finished("three").await;
     let asked = worker.ask_user(asks, "Which?".into(), vec![], None);
     asked.await.unwrap();
@@ -143,7 +143,7 @@ async fn clearing_leaves_what_needs_you_and_what_you_havent_seen() {
         remote.finished("three").await,
         remote.finished("four").await,
     );
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     let asked = worker.ask_user(asks, "Which?".into(), vec![], None);
     asked.await.unwrap();
     remote
@@ -193,9 +193,9 @@ async fn what_was_cleared_doesnt_come_back_with_its_device() {
     let ids = remote.unread().into_values().map(|it| it.id).collect();
     remote.app.ask(ClearNotifications { ids }).await.unwrap();
 
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     assert!(worker.summary(thread).unwrap().unread.is_some());
-    let _link = link_to(&remote.client, &remote.desk);
+    let _link = link_to(&remote.client, &remote.outpost);
     let unread = async || worker.summary(thread).unwrap().unread;
     meh_testing::until(unread, Option::is_none).await;
     remote.after_minutes(12);
@@ -209,7 +209,7 @@ async fn a_thread_that_archived_itself_is_read_and_unread_without_its_device() {
     remote.ready().await;
     let thread = remote.finished("one").await;
     let archived = EventKind::archived(Archived::Merged);
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     worker.record(thread, archived).await.unwrap();
     let is_archived = |it: &Notification| matches!(it.what, Happened::Archived { .. });
     remote
@@ -240,9 +240,9 @@ async fn a_thread_on_a_device_thats_off_is_read_and_its_device_hears_of_it_later
     let summary = || remote.net.gateway.index().threads[&thread].summary.clone();
     assert_eq!((summary().unread, remote.unread().len()), (None, 0));
 
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     assert!(worker.summary(thread).unwrap().unread.is_some());
-    let _link = link_to(&remote.client, &remote.desk);
+    let _link = link_to(&remote.client, &remote.outpost);
     let unread = async || worker.summary(thread).unwrap().unread;
     meh_testing::until(unread, Option::is_none).await;
     assert!(remote.unread().is_empty());
@@ -252,7 +252,7 @@ async fn a_thread_on_a_device_thats_off_is_read_and_its_device_hears_of_it_later
 async fn a_subthread_nobody_waits_for_is_unread_until_its_parent_is_read() {
     let remote = remote().await;
     remote.ready().await;
-    tokio::spawn(remote.desk.clone().follow());
+    tokio::spawn(remote.outpost.clone().follow());
     let parent = remote.finished("one").await;
     remote.reads(parent, 1_000).await;
     let child = remote.start_below(Some(parent), "two").await;
@@ -266,7 +266,7 @@ async fn a_subthread_nobody_waits_for_is_unread_until_its_parent_is_read() {
 
     remote.reads(parent, 1_000).await;
     assert!(remote.unread().is_empty());
-    let there = async || remote.desk.worker().summary(child).unwrap().unread;
+    let there = async || remote.outpost.worker().summary(child).unwrap().unread;
     meh_testing::until(there, Option::is_none).await;
 }
 
@@ -365,7 +365,7 @@ async fn a_question_nobody_could_hear_rings_once_an_app_connects() {
     let is_closed = async || !remote.net.gateway.index().apps[&own].online;
     meh_testing::until(is_closed, |is| *is).await;
     let thread = remote.finished("one").await;
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     let asked = worker.ask_user(thread, "Which?".into(), vec![], None);
     asked.await.unwrap();
     remote
@@ -387,7 +387,7 @@ async fn a_phone_rings_once_you_left_your_computer() {
     drop(its.next().await);
     remote.app.ask(SayHere::default()).await.unwrap();
     let thread = remote.finished("one").await;
-    let worker = remote.desk.worker();
+    let worker = remote.outpost.worker();
     let ask = |what: &str| worker.ask_user(thread, what.into(), vec![], None);
     ask("Which?").await.unwrap();
     assert!(alerted(&mut news).await.contains("Which?"));

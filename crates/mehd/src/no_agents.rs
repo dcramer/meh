@@ -1,7 +1,7 @@
 use crate::{
     adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
-    desk::Desk,
     home::Home,
+    outpost::Outpost,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
         Uses,
@@ -82,26 +82,26 @@ pub fn worker() -> Worker {
     Worker::start(Store::in_memory().unwrap(), none.clone(), none).unwrap()
 }
 
-pub fn desk(folder: &Path) -> Desk {
-    desk_with(folder, Arc::new(NoAgents::default()))
+pub fn outpost(folder: &Path) -> Outpost {
+    outpost_with(folder, Arc::new(NoAgents::default()))
 }
 
-pub fn desk_with(folder: &Path, catalog: Arc<dyn Catalog>) -> Desk {
-    desk_on(folder, catalog, Arc::new(NoAgents::default()))
+pub fn outpost_with(folder: &Path, catalog: Arc<dyn Catalog>) -> Outpost {
+    outpost_on(folder, catalog, Arc::new(NoAgents::default()))
 }
 
-pub fn desk_on(folder: &Path, catalog: Arc<dyn Catalog>, runtime: Arc<NoAgents>) -> Desk {
+pub fn outpost_on(folder: &Path, catalog: Arc<dyn Catalog>, runtime: Arc<NoAgents>) -> Outpost {
     let (home, user) = (Home(folder.join("home")), folder.join("user"));
     std::fs::create_dir_all(&user).unwrap();
-    Desk::new(DeviceId::made_at(1), home, user, worker(), catalog, runtime).unwrap()
+    Outpost::new(DeviceId::made_at(1), home, user, worker(), catalog, runtime).unwrap()
 }
 
-pub fn after_a_restart(before: &Desk) -> Desk {
+pub fn after_a_restart(before: &Outpost) -> Outpost {
     after_a_restart_on(before, Arc::new(NoAgents::default()))
 }
 
-pub fn after_a_restart_on(before: &Desk, runtime: Arc<NoAgents>) -> Desk {
+pub fn after_a_restart_on(before: &Outpost, runtime: Arc<NoAgents>) -> Outpost {
     let (home, worker) = (before.home().clone(), before.worker().clone());
     let user = home.0.with_file_name("user");
-    Desk::new(before.own(), home, user, worker, runtime.clone(), runtime).unwrap()
+    Outpost::new(before.own(), home, user, worker, runtime.clone(), runtime).unwrap()
 }

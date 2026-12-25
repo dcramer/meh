@@ -5,9 +5,9 @@ use super::{
 };
 use crate::{
     connectors::{Learned, Source},
-    desk::Desk,
     log_error,
     mcp::{Answer, Refusal},
+    outpost::Outpost,
     rpc,
     store::connector_names::Names,
 };
@@ -241,20 +241,20 @@ impl Part {
 }
 
 impl Proxy {
-    async fn together(&self, desk: &Desk, thread: ThreadId, server: &str) -> Arc<Together> {
+    async fn together(&self, outpost: &Outpost, thread: ThreadId, server: &str) -> Arc<Together> {
         let started = {
             let mut all = self.together.lock().unwrap();
             let key = (thread, server.to_owned());
             all.entry(key).or_default().clone()
         };
         let starts = started.get_or_init(|| async {
-            let all = self.starts(desk, thread).await;
-            let kept = desk.worker().connector_names(thread);
+            let all = self.starts(outpost, thread).await;
+            let kept = outpost.worker().connector_names(thread);
             let kept = log_error("couldn't read a thread's connectors", kept).unwrap_or_default();
             let mut began_with = kept.clone();
             let new = Together::of(server, all, &mut began_with);
             if began_with != kept {
-                let added = desk.worker().add_connector_names(thread, &began_with);
+                let added = outpost.worker().add_connector_names(thread, &began_with);
                 log_error("couldn't save a thread's connectors", added);
             }
             let all: Vec<_> = self.together.lock().unwrap().values().cloned().collect();
@@ -265,14 +265,14 @@ impl Proxy {
         starts.await.clone()
     }
 
-    async fn starts(&self, desk: &Desk, thread: ThreadId) -> AllStarted {
-        let servers = desk.servers(thread).into_iter();
+    async fn starts(&self, outpost: &Outpost, thread: ThreadId) -> AllStarted {
+        let servers = outpost.servers(thread).into_iter();
         let servers = servers.filter(|its| !matches!(its.source, Source::Extension { .. }));
         let mut starting = JoinSet::new();
         for (order, serving) in servers.enumerate() {
-            let (desk, at) = (desk.clone(), At::of(&serving));
+            let (outpost, at) = (outpost.clone(), At::of(&serving));
             let starts = async move {
-                let learned = desk.proxy().learned(&desk, thread, &at);
+                let learned = outpost.proxy().learned(&outpost, thread, &at);
                 let too_long =
                     |_| Err("it took too long. It's there once this agent starts again".into());
                 let learned = timeout(STARTS_WITHIN, learned).await;
@@ -281,8 +281,8 @@ impl Proxy {
                     Ok(learned) => Ok((at, learned)),
                     Err(why) => {
                         let is_locked_out = serving.is_about_its_sign_in(&why);
-                        let proxy = desk.proxy();
-                        proxy.tell_why_its_missing(&desk, thread, &at, why).await;
+                        let proxy = outpost.proxy();
+                        proxy.tell_why_its_missing(&outpost, thread, &at, why).await;
                         Err(is_locked_out.then_some(at.name))
                     }
                 };
@@ -303,7 +303,7 @@ impl Proxy {
 
     pub(super) async fn connectors(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         (call_id, server): (Option<&str>, &str),
         method: &str,
@@ -314,15 +314,15 @@ impl Proxy {
         }
         if server == CONNECTORS_BEFORE
             && method == "tools/call"
-            && let Some(said) = self.called_before(desk, thread, &params).await
+            && let Some(said) = self.called_before(outpost, thread, &params).await
         {
             return said;
         }
-        let its = self.together(desk, thread, server).await;
+        let its = self.together(outpost, thread, server).await;
         if let Some((method, key, address)) = LISTED.into_iter().find(|(name, ..)| *name == method)
         {
             let lists = |part: &Part, item: &mut Value| part.marks(&mut item[address]);
-            let all = self.lists((desk, thread), &its, "resources", (method, key), lists);
+            let all = self.lists((outpost, thread), &its, "resources", (method, key), lists);
             return Ok(json!({key: all.await}));
         }
         match method {
@@ -333,7 +333,7 @@ impl Proxy {
                 params["name"] = name;
                 let mark = |result: &mut Value| part.marks_whats_inside(result.get_mut("content"));
                 self.call_tool(
-                    desk,
+                    outpost,
                     thread,
                     ToolCall {
                         id: call_id,
@@ -349,7 +349,9 @@ impl Proxy {
                 let address = params["uri"].as_str().unwrap_or_default().to_owned();
                 let (part, address) = its.at_address(&address)?;
                 params["uri"] = json!(address);
-                let mut answer = self.request(desk, thread, &part.at, method, params).await?;
+                let mut answer = self
+                    .request(outpost, thread, &part.at, method, params)
+                    .await?;
                 let read = answer["contents"].as_array_mut();
                 for item in read.into_iter().flatten() {
                     part.marks(&mut item["uri"]);
@@ -357,7 +359,7 @@ impl Proxy {
                 Ok(answer)
             }
             "prompts/list" => {
-                let all = self.prompts(desk, thread, &its).await.into_iter();
+                let all = self.prompts(outpost, thread, &its).await.into_iter();
                 let all = all.map(|(name, mut is)| {
                     is["name"] = json!(name);
                     is
@@ -365,9 +367,11 @@ impl Proxy {
                 Ok(json!({"prompts": all.collect::<Vec<_>>()}))
             }
             "prompts/get" => {
-                let (part, name) = self.prompt(desk, thread, &its, &params["name"]).await?;
+                let (part, name) = self.prompt(outpost, thread, &its, &params["name"]).await?;
                 params["name"] = name;
-                let mut answer = self.request(desk, thread, &part.at, method, params).await?;
+                let mut answer = self
+                    .request(outpost, thread, &part.at, method, params)
+                    .await?;
                 for message in answer["messages"].as_array_mut().into_iter().flatten() {
                     let mut content = json!([message["content"].take()]);
                     part.marks_whats_inside(Some(&mut content));
@@ -379,7 +383,7 @@ impl Proxy {
                 let part = match params["ref"]["type"].as_str() {
                     Some("ref/prompt") => {
                         let asked = &params["ref"]["name"];
-                        let (part, name) = self.prompt(desk, thread, &its, asked).await?;
+                        let (part, name) = self.prompt(outpost, thread, &its, asked).await?;
                         params["ref"]["name"] = name;
                         part
                     }
@@ -391,7 +395,8 @@ impl Proxy {
                         part
                     }
                 };
-                self.request(desk, thread, &part.at, method, params).await
+                self.request(outpost, thread, &part.at, method, params)
+                    .await
             }
             _ => Err(super::unsupported(method)),
         }
@@ -399,13 +404,15 @@ impl Proxy {
 
     async fn lists(
         &self,
-        (desk, thread): (&Desk, ThreadId),
+        (outpost, thread): (&Outpost, ThreadId),
         its: &Together,
         what: &str,
         (method, key): (&'static str, &'static str),
         changes: impl Fn(&Part, &mut Value),
     ) -> Vec<Value> {
-        let all = self.listed((desk, thread), its, what, (method, key)).await;
+        let all = self
+            .listed((outpost, thread), its, what, (method, key))
+            .await;
         let all = all.into_iter().flat_map(|(part, items)| {
             let changes = &changes;
             items.into_iter().map(move |mut item| {
@@ -418,7 +425,7 @@ impl Proxy {
 
     async fn listed<'a>(
         &self,
-        (desk, thread): (&Desk, ThreadId),
+        (outpost, thread): (&Outpost, ThreadId),
         its: &'a Together,
         what: &str,
         (method, key): (&'static str, &'static str),
@@ -426,9 +433,11 @@ impl Proxy {
         let mut asking = JoinSet::new();
         let parts: Vec<_> = its.that_have(what).collect();
         for (order, part) in parts.iter().enumerate() {
-            let (desk, at) = (desk.clone(), part.at.clone());
+            let (outpost, at) = (outpost.clone(), part.at.clone());
             let asks = async move {
-                let pages = desk.proxy().every_page(&desk, thread, &at, method, key);
+                let pages = outpost
+                    .proxy()
+                    .every_page(&outpost, thread, &at, method, key);
                 let pages = timeout(LISTS_WITHIN, pages).await;
                 match pages.unwrap_or_else(|_| Err("it took too long".into())) {
                     Ok(items) => Some((order, items)),
@@ -448,7 +457,7 @@ impl Proxy {
 
     async fn every_page(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         at: &At,
         method: &str,
@@ -456,7 +465,7 @@ impl Proxy {
     ) -> Result<Vec<Value>, Refusal> {
         let (mut all, mut params) = (vec![], json!({}));
         for _ in 0..MOST_PAGES {
-            let mut page = self.request(desk, thread, at, method, params).await?;
+            let mut page = self.request(outpost, thread, at, method, params).await?;
             if let Value::Array(items) = page[key].take() {
                 all.extend(items);
             }
@@ -469,8 +478,18 @@ impl Proxy {
         Ok(all)
     }
 
-    async fn prompts(&self, desk: &Desk, thread: ThreadId, its: &Together) -> Vec<(String, Value)> {
-        let all = self.listed((desk, thread), its, "prompts", ("prompts/list", "prompts"));
+    async fn prompts(
+        &self,
+        outpost: &Outpost,
+        thread: ThreadId,
+        its: &Together,
+    ) -> Vec<(String, Value)> {
+        let all = self.listed(
+            (outpost, thread),
+            its,
+            "prompts",
+            ("prompts/list", "prompts"),
+        );
         let all = all.await;
         let mut named = vec![];
         for (part, items) in all {
@@ -483,7 +502,7 @@ impl Proxy {
 
     async fn prompt<'a>(
         &self,
-        desk: &Desk,
+        outpost: &Outpost,
         thread: ThreadId,
         its: &'a Together,
         asked: &Value,
@@ -492,7 +511,7 @@ impl Proxy {
         if let Some(known) = its.known_prompt(asked) {
             return Ok(known);
         }
-        self.prompts(desk, thread, its).await;
+        self.prompts(outpost, thread, its).await;
         its.known_prompt(asked).ok_or_else(|| Refusal {
             code: rpc::INVALID_PARAMS,
             ..format!("there's no prompt called {asked}").into()

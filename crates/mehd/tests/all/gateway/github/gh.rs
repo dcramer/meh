@@ -158,7 +158,7 @@ impl Runs {
         remote.net.works();
         let (mut news, mut index) = remote.ready().await;
         sign_in(&github, &remote.app, &mut news, &mut index).await;
-        let is_signed_in = async || remote.desk.state().drawn_for(GITHUB.parse().unwrap());
+        let is_signed_in = async || remote.outpost.state().drawn_for(GITHUB.parse().unwrap());
         meh_testing::until(is_signed_in, Option::is_some).await;
         let its = Commanding::begins(remote, GH, program, "gho-pretend-").await;
         Self {
@@ -399,9 +399,9 @@ async fn theirs_runs_only_while_mehs_has_no_sign_in() {
     let theirs = folder.join(GH);
     std::fs::write(&theirs, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let desk = runs.remote.desk.clone();
+    let outpost = runs.remote.outpost.clone();
     let has_ours = |path: &Path| {
-        let its = desk.commands_in(path.to_str().unwrap());
+        let its = outpost.commands_in(path.to_str().unwrap());
         its.join(GH).exists()
     };
     let none = runs.folder.join("none");
@@ -609,10 +609,10 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_in_a_group_has_no_gh_until_its_turned_on_there() {
     let runs = Runs::begins("/usr/bin/true".into()).await;
-    let desk = &runs.remote.desk;
+    let outpost = &runs.remote.outpost;
     let has_it = async || {
-        desk.commands_in("/usr/bin");
-        desk.home().extensions().join("bin/gh").exists()
+        outpost.commands_in("/usr/bin");
+        outpost.home().extensions().join("bin/gh").exists()
     };
     meh_testing::until(has_it, |has_it| *has_it).await;
     let theirs = runs.folder.join("theirs");
@@ -633,7 +633,7 @@ async fn a_device_in_a_group_has_no_gh_until_its_turned_on_there() {
         });
         change(app, moved).await;
         let project = runs.remote.project;
-        let there = async || desk.state().projects[&project].group.clone();
+        let there = async || outpost.state().projects[&project].group.clone();
         meh_testing::until(there, |there| there.as_deref() == Some(group)).await;
     };
     moves_to("Work").await;

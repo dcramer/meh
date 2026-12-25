@@ -1,7 +1,6 @@
 use super::{Nobody, grounds, needs_a_sandbox};
 use meh_proto::{id::ThreadId, profile::Harness};
 use mehd::{
-    desk::skills::skills_for,
     git::command,
     habitat::{
         Habitat, LivesIn, NewTree, NotTaken, OnUnsaved, Repo, Repos, Wants, Worktree,
@@ -9,6 +8,7 @@ use mehd::{
     },
     home::Home,
     internet::Internet,
+    outpost::skills::skills_for,
     runner::{client::Runners, everywhere::Everywhere},
     worker::WorkerError,
 };

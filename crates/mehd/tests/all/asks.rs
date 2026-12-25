@@ -20,7 +20,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
-use mehd::{desk::Desk, gateway::Gateway};
+use mehd::{gateway::Gateway, outpost::Outpost};
 use std::path::Path;
 
 const ENDS_AT_ONCE: &str = "true";
@@ -169,14 +169,14 @@ pub async fn change(app: &Client, all: impl IntoIterator<Item = Asks>) {
     }
 }
 
-pub async fn turns_auto_fix_on(app: &Client, desk: &Desk) {
+pub async fn turns_auto_fix_on(app: &Client, outpost: &Outpost) {
     let turns_on = TurnOption {
         extension: "github".parse().unwrap(),
         option: "auto_fix".into(),
         on: true,
     };
     app.ask(turns_on).await.unwrap();
-    let is_on = async || desk.state().fixes_pull_requests();
+    let is_on = async || outpost.state().fixes_pull_requests();
     meh_testing::until(is_on, |is_on| *is_on).await;
 }
 
