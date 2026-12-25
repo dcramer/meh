@@ -21,7 +21,7 @@ final class ThreadCard {
     var isOpen: Bool { thread != nil }
 
     func open(_ thread: String, hasOnlyPull: Bool = false) {
-        Keyboard.dismiss()
+        if !Keyboard.isHardware { Keyboard.dismiss() }
         (self.thread, path, showsAll, self.hasOnlyPull) = (thread, [], false, hasOnlyPull)
     }
 
@@ -87,6 +87,7 @@ struct OpenThreadCard: View {
     @Bindable var card: ThreadCard
     let acts: Acts
     let go: (Place) -> Void
+    @State private var menuHeight: CGFloat = 0
     @AccessibilityFocusState private var focused: String?
     @Environment(Gateway.self) private var gateway
     @Environment(\.textScale) private var scale
@@ -97,6 +98,7 @@ struct OpenThreadCard: View {
 
     var body: some View {
         ZStack {
+            KeepsFocus(isOpen: card.isOpen, isShown: isShown)
             if card.isOpen { escape }
             if isShown, let button = card.button { veil(around: button) }
             GeometryReader { space in
@@ -158,7 +160,7 @@ struct OpenThreadCard: View {
         }
         let width = min(scale.holds(Self.width), room.width)
         let left = button.isBeside && its.midX < space.midX ? room.minX : min(its.maxX, room.maxX) - width
-        let top = max(button.isBeside ? its.minY : its.maxY + Self.gap, room.minY)
+        let top = max(button.isBeside ? min(its.minY, room.maxY - menuHeight) : its.maxY + Self.gap, room.minY)
         return CGRect(x: max(left, room.minX), y: top, width: width, height: max(room.maxY - top, 0))
     }
 
@@ -172,7 +174,9 @@ struct OpenThreadCard: View {
                 }
                 ViewThatFits(in: .vertical) {
                     rows(thread, info)
-                    ScrollView { rows(thread, info) }.scrollIndicatorsFlash(onAppear: true)
+                    ScrollView { rows(thread, info) }
+                        .scrollIndicatorsFlash(onAppear: true)
+                        .fadesWhereCut(.vertical, over: scale.holds(ChoiceRow.height))
                 }
             }
             .id(card.path)
@@ -207,6 +211,9 @@ struct OpenThreadCard: View {
             case ThreadCard.usage: usage(of: info.profile)
             default: if let list = card.list(from: gateway) { models(list) }
             }
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+            if card.path.isEmpty { menuHeight = height + Self.around * 2 }
         }
     }
 

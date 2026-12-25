@@ -1,3 +1,4 @@
+import GameController
 import SwiftUI
 
 extension EnvironmentValues {
@@ -21,6 +22,8 @@ enum Motion {
 
 @MainActor
 enum Keyboard {
+    static var isHardware: Bool { GCKeyboard.coalesced != nil }
+
     static func dismiss() {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             for window in scene.windows {

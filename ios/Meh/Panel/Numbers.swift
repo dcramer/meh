@@ -223,7 +223,6 @@ private struct MeasuredTable: View {
     private let row: CGFloat
     private let widths: [CGFloat]
     @State private var room = CGFloat.infinity
-    @State private var isAtTheEnd = false
     @Environment(\.look) private var look
 
     init(head: [String], rows: [[String]], scale: TextScale) {
@@ -286,18 +285,7 @@ private struct MeasuredTable: View {
                 .padding(.trailing, Self.inside)
             }
             .scrollIndicators(.hidden)
-            .onScrollGeometryChange(for: Bool.self) { its in
-                its.contentOffset.x + its.containerSize.width >= its.contentSize.width - 1
-            } action: { isAtTheEnd = $1 }
-            .mask {
-                HStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(
-                        colors: [.black, isAtTheEnd ? .black : .clear], startPoint: .leading, endPoint: .trailing
-                    )
-                    .frame(width: room * 0.2)
-                }
-            }
+            .fadesWhereCut(.trailing, over: room * 0.2)
         }
     }
 

@@ -22,6 +22,7 @@ final class ThreadTests: PhoneTests {
     func testAModelIsPickedForANewThreadAndForOneThatRuns() {
         let phone = Phone(paired: true)
         phone.tap("New thread")
+        tabStaysInTheMenu(phone, opened: "Project", with: "Model")
         phone.tap("Project")
         phone.choice("Model").tap()
         phone.choice("More models")
@@ -35,6 +36,7 @@ final class ThreadTests: PhoneTests {
         phone.see(phone.page(saying: "say which model"), "the thread it started")
         phone.see(phone.page(saying: "how it's done now"), "the answer")
         phone.gone(phone.named("Stop"), "Stop, once the agent finished")
+        tabStaysInTheMenu(phone, opened: "More", with: "Archive")
         phone.tap("More")
         phone.tap("Model")
         phone.choice("Effort")
@@ -51,6 +53,23 @@ final class ThreadTests: PhoneTests {
         phone.closeTheMenu()
         phone.see(phone.page(saying: "Switched to Opus 5.5, extra high effort."), "that it switched")
         phone.shoot("model-switched")
+    }
+
+    private func tabStaysInTheMenu(_ phone: Phone, opened button: String, with row: String) {
+        guard XCUIDevice.shared.hinge == nil else { return }
+        let message = phone.named("Message")
+        message.tap()
+        phone.tap(button)
+        phone.choice(row)
+        phone.app.typeKey("\t", modifierFlags: [])
+        phone.app.typeKey("a", modifierFlags: [])
+        phone.app.typeKey(".", modifierFlags: .command)
+        phone.menuCloses("with a key")
+        phone.app.typeKey("b", modifierFlags: [])
+        Phone.comes("the message box never had the keys back, with only what you typed there") {
+            (message.value as? String)?.lowercased() == "b"
+        }
+        phone.clear()
     }
 
     func testAProfileBringsItsOwnModel() {

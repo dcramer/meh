@@ -137,7 +137,7 @@ final class Phone {
     }
 
     func closeTheMenu(file: StaticString = #filePath, line: UInt = #line) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.92)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)).tap()
         menuCloses("once you tap beside it", file: file, line: line)
     }
 

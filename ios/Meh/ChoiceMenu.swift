@@ -130,6 +130,7 @@ struct ChoiceMenu: View {
 
     var body: some View {
         ZStack {
+            KeepsFocus(isOpen: choosing.isOpen, isShown: isShown)
             if isShown { menu.transition(.opacity) }
         }
         .follows(isShown)

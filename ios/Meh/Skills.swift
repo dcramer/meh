@@ -1,4 +1,3 @@
-import GameController
 import SwiftUI
 
 struct SkillChoice: Codable, Sendable {
@@ -310,7 +309,7 @@ private struct OffersSkills: ViewModifier {
                     let room = max(picker.composer.minY - SkillList.gap, SkillList.height(of: 1, scale))
                     SkillList(
                         menu: menu, typed: picker.typing?.text,
-                        chosen: GCKeyboard.coalesced == nil ? nil : picker.chosen, room: room
+                        chosen: Keyboard.isHardware ? picker.chosen : nil, room: room
                     ) {
                         picker.pick($0)
                     }
