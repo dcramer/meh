@@ -54,7 +54,7 @@ impl Cutter {
         page.setHidden(!visible);
         let frame = page.frame();
         let point = page.convertSizeFromBacking(CGSize::new(1.0, 1.0)).width;
-        let in_holder: Vec<CGRect> = holes
+        let in_page: Vec<CGRect> = holes
             .iter()
             .map(|&(x, y, width, height)| {
                 let size = CGSize::new(f64::from(width) * point, f64::from(height) * point);
@@ -65,31 +65,27 @@ impl Cutter {
                 } else {
                     from_top
                 };
-                CGRect::new(CGPoint::new(frame.origin.x + f64::from(x) * point, y), size)
+                let in_holder =
+                    CGRect::new(CGPoint::new(frame.origin.x + f64::from(x) * point, y), size);
+                page.convertRect_fromView(in_holder, Some(&self.holder))
             })
             .collect();
-        let Some(layer) = page.layer() else {
-            self.holder.set_holes(in_holder);
-            return;
-        };
-        if in_holder.is_empty() {
-            unsafe { layer.setMask(None) };
-        } else {
-            let bounds = layer.bounds();
-            let in_page: Vec<Area> = in_holder
-                .iter()
-                .map(|hole| area(page.convertRect_fromView(*hole, Some(&self.holder))))
-                .collect();
-            let path = CGMutablePath::new();
-            for shown in around(area(bounds), &in_page) {
-                unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), rect(shown)) };
-            }
-            let mask = CAShapeLayer::new();
-            mask.setFrame(bounds);
-            mask.setPath(Some(&path));
-            unsafe { layer.setMask(Some(&mask)) };
+        if let Some(layer) = page.layer() {
+            let mask = (!in_page.is_empty()).then(|| {
+                let bounds = layer.bounds();
+                let holes: Vec<Area> = in_page.iter().copied().map(area).collect();
+                let path = CGMutablePath::new();
+                for shown in around(area(bounds), &holes) {
+                    unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), rect(shown)) };
+                }
+                let mask = CAShapeLayer::new();
+                mask.setFrame(bounds);
+                mask.setPath(Some(&path));
+                mask
+            });
+            unsafe { layer.setMask(mask.as_deref().map(|mask| &**mask)) };
         }
-        self.holder.set_holes(in_holder);
+        self.holder.set_holes_in_page(in_page);
     }
 }
 

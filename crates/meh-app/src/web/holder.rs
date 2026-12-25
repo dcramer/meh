@@ -45,12 +45,16 @@ impl Holder {
         Ok(holder)
     }
 
-    pub fn set_holes(&self, holes: Vec<CGRect>) {
+    pub fn set_holes_in_page(&self, holes: Vec<CGRect>) {
         self.ivars().replace(holes);
     }
 
+    fn page(&self) -> Option<Retained<NSView>> {
+        self.subviews().firstObject()
+    }
+
     pub fn visible_page(&self) -> Option<Retained<NSView>> {
-        let page = self.subviews().firstObject()?;
+        let page = self.page()?;
         (!page.isHiddenOrHasHiddenAncestor()).then_some(page)
     }
 
@@ -73,8 +77,13 @@ impl Holder {
     }
 
     fn is_in_hole(&self, here: CGPoint) -> bool {
+        let Some(page) = self.page() else {
+            return false;
+        };
+        let in_page = page.convertPoint_fromView(here, Some(self));
         let holes = self.ivars().borrow();
-        holes.iter().any(|hole| area(*hole).has(here.x, here.y))
+        let mut holes = holes.iter().map(|hole| area(*hole));
+        holes.any(|hole| hole.has(in_page.x, in_page.y))
     }
 }
 
