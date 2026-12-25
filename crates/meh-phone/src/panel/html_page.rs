@@ -109,6 +109,12 @@ impl HtmlView {
         closed
     }
 
+    pub fn retry(&mut self) {
+        if self.host.problem().is_some() {
+            self.host.unload();
+        }
+    }
+
     fn close(&mut self) -> Option<Value> {
         self.source = None;
         self.host.unload();

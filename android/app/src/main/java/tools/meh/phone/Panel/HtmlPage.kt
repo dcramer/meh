@@ -26,7 +26,7 @@ class HtmlPageController(private val gateway: Gateway) {
     var openThread by mutableStateOf<String?>(null)
     var confirmation by mutableStateOf<JSONObject?>(null)
         private set
-    var crashes by mutableIntStateOf(0)
+    var hasCrashed by mutableStateOf(false)
         private set
     private var page: WebPage? = null
     private var closing: Job? = null
@@ -35,6 +35,7 @@ class HtmlPageController(private val gateway: Gateway) {
         when (event.str("heard")) {
             "open_html_step" -> openStep = event
             "open_thread_from_html" -> openThread = event.str("thread")
+            "reload_page" -> if (event.str("of") == HTML) hasCrashed = false
             "confirm_html_action" -> confirmation = event.takeUnless { it.isNull("question") }
         }
     }
@@ -55,13 +56,15 @@ class HtmlPageController(private val gateway: Gateway) {
     private fun crashed() {
         val its = page ?: return
         page = null
-        crashes += 1
-        gateway.scope.launch { its.release() }
+        hasCrashed = true
+        closing?.cancel()
+        if (its.parent == null) gateway.scope.launch { its.release() }
     }
 
-    fun detach(container: ViewGroup) {
-        val its = page?.takeIf { it.parent === container } ?: return
+    fun detach(container: ViewGroup, its: WebPage) {
+        if (its.parent !== container) return
         container.removeView(its)
+        if (its !== page) return its.release()
         its.isSeen(false)
         closing = gateway.scope.launch {
             delay(keepsHostFor)
@@ -75,7 +78,7 @@ class HtmlPageController(private val gateway: Gateway) {
 private class HtmlPageContainer(context: Context, val html: HtmlPageController) : FrameLayout(context) {
     val page = html.attach(this).also { addView(it) }
 
-    fun detach() = html.detach(this)
+    fun detach() = html.detach(this, page)
 }
 
 @Composable
@@ -83,8 +86,8 @@ fun HtmlPage(gateway: Gateway, isSeen: Boolean) {
     val look = LocalLook.current
     val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isInFront = state.isAtLeast(Lifecycle.State.STARTED)
-    key(gateway.html.crashes) {
-        AndroidView(
+    key(gateway.pageReloads[HTML]) {
+        if (!gateway.html.hasCrashed) AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { HtmlPageContainer(it, gateway.html) },
             update = {

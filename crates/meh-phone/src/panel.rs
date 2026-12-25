@@ -51,7 +51,7 @@ pub struct OnScreen {
     #[serde(default)]
     typed: String,
     #[serde(default)]
-    again: bool,
+    pub again: bool,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1866,6 +1866,9 @@ impl Actor {
                 return self.acts(id, back.finishes(), |profile| json!({"profile": profile}));
             }
             Ask::Look(now) => {
+                if now.again {
+                    self.html.retry();
+                }
                 self.panel.looks_at(now);
                 self.panel.follows(&self.board, self.is_looked_at());
                 self.tell_panel();

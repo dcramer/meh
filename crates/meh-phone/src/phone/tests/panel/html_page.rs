@@ -286,4 +286,7 @@ fn a_page_that_keeps_leaving_is_closed_and_says_why() {
     assert_eq!(said["html"], false);
     let trouble = said["trouble"].as_str().expect("why");
     assert!(trouble.contains("went to another address"), "{trouble}");
+
+    page.its.looks(json!({"step": 1, "again": true}));
+    page.its.receives("load");
 }
