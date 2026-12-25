@@ -45,8 +45,16 @@ struct PanelClick {
     let action: String
     let typed: String?
 
-    @MainActor func goes(through gateway: Gateway) {
-        gateway.tell(place.asks("click", ["at": at, "from": from, "action": action, "typed": typed ?? NSNull()]))
+    @MainActor func goes(through gateway: Gateway, taken: @escaping @MainActor () -> Void = {}) {
+        let click = place.asks("click", ["at": at, "from": from, "action": action, "typed": typed ?? NSNull()])
+        Task {
+            do {
+                _ = try await gateway.ask(click)
+                taken()
+            } catch {
+                gateway.trouble = error.localizedDescription
+            }
+        }
     }
 }
 
@@ -54,7 +62,7 @@ struct PanelQuestion {
     let words: String
     let button: String
     let click: PanelClick
-    let sent: () -> Void
+    let taken: @MainActor () -> Void
 }
 
 struct PanelContent: View {

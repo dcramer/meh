@@ -351,6 +351,19 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun canSend(key: String) = if (speech.talks(key)) speech.talk?.sends == null else !isEmpty(key) && !isArriving(key)
 
+    fun clicks(click: JSONObject, taken: () -> Unit) {
+        scope.launch {
+            try {
+                request(click)
+                taken()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                trouble = error.message
+            }
+        }
+    }
+
     suspend fun send(key: String, ask: JSONObject): Any? {
         check(!isArriving(key)) { "Still attaching a file. Give it a second." }
         keepDrafts()

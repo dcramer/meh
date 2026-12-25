@@ -59,29 +59,28 @@ private struct FieldWithButton: View {
                 .submitLabel(.go)
                 .onSubmit {
                     if !on.waits, gateway.looks.clicking != on.place {
-                        button.press(on, typed: typed, through: gateway, sent: sent)
+                        button.press(on, typed: typed, through: gateway, taken: taken)
                     }
                 }
                 .named(field.label)
-            PanelButtonView(on: on, button: button, typed: typed, sent: sent).fixedSize()
+            PanelButtonView(on: on, button: button, typed: typed, taken: taken).fixedSize()
         }
     }
 
-    private func sent() {
+    private func taken() {
         Keyboard.dismiss()
         typed = field.initial
     }
 }
 
 private extension PanelButton {
-    @MainActor func press(_ on: OnPanel, typed: String?, through gateway: Gateway, sent: @escaping () -> Void) {
+    @MainActor func press(_ on: OnPanel, typed: String?, through gateway: Gateway, taken: @escaping @MainActor () -> Void) {
         guard let action, typed?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true else { return }
         let click = on.click(action, typed: typed)
         if let confirm {
-            on.asks(PanelQuestion(words: confirm, button: label, click: click, sent: sent))
+            on.asks(PanelQuestion(words: confirm, button: label, click: click, taken: taken))
         } else {
-            click.goes(through: gateway)
-            sent()
+            click.goes(through: gateway, taken: taken)
         }
     }
 }
@@ -91,7 +90,7 @@ struct PanelButtonView: View {
     let button: PanelButton
     var isWide = false
     var typed: String?
-    var sent: () -> Void = {}
+    var taken: @MainActor () -> Void = {}
     @Environment(Gateway.self) private var gateway
     @Environment(\.openURL) private var openURL
 
@@ -105,7 +104,7 @@ struct PanelButtonView: View {
         if let link = button.link {
             if let url = URL(string: link) { openURL(url) }
         } else {
-            button.press(on, typed: typed, through: gateway, sent: sent)
+            button.press(on, typed: typed, through: gateway, taken: taken)
         }
     }
 }
@@ -118,10 +117,7 @@ struct AsksPanelQuestion: ViewModifier {
         let isAsking = Binding(get: { question != nil }, set: { if !$0 { question = nil } })
         content
             .alert(question?.words ?? "", isPresented: isAsking, presenting: question) { asked in
-                Button(asked.button) {
-                    asked.click.goes(through: gateway)
-                    asked.sent()
-                }
+                Button(asked.button) { asked.click.goes(through: gateway, taken: asked.taken) }
                 Button("Cancel", role: .cancel) {}
             }
     }

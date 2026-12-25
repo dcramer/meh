@@ -38,16 +38,15 @@ fun PanelButtons(on: OnPanel, node: JSONObject, isWide: Boolean = false) {
     }
 }
 
-private fun OnPanel.presses(button: JSONObject, typed: String? = null, sent: () -> Unit = {}) {
+private fun OnPanel.presses(button: JSONObject, typed: String? = null, taken: () -> Unit = {}) {
     val link = button.str("link")
     if (link.isNotEmpty()) return gateway.ask("open_link", "url" to link)
     if (typed?.isBlank() == true) return
     val click = click(button.str("action"))
     if (typed != null) click.put("typed", typed)
     val confirm = button.str("confirm")
-    if (confirm.isNotEmpty()) return asks(Question(confirm, button.str("label"), click, sent))
-    gateway.ask(click)
-    sent()
+    if (confirm.isNotEmpty()) return asks(Question(confirm, button.str("label"), click, taken))
+    gateway.clicks(click, taken)
 }
 
 @Composable

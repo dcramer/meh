@@ -121,6 +121,29 @@ final class PageTests: PhoneTests {
         }
     }
 
+    func testAFieldKeepsWhatsTooLongAndSaysWhy() {
+        let phone = Phone(paired: true, mock: "parts")
+        phone.openThread("Fix the session timeout banner")
+        phone.tap("Overview")
+        phone.tap("Every part")
+        let row = phone.named("Buttons")
+        for _ in 0..<12 where !(row.exists && row.isHittable) { phone.app.swipeUp(velocity: .slow) }
+        phone.see(row, "Buttons, in the list").tap()
+        let field = phone.app.textFields["Name"].firstMatch
+        phone.shown(field, "the field").tap()
+        let long = String(repeating: "a", count: 81)
+        field.typeText(long + "\n")
+        phone.see(phone.named("Trouble"), "why it's refused")
+        XCTAssertTrue((field.value as? String)?.contains(long) == true, "the field emptied itself")
+        phone.shoot("field-too-long")
+        phone.tap("Hide")
+        field.tap()
+        let rest = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60)
+        field.typeText(rest + "\n")
+        Phone.comes("the field kept what was taken") { field.value as? String == "cart" }
+        phone.shoot("field-taken")
+    }
+
     func testAWideTableSlidesUnderItsFirstColumn() {
         let phone = Phone(paired: true, mock: "typical")
         phone.openThread("Fix the session timeout banner")
