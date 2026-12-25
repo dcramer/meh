@@ -222,7 +222,7 @@ private fun LooksAt(
                 )
                 Box((if (isHtml) Modifier else inside).fillMaxWidth().graphicsLayer { alpha = opacity }) {
                     when {
-                        isHtml -> HtmlPage(gateway, isSeen = !LocalCovered.current)
+                        isHtml -> HtmlPage(gateway, isSeen = !LocalCovered.current && !LocalBehindMenu.current)
                         trouble.isNotEmpty() -> {
                             Column {
                                 if (view != null) Box(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {

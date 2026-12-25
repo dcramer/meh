@@ -98,12 +98,12 @@ struct HtmlPage: UIViewRepresentable {
     @Environment(Choosing.self) private var choosing: Choosing?
     @Environment(ThreadCard.self) private var card: ThreadCard?
 
-    private var isBehindAMenu: Bool { choosing?.isOpen == true || card?.isOpen == true }
+    private var isBehindAMenu: Bool { choosing?.isOpen == true || card?.isOpen == true && card?.showsAll != true }
 
     func makeUIView(context: Context) -> HtmlPageContainer { HtmlPageContainer(html, look) }
 
     func updateUIView(_ view: HtmlPageContainer, context: Context) {
-        (view.isSeen, view.isBehindAMenu, view.look) = (isSeen, isBehindAMenu, look)
+        (view.isSeen, view.look) = (isSeen && !isBehindAMenu, look)
         view.update()
     }
 
@@ -115,7 +115,6 @@ struct HtmlPage: UIViewRepresentable {
 
 final class HtmlPageContainer: UIView {
     var isSeen = false
-    var isBehindAMenu = false
     var look: Look
     private let html: HtmlPageController
     private var snapshot: UIView?
@@ -137,7 +136,7 @@ final class HtmlPageContainer: UIView {
     }
 
     func update() {
-        accessibilityElementsHidden = !isSeen || isBehindAMenu
+        accessibilityElementsHidden = !isSeen
         if isSeen, window != nil { html.attach(to: self, look) } else { html.detach(self) }
     }
 

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 val LocalCovered = staticCompositionLocalOf { false }
+val LocalBehindMenu = staticCompositionLocalOf { false }
 
 @Composable
 fun Shell(gateway: Gateway) {
@@ -147,7 +148,9 @@ fun Shell(gateway: Gateway) {
         BackHandler(trail.canGoBack && !(phone && trail.atThreads)) { trail.goesBack() }
         val menu = remember { FocusRequester() }
         val hasMenu = choosing.isOpen && !choosing.showsAll || card.isOpen && !card.showsAll
-        CompositionLocalProvider(LocalCovered provides covered, LocalTalkSize provides talkSize) {
+        CompositionLocalProvider(
+            LocalCovered provides covered, LocalBehindMenu provides hasMenu, LocalTalkSize provides talkSize
+        ) {
             val back = if (choosing.isOpen) choosing::back else card::back
             val isBehind = if (hasMenu) Modifier.interceptKeys(menu, back).leadsTo(menu).clearAndSetSemantics {} else Modifier
             Box(isBehind.fillMaxSize()) {
