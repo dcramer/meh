@@ -192,15 +192,25 @@ impl Shell {
             false => ui::button("start-over", "Back", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, _, cx| shell.back_to_the_start(cx))),
         };
-        if let Some(trouble) = &let_in.trouble {
+        let refused = self.setup.as_ref().and_then(|it| it.trouble.clone());
+        let failed = match &let_in.trouble {
+            Some(ClientError::Unreachable { .. } | ClientError::Lost) => {
+                Some((format!("Can't reach {name}"), None))
+            }
+            Some(trouble) => Some((
+                format!("Can't reach {name}"),
+                Some(sentence(&trouble.to_string())),
+            )),
+            None => refused.map(|why| (format!("Can't connect to {name}"), Some(sentence(&why)))),
+        };
+        if let Some((title, why)) = failed {
             let gateway = let_in.gateway.clone();
             let again = ui::button("again", "Try again", Weight::Main, cx).on_click(
                 cx.listener(move |shell, _, _, cx| shell.ask_to_be_let_in(gateway.clone(), cx)),
             );
-            let is_known = matches!(trouble, ClientError::Unreachable { .. } | ClientError::Lost);
-            let why = (!is_known).then(|| trouble_line(&sentence(&trouble.to_string()), cx));
+            let why = why.map(|why| trouble_line(&why, cx));
             let buttons = div().flex().items_center().gap(px(8.));
-            let mut content = vec![heading(format!("Can't reach {name}")).into_any_element()];
+            let mut content = vec![heading(title).into_any_element()];
             content.extend(why);
             content.push(buttons.child(again).child(leave).into_any_element());
             return content;

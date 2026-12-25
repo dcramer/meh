@@ -798,7 +798,11 @@ impl Shell {
                     None => "Add a device with a command".to_owned(),
                 };
                 let words = "Run this on it. It works on Linux, on a Mac and in WSL.";
-                let mut content = vec![text(words, cx).into_any_element()];
+                let has_no_command = new.code.is_none() && self.has_failed();
+                let mut content = vec![];
+                if !has_no_command {
+                    content.push(text(words, cx).into_any_element());
+                }
                 content.extend(self.render_command(new, cx));
                 let stuck = ui::button("stuck", "Nothing happening?", Weight::Quiet, cx)
                     .hangs_left()
@@ -807,7 +811,8 @@ impl Shell {
                         shell.show_view(View::NothingYet, window, cx)
                     }));
                 let back = self.view_button("by-name", "Back", || View::Server, cx);
-                content.push(self.foot(Some(stuck.into_any_element()), vec![back], cx));
+                let stuck = (!has_no_command).then(|| stuck.into_any_element());
+                content.push(self.foot(stuck, vec![back], cx));
                 (title, content)
             }
             View::NothingYet => (
@@ -970,23 +975,32 @@ impl Shell {
         content
     }
 
-    fn render_no_code(&self, new: &NewDevice, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn has_failed(&self) -> bool {
+        self.setup.as_ref().is_some_and(|it| it.trouble.is_some())
+    }
+
+    fn render_getting_a_code(&self, cx: &App) -> Option<AnyElement> {
+        (!self.has_failed()).then(|| busy("Getting a code", cx))
+    }
+
+    fn render_no_code(&self, new: &NewDevice, cx: &mut Context<Self>) -> Option<Vec<AnyElement>> {
         let Some(code) = &new.code else {
-            return Some(busy("Getting a code", cx));
+            return Some(self.render_getting_a_code(cx).into_iter().collect());
         };
         (code.expires_ms <= meh_client::now_ms()).then(|| {
             let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
             let line = div().flex().items_center().gap(px(10.));
             let line = line.child(text("That code expired.", cx)).child(fresh);
-            line.into_any_element()
+            vec![line.into_any_element()]
         })
     }
 
     fn render_phone(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let back = self.view_button("by-name", "Back", || View::Start, cx);
-        if let Some(no_code) = self.render_no_code(new, cx) {
-            return vec![no_code, self.foot(None, vec![back], cx)];
+        if let Some(mut content) = self.render_no_code(new, cx) {
+            content.push(self.foot(None, vec![back], cx));
+            return content;
         }
         let Some(code) = &new.code else { return vec![] };
         let link = client::phone_invitation(&self.ways_in(code, cx), &code.code.0);
@@ -1017,8 +1031,9 @@ impl Shell {
 
     fn render_link(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let back = self.view_button("by-name", "Back", || View::Computer, cx);
-        if let Some(no_code) = self.render_no_code(new, cx) {
-            return vec![no_code, self.foot(None, vec![back], cx)];
+        if let Some(mut content) = self.render_no_code(new, cx) {
+            content.push(self.foot(None, vec![back], cx));
+            return content;
         }
         let Some(code) = &new.code else { return vec![] };
         let link = client::invitation(&self.ways_in(code, cx), &code.code.0);
@@ -1030,7 +1045,7 @@ impl Shell {
 
     fn render_command(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(code) = &new.code else {
-            return vec![busy("Getting a code", cx)];
+            return self.render_getting_a_code(cx).into_iter().collect();
         };
         if code.expires_ms <= meh_client::now_ms() {
             let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
