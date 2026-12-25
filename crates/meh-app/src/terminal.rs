@@ -84,6 +84,7 @@ pub struct Terminal {
     cell: Pixels,
     bounds: Bounds<Pixels>,
     selecting: bool,
+    scrolled: Pixels,
     focus: FocusHandle,
     _following: Task<()>,
 }
@@ -122,6 +123,7 @@ impl Terminal {
             cell: px(8.),
             bounds: Bounds::default(),
             selecting: false,
+            scrolled: px(0.),
             focus: cx.focus_handle(),
             _following: following,
         }
@@ -257,7 +259,7 @@ impl Terminal {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        let lines = (event.delta.pixel_delta(LINE).y / LINE).round() as i32;
+        let lines = whole_lines(&mut self.scrolled, event);
         if lines == 0 {
             return;
         }
@@ -330,6 +332,16 @@ impl Terminal {
         (shown && (0..self.dims.rows as i32).contains(&row))
             .then_some((row as usize, content.cursor.point.column.0))
     }
+}
+
+fn whole_lines(scrolled: &mut Pixels, event: &ScrollEvent) -> i32 {
+    if event.touch_phase == TouchPhase::Started {
+        *scrolled = px(0.);
+    }
+    *scrolled += event.delta.pixel_delta(LINE).y;
+    let lines = (*scrolled / LINE).trunc();
+    *scrolled -= LINE * lines;
+    lines as i32
 }
 
 async fn follow(
@@ -816,6 +828,29 @@ mod tests {
         for key in neither {
             assert_eq!(is(key), None, "{key}");
         }
+    }
+
+    #[test]
+    fn small_scrolls_add_up_to_lines() {
+        let mut scrolled = px(0.);
+        let mut scrolls = |touch_phase, delta, times| {
+            let event = ScrollEvent {
+                delta,
+                touch_phase,
+                ..ScrollEvent::default()
+            };
+            let lines = (0..times).map(|_| whole_lines(&mut scrolled, &event));
+            lines.sum::<i32>()
+        };
+        let pixels = |y| ScrollDelta::Pixels(point(px(0.), px(y)));
+        assert_eq!(scrolls(TouchPhase::Moved, pixels(5.), 19), 5);
+        assert_eq!(scrolls(TouchPhase::Moved, pixels(-5.), 19), -5);
+        assert_eq!(scrolls(TouchPhase::Moved, pixels(12.), 19), 12);
+        let wheel = ScrollDelta::Lines(point(0., 3.));
+        assert_eq!(scrolls(TouchPhase::Moved, wheel, 2), 6);
+        assert_eq!(scrolls(TouchPhase::Moved, pixels(18.), 1), 0);
+        assert_eq!(scrolls(TouchPhase::Started, pixels(-10.), 1), 0);
+        assert_eq!(scrolls(TouchPhase::Moved, pixels(-10.), 1), -1);
     }
 
     #[test]
