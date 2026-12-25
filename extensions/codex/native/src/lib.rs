@@ -129,7 +129,13 @@ impl meh_harness::OnDevice for OnDevice {
     fn models_file(&self, sign_in: &SignInSpec, version: Option<Version>) -> Option<PathBuf> {
         let has_a_file = sign_in.plan.is_some() || sign_in.provider.is_some();
         let home = sign_in.home.as_ref().filter(|_| has_a_file)?;
-        Some(plan::models_file(home, &named(version)))
+        let file = plan::models_file(home, &named(version));
+        if sign_in.plan.is_some()
+            && let Err(error) = plan::patch_saved_models(&file)
+        {
+            tracing::warn!("exception.message" = %error, "couldn't keep the models to what a plan takes");
+        }
+        Some(file)
     }
 
     fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf> {

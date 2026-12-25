@@ -103,12 +103,12 @@ pub async fn prepare(
     let written = std::fs::metadata(&file).and_then(|about| about.modified());
     let age = written.ok().and_then(|at| at.elapsed().ok());
     if !checking && age.is_some_and(|age| age < DAY) {
-        return Ok(());
+        return patch_saved_models(&file);
     }
     let mut listed = match list(api, token, version).await {
         Ok(listed) => listed,
         Err(error) if checking => return Err(error),
-        Err(_) if age.is_some() => return Ok(()),
+        Err(_) if age.is_some() => return patch_saved_models(&file),
         Err(_) => json!(null),
     };
     if !lists_some(&listed) {
@@ -116,6 +116,19 @@ pub async fn prepare(
     }
     keep_to_what_a_plan_takes(&mut listed);
     save(&file, &listed)
+}
+
+pub fn patch_saved_models(file: &Path) -> Result<(), String> {
+    let Ok(text) = std::fs::read(file) else {
+        return Ok(());
+    };
+    let saved: Value = serde_json::from_slice(&text).unwrap_or_default();
+    let mut listed = saved.clone();
+    keep_to_what_a_plan_takes(&mut listed);
+    match listed == saved {
+        true => Ok(()),
+        false => save(file, &listed),
+    }
 }
 
 pub async fn prepare_for_a_provider(
@@ -263,5 +276,30 @@ mod tests {
         let models = listed["models"].as_array().unwrap().iter();
         let kept: Vec<_> = models.map(|model| &model["multi_agent_version"]).collect();
         assert_eq!(json!(kept), json!(["v1", "v1", "v1", "disabled", null]));
+    }
+
+    #[tokio::test]
+    async fn a_list_an_older_meh_saved_is_kept_to_what_a_plan_takes() {
+        let home = meh_testing::Folder::new();
+        let file = models_file(&home, "0.180.0");
+        let saved = json!({"models": [{"slug": "a", "multi_agent_version": "v2"}]});
+        let prepared = async || {
+            let codex = Path::new("isnt-asked");
+            let api = "https://isnt.asked";
+            prepare(codex, api, &[], &home, "0.180.0", None, false).await
+        };
+        let day_old = std::time::SystemTime::now() - 2 * DAY;
+        for written in [std::time::SystemTime::now(), day_old] {
+            std::fs::write(&file, saved.to_string()).unwrap();
+            let its = std::fs::File::options().write(true).open(&file).unwrap();
+            its.set_modified(written).unwrap();
+            prepared().await.unwrap();
+            let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            assert_eq!(kept["models"][0]["multi_agent_version"], "v1");
+        }
+        let before = std::fs::metadata(&file).unwrap().modified().unwrap();
+        prepared().await.unwrap();
+        let after = std::fs::metadata(&file).unwrap().modified().unwrap();
+        assert_eq!(before, after, "nothing changed, so it isn't written again");
     }
 }
