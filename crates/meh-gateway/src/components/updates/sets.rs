@@ -236,11 +236,6 @@ impl Sets {
         })
     }
 
-    pub fn is_fetching(&self, build: &Build) -> bool {
-        let fetching = self.fetching.as_ref();
-        fetching.is_some_and(|it| it.build.sum == build.sum)
-    }
-
     pub fn fetches(&mut self, build: Option<(&Build, Percent)>) {
         self.fetching = build.map(|(build, percent)| Fetching {
             build: build.clone(),
@@ -321,27 +316,23 @@ fn why_not(view: &View, set: &ReleaseManifest) -> std::result::Result<(), RpcErr
         );
     }
     let own = view.index().workers.get(&view.own());
-    let own = own.filter(|own| own.update.build.is_some());
-    let own = own.ok_or_else(|| {
+    let running = own.and_then(|own| Some((&own.update, own.update.build.as_ref()?)));
+    let (its, running) = running.ok_or_else(|| {
         not_yet("your gateway doesn't say what it runs yet. Try again in a minute")
     })?;
-    let its = &own.update;
     if !state.is_proven || its.is_restarting || its.is_proving || its.is_installing() {
         return Err(not_yet(
             "your gateway is still trying another build. Try again in a few minutes",
         ));
     }
-    let running = own.update.build.as_ref();
-    let running = running.ok_or(meh_daemon_common::update::CANT_REPLACE)?;
     let sum = set.sum_of(&running.file);
     let sum = sum.ok_or_else(|| format!("it has nothing for your gateway, {}", running.file))?;
     if running.cant_be_replaced && sum != running.sum {
         return Err(meh_daemon_common::update::CANT_REPLACE.into());
     }
     let held = state.sets.running.as_ref().map(|held| held.set.number);
-    let runs = own.update.number().max(held);
-    if runs.is_some_and(|runs| set.number < runs) {
-        let runs = runs.map(|runs| runs.to_string()).unwrap_or_default();
+    let runs = its.number().max(held);
+    if let Some(runs) = runs.filter(|runs| set.number < *runs) {
         let number = set.number;
         return Err(format!(
             "it's build {number}, and your gateway runs {runs}, which has newer commits of main. Rebase on main, then try again"
@@ -374,9 +365,8 @@ pub async fn offer(gateway: Gateway, caller: Caller, offer: OfferBuilds) -> Resu
         let held = Held::new(SignedManifest::own(text), set, 0);
         let mut held = again.map_or(held, |again| again.held);
         let is_there = |build: &&Build| sets.is_on_disk(build);
-        let there: Vec<_> = builds.iter().filter(is_there).collect();
-        let there: Vec<_> = there.into_iter().map(|it| it.file.clone()).collect();
-        held.kept.files.extend(there);
+        let there = builds.iter().filter(is_there);
+        held.kept.files.extend(there.map(|it| it.file.clone()));
         let left = builds.iter().filter(|build| !held.has(&build.file));
         let wants = left.map(|build| build.sum.clone()).collect::<Vec<_>>();
         sets.bringing = Some(Bringing {
@@ -537,7 +527,6 @@ async fn check_binary_here(gateway: &Gateway, build: &Build, file: &ReceivedFile
         if sets.lists(build) && !error.may_pass() {
             sets.turned_down = Some(TurnedDown {
                 sum: build.sum.clone(),
-                version: build.version.clone(),
                 why: error.to_string(),
             });
         }
@@ -586,15 +575,10 @@ pub fn takes_list(gateway: &Gateway, of: SignedManifest, set: ReleaseManifest) -
         if !fleet(&view).lacking().list {
             return Ok(());
         }
-        let own = view.index().workers.get(&view.own()).cloned();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             comes(step, Some(Held::new(of, set, step.now_ms())))
         })?;
-        if let Some(own) = own {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                settle(step, &own)
-            })?;
-        }
+        core.save(While::ItsTheGateway, Keep::ForSure, settle_itself)?;
         changed(&mut core.view());
         Ok(())
     })
@@ -625,9 +609,6 @@ pub fn drops_what_comes(step: &mut Step) -> Result<()> {
     if own.is_some_and(|own| coming.is_some_and(|held| own.update.runs(&held.set))) {
         return Ok(());
     }
-    step.change(|state: &mut State| {
-        state.sets.bringing = None;
-        state.sets.fetching = None;
-    });
+    step.change(|state: &mut State| state.sets.bringing = None);
     comes(step, None)
 }

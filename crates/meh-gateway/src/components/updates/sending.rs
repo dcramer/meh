@@ -11,7 +11,6 @@ use meh_link::{
     build::{Build, PART, pack, sum_of},
     pairing::Bytes,
     release::name,
-    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -173,10 +172,6 @@ async fn tells(gateway: &Gateway, id: DeviceId, command: impl Into<WorkerCommand
 fn how(error: GatewayError) -> Ended {
     match error {
         GatewayError::TooSlow(_) => Ended::CutOff,
-        GatewayError::Worker(RpcError {
-            kind: RpcErrorKind::Unreachable | RpcErrorKind::TimedOut,
-            ..
-        }) => Ended::CutOff,
         error if error.is_off() => Ended::CutOff,
         error => Ended::Refused(error.to_string()),
     }

@@ -39,7 +39,7 @@ struct Had {
 
 #[derive(Default)]
 pub struct Following {
-    had: Option<Had>,
+    had: Had,
     done: BTreeMap<UpdateTarget, Option<String>>,
     clears_ms: Option<u64>,
     installed: BTreeMap<UpdateTarget, u64>,
@@ -234,13 +234,8 @@ impl Following {
         if self.clears_ms.is_some_and(|at| at <= now_ms) {
             self.done.clear();
         }
-        let is_first = self.had.is_none();
-        let had = self.had.get_or_insert_default();
-        let installed = had.installs(index);
-        let mut finished = had.follow(index, updates);
-        if is_first {
-            finished.clear();
-        }
+        let installed = self.had.installs(index);
+        let finished = self.had.follow(index, updates);
         let mut rows = now(index, updates);
         self.done.extend(finished.iter().filter_map(row_of));
         let until = now_ms + DONE_STAYS_MS;
@@ -460,14 +455,8 @@ mod tests {
         }
 
         fn follows(&mut self) -> (Vec<(UpdateTarget, Stage)>, Vec<Finished>) {
-            let Self {
-                index,
-                updates,
-                following,
-                now_ms,
-                ..
-            } = self;
-            let (rows, finished) = following.follow(index, updates, *now_ms);
+            let following = &mut self.following;
+            let (rows, finished) = following.follow(&self.index, &self.updates, self.now_ms);
             let rows = rows.into_iter().map(|row| (row.of, row.is));
             (by_what(rows.collect()), finished)
         }
@@ -511,14 +500,8 @@ mod tests {
         }
 
         fn versions(&mut self) -> Vec<Option<String>> {
-            let Self {
-                index,
-                updates,
-                following,
-                now_ms,
-                ..
-            } = self;
-            let (rows, _) = following.follow(index, updates, *now_ms);
+            let following = &mut self.following;
+            let (rows, _) = following.follow(&self.index, &self.updates, self.now_ms);
             rows.into_iter().map(|row| row.version).collect()
         }
 
@@ -705,13 +688,6 @@ mod tests {
         assert_eq!(group.shows(), [], "meh's took the place of someone's own");
     }
 
-    #[test]
-    fn a_gateway_that_starts_doesnt_call_what_it_has_updated() {
-        let mut group = Group::new();
-        group.keeps("1", Some("0.4.3"));
-        assert_eq!(group.shows(), []);
-    }
-
     fn updated(what: Updated, version: &str, on: Option<DeviceId>) -> Finished {
         Finished {
             what,
@@ -801,16 +777,8 @@ mod tests {
             group.has_codex(id, version, None);
         };
         let installs = |group: &mut Group| {
-            let (rows, finished) = {
-                let Group {
-                    index,
-                    updates,
-                    following,
-                    now_ms,
-                    ..
-                } = group;
-                following.follow(index, updates, *now_ms)
-            };
+            let following = &mut group.following;
+            let (rows, finished) = following.follow(&group.index, &group.updates, group.now_ms);
             assert_eq!(finished, [], "it's no update");
             assert!(rows.iter().all(|row| row.installs));
             rows.into_iter().map(|row| row.is).collect::<Vec<_>>()

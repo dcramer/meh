@@ -1,6 +1,6 @@
 use super::{
     changed, fetching, fleet,
-    handing::{Asking, Handed},
+    handing::Asking,
     joining::{build_part, builds_to_join},
     put_handed, remember,
     sets::{drops_what_comes, offer, take_part},
@@ -65,16 +65,6 @@ struct Asks {
     said: String,
 }
 
-impl Asks {
-    fn each(
-        &self,
-        mut ask: impl FnMut(DeviceId, &dyn Fn(&mut Handed)) -> Result<()>,
-    ) -> Result<()> {
-        let asked = |handed: &mut Handed| handed.asked(&self.version);
-        self.of.iter().try_for_each(|id| ask(*id, &asked))
-    }
-}
-
 fn ask_for(view: &View, id: DeviceId) -> Starts {
     let index = view.index();
     let info = index.workers.get(&id);
@@ -134,7 +124,8 @@ async fn update_devices(
         let saved = core.act(&caller, Keep::ForSure, |step| {
             all_asks.iter().try_for_each(|asks| {
                 step.log_anyway(asks.said.clone());
-                asks.each(|id, asked| put_handed(step, id, asked))
+                let mut each = asks.of.iter();
+                each.try_for_each(|id| put_handed(step, *id, |handed| handed.asked(&asks.version)))
             })
         });
         let mut view = core.view();
@@ -142,10 +133,9 @@ async fn update_devices(
             Err(GatewayError::Store(error)) => {
                 meh_telemetry::report!(error, "couldn't save that an update was asked for");
                 for asks in &all_asks {
-                    asks.each(|id, asked| {
-                        remember(&mut view, id, asked);
-                        Ok(())
-                    })?;
+                    for id in &asks.of {
+                        remember(&mut view, *id, |handed| handed.asked(&asks.version));
+                    }
                 }
             }
             saved => saved?,

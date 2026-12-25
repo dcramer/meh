@@ -19,10 +19,8 @@ use meh_link::{
     rpc::RpcError,
 };
 use std::time::Duration;
-use tokio::time::Instant;
 
 const LONGEST_FETCH: Duration = Duration::from_secs(4 * 60 * 60);
-const SAYS_EVERY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fetches {
@@ -122,7 +120,7 @@ async fn fetch_one(
     let incoming = block_in_place(|| IncomingBuild::start(&folder, build.clone()));
     let mut incoming = incoming.map_err(|error| describe_write_error(&error))?;
     let mut coming = itself.open(&build).await.map_err(why_not)?;
-    let mut said: Option<(u8, Instant)> = None;
+    let mut said = None;
     let mut is_whole = false;
     while let Some(bytes) = coming.next().await.map_err(why_not)? {
         if !fetching.goes_on() {
@@ -133,14 +131,14 @@ async fn fetch_one(
         }
         is_whole = block_in_place(|| incoming.write_chunk(incoming.offset(), &bytes))?;
         let done = percent(incoming.offset(), build.size);
-        if said.is_none_or(|(said, at)| said != done || at.elapsed() >= SAYS_EVERY) {
+        if said != Some(done) {
             gateway.with(|core| {
                 let mut view = core.view();
                 let sets = &mut view.mine_mut::<State>().sets;
                 sets.fetches(Some((&build, done)));
                 show(&mut view);
             });
-            said = Some((done, Instant::now()));
+            said = Some(done);
         }
     }
     if !is_whole {
@@ -160,8 +158,7 @@ impl Fetching<'_> {
         gateway.with(|core| {
             let view = core.view();
             let lacks = fleet(&view).lacks(&build.file);
-            let is_it = lacks.is_some_and(|lacks| lacks.sum == build.sum);
-            is_it && view.mine::<State>().sets.is_fetching(build)
+            lacks.is_some_and(|lacks| lacks.sum == build.sum)
         })
     }
 }

@@ -23,7 +23,6 @@ const LONGEST_REST: Duration = Duration::from_secs(24 * 60 * 60);
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnedDown {
     pub sum: String,
-    pub version: String,
     pub why: String,
 }
 
@@ -184,12 +183,10 @@ pub struct Fleet<'a> {
 
 impl<'a> Fleet<'a> {
     pub fn could_go_on(&self, elsewhere: DeviceId) -> bool {
-        let runs = |device| self.index.workers.get(&device);
-        let Some(there) = runs(elsewhere) else {
+        let Some(there) = self.info(elsewhere) else {
             return true;
         };
-        let is_known =
-            |held: &&Held| runs(self.gateway).is_some_and(|own| own.update.runs(&held.set));
+        let is_known = |held: &&Held| self.is_what_the_gateway_runs(held);
         match self.running.filter(is_known) {
             Some(held) => there.update.runs(&held.set),
             None => there
@@ -295,7 +292,7 @@ impl<'a> Fleet<'a> {
             true => self.for_the_gateway(),
             false => self
                 .for_a_worker(id)
-                .filter(|_| !self.waits_for_the_gateway(id)),
+                .filter(|_| self.after_the_gateway(id).is_none()),
         }
     }
 
@@ -320,10 +317,6 @@ impl<'a> Fleet<'a> {
 
     fn offered_version(&self) -> Option<Version> {
         self.offered.as_ref().map(|offer| offer.version)
-    }
-
-    fn waits_for_the_gateway(&self, id: DeviceId) -> bool {
-        id != self.gateway && self.after_the_gateway(id).is_some()
     }
 
     fn after_the_gateway(&self, id: DeviceId) -> Option<Version> {

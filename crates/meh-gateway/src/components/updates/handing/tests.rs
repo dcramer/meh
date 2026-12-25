@@ -66,7 +66,6 @@ struct Group {
     running: Option<Held>,
     coming: Option<Held>,
     handed: BTreeMap<DeviceId, Handed>,
-    sending: Option<(DeviceId, Percent)>,
     arriving: Option<(&'static str, &'static str, Percent)>,
     turned_down: Option<TurnedDown>,
     now: u64,
@@ -84,7 +83,6 @@ impl Group {
             running: None,
             coming: None,
             handed: BTreeMap::new(),
-            sending: None,
             arriving: None,
             turned_down: None,
             now: START,
@@ -195,7 +193,7 @@ impl Group {
             running: self.running.as_ref(),
             coming: self.coming.as_ref(),
             handed: &self.handed,
-            sending: self.sending,
+            sending: None,
             arriving: self.arriving,
             turned_down: self.turned_down.as_ref(),
             now: self.now,
@@ -695,7 +693,6 @@ fn a_file_the_gateway_turned_down_says_why_and_isnt_fetched_again() {
     let why = "it doesn't answer".to_owned();
     group.turned_down = Some(TurnedDown {
         sum: sum(LINUX, "1.1.0"),
-        version: "1.1.0".into(),
         why: why.clone(),
     });
     assert_eq!(group.fleet().lacking(), Lacking::default());
@@ -717,12 +714,10 @@ fn one_that_only_takes_releases_never_gets_an_own_build_but_does_get_a_release()
     assert_eq!(group.blocked(group.gateway), None);
 
     group.channel = Channel::Stable;
-    group.offers("1.9.0");
     group.gets_the_release("1.9.0");
     assert_eq!(group.blocked(first), None, "it gets the release");
     group.coming = None;
     group.now_runs(group.gateway, "1.9.0");
-    group.offers("1.9.0");
     group.running = Some(release("1.9.0").with(&[LINUX]));
     assert_eq!(group.next(), Some((first, "1.9.0".into())));
 }
