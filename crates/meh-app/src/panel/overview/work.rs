@@ -13,6 +13,7 @@ use meh_client::{
     pull_request::Together,
     tabs::{Tab, address, local_port},
     words,
+    workflow::WorkflowProgress,
 };
 use meh_link::api::threads::StopTask;
 use meh_proto::{
@@ -168,6 +169,15 @@ impl Shell {
                 Says::When(when) => words.child(when),
             })
         });
+        let workflow = up.task.as_deref().and_then(|task| page.workflow(task));
+        let progress = workflow.and_then(WorkflowProgress::summary);
+        let progress = progress.map(|line| {
+            div()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(look.quiet)
+                .child(line)
+        });
         let whole = printed.filter(|_| is_open).map(|printed| {
             let lines = printed.whole.lines().map(str::to_owned);
             let lines = lines.map(|line| div().min_h(px(18.)).child(line));
@@ -205,7 +215,12 @@ impl Shell {
             .gap(px(4.))
             .child(div().min_w_0().truncate().child(up.name.clone()))
             .children(arrow);
-        let words = div().flex_1().min_w_0().child(title).children(latest);
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .child(title)
+            .children(latest)
+            .children(progress);
         let id = ("up", at);
         let base = match task {
             Some(task) => line(id, up.name.clone(), cx)

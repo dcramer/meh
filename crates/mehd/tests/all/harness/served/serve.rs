@@ -293,6 +293,16 @@ fn live_said(live: Live) -> Said {
             output,
             last_output_ms,
         }),
+        Live::Workflow { task, workflow } => {
+            let steps = workflow.steps.into_iter().map(|step| wire::WorkflowStep {
+                name: step.name,
+                agents: step.agents,
+            });
+            Said::Workflow(wire::Workflow {
+                task,
+                steps: steps.collect(),
+            })
+        }
         Live::Unknown => panic!("no agent says something unknown"),
     }
 }

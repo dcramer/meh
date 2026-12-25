@@ -15,6 +15,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use workflow::Workflow;
+
+pub mod workflow;
 
 pub const SETUP_STEP: &str = "setup";
 
@@ -1066,6 +1069,10 @@ pub enum Live {
         output: String,
         #[serde(default)]
         last_output_ms: Option<u64>,
+    },
+    Workflow {
+        task: String,
+        workflow: Workflow,
     },
     #[serde(other)]
     Unknown,

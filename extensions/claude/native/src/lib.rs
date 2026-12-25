@@ -2,6 +2,7 @@ mod background;
 mod provider;
 mod session;
 mod translator;
+mod workflow;
 
 use self::session::Sidecar;
 use axum::http::Method;

@@ -1,4 +1,4 @@
-import type { Data, Block, Card, Event, EventKind, Held, Made, Names, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
+import type { AgentActivity, Data, Block, Card, Event, EventKind, Held, Made, Names, ScreenRef, SubthreadNow, Summary, Usage, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
 import { boardPage, boardStill, layers } from "./board.ts";
 import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
@@ -12,6 +12,7 @@ export interface Scene {
   open?: ScreenRef[];
   subthreads?: Record<string, SubthreadNow>;
   held?: Held;
+  workflow?: { task: string; progress: WorkflowProgress };
   then?: [EventKind, Partial<Summary>?][];
 }
 
@@ -273,6 +274,25 @@ const given = (until_ms: number): Line[] => [
   [2, { kind: "agent_message", id: "a2", content: text("Running the checkout tests now.") }],
   [1, { kind: "step", id: "s2", action: "run", subject: "npm test -- checkout", status: "running" }],
 ];
+
+export function workflowAt(now: number, running = 4): WorkflowProgress {
+  const at = (ago: number) => now - ago * MINUTE;
+  const over = (name: string, from: number, to: number, agents: number): WorkflowStep => ({
+    name, total: agents, done: agents, failed: 0, running: 0, is_over: true, began_ms: at(from), ended_ms: at(to),
+    agents: Array.from({ length: agents }, (_, i) => ({ id: `${name}-${i}`, name: `group ${i + 1}`, status: "done", began_ms: at(from), ended_ms: at(to), model: "claude-opus-5-5" })),
+  });
+  const work: [string, AgentActivity][] = [["phones", { kind: "run", subject: "mise lint" }], ["branch", { kind: "read", subject: "crates/mehd/src/habitat/worktree.rs" }], ["desktop", { kind: "run", subject: "mise test sidebar::" }], ["skills", { kind: "search", subject: "is_left" }]];
+  const runs = Array.from({ length: running }, (_, i): WorkflowAgent => {
+    const [name, activity] = work[i % work.length]!;
+    return { id: `r${i}`, name: i < work.length ? name : `${name} ${i}`, status: "running", began_ms: at(22 - i), model: "claude-opus-5-5", prompt: `Act on the review of your fixes. Area: ${name}.`, activity };
+  });
+  const ended: WorkflowAgent[] = ["lock", "gateway"].map((name) => ({ id: name, name, status: "done", began_ms: at(39), ended_ms: at(20), model: "claude-opus-5-5" }));
+  const failed: WorkflowAgent = { id: "secrets", name: "secrets", status: "failed", began_ms: at(39), ended_ms: at(25), model: "claude-opus-5-5" };
+  return {
+    step: "Answer", count: `3 of ${running + 3} done`, running: `${running} agents running`,
+    steps: [over("Design", 67, 65, 4), over("Fix", 65, 60, 9), { name: "Answer", total: running + 3, done: 3, failed: 1, running, began_ms: at(39), agents: [...runs, failed, ...ended] }, { name: "Land", total: 0, done: 0, failed: 0, running: 0, agents: [] }],
+  };
+}
 
 export function scenes(now: number): Record<string, Scene> {
   const pr = { number: 482, url: "https://github.com/acme/api-server/pull/482", state: "draft", checks: "passing", changes_requested: false, status: "draft" } as const;
@@ -854,6 +874,15 @@ export function scenes(now: number): Record<string, Scene> {
       [0.9, { kind: "step", id: "g1", helper: "a1", action: "other", subject: "github.list_issues", status: "failed" }],
       [0.1, { kind: "step", id: "h5", helper: "a0", action: "run", subject: "git log --grep='#142' origin/main", status: "running" }],
     ] as Line[], now),
+
+    workflow: { ...scene("Confirmed bugs in nine groups", [
+      [70, { kind: "user_message", id: "m1", device: DESK, content: text("Let's do it.") }],
+      [70, { kind: "turn_started" }],
+      [69, { kind: "step", id: "s1", action: "run", subject: "git log --oneline origin/main", status: "done" }],
+      [67, { kind: "background", tasks: [{ id: "w1", subject: "Fix 26 confirmed bugs in 9 groups, each in its own worktree with a test, then have each group reviewed on another model" }] }],
+      [64, { kind: "agent_message", id: "m2", content: text("The fixes are under way. I'll look through what comes back.") }],
+      [64, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now), workflow: { task: "w1", progress: workflowAt(now) } },
 
     backgroundLong: scene("Docs for threads", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text("Push it, and check that the docs are live.") }],

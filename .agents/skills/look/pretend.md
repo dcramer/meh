@@ -14,6 +14,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `rounds` * | A thread that goes on by itself for 9 turns, which takes 20 seconds. Then its subthread writes to it. |
 | `later` * | A thread that carries on by itself in 40 minutes, as Claude can plan with its own tools. `later short` takes 6 seconds. |
 | `background` * | A thread whose tests run on in the background for 10 minutes, and print something every second or so. `background short` takes 6 seconds, and then goes on. `background until 7` goes on once there's a file called `7` in `target/ios-uitest/homes`. |
+| `background workflow` * | A workflow that runs on after the turn: three steps, two agents at work, until you stop it |
 | `reply` * | A reply, with the work behind it. |
 | `pull` * | A pull request, with checks that take 15 seconds. `pull draft` makes it a draft, and one of the checks fails with `pull red`. `pull conflicts`, `pull review` (it can merge by itself), `pull behind`, `pull queue` and `pull drops` (out of the queue after 10 seconds) are how else it can be. `pull many` has ten checks, `pull approved` a review, and `pull comments` one that asks for changes, with comments. They go together, as `pull red many`. `pull 20` opens 20, all but the first from branches the agent pushed itself. One fails, and most are merged or closed after 25 seconds. Needs `--github`, and to be signed in there. |
 | `split` * | Three subthreads: one that keeps running, one that finishes and one that asks. |

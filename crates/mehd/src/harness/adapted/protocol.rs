@@ -1,7 +1,10 @@
 pub use meh_harness::sessions::Files;
 use meh_proto::{
     content::Block,
-    event::{BackgroundTask, Blocked, FileChange, PlanItem, StepKind, StepStatus, Usage, WakeUp},
+    event::{
+        BackgroundTask, Blocked, FileChange, PlanItem, StepKind, StepStatus, Usage, WakeUp,
+        workflow::WorkflowAgent,
+    },
     extension::{Api, OfferedModel},
     profile::{Model, Organization},
     tally::Tally,
@@ -248,6 +251,7 @@ pub enum Said {
     Blocked(Blocked),
     Background { tasks: Vec<BackgroundTask> },
     BackgroundSaid(BackgroundSaid),
+    Workflow(Workflow),
     WakeUps { wake_ups: Vec<WakeUp> },
     PlansNothing { is_so: bool },
     Asks(Question),
@@ -283,6 +287,20 @@ pub struct Paused {
     pub auto_resume: bool,
     #[serde(default)]
     pub tries_again: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workflow {
+    pub task: String,
+    pub steps: Vec<WorkflowStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowStep {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub agents: Vec<WorkflowAgent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

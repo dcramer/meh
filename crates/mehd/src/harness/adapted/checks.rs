@@ -1,6 +1,6 @@
-use super::protocol::{BackgroundSaid, Paused, Question, Used};
+use super::protocol::{self as wire, BackgroundSaid, Paused, Question, Used};
 use meh_proto::{
-    event::{BackgroundTask, WakeUp},
+    event::{BackgroundTask, WakeUp, workflow::Workflow},
     profile::Model,
 };
 
@@ -92,6 +92,21 @@ pub fn used(its: Used) -> Checked<Used> {
         true => Ok(its),
         false => Err("measured something odd".to_owned()),
     }
+}
+
+pub fn workflow(its: wire::Workflow) -> Checked<(String, Workflow)> {
+    named("a background task", &its.task)?;
+    few("steps of a workflow", &its.steps)?;
+    let agents = its
+        .steps
+        .iter()
+        .map(|step| step.agents.len())
+        .sum::<usize>();
+    if agents > MOST_LISTED {
+        return Err("named too many agents of a workflow".to_owned());
+    }
+    let steps = its.steps.into_iter().map(|step| (step.name, step.agents));
+    Ok((its.task, Workflow::new(steps)))
 }
 
 pub fn tail(its: BackgroundSaid) -> Checked<BackgroundSaid> {

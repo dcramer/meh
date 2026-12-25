@@ -85,6 +85,7 @@ pub mod underway;
 pub mod usage;
 pub mod views;
 pub mod words;
+pub mod workflow;
 
 #[cfg(test)]
 mod page_types;

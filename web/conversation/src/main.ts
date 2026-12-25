@@ -683,6 +683,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   printed({ task, printed }) {
     going.hear(task, printed);
   },
+  workflow({ task, progress }) {
+    going.setWorkflow(task, progress);
+  },
   made({ thread: id, made: all }) {
     made = { of: id, all };
     if (id !== thread || !summary) return;

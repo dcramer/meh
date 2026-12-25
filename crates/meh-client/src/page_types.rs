@@ -15,6 +15,7 @@ use crate::{
     said::{About, BlockRef, Place, Said},
     sidebar, subthreads,
     tells::{Answering, AppReply, Comes, Host, Platform, Tells},
+    workflow::WorkflowProgress,
 };
 use meh_link::api::ScreenRef;
 use meh_proto::{
@@ -22,7 +23,7 @@ use meh_proto::{
     event::{
         Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState,
         PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
-        samples::{every_kind, every_live, id},
+        samples::{self, every_kind, every_live, id},
     },
     made::Made,
     outline::outline,
@@ -587,6 +588,7 @@ fn tells() -> String {
         since_ms: Some(1),
     };
     let printed = Printed::new("text", "text", Some(1));
+    let progress = WorkflowProgress::new(samples::workflow());
     let (look, seq) = (&Look::of(Theme::System, true), 1);
     let every = [
         Tells::Start {
@@ -628,6 +630,10 @@ fn tells() -> String {
         Tells::Printed {
             task: "text",
             printed: &printed,
+        },
+        Tells::Workflow {
+            task: "text",
+            progress: &progress,
         },
         Tells::Summary { summary },
         Tells::Sending { messages },

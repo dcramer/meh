@@ -4,9 +4,10 @@ import { type ViewContext, drawParts } from "../item-view.ts";
 import type { PlacedStep } from "../items.ts";
 import { codeBlock } from "../markdown-view.ts";
 import { open as opens } from "../motion.ts";
-import type { BackgroundTask, Printed } from "../proto.ts";
+import type { BackgroundTask, Printed, WorkflowProgress } from "../proto.ts";
 import { drawCells } from "../step-view.ts";
 import { isSilent, lastOutput, lastStep, latest, running, stepLine } from "../words.ts";
+import { WorkflowSteps } from "./workflow-steps.ts";
 
 const STOPS_WITHIN_MS = 10_000;
 
@@ -15,18 +16,21 @@ export class TaskRow {
   #context: ViewContext;
   #task: BackgroundTask;
   #printed: Printed | null = null;
+  #progress: WorkflowProgress | null = null;
   #steps: readonly PlacedStep[] = [];
   #time = el("span", { class: "took" });
   #title: HTMLButtonElement;
   #latest = el("span", { class: "latest-line" });
   #when = el("span");
   #did = el("ol", { class: "steps in-columns" });
+  #workflow: WorkflowSteps;
   #inside = el("div", { class: "inside" });
   #output: HTMLElement;
 
   constructor(task: BackgroundTask, context: ViewContext) {
     this.#task = task;
     this.#context = context;
+    this.#workflow = new WorkflowSteps(context);
     const mark = el("span", { class: "mark", title: "Running in the background" }, icon("background"));
     this.#title = el("button", { class: "title", title: task.subject, onclick: () => this.#toggle() }, task.subject);
     this.#title.setAttribute("aria-expanded", "false");
@@ -56,17 +60,30 @@ export class TaskRow {
     this.tick(clock());
   }
 
+  setWorkflow(progress: WorkflowProgress) {
+    this.#progress = progress;
+    if (this.#workflow.el.parentElement !== this.#inside) this.#inside.replaceChildren(this.#workflow.el);
+    this.tick(clock());
+  }
+
   tick(now: number) {
     const { since_ms: since, helper } = this.#task;
+    const progress = this.#progress;
     const isOpen = !this.#output.hidden;
     say(this.#time, since === undefined ? "" : running(now - since));
-    this.#latest.classList.toggle("printed", !helper && !isSilent(this.#printed, now));
+    this.el.classList.toggle("is-workflow", !!progress);
+    this.el.classList.toggle("is-agents", !!(progress || helper));
+    this.#inside.hidden = !(progress || helper || this.#printed);
+    this.#latest.classList.toggle("printed", !progress && !helper && !isSilent(this.#printed, now));
     patch(this.#latest, isOpen ? [] : this.#latestThing(now));
-    say(this.#when, helper ? lastStep(this.#steps, now) : lastOutput(this.#printed, now));
-    if (isOpen && helper) this.#drawSteps(now);
+    say(this.#when, progress ? progress.running : helper ? lastStep(this.#steps, now) : lastOutput(this.#printed, now));
+    if (isOpen && progress) this.#workflow.show(progress, now);
+    else if (isOpen && helper) this.#drawSteps(now);
   }
 
   #latestThing(now: number): (Node | string)[] {
+    const { step, count } = this.#progress ?? {};
+    if (step && count) return [el("span", { class: "of-step" }, `${step}, `), count];
     const last = this.#steps.at(-1);
     if (last) return drawParts(stepLine(last), this.#context.send);
     const said = latest(this.#printed, now);
@@ -98,7 +115,7 @@ export class TaskRow {
   }
 
   #drawPrinted() {
-    if (this.#output.hidden || !this.#printed || this.#task.helper) return;
+    if (this.#output.hidden || !this.#printed || this.#progress || this.#task.helper) return;
     this.#inside.replaceChildren(codeBlock(this.#printed.whole, "", this.#context.send));
   }
 

@@ -818,11 +818,24 @@ async fn what_a_command_printed_is_there_until_its_over_or_you_leave() {
             }],
         },
     };
+    let works = |task: &str| {
+        let (task, workflow) = (task.into(), meh_proto::event::samples::workflow());
+        let live = Live::Workflow { task, workflow };
+        What::News(ThreadNews::Live { live })
+    };
+    bench.comes(works("one"));
+    bench.comes(works("two"));
+    bench.ready();
+    let told = bench.told("workflow");
+    assert_eq!(told[0]["progress"]["count"], "2 of 4 done");
     bench.comes(What::News(ThreadNews::Event { event }));
+    assert!(bench.page.workflow("one").is_none());
+    assert!(bench.page.workflow("two").is_some());
     assert!(bench.page.printed("one").is_none());
     assert_eq!(bench.page.printed("two").unwrap().whole, "$ npm test\nok");
     bench.page.close();
     assert!(bench.page.printed("two").is_none());
+    assert!(bench.page.workflow("two").is_none());
 }
 
 #[tokio::test]

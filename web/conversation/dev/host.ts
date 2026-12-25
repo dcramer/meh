@@ -28,7 +28,8 @@ function show(name: string) {
   page.meh.hear({ tell: "subthreads", thread: scene.thread, now: scene.subthreads ?? {} });
   page.meh.hear({ tell: "held", thread: scene.thread, held: scene.held ?? null });
   page.meh.hear({ tell: "load", thread: scene.thread, summary: scene.summary, events: scene.events.map(inBrief), place: null, sending: [], picturesHere: [] });
-  const { live, then } = scene;
+  const { live, then, workflow } = scene;
+  if (workflow) page.meh.hear({ tell: "workflow", ...workflow });
   if (name === "script") return play();
   if (then) {
     const next = () => {

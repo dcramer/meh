@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    workflow::{AgentActivity, AgentStatus, Workflow, WorkflowAgent},
+    *,
+};
 use crate::{
     brief::Tests,
     content::{Card, Data, Drawn, File, Looks, Size, frame::Hosts},
@@ -107,6 +110,33 @@ pub fn every_block() -> Vec<Block> {
     blocks
 }
 
+pub fn workflow() -> Workflow {
+    let agent = |name: &str, status: AgentStatus| WorkflowAgent {
+        id: name.into(),
+        name: name.into(),
+        status,
+        began_ms: Some(1),
+        ended_ms: status.is_over().then_some(2),
+        model: Some("Opus 5.6".into()),
+        prompt: Some("text".into()),
+        activity: Some(AgentActivity {
+            kind: StepKind::Run,
+            subject: "mise lint".into(),
+        }),
+    };
+    let answers = vec![
+        agent("phones", AgentStatus::Running),
+        agent("skills", AgentStatus::Failed),
+        agent("lock", AgentStatus::Done),
+        agent("branch", AgentStatus::Waiting),
+    ];
+    Workflow::new([
+        ("Fix".into(), vec![agent("lock", AgentStatus::Done)]),
+        ("Answer".into(), answers),
+        ("Land".into(), vec![]),
+    ])
+}
+
 pub fn every_live() -> Vec<Live> {
     let text = || String::from("text");
     let every = vec![
@@ -122,6 +152,10 @@ pub fn every_live() -> Vec<Live> {
             output: text(),
             last_output_ms: Some(1),
         },
+        Live::Workflow {
+            task: text(),
+            workflow: workflow(),
+        },
         Live::Unknown,
     ];
     let mut seen = std::collections::BTreeSet::new();
@@ -131,10 +165,11 @@ pub fn every_live() -> Vec<Live> {
             Live::Trouble { .. } => 1,
             Live::Thinking => 2,
             Live::Background { .. } => 3,
-            Live::Unknown => 4,
+            Live::Workflow { .. } => 4,
+            Live::Unknown => 5,
         });
     }
-    assert_eq!(seen.len(), 5, "something live is missing from the list");
+    assert_eq!(seen.len(), 6, "something live is missing from the list");
     every
 }
 

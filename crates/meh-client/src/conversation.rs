@@ -24,6 +24,7 @@ use crate::{
     sending::Sending,
     subthreads,
     tells::{Answering, AppReply, Comes, Host, Tells},
+    workflow::WorkflowProgress,
 };
 use meh_link::{
     api::{
@@ -442,6 +443,7 @@ pub struct Conversation<V> {
     drawing: Option<Span>,
     asking: Option<Asking>,
     printed: BTreeMap<String, Printed>,
+    workflows: BTreeMap<String, WorkflowProgress>,
     edits: BTreeMap<MessageId, EditId>,
 }
 
@@ -545,6 +547,7 @@ impl<V: View> Conversation<V> {
             drawing: None,
             asking: None,
             printed: BTreeMap::new(),
+            workflows: BTreeMap::new(),
             edits: BTreeMap::new(),
         };
         (conversation, came)
@@ -1113,6 +1116,7 @@ impl<V: View> Conversation<V> {
         self.shown = false;
         self.waiting = Waiting::No;
         self.printed.clear();
+        self.workflows.clear();
         (self.closable, self.queues, self.starts) = (false, false, false);
         self.sends_when_stopped = false;
         let copy = {
@@ -1183,6 +1187,9 @@ impl<V: View> Conversation<V> {
         for task in self.printed.keys() {
             self.tell_printed(task);
         }
+        for task in self.workflows.keys() {
+            self.tell_workflow(task);
+        }
         if self.ready {
             self.tell_what_to_find();
         }
@@ -1250,21 +1257,24 @@ impl<V: View> Conversation<V> {
                 }
             }
             ThreadNews::Event { event } => self.event(event),
-            ThreadNews::Live { live } => {
-                if let Live::Background {
+            ThreadNews::Live { live } => match live {
+                Live::Background {
                     task,
                     command,
                     output,
                     last_output_ms,
-                } = live
-                {
+                } => {
                     let printed = Printed::new(&command, &output, last_output_ms);
                     self.printed.insert(task.clone(), printed);
                     self.tell_printed(&task);
-                } else {
-                    self.tell(&Tells::Live { live: &live });
                 }
-            }
+                Live::Workflow { task, workflow } => {
+                    let progress = WorkflowProgress::new(workflow);
+                    self.workflows.insert(task.clone(), progress);
+                    self.tell_workflow(&task);
+                }
+                live => self.tell(&Tells::Live { live: &live }),
+            },
             ThreadNews::CaughtUp => {
                 self.waiting = Waiting::No;
                 self.asked_before = None;
@@ -1294,6 +1304,16 @@ impl<V: View> Conversation<V> {
         if let Some(printed) = self.printed(task) {
             self.tell(&Tells::Printed { task, printed });
         }
+    }
+
+    fn tell_workflow(&self, task: &str) {
+        if let Some(progress) = self.workflow(task) {
+            self.tell(&Tells::Workflow { task, progress });
+        }
+    }
+
+    pub fn workflow(&self, task: &str) -> Option<&WorkflowProgress> {
+        self.workflows.get(task)
     }
 
     pub fn printed(&self, task: &str) -> Option<&Printed> {
@@ -1343,8 +1363,9 @@ impl<V: View> Conversation<V> {
 
     fn event(&mut self, event: Event) {
         if let EventKind::Background { tasks } = &event.kind {
-            self.printed
-                .retain(|id, _| tasks.iter().any(|task| task.id == *id));
+            let runs = |id: &String| tasks.iter().any(|task| task.id == *id);
+            self.printed.retain(|id, _| runs(id));
+            self.workflows.retain(|id, _| runs(id));
         }
         let added = {
             let copy = &mut self.lock().copy;

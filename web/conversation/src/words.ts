@@ -1,4 +1,4 @@
-import type { Absent, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import type { Absent, AgentActivity, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, withItsOwn, wokenBy } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
@@ -180,6 +180,10 @@ export function stepParts(step: PlacedStep): { what: Part[]; end: string } {
 export function stepLine(step: PlacedStep): Part[] {
   const { what, end } = stepParts(step);
   return end ? [...ended(what), ` ${end}`] : what;
+}
+
+export function agentActivity({ kind, subject }: AgentActivity): Part[] {
+  return subject ? named({ id: "", action: kind, subject, status: "running" }) : [initial(DOING[kind])];
 }
 
 function usedTool(subject: string): string | null {
@@ -471,6 +475,7 @@ const ago = (what: string, at: number, now: number) => (now - at < 60_000 ? `Las
 
 export function lastOutput(printed: Printed | null, now: number): string {
   const at = printed?.last_ms ?? null;
+  if (!printed) return "";
   return at === null ? "No output yet" : ago("output", at, now);
 }
 

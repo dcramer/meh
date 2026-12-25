@@ -289,6 +289,11 @@ fn usual() -> Vec<Value> {
             "background_said",
             json!({"task": "b1", "command": "npm test", "output": "ok"}),
         ),
+        one(
+            "workflow",
+            json!({"task": "b1", "steps": [{"name": "Fix", "agents":
+                [{"id": "a1", "name": "phones", "status": "running"}]}]}),
+        ),
         one("wake_ups", json!({"wake_ups": [{"id": "w1", "at_ms": 9}]})),
         one("plans_nothing", json!({"is_so": true})),
         one("session", json!({"session": "s2"})),

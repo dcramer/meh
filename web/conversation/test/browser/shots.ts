@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Tab } from "./chrome.ts";
-import { type Scene, card, shot, summaryAfter } from "../../dev/scenes.ts";
+import { type Scene, card, shot, summaryAfter, workflowAt } from "../../dev/scenes.ts";
 import { PR } from "../../src/pr-status.ts";
 import type { Event, EventKind, PlanItem, PrStatus, Tell } from "../../src/proto.ts";
 import { NOW, start } from "./host.ts";
@@ -29,6 +29,8 @@ const prints = (minutesAgo: number) => {
 };
 const printsNow = prints(0);
 const isSilent = prints(7);
+const sendWorkflow = (running: number) => `meh.hear(${JSON.stringify({ tell: "workflow", task: "w1", progress: workflowAt(NOW, running) } satisfies Tell)})`;
+const openAgent = `document.querySelector(".task .title").click(); document.querySelectorAll(".workflow .agent button")[1].click()`;
 
 const pull = (status: PrStatus, title = card.title) => `meh.hear({ tell: "made", thread: THREAD, made: [${JSON.stringify({ ...card, title, icon: PR[status].icon, tone: PR[status].tone })}] })`;
 
@@ -181,6 +183,10 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "helpers", scene: "helpers", height: 560 },
   { name: "helpers-open", scene: "helpers", height: 760, do: `document.querySelectorAll(".task .title").forEach((title) => title.click())` },
   { name: "helpers-open-phone", scene: "helpers", height: 660, platform: "mobile", do: `document.querySelectorAll(".task .title").forEach((title) => title.click())` },
+  { name: "workflow", scene: "workflow", height: 560, do: sendWorkflow(4) },
+  { name: "workflow-open", scene: "workflow", height: 700, do: `${sendWorkflow(4)}; ${openAgent}` },
+  { name: "workflow-open-phone", scene: "workflow", height: 760, platform: "mobile", do: `${sendWorkflow(4)}; ${openAgent}` },
+  { name: "workflow-large", scene: "workflow", height: 700, do: `${sendWorkflow(28)}; document.querySelector(".task .title").click()` },
   { name: "background-long", scene: "backgroundLong", height: 560, do: isSilent },
   { name: "background-beside", scene: "backgroundBeside", height: 560, do: printsNow },
   { name: "paused", scene: "paused", height: 560 },

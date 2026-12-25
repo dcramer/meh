@@ -149,7 +149,7 @@ Every flag in `can` defaults to `false` if omitted:
 - **`names_threads`:** the adapter sends `named` with a thread title.
 - **`says_when_blocked`:** the adapter sends `blocked` when a model refuses for safety. Without this flag, meh does not count safety
   refusals.
-- **`runs_in_the_background`:** the adapter reports background tasks with `background` and `background_said`.
+- **`runs_in_the_background`:** the adapter reports background tasks with `background`, `background_said` and `workflow`.
 - **`moves_to_background`:** the adapter handles `move_to_background`.
 
 #### say
@@ -343,7 +343,7 @@ not contain `session`, and any `session` shorter than 16 characters.
 
 ## Notifications the adapter sends
 
-Notifications have no `id` and expect no reply. meh shows `writes`, `thinks`, `retries` and `background_said` while they're current,
+Notifications have no `id` and expect no reply. meh shows `writes`, `thinks`, `retries`, `background_said` and `workflow` while they're current,
 and keeps none of them.
 
 ### Turn lifecycle
@@ -467,7 +467,7 @@ with the fallback model that continued. `signed_out` tells meh the account stopp
 
 ### Background tasks
 
-meh accepts `background` and `background_said` only when `can.runs_in_the_background` is `true`.
+meh accepts `background`, `background_said` and `workflow` only when `can.runs_in_the_background` is `true`.
 
 `background` replaces the full list of running background tasks (up to 200); send an empty list when none remain. Set `is_left:
 true` on a task that kept running after its turn ended and that the agent is not waiting for. `background_said` sends the tail of
@@ -476,6 +476,20 @@ a task's output; meh keeps at most the last 64 KiB.
 ```json
 {"method": "background", "params": {"tasks": [{"id": "t1", "subject": "npm test", "since_ms": 1766500000000, "is_left": true, "helper": "h1"}]}}
 {"method": "background_said", "params": {"task": "t1", "command": "npm test", "output": "12 passed\n", "last_output_ms": 1766500003000}}
+```
+
+`workflow` is for a background task that runs agents of its own, in one or more steps. Each one replaces the last for that `task`,
+with every step and every agent so far: meh counts them and shows the ones that matter. Send it when something changes, at most
+every 2 seconds, and every 6 seconds otherwise, for people who open the thread later. `status` is `waiting`, `running`, `done` or
+`failed`. `activity` is what the agent does now, with the `kind` and `subject` of a step.
+
+```json
+{"method": "workflow", "params": {"task": "t2", "steps": [
+  {"name": "Fix", "agents": [{"id": "a1", "name": "phones", "status": "done", "began_ms": 1766500000000, "ended_ms": 1766500060000}]},
+  {"name": "Review", "agents": [{"id": "a2", "name": "phones", "status": "running", "began_ms": 1766500061000, "model": "Acme 1",
+    "prompt": "Review the fix for phones", "activity": {"kind": "run", "subject": "npm test"}}]},
+  {"name": "Land"}
+]}}
 ```
 
 ### Scheduled wake-ups

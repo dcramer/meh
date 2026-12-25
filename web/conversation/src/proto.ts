@@ -2,6 +2,10 @@ export type About = "edit" | "message" | "place" | "stop";
 
 export type Absent = { name: string, why: Why, since_ms: number | null };
 
+export type AgentActivity = { kind: StepKind, subject: string };
+
+export type AgentStatus = "running" | "failed" | "done" | "waiting";
+
 export type Answering = { question: Id, text: string, waits: string | null };
 
 export type AppReply = { "result": unknown } | { "error": string };
@@ -201,6 +205,7 @@ export type Live =
   | { "live": "trouble", text: string }
   | { "live": "thinking" }
   | { "live": "background", task: string, command: string, output: string, last_output_ms: number | null }
+  | { "live": "workflow", task: string, workflow: Workflow }
   | { "live": "unknown" };
 
 export type Look = { isDark: boolean, colours: Record<string, string> };
@@ -396,6 +401,7 @@ export type Tell =
   | { "tell": "step", seq: number, step: Step | null }
   | { "tell": "live", live: Live }
   | { "tell": "printed", task: string, printed: Printed }
+  | { "tell": "workflow", task: string, progress: WorkflowProgress }
   | { "tell": "summary", summary: Summary }
   | { "tell": "sending", messages: Array<Sending> }
   | { "tell": "made", thread: Id, made: Array<Made> }
@@ -439,3 +445,30 @@ export type Watched =
   | { "is": "pull_request", repository: string, number: number };
 
 export type Why = "cant_reach_gateway" | "offline" | "updating" | "suspended";
+
+export type Workflow = { steps: Array<WorkflowStep> };
+
+export type WorkflowAgent = {
+  id: string;
+  name: string;
+  status: AgentStatus;
+  began_ms?: number;
+  ended_ms?: number;
+  model?: string;
+  prompt?: string;
+  activity?: AgentActivity;
+};
+
+export type WorkflowProgress = { step: string | null, count: string | null, running: string, steps: Array<WorkflowStep> };
+
+export type WorkflowStep = {
+  name: string;
+  total: number;
+  done: number;
+  running: number;
+  failed: number;
+  is_over?: boolean;
+  began_ms?: number;
+  ended_ms?: number;
+  agents: Array<WorkflowAgent>;
+};

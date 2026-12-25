@@ -1,10 +1,10 @@
-use super::background::Job;
+use super::{background::Job, workflow::Progress};
 use meh_harness::{Capabilities, Output, percent, retrying, shown, shows_itself, within};
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{
         BackgroundTask, Blocked, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step,
-        StepKind, StepStatus, TurnEnd, Usage, WakeUp,
+        StepKind, StepStatus, TurnEnd, Usage, WakeUp, workflow::Workflow,
     },
     gist,
     id::MessageId,
@@ -113,6 +113,7 @@ pub struct Translator {
     background: Vec<BackgroundTask>,
     helpers: HashMap<String, String>,
     jobs: Vec<Job>,
+    workflows: BTreeMap<String, Progress>,
     has_asked: bool,
     just_ended: bool,
     watches: bool,
@@ -126,6 +127,31 @@ pub struct Translator {
     pub thinks_in_notes: bool,
     wake_ups: Vec<WakeUp>,
     told_wake_ups: Vec<WakeUp>,
+}
+
+const STRUCTURED_OUTPUT_TOOL: &str = "StructuredOutput";
+
+fn tool_kind(tool: &str) -> StepKind {
+    match tool {
+        "Read" | "WebFetch" => StepKind::Read,
+        "Edit" | "Write" | "NotebookEdit" => StepKind::Edit,
+        "Bash" => StepKind::Run,
+        "Grep" | "Glob" | "WebSearch" => StepKind::Search,
+        _ => StepKind::Other,
+    }
+}
+
+fn tool_label(tool: &str) -> Option<String> {
+    if tool == "ToolSearch" {
+        return None;
+    }
+    let name = tool.strip_prefix("mcp__").unwrap_or(tool);
+    let name = name.strip_prefix("claude_ai_").unwrap_or(name);
+    match name.split_once("__") {
+        Some((server, tool)) if shows_itself(server, tool) => None,
+        Some((server, tool)) => Some(shown(server, tool)),
+        None => Some(name.to_owned()),
+    }
 }
 
 impl Translator {
@@ -148,6 +174,7 @@ impl Translator {
             refused: None,
             background: vec![],
             helpers: HashMap::new(),
+            workflows: BTreeMap::new(),
             jobs: vec![],
             has_asked: false,
             just_ended: false,
@@ -236,6 +263,16 @@ impl Translator {
     pub fn jobs(&self) -> Vec<Job> {
         let runs = |job: &&Job| self.background.iter().any(|task| task.id == job.task);
         self.jobs.iter().filter(runs).cloned().collect()
+    }
+
+    pub fn has_workflows(&self) -> bool {
+        !self.workflows.is_empty()
+    }
+
+    pub fn workflows(&self) -> Vec<(String, Workflow)> {
+        let its = self.workflows.iter();
+        its.map(|(task, progress)| (task.clone(), progress.workflow()))
+            .collect()
     }
 
     pub fn may_go_on(&self) -> bool {
@@ -333,6 +370,10 @@ impl Translator {
                 self.background(&message["tasks"])
             }
             Some("system") if message["subtype"] == "task_started" => self.helper_began(message),
+            Some("system") if message["subtype"] == "task_progress" => {
+                self.update_workflow(message);
+                vec![]
+            }
             Some("system") if message["subtype"] == "task_notification" => {
                 let task = message["task_id"].as_str().unwrap_or_default();
                 self.helpers.remove(task);
@@ -519,6 +560,32 @@ impl Translator {
         vec![Output::Event(EventKind::Background { tasks })]
     }
 
+    fn update_workflow(&mut self, message: &Value) {
+        let task = message["task_id"].as_str();
+        let Some((task, entries)) = task.zip(message["workflow_progress"].as_array()) else {
+            return;
+        };
+        if !self.background.iter().any(|it| it.id == task) {
+            return;
+        }
+        let mut progress = self.workflows.remove(task).unwrap_or_default();
+        progress.update(entries, |tool, summary| self.activity(tool, summary));
+        self.workflows.insert(task.to_owned(), progress);
+    }
+
+    fn activity(&self, tool: &str, summary: &str) -> Option<(StepKind, String)> {
+        if tool == STRUCTURED_OUTPUT_TOOL {
+            return None;
+        }
+        let kind = tool_kind(tool);
+        let subject = match kind {
+            StepKind::Other => tool_label(tool)?,
+            StepKind::Read | StepKind::Edit => self.relative(summary),
+            StepKind::Run | StepKind::Search => summary.to_owned(),
+        };
+        (!subject.is_empty()).then_some((kind, subject))
+    }
+
     fn helper_of(&self, task: &str) -> Option<String> {
         let listed = self.background.iter().find(|it| it.id == task);
         let known = listed.and_then(|it| it.helper.as_ref());
@@ -548,6 +615,8 @@ impl Translator {
             return vec![];
         }
         self.background.clone_from(&tasks);
+        self.workflows
+            .retain(|task, _| tasks.iter().any(|it| it.id == *task));
         self.jobs = self.jobs();
         self.just_ended = tasks.is_empty() && !self.in_turn;
         if self.just_ended {
@@ -700,30 +769,19 @@ impl Translator {
     fn step(&self, block: &Value, helper: Option<&str>) -> Option<Step> {
         let name = block["name"].as_str()?;
         let input = |key: &str| block["input"][key].as_str().unwrap_or_default();
-        let (kind, subject) = match name {
-            "Read" => (StepKind::Read, self.relative(input("file_path"))),
-            "Edit" | "Write" => (StepKind::Edit, self.relative(input("file_path"))),
-            "NotebookEdit" => (StepKind::Edit, self.relative(input("notebook_path"))),
-            "Bash" => (StepKind::Run, input("command").to_owned()),
-            "Grep" | "Glob" => (StepKind::Search, input("pattern").to_owned()),
-            "WebSearch" => (StepKind::Search, input("query").to_owned()),
-            "WebFetch" => (StepKind::Read, input("url").to_owned()),
-            "Task" | "Agent" => (StepKind::Other, input("description").to_owned()),
-            "ToolSearch" => return None,
-            _ => {
-                let name = name.strip_prefix("mcp__").unwrap_or(name);
-                let name = name.strip_prefix("claude_ai_").unwrap_or(name);
-                let subject = match name.split_once("__") {
-                    Some((server, tool)) if shows_itself(server, tool) => return None,
-                    Some((server, tool)) => shown(server, tool),
-                    None => name.to_owned(),
-                };
-                (StepKind::Other, subject)
-            }
+        let subject = match name {
+            "Read" | "Edit" | "Write" => self.relative(input("file_path")),
+            "NotebookEdit" => self.relative(input("notebook_path")),
+            "Bash" => input("command").to_owned(),
+            "Grep" | "Glob" => input("pattern").to_owned(),
+            "WebSearch" => input("query").to_owned(),
+            "WebFetch" => input("url").to_owned(),
+            "Task" | "Agent" => input("description").to_owned(),
+            _ => tool_label(name)?,
         };
         Some(Step {
             id: block["id"].as_str()?.to_owned(),
-            kind,
+            kind: tool_kind(name),
             subject,
             status: StepStatus::Running,
             files: vec![],
@@ -1486,6 +1544,77 @@ mod tests {
             events(claude.message(&changed(json!([watcher])), NOW)),
             [EventKind::Background { tasks: vec![] }]
         );
+    }
+
+    #[test]
+    fn a_workflow_says_which_of_its_agents_run_and_what_they_do_until_its_over() {
+        let mut claude = Translator::new("/work");
+        let goes_on = |news: Value| {
+            json!({"type": "system", "subtype": "task_progress", "task_id": "w1",
+            "description": "Count: count:one", "last_tool_name": "count:one",
+            "workflow_progress": news})
+        };
+        let agent = |index: u64, phase: u64, label: &str, more: Value| {
+            let mut its = json!({"type": "workflow_agent", "index": index, "label": label,
+                "phaseIndex": phase, "phaseTitle": "Count", "state": "start", "queuedAt": 3,
+                "promptPreview": "Count to two."});
+            its.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            its
+        };
+        let runs = |tool: &str, about: &str| {
+            json!({"agentId": "a1", "state": "progress", "startedAt": 5,
+                "model": "claude-haiku-5-5", "lastToolName": tool, "lastToolSummary": about})
+        };
+        let phase = |index: u64, title: &str| json!({"type": "workflow_phase", "index": index, "title": title});
+        let begun = goes_on(json!([
+            phase(1, "Count"),
+            phase(2, "Check"),
+            agent(1, 1, "count:one", runs("Bash", "sleep 4")),
+            agent(2, 1, "count:two", json!({})),
+        ]));
+        claude.message(&begun, NOW);
+        assert!(!claude.has_workflows(), "it isn't known to run");
+        claude.message(&super::tests::runs(&["w1"]), NOW);
+        assert_eq!(claude.message(&begun, NOW), []);
+        let steps = |claude: &Translator| claude.workflows().remove(0).1.steps;
+        let [count, check] = &steps(&claude)[..] else {
+            panic!("{:?}", claude.workflows());
+        };
+        assert_eq!((count.total, count.running, count.done), (2, 1, 0));
+        assert_eq!((check.name.as_str(), check.total), ("Check", 0));
+        let one = &count.agents[0];
+        assert_eq!((one.name.as_str(), one.began_ms), ("one", Some(5)));
+        assert_eq!(one.prompt.as_deref(), Some("Count to two."));
+        let latest = one.activity.as_ref().unwrap();
+        assert_eq!(
+            (latest.kind, latest.subject.as_str()),
+            (StepKind::Run, "sleep 4")
+        );
+
+        let only_one = |more: Value| goes_on(json!([agent(1, 1, "count:one", more)]));
+        for (tool, about, does) in [
+            ("Read", "/work/src/a.rs", Some((StepKind::Read, "src/a.rs"))),
+            ("mcp__acme__ship", "", Some((StepKind::Other, "acme.ship"))),
+            ("StructuredOutput", "", None),
+            ("Bash", "", None),
+        ] {
+            claude.message(&only_one(runs(tool, about)), NOW);
+            let latest = steps(&claude)[0].agents[0].activity.clone();
+            let latest = latest.map(|it| (it.kind, it.subject));
+            assert_eq!(latest, does.map(|(kind, what)| (kind, what.to_owned())));
+        }
+        let counts = json!({"type": "system", "subtype": "task_progress", "task_id": "w1",
+            "workflow_agent_tool_calls": [{"index": 1, "toolCalls": 2}]});
+        claude.message(&counts, NOW);
+        let done = json!({"agentId": "a1", "state": "done", "startedAt": 5, "durationMs": 4});
+        claude.message(&only_one(done), NOW);
+        let count = &steps(&claude)[0];
+        assert_eq!((count.total, count.running, count.done), (2, 0, 1));
+        assert_eq!(count.agents[0].ended_ms, Some(9));
+        claude.message(&super::tests::runs(&[]), NOW);
+        assert!(!claude.has_workflows());
     }
 
     #[test]

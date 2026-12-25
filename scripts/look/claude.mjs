@@ -235,6 +235,27 @@ async function turn(run, words, handover) {
       plans({ id: 'c1', prompt: 'Look at the checks again', next_fire_at: at });
       return end();
     }
+    if (what === 'background' && /\bworkflow\b/i.test(words)) {
+      const task_id = 'w1';
+      const running = (...tasks) => message({ type: 'system', subtype: 'background_tasks_changed', tasks });
+      running({ task_id, task_type: 'local_workflow', description: 'Fix what the review found in calc, each group in its own worktree' });
+      const began = Date.now() - 20 * 60_000;
+      const agent = (index, phaseIndex, label, state, more) => ({
+        type: 'workflow_agent', index, phaseIndex, label, state, model: 'claude-opus-5-5', startedAt: began + index * 60_000,
+        promptPreview: `Work on ${label.split(':')[1]} in calc, and test it.`, ...more,
+      });
+      message({ type: 'system', subtype: 'task_progress', task_id, workflow_progress: [
+        ...['Fix', 'Review', 'Land'].map((title, i) => ({ type: 'workflow_phase', index: i + 1, title })),
+        ...['totals', 'receipt', 'basket'].map((name, i) => agent(i + 1, 1, `fix:${name}`, 'done', { durationMs: 180_000 })),
+        agent(4, 2, 'review:totals', 'progress', { lastToolName: 'Bash', lastToolSummary: 'python3 -m unittest' }),
+        agent(5, 2, 'review:receipt', 'progress', { lastToolName: 'Read', lastToolSummary: 'receipt.py' }),
+        agent(6, 2, 'review:basket', 'done', { durationMs: 300_000 }),
+      ] });
+      const forget = () => left.delete(run);
+      left.set(run, { forget, stopped: () => [forget(), running()] });
+      await say("The fixes are being reviewed. I'll carry on when that's done.");
+      return end();
+    }
     if (what === 'background') {
       const output = join(homedir(), `${run}.output`);
       writeFileSync(output, '');

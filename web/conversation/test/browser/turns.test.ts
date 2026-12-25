@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Scene, shot, summaryAfter } from "../../dev/scenes.ts";
+import { type Scene, shot, summaryAfter, workflowAt } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
-import type { Event, EventKind, Made, Tell } from "../../src/proto.ts";
+import type { Event, EventKind, Made, Tell, WorkflowProgress, WorkflowStep } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
 import { NOW, calls, frame, hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
@@ -998,7 +998,7 @@ test("something in the background shows its latest line, and opens to more", asy
   const inside = () => tab.run<string>("const it = document.querySelector('.task .output'); return it.checkVisibility() ? it.innerText : ''");
   const press = () => tab.run("document.querySelector('.task .title').click()");
   await press();
-  assert.match(await inside(), /^No output yet\s+Stop$/, "it opens before anything is heard");
+  assert.equal((await inside()).trim(), "Stop", "nobody knows yet if it prints");
   await tab.run(prints(null));
   assert.match(await inside(), /^No output yet\s+Stop\s+\$ \.\/dev test$/);
   await press();
@@ -1102,6 +1102,78 @@ test("an agent in the background goes on into your next turn, and the page with 
   assert.match(ended!, /^Ran git log/);
   assert.match(next!, /^Reading a\.rs/);
   assert.deepEqual([...tab.errors, ...(await calls(tab)).filter(({ call }) => call === "broke")], []);
+});
+
+const sendWorkflow = (progress: WorkflowProgress) => `meh.hear(${JSON.stringify({ tell: "workflow", task: "w1", progress } satisfies Tell)});`;
+const workflowRows = (tab: Tab) => tab.run<string[]>(`return [...document.querySelectorAll(".workflow > li")].map((row) => row.innerText.replace(/\\s+/g, " ").trim())`);
+const clickRow = (name: string) => `[...document.querySelectorAll(".workflow button")].find((button) => button.textContent === ${JSON.stringify(name)}).click();`;
+
+test("a workflow says how far it is, and opens to its steps and agents", async () => {
+  const { tab, scene } = await host.open("workflow", { width: 1000 });
+  const { progress } = scene.workflow!;
+  await tab.run(sendWorkflow(progress));
+  assert.match((await behind(tab))[0]!, / Answer, 3 of 7 done 1h 07m$/);
+  await tab.run(openTasks);
+  assert.equal(await tab.run("return document.querySelector('.task .bar').innerText.replace(/\\s+/g, ' ')"), "4 agents running Stop");
+  assert.ok(await tab.run("return document.querySelector('.task .bar .button').getBoundingClientRect().bottom <= document.querySelector('.workflow').getBoundingClientRect().top + 1"), "Stop is on top");
+  assert.deepEqual(await workflowRows(tab), [
+    "Design 4 agents 2m", "Fix 9 agents 5m", "Answer 3 of 7 done, 1 failed 39m",
+    "phones Running mise lint 22m", "branch Reading worktree.rs 21m", "desktop Running mise test sidebar:: 20m", "skills Searching for is_left 19m",
+    "secrets Opus 14m", "2 done", "Land Not started",
+  ]);
+
+  await tab.run(clickRow("phones"));
+  assert.ok((await workflowRows(tab)).includes("Act on the review of your fixes. Area: phones. Running mise lint"));
+  await tab.run(clickRow("2 done"));
+  assert.ok((await workflowRows(tab)).includes("gateway Opus 19m"));
+  await tab.run(clickRow("Answer"));
+  assert.deepEqual((await workflowRows(tab)).length, 4);
+  await tab.run(sendWorkflow({ ...progress, steps: progress.steps.map((step) => ({ ...step, done: step.total, running: 0, is_over: step.total > 0, agents: [] })) }));
+  assert.deepEqual((await workflowRows(tab)).length, 4, "what you closed stays closed when it's over");
+  assert.deepEqual([...tab.errors, ...(await calls(tab)).filter(({ call }) => call === "broke")], []);
+});
+
+test("a large workflow lists a few agents and counts the rest, and keeps its height and your place", async () => {
+  const { tab, scene } = await host.open("workflow", { width: 1000 });
+  const large = workflowAt(NOW, 28);
+  await tab.run(sendWorkflow(large));
+  await tab.run(openTasks);
+  const rows = await workflowRows(tab);
+  assert.ok(rows.includes("24 more running"), rows.join("\n"));
+  const height = () => tab.run<number>("return document.querySelector('.task').offsetHeight");
+  await tab.run(`${clickRow("24 more running")} [...document.querySelectorAll(".workflow button")].find((button) => button.textContent === "24 more running").focus();`);
+  assert.equal((await workflowRows(tab)).length, rows.length + 24);
+  const before = await height();
+  await tab.run(sendWorkflow(scene.workflow!.progress));
+  assert.equal(await height(), before);
+  await tab.run(sendWorkflow(large));
+  assert.equal(await height(), before);
+});
+
+test("a workflow keeps your place by keyboard when the agent you were at ends, and marks what failed or was skipped", async () => {
+  const { tab, scene } = await host.open("workflow", { width: 1000 });
+  const { progress } = scene.workflow!;
+  await tab.run(sendWorkflow(progress));
+  await tab.run(openTasks);
+  await tab.run(`[...document.querySelectorAll(".workflow button")].find((button) => button.textContent === "phones").focus()`);
+  const [design, fix, answer, land] = progress.steps as [WorkflowStep, WorkflowStep, WorkflowStep, WorkflowStep];
+  const agents = answer.agents.map((agent) => (agent.name === "phones" ? { ...agent, status: "done" as const, ended_ms: NOW } : agent));
+  await tab.run(sendWorkflow({ ...progress, steps: [{ ...design, failed: design.total }, { ...fix, total: 0, done: 0, agents: [] }, { ...answer, done: 4, running: 3, agents }, land] }));
+  assert.equal(await tab.run("return document.activeElement.textContent"), "Answer");
+  assert.deepEqual((await workflowRows(tab)).slice(0, 2), ["Design 4 agents, 4 failed 2m", "Fix Skipped"]);
+  assert.ok(await tab.run("return !!document.querySelector('.workflow > li .is-failed')"));
+});
+
+test("a workflow fits a phone, with how far it is and rows you can press", async () => {
+  const { tab, scene } = await host.open("workflow", { width: 360, platform: "mobile" });
+  await tab.run(sendWorkflow(scene.workflow!.progress));
+  assert.match((await behind(tab))[0]!, / 3 of 7 done 1h 07m$/);
+  await tab.run(openTasks);
+  const sizes = await tab.run<{ low: number; over: number }>(`
+    const rows = [...document.querySelectorAll(".workflow > li:has(button)")].map((row) => row.getBoundingClientRect());
+    const task = document.querySelector(".task").getBoundingClientRect();
+    return { low: Math.min(...rows.map((row) => row.height)), over: Math.max(...rows.map((row) => row.right)) - task.right }`);
+  assert.ok(sizes.low >= 44 && sizes.over <= 0, JSON.stringify(sizes));
 });
 
 test("a long command in the background ends in an ellipsis, clear of its time", async () => {

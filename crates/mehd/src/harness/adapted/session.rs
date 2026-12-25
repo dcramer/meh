@@ -256,6 +256,10 @@ impl State {
                     last_output_ms: its.last_output_ms,
                 })]
             }
+            Said::Workflow(its) if self.can.runs_in_the_background => {
+                let (task, workflow) = checks::workflow(its)?;
+                vec![Output::Live(Live::Workflow { task, workflow })]
+            }
             Said::WakeUps { wake_ups } => {
                 let wake_ups = checks::wake_ups(wake_ups)?;
                 event(EventKind::WakeUps { wake_ups })
@@ -301,6 +305,7 @@ impl State {
             | Said::Blocked(_)
             | Said::Background { .. }
             | Said::BackgroundSaid(_)
+            | Said::Workflow(_)
             | Said::Asks(_)
             | Said::Named { .. }
             | Said::Can(_) => vec![],

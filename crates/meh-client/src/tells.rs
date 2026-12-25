@@ -9,6 +9,7 @@ use crate::{
     printed::Printed,
     said::{About, BlockRef, Place},
     subthreads,
+    workflow::WorkflowProgress,
 };
 use meh_link::api::ScreenRef;
 use meh_proto::{
@@ -117,6 +118,10 @@ pub enum Tells<'a> {
     Printed {
         task: &'a str,
         printed: &'a Printed,
+    },
+    Workflow {
+        task: &'a str,
+        progress: &'a WorkflowProgress,
     },
     Summary {
         summary: &'a OnPage,

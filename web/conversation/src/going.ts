@@ -6,7 +6,7 @@ import type { Going, PlacedStep } from "./items.ts";
 import { slide } from "./motion.ts";
 import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
 import { type Mark, SubthreadRow, dot } from "./subthread-row.ts";
-import type { BackgroundTask, Printed } from "./proto.ts";
+import type { BackgroundTask, Printed, WorkflowProgress } from "./proto.ts";
 import { beside, running } from "./words.ts";
 
 const IS_OPEN = "going";
@@ -47,6 +47,10 @@ export class GoingBox {
 
   hear(task: string, printed: Printed) {
     this.#tasks.find(({ id }) => id === task)?.hear(printed);
+  }
+
+  setWorkflow(task: string, progress: WorkflowProgress) {
+    this.#tasks.find(({ id }) => id === task)?.setWorkflow(progress);
   }
 
   tick(now: number) {

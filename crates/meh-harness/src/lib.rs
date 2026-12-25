@@ -1,3 +1,4 @@
+pub mod background;
 pub mod model_service;
 pub mod models;
 pub mod notes;

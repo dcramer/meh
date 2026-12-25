@@ -165,6 +165,31 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .task .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 3px 3px var(--bleed); background: color-mix(in srgb, var(--ground), var(--raise)); font-size: 12px; }
 .task .bar .button { height: 26px; font-size: 12px; }
 .task .inside { min-height: 108px; }
+.task.is-agents .output { grid-column: 1 / -1; margin: 4px 0 0; border-radius: 0; background: none; }
+.task.is-agents .bar { padding: 0 0 3px var(--indent); background: none; }
+.task.is-agents .steps { padding: 4px 0; }
+.is-workflow { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto auto; }
+.is-workflow .inside { min-height: 0; padding: 0; }
+.workflow { --gap: calc(var(--indent) - var(--mark)); display: grid; grid-template-columns: var(--mark) var(--mark) fit-content(36%) minmax(0, 1fr) auto var(--mark); column-gap: var(--gap); align-content: start; margin: 0; padding: 0 0 0 var(--indent); list-style: none; }
+.workflow li { position: relative; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; padding: 4px 0; border-radius: var(--corner-control); }
+.workflow .mark { grid-column: 1; height: 20px; }
+.workflow .name { grid-column: 2 / 4; min-width: 0; padding: 0; overflow: hidden; background: none; color: var(--text); font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.workflow button.name::after { content: ""; position: absolute; inset: 0 -2px; border-radius: inherit; }
+.workflow button.name:focus-visible { outline: none; }
+.workflow button.name:focus-visible::after { outline: var(--outline); outline-offset: -2px; }
+.workflow .over .name { color: var(--quiet); }
+.workflow .agent .mark { grid-column: 2; }
+.workflow .agent .name { grid-column: 3; }
+.workflow .activity { grid-column: 4; min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.workflow .agent:has(> .activity:empty) .name { grid-column: 3 / 5; }
+.workflow .activity:empty { display: none; }
+.workflow .took { grid-column: 5; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.workflow .is-opens { grid-column: 6; align-self: center; margin: 0; pointer-events: none; }
+.workflow [aria-expanded="true"] ~ .is-opens { rotate: 90deg; }
+.workflow .about { display: block; grid-column: 3 / 6; padding: 0 0 6px; font-size: 12px; line-height: 18px; }
+.workflow .about p { margin: 0; overflow-wrap: anywhere; }
+.workflow .about p + p { margin-top: 4px; }
+.workflow code { padding: 0; background: none; color: inherit; font: inherit; }
 .steps.in-columns { display: grid; grid-template-columns: minmax(66px, auto) minmax(0, 1fr) auto; grid-auto-rows: 20px; gap: 4px 12px; align-content: start; padding: 8px var(--bleed); }
 .in-columns li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; }
 :is(.in-columns, .latest-line) code { font-size: 12px; color: inherit; }
@@ -679,6 +704,9 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .asking-line { padding-block: 11px; }
   :is(.going, .subthreads) > li { padding-block: 7px; }
   .task .bar { padding-block: 5px; padding-right: 5px; }
+  .task.is-agents .bar { padding: 0 0 5px var(--indent); }
+  .workflow li { padding-block: 12px; }
+  .workflow .about { padding-block: 0 12px; }
   .task .bar .button { position: relative; height: 34px; padding-inline: 14px; }
   .task .bar .button::after { content: ""; position: absolute; inset: -5px; }
   .actions > .icon-button { width: 44px; height: 44px; }
@@ -705,4 +733,8 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .subthread { grid-template-columns: var(--mark) minmax(0, 1fr) fit-content(35%) auto; }
   .subthread .device, .task .latest-line { display: none; }
   .task { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; }
+  .task.is-workflow { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto auto; }
+  .is-workflow .latest-line { display: block; }
+  .is-workflow .of-step, .workflow .agent .activity { display: none; }
+  .workflow .agent .name { grid-column: 3 / 5; }
 }

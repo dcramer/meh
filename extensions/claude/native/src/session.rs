@@ -1,12 +1,14 @@
 use super::{
     PLAN_TOKEN,
-    background::{LOOKS_EVERY, Watching},
+    background::Watching,
     provider,
     translator::{CAPABILITIES, Translator},
 };
 use meh_harness::{
     Asks, Capabilities, GivenBack, Host, ItsSkills, Known, LiveAgent, NotSent, NotStarted, Output,
-    Reply, SignInSpec, StartSession, new_uuid,
+    Reply, SignInSpec, StartSession,
+    background::POLL_INTERVAL,
+    new_uuid,
     notes::noted,
     now_ms,
     rpc::{self, Incoming, NOT_FOUND, Peer, RpcError},
@@ -366,20 +368,25 @@ async fn pump(
 ) {
     let mut error = None;
     let mut watching = Watching::default();
-    let mut looks = tokio::time::interval(LOOKS_EVERY);
+    let mut looks = tokio::time::interval(POLL_INTERVAL);
     looks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        let (may_go_on, jobs) = {
+        let (may_go_on, jobs, has_workflows) = {
             let translator = translator.lock().unwrap();
-            (translator.may_go_on(), translator.jobs())
+            (
+                translator.may_go_on(),
+                translator.jobs(),
+                translator.has_workflows(),
+            )
         };
         let is_late = translator.lock().unwrap().is_late_at_ms();
         let is_late_in = is_late.map(|at_ms| at_ms.saturating_sub(now_ms()));
         let note = tokio::select! {
             biased;
             note = inbox.recv() => note,
-            _ = looks.tick(), if !jobs.is_empty() => {
-                for live in watching.look(&jobs).await {
+            _ = looks.tick(), if has_workflows || !jobs.is_empty() => {
+                let workflows = translator.lock().unwrap().workflows();
+                for live in watching.look(&jobs, workflows).await {
                     let _ = outputs.send(Output::Live(live));
                 }
                 continue;
