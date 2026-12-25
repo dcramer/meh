@@ -540,7 +540,14 @@ test("each state says what it is", async () => {
   assert.equal((await tries.page(at("landing-page"))).text, "Nothing yet\nIt counts threads sent since you signed in.", "a test and a colleague's work don't count");
   await assert.rejects(tries.page(at("gateway")), /Sentry had too many questions at once. Wait a minute/);
   await assert.rejects(tries.page(at("payments")), /us.sentry.io answered 503/);
-  await assert.rejects(tries.page(at("not-there")), /Your sign-in can't see acme\/not-there/);
+  assert.equal((await tries.page(at("not-there"))).text, "Nothing to show\nYour sign-in can't see acme/not-there");
+  const { account } = at("calculator");
+  for (const draws of [tries.page, tries.settings]) {
+    const odd = await draws({ account: { ...account, answers: () => ({ json: {} }) } });
+    assert.match(odd.text, /Sentry answered with something meh doesn't know/);
+  }
+  const refused = await tries.settings({ account: { answers: () => ({ status: 403 }) } });
+  assert.equal(refused.text, "Your sign-in can't see your organizations. Sign out and in again.");
 });
 
 test("it asks nothing until it knows whose work to show", async () => {

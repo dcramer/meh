@@ -61,6 +61,7 @@ export type Day = { count: number; value: number | null; read?: number | null; w
 export type Rules = { least: number; hasMoved: (from: number, to: number) => boolean; reads?: true };
 export type Compared = { from: number; to: number; since?: number } | "same" | "too little";
 
+const NOT_YOURS = [401, 403, 404];
 const SECOND = 1000;
 const DAY = 86_400_000;
 const DAYS = 29;
@@ -222,10 +223,23 @@ const time = (ms: number) => {
 const quoted = (value: string) => `"${value.replace(/[\\*]/g, "\\$&").replace(/"/g, '\\"')}"`;
 const is = (what: string, value: string | null) => (value === null || value === "" ? `!has:${what}` : `${what}:${quoted(value)}`);
 
-const whyNot = (error: Refused, { organization, slug }: Sent): Refused => {
+class NothingToShow extends Error {}
+
+const asked = async <T>(what: Promise<T>, isIt: (answer: T) => boolean): Promise<T> => {
+  const answer = await what;
+  if (!isIt(answer)) throw new NothingToShow("Sentry answered with something meh doesn't know");
+  return answer;
+};
+
+const orWhyNot = (error: unknown, says: (why: string) => View): View => {
+  if (error instanceof NothingToShow) return says(error.message);
+  throw error;
+};
+
+const whyNot = (error: Refused, { organization, slug }: Sent): Error => {
   const { status } = error;
   if (status === 429) error.message = "Sentry had too many questions at once. Wait a minute";
-  if (status === 401 || status === 403 || status === 404) error.message = `Your sign-in can't see ${organization}/${slug}`;
+  if (status && NOT_YOURS.includes(status)) return new NothingToShow(`Your sign-in can't see ${organization}/${slug}`);
   return error;
 };
 
@@ -252,11 +266,11 @@ const asking =
 
 const table = async (its: Reads, query: string, fields: string[], sort: string) => {
   const more: Param[] = [...fields.map((field): Param => ["field", field]), ["sort", sort], ["per_page", "100"]];
-  return (await asking(its)<Table>("events", query, more)).data;
+  return (await asked(asking(its)<Table>("events", query, more), ({ data }) => Array.isArray(data))).data;
 };
 
 const byDays = async (its: Reads, query: string, groupBy: string[], axes: string[], sort: string): Promise<Asked> => {
-  const { timeSeries } = await asking(its)<Answered>("events-timeseries", query, [
+  const answer = asking(its)<Answered>("events-timeseries", query, [
     ...groupBy.map((name): Param => ["groupBy", name]),
     ...axes.map((axis): Param => ["yAxis", axis]),
     ["interval", "1d"],
@@ -264,6 +278,7 @@ const byDays = async (its: Reads, query: string, groupBy: string[], axes: string
     ["excludeOther", "1"],
     ["sort", sort],
   ]);
+  const { timeSeries } = await asked(answer, ({ timeSeries }) => Array.isArray(timeSeries));
   const groups = new Map<string, Group>();
   for (const { yAxis, groupBy: known, meta, values } of timeSeries) {
     if (!known || meta.isOther) continue;
@@ -530,16 +545,23 @@ const page: Page<Shown | Opened, Account> = {
     const isOpened = at !== undefined && "threads" in at;
     const shown = isOpened ? at.from : (at ?? { range: "month" });
     const its = { get, sent: sends_to.value as Sent, userId: account.user_id, project: shown.project, start: dayAt(0), end: Date.now() };
-    return isOpened ? opened(its, at) : overTime(its, shown);
+    const draws = isOpened ? opened(its, at) : overTime(its, shown);
+    return draws.catch((error) => orWhyNot(error, (why) => ui.nothing("Nothing to show", why)));
   },
 };
+
+const organizationsOf = (get: Account["get"]) =>
+  asked(get<Organization[]>("https://sentry.io/api/0/organizations/"), Array.isArray).catch((error) => {
+    throw NOT_YOURS.includes(error.status) ? new NothingToShow("Your sign-in can't see your organizations. Sign out and in again.") : error;
+  });
 
 const settings: Settings<string | New> = {
   async render({ account, sends_to, get }, at) {
     if (!account.signed_in) {
       return ui.quiet(sends_to ? `Your threads still go to ${sends_to.label}. Sign in to change that.` : "Sign in to choose where your threads are sent.");
     }
-    const organizations = await get<Organization[]>("https://sentry.io/api/0/organizations/");
+    const organizations = await organizationsOf(get).catch((error) => orWhyNot(error, ui.quiet));
+    if (!Array.isArray(organizations)) return organizations;
     const sent = sends_to?.value as Sent | undefined;
     const isNew = typeof at === "object";
     const wanted = isNew ? at.creates_in : (at ?? sent?.organization);
