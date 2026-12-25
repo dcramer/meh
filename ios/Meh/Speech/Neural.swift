@@ -119,8 +119,6 @@ final class NeuralTalk: Listening {
     private let model: NeuralModel
     private let intake: Intake<[Float]>
 
-    var heardOnlySilence: Bool { intake.heardOnlySilence }
-
     init(_ model: NeuralModel, level: @escaping @Sendable (Double) -> Void) {
         self.model = model
         intake = Intake(format: NeuralModel.format, level: level) { buffer in

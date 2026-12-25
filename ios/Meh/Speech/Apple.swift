@@ -92,8 +92,6 @@ final class AppleTalk: Listening {
     private let model: AppleModel
     private let intake: Intake<AnalyzerInput>
 
-    var heardOnlySilence: Bool { intake.heardOnlySilence }
-
     init(_ model: AppleModel, level: @escaping @Sendable (Double) -> Void) {
         self.model = model
         intake = Intake(format: model.format, level: level) { AnalyzerInput(buffer: $0) }

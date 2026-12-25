@@ -255,13 +255,12 @@ async fn one_error_does_not_lose_what_you_said_and_two_say_why() {
 }
 
 #[tokio::test]
-async fn silence_says_meh_cant_hear_you() {
+async fn silence_ends_without_words_or_an_error() {
     let mut it = trial(true, USUAL);
     it.does(&json!({"does": "start", "talk": 1}));
     it.talks_until("so_far", 0.0).await;
     it.does(&json!({"does": "stop"}));
-    let why = it.hear("failed").await;
-    assert!(why.as_str().unwrap().starts_with("meh can't hear you."));
+    assert_eq!(it.hear("text").await, json!(""));
 }
 
 #[tokio::test]

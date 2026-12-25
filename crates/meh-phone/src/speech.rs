@@ -623,7 +623,10 @@ impl Actor {
             Heard::Level(level) => json!({"level": level}),
             Heard::SoFar(text) => json!({"so_far": text}),
             Heard::Text(text) => json!({"text": text}),
-            Heard::Failed(trouble) => json!({"failed": why_nothing(trouble)}),
+            Heard::Failed(trouble) => match why_nothing(trouble) {
+                Some(why) => json!({"failed": why}),
+                None => json!({"text": ""}),
+            },
         };
         self.say(number, said);
     }
@@ -683,16 +686,14 @@ impl Wish {
     }
 }
 
-fn why_nothing(trouble: &Trouble) -> String {
-    match trouble {
+fn why_nothing(trouble: &Trouble) -> Option<String> {
+    Some(match trouble {
+        Trouble::OnlySilence => return None,
         Trouble::NoMicrophone => "There's no microphone.".into(),
         Trouble::NotAllowed => "meh can't hear you.".into(),
-        Trouble::OnlySilence => {
-            "meh can't hear you. Another app or a call may be using the microphone.".into()
-        }
         Trouble::Microphone(why) => format!("Couldn't use the microphone: {why}"),
         Trouble::Engine(why) => format!("Couldn't turn speech into text: {why}"),
-    }
+    })
 }
 
 #[cfg(test)]

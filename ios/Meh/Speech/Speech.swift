@@ -432,11 +432,7 @@ final class Speech {
             if used == .apple { await warmedUp() }
             do {
                 let text = try await talk.follow { soFar in tell(["so_far": soFar]) }
-                if talk.heardOnlySilence {
-                    tell(["failed": "meh can't hear you. Another app or a call may be using the microphone."])
-                } else {
-                    tell(["text": text])
-                }
+                tell(["text": text])
             } catch {
                 tell(["failed": "Couldn't turn speech into text: \(error.localizedDescription)"])
             }

@@ -6,7 +6,6 @@ protocol Following: Sendable {
 }
 
 protocol Listening: Following {
-    var heardOnlySilence: Bool { get }
     func pickUp(_ buffer: AVAudioPCMBuffer)
     func follow(soFar: @escaping @Sendable (String) -> Void) async throws -> String
 }
@@ -23,7 +22,6 @@ final class Intake<Piece: Sendable>: @unchecked Sendable {
     private let level: @Sendable (Double) -> Void
     private let piece: @Sendable (AVAudioPCMBuffer) -> Piece
     private var converter: AVAudioConverter?
-    private var picked = 0
     private var loudest: Float = 0
     private var loud = 0.0
     private var kept: [Piece] = []
@@ -39,8 +37,6 @@ final class Intake<Piece: Sendable>: @unchecked Sendable {
         self.level = level
         self.piece = piece
     }
-
-    var heardOnlySilence: Bool { lock.withLock { picked > 0 && loudest == 0 } }
 
     var heardWords: Bool { lock.withLock { loudest > 0 } }
 
@@ -58,7 +54,7 @@ final class Intake<Piece: Sendable>: @unchecked Sendable {
 
     func forget() {
         lock.withLock {
-            (picked, loudest, loud) = (0, 0, 0)
+            (loudest, loud) = (0, 0)
             kept = []
         }
     }
@@ -78,7 +74,6 @@ final class Intake<Piece: Sendable>: @unchecked Sendable {
         level(min(1, max(0, (decibels - Loudness.quietest) / Loudness.widest)))
         lock.withLock {
             guard !isOver else { return }
-            picked += all.count
             loudest = max(loudest, power)
             if decibels > Loudness.speech { loud += Double(all.count) / buffer.format.sampleRate }
             guard let converted = convert(buffer).map(piece) else { return }
