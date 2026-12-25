@@ -1,3 +1,4 @@
+use meh_proto::profile::Harness;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -9,6 +10,13 @@ pub enum Does {
 impl Does {
     pub fn uses(tool: &str, input: Value) -> Self {
         Self::Uses(tool.to_owned(), input)
+    }
+
+    pub fn runs(harness: Harness, command: &str) -> Self {
+        match harness {
+            Harness::Codex => Self::uses("exec_command", json!({"cmd": command})),
+            _ => Self::uses("Bash", json!({"command": command, "description": "Works"})),
+        }
     }
 }
 
@@ -73,30 +81,4 @@ fn last_told(request: &Value) -> (Vec<String>, usize) {
         }
     }
     (vec![], tools_done)
-}
-
-#[test]
-fn a_plan_goes_on_from_the_tools_done_since_it_was_told() {
-    let mind = Mind::default();
-    let finds = |request: &str| Does::Says(request.contains("heron").to_string());
-    mind.plans(
-        "Fix it",
-        vec![
-            Box::new(|_| Does::uses("Read", json!({"file_path": "calc.py"}))),
-            Box::new(finds),
-        ],
-    );
-    let told = |text: &str| json!({"role": "user", "content": [{"type": "text", "text": text}]});
-    let done = |text: &str| {
-        json!({"role": "user", "content": [
-        {"type": "tool_result", "content": text}, {"type": "text", "text": "Tool loaded."}]})
-    };
-    let first = json!({"messages": [told("Fix it now")]});
-    assert!(matches!(mind.does(&first), Does::Uses(name, _) if name == "Read"));
-    let then = json!({"messages": [done("old"), told("Fix it now"), done("heron")]});
-    assert!(matches!(mind.does(&then), Does::Says(said) if said == "true"));
-    let by_codex = json!({"input": [told("Fix it now"), {"type": "function_call_output"}]});
-    assert!(matches!(mind.does(&by_codex), Does::Says(said) if said == "false"));
-    let other = json!({"messages": [told("Fix it now"), done("heron"), told("Thanks")]});
-    assert!(matches!(mind.does(&other), Does::Says(said) if said == "Done."));
 }

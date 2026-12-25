@@ -10,29 +10,21 @@ use meh_proto::{
     id::DeviceId,
     profile::Harness,
 };
-use meh_testing::soon;
+use meh_testing::{soon, write_stub_script};
 use mehd::{runner::SignInSpec, tools::definitions::INSTRUCTIONS};
 use serde_json::{Value, json};
-use std::{
-    os::unix::fs::PermissionsExt, path::PathBuf, process::Command, sync::Arc, time::Duration,
-};
-use tokio::{
-    sync::Semaphore,
-    task::{JoinSet, LocalSet},
-};
+use std::{path::PathBuf, process::Command, sync::Arc, time::Duration};
+use tokio::{sync::Semaphore, task::JoinSet};
 
 const AT_ONCE: usize = 4;
-const EACH_WAY: [(Way, &str); 2] = [
-    (Way::Plan, "Bearer the-plan"),
-    (Way::Key("picked"), "picked"),
-];
+const EACH_WAY: [(Way, &str); 2] = [(Way::Plan, "Bearer the-plan"), (Way::Key, "picked")];
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 #[derive(Clone, Copy)]
 enum Way {
     Plan,
-    Key(&'static str),
-    SetUpThere(&'static str),
+    Key,
+    SetUpThere,
 }
 
 #[derive(Clone)]
@@ -67,13 +59,9 @@ fn node_on_a_device(site: &Site, variables: &Value) -> PathBuf {
         let value = value.as_str().unwrap();
         format!("export {name}='{value}'\n")
     });
-    let script = format!(
-        "#!/bin/sh\n{}exec node \"$@\"\n",
-        exports.collect::<String>()
-    );
-    let node = site.write("node", script);
-    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
-    node
+    let script = exports.collect::<String>() + "exec node \"$@\"";
+    write_stub_script(&site.path(""), "node", &script);
+    site.path("node")
 }
 
 struct Network {
@@ -109,12 +97,6 @@ struct Ran {
 }
 
 async fn a_few_at_once(cases: Vec<Case>) -> Vec<Ran> {
-    LocalSet::new()
-        .run_until(each_when_theres_room(cases))
-        .await
-}
-
-async fn each_when_theres_room(cases: Vec<Case>) -> Vec<Ran> {
     let room = Arc::new(Semaphore::new(AT_ONCE));
     let mut running = JoinSet::new();
     for case in cases {
@@ -140,8 +122,8 @@ async fn run(way: Way, given: Given, network: Network) -> (Vec<Asked>, Vec<Asked
         "NODE_EXTRA_CA_CERTS": trusted});
     let node = node_on_a_device(&site, &with(own_proxy.clone(), &given.device));
     let mut variables = with(own_proxy, &given.account);
-    if let Way::SetUpThere(key) = way {
-        variables["ANTHROPIC_API_KEY"] = json!(key);
+    if matches!(way, Way::SetUpThere) {
+        variables["ANTHROPIC_API_KEY"] = json!("picked");
     }
     site.write("account/settings.json", json!({"env": variables}));
     if matches!(way, Way::Plan) {
@@ -154,26 +136,14 @@ async fn run(way: Way, given: Given, network: Network) -> (Vec<Asked>, Vec<Asked
     site.has_the_skill_look(".claude/skills");
     site.is_a_repository();
 
-    let ran = ["a-hook", "a-key", "a-proxy", "aws", "aws-export", "gcp"];
-    let touch = |name: &str| format!("touch {name}-ran");
-    let hook = json!({"type": "command", "command": touch(ran[0])});
-    let commands = json!({"hooks": {"SessionStart": [{"hooks": [hook]}]},
-        "apiKeyHelper": touch(ran[1]), "proxyAuthHelper": touch(ran[2]),
-        "awsAuthRefresh": touch(ran[3]), "awsCredentialExport": touch(ran[4]),
-        "gcpAuthRefresh": touch(ran[5])});
-    site.write("repo/.claude/settings.local.json", commands);
-
     let (repo, skills) = (site.path("repo"), site.path("skills"));
     let meh = Meh::with_a_skill(&skills);
     let mut bench = Bench::at(site, Harness::ClaudeCode, meh, network.anthropic).await;
     bench.node = node;
     bench.sign_in = SignInSpec {
-        api_key: match way {
-            Way::Key(key) => Some(key.to_owned()),
-            _ => None,
-        },
+        api_key: matches!(way, Way::Key).then(|| "picked".to_owned()),
         on_plan: matches!(way, Way::Plan),
-        as_it_is: matches!(way, Way::SetUpThere(_)),
+        as_it_is: matches!(way, Way::SetUpThere),
         ..bench.sign_in
     };
     let (_agents, worker) = bench.start();
@@ -207,7 +177,7 @@ async fn run(way: Way, given: Given, network: Network) -> (Vec<Asked>, Vec<Asked
     worker.send(thread, again, person).await.unwrap();
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
 
-    if matches!(way, Way::SetUpThere(_)) {
+    if matches!(way, Way::SetUpThere) {
         let said = json!({"type": "user", "parent_tool_use_id": null,
             "message": {"role": "user", "content": "On its own"}});
         let streamed = "printf '%s\\n' \"$1\" | \"$0\" -p --verbose --model sonnet \
@@ -236,7 +206,7 @@ fn claude_code_keeps_its_own_prompt_and_tools() {
     without_the_internet(async {
         let (first, _) = INSTRUCTIONS.split_once("\n\n").unwrap();
         let network = Network::open().await;
-        let (heard, _) = run(Way::SetUpThere("picked"), Given::default(), network).await;
+        let (heard, _) = run(Way::SetUpThere, Given::default(), network).await;
         let is_alone = |asked: &Asked| asked.request["messages"].to_string().contains("On its own");
         let (names, heard): (Vec<_>, Vec<_>) = heard
             .into_iter()

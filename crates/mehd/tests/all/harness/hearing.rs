@@ -1,11 +1,12 @@
 use super::{
     bench::{Bench, processes_of},
+    interrupting::runs_a_command,
     network::{SLOWLY, without_the_internet},
 };
 use crate::runner_updates::pid_is_alive;
 use meh_proto::{
     content::Block,
-    event::{EventKind, StepStatus},
+    event::EventKind,
     id::{DeviceId, ThreadId},
     profile::Harness,
 };
@@ -15,7 +16,6 @@ use mehd::{
     worker::{Update, Worker},
 };
 use rusqlite::Connection;
-use serde_json::json;
 use std::{
     process::{Command, Stdio},
     time::Duration,
@@ -176,13 +176,7 @@ async fn says_it(case: &str, bench: &Bench, worker: &Worker, place: Place, when:
             thread
         }
         Place::MidTurn => {
-            let sleep = match bench.harness {
-                Harness::ClaudeCode => format!("Use Bash {}", json!({"command": "sleep 2"})),
-                _ => format!("Use exec_command {}", json!({"cmd": "sleep 2"})),
-            };
-            let thread = bench.thread(worker, &sleep).await;
-            let runs = |kind: &EventKind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Running);
-            soon(hears(&mut updates, runs), case).await;
+            let thread = runs_a_command(bench, worker, &mut updates, "sleep 2").await;
             bench.say(worker, thread, &said).await;
             thread
         }
@@ -349,10 +343,7 @@ async fn a_command_sent_mid_turn_comes_before_its_answer() {
     let bench = Bench::pretend(Harness::ClaudeCode, false).await;
     let (_agents, worker) = bench.start();
     let mut updates = worker.updates();
-    let sleep = format!("Use Bash {}", json!({"command": "sleep 1"}));
-    let thread = bench.thread(&worker, &sleep).await;
-    let runs = |kind: &EventKind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Running);
-    soon(hears(&mut updates, runs), case).await;
+    let thread = runs_a_command(&bench, &worker, &mut updates, "sleep 1").await;
     bench.say(&worker, thread, "/cost").await;
     let is_heard = |kind: &EventKind| matches!(kind, EventKind::Delivered { .. });
     soon(hears(&mut updates, is_heard), case).await;

@@ -19,7 +19,7 @@ use mehd::{
         Reply,
         agents::{Agents, Programs},
     },
-    git::command,
+    git::git,
     habitat::{
         LivesIn, NewSandbox, Worktree,
         sandbox::{
@@ -120,12 +120,6 @@ async fn over_tls(api: &str) -> std::net::SocketAddr {
     at
 }
 
-fn git(at: PathBuf, args: &[&str]) -> String {
-    let done = command().args(args).current_dir(at).output().unwrap();
-    assert!(done.status.success(), "git {args:?}");
-    String::from_utf8(done.stdout).unwrap().trim().to_owned()
-}
-
 fn node() -> PathBuf {
     let mut asks = std::process::Command::new("node");
     let done = asks.args(["-p", "process.execPath"]).output().unwrap();
@@ -164,19 +158,16 @@ impl Sandboxed {
         let repo = bench.site.path("repo");
         bench.site.has_the_skill_look(".agents/skills");
         let on_github = "https://github.com/acme/api.git";
-        git(repo.clone(), &["remote", "add", "origin", on_github]);
-        git(
-            repo.clone(),
-            &["config", "http.proxy", "http://127.0.0.1:1"],
-        );
-        git(repo.clone(), &["config", "user.name", "Ada"]);
-        git(repo.clone(), &["config", "user.email", "ada@example.com"]);
-        git(repo.clone(), &["add", "."]);
-        git(repo.clone(), &["commit", "-qm", "Look"]);
+        git(&repo, ["remote", "add", "origin", on_github]).unwrap();
+        git(&repo, ["config", "http.proxy", "http://127.0.0.1:1"]).unwrap();
+        git(&repo, ["config", "user.name", "Ada"]).unwrap();
+        git(&repo, ["config", "user.email", "ada@example.com"]).unwrap();
+        git(&repo, ["add", "."]).unwrap();
+        git(&repo, ["commit", "-qm", "Look"]).unwrap();
         let home = Home(bench.site.path("repo").parent().unwrap().to_owned());
         let store = home.stores().join("acme/api.git");
         let known = ["clone", "--quiet", "--bare", ".", store.to_str().unwrap()];
-        git(repo, &known);
+        git(&repo, known).unwrap();
         let account = match pays {
             Pays::AtAProvider => Account::at_provider("acme", KeyId::made_at(1), REAL),
             Pays::OnAPlan => Account::ChatGpt {
@@ -267,23 +258,22 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     let on_a_plan = pays == Pays::OnAPlan;
     needs_a_sandbox().await;
     let its = Sandboxed::new(harness, pays).await;
-    let runs = move |command: &str| match harness {
-        Harness::Codex => Does::uses("exec_command", json!({"cmd": command})),
-        _ => Does::uses("Bash", json!({"command": command, "description": "Works"})),
-    };
     let (kept, asked) = (its.key.clone(), its.bench.openai.account.clone());
     its.bench.mind().plans(
         "Fix it",
         vec![
             Box::new(move |_| {
-                runs("echo fixed > fix && git add fix && git commit -qm 'Fix it' && echo went well")
+                Does::runs(
+                    harness,
+                    "echo fixed > fix && git add fix && git commit -qm 'Fix it' && echo went well",
+                )
             }),
             Box::new(move |_| {
                 if on_a_plan {
                     *kept.lock().unwrap() = RENEWED.to_owned();
                     asked.lock().unwrap().key = RENEWED.to_owned();
                 }
-                runs(LOOKS_FOR_A_KEY)
+                Does::runs(harness, LOOKS_FOR_A_KEY)
             }),
             Box::new(|_| Does::uses("mcp__meh__user_notify", json!({"message": "from inside"}))),
             Box::new(|_| Does::Says("It works.".to_owned())),
@@ -317,10 +307,10 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     let habitat = first.worker.habitat(thread).unwrap();
     let head = habitat.thread_branch_tip_or_saved_head().await.unwrap();
     let fix = git(
-        its.bench.site.path("repo"),
-        &["show", &format!("{head}:fix")],
+        &its.bench.site.path("repo"),
+        ["show", &format!("{head}:fix")],
     );
-    assert_eq!(fix, "fixed");
+    assert_eq!(fix.unwrap(), "fixed");
 
     first.multi_runtime.prepare_detach().await;
     first.worker.detach().await;

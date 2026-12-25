@@ -36,7 +36,6 @@ pub struct Native {
 type Refusal = (i64, String);
 
 fn read<T: DeserializeOwned>(params: &Value) -> T {
-    let params = params.clone();
     serde_json::from_value(params.clone()).unwrap_or_else(|error| panic!("{error}: {params}"))
 }
 
@@ -329,6 +328,13 @@ fn as_asked(spec: StartSession, start: wire::Start) -> StartSession {
     }
 }
 
+fn response(id: &Value, answer: Result<Value, Refusal>) -> Value {
+    match answer {
+        Ok(result) => json!({"id": id, "result": result}),
+        Err((code, why)) => json!({"id": id, "error": {"code": code, "message": why}}),
+    }
+}
+
 pub async fn serve(native: Native, pipe: DuplexStream, mut ends: watch::Receiver<bool>) {
     let (reader, mut writer) = tokio::io::split(pipe);
     let (says, mut said) = mpsc::unbounded_channel::<Value>();
@@ -345,12 +351,6 @@ pub async fn serve(native: Native, pipe: DuplexStream, mut ends: watch::Receiver
         }
         let _ = writer.shutdown().await;
     });
-    let answers = |id: &Value, answer: Result<Value, Refusal>| {
-        let _ = says.send(match answer {
-            Ok(result) => json!({"id": id, "result": result}),
-            Err((code, why)) => json!({"id": id, "error": {"code": code, "message": why}}),
-        });
-    };
     let mut lines = BufReader::new(reader).lines();
     let first = lines.next_line().await.unwrap().expect("it's started");
     let first: Value = serde_json::from_str(&first).unwrap();
@@ -371,7 +371,7 @@ pub async fn serve(native: Native, pipe: DuplexStream, mut ends: watch::Receiver
                 Err(why) => failed(why),
                 Ok(LiveStart::Started { .. }) => unreachable!(),
             };
-            answers(&first["id"], Err(why));
+            let _ = says.send(response(&first["id"], Err(why)));
             drop(says);
             let _ = writes.await;
             return;
@@ -388,7 +388,7 @@ pub async fn serve(native: Native, pipe: DuplexStream, mut ends: watch::Receiver
         can: serves.can(serves.agent.capabilities()),
         who: None,
     };
-    answers(&first["id"], Ok(shown(started)));
+    let _ = says.send(response(&first["id"], Ok(shown(started))));
     let mut looks = tokio::time::interval(LOOKS_IF_IT_RESTS_EVERY);
     loop {
         tokio::select! {
@@ -404,12 +404,7 @@ pub async fn serve(native: Native, pipe: DuplexStream, mut ends: watch::Receiver
                     let method = asked["method"].as_str().unwrap();
                     let answer = serves.answers(method, &asked["params"]).await;
                     serves.says_if_it_rests();
-                    let _ = says.send(match answer {
-                        Ok(result) => json!({"id": asked["id"], "result": result}),
-                        Err((code, why)) => {
-                            json!({"id": asked["id"], "error": {"code": code, "message": why}})
-                        }
-                    });
+                    let _ = says.send(response(&asked["id"], answer));
                 });
             }
             _ = looks.tick() => serves.says_if_it_rests(),

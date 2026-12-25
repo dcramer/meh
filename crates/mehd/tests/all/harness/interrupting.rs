@@ -21,7 +21,7 @@ enum Press {
     Nothing,
 }
 
-async fn runs_a_command(
+pub async fn runs_a_command(
     bench: &Bench,
     worker: &Worker,
     updates: &mut Receiver<Update>,

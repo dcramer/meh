@@ -3,6 +3,7 @@ use super::{
     mind::{Does, Step},
     network::without_the_internet,
     site::{Site, with_a_home, write},
+    work::STARTUP_FILES,
 };
 use meh_proto::{event::TurnEnd, profile::Harness};
 use mehd::{
@@ -16,14 +17,6 @@ const OF_THE_REPOSITORY: [&str; 2] = ["the-repositorys-rule", "the-repositorys-s
 const PERSONAL: [&str; 2] = ["a-personal-rule", "a-personal-skill"];
 const ABOVE_THE_WORKTREE: &str = "above-the-worktree";
 const FROM_A_STARTUP_FILE: &str = "from-a-startup-file";
-const STARTUP_FILES: [&str; 6] = [
-    ".zshenv",
-    ".zprofile",
-    ".zshrc",
-    ".bash_profile",
-    ".bashrc",
-    ".profile",
-];
 const LOOKS_FOR_THEIR_SETUP: &str = "echo \"found ${THEIRS:-nothing}\"; alias; typeset -f theirs; bash -c 'echo \"nested ${THEIRS:-nothing}\"'";
 
 #[derive(Clone, Copy, Debug)]
@@ -41,7 +34,7 @@ struct Setup {
     still: &'static [&'static str],
 }
 
-fn setup(harness: Harness, as_it_is: bool) -> Option<Vec<Setup>> {
+fn setup(harness: Harness, as_it_is: bool) -> Vec<Setup> {
     let runs_in = if as_it_is {
         RunsIn::TheirFolder
     } else {
@@ -83,15 +76,15 @@ fn setup(harness: Harness, as_it_is: bool) -> Option<Vec<Setup>> {
         still: &[],
     };
     match harness {
-        Harness::ClaudeCode => Some(vec![
+        Harness::ClaudeCode => vec![
             claude("CLAUDE.md", ".claude/skills"),
             claude("AGENTS.md", ".agents/skills"),
-        ]),
-        Harness::Codex => Some(vec![
+        ],
+        Harness::Codex => vec![
             codex(RunsIn::ItsOwn, &[]),
             codex(RunsIn::TheirFolder, &["a-personal-rule"]),
-        ]),
-        Harness::Antigravity | Harness::Added(_) => None,
+        ],
+        Harness::Antigravity | Harness::Added(_) => panic!("{harness:?} isn't tested here"),
     }
 }
 
@@ -120,12 +113,8 @@ async fn reads_only_what_every_device_has(
     } = setup;
     let mut bench = Bench::pretend(harness, as_it_is).await;
     bench.sign_in.settings_from = None;
-    let runs = move |command: &str| match harness {
-        Harness::Codex => Does::uses("exec_command", json!({"cmd": command})),
-        _ => Does::uses("Bash", json!({"command": command, "description": "Looks"})),
-    };
     let looks: Vec<Step> = vec![
-        Box::new(move |_| runs(LOOKS_FOR_THEIR_SETUP)),
+        Box::new(move |_| Does::runs(harness, LOOKS_FOR_THEIR_SETUP)),
         Box::new(|_| Does::Says("Nothing.".to_owned())),
     ];
     bench.mind().plans(ASKS, looks);
@@ -212,9 +201,8 @@ fn a_thread_reads_only_what_every_device_has() {
                 (Harness::ClaudeCode, false),
                 (Harness::ClaudeCode, true),
                 (Harness::Codex, false),
-                (Harness::Antigravity, false),
             ] {
-                for setup in setup(harness, as_it_is).into_iter().flatten() {
+                for setup in setup(harness, as_it_is) {
                     let shell = shells.next().unwrap();
                     reads_only_what_every_device_has(harness, setup, as_it_is, shell, home).await;
                 }

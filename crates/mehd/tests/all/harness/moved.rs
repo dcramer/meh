@@ -1,34 +1,22 @@
 use super::{
     bench::{Bench, ends},
+    gone::files_of,
     network::without_the_internet,
     site::with_a_home,
 };
 use meh_proto::{event::TurnEnd, profile::Harness};
 use mehd::harness::Described;
-use std::{
-    fs::DirEntry,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
-const CLAUDES_OWN_STATISTICS: &str = "telemetry";
+const CLAUDES_OWN_STATISTICS: &str = "/telemetry/";
 
-fn records(folder: &Path, session: &str) -> Vec<PathBuf> {
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    let isnt_sent_yet = |entry: &DirEntry| entry.file_name() == CLAUDES_OWN_STATISTICS;
-    let its = entries.filter(|entry| !isnt_sent_yet(entry));
-    let its = its.flat_map(|entry| {
-        let is_its = entry.file_name().to_string_lossy().contains(session);
-        let inside = match entry.file_type().unwrap().is_dir() {
-            true => records(&entry.path(), session),
-            false => vec![],
-        };
-        is_its.then(|| entry.path()).into_iter().chain(inside)
-    });
-    its.collect()
+fn records(folder: &Path, session: &str) -> Vec<String> {
+    let mut its = files_of(folder, session);
+    its.retain(|path| !path.contains(CLAUDES_OWN_STATISTICS));
+    its
 }
 
 async fn goes_on_in_mehs_own_folder(harness: Harness) {
-    let none: [PathBuf; 0] = [];
     let mut bench = Bench::pretend(harness, false).await;
     let ours = bench.sign_in.home.take();
     let theirs = {
@@ -62,7 +50,7 @@ async fn goes_on_in_mehs_own_folder(harness: Harness) {
     for once in ["What colour is the shed?", "Is it dry?"] {
         assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
     }
-    assert_eq!(records(&theirs, &first), none, "{harness:?}");
+    assert_eq!(records(&theirs, &first), [""; 0], "{harness:?}");
     assert!(!records(&bench.account, &first).is_empty(), "{harness:?}");
     worker.delete(thread).await.unwrap();
     let left = worker.look_up(|reads| reads.sessions_left()).unwrap();
@@ -70,7 +58,7 @@ async fn goes_on_in_mehs_own_folder(harness: Harness) {
     let gone = worker.forget_sessions(bench.profile, &left).await.unwrap();
     assert_eq!((gone.len(), &gone), (1, &left), "{harness:?}");
     worker.stop().await;
-    assert_eq!(records(&bench.account, &first), none, "{harness:?}");
+    assert_eq!(records(&bench.account, &first), [""; 0], "{harness:?}");
 }
 
 #[test]

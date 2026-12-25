@@ -228,7 +228,7 @@ fn codex_fixes_a_bug_and_remembers_it_after_a_restart() {
     without_the_internet(fixes_a_bug(Harness::Codex));
 }
 
-const STARTUP_FILES: [&str; 6] = [
+pub const STARTUP_FILES: [&str; 6] = [
     ".profile",
     ".bash_profile",
     ".bashrc",

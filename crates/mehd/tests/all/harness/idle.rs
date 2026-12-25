@@ -105,9 +105,7 @@ pub async fn keeps_what_was_said_since_it_was_cleared() {
         used.push(ends_with(&mut updates).await.1.output);
     }
     assert!(used[1] > 0 && used[2] > 0, "{used:?}");
-    while !processes_of(thread).is_empty() {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    meh_testing::until(async || processes_of(thread), Vec::is_empty).await;
     bench.say(&worker, thread, "And now?").await;
     let (_, usage) = ends_with(&mut updates).await;
     assert_eq!(usage.output, used[2]);

@@ -13,6 +13,7 @@ use super::{
 };
 use meh_harness::processes::Environment;
 use meh_proto::profile::Harness::{Antigravity, ClaudeCode, Codex};
+use meh_testing::write_stub_script;
 use mehd::{
     adapter::Reply,
     harness::{
@@ -25,7 +26,7 @@ use mehd::{
     },
 };
 use serve::{Native, serve};
-use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 use tokio::{io::duplex, sync::watch};
 
 const RUNS: &str = "MEH_TEST_SERVES";
@@ -46,7 +47,6 @@ pub fn program(site: &Site) -> PathBuf {
     }
     let tests = std::env::current_exe().unwrap();
     let lines = [
-        "#!/bin/sh".to_owned(),
         "if [ \"$1 $2\" = 'runner --home' ]; then".to_owned(),
         format!("  export {RUNS}=\"$3|$5|$7\""),
         format!(
@@ -54,11 +54,10 @@ pub fn program(site: &Site) -> PathBuf {
             tests.display()
         ),
         "fi".to_owned(),
-        format!("exec '{}' \"$@\"\n", mehd.display()),
+        format!("exec '{}' \"$@\"", mehd.display()),
     ];
-    let program = site.write("served/mehd", lines.join("\n"));
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    program
+    write_stub_script(&site.path("served"), "mehd", &lines.join("\n"));
+    site.path("served/mehd")
 }
 
 #[test]

@@ -22,17 +22,10 @@ async fn works_on_a_shared_key(harness: Harness) {
     let mut bench = Bench::pretend(harness, false).await;
     let on = on_a_shared_key(harness);
     bench.pays_with_a_shared_key(KEY, &[on]);
-    let (tool, input) = match harness {
-        Harness::Codex => ("exec_command", json!({"cmd": "echo went well"})),
-        _ => (
-            "Bash",
-            json!({"command": "echo went well", "description": "Works"}),
-        ),
-    };
     bench.mind().plans(
         "Go",
         vec![
-            Box::new(move |_| Does::uses(tool, input.clone())),
+            Box::new(move |_| Does::runs(harness, "echo went well")),
             Box::new(|_| Does::uses("mcp__meh__user_notify", json!({"message": "from a tool"}))),
             Box::new(|_| Does::Says("It works.".to_owned())),
         ],

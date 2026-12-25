@@ -13,7 +13,7 @@ fn allow(folder: &Path, mode: u32) {
     std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap();
 }
 
-fn files_of(account: &Path, session: &str) -> Vec<String> {
+pub fn files_of(account: &Path, session: &str) -> Vec<String> {
     let entries = std::fs::read_dir(account).into_iter().flatten().flatten();
     let within = entries.flat_map(|entry| {
         let (path, name) = (entry.path(), entry.file_name());
