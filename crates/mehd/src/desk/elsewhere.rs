@@ -17,11 +17,38 @@ use meh_proto::{
     id::{ProjectId, ThreadId},
     thread::Summary,
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Mutex,
+    time::Duration,
+};
 use tokio::{sync::oneshot, time::Instant};
 
 pub(super) const BACK_WITHIN: Duration = Duration::from_secs(2 * 60);
 pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(250);
+
+struct Questions {
+    last: u64,
+    waiting: HashMap<u64, oneshot::Sender<Answer>>,
+}
+
+#[derive(Default)]
+pub(super) struct Asked(Mutex<Questions>);
+
+impl Asked {
+    pub(super) fn is_broken(&self) -> bool {
+        self.0.is_poisoned()
+    }
+}
+
+impl Default for Questions {
+    fn default() -> Self {
+        Self {
+            last: rand::random::<u64>() >> 12,
+            waiting: HashMap::new(),
+        }
+    }
+}
 
 enum Unanswered {
     NotAsked,
@@ -157,6 +184,21 @@ impl Desk {
         }
     }
 
+    fn expect(&self, reply: oneshot::Sender<Answer>) -> u64 {
+        let mut asked = self.0.asked.0.lock().unwrap();
+        asked.last += 1;
+        let ask = asked.last;
+        asked.waiting.insert(ask, reply);
+        ask
+    }
+
+    pub fn answered(&self, ask: u64, result: Option<Answer>) {
+        let reply = self.0.asked.0.lock().unwrap().waiting.remove(&ask);
+        if let (Some(reply), Some(result)) = (reply, result) {
+            let _ = reply.send(result);
+        }
+    }
+
     async fn try_to_ask(&self, what: Ask) -> Result<Answer, Unanswered> {
         let gateway = self.gateway().ok_or(Unanswered::NotAsked)?;
         let (reply, answer) = oneshot::channel();
@@ -258,5 +300,29 @@ impl Desk {
             .map_err(say)?
             .map_err(say)?;
         Ok(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::no_agents;
+    use serde_json::Value;
+
+    #[test]
+    fn an_answer_to_a_question_from_before_a_restart_answers_no_other() {
+        let folder = meh_testing::Folder::new();
+        let asks = || {
+            let desk = no_agents::desk(&folder);
+            let (reply, answer) = oneshot::channel();
+            (desk.expect(reply), answer, desk)
+        };
+        let (old, ..) = asks();
+        let (new, mut answer, desk) = asks();
+        assert_ne!(old, new);
+        desk.answered(old, Some(Ok(Value::from("for the old one"))));
+        assert!(answer.try_recv().is_err());
+        desk.answered(new, Some(Ok(Value::from("for the new one"))));
+        assert_eq!(answer.try_recv().unwrap(), Ok("for the new one".into()));
     }
 }

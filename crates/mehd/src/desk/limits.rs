@@ -96,7 +96,7 @@ mod tests {
         let [asked, works_it_out] = [1, 2].map(ProfileId::made_at);
         let folder = meh_testing::Folder::new();
         let desk = no_agents::desk_with(&folder, Arc::new(SaysWhenAsked(asked)));
-        let mut reports = desk.0.reports.subscribe();
+        let mut reports = desk.0.reporting.listen();
         let mut said = async || loop {
             if let Report::Quota { profile, .. } = reports.recv().await.unwrap() {
                 return (profile, Instant::now());

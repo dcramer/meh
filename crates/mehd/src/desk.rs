@@ -24,9 +24,9 @@ mod new_projects;
 mod offers;
 mod outgoing;
 pub mod parcels;
-mod parts;
 mod prs;
 mod pushes;
+mod reporting;
 mod repos;
 mod sandboxes;
 mod signing_in;
@@ -60,15 +60,16 @@ use crate::{
     search_path,
     secrets::Hears,
     service,
-    store::{StoreError, ends_a_turn},
+    store::StoreError,
     tools,
     update::{Updates, trial},
     way::Way,
     words::say,
-    worker::{NewThread, Said, Update, Worker, WorkerError},
+    worker::{NewThread, Said, Worker, WorkerError},
 };
 use accounts::Place;
 pub use commands::all_wanted as commands_wanted;
+use elsewhere::Asked;
 use extensions::Here;
 use folders::Folders;
 use found_servers::{Found, Places};
@@ -79,7 +80,7 @@ use known_folders::KnownFolders;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
-        CloneFolders, Commits, ConnectorUse, ConnectorsThere, ErrorCode, FoundRepository, HeardPr,
+        CloneFolders, Commits, ConnectorUse, ConnectorsThere, FoundRepository, HeardPr,
         KnownProject, Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, StartThread,
         TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UpdateThere, What,
         WorkerCommand, WorkerInfo,
@@ -108,19 +109,20 @@ use meh_proto::{
 };
 use meh_thread::HadSeen;
 pub use prs::Opened;
-use serde::{Deserialize, Serialize};
+use reporting::Reporting;
+pub use reporting::{Refused, Session};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     future::Future,
     path::{Path, PathBuf},
     pin::{Pin, pin},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex},
     task::Poll,
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{Notify, Semaphore, broadcast, mpsc, oneshot, watch},
+    sync::{Notify, Semaphore, watch},
     task::JoinSet,
 };
 use tracing::{Instrument, Span, field::Empty};
@@ -137,9 +139,6 @@ const NOBODY_SAID_WHERE: &str = "the gateway has to update before it can start t
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 const THREADS_AT_ONCE: usize = 8;
-const BETWEEN_HELLOS: Duration = Duration::from_secs(2);
-const MOST_ANSWERS: usize = 1024;
-const MOST_REPORTS: usize = 1024;
 
 #[derive(Clone)]
 pub struct Desk(Arc<Inner>);
@@ -161,24 +160,19 @@ struct Inner {
     github_is_off: watch::Sender<bool>,
     fixes_itself: watch::Sender<Option<bool>>,
     others: watch::Sender<BTreeMap<ThreadId, order::Others>>,
-    reports: broadcast::Sender<Report>,
-    watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
-    gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
-    asked: Mutex<Asked>,
+    reporting: Reporting,
+    asked: Asked,
     heard_prs: tokio::sync::Mutex<prs::AllHeard>,
     agents: Notify,
     began_to_use_sandboxes: Notify,
     has_checked: Notify,
     limits_due: limits::Due,
-    linked: Notify,
-    heard: Mutex<Weak<Mutex<HashSet<ThreadId>>>>,
     cloning: tokio::sync::Mutex<()>,
     repos_stay: tokio::sync::RwLock<()>,
     making: tokio::sync::Mutex<()>,
     forgetting: tokio::sync::Mutex<()>,
     bringing_memory: Mutex<()>,
     way: Mutex<Option<Way>>,
-    refused: Mutex<Option<Refused>>,
     skills: skills::Skills,
     found: mismatches::Found,
     trials: Trials,
@@ -187,33 +181,6 @@ struct Inner {
     commands: commands::Commands,
     offered: Mutex<parcels::Offered>,
     receiving: Mutex<OneAtATime<(ThreadId, ParcelId)>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Refused {
-    pub code: ErrorCode,
-    pub message: String,
-}
-
-impl Refused {
-    pub fn way_back(&self) -> Option<&'static str> {
-        let has_to_join_again = self.code == ErrorCode::NotPaired;
-        has_to_join_again.then_some("meh setup reset, and then meh setup join <address>")
-    }
-}
-
-struct Asked {
-    last: u64,
-    waiting: HashMap<u64, oneshot::Sender<Answer>>,
-}
-
-impl Default for Asked {
-    fn default() -> Self {
-        Self {
-            last: rand::random::<u64>() >> 12,
-            waiting: HashMap::new(),
-        }
-    }
 }
 
 struct Held {
@@ -364,25 +331,7 @@ impl Desk {
             refused_in_sandboxes: BTreeSet::new(),
             described: Described::default(),
         });
-        let (reports, _) = broadcast::channel(MOST_REPORTS);
-        let watched = Mutex::default();
-        if let Some(mut chunks) = runtime.terminal_output() {
-            let tell = reports.clone();
-            tokio::spawn(async move {
-                loop {
-                    match chunks.recv().await {
-                        Ok((terminal, at, bytes)) => {
-                            let _ = tell.send(Report::Terminal {
-                                terminal,
-                                chunk: TerminalChunk { at, bytes },
-                            });
-                        }
-                        Err(broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(broadcast::error::RecvError::Closed) => break,
-                    }
-                }
-            });
-        }
+        let reporting = Reporting::new(&*runtime);
         let updates = Updates::new(&home);
         let skills = skills::Skills::new(&home, worker.setting(skills::KNOWN)?);
         let trials = Trials::new(worker.setting(trying::AGREED)?);
@@ -403,24 +352,19 @@ impl Desk {
             github_is_off: watch::Sender::default(),
             fixes_itself: watch::Sender::default(),
             others: watch::Sender::default(),
-            reports,
-            watched,
-            gateways: Mutex::default(),
-            asked: Mutex::default(),
+            reporting,
+            asked: Asked::default(),
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             began_to_use_sandboxes: Notify::new(),
             has_checked: Notify::new(),
             limits_due: limits::Due::default(),
-            linked: Notify::new(),
-            heard: Mutex::default(),
             cloning: tokio::sync::Mutex::default(),
             repos_stay: tokio::sync::RwLock::default(),
             making: tokio::sync::Mutex::default(),
             forgetting: tokio::sync::Mutex::default(),
             bringing_memory: Mutex::default(),
             way: Mutex::default(),
-            refused: Mutex::default(),
             skills,
             found: mismatches::Found::default(),
             trials,
@@ -451,9 +395,8 @@ impl Desk {
         own.worker.is_broken()
             || own.held.is_poisoned()
             || own.lent.is_poisoned()
-            || own.asked.is_poisoned()
-            || own.watched.is_poisoned()
-            || own.gateways.is_poisoned()
+            || own.asked.is_broken()
+            || own.reporting.is_broken()
             || own.skills.is_broken()
     }
 
@@ -498,94 +441,6 @@ impl Desk {
         if !self.info().is_getting_ready {
             self.0.worker.knows_accounts();
         }
-    }
-
-    pub fn report(&self, report: Report) {
-        let _ = self.0.reports.send(report);
-    }
-
-    pub fn is_open(&self, thread: ThreadId) -> bool {
-        let all = self.0.watched.lock().unwrap();
-        all.iter()
-            .filter_map(Weak::upgrade)
-            .any(|set| set.lock().unwrap().contains(&thread))
-    }
-
-    pub fn was_refused(&self, refused: Option<Refused>) {
-        *self.0.refused.lock().unwrap() = refused;
-    }
-
-    pub fn refused(&self) -> Option<Refused> {
-        self.0.refused.lock().unwrap().clone()
-    }
-
-    pub fn is_linked(&self) -> bool {
-        self.0.heard.lock().unwrap().strong_count() > 0
-    }
-
-    pub fn gateway(&self) -> Option<mpsc::Sender<Report>> {
-        let gateways = self.0.gateways.lock().unwrap();
-        gateways
-            .iter()
-            .filter_map(mpsc::WeakSender::upgrade)
-            .find(|gateway| !gateway.is_closed())
-    }
-
-    pub async fn wait_until_linked(&self, within: Duration) {
-        let _ = tokio::time::timeout(within, async {
-            loop {
-                let notified = self.0.linked.notified();
-                if self.gateway().is_some() {
-                    return;
-                }
-                notified.await;
-            }
-        })
-        .await;
-    }
-
-    pub fn expect(&self, reply: oneshot::Sender<Answer>) -> u64 {
-        let mut asked = self.0.asked.lock().unwrap();
-        asked.last += 1;
-        let ask = asked.last;
-        asked.waiting.insert(ask, reply);
-        ask
-    }
-
-    pub fn answered(&self, ask: u64, result: Option<Answer>) {
-        let reply = self.0.asked.lock().unwrap().waiting.remove(&ask);
-        if let (Some(reply), Some(result)) = (reply, result) {
-            let _ = reply.send(result);
-        }
-    }
-
-    fn hello(&self, at_once: Option<usize>) -> Result<Vec<Report>, String> {
-        let its_projects = self.0.worker.projects().map_err(say)?;
-        let held = self.0.held.lock().unwrap();
-        let (info, there) = (held.info.clone(), held.folders.clone());
-        let projects = its_projects
-            .into_iter()
-            .filter_map(|id| Some((id, held.knows(id)?)))
-            .collect();
-        let is_signed_in_here = |profile: &Profile| {
-            !profile.account.is_shared() && held.places.iter().any(|place| place.is_for(profile))
-        };
-        let profiles = held.known_profiles.iter();
-        let profiles = profiles
-            .filter(|(_, profile)| is_signed_in_here(profile))
-            .map(|(id, profile)| (*id, profile.clone()))
-            .collect::<BTreeMap<_, _>>();
-        drop(held);
-        let (mut reports, last) = parts::of(self.0.worker.all().map_err(say)?, there, at_once);
-        reports.push(Report::Hello {
-            info,
-            threads: last.threads,
-            projects,
-            profiles: profiles.into(),
-            there: last.there,
-            parts: reports.len(),
-        });
-        Ok(reports)
     }
 
     fn follow_projects(&self, held: &mut Held) -> Result<Vec<ProjectId>, WorkerError> {
@@ -643,210 +498,6 @@ impl Desk {
             }
         }
         Ok(())
-    }
-
-    pub async fn open(&self, threads_at_once: Option<usize>) -> (Session, mpsc::Receiver<Report>) {
-        self.looks_at_its_hardware().await;
-        self.0.held.lock().unwrap().listed_profiles.clear();
-        let (out, received) = mpsc::channel(256);
-        let watched = Arc::<Mutex<HashSet<ThreadId>>>::default();
-        {
-            let mut all = self.0.watched.lock().unwrap();
-            all.retain(|watched| watched.strong_count() > 0);
-            all.push(Arc::downgrade(&watched));
-            let mut gateways = self.0.gateways.lock().unwrap();
-            gateways.retain(|gateway| gateway.upgrade().is_some());
-            gateways.push(out.downgrade());
-        }
-        self.0.linked.notify_waiters();
-        log_error(
-            "couldn't tell other devices what they missed",
-            self.0.worker.try_letters_now(),
-        );
-        let (answers, given) = mpsc::channel(MOST_ANSWERS);
-        let session = Session {
-            desk: self.clone(),
-            out: out.clone(),
-            answers,
-            watched: watched.clone(),
-        };
-        let desk = self.clone();
-        let from = Sources {
-            updates: self.0.worker.updates(),
-            extra: self.0.reports.subscribe(),
-            answers: given,
-            threads_at_once,
-        };
-        let (handing_over, gateway) = (self.clone(), out.clone());
-        tokio::spawn(async move {
-            tokio::join!(
-                handing_over.hand_over_usage(gateway.clone()),
-                handing_over.hand_over_mismatches(gateway.clone()),
-                handing_over.hand_over_load(gateway),
-            )
-        });
-        tokio::spawn(async move {
-            if let Err(error) = desk.forward(&out, &watched, from).await {
-                meh_telemetry::report!(error, "stopped reporting to a gateway");
-            }
-        });
-        (session, received)
-    }
-
-    async fn forward(
-        &self,
-        out: &mpsc::Sender<Report>,
-        watched: &Mutex<HashSet<ThreadId>>,
-        Sources {
-            mut updates,
-            mut extra,
-            mut answers,
-            threads_at_once,
-        }: Sources,
-    ) -> Result<(), String> {
-        let (mut say_hello, mut after_it) = (true, AfterIt::default());
-        let mut said_last: Option<tokio::time::Instant> = None;
-        loop {
-            if std::mem::take(&mut say_hello) {
-                if let Some(last) = said_last {
-                    let sources = (&mut extra, &mut answers);
-                    if !pauses(last + BETWEEN_HELLOS, out, sources, &mut after_it).await {
-                        return Ok(());
-                    }
-                    updates = updates.resubscribe();
-                }
-                after_it.adds_all(&mut extra);
-                let hello = self.hello(threads_at_once)?;
-                let (load, models, quotas) = {
-                    let held = self.0.held.lock().unwrap();
-                    let is_there =
-                        |id: &ProfileId| !held.has_heard_the_state || held.state.has_profile(*id);
-                    let quotas = self.0.worker.quotas_of(is_there);
-                    (held.load.clone(), held.models.clone(), quotas)
-                };
-                let load = load.map(|load| Report::Load { load });
-                let models = models.map(|models| Report::Models { models });
-                let quotas = quotas.into_iter();
-                let quotas = quotas.map(|(profile, readings)| Report::Quota { profile, readings });
-                let hello = hello.into_iter().chain(load).chain(models).chain(quotas);
-                for report in hello.chain(after_it.take()) {
-                    if out.send(report).await.is_err() {
-                        return Ok(());
-                    }
-                }
-                said_last = Some(tokio::time::Instant::now());
-            }
-            let reports = tokio::select! {
-                biased;
-                () = out.closed() => return Ok(()),
-                Some(answer) = answers.recv() => {
-                    let (mut reports, mut fell_behind) = self.what_happened(&mut updates, watched);
-                    for _ in 0..extra.len() {
-                        match extra.try_recv() {
-                            Ok(report) => reports.push(report),
-                            Err(broadcast::error::TryRecvError::Lagged(_)) => fell_behind = true,
-                            Err(_) => break,
-                        }
-                    }
-                    say_hello = fell_behind;
-                    match fell_behind {
-                        true => after_it.answers.push(answer),
-                        false => reports.push(answer),
-                    }
-                    reports
-                }
-                update = updates.recv() => match update {
-                    Ok(update) => self.describe(update, watched),
-                    Err(broadcast::error::RecvError::Lagged(_)) => { say_hello = true; vec![] }
-                    Err(broadcast::error::RecvError::Closed) => return Ok(()),
-                },
-                report = extra.recv() => match report {
-                    Ok(report) => {
-                        let (mut reports, fell_behind) = self.what_happened(&mut updates, watched);
-                        say_hello = fell_behind;
-                        match fell_behind {
-                            true => after_it.adds(report),
-                            false => reports.push(report),
-                        }
-                        reports
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => { say_hello = true; vec![] }
-                    Err(broadcast::error::RecvError::Closed) => return Ok(()),
-                },
-            };
-            for report in reports {
-                if out.send(report).await.is_err() {
-                    return Ok(());
-                }
-            }
-        }
-    }
-
-    fn what_happened(
-        &self,
-        updates: &mut broadcast::Receiver<Update>,
-        watched: &Mutex<HashSet<ThreadId>>,
-    ) -> (Vec<Report>, bool) {
-        let mut reports = vec![];
-        for _ in 0..updates.len() {
-            match updates.try_recv() {
-                Ok(update) => reports.extend(self.describe(update, watched)),
-                Err(broadcast::error::TryRecvError::Lagged(_)) => return (reports, true),
-                Err(_) => break,
-            }
-        }
-        (reports, false)
-    }
-
-    fn describe(&self, update: Update, watched: &Mutex<HashSet<ThreadId>>) -> Vec<Report> {
-        let watching = |thread| watched.lock().unwrap().contains(&thread);
-        match update {
-            Update::Event {
-                thread,
-                project,
-                event,
-                summary,
-            } => {
-                if event.kind.is_a_measurement() {
-                    let event = watching(thread).then_some(Report::Event { thread, event });
-                    return event.into_iter().collect();
-                }
-                let mut reports = vec![Report::Thread {
-                    thread,
-                    project,
-                    summary,
-                }];
-                let has_trail = ends_a_turn(&event.kind).then(|| self.0.worker.trail(thread));
-                let trail = has_trail.and_then(Result::ok).map(Box::new);
-                reports.extend(trail.map(|trail| Report::Trail { thread, trail }));
-                if watching(thread) {
-                    reports.push(Report::Event { thread, event });
-                }
-                reports
-            }
-            Update::Summary {
-                thread,
-                project,
-                summary,
-            } => vec![Report::Thread {
-                thread,
-                project,
-                summary,
-            }],
-            Update::Live { thread, live } if watching(thread) => {
-                vec![Report::Live { thread, live }]
-            }
-            Update::Live { .. } => vec![],
-            Update::Quota { profile, readings } => {
-                vec![Report::Quota { profile, readings }]
-            }
-            Update::SignIn { .. }
-            | Update::NeedsTitle { .. }
-            | Update::BranchNamed { .. }
-            | Update::SetupsChanged => vec![],
-            Update::Gone { thread } => vec![Report::ThreadGone { thread }],
-            Update::CommitsCounted => vec![],
-        }
     }
 
     fn places_of_the_agents(&self) -> Places {
@@ -1971,99 +1622,7 @@ fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
     })
 }
 
-struct Sources {
-    updates: broadcast::Receiver<Update>,
-    extra: broadcast::Receiver<Report>,
-    answers: mpsc::Receiver<Report>,
-    threads_at_once: Option<usize>,
-}
-
-async fn pauses(
-    until: tokio::time::Instant,
-    out: &mpsc::Sender<Report>,
-    (extra, answers): (
-        &mut broadcast::Receiver<Report>,
-        &mut mpsc::Receiver<Report>,
-    ),
-    after_it: &mut AfterIt,
-) -> bool {
-    loop {
-        let has_room = after_it.answers.len() < MOST_ANSWERS;
-        tokio::select! {
-            biased;
-            () = out.closed() => return false,
-            () = tokio::time::sleep_until(until) => return true,
-            Some(answer) = answers.recv(), if has_room => after_it.answers.push(answer),
-            report = extra.recv() => match report {
-                Ok(output @ Report::Terminal { .. }) => {
-                    if out.send(output).await.is_err() {
-                        return false;
-                    }
-                }
-                Ok(report) => after_it.adds(report),
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => return false,
-            },
-        }
-    }
-}
-
-fn is_in_a_hello(report: &Report) -> bool {
-    matches!(
-        report,
-        Report::Thread { .. }
-            | Report::ThreadGone { .. }
-            | Report::There { .. }
-            | Report::Info { .. }
-            | Report::Load { .. }
-            | Report::Models { .. }
-    )
-}
-
-#[derive(Default)]
-struct AfterIt {
-    reports: VecDeque<Report>,
-    answers: Vec<Report>,
-}
-
-impl AfterIt {
-    fn adds(&mut self, report: Report) {
-        if is_in_a_hello(&report) {
-            return;
-        }
-        if self.reports.len() == MOST_REPORTS {
-            self.reports.pop_front();
-        }
-        self.reports.push_back(report);
-    }
-
-    fn adds_all(&mut self, extra: &mut broadcast::Receiver<Report>) {
-        for _ in 0..extra.len() {
-            if let Ok(report) = extra.try_recv() {
-                self.adds(report);
-            }
-        }
-    }
-
-    fn take(&mut self) -> impl Iterator<Item = Report> + use<> {
-        let Self { reports, answers } = std::mem::take(self);
-        reports.into_iter().chain(answers)
-    }
-}
-
-#[derive(Clone)]
-pub struct Session {
-    desk: Desk,
-    out: mpsc::Sender<Report>,
-    answers: mpsc::Sender<Report>,
-    watched: Arc<Mutex<HashSet<ThreadId>>>,
-}
-
 impl Session {
-    pub fn was_heard(&self) {
-        *self.desk.0.heard.lock().unwrap() = Arc::downgrade(&self.watched);
-    }
-
     pub async fn take(&self, order: Order) {
         let id = order.id;
         let session = self.clone();
@@ -2101,16 +1660,8 @@ impl Session {
         }
     }
 
-    async fn answer(&self, order: u64, result: Answer) {
-        let after_what_it_changed = Report::Answer { order, result };
-        if let Err(mpsc::error::SendError(answer)) = self.answers.send(after_what_it_changed).await
-        {
-            let _ = self.out.send(answer).await;
-        }
-    }
-
     async fn carry_out(&self, order: Order) -> Answer {
-        let (desk, device) = (&self.desk, order.device);
+        let (desk, device) = (self.desk(), order.device);
         let worker = desk.worker();
         match order.what {
             What::State(state) => {
@@ -2239,12 +1790,7 @@ impl Session {
                 .await
             }
             What::Watch(watch) => answer_now(watch, |its| {
-                let mut watched = self.watched.lock().unwrap();
-                if its.watch {
-                    watched.insert(its.thread)
-                } else {
-                    watched.remove(&its.thread)
-                };
+                self.watches(its.thread, its.watch);
                 fine(())
             }),
         }
@@ -2376,157 +1922,6 @@ mod tests {
                 assert!(desk.worker().agent_is_off(its));
             }
         }
-    }
-
-    #[tokio::test]
-    async fn a_devices_answer_comes_after_what_it_changed() {
-        let folder = meh_testing::Folder::new();
-        let desk = no_agents::desk(&folder);
-        let thread = with_a_thread(&desk, &folder).await;
-        let (session, mut reports) = desk.open(None).await;
-        for id in 1..=50 {
-            let title = format!("Title {id}");
-            let command = ThreadCommand::Rename {
-                title: title.clone(),
-            };
-            let what = order::Thread {
-                thread,
-                command: command.into(),
-                parcel: None,
-            };
-            let order = Order {
-                id,
-                device: None,
-                traceparent: None,
-                what: what.into(),
-            };
-            session.take(order).await;
-            let mut shown = String::new();
-            loop {
-                match meh_testing::soon(reports.recv()).await.unwrap() {
-                    Report::Thread { summary, .. } => shown = summary.title,
-                    Report::Answer { order, result } => {
-                        result.unwrap();
-                        assert_eq!((order, shown), (id, title));
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_device_that_falls_behind_pauses_before_it_says_all_it_has_again() {
-        let folder = meh_testing::Folder::new();
-        let desk = no_agents::desk(&folder);
-        let (_session, mut reports) = desk.open(None).await;
-        let mut hellos = vec![];
-        while hellos.len() < 3 {
-            let report = meh_testing::soon(reports.recv()).await.unwrap();
-            if matches!(report, Report::Hello { .. }) {
-                hellos.push(tokio::time::Instant::now());
-                let load = Report::Load {
-                    load: Default::default(),
-                };
-                for _ in 0..3000 {
-                    let _ = desk.0.reports.send(load.clone());
-                }
-            }
-        }
-        for two in hellos.windows(2) {
-            assert!(two[1] - two[0] >= BETWEEN_HELLOS);
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn what_a_thread_was_in_a_pause_never_comes_after_what_it_is() {
-        let folder = meh_testing::Folder::new();
-        let desk = no_agents::desk(&folder);
-        let thread = with_a_thread(&desk, &folder).await;
-        let (project, was) = desk.0.worker.all().unwrap()[&thread].clone();
-        let (session, mut reports) = desk.open(None).await;
-        let is_hello = |report: &Report| matches!(report, Report::Hello { .. });
-        while !is_hello(&reports.recv().await.unwrap()) {}
-        for _ in 0..3000 {
-            desk.report(Report::Thread {
-                thread,
-                project,
-                summary: Box::new(was.clone()),
-            });
-        }
-        let renamed = desk.worker().rename(thread, "New title".into());
-        renamed.await.unwrap();
-        session.answer(1, Ok(Value::Null)).await;
-        let mut title = String::new();
-        loop {
-            match reports.recv().await.unwrap() {
-                Report::Hello { threads, .. } => title = threads[&thread].1.title.clone(),
-                Report::Thread { summary, .. } => title = summary.title,
-                Report::Answer { .. } => break,
-                _ => {}
-            }
-        }
-        assert_eq!(title, "New title");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_terminal_that_never_stops_holds_up_no_answers() {
-        let folder = meh_testing::Folder::new();
-        let desk = no_agents::desk(&folder);
-        let (session, mut reports) = desk.open(None).await;
-        let says = |many: usize| {
-            for at in 0..many {
-                let bytes = meh_link::pairing::Bytes(vec![b'a']);
-                let chunk = meh_link::api::TerminalChunk {
-                    at: at as u64,
-                    bytes,
-                };
-                let terminal = "one".to_owned();
-                let _ = desk.0.reports.send(Report::Terminal { terminal, chunk });
-            }
-        };
-        let is_hello = |report: &Report| matches!(report, Report::Hello { .. });
-        while !is_hello(&reports.recv().await.unwrap()) {}
-        says(3000);
-        for order in 0..10 {
-            session.answer(order, Ok(Value::Null)).await;
-        }
-        let (mut hellos, mut answers, mut chunks) = (0, 0, 0);
-        let mut each = tokio::time::interval(Duration::from_millis(100));
-        let mut ticks = 0;
-        while ticks < 100 {
-            tokio::select! {
-                _ = each.tick() => {
-                    ticks += 1;
-                    says(100);
-                }
-                Some(report) = reports.recv() => {
-                    hellos += usize::from(is_hello(&report));
-                    answers += usize::from(matches!(report, Report::Answer { .. }));
-                    chunks += usize::from(matches!(report, Report::Terminal { .. }));
-                }
-            }
-        }
-        assert_eq!((hellos, answers), (1, 10));
-        assert!(chunks > 9000, "{chunks}");
-    }
-
-    #[test]
-    fn an_answer_to_a_question_from_before_a_restart_answers_no_other() {
-        let folder = meh_testing::Folder::new();
-        let asks = || {
-            let desk = no_agents::desk(&folder);
-            let (reply, answer) = oneshot::channel();
-            (desk.expect(reply), answer, desk)
-        };
-        let (old, ..) = asks();
-        let (new, mut answer, desk) = asks();
-        assert_ne!(old, new);
-        desk.answered(old, Some(Ok(Value::from("for the old one"))));
-        assert!(answer.try_recv().is_err());
-        desk.answered(new, Some(Ok(Value::from("for the new one"))));
-        assert_eq!(answer.try_recv().unwrap(), Ok("for the new one".into()));
     }
 
     #[tokio::test]
