@@ -97,7 +97,14 @@ private fun Modifier.comesIn(isThere: Boolean = false): Modifier {
 private fun LookPage(
     gateway: Gateway, trail: Trail, looking: Looking, pages: SaveableStateHolder, around: AroundPanel
 ) {
-    LooksAt(gateway, looking, pages, trail::looks, trail::lists, around.back, trail::open) { shown, _, push ->
+    val open = { id: String ->
+        when {
+            id != trail.thread -> trail.opensFromPanel(id)
+            around.expand == null -> around.close()
+            else -> trail.expanded = false
+        }
+    }
+    LooksAt(gateway, looking, pages, trail::looks, trail::lists, around.back, open) { shown, _, push ->
         val title = shown?.str("title") ?: trail.panel?.one?.str("name").orEmpty()
         val sum = shown?.obj("sum")
         val subtitle = shown?.str("subtitle").orEmpty().ifEmpty { sum?.str("says").orEmpty() }

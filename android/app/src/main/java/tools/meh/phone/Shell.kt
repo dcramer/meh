@@ -144,7 +144,7 @@ fun Shell(gateway: Gateway) {
             gateway.ask("covered", "on" to covered)
         }
         BackHandler(phone && !trail.atThreads) { trail.atThreads = true }
-        BackHandler(trail.hasPageBehind && !(phone && trail.atThreads)) { trail.backToPage() }
+        BackHandler(trail.canGoBack && !(phone && trail.atThreads)) { trail.goesBack() }
         val menu = remember { FocusRequester() }
         val hasMenu = choosing.isOpen && !choosing.showsAll || card.isOpen && !card.showsAll
         CompositionLocalProvider(LocalCovered provides covered, LocalTalkSize provides talkSize) {

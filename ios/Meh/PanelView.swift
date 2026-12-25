@@ -147,6 +147,7 @@ struct PanelPane: View {
     let coversThread: Bool
     @Binding var isWide: Bool
     let showMessage: () -> Void
+    let openThread: (String) -> Void
     let close: () -> Void
     @Environment(\.look) private var look
 
@@ -154,7 +155,7 @@ struct PanelPane: View {
         VStack(spacing: 0) {
             PanelPages(
                 open: $open, buttons: PanelButtons(canExpand: canExpand, isWide: $isWide, close: close),
-                showMessage: showMessage
+                showMessage: showMessage, openThread: openThread
             )
             .id(open.thread)
             if coversThread {
@@ -182,6 +183,7 @@ private struct PanelPages: View {
     @Binding var open: OpenPanel
     let buttons: PanelButtons
     let showMessage: () -> Void
+    let openThread: (String) -> Void
     @State private var pages = UUID()
     @Environment(Gateway.self) private var gateway
 
@@ -207,7 +209,7 @@ private struct PanelPages: View {
         case .thing(let thing):
             ThingPage(thread: open.thread, thing: thing, buttons: buttons, back: back, again: again)
         case .look(let number):
-            LookPage(looking: $open.looking, number: number, buttons: buttons, again: again, back: back)
+            LookPage(looking: $open.looking, number: number, buttons: buttons, again: again, back: back, open: openThread)
                 .id(number)
         }
     }
@@ -235,12 +237,13 @@ private struct LookPage: View {
     let buttons: PanelButtons
     let again: () -> Void
     let back: () -> Void
+    let open: (String) -> Void
     @State private var opensFirst = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
-        LooksAt(looking: $looking, number: number, again: again, open: { gateway.goTo = $0 }) { step, shown, on in
+        LooksAt(looking: $looking, number: number, again: again, open: open) { step, shown, on in
             let title = shown?.title ?? looking?.name ?? ""
             PanelHeader(title: title, subtitle: subtitle(of: shown), back: back) {
                 if let sum = shown?.sum { Counts(of: [sum.counts]).font(.mono(Size.note)).padding(.trailing, 4) }

@@ -12,6 +12,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
     let panelIsDeep: Bool
     let go: (Place) -> Void
     let turnPanel: () -> Void
+    let backToPanel: () -> Void
     @ViewBuilder let main: Main
     @ViewBuilder let panel: Panel
     @State private var barRoom: CGRect?
@@ -59,7 +60,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
 
     private var backStrip: some View {
         EdgeStrip(height: gateway.looks.isHtml(trail.page) ? Size.bar : nil)
-            .goesBack { act(.back) }
+            .goesBack { if trail.last == .place, !trail.behind.isEmpty { backToPanel() } else { act(.back) } }
             .allowsHitTesting(trail.last == .panel ? !panelIsDeep : !isPushed)
     }
 

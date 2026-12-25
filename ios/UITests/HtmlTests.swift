@@ -124,6 +124,31 @@ final class HtmlTests: PhoneTests {
         phone.shoot("graph-page-after")
     }
 
+    func testAThreadOpenedFromAPanelsGraphComesBackToIt() {
+        let phone = opensPanel("Graph")
+        if phone.named("Expand").exists { phone.tap("Expand") }
+        let box = button("Cart page", in: phone)
+        phone.rests(box, "a thread, in the graph").tap()
+        let opens = button("Open the thread", in: phone)
+        phone.shown(opens, "its details")
+        drags(page(in: phone), from: CGVector(dx: 0.5, dy: 0.05), by: CGVector(dx: 0, dy: 60))
+        let before = phone.rests(box, "the thread, where you dragged it").frame
+        phone.shoot("graph-panel-before")
+        opens.tap()
+        phone.shown(phone.named("Message box"), "the thread")
+        phone.gone(page(in: phone), "the panel")
+        phone.shoot("graph-panel-thread")
+        phone.tap("Back")
+        phone.shown(opens, "its details, once back")
+        phone.rests(box, "the thread, once back")
+        XCTAssertEqual(box.frame.minX, before.minX, accuracy: 2, "the graph is where it was")
+        XCTAssertEqual(box.frame.minY, before.minY, accuracy: 2, "the graph is where it was")
+        phone.shoot("graph-panel-after")
+        phone.closePanel()
+        phone.shown(phone.named("Message box"), "the thread it was opened from")
+        XCTAssertFalse(phone.named("Back").exists, "nothing is behind it")
+    }
+
     func testAGraphTurnsWithThePhoneAndNothingElseDoes() {
         for look in ["light", "dark"] {
             XCUIDevice.shared.orientation = .portrait

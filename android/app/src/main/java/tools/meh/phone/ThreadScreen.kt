@@ -142,7 +142,7 @@ private fun TopBar(
     val look = LocalLook.current
     val focus = LocalFocusManager.current
     val inset = column.margin - (Size.row - Size.iconAlone) / 2
-    val back = if (trail.hasPageBehind) trail::backToPage else null
+    val back = if (trail.canGoBack) trail::goesBack else null
     val left = if (showSidebar == null && back == null) column.margin else inset
     Row(
         Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = left, end = inset),

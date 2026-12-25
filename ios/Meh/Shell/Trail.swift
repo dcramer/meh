@@ -31,9 +31,17 @@ enum Step: Hashable {
     case threads, place, panel
 }
 
+struct Behind: Equatable {
+    let panel: OpenPanel
+    let isExpanded: Bool
+}
+
 struct Trail: Equatable {
+    private static let mostBehind = 8
+
     var place: Place = .nothing {
         didSet {
+            if place != oldValue { behind = [] }
             if panel?.thread != place.thread { panel = nil }
             if case .page(let on) = place {
                 if page?.on != on { page = Looking(on: on) }
@@ -43,6 +51,7 @@ struct Trail: Equatable {
         }
     }
     var page: Looking?
+    private(set) var behind: [Behind] = []
     private(set) var isAtThreads: Bool
     var panel: OpenPanel?
 
@@ -91,6 +100,20 @@ struct Trail: Equatable {
         if self.place != place { page = nil }
         self.place = place
         isAtThreads = false
+    }
+
+    mutating func opensFromPanel(_ thread: String, isExpanded: Bool) {
+        guard let panel, panel.thread != thread else { return go(to: .thread(thread)) }
+        let from = behind + [Behind(panel: panel, isExpanded: isExpanded)]
+        go(to: .thread(thread))
+        behind = from.suffix(Self.mostBehind)
+    }
+
+    mutating func backToPanel() {
+        guard let from = behind.last else { return }
+        let others = behind.dropLast()
+        go(to: .thread(from.panel.thread))
+        (panel, behind) = (from.panel, Array(others))
     }
 
     mutating func open(_ panel: OpenPanel) {

@@ -3,6 +3,7 @@ package tools.meh.phone
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
+import org.json.JSONArray
 import org.json.JSONObject
 
 private val ofTheList = listOf("overview", "things", "thing")
@@ -32,7 +33,10 @@ sealed interface Place {
                 "settings", "themes", "usage", "profiles", "profile", "devices", "device", "about", "credits", "licenses", "speech" ->
                     return Settings(shot)
                 "notifications" -> return Notifications
-                "page" -> return Page(Where(page = gateway.shotPanel.orEmpty()))
+                "page" -> {
+                    val project = if (gateway.shotPanel == "graph") gateway.state.rows("projects").firstOrNull()?.str("id") else null
+                    return Page(Where(page = gateway.shotPanel.orEmpty(), project = project.orEmpty()))
+                }
             }
             val rows = gateway.state.rows("sections").flatMap { it.rows("rows") }
             val title = gateway.thread ?: when (gateway.shot) {
@@ -68,6 +72,23 @@ data class PanelAt(
     }
 }
 
+data class Behind(val thread: String, val panel: PanelAt, val looking: Looking?, val expanded: Boolean) {
+    fun saved() = json(
+        "thread" to thread, "panel" to panel.saved(), "looking" to looking?.saved().orEmpty(), "expanded" to expanded
+    )
+
+    companion object {
+        const val MOST = 8
+
+        fun restored(from: JSONObject) = Behind(
+            from.str("thread"),
+            PanelAt.restored(from.str("panel")),
+            from.str("looking").takeIf(String::isNotEmpty)?.let(Looking::restored),
+            from.bool("expanded")
+        )
+    }
+}
+
 class Trail(initial: Place, drawer: Boolean) {
     var page by mutableStateOf((initial as? Place.Page)?.of?.let { Looking(it) })
         private set
@@ -81,6 +102,7 @@ class Trail(initial: Place, drawer: Boolean) {
         private set
     var looking by mutableStateOf<Looking?>(null)
         private set
+    private var behind by mutableStateOf(emptyList<Behind>())
     var listAt by mutableStateOf(LazyListState())
         private set
     var allAt by mutableStateOf(LazyListState())
@@ -95,7 +117,7 @@ class Trail(initial: Place, drawer: Boolean) {
         looking = looking?.let(next)
     }
 
-    val hasPageBehind get() = page != null && place !is Place.Page
+    val canGoBack get() = behind.isNotEmpty() || page != null && place !is Place.Page
 
     fun looksInPage(next: (Looking) -> Looking) {
         page = page?.let(next)
@@ -107,9 +129,30 @@ class Trail(initial: Place, drawer: Boolean) {
         page = from
     }
 
-    fun backToPage() {
-        val from = page ?: return
-        go(Place.Page(from.where))
+    fun opensFromPanel(id: String) {
+        val now = panel
+        val from = thread
+        if (now == null || from == null) return open(id)
+        val all = behind + Behind(from, now, looking, expanded)
+        val before = page
+        open(id)
+        page = before
+        behind = all.takeLast(Behind.MOST)
+    }
+
+    fun goesBack() {
+        val from = page
+        val its = behind.lastOrNull()
+        if (its == null) {
+            if (from != null) go(Place.Page(from.where))
+        } else {
+            val rest = behind.dropLast(1)
+            open(its.thread)
+            panel = its.panel
+            looking = its.looking
+            expanded = its.expanded
+            behind = rest
+        }
         page = from
     }
 
@@ -170,6 +213,7 @@ class Trail(initial: Place, drawer: Boolean) {
     fun go(next: Place) {
         val isAnother = place != next
         if (isAnother) closePanel()
+        behind = emptyList()
         if (next !is Place.Page) page = null else if (isAnother) page = Looking(next.of)
         place = next
         atThreads = false
@@ -180,6 +224,7 @@ class Trail(initial: Place, drawer: Boolean) {
     fun leave() {
         closePanel()
         page = null
+        behind = emptyList()
         place = Place.New
     }
 
@@ -196,10 +241,11 @@ class Trail(initial: Place, drawer: Boolean) {
                 }
                 val panel = it.panel?.saved().orEmpty()
                 listOf(name, it.atThreads, it.listHidden, panel, it.expanded, it.looking?.saved().orEmpty(), it.page?.saved().orEmpty()) +
+                    JSONArray(it.behind.map(Behind::saved)).toString() +
                     listOf(it.listAt, it.allAt).flatMap { at -> listOf(at.firstVisibleItemIndex, at.firstVisibleItemScrollOffset) }
             },
             restore = restore@{
-                if (it.size != 11) return@restore null
+                if (it.size != 12) return@restore null
                 val page = (it[6] as String).takeIf(String::isNotEmpty)?.let(Looking::restored)
                 val place = when (val name = it[0] as String) {
                     "new" -> Place.New
@@ -214,8 +260,9 @@ class Trail(initial: Place, drawer: Boolean) {
                     looking = (it[5] as String).takeIf(String::isNotEmpty)?.let(Looking::restored)
                     expanded = it[4] as Boolean
                     this.page = page
-                    listAt = LazyListState(it[7] as Int, it[8] as Int)
-                    allAt = LazyListState(it[9] as Int, it[10] as Int)
+                    behind = JSONArray(it[7] as String).let { all -> List(all.length()) { at -> Behind.restored(all.getJSONObject(at)) } }
+                    listAt = LazyListState(it[8] as Int, it[9] as Int)
+                    allAt = LazyListState(it[10] as Int, it[11] as Int)
                 }
             }
         )

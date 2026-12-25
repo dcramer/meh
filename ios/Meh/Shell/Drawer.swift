@@ -7,6 +7,7 @@ struct Drawer<Main: View, Panel: View>: View {
     @Binding var isLooking: Bool
     let isPushed: Bool
     let go: (Place) -> Void
+    let backToPanel: () -> Void
     @ViewBuilder let main: Main
     @ViewBuilder let panel: Panel
     @State private var pulled: CGFloat = 0
@@ -38,9 +39,14 @@ struct Drawer<Main: View, Panel: View>: View {
                 .environment(\.isOutOfSight, shown == 0)
                 .accessibilityHidden(shown == 0)
                 .gesture(dismissPan)
-            EdgeStrip(height: gateway.looks.isHtml(trail.page) ? Size.bar : nil)
-                .gesture(openDrag)
-                .allowsHitTesting(!trail.isAtThreads && !isPushed)
+            Group {
+                if trail.behind.isEmpty {
+                    EdgeStrip(height: gateway.looks.isHtml(trail.page) ? Size.bar : nil).gesture(openDrag)
+                } else {
+                    EdgeStrip().goesBack(backToPanel)
+                }
+            }
+            .allowsHitTesting(!trail.isAtThreads && !isPushed)
         }
         .environment(\.column, .within(layout.size.width))
         .safeAreaPadding(.top, layout.room.top)

@@ -118,7 +118,8 @@ struct Shell: View {
                     switch layout.arrangement {
                     case .drawer:
                         Drawer(
-                            layout: layout, trail: $trail, isLooking: $isLooking, isPushed: isPushed, go: go
+                            layout: layout, trail: $trail, isLooking: $isLooking, isPushed: isPushed, go: go,
+                            backToPanel: backToPanel
                         ) { main } panel: { panel(layout) }
                     case .columns:
                         Columns(
@@ -133,7 +134,7 @@ struct Shell: View {
                         BesideButtons(
                             layout: layout, edge: edge, keyboard: space.size.height + all.top, seen: seen(in: layout),
                             trail: $trail, listHidden: $listHidden, isLooking: $isLooking, isPushed: isPushed,
-                            panelIsDeep: trail.panel?.path.isEmpty == false, go: go, turnPanel: turnPanel
+                            panelIsDeep: trail.panel?.path.isEmpty == false, go: go, turnPanel: turnPanel, backToPanel: backToPanel
                         ) { main } panel: { panel(layout) }
                     }
                 }
@@ -271,11 +272,20 @@ struct Shell: View {
             PanelPane(
                 open: open, canExpand: layout.arrangement == .columns,
                 coversThread: !seen(in: layout).contains(.place), isWide: $panelWide,
-                showMessage: { showMessage(in: layout) }
+                showMessage: { showMessage(in: layout) },
+                openThread: { trail.opensFromPanel($0, isExpanded: panelWide) }
             ) { trail.back() }
             .environment(\.hasKeyboard, keyboard.isShown)
             .environment(\.isCovered, gateway.showsUsage != nil || !seen(in: layout).contains(.panel))
         }
+    }
+
+    private var toPanel: (() -> Void)? { trail.behind.isEmpty ? nil : { backToPanel() } }
+
+    private func backToPanel() {
+        Keyboard.dismiss()
+        panelWide = trail.behind.last?.isExpanded == true
+        withoutMoving { trail.backToPanel() }
     }
 
     private func turnPanel() {
@@ -329,7 +339,7 @@ struct Shell: View {
             Group {
                 switch trail.place {
                 case .thread(let thread):
-                    screen(of: thread)
+                    screen(of: thread, back: toPanel)
                 case .newThread:
                     NewThreadScreen { trail.go(to: .thread($0)) }
                 case .settings, .usage, .profiles, .profile, .devices, .device, .speech, .about, .credits, .licenses:
