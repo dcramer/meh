@@ -100,7 +100,7 @@ impl Turn {
             }
             is_free
         });
-        begins.then_some(Self(what))
+        begins.then(|| Self(what))
     }
 
     pub(crate) fn to_move(on: &str) -> Result<Self, GatewayError> {
@@ -697,6 +697,20 @@ mod tests {
         config.role = role(config.device);
         config.save(home).unwrap();
         config
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_move_thats_refused_leaves_the_one_going_on_alone() {
+        let first = Turn::to_move("atlas").unwrap();
+        for _ in 0..2 {
+            let refused = Turn::to_move("atlas").err().unwrap();
+            assert!(refused.to_string().contains("busy with another move"));
+        }
+        let mut update = std::pin::pin!(Turn::to_update());
+        let early = timeout(Duration::from_secs(1), &mut update).await;
+        assert!(early.is_err(), "an update began during a move");
+        drop(first);
+        update.await;
     }
 
     #[tokio::test(start_paused = true)]
