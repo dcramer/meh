@@ -988,6 +988,13 @@ impl Board {
         &self.drafts
     }
 
+    pub fn is_a_goal(&mut self, of: &Of, on: bool) -> bool {
+        let is_changed = self.drafts.is_a_goal(of, on, now_ms());
+        self.has_changed |= is_changed;
+        self.tells_unsaved_drafts();
+        is_changed
+    }
+
     pub fn types(&mut self, of: &Of, text: &str) -> bool {
         let is_changed = self.drafts.types(of, text, now_ms());
         self.has_changed |= is_changed;

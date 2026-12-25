@@ -1,4 +1,4 @@
-import type { Absent, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import type { Absent, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, withItsOwn, wokenBy } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
@@ -382,6 +382,17 @@ export function goesOn({ text, at_ms }: WakeUp, now: number): string {
   const when = at_ms === undefined ? "later" : `at ${clockOn(at_ms, now)}`;
   return `Carries on ${when}${text ? `: ${text}` : "."}`;
 }
+
+export function setAgo({ since_ms, turns }: Pick<Goal, "since_ms" | "turns">, now: number): string {
+  const set = `Set ${duration(now - since_ms)} ago.`;
+  return turns ? `${set} ${count(turns, "turn")} so far` : set;
+}
+
+const GOAL = /^\s*\/goal\s+(?=\S)/;
+
+export const setsGoal = (text: string) => GOAL.test(text);
+
+export const withoutCommand = (text: string) => text.replace(GOAL, "");
 
 export const waitingFor = (name: string) => `Waiting for ${name}`;
 

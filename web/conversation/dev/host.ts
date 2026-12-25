@@ -129,6 +129,16 @@ function received(message: Posted) {
     case "cancelWait":
       push({ kind: "wait_over", id: message.wait, end: "cancelled", note: "You stopped it waiting." });
       break;
+    case "editGoal":
+      push({ kind: "goal_edited", id: message.goal, text: message.text });
+      break;
+    case "resumeGoal":
+      push({ kind: "goal_resumed", id: message.goal });
+      push({ kind: "turn_started" });
+      break;
+    case "clearGoal":
+      push({ kind: "goal_over", id: message.goal, end: "cleared" });
+      break;
     case "bringMedia":
       bring(message);
       break;

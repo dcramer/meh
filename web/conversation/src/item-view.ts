@@ -121,7 +121,7 @@ export class LineView implements ItemView {
       case "model":
         return ["model", words.modelChanged(item.choice, profile, names)];
       case "note":
-        return [item.isDone ? "done" : "note", ...drawSaid(item.text, send), ...(item.by ? [" ", drawThread(item.by, send)] : [])];
+        return [item.mark ?? "note", ...drawSaid(item.text, send), ...(item.by ? [" ", drawThread(item.by, send)] : [])];
       case "waited":
         return [drawMark(item), ...drawSaid(item.text, send)];
       case "yourTurn":

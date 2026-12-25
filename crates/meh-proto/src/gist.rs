@@ -2,6 +2,7 @@ use crate::{
     brief,
     content::Block,
     event::{Step, StepKind, StepStatus},
+    goal,
 };
 
 const MOST: usize = 160;
@@ -25,6 +26,7 @@ fn title_from(content: &[Block]) -> String {
     let Some(line) = text else {
         return "New thread".to_owned();
     };
+    let line = goal::in_words(line);
     let end = line
         .match_indices(['.', '?', '!'])
         .map(|(at, _)| at + 1)

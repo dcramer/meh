@@ -53,6 +53,9 @@ export type Call =
   | { "call": "moveMessage", message: Id, before: Id | null }
   | { "call": "interrupt", messages: Array<Id>, keepsWhatRuns: boolean }
   | { "call": "cancelWait", wait: Id }
+  | { "call": "editGoal", goal: Id, text: string }
+  | { "call": "resumeGoal", goal: Id }
+  | { "call": "clearGoal", goal: Id }
   | { "call": "suggestion", suggestion: Id, act: SuggestionAct }
   | { "call": "changeLimit" }
   | { "call": "stopTask", task: string }
@@ -171,6 +174,8 @@ export type File = { mime: string, data: Data, size?: Size, thumbhash?: string, 
 export type FileChange = { path: string, added: number, removed: number };
 
 export type FrameOf = { "is": "card", at: BlockRef } | { "is": "model" };
+
+export type Goal = { id: Id, text: string, since_ms: number, turns: number, stuck: string | null };
 
 export type GoalEnd = "met" | "dropped" | "cleared" | "unknown";
 
@@ -344,7 +349,7 @@ export type StepKind = "read" | "edit" | "run" | "search" | "other";
 
 export type StepStatus = "running" | "done" | "failed";
 
-export type StuckBy = "blocked" | "no_progress" | "turn_limit" | "unknown";
+export type StuckBy = "blocked" | "no_progress" | "turn_limit" | "failed" | "unknown";
 
 export type SubthreadEnd = "finished" | "stopped" | "failed";
 
@@ -375,6 +380,7 @@ export type Summary = {
   is_about_to_start: boolean;
   asks_nothing: boolean;
   has_expired: boolean;
+  goal: Goal | null;
   background: Array<BackgroundTask>;
   waits: Array<Wait>;
   wake_ups: Array<WakeUp>;

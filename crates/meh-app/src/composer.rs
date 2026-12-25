@@ -446,7 +446,10 @@ impl Shell {
         let Some(listed) = hub.index.threads.get(&thread) else {
             return;
         };
-        let is_answer = listed.summary.question.is_some() && self.attached(cx).is_empty();
+        let of = Of::Thread(thread);
+        let is_goal = hub.drafts().would_set_a_goal(&of, &text);
+        let asks = listed.summary.question.is_some();
+        let is_answer = asks && !is_goal && self.attached(cx).is_empty();
         let project = listed.project;
         if is_answer {
             let replied = self.page.update(cx, |page, cx| {
@@ -573,8 +576,34 @@ impl Shell {
         });
     }
 
+    fn render_goal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let of = draft_of(self.at)?;
+        let hub = self.hub.read(cx);
+        let on = hub.drafts().is_goal(&of);
+        let thread = match self.at {
+            At::Thread(thread) => Some(thread),
+            _ => None,
+        };
+        if !on && !compose::offers_a_goal(&hub.index, self.worker(cx), thread) {
+            return None;
+        }
+        let tip = match on {
+            true => "This is the goal",
+            false => "Make this the goal",
+        };
+        let sets = cx.listener(move |shell, _, window, cx| {
+            let hub = shell.hub.clone();
+            hub.update(cx, |hub, cx| hub.is_a_goal(&of, !on, cx));
+            shell.composer.focus(window, cx);
+            cx.notify();
+        });
+        let button = ui::icon_toggle("goal", "target", tip, on, &self.holes, cx).on_click(sets);
+        Some(button.into_any_element())
+    }
+
     fn number_typed(&self, cx: &App) -> Option<usize> {
-        if !self.attached(cx).is_empty() {
+        let is_goal = draft_of(self.at).is_some_and(|of| self.hub.read(cx).drafts().is_goal(&of));
+        if is_goal || !self.attached(cx).is_empty() {
             return None;
         }
         let value = self.composer.field.read(cx).value();
@@ -1026,6 +1055,7 @@ impl Shell {
                     .children(self.render_chips(window, cx)),
             )
             .children(beside)
+            .children(self.render_goal(cx))
             .child(attach)
             .children(self.render_talk(cx))
             .child(main);

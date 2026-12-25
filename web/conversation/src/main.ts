@@ -351,6 +351,7 @@ function drawAside() {
   const isInATurn = turns.isReading || does === "running";
   const late = sending.filter((message) => waitsInTray(message) && !message.from).map(inTray);
   drawReason();
+  tray.aims(summary!.goal);
   const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
   if (now === drawnAside) return;
   drawnAside = now;

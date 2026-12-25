@@ -1540,6 +1540,12 @@ impl Actor {
                     None => self.reply(id, Err("That thread isn't there any more".into())),
                 };
             }
+            Ask::Goal { key, on } => {
+                if let Some(of) = Of::keyed(&key) {
+                    self.board.is_a_goal(&of, on);
+                    self.tell(writing::goal(&self.board, &of));
+                }
+            }
             Ask::Detach { key, file } => {
                 if let Some(of) = Of::keyed(&key) {
                     self.board.detaches(&of, file);
@@ -2355,13 +2361,13 @@ impl Actor {
         }
         let listed = self.board.index.threads.get(&thread);
         let asks = listed.is_some_and(|listed| listed.summary.question.is_some());
-        if files.is_empty() && asks {
+        let of = Of::Thread(thread);
+        if files.is_empty() && asks && !self.board.drafts().would_set_a_goal(&of, text) {
             let replied = self.page.reply(&self.board, text);
             self.you.is_written_in(thread);
             return self.reply(id, replied.map(|()| json!({"answered": true})));
         }
         self.you.is_written_in(thread);
-        let of = Of::Thread(thread);
         let written = match self.board.drafts().written(&of, text, files) {
             Ok(written) => written,
             Err(why) => return self.reply(id, Err(why)),

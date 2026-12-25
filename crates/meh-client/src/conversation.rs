@@ -1468,6 +1468,9 @@ impl<V: View> Conversation<V> {
             | Said::SendNow { .. }
             | Said::MoveMessage { .. }
             | Said::CancelWait { .. }
+            | Said::EditGoal { .. }
+            | Said::ResumeGoal { .. }
+            | Said::ClearGoal { .. }
             | Said::DismissQuestion { .. }
             | Said::Suggestion { .. }
             | Said::StopTask { .. } => {

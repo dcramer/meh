@@ -15,6 +15,7 @@ use meh_link::{
         profiles::SignedInAccount,
         projects::ProjectsThere,
         sign_ins::SignInTo,
+        threads::ThreadsThere,
         threads::{NEWEST, There},
         todos::{Todo, What},
         updates::{Of, Stage, Underway, UpdateState, Updating},
@@ -1640,6 +1641,10 @@ fn worker_info(
         projects: ProjectsThere {
             has: projects.clone(),
             ..ProjectsThere::default()
+        },
+        threads: ThreadsThere {
+            keeps_goals: true,
+            ..ThreadsThere::default()
         },
         ..WorkerInfo::default()
     }

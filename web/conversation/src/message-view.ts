@@ -7,7 +7,7 @@ import { type Item, type ItemOf, type Placed, answersOf, isFile, isPending, isPi
 import { MarkdownView, drawSaid } from "./markdown-view.ts";
 import { Stamp } from "./stamp.ts";
 import { fully } from "./time.ts";
-import { asks } from "./words.ts";
+import { asks, setsGoal, withoutCommand } from "./words.ts";
 
 const SHORT = { chars: 300, lines: 6 };
 const HIDES_AT_LEAST = { yours: 2, theirs: 60 };
@@ -28,6 +28,7 @@ export class MessageView implements ItemView {
   #key: string;
   #what: HTMLElement;
   #words = el("div", { class: "words" });
+  #goal: HTMLElement | null = null;
   #stamp: Stamp | null = null;
   #texts: MarkdownView[] = [];
   #rest: Tiles | null = null;
@@ -60,9 +61,19 @@ export class MessageView implements ItemView {
     return this.#when;
   }
 
+  #isGoal(is: boolean) {
+    if (is === (this.#goal !== null)) return;
+    this.#goal?.remove();
+    this.#goal = is ? el("p", { class: "sets-goal" }, icon("goal"), "Goal") : null;
+    if (this.#goal) this.#words.before(this.#goal);
+  }
+
   update(item: Item) {
     const { content, ...what } = item as ItemOf<"message" | "said" | "reply">;
-    const texts = textsOf(content);
+    const all = textsOf(content);
+    const isGoal = this.#whose === "yours" && !answersOf(item) && setsGoal(all[0] ?? "");
+    const texts = isGoal ? all.map((text, i) => (i ? text : withoutCommand(text))) : all;
+    this.#isGoal(isGoal);
     this.el.hidden = isPending(item);
     this.#said = this.el.hidden ? "" : texts.join("\n\n");
     this.#stamp?.show(what.at, this.#said);

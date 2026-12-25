@@ -1,6 +1,7 @@
 use crate::{attached, compose};
 use meh_proto::{
     content::Block,
+    goal,
     id::{DraftId, FileId, MessageId, QuestionId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,8 @@ pub struct Draft {
     changed_ms: u64,
     pub text: String,
     pub attached: Vec<Attached>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_goal: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     going: Vec<Going>,
 }
@@ -160,7 +163,15 @@ impl Draft {
             changed_ms: now_ms,
             text: String::new(),
             attached: vec![],
+            is_goal: false,
             going: vec![],
+        }
+    }
+
+    fn says(&self, text: &str) -> String {
+        match self.is_goal {
+            true => goal::put_to(text),
+            false => text.to_owned(),
         }
     }
 
@@ -169,7 +180,8 @@ impl Draft {
     }
 
     fn is_untouched(&self) -> bool {
-        self.text.is_empty() && self.attached.is_empty() && self.going.is_empty()
+        let has_nothing = self.text.is_empty() && self.attached.is_empty();
+        has_nothing && self.going.is_empty() && !self.is_goal
     }
 
     fn files(&self) -> impl Iterator<Item = &Attached> {
@@ -182,6 +194,7 @@ impl Draft {
         Self {
             text: sent.stays.clone(),
             attached: self.attached.iter().filter(stays).cloned().collect(),
+            is_goal: sent.leaves_the_goal,
             going: self.going.clone(),
             ..Self::new(self.of.clone(), now_ms)
         }
@@ -190,9 +203,13 @@ impl Draft {
     fn goes(&self, sent: &Origin) -> Going {
         let text = self.text.strip_suffix(&*sent.stays);
         let went = |file: &&Attached| sent.files.contains(&file.id);
+        let text = text.unwrap_or(&self.text).trim_end();
         Going {
             draft: self.id,
-            text: text.unwrap_or(&self.text).trim_end().to_owned(),
+            text: match sent.leaves_the_goal {
+                true => text.to_owned(),
+                false => self.says(text),
+            },
             attached: self.attached.iter().filter(went).cloned().collect(),
         }
     }
@@ -209,6 +226,8 @@ pub struct Origin {
     draft: DraftId,
     stays: String,
     files: Vec<FileId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    leaves_the_goal: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -333,6 +352,14 @@ impl Drafts {
         self.of(of).map_or(&[], |draft| &draft.attached)
     }
 
+    pub fn is_goal(&self, of: &Of) -> bool {
+        self.of(of).is_some_and(|draft| draft.is_goal)
+    }
+
+    pub fn would_set_a_goal(&self, of: &Of, text: &str) -> bool {
+        self.is_goal(of) || goal::in_words(text) != text
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&Of, &Draft)> {
         self.all.iter()
     }
@@ -375,6 +402,10 @@ impl Drafts {
 
     pub fn types(&mut self, of: &Of, text: &str, now_ms: u64) -> bool {
         self.change(of, now_ms, |draft| text.clone_into(&mut draft.text))
+    }
+
+    pub fn is_a_goal(&mut self, of: &Of, on: bool, now_ms: u64) -> bool {
+        self.change(of, now_ms, |draft| draft.is_goal = on)
     }
 
     pub fn attaches(&mut self, of: &Of, brought: Arrived, now_ms: u64) {
@@ -441,6 +472,7 @@ impl Drafts {
             draft: draft.id,
             stays,
             files: vec![],
+            leaves_the_goal: draft.is_goal,
         })
     }
 
@@ -477,13 +509,20 @@ impl Drafts {
         if blocks.len() != files.len() {
             return Err("a file you attached isn't there any more".into());
         }
+        let said = self
+            .of(of)
+            .map_or(text.to_owned(), |draft| draft.says(text));
+        if self.is_goal(of) && goal::in_words(&said) == said {
+            return Err("say what the goal is first".into());
+        }
         Ok(Written {
-            content: attached::with_text(blocks, text),
+            content: attached::with_text(blocks, &said),
             origin: self.of(of).map(|draft| Origin {
                 of: of.clone(),
                 draft: draft.id,
                 stays: compose::without(text, &draft.text),
                 files: files.to_vec(),
+                leaves_the_goal: false,
             }),
         })
     }

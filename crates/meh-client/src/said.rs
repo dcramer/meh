@@ -2,8 +2,9 @@ use crate::to_thread::ToThread;
 use meh_link::api::{
     HeldMessage, Hidden, ScreenRef, SuggestionAct,
     threads::{
-        ActOnSuggestion, BeginEdit, CancelWait, DismissQuestion, DontResume, EditMessage,
-        InterruptThread, LeaveEdit, MoveMessage, RemoveMessage, SendPaused, StopTask,
+        ActOnSuggestion, BeginEdit, CancelWait, ClearGoal, DismissQuestion, DontResume, EditGoal,
+        EditMessage, InterruptThread, LeaveEdit, MoveMessage, RemoveMessage, ResumeGoal,
+        SendPaused, StopTask,
     },
 };
 use meh_proto::{
@@ -134,6 +135,16 @@ pub enum Said {
     },
     CancelWait {
         wait: WaitId,
+    },
+    EditGoal {
+        goal: MessageId,
+        text: String,
+    },
+    ResumeGoal {
+        goal: MessageId,
+    },
+    ClearGoal {
+        goal: MessageId,
     },
     Suggestion {
         suggestion: SuggestionId,
@@ -285,6 +296,9 @@ impl Said {
             | Self::MoveMessage { .. }
             | Self::Interrupt { .. }
             | Self::CancelWait { .. }
+            | Self::EditGoal { .. }
+            | Self::ResumeGoal { .. }
+            | Self::ClearGoal { .. }
             | Self::Suggestion { .. }
             | Self::StopTask { .. }
             | Self::AskToFix { .. } => true,
@@ -399,6 +413,18 @@ impl Said {
             Self::CancelWait { wait } => {
                 let wait = *wait;
                 CancelWait { thread, wait }.into()
+            }
+            Self::EditGoal { goal, text } => {
+                let (goal, text) = (*goal, text.clone());
+                EditGoal { thread, goal, text }.into()
+            }
+            Self::ResumeGoal { goal } => {
+                let goal = *goal;
+                ResumeGoal { thread, goal }.into()
+            }
+            Self::ClearGoal { goal } => {
+                let goal = *goal;
+                ClearGoal { thread, goal }.into()
             }
             Self::DismissQuestion { question } => {
                 let question = *question;

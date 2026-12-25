@@ -517,3 +517,54 @@ fn a_note_on_a_screen_takes_its_words_and_brings_what_it_is_about() {
     assert_eq!(drafts.text(&Of::note(thread)), "");
     assert_eq!(drafts.iter().count(), 0);
 }
+
+#[test]
+fn a_draft_thats_a_goal_goes_as_one_also_after_a_crash_and_only_once() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    assert!(drafts.is_a_goal(&of, true, NOW));
+    drafts.types(&of, "All tests pass", NOW);
+    crashes(drafts);
+    let mut drafts = open(&home);
+    assert!(drafts.is_goal(&of));
+    for typed in ["All tests pass", "/goal All tests pass"] {
+        let written = drafts.written(&of, typed, &[]).unwrap();
+        assert_eq!(written.content, [Block::text("/goal All tests pass")]);
+    }
+    sends(&mut drafts, &of, "All tests pass", &[], true);
+    assert!(!drafts.is_goal(&of));
+    assert!(drafts.would_set_a_goal(&of, "/goal All tests pass"));
+    assert!(!drafts.would_set_a_goal(&of, "All tests pass"));
+}
+
+#[test]
+fn an_answer_that_comes_before_a_goal_leaves_it_one() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    drafts.is_a_goal(&of, true, NOW);
+    drafts.types(&of, "All tests pass", NOW);
+    drafts.puts_words_back(&of, "Yes", NOW);
+    let answer = drafts.typed(&of, "Yes");
+    drafts.takes(answer.clone(), false, NOW + 1);
+    assert_eq!(drafts.text(&of), "All tests pass");
+    assert!(drafts.is_goal(&of));
+    crashes(drafts);
+    let drafts = open_after(&home, None);
+    assert_eq!(drafts.text(&of), "Yes\n\nAll tests pass");
+    assert!(drafts.is_goal(&of));
+}
+
+#[test]
+fn a_file_alone_is_no_goal() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let of = a_thread();
+    let file = attach(&mut drafts, &of, "notes.md", b"# Notes");
+    assert!(drafts.written(&of, "", &[file]).is_ok());
+    drafts.is_a_goal(&of, true, NOW);
+    for nothing in ["", "/goal"] {
+        assert!(drafts.written(&of, nothing, &[file]).is_err());
+    }
+}

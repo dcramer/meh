@@ -94,6 +94,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let expired: Bool
     let question: Bool
     let stoppable: Bool
+    let offersGoal: Bool
     let marks: Marks?
     let asksToArchive: Question?
     let goesOutAtMs: UInt64?
@@ -421,6 +422,7 @@ final class Gateway {
     var answered: Set<String> = []
     var drafts: [String: String] = [:]
     private(set) var attached: [String: [Attached]] = [:]
+    private(set) var goals: Set<String> = []
     private var arriving: [String: Int] = [:]
     var dragged = 0
     var touched = 0
@@ -677,6 +679,16 @@ final class Gateway {
         }
     }
 
+    func offersGoal(_ key: String) -> Bool {
+        if goals.contains(key) { return true }
+        return key == Self.newThread ? start?.offersGoal == true : threads[key]?.offersGoal == true
+    }
+
+    func setGoal(_ key: String, _ on: Bool) {
+        if on { goals.insert(key) } else { goals.remove(key) }
+        tell(["ask": "goal", "key": key, "on": on])
+    }
+
     func detach(_ file: Attached, from key: String) {
         attached[key]?.removeAll { $0.id == file.id }
         tell(["ask": "detach", "key": key, "file": file.id])
@@ -838,10 +850,14 @@ final class Gateway {
             draftsSet = (said["set"] as? NSNumber)?.intValue ?? 0
             drafts = said["drafts"] as? [String: String] ?? [:]
             attached = (said["attached"] as? [String: Any] ?? [:]).mapValues(Attached.all)
+            goals = Set(said["goals"] as? [String] ?? [])
         case "put_back":
             changeDraft(said) { words, typed in Words.above(words, typed) }
         case "take":
             changeDraft(said) { words, typed in Words.without(words, typed) }
+        case "goal":
+            guard let key = said["key"] as? String else { return }
+            if said["on"] as? Bool == true { goals.insert(key) } else { goals.remove(key) }
         case "attached":
             guard let key = said["key"] as? String else { return }
             attached[key] = Attached.all(said["attached"])

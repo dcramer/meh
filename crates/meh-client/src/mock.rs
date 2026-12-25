@@ -55,13 +55,14 @@ use meh_link::{
         terminals::TerminalNews,
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
-            CancelWait, ChooseModel, CountExpiring, DeleteThread, DeleteThreads, DismissQuestion,
-            DontResume, EditMessage, EventList, ExpireThreads, Expiring, GetBlob, GetThread,
-            GetVersion, GiveSecret, InterruptThread, KeepNote, KeepThread, LeaveEdit, LeftAlone,
-            LetTrialRun, ListArchived, ListEvents, ListScreens, ListThings, ListTurns,
-            LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
-            RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused,
-            StartedThread, StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
+            CancelWait, ChooseModel, ClearGoal, CountExpiring, DeleteThread, DeleteThreads,
+            DismissQuestion, DontResume, EditGoal, EditMessage, EventList, ExpireThreads, Expiring,
+            GetBlob, GetThread, GetVersion, GiveSecret, InterruptThread, KeepNote, KeepThread,
+            LeaveEdit, LeftAlone, LetTrialRun, ListArchived, ListEvents, ListScreens, ListThings,
+            ListTurns, LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
+            RemoveMessage, RenameThread, RestoreThread, ResumeGoal, SearchThreads, SearchTitles,
+            SendMessage, SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThingPage,
+            ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -83,7 +84,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{Archived, Event, EventKind, TurnEnd, Usage},
-    gist,
+    gist, goal,
     id::{BlobId, DeviceId, MessageId, ThreadId},
     outline::{Turn, outline},
     pr::{PrCard, PrId},
@@ -939,7 +940,11 @@ impl Mock {
             }
             SendMessage::NAME => {
                 let SendMessage { id, content, .. } = parse(body)?;
+                let goal = goal::set_by(&content).map(str::to_owned);
                 self.says(thread, content, Some(id));
+                if let Some(text) = goal {
+                    self.append_event(thread, EventKind::GoalSet { id, text });
+                }
                 reply(&())
             }
             AnswerQuestion::NAME => {
@@ -972,6 +977,19 @@ impl Mock {
                     self.append_event(thread, dismissed);
                 }
                 self.isnt_unread(thread);
+                reply(&())
+            }
+            EditGoal::NAME | ResumeGoal::NAME | ClearGoal::NAME => {
+                let listed = self.lock().index.threads.get(&thread).cloned();
+                let summary = listed.ok_or_else(no_thread)?.summary;
+                let command = match name {
+                    EditGoal::NAME => parse::<EditGoal>(body)?.command(),
+                    ResumeGoal::NAME => parse::<ResumeGoal>(body)?.command(),
+                    _ => parse::<ClearGoal>(body)?.command(),
+                };
+                if let Some(event) = command.changes(&summary) {
+                    self.append_event(thread, event);
+                }
                 reply(&())
             }
             GiveSecret::NAME => {

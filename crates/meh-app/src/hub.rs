@@ -1058,6 +1058,12 @@ impl Hub {
         }
     }
 
+    pub fn is_a_goal(&mut self, of: &Of, on: bool, cx: &mut Context<Self>) {
+        if self.board.is_a_goal(of, on) {
+            cx.notify();
+        }
+    }
+
     pub fn types(&mut self, of: &Of, text: &str, cx: &mut Context<Self>) {
         let is_new = self.board.drafts().text(of) != text;
         if let Of::Thread(thread) = of

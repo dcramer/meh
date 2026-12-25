@@ -139,6 +139,7 @@ export const idle: Summary = {
   is_about_to_start: false,
   asks_nothing: false,
   has_expired: false,
+  goal: null,
   background: [], waits: [], wake_ups: [],
 };
 
@@ -154,6 +155,16 @@ export function summaryAfter(before: Summary, event: Event): Summary {
       const since = (id: string) => before.background.find((task) => task.id === id)?.since_ms ?? event.at_ms;
       return { ...now, background: event.tasks.map((task) => ({ since_ms: since(task.id), ...task })) };
     }
+    case "goal_set":
+      return { ...now, goal: { id: event.id, text: event.text, since_ms: event.at_ms, turns: 1, stuck: null } };
+    case "goal_edited":
+      return { ...now, goal: before.goal && { ...before.goal, text: event.text, stuck: null } };
+    case "goal_resumed":
+      return { ...now, goal: before.goal && { ...before.goal, stuck: null } };
+    case "goal_stuck":
+      return { ...now, goal: before.goal && { ...before.goal, stuck: event.note ?? "It can't get any further." } };
+    case "goal_over":
+      return { ...now, goal: null };
     case "waiting":
       return { ...now, waits: [...before.waits, event] };
     case "wait_over":
@@ -166,6 +177,8 @@ export function summaryAfter(before: Summary, event: Event): Summary {
       return now;
   }
 }
+
+const GOAL = "All checkout tests pass 20 times in a row, with nothing skipped";
 
 type Line = [minutesAgo: number, kind: EventKind];
 
@@ -720,6 +733,32 @@ export function scenes(now: number): Record<string, Scene> {
       [0.05, { kind: "user_message", id: "q2", device: DESK, queued: true, content: text("The billing thread renames “Plan” to “Subscription”. Use the new name.") }],
       [0.03, { kind: "user_message", id: "q3", device: PHONE, queued: true, content: [...text("It should look like this."), shot(2)] }],
       [0.02, { kind: "user_message", id: "q4", device: null, queued: true, content: text("From another thread: tests pass.") }],
+    ], now),
+
+    goal: scene("Flaky checkout tests", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text(`/goal ${GOAL}`) }],
+      [40, { kind: "goal_set", id: "m1", text: GOAL }],
+      [40, { kind: "turn_started" }],
+      [39, { kind: "agent_message", id: "m2", content: text("Three tests share one cart. I'll give each its own, then run the suite until it holds.") }],
+      [38, { kind: "plan", items: [{ text: "Find what makes them flaky", status: "done" }, { text: "Give each test its own cart", status: "doing" }, { text: "Run the suite 20 times", status: "pending" }] }],
+      [0.1, { kind: "step", id: "s1", action: "edit", subject: "/home/you/src/checkout/cart.test.ts", status: "running" }],
+    ], now),
+    goalStuck: scene("Flaky checkout tests", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text(`/goal ${GOAL}`) }],
+      [40, { kind: "goal_set", id: "m1", text: GOAL }],
+      [40, { kind: "turn_started" }],
+      [3, { kind: "agent_message", id: "m2", content: text("Every test has its own cart now, and 41 of 42 pass each time. The last one pays through Stripe's sandbox, and there's no key for it here.") }],
+      [2, { kind: "goal_stuck", id: "m1", why: "blocked", note: "Needs a Stripe test key" }],
+      [2, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+    goalMet: scene("Flaky checkout tests", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text(`/goal ${GOAL}`) }],
+      [40, { kind: "goal_set", id: "m1", text: GOAL }],
+      [40, { kind: "turn_started" }],
+      [30, { kind: "goal_edited", id: "m1", text: `${GOAL}, on Linux` }],
+      [3, { kind: "agent_message", id: "m2", content: text("The checkout suite holds now. Each test has its own cart, and none is skipped.") }],
+      [2, { kind: "goal_over", id: "m1", end: "met", note: "20 runs in a row, 42 of 42 passed in each." }],
+      [2, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
 
     starting: scene("Is this a bug?", [

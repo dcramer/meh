@@ -51,7 +51,7 @@ const ARCHIVED: Record<string, string> = {
 };
 
 const GOAL_OVER: Record<GoalEnd, string> = {
-  met: "Goal met.",
+  met: "**Goal met.**",
   dropped: "Goal dropped.",
   cleared: "You cleared the goal.",
   unknown: "The goal is over.",
@@ -308,10 +308,10 @@ export class Turns {
         else this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
         break;
       case "goal_edited":
-        this.#say({ key, is: "note", text: "You changed the goal." }, at, this.#between(seq));
+        this.#say({ key, is: "note", text: "You changed the goal.", mark: "goal" }, at, this.#between(seq));
         break;
       case "goal_over":
-        this.#say({ key, is: "note", text: [GOAL_OVER[event.end], event.note].filter(Boolean).join(" ") }, at, this.#between(seq));
+        this.#say({ key, is: "note", text: [GOAL_OVER[event.end], event.note].filter(Boolean).join(" "), mark: event.end === "met" ? "done" : "goal" }, at, this.#between(seq));
         break;
       case "asked": {
         const { id, question, choices, pick } = event;
@@ -477,7 +477,7 @@ export class Turns {
         this.#takeBack();
         this.showBehind([]);
         this.#endPause();
-        this.#say({ key, is: "note", text: event.by ? "Archived by" : `Archived${ARCHIVED[event.why] ?? ""}.`, by: event.by, isDone: event.why === "merged" }, at, this.#between(seq));
+        this.#say({ key, is: "note", text: event.by ? "Archived by" : `Archived${ARCHIVED[event.why] ?? ""}.`, by: event.by, ...(event.why === "merged" && { mark: "done" }) }, at, this.#between(seq));
         break;
       case "restored":
         this.#say({ key, is: "note", text: "Restored from the archive." }, at, this.#between(seq));

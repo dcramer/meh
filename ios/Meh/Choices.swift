@@ -85,6 +85,7 @@ struct StartChoices: Codable, Equatable, Sendable {
     let title: StartTitle?
     let lists: [ChoiceList]
     let notice: String?
+    let offersGoal: Bool
 }
 
 struct ThreadModels: Codable, Sendable {

@@ -18,7 +18,17 @@ impl Writing {
         let all = || drafts.iter().filter_map(|(of, _)| Some((of.key()?, of)));
         let typed: BTreeMap<_, _> = all().map(|(key, of)| (key, drafts.text(of))).collect();
         let attached: BTreeMap<_, _> = all().map(|(key, of)| (key, files(board, of))).collect();
-        json!({"heard": "drafts", "drafts": typed, "attached": attached, "set": self.set})
+        let goals: Vec<_> = all()
+            .filter(|(_, of)| drafts.is_goal(of))
+            .map(|(key, _)| key)
+            .collect();
+        json!({
+            "heard": "drafts",
+            "drafts": typed,
+            "attached": attached,
+            "goals": goals,
+            "set": self.set,
+        })
     }
 }
 
@@ -36,7 +46,11 @@ pub fn back(of: &Of, words: &str) -> Value {
     json!({"heard": "put_back", "key": of.key(), "words": words})
 }
 
-pub fn taken(board: &Board, of: &Of, words: &str) -> [Value; 2] {
+pub fn goal(board: &Board, of: &Of) -> Value {
+    json!({"heard": "goal", "key": of.key(), "on": board.drafts().is_goal(of)})
+}
+
+pub fn taken(board: &Board, of: &Of, words: &str) -> [Value; 3] {
     let take = json!({"heard": "take", "key": of.key(), "words": words});
-    [take, attached(board, of)]
+    [take, attached(board, of), goal(board, of)]
 }

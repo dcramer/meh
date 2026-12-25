@@ -291,7 +291,7 @@ test("a goal's changes and its end are lines of their own", () => {
   const lines = (...events: EventKind[]) => turnsOf(you("a"), started, ...events).last!.items.flatMap((item) => (item.is === "note" ? [item.text] : []));
   const set: EventKind = { kind: "goal_set", ...goal, text: "Tests pass" };
   assert.deepEqual(lines(set, { kind: "goal_edited", ...goal, text: "All tests pass" }), ["You changed the goal."]);
-  assert.deepEqual(lines(set, over("met", "All 12 pass.")), ["Goal met. All 12 pass."]);
+  assert.deepEqual(lines(set, over("met", "All 12 pass.")), ["**Goal met.** All 12 pass."]);
   assert.deepEqual(lines(set, over("cleared")), ["You cleared the goal."]);
 });
 
@@ -426,7 +426,7 @@ test("once a thread goes on, nothing says that it waited for you", () => {
   const before = [you("a"), started, said("m"), finished, yourTurn];
   assert.deepEqual(turnsOf(...before, you("b"), started, said("n"), finished).all.map((turn) => is(turn.items)), [["message", "said"], ["message", "said"]]);
   assert.deepEqual(is(turnsOf(...before, { kind: "archived", why: "merged" }).last!.items), ["note"]);
-  const isDone = (why: Archived) => turnsOf(...before, { kind: "archived", why }).last!.items.some((item) => item.is === "note" && item.isDone);
+  const isDone = (why: Archived) => turnsOf(...before, { kind: "archived", why }).last!.items.some((item) => item.is === "note" && item.mark === "done");
   const by = { thread: "p", title: "Parent" };
   const byAThread = turnsOf(...before, { kind: "archived", why: "by_thread", by }).last!.items;
   assert.deepEqual(only(byAThread, "note"), { ...only(byAThread, "note"), text: "Archived by", by });

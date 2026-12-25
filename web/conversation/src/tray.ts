@@ -1,9 +1,10 @@
 import { el, icon, iconButton, name, patch, setIcon } from "./dom.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { slide } from "./motion.ts";
-import type { Id, Tell } from "./proto.ts";
+import type { Goal, Id, Tell } from "./proto.ts";
 import { count } from "./time.ts";
 import { Drag } from "./tray/drag.ts";
+import { GoalRow } from "./tray/goal.ts";
 import { ReasonLine } from "./tray/reason.ts";
 import { Sheet, type Summary } from "./tray/sheet.ts";
 import { type Move, type Queued, type Unsent, moved, textOf } from "./turns.ts";
@@ -23,6 +24,8 @@ export class Tray {
   #moves: Move[] = [];
   #list = el("ul");
   #sheet: Sheet;
+  #goal: GoalRow | null = null;
+  #card = el("div", { class: "tray-card" });
   #isSendingNow = false;
   #does: Does = "idle";
   #drag: Drag;
@@ -45,21 +48,23 @@ export class Tray {
     this.el = el("section", { class: "tray", label: "Waiting to be sent", hidden: true });
     addEventListener("resize", () => {
       for (const row of this.#rows.values()) row.fit();
+      this.#goal?.fit();
       this.#edited?.el.scrollIntoView({ block: "nearest" });
     });
   }
 
   get hasSheetOpen(): boolean {
-    return this.#sheet.isOpen;
+    return this.#sheet.drawer.isOpen || !!this.#goal?.drawer?.isOpen;
   }
 
   get isBusy(): boolean {
-    return this.#drag.isOn || this.#sheet.isOpen || this.#edited !== undefined;
+    return this.#drag.isOn || this.#sheet.drawer.isOpen || !!this.#goal?.isBusy || this.#edited !== undefined;
   }
 
   cancel() {
     if (this.#drag.isOn) this.#drag.cancel();
-    else if (this.#sheet.isOpen) this.#closeSheet();
+    else if (this.#sheet.drawer.isOpen) this.#closeSheet();
+    else if (this.#goal?.isBusy) this.#goal.cancel();
     else this.#edited?.cancel();
   }
 
@@ -76,6 +81,7 @@ export class Tray {
   get #isOneLine(): boolean {
     return !this.#enterSends();
   }
+
 
   update(queue: readonly Queued[], agent: string, does: Does) {
     const isSame = queue.length === this.#queue.length && queue.every(({ id, seq }, i) => id === this.#queue[i]!.id && seq === this.#queue[i]!.seq);
@@ -110,6 +116,16 @@ export class Tray {
     this.#show();
   }
 
+  aims(goal: Goal | null) {
+    if (goal && !this.#goal) {
+      this.#goal = new GoalRow(this.#send, this.#isOneLine, () => this.#rowChanged());
+      const { drawer, el } = this.#goal;
+      this.#card.prepend(el);
+      if (drawer) this.#card.append(drawer.away, drawer.el);
+    }
+    this.#goal?.show(goal);
+  }
+
   explains(reason: Reason | null) {
     this.#reason.show(reason);
     this.#explained = reason?.who ?? null;
@@ -122,6 +138,7 @@ export class Tray {
     this.#rows.clear();
     this.#queue = this.#moves = [];
     this.#list.replaceChildren();
+    this.#goal?.show(null);
     this.#show();
   }
 
@@ -149,7 +166,7 @@ export class Tray {
     this.#drag.cancel();
     for (const row of this.#rows.values()) row.finish();
     this.#clearPicked();
-    this.#sheet.close();
+    this.#sheet.drawer.close();
     this.#show();
   }
 
@@ -170,12 +187,15 @@ export class Tray {
     const visible = [...this.#list.children]
       .map((node) => [...this.#rows.values()].find((row) => row.el === node))
       .filter((row): row is TrayRow => row !== undefined && !row.el.hidden);
-    const isEmpty = visible.length === 0;
-    if (!this.el.firstChild) this.el.append(this.#reason.el, el("div", { class: "tray-card" }, ...(this.#isOneLine ? [this.#sheet.line, this.#sheet.away, this.#sheet.el] : [this.#list])));
-    if (isEmpty) this.#sheet.close();
-    else this.#sheet.show(summaryOf(visible));
-    if (this.#isOneLine && visible.some((row) => row.isEditing)) this.#sheet.open();
-    const goes = !isEmpty && this.#going.length > 0;
+    const isEmpty = visible.length === 0 && !this.#goal?.isShown;
+    if (!this.el.firstChild) {
+      const { line, drawer } = this.#sheet;
+      this.#card.append(...(this.#isOneLine ? [line, drawer.away, drawer.el] : [this.#list]));
+      this.el.append(this.#reason.el, this.#card);
+    }
+    this.#sheet.show(visible.length ? summaryOf(visible) : null);
+    if (this.#isOneLine && visible.some((row) => row.isEditing)) this.#sheet.drawer.open();
+    const goes = visible.length > 0 && this.#going.length > 0;
     this.el.hidden = isEmpty && this.#reason.el.hidden;
     this.el.classList.toggle("alone", isEmpty);
     const told = `${isEmpty} ${goes}`;

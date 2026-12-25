@@ -490,6 +490,13 @@ pub fn signs_in_on(
     }
 }
 
+pub fn offers_a_goal(index: &Index, worker: Option<DeviceId>, thread: Option<ThreadId>) -> bool {
+    let info = worker.and_then(|worker| index.workers.get(&worker));
+    let listed = thread.and_then(|thread| index.threads.get(&thread));
+    let has_one = listed.is_some_and(|listed| listed.summary.goal.is_some());
+    info.is_some_and(|info| info.threads.keeps_goals) && !has_one
+}
+
 pub fn notice(index: &Index, project: ProjectId, start: &Start, now: u64) -> Option<String> {
     let on = start.on.as_ref()?;
     let project_name = crate::project_name(index, project);

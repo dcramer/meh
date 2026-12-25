@@ -12,6 +12,7 @@ struct TypeBox<Act: View>: View {
     var body: some View {
         OneOrMoreLines(line: MessageField.line, talkSize: talkSize) {
             MessageField(draft: draft, prompt: prompt, most: most, skills: skills)
+            GoalButton(draft: draft)
             AttachButton(draft: draft)
             act
         }
@@ -19,6 +20,33 @@ struct TypeBox<Act: View>: View {
             RoundedRectangle(cornerRadius: talkSize.height / 2)
                 .fill(look.raise)
                 .onTapGesture { skills.focus() }
+        }
+    }
+}
+
+private struct GoalButton: View {
+    let draft: String
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var isOn: Bool { gateway.goals.contains(draft) }
+    private var name: String { isOn ? "This is the goal" : "Make this the goal" }
+
+    var body: some View {
+        if gateway.offersGoal(draft) {
+            Button { gateway.setGoal(draft, !isOn) } label: {
+                Icon(name: "target", size: Size.iconAlone)
+                    .foregroundStyle(isOn ? look.text : look.quiet)
+                    .frame(width: Size.row, height: Size.row)
+                    .background {
+                        if isOn { RoundedRectangle(cornerRadius: Rounded.control).fill(look.pick).frame(width: 30, height: 30) }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+            .named(name)
         }
     }
 }
@@ -51,12 +79,12 @@ private struct OneOrMoreLines: SwiftUI.Layout {
         let top = its.isTall ? above : (bounds.height - its.text.height) / 2
         subviews[0].place(at: CGPoint(x: bounds.minX + Self.beside, y: bounds.minY + top), proposal: .init(its.text))
         let bottom = bounds.maxY - talkSize.around
-        var right = bounds.maxX - talkSize.around
+        var (left, right) = (bounds.minX + talkSize.around, bounds.maxX - talkSize.around)
         for (at, size) in its.buttons.enumerated().reversed() {
-            let isAttach = at == 0 && its.isTall
-            let x = isAttach ? bounds.minX + talkSize.around : right - size.width
+            let isOnTheLeft = its.isTall && at < its.buttons.count - 1
+            let x = isOnTheLeft ? left : right - size.width
             subviews[at + 1].place(at: CGPoint(x: x, y: bottom), anchor: .bottomLeading, proposal: .init(size))
-            right -= size.width
+            if isOnTheLeft { left += size.width } else { right -= size.width }
         }
     }
 

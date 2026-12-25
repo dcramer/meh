@@ -39,6 +39,12 @@ fun TypeBox(
     Layout(
         content = {
             MessageField(gateway, draft, project, prompt, most, drawn, skillsAbove, focus)
+            if (gateway.offersGoal(draft)) {
+                val isOn = gateway.goals[draft] == true
+                IconButton("target", if (isOn) "This is the goal" else "Make this the goal", isOn) {
+                    gateway.setGoal(draft, !isOn)
+                }
+            }
             AttachButton(gateway, draft)
             act()
         },
@@ -49,12 +55,13 @@ fun TypeBox(
                     keyboard?.show()
                 }
             }
-    ) { (field, attach, button), space ->
-        val attaches = attach.measure(Constraints())
-        val acts = button.measure(Constraints())
+    ) { all, space ->
+        val field = all.first()
+        val beforeActs = all.subList(1, all.size - 1).map { it.measure(Constraints()) }
+        val acts = all.last().measure(Constraints())
         val edge = talkSize.around.roundToPx()
         val left = beside.roundToPx()
-        val oneLine = (space.maxWidth - left - edge - attaches.width - acts.width).coerceAtLeast(1)
+        val oneLine = (space.maxWidth - left - edge - beforeActs.sumOf { it.width } - acts.width).coerceAtLeast(1)
         val written = text.measure(drawn.text, Type.reading, constraints = Constraints(maxWidth = oneLine))
         val oneHigh = ceil(written.getLineBottom(0)).toInt()
         val top = ((talkSize.height - line) / 2).roundToPx()
@@ -72,7 +79,12 @@ fun TypeBox(
             words.place(left, if (isTall) top else (height - words.height) / 2)
             val right = space.maxWidth - edge - acts.width
             acts.place(right, height - edge - acts.height)
-            attaches.place(if (isTall) edge else right - attaches.width, height - edge - attaches.height)
+            var x = if (isTall) edge else right
+            for (one in beforeActs.reversed()) {
+                if (!isTall) x -= one.width
+                one.place(x, height - edge - one.height)
+                if (isTall) x += one.width
+            }
         }
     }
 }

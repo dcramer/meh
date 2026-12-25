@@ -1,6 +1,7 @@
 use crate::{last::Last, profiles, sign_ins, todos, usage};
 use meh_client::{
     board::Board,
+    compose,
     devices::{self, Shows},
     extensions::Pages,
     notifications::{self, History, Line, Security},
@@ -270,6 +271,7 @@ pub fn build(
                     "expired": summary.has_expired(),
                     "question": summary.question.is_some(),
                     "stoppable": listed.status.can_stop,
+                    "offers_goal": compose::offers_a_goal(index, Some(listed.worker), Some(*id)),
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
                     "goes_out_at_ms": listed.status.your_message_goes_out_ms,

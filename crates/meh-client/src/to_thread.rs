@@ -2,9 +2,10 @@ use crate::link::{Asked, Link};
 use meh_link::api::{
     threads::{
         ActOnSuggestion, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait, ChooseModel,
-        DeleteThread, DismissQuestion, DontResume, EditMessage, InterruptThread, KeepNote,
-        KeepThread, LeaveEdit, LetTrialRun, MarkUnread, MoveMessage, PinThread, ReadThread,
-        RemoveMessage, RenameThread, RestoreThread, SendPaused, StopTask, StopThread, StopTrial,
+        ClearGoal, DeleteThread, DismissQuestion, DontResume, EditGoal, EditMessage,
+        InterruptThread, KeepNote, KeepThread, LeaveEdit, LetTrialRun, MarkUnread, MoveMessage,
+        PinThread, ReadThread, RemoveMessage, RenameThread, RestoreThread, ResumeGoal, SendPaused,
+        StopTask, StopThread, StopTrial,
     },
     whats_new::SeeInPanel,
 };
@@ -60,6 +61,9 @@ to_thread!(
     InterruptThread,
     StopTask,
     CancelWait,
+    EditGoal,
+    ResumeGoal,
+    ClearGoal,
     AnswerQuestion,
     DismissQuestion,
     ActOnSuggestion,
@@ -93,6 +97,9 @@ impl ToThread {
             | Self::DeleteThread(_)
             | Self::KeepNote(_)
             | Self::CancelWait(_)
+            | Self::EditGoal(_)
+            | Self::ResumeGoal(_)
+            | Self::ClearGoal(_)
             | Self::DismissQuestion(_)
             | Self::DontResume(_)
             | Self::LetTrialRun(_)
