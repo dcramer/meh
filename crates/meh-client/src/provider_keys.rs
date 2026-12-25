@@ -252,7 +252,10 @@ pub fn add_credit(state: &State, key: KeyId) -> Option<String> {
 pub fn credit(left: CreditLeft) -> String {
     match left.usd_cents {
         ..=0 => "No credit left".to_owned(),
-        cents => format!("${}.{:02} left", cents / 100, cents % 100),
+        cents => format!(
+            "{} left",
+            formatting::dollars(cents.unsigned_abs() * 10_000)
+        ),
     }
 }
 
