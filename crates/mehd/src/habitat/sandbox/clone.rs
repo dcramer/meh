@@ -3,7 +3,7 @@ use super::{
     store::tips,
 };
 use crate::{
-    git::{GitError, Result, commit_at, exact, git, git_bytes, run, without_settings},
+    git::{GitError, Result, commit_at, git, git_bytes, run, without_settings},
     habitat::worktree::{
         StagedDeletion, Worktree, came_home, free_spot, kept, own_branch, stage_for_deletion,
         update_saved_head,
@@ -39,7 +39,7 @@ pub fn create(new: &New) -> Result<Worktree> {
             let tree = free_spot(new.repo, new.root, new.title, new.from)?;
             let refs = [own_branch(&tree.branch), came_home(&tree.branch)];
             let refs = refs.map(|name| format!("create {name}\0{}\0", tree.base));
-            change_refs(exact(), new.repo, &refs)?;
+            change_refs(new.repo, &refs)?;
             fs::create_dir_all(&tree.path)?;
             Ok::<_, GitError>(tree)
         })
@@ -49,7 +49,7 @@ pub fn create(new: &New) -> Result<Worktree> {
         let _ = fs::remove_dir_all(new.git);
         let refs = [own_branch(&tree.branch), came_home(&tree.branch)];
         let refs = refs.map(|name| format!("delete {name}\0{}\0", tree.base));
-        let _ = change_refs(exact(), new.repo, &refs);
+        let _ = change_refs(new.repo, &refs);
     })?;
     Ok(tree)
 }
@@ -115,7 +115,7 @@ pub fn rename(repo: &Path, from: &str, to: &str) -> Result<()> {
             changes.push(format!("create {}\0{at}\0", name(to)));
             changes.push(format!("delete {}\0{at}\0", name(from)));
         }
-        change_refs(exact(), repo, &changes)
+        change_refs(repo, &changes)
     })
 }
 

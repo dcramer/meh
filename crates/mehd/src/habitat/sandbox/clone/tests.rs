@@ -148,7 +148,7 @@ fn taking_the_files_away_follows_no_link_that_an_agent_left() {
     fs::write(keeps.join("file"), "x").unwrap();
     for title in ["inside", "instead"] {
         let room = project.room(title, "main");
-        let ran = room.plants_programs("ran");
+        let ran = room.plants_programs();
         let path = &room.tree.path;
         if title == "instead" {
             fs::remove_dir_all(path).unwrap();

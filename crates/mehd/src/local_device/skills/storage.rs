@@ -1,5 +1,8 @@
 use crate::{habitat::delete, repository::is_not_there};
-use meh_daemon_common::packs::{Saved, copy::Copy};
+use meh_daemon_common::{
+    packs::{Saved, copy::Copy},
+    private::write_atomically,
+};
 use meh_link::api::mismatches::{MOST_FILES, Was};
 use similar::{ChangeTag, TextDiff};
 use std::{
@@ -27,17 +30,6 @@ fn lock_storage() -> MutexGuard<'static, ()> {
     STORAGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn write_atomic(place: &Path, content: &[u8], mode: u32) -> io::Result<()> {
-    let coming = place.with_file_name(format!("{:x}.{TEMP_SUFFIX}", rand::random::<u64>()));
-    let written = fs::write(&coming, content)
-        .and_then(|()| fs::set_permissions(&coming, fs::Permissions::from_mode(mode)))
-        .and_then(|()| fs::rename(&coming, place));
-    if written.is_err() {
-        let _ = fs::remove_file(&coming);
-    }
-    written
-}
-
 pub struct SkillArchiveCache(PathBuf);
 
 impl SkillArchiveCache {
@@ -62,7 +54,7 @@ impl SkillArchiveCache {
     pub fn store(&self, sum: &str, sent: &[u8]) -> io::Result<Copy> {
         let copy = Copy::read(sent, sum)?;
         let _alone = lock_storage();
-        write_atomic(&self.0.join(sum), sent, READ_ONLY_MODE)?;
+        write_atomically(&self.0.join(sum), sent, READ_ONLY_MODE)?;
         Ok(copy)
     }
 
@@ -540,7 +532,7 @@ mod tests {
         assert!(cache.store(&other, &sent).is_err());
         assert_eq!(cache.store(&sum, &sent).unwrap(), its);
         assert_eq!(cache.read(&sum), Saved::AsItWas(its.clone()));
-        write_atomic(&place.join(&sum), b"Else.", READ_ONLY_MODE).unwrap();
+        write_atomically(&place.join(&sum), b"Else.", READ_ONLY_MODE).unwrap();
         assert_eq!(cache.read(&sum), Saved::Differs);
         cache.store(&sum, &sent).unwrap();
 

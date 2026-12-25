@@ -71,26 +71,19 @@ const INSTALL_COMMANDS: [(&str, &str); 4] = [
     ("/usr/bin/zypper", "sudo zypper install -y bubblewrap"),
 ];
 
-#[derive(Clone, Copy)]
-enum MissingRequirement {
-    Binary,
-    UsernsPermission,
+fn lacks_userns_permission() -> WhyNot {
+    WhyNot {
+        why: "Run this there once. It needs your password".to_owned(),
+        command: Some(APPARMOR_FIX_COMMAND.to_owned()),
+    }
 }
 
-fn missing_requirement_reason(missing: MissingRequirement) -> WhyNot {
-    match missing {
-        MissingRequirement::UsernsPermission => WhyNot {
-            why: "Run this there once. It needs your password".to_owned(),
-            command: Some(APPARMOR_FIX_COMMAND.to_owned()),
-        },
-        MissingRequirement::Binary => {
-            let mut installers = INSTALL_COMMANDS.iter();
-            let installer = installers.find(|(bin, _)| Path::new(bin).exists());
-            WhyNot {
-                why: "It needs bubblewrap, which installs with your password".to_owned(),
-                command: installer.map(|(_, command)| (*command).to_owned()),
-            }
-        }
+fn lacks_bubblewrap_binary() -> WhyNot {
+    let mut installers = INSTALL_COMMANDS.iter();
+    let installer = installers.find(|(bin, _)| Path::new(bin).exists());
+    WhyNot {
+        why: "It needs bubblewrap, which installs with your password".to_owned(),
+        command: installer.map(|(_, command)| (*command).to_owned()),
     }
 }
 
@@ -342,8 +335,7 @@ impl IsolationBackend for Bubblewrap {
             let output = meh_telemetry::blocking(probe).await;
             let output = output.map_err(|error| WhyNot::from(error.to_string()))?;
             let output = output.ok_or("bubblewrap doesn't answer")?;
-            let output =
-                output.map_err(|_| missing_requirement_reason(MissingRequirement::Binary))?;
+            let output = output.map_err(|_| lacks_bubblewrap_binary())?;
             if output.status.code().is_none() {
                 return Err("bubblewrap doesn't answer".into());
             }
@@ -353,7 +345,7 @@ impl IsolationBackend for Bubblewrap {
             let restricted =
                 fs::read_to_string(APPARMOR_USERNS_SYSCTL).is_ok_and(|val| val.trim() == "1");
             Err(match restricted {
-                true => missing_requirement_reason(MissingRequirement::UsernsPermission),
+                true => lacks_userns_permission(),
                 false => {
                     let stderr = String::from_utf8_lossy(&output.stderr);
                     format!("Bubblewrap can't make one: {}", stderr.trim()).into()

@@ -1,11 +1,8 @@
 use super::{IDLE_TIMEOUT, ProxyState, Target};
-use crate::commands::proxy::HOP_BY_HOP;
+use crate::commands::proxy::remove_hop_by_hop;
 use axum::{
     body::Body,
-    http::{
-        HeaderMap, Request, StatusCode, Uri,
-        header::{CONNECTION, TE, TRAILER, UPGRADE},
-    },
+    http::{Request, StatusCode, Uri},
     response::Response,
 };
 use hyper::{
@@ -22,19 +19,6 @@ async fn open_http1_client(upstream: TcpStream) -> hyper::Result<SendRequest<Inc
     Ok(sender)
 }
 
-fn strip_hop_by_hop_headers(headers: &mut HeaderMap) {
-    let connection_tokens = headers.get_all(CONNECTION).iter();
-    let connection_tokens = connection_tokens.filter_map(|value| value.to_str().ok());
-    let connection_tokens = connection_tokens.flat_map(|value| value.split(','));
-    let custom: Vec<_> = connection_tokens
-        .filter_map(|name| name.trim().parse().ok())
-        .collect();
-    let all = custom.into_iter().chain(HOP_BY_HOP);
-    for name in all.chain([TE, TRAILER, UPGRADE]) {
-        headers.remove(name);
-    }
-}
-
 impl ProxyState {
     pub async fn forward_http_request(
         &self,
@@ -47,7 +31,7 @@ impl ProxyState {
         };
         let path = request.uri().path_and_query();
         *request.uri_mut() = path.map_or_else(|| Uri::from_static("/"), |path| path.clone().into());
-        strip_hop_by_hop_headers(request.headers_mut());
+        remove_hop_by_hop(request.headers_mut());
         let forward = async {
             open_http1_client(upstream)
                 .await?
@@ -56,7 +40,7 @@ impl ProxyState {
         };
         let why = match timeout(IDLE_TIMEOUT, forward).await {
             Ok(Ok(mut response)) => {
-                strip_hop_by_hop_headers(response.headers_mut());
+                remove_hop_by_hop(response.headers_mut());
                 return response.map(Body::new);
             }
             Ok(Err(why)) => why.to_string(),

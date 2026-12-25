@@ -183,10 +183,6 @@ impl SandboxLayout {
 
     pub fn create_dirs(&self) -> io::Result<()> {
         let dirs = [
-            self.0.clone(),
-            self.inside_dir(),
-            self.outside_dir(),
-            self.home_dir(),
             self.agent_dir(),
             self.cache_dir(),
             self.tmp_dir(),

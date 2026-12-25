@@ -167,11 +167,11 @@ fn copy(store: &Path, repo: &Path, there: &There) -> Result<()> {
     }
     let gone = now.keys().filter(|name| !there.refs.contains_key(*name));
     let gone: Vec<_> = gone.map(|name| format!("delete {name}\0\0")).collect();
-    change_refs(exact(), store, &gone)?;
+    change_refs(store, &gone)?;
     let new = changed
         .iter()
         .map(|(name, id)| format!("update {name}\0{id}\0\0"));
-    change_refs(exact(), store, &new.collect::<Vec<_>>())?;
+    change_refs(store, &new.collect::<Vec<_>>())?;
     if let Some(main) = &there.main {
         git(store, ["symbolic-ref", "HEAD", main])?;
     }

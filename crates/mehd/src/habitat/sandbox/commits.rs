@@ -3,10 +3,7 @@ use super::{
     store::{ask_the_remote, tips},
 };
 use crate::{
-    git::{
-        self, GitError, commit_at, exact, git, git_within, is_full_id, limited, run,
-        without_settings,
-    },
+    git::{self, GitError, commit_at, git, git_within, is_full_id, limited, run, without_settings},
     git_proxy::GitProxy,
     habitat::worktree::{came_home, own_branch, where_it_ended},
     repository::{PUSHED, descends, fetch, one_at_a_time},
@@ -72,7 +69,7 @@ pub fn take_in_beside(store: &Path, repo: &Path, branch: &str, packed: &Packed) 
         let mut made = Ok(());
         for at in 1..=MOST_NAMES_TRIED {
             let name = own_branch(&format!("{branch}-sandbox-{at}"));
-            made = change_refs(exact(), repo, &[format!("create {name}\0{commit}\0")]);
+            made = change_refs(repo, &[format!("create {name}\0{commit}\0")]);
             if made.is_ok() {
                 break;
             }
@@ -158,7 +155,7 @@ fn move_branch(repo: &Path, branch: &str, was: &str, commit: &str) -> Result<()>
         None => format!("create {own}\0{commit}\0"),
     };
     let home = format!("update {home}\0{commit}\0{was}\0");
-    Ok(change_refs(exact(), repo, &[branch, home])?)
+    Ok(change_refs(repo, &[branch, home])?)
 }
 
 pub fn pack_for_a_room(store: &Path, repo: &Path, branch: &str) -> Result<Packed> {
@@ -182,8 +179,7 @@ pub fn was_pushed(
         git(repo, ["update-ref", "-d", &known])?;
         return Ok(None);
     };
-    let is_here = || git(repo, ["cat-file", "-e", commit]).is_ok();
-    if !is_here() {
+    if git(repo, ["cat-file", "-e", commit]).is_err() {
         fetch(repo, git_proxy)?;
     }
     git(repo, ["update-ref", "-m", PUSHED, &known, commit])?;

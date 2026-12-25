@@ -1,8 +1,8 @@
 use super::guard::SANDBOX_EXEC_BIN;
 use crate::timed_command::answer_within;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use meh_daemon_common::packs;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     process::Command,
@@ -75,8 +75,7 @@ fn parse_tls_anchor_hashes(anchors_json: &str) -> serde_json::Result<BTreeSet<St
 fn cert_sha256_hex(pem_body: &str) -> Option<String> {
     let b64: String = pem_body.split_whitespace().collect();
     let der = STANDARD.decode(b64).ok()?;
-    let digest = Sha256::digest(der);
-    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    Some(packs::sum_of(&der))
 }
 
 fn filter_pem_certificates(trusted_hashes: &BTreeSet<String>, pem_bundle: &str) -> String {

@@ -1,6 +1,5 @@
 use super::{
     PreparedSeatbelt, Seatbelt, guard::SANDBOX_EXEC_BIN, port_block::BLOCK_SIZE, processes,
-    setup::write_atomic,
 };
 use crate::{
     habitat::sandbox::{
@@ -10,7 +9,7 @@ use crate::{
     processes::Environment,
     timed_command::answer_within,
 };
-use meh_daemon_common::temp_dir::TempDir;
+use meh_daemon_common::{private::write_atomically, temp_dir::TempDir};
 use meh_proto::id::ThreadId;
 use std::{
     fs,
@@ -57,7 +56,7 @@ impl Seatbelt {
             guard, environment, ..
         } = &prepared;
         let probe_bin = spec.layout.shared_dir().join("tries");
-        write_atomic(&probe_bin, meh_mac_room::SANDBOX_PROBE, 0o755).map_err(err_string)?;
+        write_atomically(&probe_bin, meh_mac_room::SANDBOX_PROBE, 0o755).map_err(err_string)?;
         let job = format!("{}.job", guard.name);
         let mut command = Command::new(SANDBOX_EXEC_BIN);
         command

@@ -13,7 +13,8 @@ use axum::{
         HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode,
         header::{
             AUTHORIZATION, CONNECTION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HOST, LINK,
-            LOCATION, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, TRANSFER_ENCODING,
+            LOCATION, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, TE, TRAILER, TRANSFER_ENCODING,
+            UPGRADE,
         },
     },
 };
@@ -56,13 +57,24 @@ const BASE64_DECODER: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::Indifferent)
         .with_decode_allow_trailing_bits(true),
 );
-pub const HOP_BY_HOP: [HeaderName; 5] = [
+const HOP_BY_HOP: [HeaderName; 5] = [
     CONNECTION,
     PROXY_AUTHORIZATION,
     TRANSFER_ENCODING,
     HeaderName::from_static("keep-alive"),
     HeaderName::from_static("proxy-connection"),
 ];
+
+pub fn remove_hop_by_hop(headers: &mut HeaderMap) {
+    let named = headers.get_all(CONNECTION).iter();
+    let named = named.filter_map(|its| its.to_str().ok());
+    let named = named.flat_map(|its| its.split(','));
+    let named: Vec<_> = named.filter_map(|its| its.trim().parse().ok()).collect();
+    let all = named.into_iter().chain(HOP_BY_HOP);
+    for name in all.chain([TE, TRAILER, UPGRADE]) {
+        headers.remove(name);
+    }
+}
 
 pub struct ProxyConfig {
     pub request_target: CommandProxyRequest,
@@ -408,9 +420,7 @@ impl CommandProxy {
         };
         let response = gateway_client.send_to_service(request).await;
         let (mut parts, body) = response.into_parts();
-        HOP_BY_HOP
-            .iter()
-            .for_each(|name| drop(parts.headers.remove(name)));
+        remove_hop_by_hop(&mut parts.headers);
         if parts.headers.remove(FROM_THE_SERVICE).is_none() {
             let why = axum::body::to_bytes(body, usize::MAX).await;
             let why = String::from_utf8_lossy(&why.unwrap_or_default())
@@ -449,9 +459,7 @@ impl CommandProxy {
                     upstream_response.status(),
                     upstream_response.headers().clone(),
                 );
-                HOP_BY_HOP
-                    .iter()
-                    .for_each(|name| drop(headers.remove(name)));
+                remove_hop_by_hop(&mut headers);
                 let mut response =
                     Response::new(Body::from_stream(upstream_response.bytes_stream()));
                 (*response.status_mut(), *response.headers_mut()) = (status, headers);

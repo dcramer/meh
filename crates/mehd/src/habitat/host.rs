@@ -225,16 +225,13 @@ impl Habitat for Host {
 
 fn push(tree: &Worktree, git_proxy: Option<&GitProxy>) -> git::Result<Pushed> {
     let with = worktree::push(tree, git_proxy)?;
-    let on_github = |remote| github_repository(&repository::remote_called(&tree.path, remote)?);
     let new_at = match with {
         PushedWith::TheComputersGit { new_at } => new_at,
         PushedWith::SignIn => Vec::new(),
     };
-    let new_at = new_at.iter().filter_map(|to| github_repository(to));
-    Ok(Pushed {
-        without_the_gateway: new_at.collect(),
-        branch: tree.branch.clone(),
-        origin: on_github("origin"),
-        upstream: on_github("upstream"),
-    })
+    let new_at = new_at
+        .iter()
+        .filter_map(|to| github_repository(to))
+        .collect();
+    Ok(Pushed::new(&tree.path, tree.branch.clone(), new_at))
 }

@@ -1,6 +1,6 @@
 use super::{port_block, processes};
 use crate::habitat::sandbox::layout::SandboxLayout;
-use meh_daemon_common::ports;
+use meh_daemon_common::{ports, private::write_atomically};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -45,10 +45,8 @@ impl SeatbeltState {
     }
 
     fn save(self, layout: &SandboxLayout) -> io::Result<Self> {
-        let (path, tmp) = (state_file(layout), state_file(layout).with_extension("new"));
         fs::create_dir_all(layout.isolation_dir())?;
-        fs::write(&tmp, serde_json::to_vec(&self)?)?;
-        fs::rename(tmp, path)?;
+        write_atomically(&state_file(layout), &serde_json::to_vec(&self)?, 0o600)?;
         Ok(self)
     }
 

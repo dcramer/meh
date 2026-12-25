@@ -8,11 +8,14 @@ use crate::{
     processes::Environment,
     search_path::all_in,
 };
-use meh_daemon_common::ports::{BLOCK, Block};
+use meh_daemon_common::{
+    ports::{BLOCK, Block},
+    private::{remove, write_atomically},
+};
 use std::{
     env::{join_paths, split_paths},
     fs, io,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -36,13 +39,6 @@ exec "$@"
 
 fn shims_dir(layout: &SandboxLayout) -> PathBuf {
     layout.macos_dir().join("bin")
-}
-
-pub fn write_atomic(file: &Path, content: &[u8], mode: u32) -> io::Result<()> {
-    let tmp = file.with_extension("new");
-    fs::write(&tmp, content)?;
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
-    fs::rename(tmp, file)
 }
 
 fn shell_quote_path(path: &Path) -> io::Result<String> {
@@ -98,13 +94,13 @@ fn write_runtime_shims(layout: &SandboxLayout, path: &str, dyld_export: &str) ->
             Some(program) => {
                 let quoted = shell_quote_path(&program)?;
                 let script = format!("#!/bin/sh\n{dyld_export}exec {quoted} \"$@\"\n");
-                write_atomic(&bin_dir.join(name), script.as_bytes(), 0o755)?;
+                write_atomically(&bin_dir.join(name), script.as_bytes(), 0o755)?;
             }
-            None => meh_daemon_common::private::remove(&bin_dir.join(name))?,
+            None => remove(&bin_dir.join(name))?,
         }
     }
     let nohup = format!("#!/bin/sh\n{dyld_export}{NOHUP_WRAPPER_SCRIPT}");
-    write_atomic(&bin_dir.join("nohup"), nohup.as_bytes(), 0o755)
+    write_atomically(&bin_dir.join("nohup"), nohup.as_bytes(), 0o755)
 }
 
 fn copy_xcrun_db(layout: &SandboxLayout, folders: &UserFolders) -> io::Result<PathBuf> {
@@ -113,7 +109,7 @@ fn copy_xcrun_db(layout: &SandboxLayout, folders: &UserFolders) -> io::Result<Pa
         return Err(io::ErrorKind::NotADirectory.into());
     }
     let dest = cache_dir.join(XCRUN_DB_NAME);
-    meh_daemon_common::private::remove(&dest)?;
+    remove(&dest)?;
     if let Ok(mut source) = fs::File::open(folders.temporary.join(XCRUN_DB_NAME)) {
         let mut options = fs::File::options();
         let mut out = options
@@ -144,7 +140,7 @@ fn write_xcode_config(
         "#!/bin/sh\nexport TMPDIR={tmp_dir} {DIRHELPER_SUFFIX_VAR}={run_tag}\nexec {swiftc} {DISABLE_SANDBOX_FLAG} \"$@\"\n"
     );
     let wrapper = bin_dir.join(SWIFTC_BIN);
-    write_atomic(&wrapper, script.as_bytes(), 0o755)?;
+    write_atomically(&wrapper, script.as_bytes(), 0o755)?;
     let xcconfig = layout.macos_dir().join("room.xcconfig");
     let contents = format!(
         "OTHER_SWIFT_FLAGS = $(inherited) {DISABLE_SANDBOX_FLAG}\n\
@@ -152,7 +148,7 @@ fn write_xcode_config(
          SWIFT_EXEC = {}\n",
         wrapper.display()
     );
-    write_atomic(&xcconfig, contents.as_bytes(), 0o644)?;
+    write_atomically(&xcconfig, contents.as_bytes(), 0o644)?;
     Ok(Some(xcconfig))
 }
 
@@ -167,18 +163,18 @@ pub fn prepare_environment(
     let macos_dir = layout.macos_dir();
     fs::create_dir_all(&macos_dir)?;
     let dylib = macos_dir.join(PORTS_DYLIB_NAME);
-    write_atomic(&dylib, meh_mac_room::PORT_INTERPOSE, 0o755)?;
+    write_atomically(&dylib, meh_mac_room::PORT_INTERPOSE, 0o755)?;
     let dyld_export = format!("export {DYLD_INSERT_VAR}={}\n", shell_quote_path(&dylib)?);
     let mut environment = spec.environment.clone();
     let path = environment.get("PATH").cloned().unwrap_or_default();
     write_runtime_shims(layout, &path, &dyld_export)?;
     let bash_env = macos_dir.join("bash");
-    write_atomic(&bash_env, dyld_export.as_bytes(), 0o644)?;
+    write_atomically(&bash_env, dyld_export.as_bytes(), 0o644)?;
     let zshenv = format!("{dyld_export}[ ! -r ~/.zshenv ] || . ~/.zshenv\n");
-    write_atomic(&macos_dir.join(".zshenv"), zshenv.as_bytes(), 0o644)?;
+    write_atomically(&macos_dir.join(".zshenv"), zshenv.as_bytes(), 0o644)?;
     for file in ZSH_RC_FILES {
         let source_cmd = format!("[ ! -r ~/{file} ] || . ~/{file}\n");
-        write_atomic(&macos_dir.join(file), source_cmd.as_bytes(), 0o644)?;
+        write_atomically(&macos_dir.join(file), source_cmd.as_bytes(), 0o644)?;
     }
 
     let path_str = |path: &Path| path.display().to_string();
@@ -202,7 +198,7 @@ pub fn prepare_environment(
     );
     if let Some(root_certs) = root_certs {
         let cert_file = macos_dir.join("roots.pem");
-        write_atomic(&cert_file, root_certs.as_bytes(), 0o644)?;
+        write_atomically(&cert_file, root_certs.as_bytes(), 0o644)?;
         environment.extend(CA_CERT_ENV_VARS.map(|name| (name.to_owned(), path_str(&cert_file))));
     }
     let xcconfig = write_xcode_config(layout, run_tag, &path)?;

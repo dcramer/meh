@@ -22,7 +22,7 @@ use crate::{
 };
 use meh_daemon_common::private::remove;
 use meh_link::api::Commits;
-use meh_proto::{folder::Look as InFolder, id::ThreadId, remote::github_repository};
+use meh_proto::{folder::Look as InFolder, id::ThreadId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -423,17 +423,8 @@ impl Habitat for Sandbox {
                     "{branch} on GitHub isn't what was pushed"
                 )));
             }
-            self.in_repo(move |repo, _| {
-                let on_github =
-                    |remote| github_repository(&repository::remote_called(repo, remote)?);
-                Ok::<_, WorkerError>(Pushed {
-                    without_the_gateway: Vec::new(),
-                    branch,
-                    origin: on_github("origin"),
-                    upstream: on_github("upstream"),
-                })
-            })
-            .await
+            self.in_repo(move |repo, _| Ok::<_, WorkerError>(Pushed::new(repo, branch, Vec::new())))
+                .await
         })
     }
 
@@ -513,8 +504,7 @@ impl Habitat for Sandbox {
                     .clear_cached_status()
                     .map_err(agent_error)?;
             }
-            let closed = closed.map_err(WorkerError::Agent)?;
-            Ok(closed)
+            closed.map_err(WorkerError::Agent)
         })
     }
 

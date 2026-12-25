@@ -8,14 +8,21 @@ mod search;
 mod tests;
 mod worktree;
 
-use crate::{adapter, gateway_client::GatewayClient, repository::ForAgents, worker::WorkerError};
+use crate::{
+    adapter,
+    gateway_client::GatewayClient,
+    repository::{self, ForAgents},
+    worker::WorkerError,
+};
 pub use exported_file::{
     ExportError, ExportLimits, ExportedFile, expand_home, is_procfs, read_up_to,
 };
 pub use folder::Folder;
 pub use host::Host;
 use meh_link::api::Commits;
-use meh_proto::{event::FileChange, folder::Look as InFolder, id::ThreadId};
+use meh_proto::{
+    event::FileChange, folder::Look as InFolder, id::ThreadId, remote::github_repository,
+};
 pub use question::{
     LARGEST_SHOWN, Question, cant_show, in_wsl, is_external_spelling, is_home_path, read_file,
     resolve_in_folder, sniff_mime, within, without_line,
@@ -114,6 +121,18 @@ pub struct Pushed {
     pub origin: Option<String>,
     pub upstream: Option<String>,
     pub without_the_gateway: Vec<String>,
+}
+
+impl Pushed {
+    fn new(repo: &Path, branch: String, without_the_gateway: Vec<String>) -> Self {
+        let on_github = |remote| github_repository(&repository::remote_called(repo, remote)?);
+        Self {
+            branch,
+            origin: on_github("origin"),
+            upstream: on_github("upstream"),
+            without_the_gateway,
+        }
+    }
 }
 
 pub enum Restored {

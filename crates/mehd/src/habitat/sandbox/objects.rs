@@ -38,12 +38,13 @@ pub fn existing(dir: &Path, objects: &[String]) -> Result<HashSet<String>> {
         .collect())
 }
 
-pub fn change_refs(git: Command, dir: &Path, changes: &[String]) -> Result<()> {
+pub fn change_refs(dir: &Path, changes: &[String]) -> Result<()> {
     if changes.is_empty() {
         return Ok(());
     }
     let ask = ["update-ref", "-m", "meh", "--stdin", "-z"];
-    fed(ANSWERS_WITHIN, git, dir, changes.concat().as_bytes(), ask).map(drop)
+    let changes = changes.concat();
+    fed(ANSWERS_WITHIN, exact(), dir, changes.as_bytes(), ask).map(drop)
 }
 
 pub fn pack(dir: &Path, commit: String, known: &[String]) -> Result<Packed> {

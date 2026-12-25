@@ -7,7 +7,10 @@ use super::{
     },
     *,
 };
-use crate::{git::fed, repository::fixture::commit};
+use crate::{
+    git::{exact, fed},
+    repository::fixture::commit,
+};
 use meh_link::pairing::Bytes;
 
 fn at_home(project: &Project, room: &Room) -> Option<String> {
@@ -365,7 +368,7 @@ fn nothing_an_agent_planted_runs_outside() {
     let room = project.room("Planted", "main");
     commit(&room.tree.path, "work");
     let packed = project.packs(&room);
-    let ran = room.plants_programs("ran");
+    let ran = room.plants_programs();
     project.takes(&room, &packed).unwrap();
     pack_for_a_room(&project.store, &project.repo(), &room.tree.branch).unwrap();
     let child = project.room("Child", &room.tree.branch);

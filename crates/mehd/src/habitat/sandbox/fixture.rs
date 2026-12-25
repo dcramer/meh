@@ -143,8 +143,8 @@ impl Room {
         self.does(&["rev-parse", "HEAD"])
     }
 
-    pub fn plants_programs(&self, leaves: &str) -> PathBuf {
-        let (program, ran) = (self.git.join("planted"), self.git.join(leaves));
+    pub fn plants_programs(&self) -> PathBuf {
+        let (program, ran) = (self.git.join("planted"), self.git.join("ran"));
         let script = format!("touch '{}'\ncat", ran.display());
         meh_testing::write_stub_script(&self.git, "planted", &script);
         let program = program.to_str().unwrap();

@@ -1,10 +1,10 @@
 use crate::search_path::all_in;
+use meh_daemon_common::private::write_atomically;
 use meh_harness::shell::puts_it_first;
 use std::{
     collections::BTreeSet,
     fs::{self, File},
     io::{self, Read},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -57,16 +57,13 @@ pub(super) fn write_if_changed(file: &Path, wanted: &str, mode: u32) -> io::Resu
     if fs::read_to_string(file).is_ok_and(|now| now == wanted) {
         return Ok(());
     }
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let temp = file.with_file_name(format!(".{name}.coming"));
-    fs::write(&temp, wanted)?;
-    fs::set_permissions(&temp, fs::Permissions::from_mode(mode))?;
-    fs::rename(&temp, file)
+    write_atomically(file, wanted.as_bytes(), mode)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn name_set(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|&name| name.to_owned()).collect()

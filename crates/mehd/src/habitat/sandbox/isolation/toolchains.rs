@@ -20,6 +20,8 @@ pub fn rustup_home_env(home: &Path) -> Option<(String, String)> {
 }
 
 pub fn host_toolchain_dirs(home: &Path) -> Vec<PathBuf> {
-    let dirs = USER_TOOLCHAIN_DIRS.iter().map(|path| home.join(path));
-    dirs.filter(|path| path.exists()).collect()
+    USER_TOOLCHAIN_DIRS
+        .iter()
+        .map(|path| home.join(path))
+        .collect()
 }

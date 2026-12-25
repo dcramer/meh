@@ -52,6 +52,17 @@ pub fn keep_to_you(database: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn write_atomically(file: &Path, content: &[u8], mode: u32) -> io::Result<()> {
+    let coming = file.with_file_name(format!("{:x}.coming", rand::random::<u64>()));
+    let written = fs::write(&coming, content)
+        .and_then(|()| fs::set_permissions(&coming, fs::Permissions::from_mode(mode)))
+        .and_then(|()| fs::rename(&coming, file));
+    if written.is_err() {
+        let _ = fs::remove_file(&coming);
+    }
+    written
+}
+
 pub fn bring_to_disk(file: &Path) -> io::Result<()> {
     fs::File::options().write(true).open(file)?.sync_all()
 }
