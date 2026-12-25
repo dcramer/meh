@@ -98,7 +98,11 @@ async fn a_worktree_where_a_sandboxs_was_stays_and_its_own_commits_come_home() {
     let remove = ["worktree", "remove", &elsewhere(&project)];
     git(&project.repo(), remove).unwrap();
     let path = its.tree.path.to_str().unwrap();
-    git(&project.repo(), ["worktree", "add", "-q", "-b", "other", path]).unwrap();
+    git(
+        &project.repo(),
+        ["worktree", "add", "-q", "-b", "other", path],
+    )
+    .unwrap();
     std::fs::write(its.tree.path.join("notes"), "not committed").unwrap();
     its.discard(false).await.unwrap();
     assert_eq!(branches_with(&project, &head), its.tree.branch);

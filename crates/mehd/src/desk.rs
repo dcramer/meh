@@ -106,7 +106,7 @@ use meh_proto::{
     profile::Harness,
     readable::WithLater,
 };
-use meh_thread::{AsArchived, HadSeen, TooLate};
+use meh_thread::{AsArchived, AsExpired, HadSeen, TooLate};
 pub use prs::Opened;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1295,15 +1295,20 @@ impl Desk {
         }
     }
 
+    fn isnt_on_trial(&self) -> Result<(), Failure> {
+        let why = "this device is being updated. Try again in a few minutes";
+        match trial::is_on(self.home()) {
+            true => Err(Failure::new(FailureKind::NotYet, why)),
+            false => Ok(()),
+        }
+    }
+
     async fn once_expired(
         &self,
         thread: ThreadId,
         expires: impl Future<Output = Result<(), WorkerError>>,
     ) -> Result<PutAway, Failure> {
-        if trial::is_on(self.home()) {
-            let why = "this device is being updated. Try again in a few minutes";
-            return Err(Failure::new(FailureKind::NotYet, why));
-        }
+        self.isnt_on_trial()?;
         expires.await?;
         self.0.proxy.forget(self, thread);
         self.measures_soon();
@@ -1311,6 +1316,11 @@ impl Desk {
             expired_at_ms: self.0.worker.summary(thread)?.expired_at_ms,
             ..PutAway::default()
         })
+    }
+
+    fn has_deleted(&self, thread: ThreadId) {
+        self.0.proxy.forget(self, thread);
+        self.measures_soon();
     }
 
     async fn command(
@@ -1462,12 +1472,24 @@ impl Desk {
                     Ok(())
                 }
                 Ok(()) => {
-                    self.0.proxy.forget(self, thread);
-                    self.measures_soon();
+                    self.has_deleted(thread);
                     Ok(())
                 }
                 failed => failed,
             },
+            ThreadCommand::DeleteByItself {
+                expired_at_ms,
+                last_active_ms,
+            } => {
+                self.isnt_on_trial()?;
+                let seen = AsExpired {
+                    expired_at_ms,
+                    last_active_ms,
+                };
+                worker.delete_by_itself(thread, seen).await?;
+                self.has_deleted(thread);
+                Ok(())
+            }
         };
         done?;
         Ok(None)

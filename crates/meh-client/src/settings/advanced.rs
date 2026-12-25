@@ -10,6 +10,7 @@ const FINISHED_DAYS: [u32; 3] = [1, 3, 7];
 const UNUSED_DAYS: [u32; 3] = [7, 30, 90];
 const COMPLETED_HOURS: [u32; 3] = [1, 24, 7 * 24];
 const ARCHIVED_DAYS: [u32; 4] = [7, 30, 90, 365];
+const EXPIRED_DAYS: [u32; 3] = [30, 90, 365];
 const SUBTHREADS: [u32; 5] = [2, 4, 6, 12, 24];
 const TEMPORARY: [u64; 3] = [50 * GB, 100 * GB, 200 * GB];
 const ARCHIVED: [u64; 3] = [5 * GB, 10 * GB, 50 * GB];
@@ -94,6 +95,7 @@ fn said(limit: Limit) -> String {
         }
         Limit::CompletedHours(None) => "Like other threads".to_owned(),
         Limit::ArchivedDays(Some(most)) => format!("{} after archiving", days(most)),
+        Limit::ExpiredDays(Some(most)) => format!("{} after expiring", days(most)),
         Limit::FinishedDays(None) => "When archived".to_owned(),
         Limit::Temporary(TemporaryLimit::Automatic) => "When disk is low".to_owned(),
         Limit::Temporary(TemporaryLimit::Bytes(bytes)) => {
@@ -101,6 +103,7 @@ fn said(limit: Limit) -> String {
         }
         Limit::UnusedDays(None)
         | Limit::ArchivedDays(None)
+        | Limit::ExpiredDays(None)
         | Limit::Temporary(TemporaryLimit::Unlimited) => "Never".to_owned(),
         Limit::ArchivedBytes(Some(bytes)) => format!("{} on a device", size(bytes)),
         Limit::ArchivedBytes(None) => "No limit".to_owned(),
@@ -207,6 +210,15 @@ pub fn sections(now: &Advanced) -> [Section; 4] {
                         .among(&ARCHIVED, now.archived_bytes)
                         .chain([Pick::Set(Limit::ArchivedBytes(None))]),
                 ),
+                Row::new(
+                    [
+                        "deletes",
+                        "Delete expired threads",
+                        "Deletes the conversation too.",
+                    ],
+                    Limit::ExpiredDays(now.expired_days),
+                    times(&EXPIRED_DAYS, now.expired_days, Limit::ExpiredDays),
+                ),
             ],
         },
         Section {
@@ -280,7 +292,7 @@ pub fn sections(now: &Advanced) -> [Section; 4] {
 pub fn change(now: &Advanced, limit: Limit) -> Change {
     let may_expire = matches!(
         limit,
-        Limit::ArchivedDays(Some(_)) | Limit::ArchivedBytes(Some(_))
+        Limit::ArchivedDays(Some(_)) | Limit::ArchivedBytes(Some(_)) | Limit::ExpiredDays(Some(_))
     );
     Change::Advanced {
         limit,
@@ -292,6 +304,7 @@ pub fn expires_sooner(now: &Advanced, limit: Limit) -> Option<CountExpiring> {
     let is_sooner = match limit {
         Limit::ArchivedDays(Some(days)) => now.archived_days.is_none_or(|now| days < now),
         Limit::ArchivedBytes(Some(most)) => now.archived_bytes.is_none_or(|now| most < now),
+        Limit::ExpiredDays(Some(days)) => now.expired_days.is_none_or(|now| days < now),
         _ => false,
     };
     let mut wanted = *now;
@@ -301,10 +314,34 @@ pub fn expires_sooner(now: &Advanced, limit: Limit) -> Option<CountExpiring> {
         from_bytes: now.archived_bytes,
         days: wanted.archived_days,
         bytes: wanted.archived_bytes,
+        from_expired_days: now.expired_days,
+        expired_days: wanted.expired_days,
     })
 }
 
-pub fn asks_to_expire(limit: Limit, threads: Option<usize>) -> Option<Asks> {
+pub fn asks_to_go(limit: Limit, threads: Option<usize>) -> Option<Asks> {
+    match limit {
+        Limit::ExpiredDays(_) => asks_to_delete(limit, threads),
+        _ => asks_to_expire(limit, threads),
+    }
+}
+
+fn asks_to_delete(limit: Limit, threads: Option<usize>) -> Option<Asks> {
+    let counted = threads.map(|threads| words::count(threads as u64, "thread"));
+    let which = counted.as_deref().unwrap_or("Threads expired longer ago");
+    let conversations = match threads {
+        Some(1) => "its conversation",
+        _ => "their conversations",
+    };
+    let them = counted.as_deref().unwrap_or("them");
+    (threads != Some(0)).then(|| Asks {
+        title: format!("Delete threads {}?", said(limit)),
+        text: format!("{which} and {conversations} will be deleted for good."),
+        button: format!("Delete {them}"),
+    })
+}
+
+fn asks_to_expire(limit: Limit, threads: Option<usize>) -> Option<Asks> {
     let title = match limit {
         Limit::ArchivedDays(_) => format!("Expire threads {}?", said(limit)),
         _ => format!("Limit archived threads to {}?", said(limit)),
@@ -364,6 +401,7 @@ mod tests {
             "After 1 hour idle",
             "30 days after archiving",
             "No limit",
+            "Never",
             "After 1 day idle",
             "When disk is low",
             "6 per thread",
@@ -451,6 +489,8 @@ mod tests {
                 from_bytes: now.archived_bytes,
                 days,
                 bytes,
+                from_expired_days: None,
+                expired_days: None,
             })
         };
         let days = |now, days| expires_sooner(now, Limit::ArchivedDays(days));
@@ -472,6 +512,19 @@ mod tests {
             assert_eq!(size(&forever, more), None);
         }
         assert_eq!(expires_sooner(&usual, Limit::Subthreads(2)), None);
+
+        let deletes = Advanced {
+            expired_days: Some(90),
+            ..usual
+        };
+        let goes = |now, days| expires_sooner(now, Limit::ExpiredDays(days));
+        let sooner = goes(&deletes, Some(30)).unwrap();
+        assert_eq!(sooner.from_expired_days, Some(90));
+        assert_eq!((sooner.days, sooner.expired_days), (Some(30), Some(30)));
+        assert!(goes(&usual, Some(365)).is_some());
+        for more in [Some(90), Some(365), None] {
+            assert_eq!(goes(&deletes, more), None);
+        }
     }
 
     #[test]
@@ -491,6 +544,24 @@ mod tests {
         let never = change(&seen, Limit::ArchivedDays(None));
         never.apply(&mut state, 1).unwrap();
         assert_eq!(state.advanced.archived_days, None);
+
+        let seen = state.advanced;
+        let deletes = change(&seen, Limit::ExpiredDays(Some(90)));
+        state.advanced.archived_days = Some(30);
+        deletes.apply(&mut state, 1).unwrap();
+        let expires = change(&seen, Limit::ArchivedDays(Some(7)));
+        assert!(expires.apply(&mut state, 1).is_err());
+        state.advanced.archived_days = None;
+        expires.apply(&mut state, 1).unwrap();
+        let unseen = Change::Advanced {
+            limit: Limit::ExpiredDays(Some(30)),
+            from: None,
+        };
+        assert!(unseen.apply(&mut state, 1).is_err());
+        let sooner = change(&seen, Limit::ExpiredDays(Some(30)));
+        let why = sooner.apply(&mut state, 1).unwrap_err().to_string();
+        assert_eq!(why, "when threads are deleted was just changed");
+        assert_eq!(state.advanced.expired_days, Some(90));
     }
 
     #[test]
@@ -517,5 +588,22 @@ mod tests {
             size.text
                 .starts_with("The least recently used ones will expire.")
         );
+    }
+
+    #[test]
+    fn it_asks_before_conversations_go() {
+        let days = Limit::ExpiredDays(Some(90));
+        let asks = |threads| asks_to_go(days, threads);
+        let some = asks(Some(12)).unwrap();
+        assert_eq!(some.title, "Delete threads 90 days after expiring?");
+        let text = "12 threads and their conversations will be deleted for good.";
+        assert_eq!((&*some.text, &*some.button), (text, "Delete 12 threads"));
+        let one = asks(Some(1)).unwrap();
+        let text = "1 thread and its conversation will be deleted for good.";
+        assert_eq!((&*one.text, &*one.button), (text, "Delete 1 thread"));
+        let unknown = asks(None).unwrap();
+        let text = "Threads expired longer ago and their conversations will be deleted for good.";
+        assert_eq!((&*unknown.text, &*unknown.button), (text, "Delete them"));
+        assert_eq!(asks(Some(0)), None);
     }
 }

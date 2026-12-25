@@ -20,7 +20,7 @@ pub use for_nobody::{NOBODY_ASKED, NOTHING_FOR_YOU, had_nothing_for_you};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};
 pub use interrupt::Interrupt;
 pub use late::{HadSeen, TooLate, too_late};
-pub use letting_go::{AsArchived, Due, Rules, what_expires};
+pub use letting_go::{AsArchived, AsExpired, Due, Rules, expired_long_ago, what_expires};
 pub use next::{
     Account, Arrival, Coming, Item, Next, State, Thread, Told, What, arrives, coming,
     hears_a_person_next, may_show_its_question, next,

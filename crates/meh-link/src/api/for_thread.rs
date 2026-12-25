@@ -132,6 +132,10 @@ pub enum ThreadCommand {
         note: Value,
     },
     Delete,
+    DeleteByItself {
+        expired_at_ms: u64,
+        last_active_ms: u64,
+    },
 }
 
 impl Request for ThreadCommand {
@@ -235,7 +239,10 @@ impl ThreadCommand {
             Self::StopTrying => "stopped trying an extension in",
             Self::Note { .. } => "let an extension keep something in",
             Self::Delete => "deleted",
-            Self::Read { .. } | Self::Unread | Self::ExpireByItself { .. } => return None,
+            Self::Read { .. }
+            | Self::Unread
+            | Self::ExpireByItself { .. }
+            | Self::DeleteByItself { .. } => return None,
         })
     }
 }

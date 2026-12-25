@@ -46,6 +46,11 @@ impl Room {
         self.0.symlink_metadata().is_ok()
     }
 
+    pub fn is_gone(&self) -> bool {
+        let there = self.0.symlink_metadata();
+        there.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    }
+
     pub fn inside(&self) -> PathBuf {
         self.0.join("in")
     }

@@ -15,6 +15,7 @@ const FINISHED_DAYS: RangeInclusive<u32> = 1..=365;
 const COMPLETED_HOURS: RangeInclusive<u32> = 1..=8760;
 const UNUSED_DAYS: RangeInclusive<u32> = 1..=3650;
 const ARCHIVED_DAYS: RangeInclusive<u32> = 1..=3650;
+const EXPIRED_DAYS: RangeInclusive<u32> = 1..=3650;
 const APP_CACHE: RangeInclusive<u64> = 100 * MB..=20 * GB;
 const SUBTHREADS: RangeInclusive<u32> = 1..=50;
 const PARCEL: RangeInclusive<u64> = MB..=100 * GB;
@@ -38,6 +39,7 @@ pub struct Advanced {
     pub completed_hours: Option<u32>,
     pub archived_days: Option<u32>,
     pub archived_bytes: Option<u64>,
+    pub expired_days: Option<u32>,
     pub app_cache_bytes: u64,
     #[serde(rename = "turns_alone", skip_deserializing)]
     pub turns_for_an_older_mehd: u32,
@@ -61,6 +63,7 @@ pub enum Limit {
     CompletedHours(Option<u32>),
     ArchivedDays(Option<u32>),
     ArchivedBytes(Option<u64>),
+    ExpiredDays(Option<u32>),
     AppCacheBytes(u64),
     Subthreads(u32),
     ParcelBytes(u64),
@@ -72,11 +75,24 @@ pub enum Limit {
 pub struct Expiry {
     pub days: Option<u32>,
     pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired_days: Option<u32>,
 }
 
 impl Expiry {
     pub fn stays_ms(self) -> Option<u64> {
         self.days.map(|days| u64::from(days) * DAY_MS)
+    }
+
+    pub fn expired_stays_ms(self) -> Option<u64> {
+        self.expired_days.map(|days| u64::from(days) * DAY_MS)
+    }
+
+    pub fn is_same_for(self, limit: Limit, other: Self) -> bool {
+        match limit {
+            Limit::ExpiredDays(_) => self.expired_days == other.expired_days,
+            _ => (self.days, self.bytes) == (other.days, other.bytes),
+        }
     }
 }
 
@@ -88,6 +104,7 @@ impl Advanced {
         completed_hours: Some(1),
         archived_days: Some(30),
         archived_bytes: None,
+        expired_days: None,
         app_cache_bytes: 200 * MB,
         turns_for_an_older_mehd: u32::MAX,
         subthreads: 6,
@@ -110,6 +127,7 @@ impl Advanced {
         Expiry {
             days: self.archived_days,
             bytes: self.archived_bytes,
+            expired_days: self.expired_days,
         }
     }
 
@@ -163,6 +181,12 @@ impl Advanced {
                     within(&ARCHIVED, bytes, size)?;
                 }
                 self.archived_bytes = most;
+            }
+            Limit::ExpiredDays(days) => {
+                if let Some(days) = &days {
+                    within(&EXPIRED_DAYS, days, number)?;
+                }
+                self.expired_days = days;
             }
             Limit::AppCacheBytes(bytes) => {
                 within(&APP_CACHE, &bytes, size)?;
@@ -236,6 +260,13 @@ impl Limit {
                 )
             }
             Self::ArchivedBytes(None) => "took the size limit off archived threads".to_owned(),
+            Self::ExpiredDays(Some(1)) => {
+                "let threads be deleted 1 day after they expire".to_owned()
+            }
+            Self::ExpiredDays(Some(days)) => {
+                format!("let threads be deleted {days} days after they expire")
+            }
+            Self::ExpiredDays(None) => "turned off deleting expired threads".to_owned(),
             Self::AppCacheBytes(bytes) => format!("limited the app's cache to {}", words(bytes)),
             Self::Subthreads(most) => format!("let a thread run {most} subthreads at once"),
             Self::ParcelBytes(bytes) => {
@@ -288,6 +319,7 @@ mod tests {
             Limit::CompletedHours(Some(0)),
             Limit::ArchivedDays(Some(0)),
             Limit::ArchivedBytes(Some(MB)),
+            Limit::ExpiredDays(Some(0)),
             Limit::AppCacheBytes(0),
             Limit::Subthreads(0),
             Limit::ParcelBytes(u64::MAX),

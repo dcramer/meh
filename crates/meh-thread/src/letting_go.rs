@@ -67,6 +67,36 @@ pub fn what_expires(
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AsExpired {
+    pub expired_at_ms: u64,
+    pub last_active_ms: u64,
+}
+
+impl AsExpired {
+    #[must_use]
+    pub fn of(summary: &Summary) -> Option<Self> {
+        Some(Self {
+            expired_at_ms: summary.expired_at_ms?,
+            last_active_ms: summary.last_active_ms,
+        })
+    }
+}
+
+#[must_use]
+pub fn expired_long_ago(
+    summary: &Summary,
+    stays_ms: Option<u64>,
+    now_ms: u64,
+) -> Option<AsExpired> {
+    let seen = AsExpired::of(summary)?;
+    let used_ms = seen.expired_at_ms.max(seen.last_active_ms);
+    let used_ms = summary
+        .archived_at_ms
+        .map_or(used_ms, |at_ms| used_ms.max(at_ms));
+    (now_ms.saturating_sub(used_ms) >= stays_ms?).then_some(seen)
+}
+
 #[derive(Debug)]
 pub struct Due<S>(HashMap<ThreadId, (S, Instant)>);
 
@@ -157,6 +187,25 @@ mod tests {
         assert!(!expires(&after([]), MONTH, 1000 * DAY), "it's open");
         let expired = after([archived(DAY), (2 * DAY, EventKind::Expired)]);
         assert!(!expires(&expired, MONTH, 1000 * DAY), "it has already");
+    }
+
+    #[test]
+    fn an_expired_one_goes_once_its_time_is_over_and_never_by_default() {
+        let expired = after([archived(DAY), (40 * DAY, EventKind::Expired)]);
+        let month = Some(30 * DAY);
+        let goes = |summary, now_ms| {
+            let its = expired_long_ago(summary, month, now_ms)?;
+            Some(its.expired_at_ms)
+        };
+        assert_eq!(goes(&expired, 0), None, "the clock was set back");
+        assert_eq!(goes(&expired, 70 * DAY - 1), None);
+        assert_eq!(goes(&expired, 70 * DAY), Some(40 * DAY));
+        assert_eq!(expired_long_ago(&expired, None, 1000 * DAY), None);
+        let only_archived = after([archived(DAY)]);
+        assert_eq!(goes(&only_archived, 1000 * DAY), None);
+        let behind = after([archived(50 * DAY), (DAY, EventKind::Expired)]);
+        assert_eq!(goes(&behind, 80 * DAY - 1), None, "its clock was wrong");
+        assert_eq!(goes(&behind, 80 * DAY), Some(DAY));
     }
 
     #[test]

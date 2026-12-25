@@ -545,13 +545,21 @@ impl Mock {
                 let asked: CountExpiring = parse(body)?;
                 let now_ms = world.clock_ms;
                 let all = world.index.threads.values().map(|its| &its.summary);
-                let ages = all.filter(|its| !its.has_expired()).filter_map(|its| {
-                    let its = its.archived.and(its.archived_at_ms)?;
+                let deletes = asked.expired_days != asked.from_expired_days;
+                let ages = all.filter(|its| its.has_expired() == deletes);
+                let ages = ages.filter_map(|its| {
+                    let archived_at_ms = its.archived.and(its.archived_at_ms);
+                    let its = its.expired_at_ms.or(archived_at_ms)?;
                     Some(now_ms.saturating_sub(its) / (24 * 60 * 60 * 1000))
                 });
+                let days = if deletes {
+                    asked.expired_days
+                } else {
+                    asked.days
+                };
                 let is_over = |age: &u64| match asked.bytes {
-                    Some(_) => true,
-                    None => asked.days.is_some_and(|days| *age >= days.into()),
+                    Some(_) if !deletes => true,
+                    _ => days.is_some_and(|days| *age >= days.into()),
                 };
                 reply(&Expiring {
                     threads: ages.filter(is_over).count(),

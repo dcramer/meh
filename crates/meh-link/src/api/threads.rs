@@ -963,6 +963,10 @@ pub struct CountExpiring {
     pub days: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_expired_days: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expired_days: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

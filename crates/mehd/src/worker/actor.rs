@@ -405,6 +405,15 @@ impl Actor {
                         let _ = reply.send(answer);
                         continue;
                     }
+                    if let Command::DeleteByItself(seen) = command {
+                        let deleted = self.delete_by_itself(seen).await;
+                        let is_over = deleted.is_ok();
+                        let _ = reply.send(deleted);
+                        if is_over {
+                            return;
+                        }
+                        continue;
+                    }
                     if matches!(command, Command::Send { .. } | Command::Restore(_) | Command::Delete | Command::Quit) {
                         self.stop_cleaning().await;
                     }
@@ -756,6 +765,7 @@ impl Actor {
             | Command::ToolDone
             | Command::Ready => {}
             Command::Delete
+            | Command::DeleteByItself(_)
             | Command::Quit
             | Command::Detach
             | Command::Settle

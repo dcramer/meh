@@ -14,7 +14,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::settings::advanced::{
-    Pick, Row as Limited, Sized, asks_to_expire, change, expires_sooner, sections,
+    Pick, Row as Limited, Sized, asks_to_go, change, expires_sooner, sections,
 };
 use meh_link::shared::advanced::Limit;
 
@@ -162,7 +162,7 @@ impl Shell {
             };
             let threads = counted.map(|its| its.threads);
             let _ = shell.update_in(cx, |shell, window, cx| {
-                let Some(asks) = asks_to_expire(limit, threads) else {
+                let Some(asks) = asks_to_go(limit, threads) else {
                     return shell.change(change, cx);
                 };
                 let save = then(move |shell, _, cx| shell.change(change.clone(), cx));

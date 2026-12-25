@@ -41,12 +41,12 @@ fn is_archived_along(thread: ThreadId) -> impl Fn(&What) -> bool {
     move |what| matches!(what, What::ArchiveWithParent(its) if its.thread == thread)
 }
 
-fn is_told_about(thread: ThreadId, command: ThreadCommand) -> impl Fn(&What) -> bool {
+pub(super) fn is_told_about(thread: ThreadId, command: ThreadCommand) -> impl Fn(&What) -> bool {
     let command = ForThread::from(command);
     move |what| matches!(what, What::Thread(its) if its.thread == thread && its.command == command)
 }
 
-fn deletes(thread: ThreadId) -> impl Fn(&What) -> bool {
+pub(super) fn deletes(thread: ThreadId) -> impl Fn(&What) -> bool {
     is_told_about(thread, ThreadCommand::Delete)
 }
 
@@ -98,7 +98,7 @@ impl Home {
         [self.start.id, child()].map(|id| self.archived(id))
     }
 
-    fn is_listed(&self, thread: ThreadId) -> bool {
+    pub(super) fn is_listed(&self, thread: ThreadId) -> bool {
         self.gateway.index().threads.contains_key(&thread)
     }
 
@@ -107,7 +107,7 @@ impl Home {
         self.gateway.with(wanted).is_some()
     }
 
-    fn deleted(&self, on: &Worker, order: u64, thread: ThreadId, then: Vec<Report>) {
+    pub(super) fn deleted(&self, on: &Worker, order: u64, thread: ThreadId, then: Vec<Report>) {
         let result = Ok(Value::Null);
         let its = vec![
             Report::ThreadGone { thread },

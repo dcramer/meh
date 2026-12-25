@@ -59,7 +59,8 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    AsArchived, Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, StaysOpen, TooLate, would_end,
+    AsArchived, AsExpired, Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, StaysOpen, TooLate,
+    would_end,
 };
 use slots::{Room, Slots};
 use std::{
@@ -108,6 +109,8 @@ pub enum WorkerError {
     Expired,
     #[error("this thread isn't archived anymore, or was archived again")]
     ArchivedAgain,
+    #[error("this thread left more on its device than its conversation")]
+    HasMoreLeft,
     #[error("ask one question at a time: the last one hasn't been answered yet")]
     AlreadyAsking,
     #[error("the agent has already taken that message")]
@@ -362,6 +365,7 @@ enum Command {
     Forget,
     LetGo(oneshot::Sender<bool>),
     Delete,
+    DeleteByItself(AsExpired),
     Quit,
     Detach,
     Settle,
@@ -381,6 +385,7 @@ impl Command {
             | Self::Forget
             | Self::LetGo(_)
             | Self::Delete
+            | Self::DeleteByItself(_)
             | Self::Quit
             | Self::Detach
             | Self::Settle
@@ -1858,7 +1863,15 @@ impl Worker {
     }
 
     pub async fn delete(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::Delete).await?;
+        self.deletes(thread, Command::Delete).await
+    }
+
+    pub async fn delete_by_itself(&self, thread: ThreadId, seen: AsExpired) -> Result<()> {
+        self.deletes(thread, Command::DeleteByItself(seen)).await
+    }
+
+    async fn deletes(&self, thread: ThreadId, delete: Command) -> Result<()> {
+        self.ask(thread, delete).await?;
         self.threads.lock().unwrap().all.remove(&thread);
         Ok(())
     }

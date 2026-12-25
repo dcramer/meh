@@ -42,6 +42,9 @@ it, but not restore or continue it. Its command output, all but tiny attachments
 shares it), **saved uncommitted changes, and a chat's files** are permanently deleted. The conversation text and any unmerged Git branches stay.
 :::
 
+**Delete expired threads** goes one step further and is off by default. It deletes the conversation too, once every subthread has
+gone. A thread stays if its sandbox has commits that couldn't be saved to a branch in your repository.
+
 ## What it leaves alone
 
 - **Never cleaned automatically:** pinned threads keep both their sidebar spot and their worktree (so Git-ignored files such as
@@ -79,6 +82,7 @@ Adjust retention defaults under **Settings > Advanced**:
 | **Archive completed threads** | After 1 hour idle | After 1 hour, 1 day or 7 days idle, Like other threads |
 | **Expire archived threads** | 30 days after archiving | 7, 30 or 90 days or 1 year after archiving, Never |
 | **Size limit for archived threads** | No limit | A size on each device, No limit |
+| **Delete expired threads** | Never | 30 or 90 days or 1 year after expiring, Never |
 | **Remove unused worktrees and sandboxes** | After 1 day idle | After 1, 3 or 7 days idle, When archived |
 | **Remove sooner** | When disk is low | When disk is low, over a size on each device, Never |
 
