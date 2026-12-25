@@ -128,7 +128,7 @@ impl LiveHarness for Served {
             ..SignInSpec::default()
         };
         let spec = StartSession { sign_in, ..spec };
-        Box::pin(async move { Ok(speaks(env, adapter, spec, line, None, &environment).await) })
+        Box::pin(async move { speaks(env, adapter, spec, line, None, &environment).await })
     }
 }
 

@@ -1330,7 +1330,6 @@ impl Engine {
             }
             LiveStart::NotSignedIn => RunnerReply::StartSession(StartOutcome::NotSignedIn),
             LiveStart::SessionGone => RunnerReply::StartSession(StartOutcome::SessionGone),
-            LiveStart::Failed(error) => RunnerReply::StartSession(StartOutcome::Failed(error)),
         }
     }
 
@@ -1470,11 +1469,6 @@ impl Engine {
                 id, blocks: true, ..
             }) => {
                 state.pending_question = Some(*id);
-            }
-            DurableOutput::Event(EventKind::Answered { id, .. }) => {
-                if state.pending_question == Some(*id) {
-                    state.pending_question = None;
-                }
             }
             DurableOutput::Session(id) => state.session_id = id.clone(),
             DurableOutput::Heard { handover, .. } | DurableOutput::Dropped(handover) => {

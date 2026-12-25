@@ -364,7 +364,7 @@ pub async fn serve(native: Native, pipe: DuplexStream, mut ends: watch::Receiver
             let why = match refused {
                 Ok(LiveStart::NotSignedIn) => (wire::NOT_SIGNED_IN, String::new()),
                 Ok(LiveStart::SessionGone) => (wire::SESSION_GONE, String::new()),
-                Ok(LiveStart::Failed(why)) | Err(why) => failed(why),
+                Err(why) => failed(why),
                 Ok(LiveStart::Started { .. }) => unreachable!(),
             };
             answers(&first["id"], Err(why));

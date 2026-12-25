@@ -538,7 +538,7 @@ impl LiveHarness for Live {
                 }),
                 Err(error) => match NotStarted::from(error) {
                     NotStarted::SessionGone => Ok(LiveStart::SessionGone),
-                    NotStarted::Because(why) => Ok(LiveStart::Failed(why)),
+                    NotStarted::Because(why) => Err(why),
                 },
             }
         })

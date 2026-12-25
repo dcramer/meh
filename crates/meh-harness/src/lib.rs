@@ -393,7 +393,6 @@ pub enum LiveStart {
     },
     NotSignedIn,
     SessionGone,
-    Failed(String),
 }
 
 pub struct LiveEnv {

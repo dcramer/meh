@@ -167,7 +167,7 @@ pub(crate) async fn start(
         }),
     };
     let leads = its.door.zip(its.provider);
-    Ok(speaks(env, adapter, spec, line, leads, &environment).await)
+    speaks(env, adapter, spec, line, leads, &environment).await
 }
 
 pub struct Line<R, W> {
@@ -183,7 +183,7 @@ pub async fn speaks(
     line: Line<impl AsyncRead + Unpin + Send + 'static, impl AsyncWrite + Unpin + Send + 'static>,
     leads: Option<(Door, Provider)>,
     environment: &Environment,
-) -> LiveStart {
+) -> Result<LiveStart, String> {
     let (door, provider) = leads.unzip();
     let pays = pays(&spec.sign_in, &adapter);
     let paid = Paid {
@@ -216,17 +216,17 @@ pub async fn speaks(
         (line.ends)().await;
     }
     match started {
-        Ok((session, outputs)) => LiveStart::Started {
+        Ok((session, outputs)) => Ok(LiveStart::Started {
             agent: Box::new(Adapted {
                 session,
                 ends: line.ends,
                 _door: door,
             }),
             outputs,
-        },
-        Err(NoStart::NotSignedIn) => LiveStart::NotSignedIn,
-        Err(NoStart::SessionGone) => LiveStart::SessionGone,
-        Err(NoStart::Because(why)) => LiveStart::Failed(why),
+        }),
+        Err(NoStart::NotSignedIn) => Ok(LiveStart::NotSignedIn),
+        Err(NoStart::SessionGone) => Ok(LiveStart::SessionGone),
+        Err(NoStart::Because(why)) => Err(why),
     }
 }
 

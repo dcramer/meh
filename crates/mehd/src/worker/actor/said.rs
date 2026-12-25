@@ -14,7 +14,6 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::WakeUps { .. }
         | EventKind::Note { .. }
         | EventKind::Asked { .. }
-        | EventKind::Answered { .. }
         | EventKind::Paused { .. }
         | EventKind::SignInNeeded { .. }
         | EventKind::Unknown => true,
@@ -30,6 +29,7 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::Waiting(_)
         | EventKind::WaitOver { .. }
         | EventKind::Shown { .. }
+        | EventKind::Answered { .. }
         | EventKind::ScreenUsed { .. }
         | EventKind::QuestionWithdrawn { .. }
         | EventKind::SecretAsked(_)

@@ -522,9 +522,7 @@ impl LiveHarness for Live {
                 environment.insert(BEFORE_EACH_COMMAND.to_owned(), first);
             }
             let Some(sidecar_spec) = &spec.sidecar else {
-                return Ok(LiveStart::Failed(
-                    "Claude Code needs its sidecar".to_owned(),
-                ));
+                return Err("Claude Code needs its sidecar".to_owned());
             };
             let sidecar = self
                 .sidecar(
@@ -540,7 +538,7 @@ impl LiveHarness for Live {
                     outputs,
                 }),
                 Err(NotStarted::SessionGone) => Ok(LiveStart::SessionGone),
-                Err(NotStarted::Because(error)) => Ok(LiveStart::Failed(error)),
+                Err(NotStarted::Because(error)) => Err(error),
             }
         })
     }
