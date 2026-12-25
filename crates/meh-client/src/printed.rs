@@ -14,7 +14,8 @@ pub struct Printed {
     line: Option<String>,
     last_ms: Option<u64>,
     silent_from_ms: Option<u64>,
-    pub whole: String,
+    pub command: Option<String>,
+    pub output: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,14 +25,17 @@ pub enum Says {
 }
 
 impl Printed {
-    pub fn new(command: &str, output: &str, last_ms: Option<u64>) -> Self {
+    pub fn new(title: Option<&str>, command: &str, output: &str, last_ms: Option<u64>) -> Self {
+        let command = command.trim();
+        let is_in_title = title.is_some_and(|title| command.contains(title));
         let output = without_ansi_codes(output);
         let line = output.lines().map(str::trim).rfind(|it| !it.is_empty());
         Self {
             line: line.map(str::to_owned),
             last_ms,
             silent_from_ms: last_ms.map(|last| last + SILENT_MS),
-            whole: whole(command, &output),
+            command: (!is_in_title).then(|| command.to_owned()),
+            output: last_lines(&output),
         }
     }
 
@@ -59,11 +63,16 @@ fn last_output(past: u64) -> String {
     format!("Last output {long} ago")
 }
 
-fn whole(command: &str, output: &str) -> String {
+fn last_lines(output: &str) -> String {
     let lines: Vec<_> = output.trim_end().lines().collect();
     let last = &lines[lines.len().saturating_sub(LINES)..];
-    let command = format!("$ {}", command.trim());
-    [&[command.as_str()], last].concat().join("\n")
+    let indent = |line: &&str| line.len() - line.trim_start_matches(' ').len();
+    let written = last.iter().filter(|line| !line.trim().is_empty());
+    let shared = written.map(indent).min().unwrap_or_default();
+    let lines = last
+        .iter()
+        .map(|line| line.get(shared..).unwrap_or_default());
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 fn brief(ms: u64) -> String {
@@ -81,7 +90,7 @@ pub mod tests {
     const NOW: u64 = 1_790_000_000_000;
 
     fn printed(output: &str, last_ms: Option<u64>) -> Printed {
-        Printed::new("npm test\n", output, last_ms)
+        Printed::new(Some("Run the tests"), "npm test\n", output, last_ms)
     }
 
     pub fn every() -> Vec<(Printed, u64)> {
@@ -134,11 +143,29 @@ pub mod tests {
     #[test]
     fn opened_its_the_command_and_the_end_of_what_it_printed() {
         let many: String = (1..=30).map(|at| format!("line {at}\n")).collect();
-        let whole = printed(&many, Some(NOW)).whole;
-        let lines: Vec<_> = whole.lines().collect();
-        assert_eq!(lines.len(), 1 + LINES);
-        assert_eq!((lines[0], lines[1]), ("$ npm test", "line 11"));
-        assert_eq!(lines.last(), Some(&"line 30"));
-        assert_eq!(printed("", None).whole, "$ npm test");
+        let all = printed(&many, Some(NOW));
+        let lines: Vec<_> = all.output.lines().collect();
+        assert_eq!(
+            (all.command.as_deref(), lines.len()),
+            (Some("npm test"), LINES)
+        );
+        assert_eq!((lines[0], lines[LINES - 1]), ("line 11", "line 30"));
+        assert_eq!(printed("", None).output, "");
+    }
+
+    #[test]
+    fn a_command_is_left_out_if_the_title_is_from_it_and_whole() {
+        let command = |title| Printed::new(title, "cd web; npm test > a.log", "", None).command;
+        assert_eq!(command(Some("npm test")), None);
+        for other in [Some("Run the tests"), Some("cd web; npm…"), None] {
+            assert!(command(other).is_some(), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn what_every_line_is_indented_by_is_left_out() {
+        let output = |output| printed(output, Some(NOW)).output;
+        assert_eq!(output("    ok  a\n\n      b\n   \n"), "ok  a\n\n  b");
+        assert_eq!(output("é\n  b"), "é\n  b");
     }
 }

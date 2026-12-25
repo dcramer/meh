@@ -575,7 +575,7 @@ fn tells() -> String {
         why: Why::Offline,
         since_ms: Some(1),
     };
-    let printed = Printed::new("text", "text", Some(1));
+    let printed = Printed::new(None, "text", "text", Some(1));
     let progress = WorkflowProgress::new(samples::workflow());
     let (look, seq) = (&Look::of(Theme::System, true), 1);
     let every = [

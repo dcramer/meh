@@ -14,6 +14,7 @@ pub mod rpc;
 pub mod servers;
 pub mod sessions;
 pub mod shell;
+pub mod shell_command;
 pub mod skills;
 mod spec;
 pub mod terms;

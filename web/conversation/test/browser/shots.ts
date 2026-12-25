@@ -22,10 +22,10 @@ const OPENED = `${ON_ATLAS} document.querySelector(".line .act[aria-expanded]").
 const half = "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.hea";
 
 const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clippy  10.0 s"].map((line) => `  ok  ${line}`);
-const whole = ["$ ./dev test --staged", ...checks].join("\n");
+const output = checks.map((line) => line.trim()).join("\n");
 const prints = (minutesAgo: number) => {
   const last_ms = NOW - minutesAgo * 60_000;
-  return `meh.hear(${JSON.stringify({ tell: "printed", task: "b1", printed: { line: checks.at(-1)!.trim(), last_ms, silent_from_ms: last_ms + 5 * 60_000, whole } } satisfies Tell)})`;
+  return `meh.hear(${JSON.stringify({ tell: "printed", task: "b1", printed: { line: checks.at(-1)!.trim(), last_ms, silent_from_ms: last_ms + 5 * 60_000, command: "./dev test --staged", output } } satisfies Tell)})`;
 };
 const printsNow = prints(0);
 const isSilent = prints(7);

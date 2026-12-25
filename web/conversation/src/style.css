@@ -160,17 +160,23 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .task { grid-template-columns: var(--mark) minmax(0, auto) minmax(0, 1fr) auto auto; }
 .task .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task .latest-line { font-size: 12px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-.task .printed { font-family: var(--mono); }
 .task .took { min-width: 3ch; text-align: right; }
-.task .output { grid-column: 2 / -1; position: relative; z-index: 1; gap: 0; margin: 6px 0 3px; border-radius: var(--corner-card); background: var(--ground); overflow: hidden; }
-.task .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 3px 3px var(--bleed); background: color-mix(in srgb, var(--ground), var(--raise)); font-size: 12px; }
+.task .output { grid-column: 2 / -1; position: relative; z-index: 1; gap: 0; margin: 2px 0 4px; }
+.task .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
 .task .bar .button { height: 26px; font-size: 12px; }
-.task .inside { min-height: 108px; }
-.task.is-agents .output { grid-column: 1 / -1; margin: 4px 0 0; border-radius: 0; background: none; }
-.task.is-agents .bar { padding: 0 0 3px var(--indent); background: none; }
+.task .command { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task .command:not([hidden]) { display: block; }
+.task :is(.command, .tail) { padding-top: 4px; font: 12px/18px var(--mono); color: var(--quiet); }
+.task .tail { max-height: 364px; overflow: auto; tab-size: 4; }
+.task .tail:not([hidden]) { display: flex; flex-direction: column-reverse; }
+.task .tail code { font: inherit; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task .tail .last { color: var(--text); }
+.task.is-agents .output { grid-column: 1 / -1; margin: 4px 0 0; }
+.task.is-agents .bar { padding: 0 0 3px var(--indent); }
+.task.is-agents .detail { min-height: 108px; padding-left: var(--indent); }
 .task.is-agents .steps { padding: 4px 0; }
 .is-workflow { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto auto; }
-.is-workflow .inside { min-height: 0; padding: 0; }
+.task.is-workflow .detail { min-height: 0; padding: 0; }
 .workflow { --gap: calc(var(--indent) - var(--mark)); display: grid; grid-template-columns: var(--mark) var(--mark) fit-content(36%) minmax(0, 1fr) auto var(--mark); column-gap: var(--gap); align-content: start; margin: 0; padding: 0 0 0 var(--indent); list-style: none; }
 .workflow li { position: relative; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; padding: 4px 0; border-radius: var(--corner-control); }
 .workflow .mark { grid-column: 1; height: 20px; }
@@ -716,7 +722,6 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .kept .code { padding-right: 44px; }
   .asking-line { padding-block: 11px; }
   :is(.going, .subthreads) > li { padding-block: 7px; }
-  .task .bar { padding-block: 5px; padding-right: 5px; }
   .task.is-agents .bar { padding: 0 0 5px var(--indent); }
   .workflow li { padding-block: 12px; }
   .workflow .about { padding-block: 0 12px; }

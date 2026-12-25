@@ -5,7 +5,7 @@ use crate::{
     shell::Shell,
     ui::{self, Weight},
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     now_ms,
     overview::icon_or_puzzle,
@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 const INFO: &str = "info";
 const DEV_SERVER: &str = "preview";
+const OUTPUT_INDENT: Pixels = px(35.);
 
 pub struct Up {
     pub name: String,
@@ -165,7 +166,7 @@ impl Shell {
         let latest = printed.and_then(|printed| {
             let words = div().truncate().text_size(px(12.)).text_color(look.quiet);
             Some(match printed.says(is_open, now_ms())? {
-                Says::Line(line) => words.font_family(MONO).child(line),
+                Says::Line(line) => words.child(line),
                 Says::When(when) => words.child(when),
             })
         });
@@ -178,20 +179,27 @@ impl Shell {
                 .text_color(look.quiet)
                 .child(line)
         });
-        let whole = printed.filter(|_| is_open).map(|printed| {
-            let lines = printed.whole.lines().map(str::to_owned);
-            let lines = lines.map(|line| div().min_h(px(18.)).child(line));
+        let output = printed.filter(|_| is_open).map(|printed| {
+            let count = printed.output.lines().count();
+            let lines = printed.output.lines().enumerate().map(|(at, line)| {
+                let line = div().min_h(px(18.)).child(line.to_owned());
+                line.when(at + 1 == count, |line| line.text_color(look.text))
+            });
+            let command = printed.command.clone();
+            let command = command.map(|command| div().truncate().child(command.replace('\n', " ")));
             div()
-                .mt(px(4.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
                 .mb(px(8.))
-                .p(px(10.))
-                .rounded(px(8.))
-                .bg(look.raise)
+                .pl(OUTPUT_INDENT)
+                .pr(px(7.))
                 .font_family(MONO)
                 .text_size(px(12.))
                 .line_height(px(18.))
                 .text_color(look.quiet)
-                .children(lines)
+                .children(command)
+                .child(div().children(lines))
         });
         let mark = div()
             .flex()
@@ -240,7 +248,7 @@ impl Shell {
             .child(words)
             .child(note(since, &look))
             .child(self.render_stop_running(at, up, cx).my(px(-4.)));
-        div().child(row).children(whole).into_any_element()
+        div().child(row).children(output).into_any_element()
     }
 
     pub(super) fn render_work(

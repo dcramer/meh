@@ -794,7 +794,8 @@ async fn what_a_command_printed_is_there_until_its_over_or_you_leave() {
     let told = bench.told_all();
     let tasks: Vec<_> = told.iter().filter(|it| it["tell"] == "printed").collect();
     assert_eq!(tasks.len(), 2);
-    assert_eq!(tasks[0]["printed"]["whole"], "$ npm test\nok");
+    assert_eq!(tasks[0]["printed"]["command"], "npm test");
+    assert_eq!(tasks[0]["printed"]["output"], "ok");
     assert!(told.iter().all(|it| it["tell"] != "live"), "it's told once");
     bench.ready();
     let again = bench.told_all();
@@ -827,7 +828,11 @@ async fn what_a_command_printed_is_there_until_its_over_or_you_leave() {
     assert!(bench.page.workflow("one").is_none());
     assert!(bench.page.workflow("two").is_some());
     assert!(bench.page.printed("one").is_none());
-    assert_eq!(bench.page.printed("two").unwrap().whole, "$ npm test\nok");
+    let printed = bench.page.printed("two").unwrap();
+    assert_eq!(
+        (printed.command.as_deref(), printed.output.as_str()),
+        (Some("npm test"), "ok")
+    );
     bench.page.close();
     assert!(bench.page.printed("two").is_none());
     assert!(bench.page.workflow("two").is_none());

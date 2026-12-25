@@ -1,5 +1,8 @@
 use super::{background::Job, workflow::Progress};
-use meh_harness::{Capabilities, Output, percent, retrying, shown, shows_itself, within};
+use meh_harness::{
+    Capabilities, Output, background::CommandLogs, percent, retrying, shell_command::command_title,
+    shown, shows_itself, within,
+};
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{
@@ -103,6 +106,7 @@ pub struct Translator {
     writing: Option<(u64, MessageId)>,
     responding: Option<Responding>,
     steps: HashMap<String, Step>,
+    commands_started_ms: HashMap<String, u64>,
     tasks: BTreeMap<u64, PlanItem>,
     planning: HashMap<String, Value>,
     total: Tally,
@@ -166,6 +170,7 @@ impl Translator {
             writing: None,
             responding: None,
             steps: HashMap::new(),
+            commands_started_ms: HashMap::new(),
             tasks: BTreeMap::new(),
             planning: HashMap::new(),
             total: Tally::default(),
@@ -452,9 +457,13 @@ impl Translator {
     fn left_running(&self, message: &Value) -> Option<Job> {
         let left = &message["tool_use_result"];
         let id = message["message"]["content"][0]["tool_use_id"].as_str()?;
+        let task = left["backgroundTaskId"].as_str()?.to_owned();
+        let command = self.steps.get(id)?.subject.clone();
+        let started_ms = *self.commands_started_ms.get(id)?;
         Some(Job {
-            task: left["backgroundTaskId"].as_str()?.to_owned(),
-            command: self.steps.get(id)?.subject.clone(),
+            task,
+            logs: CommandLogs::new(&command, &self.folder, started_ms),
+            command,
             output: left["backgroundOutputPath"].as_str()?.into(),
         })
     }
@@ -618,6 +627,21 @@ impl Translator {
         self.helpers.get(task).or(known).cloned()
     }
 
+    fn task_title(&self, id: &str, description: &str) -> String {
+        if let Some(listed) = self.background.iter().find(|task| task.id == id) {
+            return listed.subject.clone();
+        }
+        let mut steps = self.steps.values();
+        let is_step = steps.any(|it| it.kind == StepKind::Run && it.subject == description);
+        let mut jobs = self.jobs.iter();
+        let is_command = is_step || jobs.any(|it| it.task == id && it.command == description);
+        let title = match is_command {
+            true => command_title(description),
+            false => gist::line(description),
+        };
+        title.unwrap_or_else(|| "something".to_owned())
+    }
+
     fn background(&mut self, tasks: &Value) -> Vec<Output> {
         let is_watcher = |task: &&Value| task["ambient"] == true;
         let tasks = tasks.as_array().map_or(&[][..], Vec::as_slice);
@@ -632,8 +656,7 @@ impl Translator {
                 }
                 Some(BackgroundTask {
                     id: id.to_owned(),
-                    subject: gist::line(task["description"].as_str().unwrap_or_default())
-                        .unwrap_or_else(|| "something".to_owned()),
+                    subject: self.task_title(id, task["description"].as_str().unwrap_or_default()),
                     since_ms: None,
                     is_left: false,
                     helper: self.helper_of(id),
@@ -788,6 +811,9 @@ impl Translator {
                     return plan.filter(|_| helper.is_none());
                 }
                 let step = self.step(block, helper)?;
+                if step.kind == StepKind::Run {
+                    self.commands_started_ms.insert(step.id.clone(), now_ms);
+                }
                 self.steps.insert(step.id.clone(), step.clone());
                 Some(Output::Event(EventKind::Step(step)))
             }
@@ -825,7 +851,9 @@ impl Translator {
     }
 
     fn step_done(&mut self, block: &Value, detail: &Value) -> Option<Output> {
-        let mut step = self.steps.remove(block["tool_use_id"].as_str()?)?;
+        let id = block["tool_use_id"].as_str()?;
+        self.commands_started_ms.remove(id);
+        let mut step = self.steps.remove(id)?;
         if self.interrupting && block["is_error"] == true {
             return None;
         }
@@ -903,6 +931,8 @@ impl Translator {
         self.has_asked = false;
         self.writing = None;
         self.steps.retain(|_, step| step.helper.is_some());
+        self.commands_started_ms
+            .retain(|id, _| self.steps.contains_key(id));
         self.planning.clear();
 
         let full = self.full.take().filter(|(_, at)| *at > now_ms);
@@ -1071,6 +1101,7 @@ mod tests {
     use meh_harness::odd;
     use rand::RngExt;
     use serde_json::json;
+    use std::path::Path;
 
     const NOW: u64 = 1_797_310_000_000;
     const RECORDING: &str = include_str!("recording.jsonl");
@@ -1913,10 +1944,42 @@ mod tests {
             task: "b1".into(),
             command: "./dev test".into(),
             output: "/tmp/b1.output".into(),
+            logs: CommandLogs::new("./dev test", Path::new("/work"), NOW),
         };
         assert_eq!(claude.jobs(), [tests]);
         claude.message(&runs(&["helper"]), NOW);
         assert_eq!(claude.jobs(), []);
+    }
+
+    #[test]
+    fn a_command_without_a_description_is_listed_by_what_it_mainly_runs() {
+        let mut claude = Translator::new("/work");
+        let script = "cd web; make test > /tmp/a.log 2>&1; tail /tmp/a.log";
+        let command = json!({"type": "tool_use", "id": "t1", "name": "Bash",
+            "input": {"command": script, "run_in_background": true}});
+        let command = json!({"type": "assistant", "message": {"content": [command]}});
+        claude.message(&command, NOW);
+        let titles = |out: Vec<Output>| match out.as_slice() {
+            [Output::Event(EventKind::Background { tasks })] => {
+                let titles = tasks.iter().map(|task| task.subject.clone());
+                titles.collect::<Vec<_>>()
+            }
+            other => panic!("{other:?}"),
+        };
+        let listed = claude.message(&runs(&[script]), NOW);
+        assert_eq!(titles(listed), ["make test"]);
+        let result = json!({"type": "tool_result", "tool_use_id": "t1", "content": "It runs."});
+        let result = json!({"type": "user", "message": {"content": [result]}, "tool_use_result":
+            {"backgroundTaskId": script, "backgroundOutputPath": "/tmp/b1.output"}});
+        claude.message(&result, NOW);
+        let listed = claude.message(&runs(&[script, "Build; then test"]), NOW);
+        assert_eq!(titles(listed), ["make test", "Build; then test"]);
+
+        let mut listed_late = Translator::new("/work");
+        listed_late.message(&command, NOW);
+        listed_late.message(&result, NOW);
+        let listed = listed_late.message(&runs(&[script]), NOW);
+        assert_eq!(titles(listed), ["make test"]);
     }
 
     fn asking() -> Value {

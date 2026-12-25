@@ -985,11 +985,13 @@ test("several things in the background share a card, also while the agent works"
   assert.deepEqual(await behind(tab), ["Run the whole test suite 8m"]);
 });
 
-const prints = (minutesAgo: number | null, ...lines: string[]) => {
+const prints = (minutesAgo: number | null, ...lines: string[]) => printsFrom("./dev test", minutesAgo, ...lines);
+const printsFrom = (command: string | null, minutesAgo: number | null, ...lines: string[]) => {
   const last_ms = minutesAgo === null ? null : NOW - minutesAgo * 60_000;
-  const printed = { line: lines.at(-1) ?? null, last_ms, silent_from_ms: last_ms && last_ms + 5 * 60_000, whole: ["$ ./dev test", ...lines].join("\n") };
+  const printed = { line: lines.at(-1) ?? null, last_ms, silent_from_ms: last_ms && last_ms + 5 * 60_000, command, output: lines.join("\n") };
   return `meh.hear(${JSON.stringify({ tell: "printed", task: "b1", printed } satisfies Tell)});`;
 };
+const openTasks = `document.querySelectorAll(".task .title").forEach((title) => title.click()); ${atRest}`;
 const printsOne = () => prints(0, "test 1");
 
 test("something in the background shows its latest line, and opens to more", async () => {
@@ -1000,7 +1002,7 @@ test("something in the background shows its latest line, and opens to more", asy
   await press();
   assert.equal((await inside()).trim(), "Stop", "nobody knows yet if it prints");
   await tab.run(prints(null));
-  assert.match(await inside(), /^No output yet\s+Stop\s+\$ \.\/dev test$/);
+  assert.match(await inside(), /^No output yet\s+Stop\s+\.\/dev test$/);
   await press();
 
   assert.equal(await row(), "Run the whole test suite 8m", "a server that never prints isn't silent");
@@ -1010,9 +1012,24 @@ test("something in the background shows its latest line, and opens to more", asy
   assert.equal(await row(), "Run the whole test suite No output for 6m 8m");
 
   await press();
-  assert.equal(await row(), "Run the whole test suite 8m Last output 6 minutes ago Stop $ ./dev test test 2");
+  assert.equal(await row(), "Run the whole test suite 8m Last output 6 minutes ago Stop ./dev test test 2");
   await tab.run(prints(0, "test 3", "test 4"));
-  assert.match(await inside(), /^Last output just now\s+Stop\s+\$ \.\/dev test\ntest 3\ntest 4$/);
+  assert.match(await inside(), /^Last output just now\s+Stop\s+\.\/dev test\ntest 3\ntest 4$/);
+});
+
+test("an open command wraps what it printed in line with its title, and doesn't repeat a title that is the command", async () => {
+  const long = "x".repeat(400);
+  for (const [platform, width] of [["desktop", 1000], ["mobile", 390]] as const) {
+    const { tab } = await host.open("background", { platform, width });
+    await tab.run(`${openTasks} ${prints(0, ...Array.from({ length: 19 }, (_, i) => `${i} ${long}`), "the end")} ${atRest}`);
+    const seen = await tab.run<object>(`
+      const [title, bar, command, tail, words] = [".title", ".bar > span", ".command", ".tail", ".tail code"].map((it) => document.querySelector(".task " + it));
+      const left = (it) => Math.round(it.getBoundingClientRect().left);
+      return { lined: [bar, command, words].map((it) => left(it) - left(title)), over: tail.scrollWidth - tail.clientWidth, isTall: tail.scrollHeight > tail.clientHeight, isAtEnd: Math.abs(tail.scrollTop) < 1, hasCommand: command.checkVisibility() }`);
+    assert.deepEqual(seen, { lined: [0, 0, 0], over: 0, isTall: true, isAtEnd: true, hasCommand: true }, platform);
+    await tab.run(`${printsFrom(null, 0, "test 1")} ${atRest}`);
+    assert.equal(await tab.run("return document.querySelector('.task .command').checkVisibility()"), false, platform);
+  }
 });
 
 test("a command goes silent by itself when nothing more is heard", async () => {
@@ -1036,8 +1053,6 @@ test("a row of what still runs opens wherever you press it", async () => {
     assert.deepEqual(dead, [], platform);
   }
 });
-
-const openTasks = `document.querySelectorAll(".task .title").forEach((title) => title.click()); ${atRest}`;
 
 test("something in the background is stopped from inside its row, and only once", async () => {
   const { tab } = await host.open("background");

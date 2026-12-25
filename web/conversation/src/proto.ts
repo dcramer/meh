@@ -260,7 +260,13 @@ export type PrStatus =
   | "merged"
   | "closed";
 
-export type Printed = { line: string | null, last_ms: number | null, silent_from_ms: number | null, whole: string };
+export type Printed = {
+  line: string | null;
+  last_ms: number | null;
+  silent_from_ms: number | null;
+  command: string | null;
+  output: string;
+};
 
 export type ProfileName = { agent: string, name: string, has_key: boolean };
 

@@ -1258,7 +1258,13 @@ impl<V: View> Conversation<V> {
                     output,
                     last_output_ms,
                 } => {
-                    let printed = Printed::new(&command, &output, last_output_ms);
+                    let title = self.read(|copy| {
+                        let tasks = &copy.summary.background;
+                        let listed = tasks.iter().find(|listed| listed.id == task);
+                        listed.map(|listed| listed.subject.clone())
+                    });
+                    let title = title.flatten();
+                    let printed = Printed::new(title.as_deref(), &command, &output, last_output_ms);
                     self.printed.insert(task.clone(), printed);
                     self.tell_printed(&task);
                 }

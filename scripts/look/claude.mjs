@@ -259,12 +259,14 @@ async function turn(run, words, handover) {
     if (what === 'background') {
       const output = join(homedir(), `${run}.output`);
       writeFileSync(output, '');
+      const log = /\bbackground log\b/i.test(words) && join(homedir(), `${run}.log`);
+      const command = log ? `python3 -m unittest --verbose > ${log} 2>&1; echo "exit $?"; tail -5 ${log}` : 'python3 -m unittest --verbose';
       const detail = { backgroundTaskId: 'b1', backgroundOutputPath: output };
-      await step('Bash', { command: 'python3 -m unittest --verbose', run_in_background: true }, 'Command running in background with ID: b1.', 100, detail);
+      await step('Bash', { command, run_in_background: true }, 'Command running in background with ID: b1.', 100, detail);
       let tested = 0;
-      const tests = setInterval(() => appendFileSync(output, `test_adds_${++tested} (test_calc.Add) ... ok\n`), 1500);
+      const tests = setInterval(() => appendFileSync(log || output, `test_adds_${++tested} (test_calc.Add) ... ok\n`), 1500);
       const runs = (...tasks) => message({ type: 'system', subtype: 'background_tasks_changed', tasks });
-      runs({ task_id: 'b1', task_type: 'local_bash', description: 'Run the whole test suite' });
+      runs({ task_id: 'b1', task_type: 'local_bash', description: log ? command : 'Run the whole test suite' });
       const goesOn = async () => {
         left.get(run)?.forget();
         runs();

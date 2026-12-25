@@ -1,25 +1,19 @@
-use meh_harness::background::{RecentUpdates, TAIL_BYTES, output_update, skip_partial_line};
+use meh_harness::background::{CommandLogs, LogReader, RecentUpdates, Tail, output_update};
 use meh_proto::event::{Live, workflow::Workflow};
-use std::{
-    io::{self, SeekFrom},
-    path::{Path, PathBuf},
-    time::UNIX_EPOCH,
-};
-use tokio::{
-    fs::File,
-    io::{AsyncReadExt as _, AsyncSeekExt as _},
-};
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     pub task: String,
     pub command: String,
     pub output: PathBuf,
+    pub logs: CommandLogs,
 }
 
 #[derive(Default)]
 pub struct Watching {
     recent: RecentUpdates,
+    logs: LogReader,
 }
 
 impl Watching {
@@ -29,6 +23,8 @@ impl Watching {
             is_a_job || workflows.iter().any(|(its, _)| its == task)
         });
         let mut news = vec![];
+        self.logs
+            .retain(|task| jobs.iter().any(|job| job.task == task));
         for (task, workflow) in workflows {
             let live = Live::Workflow {
                 task: task.clone(),
@@ -37,34 +33,15 @@ impl Watching {
             news.extend(self.recent.unless_repeated(&task, live));
         }
         for job in jobs {
-            let Ok((tail, last_output_ms)) = tail(&job.output).await else {
+            let Ok(own) = Tail::read(&job.output).await else {
                 continue;
             };
-            let live = output_update(&job.task, &job.command, &tail, last_output_ms);
+            let tail = self.logs.latest(&job.task, own, &job.logs).await;
+            let live = output_update(&job.task, &job.command, &tail);
             news.extend(self.recent.unless_repeated(&job.task, live));
         }
         news
     }
-}
-
-async fn tail(path: &Path) -> io::Result<(String, Option<u64>)> {
-    let mut file = File::open(path).await?;
-    let about = file.metadata().await?;
-    if !about.is_file() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let from = about.len().saturating_sub(TAIL_BYTES as u64);
-    file.seek(SeekFrom::Start(from)).await?;
-    let mut bytes = vec![];
-    file.take(TAIL_BYTES as u64).read_to_end(&mut bytes).await?;
-    let text = String::from_utf8_lossy(&bytes);
-    let whole = match from > 0 {
-        true => skip_partial_line(&text),
-        false => &text,
-    };
-    let written = about.modified()?.duration_since(UNIX_EPOCH);
-    let written = written.map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(0));
-    Ok((whole.to_owned(), (about.len() > 0).then_some(written)))
 }
 
 #[cfg(test)]
@@ -83,6 +60,7 @@ mod tests {
         Job {
             task: "b1".into(),
             command: "./dev test".into(),
+            logs: CommandLogs::new("./dev test", &output, 0),
             output,
         }
     }

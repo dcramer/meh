@@ -5,19 +5,22 @@ use super::{
 use meh_harness::{
     Asks, Capabilities, ItsSkills, Known, LiveAgent, NotSent, NotStarted, Output, Reply,
     SignInSpec,
-    background::{POLL_INTERVAL, RecentUpdates, TAIL_BYTES, output_update, skip_partial_line},
+    background::{
+        CommandLogs, LogReader, POLL_INTERVAL, RecentUpdates, TAIL_BYTES, Tail, output_update,
+        skip_partial_line,
+    },
     models as harness_models, now_ms,
     process::Process,
     processes::Environment,
     rpc::{self, INVALID, INVALID_PARAMS, Incoming, Peer, RpcError},
     shell,
+    shell_command::command_title,
     skills::as_it_reads_them,
     terms::unlisted_setting,
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{BackgroundTask, EventKind, Live, ModelChoice, Step},
-    gist,
+    event::{BackgroundTask, EventKind, ModelChoice, Step},
     id::QuestionId,
     profile::{Account, Model},
     skills::Skill,
@@ -116,15 +119,18 @@ struct Running {
     deltas: u32,
     is_truncated: bool,
     last_output_ms: Option<u64>,
+    logs: CommandLogs,
 }
 
 impl Running {
     fn read(thread: &str, item: &Value) -> Self {
         let line = unwrapped(item["command"].as_str().unwrap_or_default());
+        let folder = item["cwd"].as_str().unwrap_or_default();
         Self {
             thread: thread.to_owned(),
             process: item["processId"].as_str().map(str::to_owned),
-            subject: gist::line(&line).unwrap_or_else(|| "something".to_owned()),
+            logs: CommandLogs::new(&line, Path::new(folder), now_ms()),
+            subject: command_title(&line).unwrap_or_else(|| "something".to_owned()),
             command: line,
             tail: String::new(),
             deltas: 0,
@@ -147,12 +153,15 @@ impl Running {
         }
     }
 
-    fn output_update(&self, task: &str) -> Live {
-        let tail = match self.is_truncated {
+    fn own_tail(&self) -> Tail {
+        let text = match self.is_truncated {
             true => skip_partial_line(&self.tail),
             false => &self.tail,
         };
-        output_update(task, &self.command, tail, self.last_output_ms)
+        Tail {
+            text: text.to_owned(),
+            written_ms: self.last_output_ms,
+        }
     }
 }
 
@@ -1103,6 +1112,7 @@ struct Pump {
 impl Pump {
     async fn run(mut self, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
         let mut recent = RecentUpdates::default();
+        let mut reader = LogReader::default();
         let mut poll = tokio::time::interval(POLL_INTERVAL);
         poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
@@ -1117,7 +1127,7 @@ impl Pump {
                 biased;
                 message = incoming.recv() => message,
                 _ = poll.tick(), if has_output => {
-                    self.send_command_output(&mut recent);
+                    self.send_command_output(&mut recent, &mut reader).await;
                     continue;
                 }
             };
@@ -1140,11 +1150,26 @@ impl Pump {
         }
     }
 
-    fn send_command_output(&self, recent: &mut RecentUpdates) {
-        let state = self.state.lock().unwrap();
-        recent.retain(|task| state.left.contains_key(task));
-        for (id, command) in state.background_commands() {
-            if let Some(live) = recent.unless_repeated(id, command.output_update(id)) {
+    async fn send_command_output(&self, recent: &mut RecentUpdates, reader: &mut LogReader) {
+        let commands: Vec<_> = {
+            let state = self.state.lock().unwrap();
+            recent.retain(|task| state.left.contains_key(task));
+            reader.retain(|task| state.left.contains_key(task));
+            let commands = state.background_commands();
+            let read = commands.map(|(id, command)| {
+                let own = command.own_tail();
+                (
+                    id.clone(),
+                    command.command.clone(),
+                    own,
+                    command.logs.clone(),
+                )
+            });
+            read.collect()
+        };
+        for (id, command, own, logs) in commands {
+            let tail = reader.latest(&id, own, &logs).await;
+            if let Some(live) = recent.unless_repeated(&id, output_update(&id, &command, &tail)) {
                 let _ = self.outputs.send(Output::Live(live));
             }
         }
@@ -1203,6 +1228,7 @@ impl Pump {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::event::Live;
     use meh_proto::event::TurnEnd;
 
     #[test]
@@ -1723,10 +1749,7 @@ mod tests {
         for _ in 1..MAX_OUTPUT_DELTAS {
             command.push_output("GET /\n", 1);
         }
-        let output = |command: &Running| match command.output_update("c1") {
-            Live::Background { output, .. } => output,
-            live => panic!("{live:?}"),
-        };
+        let output = |command: &Running| command.own_tail().text.trim_end().to_owned();
         assert!(output(&command).ends_with("GET /"));
         command.push_output("GET /", 1);
         assert!(output(&command).ends_with(OUTPUT_ENDS.trim()));
@@ -1801,6 +1824,15 @@ mod tests {
         fake.say(prints(&"x".repeat(3 * TAIL_BYTES))).await;
         fake.say(prints("\nGET /")).await;
         while printed().await != "GET /" {}
+    }
+
+    #[test]
+    fn a_command_left_running_is_named_by_what_it_mainly_runs() {
+        let script = "bash -lc 'cd web && npm run dev > dev.log 2>&1'";
+        let running = Running::read("main", &json!({"command": script, "cwd": "/work"}));
+        assert_eq!(running.subject, "npm run dev");
+        let logs = CommandLogs::new("npm run dev > web/dev.log", Path::new("/work"), 0);
+        assert_eq!(running.logs.files(), logs.files());
     }
 
     #[tokio::test]

@@ -2,11 +2,10 @@ import { clock } from "../clock.ts";
 import { el, icon, patch } from "../dom.ts";
 import { type ViewContext, drawParts } from "../item-view.ts";
 import type { PlacedStep } from "../items.ts";
-import { codeBlock } from "../markdown-view.ts";
 import { open as opens } from "../motion.ts";
 import type { BackgroundTask, Printed, WorkflowProgress } from "../proto.ts";
 import { drawCells } from "../step-view.ts";
-import { isSilent, lastOutput, lastStep, latest, running, stepLine } from "../words.ts";
+import { lastOutput, lastStep, latest, running, stepLine } from "../words.ts";
 import { WorkflowSteps } from "./workflow-steps.ts";
 
 const STOPS_WITHIN_MS = 10_000;
@@ -24,7 +23,11 @@ export class TaskRow {
   #when = el("span");
   #did = el("ol", { class: "steps in-columns" });
   #workflow: WorkflowSteps;
-  #inside = el("div", { class: "inside" });
+  #detail = el("div", { class: "detail" });
+  #command = el("code", { class: "command" });
+  #earlier = el("span");
+  #last = el("span", { class: "last" });
+  #tail = el("pre", { class: "tail" }, el("code", {}, this.#earlier, this.#last));
   #output: HTMLElement;
 
   constructor(task: BackgroundTask, context: ViewContext) {
@@ -34,8 +37,9 @@ export class TaskRow {
     const mark = el("span", { class: "mark", title: "Running in the background" }, icon("background"));
     this.#title = el("button", { class: "title", title: task.subject, onclick: () => this.#toggle() }, task.subject);
     this.#title.setAttribute("aria-expanded", "false");
+    this.#tail.tabIndex = 0;
     const bar = el("div", { class: "bar" }, this.#when, this.#stopButton());
-    this.#output = el("div", { class: "output", hidden: true }, bar, this.#inside);
+    this.#output = el("div", { class: "output", hidden: true }, bar, this.#detail);
     this.el = el("li", { class: "task" }, mark, this.#title, this.#latest, this.#time, icon("opens"), this.#output);
   }
 
@@ -54,15 +58,14 @@ export class TaskRow {
   }
 
   hear(printed: Printed) {
-    const before = this.#printed?.whole;
     this.#printed = printed;
-    if (before !== printed.whole) this.#drawPrinted();
+    this.#drawPrinted();
     this.tick(clock());
   }
 
   setWorkflow(progress: WorkflowProgress) {
     this.#progress = progress;
-    if (this.#workflow.el.parentElement !== this.#inside) this.#inside.replaceChildren(this.#workflow.el);
+    if (this.#workflow.el.parentElement !== this.#detail) this.#detail.replaceChildren(this.#workflow.el);
     this.tick(clock());
   }
 
@@ -73,8 +76,7 @@ export class TaskRow {
     say(this.#time, since === undefined ? "" : running(now - since));
     this.el.classList.toggle("is-workflow", !!progress);
     this.el.classList.toggle("is-agents", !!(progress || helper));
-    this.#inside.hidden = !(progress || helper || this.#printed);
-    this.#latest.classList.toggle("printed", !progress && !helper && !isSilent(this.#printed, now));
+    this.#detail.hidden = !(progress || helper || this.#printed);
     patch(this.#latest, isOpen ? [] : this.#latestThing(now));
     say(this.#when, progress ? progress.running : helper ? lastStep(this.#steps, now) : lastOutput(this.#printed, now));
     if (isOpen && progress) this.#workflow.show(progress, now);
@@ -116,12 +118,20 @@ export class TaskRow {
 
   #drawPrinted() {
     if (this.#output.hidden || !this.#printed || this.#progress || this.#task.helper) return;
-    this.#inside.replaceChildren(codeBlock(this.#printed.whole, "", this.#context.send));
+    const { command, output } = this.#printed;
+    const lastLine = output.lastIndexOf("\n") + 1;
+    say(this.#command, command ?? "");
+    say(this.#earlier, output.slice(0, lastLine));
+    say(this.#last, output.slice(lastLine));
+    this.#command.title = command ?? "";
+    this.#command.hidden = command === null;
+    this.#tail.hidden = !output;
+    if (this.#tail.parentElement !== this.#detail) this.#detail.replaceChildren(this.#command, this.#tail);
   }
 
   #drawSteps(now: number) {
     patch(this.#did, this.#steps.map((step) => drawCells(step, now, this.#context.send)));
-    if (this.#did.parentElement !== this.#inside) this.#inside.replaceChildren(this.#did);
+    if (this.#did.parentElement !== this.#detail) this.#detail.replaceChildren(this.#did);
   }
 }
 
