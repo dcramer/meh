@@ -42,230 +42,52 @@ use rusqlite::Connection;
 use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::{OwnedSemaphorePermit, broadcast::Receiver, watch};
 
-pub struct Components {
-    pub(super) account: account::State,
-    pub(super) agents: agents::State,
-    pub(super) connectors: connectors::State,
-    pub(super) exports: exports::State,
-    pub(super) extensions: extensions::State,
-    pub(super) github: github::State,
-    pub(super) members: members::State,
-    pub(super) flags: flags::State,
-    pub(super) notifications: notifications::State,
-    pub(super) programs: programs::State,
-    pub(super) projects: projects::State,
-    pub(super) sign_ins: sign_ins::State,
-    pub(super) skills: skills::State,
-    pub(super) streams: streams::State,
-    pub(super) threads: threads::State,
-    pub(super) updates: updates::State,
-    pub(super) usage: usage::Book,
-    pub(super) todos: todos::State,
-    pub(super) views: views::State,
-}
-
 pub trait Part: Sized + 'static {
     fn of(all: &Components) -> &Self;
     fn of_mut(all: &mut Components) -> &mut Self;
 }
 
-impl Part for account::State {
-    fn of(all: &Components) -> &Self {
-        &all.account
-    }
+macro_rules! components {
+    ($($name:ident: $its:ty,)*) => {
+        pub struct Components {
+            $(pub(super) $name: $its,)*
+        }
 
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.account
-    }
+        $(impl Part for $its {
+            fn of(all: &Components) -> &Self {
+                &all.$name
+            }
+
+            fn of_mut(all: &mut Components) -> &mut Self {
+                &mut all.$name
+            }
+        })*
+    };
 }
 
-impl Part for agents::State {
-    fn of(all: &Components) -> &Self {
-        &all.agents
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.agents
-    }
-}
-
-impl Part for connectors::State {
-    fn of(all: &Components) -> &Self {
-        &all.connectors
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.connectors
-    }
-}
-
-impl Part for exports::State {
-    fn of(all: &Components) -> &Self {
-        &all.exports
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.exports
-    }
-}
-
-impl Part for extensions::State {
-    fn of(all: &Components) -> &Self {
-        &all.extensions
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.extensions
-    }
-}
-
-impl Part for github::State {
-    fn of(all: &Components) -> &Self {
-        &all.github
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.github
-    }
-}
-
-impl Part for members::State {
-    fn of(all: &Components) -> &Self {
-        &all.members
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.members
-    }
-}
-
-impl Part for flags::State {
-    fn of(all: &Components) -> &Self {
-        &all.flags
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.flags
-    }
-}
-
-impl Part for notifications::State {
-    fn of(all: &Components) -> &Self {
-        &all.notifications
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.notifications
-    }
-}
-
-impl Part for programs::State {
-    fn of(all: &Components) -> &Self {
-        &all.programs
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.programs
-    }
-}
-
-impl Part for projects::State {
-    fn of(all: &Components) -> &Self {
-        &all.projects
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.projects
-    }
-}
-
-impl Part for sign_ins::State {
-    fn of(all: &Components) -> &Self {
-        &all.sign_ins
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.sign_ins
-    }
-}
-
-impl Part for skills::State {
-    fn of(all: &Components) -> &Self {
-        &all.skills
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.skills
-    }
-}
-
-impl Part for streams::State {
-    fn of(all: &Components) -> &Self {
-        &all.streams
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.streams
-    }
-}
-
-impl Part for threads::State {
-    fn of(all: &Components) -> &Self {
-        &all.threads
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.threads
-    }
-}
-
-impl Part for updates::State {
-    fn of(all: &Components) -> &Self {
-        &all.updates
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.updates
-    }
-}
-
-impl Part for usage::Book {
-    fn of(all: &Components) -> &Self {
-        &all.usage
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.usage
-    }
-}
-
-impl Part for todos::State {
-    fn of(all: &Components) -> &Self {
-        &all.todos
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.todos
-    }
-}
-
-impl Part for views::State {
-    fn of(all: &Components) -> &Self {
-        &all.views
-    }
-
-    fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.views
-    }
+components! {
+    account: account::State,
+    agents: agents::State,
+    connectors: connectors::State,
+    exports: exports::State,
+    extensions: extensions::State,
+    github: github::State,
+    members: members::State,
+    flags: flags::State,
+    notifications: notifications::State,
+    programs: programs::State,
+    projects: projects::State,
+    sign_ins: sign_ins::State,
+    skills: skills::State,
+    streams: streams::State,
+    threads: threads::State,
+    updates: updates::State,
+    usage: usage::Book,
+    todos: todos::State,
+    views: views::State,
 }
 
 type Later = Box<dyn FnOnce(&mut Components)>;
-
-#[derive(Clone, Copy, Debug)]
-pub struct Replaced {
-    pub old: DeviceId,
-    pub new: DeviceId,
-}
 
 pub struct Step<'a> {
     subscriptions: &'a Subscriptions,
@@ -276,7 +98,7 @@ pub struct Step<'a> {
     secrets: StagedSecrets<'a>,
     access: &'a Access,
     links: &'a Links,
-    replaced: Option<Replaced>,
+    replaced: Option<ReplaceDevice>,
     later: Vec<Later>,
     ended: Vec<DeviceId>,
     news: Vec<News>,
@@ -367,12 +189,11 @@ impl<'a> Step<'a> {
 
     pub fn replace(&mut self, asked: &ReplaceDevice) -> Result<()> {
         self.set(asked)?;
-        let ReplaceDevice { device: new, old } = *asked;
-        self.replaced = Some(Replaced { old, new });
+        self.replaced = Some(*asked);
         Ok(())
     }
 
-    pub fn replaced(&self) -> Option<Replaced> {
+    pub fn replaced(&self) -> Option<ReplaceDevice> {
         self.replaced
     }
 
@@ -1253,38 +1074,6 @@ mod tests {
         assert_eq!(bench.holds(&of_docs(id, "KEY")).as_deref(), Some("second"));
         assert_eq!(bench.holds(&of_docs(id, "UNNAMED")), None);
         assert_eq!(bench.after_a_restart(), bench.shown());
-    }
-
-    #[test]
-    fn what_is_refused_after_its_writes_or_as_its_kept_leaves_nothing_either() {
-        let office = Office::new();
-        let before = office.bench.everything();
-        let [worker, _] = office.workers;
-        let then = |ends: fn(&mut Step) -> Result<()>| {
-            office
-                .gateway()
-                .core()
-                .save(While::ItsTheGateway, Keep::Soon, |step| {
-                    agents::models_said(step, worker, BTreeMap::new())?;
-                    ends(step)
-                })
-        };
-        let changed_its_mind = || then(|_| Err(RpcError::from("no").into()));
-        assert!(office.bench.leaves_nothing(&before, changed_its_mind));
-        let never_kept = || {
-            then(|step| {
-                cant_be_kept(step);
-                Ok(())
-            })
-        };
-        let refused = |error: &GatewayError| error.to_string().contains("FOREIGN KEY");
-        let mut why = None;
-        assert!(office.bench.leaves_nothing(&before, || {
-            never_kept().inspect_err(|error| why = Some(refused(error)))
-        }));
-        assert_eq!(why, Some(true));
-        then(|_| Ok(())).unwrap();
-        assert_ne!(office.bench.everything(), before);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

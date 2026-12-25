@@ -11,7 +11,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
     let devices = went(&before.devices, &now.devices);
     let profiles = went(&before.profiles, &now.profiles);
     match step.replaced() {
-        Some(replaced) => removal::replace_device(step, replaced.old, replaced.new)?,
+        Some(replaced) => removal::replace_device(step, replaced.old, replaced.device)?,
         None => removal::forget(step, &devices, &profiles)?,
     }
     members::fit(step)?;
