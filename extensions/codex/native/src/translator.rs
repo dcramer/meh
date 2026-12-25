@@ -89,7 +89,7 @@ pub struct Translator {
     turn_start: Option<Tokens>,
     helpers: HashMap<String, Tokens>,
     helped: Tokens,
-    started_by: HashMap<String, String>,
+    started_by: HashMap<String, Step>,
     starts: Vec<Starts>,
     paces: HashMap<String, Pace>,
     readings: BTreeMap<(String, String), Reading>,
@@ -234,7 +234,8 @@ impl Translator {
             }
             ("turn/completed" | "thread/closed", Some(helper)) => {
                 self.paces.remove(helper);
-                let has_failed = params["turn"]["status"] == "failed";
+                let status = params["turn"]["status"].as_str();
+                let has_failed = matches!(status, Some("failed" | "interrupted"));
                 let blocked = blocked(&params["turn"]["error"]).map(Output::Event);
                 let over = self.helper_is_over(helper, has_failed);
                 blocked.into_iter().chain(over).collect()
@@ -401,17 +402,20 @@ impl Translator {
             .max_by_key(|(_, at)| *at)
     }
 
+    pub fn started(&self, helper: &str) -> Option<&Step> {
+        self.started_by.get(helper)
+    }
+
     fn what_started(&mut self, helper: String) -> String {
         if let Some(step) = self.started_by.get(&helper) {
-            return step.clone();
+            return step.id.clone();
         }
         let Some(starts) = self.starts.iter_mut().find(|it| it.helper.is_none()) else {
             return helper;
         };
-        let step = starts.step.id.clone();
         starts.helper = Some(helper.clone());
-        self.started_by.insert(helper, step.clone());
-        step
+        self.started_by.insert(helper, starts.step.clone());
+        starts.step.id.clone()
     }
 
     fn starts_a_helper(&mut self, item: &Value, step: Step) -> Vec<Output> {
@@ -422,7 +426,7 @@ impl Translator {
         let known = at.and_then(|at| self.starts[at].helper.clone());
         let helper = helper.or(known);
         if let Some(helper) = &helper {
-            self.started_by.insert(helper.clone(), step.id.clone());
+            self.started_by.insert(helper.clone(), step.clone());
         }
         if step.status == StepStatus::Failed || (is_over && helper.is_none()) {
             self.starts.retain(|it| it.step.id != step.id);
@@ -855,8 +859,16 @@ mod tests {
                 assert_eq!(codex.notification("turn/completed", &over, NOW), []);
                 let again = codex.notification("item/started", &of("h1", &command), NOW);
                 assert_eq!(step(again).helper.as_deref(), Some("s"));
+                let known = codex.started("h1").unwrap();
+                assert_eq!(known.id, "s", "it can work on in another turn");
             }
         }
+        let mut stopped = codex();
+        stopped.notification("item/started", &of("main", &spawn), NOW);
+        stopped.notification("item/completed", &of("main", &spawned), NOW);
+        let over = json!({"threadId": "h1", "turn": {"status": "interrupted"}});
+        let over = step(stopped.notification("turn/completed", &over, NOW));
+        assert_eq!(over.status, StepStatus::Failed);
         let refused = json!({"type": "collabAgentToolCall", "id": "r", "tool": "spawnAgent",
             "status": "failed", "receiverThreadIds": []});
         let refused = codex().notification("item/completed", &of("main", &refused), NOW);

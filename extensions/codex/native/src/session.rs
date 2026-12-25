@@ -4,7 +4,9 @@ use super::{
 };
 use meh_harness::{
     Asks, Capabilities, ItsSkills, Known, LiveAgent, NotSent, NotStarted, Output, Reply,
-    SignInSpec, models as harness_models, now_ms,
+    SignInSpec,
+    background::{POLL_INTERVAL, RecentUpdates, TAIL_BYTES, output_update, skip_partial_line},
+    models as harness_models, now_ms,
     process::Process,
     processes::Environment,
     rpc::{self, INVALID, INVALID_PARAMS, Incoming, Peer, RpcError},
@@ -14,7 +16,7 @@ use meh_harness::{
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{BackgroundTask, EventKind, ModelChoice},
+    event::{BackgroundTask, EventKind, Live, ModelChoice, Step},
     gist,
     id::QuestionId,
     profile::{Account, Model},
@@ -22,7 +24,7 @@ use meh_proto::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
@@ -32,6 +34,7 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::{Child, Command},
     sync::mpsc,
+    time::MissedTickBehavior,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -73,6 +76,8 @@ impl From<SessionError> for NotSent {
     }
 }
 
+const MAX_OUTPUT_DELTAS: u32 = 10_000;
+const OUTPUT_ENDS: &str = "\nCodex doesn't pass on more of this output.\n";
 const LET_GO: Duration = Duration::from_secs(20);
 
 fn says_its_gone(error: &RpcError, session: &str) -> bool {
@@ -106,6 +111,11 @@ struct Running {
     thread: String,
     process: Option<String>,
     subject: String,
+    command: String,
+    tail: String,
+    deltas: u32,
+    is_truncated: bool,
+    last_output_ms: Option<u64>,
 }
 
 impl Running {
@@ -115,7 +125,34 @@ impl Running {
             thread: thread.to_owned(),
             process: item["processId"].as_str().map(str::to_owned),
             subject: gist::line(&line).unwrap_or_else(|| "something".to_owned()),
+            command: line,
+            tail: String::new(),
+            deltas: 0,
+            is_truncated: false,
+            last_output_ms: None,
         }
+    }
+
+    fn push_output(&mut self, delta: &str, now_ms: u64) {
+        self.tail.push_str(delta);
+        self.last_output_ms = Some(now_ms);
+        self.deltas += 1;
+        if self.deltas == MAX_OUTPUT_DELTAS {
+            self.tail.push_str(OUTPUT_ENDS);
+        }
+        if self.tail.len() > 2 * TAIL_BYTES {
+            let from = self.tail.ceil_char_boundary(self.tail.len() - TAIL_BYTES);
+            self.tail.drain(..from);
+            self.is_truncated = true;
+        }
+    }
+
+    fn output_update(&self, task: &str) -> Live {
+        let tail = match self.is_truncated {
+            true => skip_partial_line(&self.tail),
+            false => &self.tail,
+        };
+        output_update(task, &self.command, tail, self.last_output_ms)
     }
 }
 
@@ -127,8 +164,8 @@ struct State {
     answered: Option<String>,
     asking: VecDeque<Asking>,
     commands: BTreeMap<String, Running>,
-    left: BTreeSet<String>,
-    helpers: HashSet<String>,
+    left: BTreeMap<String, BackgroundTask>,
+    helpers: BTreeMap<String, Option<String>>,
 }
 
 impl State {
@@ -149,6 +186,13 @@ impl State {
                     .insert(id.to_owned(), Running::read(thread, item));
             }
             ("item/completed", Some(id)) => drop(self.commands.remove(id)),
+            ("item/commandExecution/outputDelta", None) => {
+                let of = params["itemId"].as_str();
+                let command = of.and_then(|id| self.commands.get_mut(id));
+                if let Some((command, delta)) = command.zip(params["delta"].as_str()) {
+                    command.push_output(delta, now_ms());
+                }
+            }
             _ => {}
         }
         if thread != main {
@@ -165,21 +209,56 @@ impl State {
         }
     }
 
-    fn still_runs(&mut self, main: &str, thread: &str, method: &str) -> Option<Output> {
+    fn update_background<'a>(
+        &mut self,
+        started: impl Fn(&str) -> Option<&'a Step>,
+    ) -> Option<Output> {
         let before = self.left.clone();
-        if thread == main && method == "turn/completed" {
-            self.left = self.commands.keys().cloned().collect();
+        if self.turn.is_none() && self.last_finished.is_some() {
+            self.left = self.running_tasks(started);
         }
-        self.left.retain(|id| self.commands.contains_key(id));
-        let tasks = self.left.iter().map(|id| BackgroundTask {
-            id: id.clone(),
-            subject: self.commands[id].subject.clone(),
-            since_ms: None,
-            is_left: true,
-            helper: None,
+        self.left
+            .retain(|id, _| self.commands.contains_key(id) || self.helpers.contains_key(id));
+        let tasks = || self.left.values().cloned().collect();
+        (self.left != before).then(|| Output::Event(EventKind::Background { tasks: tasks() }))
+    }
+
+    fn running_tasks<'a>(
+        &self,
+        started: impl Fn(&str) -> Option<&'a Step>,
+    ) -> BTreeMap<String, BackgroundTask> {
+        let helpers = self.helpers.keys().filter_map(|helper| {
+            let step = started(helper)?;
+            let task = BackgroundTask {
+                id: helper.clone(),
+                subject: step.subject.clone(),
+                since_ms: None,
+                is_left: false,
+                helper: Some(step.id.clone()),
+            };
+            Some((helper.clone(), task))
         });
-        let tasks = tasks.collect();
-        (self.left != before).then_some(Output::Event(EventKind::Background { tasks }))
+        let mut all: BTreeMap<_, _> = helpers.collect();
+        let commands = self.commands.iter();
+        let is_left = commands.filter(|(_, command)| !all.contains_key(&command.thread));
+        let left = is_left.map(|(id, command)| {
+            let task = BackgroundTask {
+                id: id.clone(),
+                subject: command.subject.clone(),
+                since_ms: None,
+                is_left: true,
+                helper: None,
+            };
+            (id.clone(), task)
+        });
+        let left: Vec<_> = left.collect();
+        all.extend(left);
+        all
+    }
+
+    fn background_commands(&self) -> impl Iterator<Item = (&String, &Running)> {
+        let commands = self.commands.iter();
+        commands.filter(|(id, _)| self.left.contains_key(*id))
     }
 
     fn heard_or_dropped(&mut self, main: &str, method: &str, params: &Value) -> Vec<Output> {
@@ -230,8 +309,12 @@ impl State {
 
     fn saw_helper(&mut self, helper: &str, method: &str, params: &Value) {
         match (method, params["status"]["type"].as_str()) {
-            ("turn/started", _) | ("thread/status/changed", Some("active")) => {
-                self.helpers.insert(helper.to_owned());
+            ("turn/started", _) => {
+                let turn = params["turn"]["id"].as_str().map(str::to_owned);
+                self.helpers.insert(helper.to_owned(), turn);
+            }
+            ("thread/status/changed", Some("active")) => {
+                self.helpers.entry(helper.to_owned()).or_default();
             }
             ("turn/completed" | "thread/closed", _) | ("thread/status/changed", Some(_)) => {
                 self.helpers.remove(helper);
@@ -865,6 +948,13 @@ impl Session {
     }
 
     async fn stop_task(&self, id: &str) -> Result<()> {
+        let helper = self.state.lock().unwrap().helpers.get(id).cloned();
+        if let Some(turn) = helper {
+            let turn = turn.ok_or(SessionError::NotRunning)?;
+            let params = json!({"threadId": id, "turnId": turn});
+            self.peer.request("turn/interrupt", params).await?;
+            return Ok(());
+        }
         let command = {
             let state = self.state.lock().unwrap();
             let command = state.commands.get(id).ok_or(SessionError::NotRunning)?;
@@ -1012,11 +1102,34 @@ struct Pump {
 
 impl Pump {
     async fn run(mut self, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
-        while let Some(message) = incoming.recv().await {
+        let mut recent = RecentUpdates::default();
+        let mut poll = tokio::time::interval(POLL_INTERVAL);
+        poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            let has_output = self
+                .state
+                .lock()
+                .unwrap()
+                .background_commands()
+                .next()
+                .is_some();
+            let message = tokio::select! {
+                biased;
+                message = incoming.recv() => message,
+                _ = poll.tick(), if has_output => {
+                    self.send_command_output(&mut recent);
+                    continue;
+                }
+            };
             match message {
-                Incoming::Notification { method, params } => self.notification(&method, &params),
-                Incoming::Request { id, method, params } => self.request(id, &method, params),
-                Incoming::Reply { .. } => {}
+                Some(Incoming::Notification { method, params }) => {
+                    self.notification(&method, &params);
+                }
+                Some(Incoming::Request { id, method, params }) => {
+                    self.request(id, &method, params);
+                }
+                Some(Incoming::Reply { .. }) => {}
+                None => break,
             }
         }
         let mut state = self.state.lock().unwrap();
@@ -1027,12 +1140,22 @@ impl Pump {
         }
     }
 
+    fn send_command_output(&self, recent: &mut RecentUpdates) {
+        let state = self.state.lock().unwrap();
+        recent.retain(|task| state.left.contains_key(task));
+        for (id, command) in state.background_commands() {
+            if let Some(live) = recent.unless_repeated(id, command.output_update(id)) {
+                let _ = self.outputs.send(Output::Live(live));
+            }
+        }
+    }
+
     fn notification(&mut self, method: &str, params: &Value) {
         if let Some(thread) = params["threadId"].as_str() {
             let mut state = self.state.lock().unwrap();
             state.saw(&self.thread, thread, method, params);
             let mut all = state.heard_or_dropped(&self.thread, method, params);
-            all.extend(state.still_runs(&self.thread, thread, method));
+            all.extend(state.update_background(|helper| self.translator.started(helper)));
             for said in all {
                 let _ = self.outputs.send(said);
             }
@@ -1565,7 +1688,7 @@ mod tests {
         let mut state = State::default();
         let mut saw = |thread: &str, method: &str, params: Value| {
             state.saw("main", thread, method, &params);
-            let said = state.still_runs("main", thread, method)?;
+            let said = state.update_background(|_| None)?;
             let Output::Event(EventKind::Background { tasks }) = said else {
                 panic!("{said:?}")
             };
@@ -1592,6 +1715,108 @@ mod tests {
         assert_eq!(saw("main", "item/completed", command("c3", "ls")), None);
         assert_eq!(saw("main", "turn/completed", turn), None);
         assert_eq!(saw("main", "item/completed", server).unwrap(), []);
+    }
+
+    #[test]
+    fn output_says_where_codex_stops_passing_it_on() {
+        let mut command = Running::read("main", &json!({"command": "npm run dev"}));
+        for _ in 1..MAX_OUTPUT_DELTAS {
+            command.push_output("GET /\n", 1);
+        }
+        let output = |command: &Running| match command.output_update("c1") {
+            Live::Background { output, .. } => output,
+            live => panic!("{live:?}"),
+        };
+        assert!(output(&command).ends_with("GET /"));
+        command.push_output("GET /", 1);
+        assert!(output(&command).ends_with(OUTPUT_ENDS.trim()));
+    }
+
+    #[test]
+    fn a_helper_that_works_on_after_the_turn_is_said_and_only_then_what_it_left() {
+        let step =
+            json!({"id": "s1", "action": "other", "subject": "find it", "status": "running"});
+        let step: Step = serde_json::from_value(step).unwrap();
+        let mut state = State::default();
+        let mut saw = |thread: &str, method: &str, params: Value| {
+            state.saw("main", thread, method, &params);
+            let said = state.update_background(|helper| (helper == "h1").then_some(&step))?;
+            let Output::Event(EventKind::Background { tasks }) = said else {
+                panic!("{said:?}")
+            };
+            let each = tasks.into_iter();
+            Some(
+                each.map(|it| (it.id, it.helper, it.is_left))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let turn = json!({"turn": {"id": "t1"}});
+        let server = json!({"item": {"type": "commandExecution", "id": "c1", "command": "make"}});
+        assert_eq!(saw("main", "turn/started", turn.clone()), None);
+        assert_eq!(saw("h1", "turn/started", turn.clone()), None);
+        assert_eq!(saw("h1", "item/started", server.clone()), None);
+        let helper = ("h1".to_owned(), Some("s1".to_owned()), false);
+        let after = saw("main", "turn/completed", turn.clone());
+        assert_eq!(after.unwrap(), [helper]);
+        let command = ("c1".to_owned(), None, true);
+        assert_eq!(saw("h1", "turn/completed", turn).unwrap(), [command]);
+        assert_eq!(saw("h1", "item/completed", server).unwrap(), []);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_a_command_left_running_prints_is_told() {
+        let (session, mut outputs, mut fake, _) = start(None).await;
+        let main = session.id().to_owned();
+        let of = |method: &str, more: Value| {
+            let mut params = json!({"threadId": main});
+            let more = more.as_object().unwrap().clone();
+            params.as_object_mut().unwrap().extend(more);
+            json!({"method": method, "params": params})
+        };
+        let prints = |delta: &str| {
+            let delta = json!({"itemId": "c1", "delta": delta});
+            of("item/commandExecution/outputDelta", delta)
+        };
+        let turn = json!({"turn": {"id": "t1", "status": "completed"}});
+        let item =
+            json!({"item": {"type": "commandExecution", "id": "c1", "command": "npm run dev"}});
+        fake.say(of("turn/started", turn.clone())).await;
+        fake.say(of("item/started", item)).await;
+        fake.say(prints("10%\r55%\rready\n")).await;
+        fake.say(of("turn/completed", turn)).await;
+        let mut printed = async || {
+            loop {
+                if let Some(Output::Live(Live::Background {
+                    output,
+                    last_output_ms,
+                    ..
+                })) = outputs.recv().await
+                {
+                    assert!(last_output_ms.is_some());
+                    return output;
+                }
+            }
+        };
+        assert_eq!(printed().await, "ready");
+        fake.say(prints(&"x".repeat(3 * TAIL_BYTES))).await;
+        fake.say(prints("\nGET /")).await;
+        while printed().await != "GET /" {}
+    }
+
+    #[tokio::test]
+    async fn a_helper_that_works_on_can_be_stopped() {
+        let (session, _outputs, mut fake, _) = start(None).await;
+        let started = json!({"threadId": "h1", "turn": {"id": "t9"}});
+        fake.say(json!({"method": "turn/started", "params": started}))
+            .await;
+        let is_known = async || session.state.lock().unwrap().helpers.contains_key("h1");
+        meh_testing::until(is_known, |known| *known).await;
+        let (stopped, asked) = tokio::join!(
+            session.stop_task("h1"),
+            fake.serve("turn/interrupt", json!({}))
+        );
+        stopped.unwrap();
+        assert_eq!(asked, json!({"threadId": "h1", "turnId": "t9"}));
     }
 
     #[tokio::test]
