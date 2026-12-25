@@ -9,7 +9,7 @@ use super::{Failure, File};
 use crate::{
     log_error,
     migrate::{MigrateError, Step, migrate},
-    moving as moving_files, now_ms, private,
+    now_ms, private,
 };
 use meh_proto::id::{BlobId, ThreadId};
 use rusqlite::{
@@ -82,7 +82,7 @@ impl Output {
         if is_old {
             private::beside(&aside)
                 .chain([aside.clone()])
-                .for_each(|file| moving_files::remove(&file));
+                .for_each(|file| private::remove_or_report(&file));
         }
     }
 

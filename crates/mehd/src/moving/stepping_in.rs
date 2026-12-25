@@ -5,6 +5,7 @@ use crate::{
     machine,
     moving::{self, hold_still, let_go, reach::those_that_answer, refuse},
     now_ms,
+    private::remove_or_report,
 };
 use meh_link::{
     api::moving::JoinGateway,
@@ -51,7 +52,7 @@ pub async fn become_worker(
         }
     }
     if joined.is_err() {
-        moving::remove(&next_key(&home));
+        remove_or_report(&next_key(&home));
         let_go(&gateway);
     } else {
         moving::again_in(Duration::from_millis(500));

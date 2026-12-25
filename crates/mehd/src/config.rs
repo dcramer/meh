@@ -1,6 +1,6 @@
 use crate::{
     home::Home,
-    machine, moving, pc,
+    machine, pc,
     ports::{self, PORTS},
 };
 use meh_link::{
@@ -202,13 +202,12 @@ impl Config {
         })
     }
 
-    pub fn leave(&mut self, home: &Home) -> io::Result<()> {
-        self.role = Role::Undecided;
-        self.taken = None;
-        self.calls_off.clear();
-        self.save(home)?;
-        moving::forget(home, false);
-        Ok(())
+    pub fn clear_transfer_target(home: &Home) -> io::Result<()> {
+        Self::change(home, |config| {
+            if let Role::Gateway { to, .. } = &mut config.role {
+                *to = None;
+            }
+        })
     }
 
     pub fn become_gateway(

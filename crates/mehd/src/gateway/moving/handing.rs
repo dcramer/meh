@@ -1,6 +1,6 @@
 use crate::{
+    database_copy::{DatabaseCopy, SendProgress},
     gateway::{Gateway, GatewayError, Result},
-    moving::carrying::{Carried, Sending},
 };
 use axum::body::Body;
 use meh_link::{
@@ -12,8 +12,8 @@ use tokio::sync::oneshot;
 
 pub struct Handing {
     to: DeviceId,
-    database: Carried,
-    sending: Sending,
+    database: DatabaseCopy,
+    progress: SendProgress,
     given_up: oneshot::Receiver<()>,
 }
 
@@ -47,12 +47,12 @@ impl Drop for Arrival {
 }
 
 impl Gateway {
-    pub async fn hand(&self, worker: DeviceId, to: Moved, database: Carried) -> Result<()> {
+    pub async fn hand(&self, worker: DeviceId, to: Moved, database: DatabaseCopy) -> Result<()> {
         let what = order::TakeOver {
             to: Box::new(to),
             size: database.size()?,
         };
-        let sending = Sending::begins();
+        let progress = SendProgress::new();
         let (_goes_on, given_up) = oneshot::channel();
         let wait = {
             let mut core = self.core();
@@ -60,12 +60,12 @@ impl Gateway {
             core.handing = Some(Handing {
                 to: worker,
                 database,
-                sending: sending.clone(),
+                progress: progress.clone(),
                 given_up,
             });
             wait
         };
-        let answer = self.answer_unless(worker, wait, sending.stalls()).await;
+        let answer = self.answer_unless(worker, wait, progress.stalls()).await;
         self.core().handing = None;
         let cut_off = || GatewayError::CutOff(self.core().device_name(worker));
         Ok(read::<order::TakeOver>(answer.ok_or_else(cut_off)??)?)
@@ -75,11 +75,11 @@ impl Gateway {
         let handing = self.core().handing.take_if(|it| it.to == worker);
         let Handing {
             database,
-            sending,
+            progress,
             given_up,
             ..
         } = handing.ok_or(GatewayError::UnknownRequest)?;
         let given_up = async { drop(given_up.await) };
-        Ok(database.sent(sending, given_up).await?)
+        Ok(database.into_body(progress, given_up).await?)
     }
 }

@@ -1,15 +1,16 @@
 use crate::{
+    database_copy::DatabaseCopy,
     gateway::{
         Gateway, Result,
         moving::Arrival,
         shared::{access::Caller, api::Routes},
     },
     moving::{
-        self, Turn,
-        carrying::Carried,
+        self,
         moving_out::{self, Incoming},
         stepping_in,
     },
+    operation_lock::OperationLock,
 };
 use axum::body::Body;
 use meh_link::api::{
@@ -78,8 +79,8 @@ async fn send_gateway(
     database: Body,
 ) -> Result<()> {
     let arrival = Arrival::begins(&gateway, from, ticket)?;
-    let turn = Turn::to_move(&name)?;
-    let database = Carried::received(gateway.folder(), size, database).await;
+    let turn = OperationLock::try_transfer(&name).map_err(moving::refuse)?;
+    let database = DatabaseCopy::receive(gateway.folder(), size, database).await;
     let incoming = Incoming {
         arrival,
         name,

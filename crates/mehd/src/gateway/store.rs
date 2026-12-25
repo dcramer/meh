@@ -23,9 +23,11 @@ use super::{
 };
 use crate::{
     aside::aside,
+    database_copy,
     home::Home,
     migrate::{self, Step, code, migrate},
-    moving, now_ms, private,
+    now_ms,
+    private::{self, remove_or_report},
     update::trial,
 };
 use meh_link::api::Listed;
@@ -238,6 +240,16 @@ fn install(db: &Connection) -> Result<Uuid> {
     Ok(new)
 }
 
+pub fn delete_unfinished_copies(home: &Home) {
+    trial::forget_half_made(home);
+    database_copy::delete_all(home);
+    for name in ["gateway.copy", "gateway.with", "gateway.new", "secrets.new"] {
+        let file = home.0.join(name);
+        private::beside(&file).for_each(|file| remove_or_report(&file));
+        remove_or_report(&file);
+    }
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let mut durable = open(path, "FULL")?;
@@ -249,7 +261,7 @@ impl Store {
         migrate(&mut durable, Some(path), &STEPS)?;
         from_file::forget(path)?;
         let folder = path.parent().unwrap_or(Path::new("."));
-        moving::forget_half_made(&Home(folder.to_owned()));
+        delete_unfinished_copies(&Home(folder.to_owned()));
         let store = Self {
             durable: Database(durable),
             fast: Database(open(path, "NORMAL")?),

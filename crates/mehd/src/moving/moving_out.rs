@@ -1,13 +1,12 @@
 use crate::{
     config::{Config, Role, Taken},
+    database_copy::{DatabaseCopy, SendProgress},
     gateway::{Arrival, Gateway, GatewayError},
     home::Home,
     log_error,
-    moving::{
-        self, Turn, again_in, carries_on,
-        carrying::{Carried, Sending},
-        hold_still, let_go, not_on_trial, reach, refuse,
-    },
+    moving::{self, again_in, carries_on, hold_still, let_go, not_on_trial, reach, refuse},
+    operation_lock::OperationLock,
+    private::remove_or_report,
     update::trial,
 };
 use meh_link::{
@@ -36,7 +35,7 @@ const SECRETS: &str = "secrets.json";
 pub struct Incoming {
     pub arrival: Arrival,
     pub name: String,
-    pub database: Carried,
+    pub database: DatabaseCopy,
 }
 
 fn folder(home: &Home) -> PathBuf {
@@ -121,12 +120,12 @@ async fn hand_everything(
         name: new.name.clone(),
         size: Some(database.size()?),
     };
-    let sending = Sending::begins();
-    let body = database.sent(sending.clone(), pending()).await?;
+    let progress = SendProgress::new();
+    let body = database.into_body(progress.clone(), pending()).await?;
     let body = reqwest::Body::wrap_stream(body.into_data_stream());
     let handed = tokio::select! {
         handed = client::hand_in(new, &ticket, &asked, body) => handed,
-        () = sending.stalls() => Err(ClientError::Lost),
+        () = progress.stalls() => Err(ClientError::Lost),
     };
     handed.map_err(|error| refuse(error.to_string()))?;
     moving::starts(gateway, own, &paired, moving::Was::AGateway).await?;
@@ -179,7 +178,11 @@ async fn call_one_off(home: Home, key: DeviceKey, to: Paired) {
     }
 }
 
-pub async fn take_in(gateway: Gateway, incoming: Incoming, turn: Turn) -> Result<(), GatewayError> {
+pub async fn take_in(
+    gateway: Gateway,
+    incoming: Incoming,
+    turn: OperationLock,
+) -> Result<(), GatewayError> {
     let still = gateway.stands_still().await?;
     let keeps = meh_telemetry::blocking(move || {
         let _both = (still, turn);
@@ -223,9 +226,9 @@ fn keep(gateway: &Gateway, home: &Home, take: Incoming) -> Result<(), GatewayErr
     })?)
 }
 
-fn put(folder: &Path, database: Carried) -> io::Result<()> {
+fn put(folder: &Path, database: DatabaseCopy) -> io::Result<()> {
     std::fs::create_dir_all(folder)?;
-    database.put(&folder.join(DATABASE))
+    database.move_to(&folder.join(DATABASE))
 }
 
 pub fn put_in_place(home: &Home) -> io::Result<()> {
@@ -240,7 +243,7 @@ pub fn put_in_place(home: &Home) -> io::Result<()> {
     };
     if from.join(DATABASE).exists() {
         for name in ["gateway.db-wal", "gateway.db-shm"] {
-            moving::remove(&home.0.join(name));
+            remove_or_report(&home.0.join(name));
         }
         if from.join(SECRETS).exists() {
             std::fs::rename(from.join(SECRETS), home.0.join(SECRETS))?;

@@ -5,8 +5,9 @@ use crate::{
         bench::{Bench, Laptop, Worker},
         http,
     },
-    moving::{Turn, could_move, hand_over},
+    moving::{could_move, hand_over},
     no_agents,
+    operation_lock::OperationLock,
 };
 use axum::{body::Body, extract::Request};
 use meh_link::{
@@ -113,7 +114,7 @@ async fn what_arrives_may_be_of_any_size_and_the_ticket_stays_good_until_its_tak
     let short = sends(Some(1)).await;
     assert!(short.contains("couldn't keep"), "{short}");
     assert!(gateway.core().access.expects(&ticket));
-    let update = meh_testing::soon(Turn::to_update()).await;
+    let update = meh_testing::soon(OperationLock::wait_for_update()).await;
     let updates = sends(Some(1)).await;
     assert!(updates.contains("atlas is updating"), "{updates}");
     drop(update);
@@ -171,7 +172,7 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     assert!(goes_there(Config::load(&home).unwrap()));
     tokio::select! {
         biased;
-        _ = Turn::to_update() => panic!("an update could begin now"),
+        _ = OperationLock::wait_for_update() => panic!("an update could begin now"),
         () = std::future::ready(()) => {}
     }
     gateway.start_is_slow(gpu.id, "gpu-2");
@@ -192,7 +193,7 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     bench.edits(|_| {}).unwrap();
     assert!(worker.hold_turns(), "it lets turns begin again");
     gateway.cancels_move(app).unwrap();
-    let update = meh_testing::soon(Turn::to_update()).await;
+    let update = meh_testing::soon(OperationLock::wait_for_update()).await;
     worker.let_turns();
     let moving = tokio::spawn(hand_over(gateway.clone(), app, gpu.id));
     let order = gpu.is_asked(could_host).await;

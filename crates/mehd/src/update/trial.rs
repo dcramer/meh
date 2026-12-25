@@ -1,7 +1,7 @@
 use crate::{
     gateway::has_secrets,
     home::Home,
-    log_error, moving, now_ms, private,
+    log_error, now_ms, private,
     spare::{has_room, why_not_written},
 };
 pub use meh_link::release::STAYS_UP;
@@ -413,7 +413,7 @@ pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
         })?;
         private::make_empty(&partial).map_err(cannot)?;
         if let Err(error) = db.execute("VACUUM INTO ?1", [partial.to_string_lossy()]) {
-            moving::remove(&partial);
+            private::remove_or_report(&partial);
             return Err(error);
         }
         let dated = date_after_the_others(&its, &partial, Path::new(name));
@@ -558,10 +558,10 @@ fn each_before(home: &Home) -> impl Iterator<Item = PathBuf> {
 
 pub fn forget_gateway(home: &Home) {
     for kept in each_before(home) {
-        moving::remove(&kept.join(GATEWAY));
-        moving::remove(&kept.join(SECRETS));
+        private::remove_or_report(&kept.join(GATEWAY));
+        private::remove_or_report(&kept.join(SECRETS));
     }
-    moving::remove(&folder(home).join(TO_FORGET));
+    private::remove_or_report(&folder(home).join(TO_FORGET));
 }
 
 pub fn forget_gateway_once_it_works(home: &Home) {
@@ -586,18 +586,18 @@ pub fn forget_gateway_with_secrets(home: &Home) {
 }
 
 fn forget_secrets(kept: &Path) {
-    moving::remove(&kept.join(SECRETS));
+    private::remove_or_report(&kept.join(SECRETS));
     let database = kept.join(GATEWAY);
     if has_secrets(&database) {
-        moving::remove(&database);
+        private::remove_or_report(&database);
     }
 }
 
 pub fn forget_half_made(home: &Home) {
     for name in [GATEWAY, SECRETS, THREADS] {
-        moving::remove(&folder(home).join(name).with_extension(PARTIAL));
+        private::remove_or_report(&folder(home).join(name).with_extension(PARTIAL));
     }
-    moving::remove(&home.0.join(THREADS).with_extension("new"));
+    private::remove_or_report(&home.0.join(THREADS).with_extension("new"));
 }
 
 pub fn tidy(home: &Home) {
@@ -640,9 +640,9 @@ impl Kept {
 
     fn forget(&self) {
         if self.is(GATEWAY) {
-            moving::remove(&self.file.with_file_name(SECRETS));
+            private::remove_or_report(&self.file.with_file_name(SECRETS));
         }
-        moving::remove(&self.file);
+        private::remove_or_report(&self.file);
     }
 }
 
@@ -713,14 +713,14 @@ pub mod tests {
         };
         let with_secrets = "CREATE TABLE secrets (name TEXT); INSERT INTO secrets VALUES ('it')";
         keeps("CREATE TABLE changes (slot TEXT)");
-        moving::forget(&home, true);
+        crate::moving::forget(&home, true);
         assert_eq!(left(), (true, false), "it has settings and no secrets");
         keeps(with_secrets);
-        moving::forget(&home, true);
+        crate::moving::forget(&home, true);
         assert_eq!(left(), (false, false));
         for keeps_one in ["CREATE TABLE changes (slot TEXT)", with_secrets] {
             keeps(keeps_one);
-            moving::forget(&home, false);
+            crate::moving::forget(&home, false);
             assert_eq!(left(), (false, false));
         }
     }

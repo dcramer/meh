@@ -25,6 +25,12 @@ pub fn remove(file: &Path) -> io::Result<()> {
     }
 }
 
+pub fn remove_or_report(file: &Path) {
+    if let Err(error) = remove(file) {
+        meh_telemetry::report!(error, "file.path" = %file.display(), "couldn't remove a file");
+    }
+}
+
 pub fn beside(database: &Path) -> impl Iterator<Item = PathBuf> {
     BESIDE.into_iter().map(|more| {
         let mut path = database.to_owned().into_os_string();

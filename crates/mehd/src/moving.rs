@@ -1,21 +1,21 @@
-pub(crate) mod carrying;
 pub mod moving_out;
 mod reach;
 pub(crate) mod stepping_in;
 
 use crate::{
     config::{self, Before, Config, Role},
-    gateway::{Gateway, GatewayError, empty_secrets},
+    database_copy::DatabaseCopy,
+    gateway::{Gateway, GatewayError, delete_unfinished_copies, empty_secrets},
     home::Home,
     log_error,
+    operation_lock::{OperationLock, mark_restarting},
     outpost::Outpost,
     ports::{self, PORTS},
-    private,
+    private::{self, remove_or_report},
     spare::why_not_written,
     update::{self, trial},
     words::say,
 };
-use carrying::Carried;
 use meh_link::{
     api::{ErrorCode, Index, Moved, devices::GetIndex, for_worker, order::TakeOver},
     client::{Client, ClientError, Paired, can_reach},
@@ -31,13 +31,13 @@ use std::{
     net::{SocketAddr, TcpListener},
     path::Path,
     sync::{
-        LazyLock, Mutex,
+        Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     time::Duration,
 };
 use tokio::{
-    sync::{Notify, watch},
+    sync::Notify,
     time::{Instant, timeout},
 };
 
@@ -49,17 +49,6 @@ const STARTS_SLOWLY: u32 = 12;
 const POINT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 static AGAIN: Notify = Notify::const_new();
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UnderWay {
-    Nothing,
-    AMove,
-    AnUpdate,
-    ARestart,
-}
-
-static UNDER_WAY: LazyLock<watch::Sender<UnderWay>> =
-    LazyLock::new(|| watch::Sender::new(UnderWay::Nothing));
 
 static HELD: Mutex<Option<Held>> = Mutex::new(None);
 
@@ -89,60 +78,8 @@ pub async fn start_again() {
     AGAIN.notified().await;
 }
 
-pub struct Turn(UnderWay);
-
-impl Turn {
-    fn begins(what: UnderWay) -> Option<Self> {
-        let begins = UNDER_WAY.send_if_modified(|now| {
-            let is_free = *now == UnderWay::Nothing;
-            if is_free {
-                *now = what;
-            }
-            is_free
-        });
-        begins.then(|| Self(what))
-    }
-
-    pub(crate) fn to_move(on: &str) -> Result<Self, GatewayError> {
-        Self::begins(UnderWay::AMove).ok_or_else(|| {
-            let why = match *UNDER_WAY.borrow() {
-                UnderWay::AnUpdate => "is updating",
-                UnderWay::ARestart => "is about to start again",
-                UnderWay::AMove | UnderWay::Nothing => "is busy with another move",
-            };
-            refuse(format!("{on} {why}. Try again in a few minutes"))
-        })
-    }
-
-    pub async fn to_update() -> Self {
-        let mut under_way = UNDER_WAY.subscribe();
-        loop {
-            if let Some(turn) = Self::begins(UnderWay::AnUpdate) {
-                return turn;
-            }
-            let _ = under_way.wait_for(|now| *now == UnderWay::Nothing).await;
-        }
-    }
-
-    pub fn until_it_restarts(self) {
-        UNDER_WAY.send_replace(UnderWay::ARestart);
-    }
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        UNDER_WAY.send_if_modified(|now| {
-            let is_its = *now == self.0;
-            if is_its {
-                *now = UnderWay::Nothing;
-            }
-            is_its
-        });
-    }
-}
-
 pub(crate) fn again_in(wait: Duration) {
-    UNDER_WAY.send_replace(UnderWay::ARestart);
+    mark_restarting();
     tokio::spawn(async move {
         tokio::time::sleep(wait).await;
         AGAIN.notify_one();
@@ -188,7 +125,7 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
 }
 
 pub async fn take_over(outpost: &Outpost, take: TakeOver) -> Result<(), String> {
-    let _turn = Turn::to_move("this device").map_err(say)?;
+    let _turn = OperationLock::try_transfer("this device")?;
     let TakeOver { to, size } = take;
     let home = outpost.home();
     let config = Config::load(home).map_err(say)?;
@@ -224,12 +161,12 @@ pub async fn take_over(outpost: &Outpost, take: TakeOver) -> Result<(), String> 
     Ok(())
 }
 
-async fn brings(outpost: &Outpost, size: u64) -> Result<Carried, String> {
+async fn brings(outpost: &Outpost, size: u64) -> Result<DatabaseCopy, String> {
     let gateway_client = outpost
         .gateway_client()
         .ok_or("it isn't linked to that gateway")?;
     let database = gateway_client.download_database().await?;
-    let received = Carried::received(&outpost.home().0, Some(size), database).await;
+    let received = DatabaseCopy::receive(&outpost.home().0, Some(size), database).await;
     received.map_err(|error| why_not_written(&error))
 }
 
@@ -238,7 +175,7 @@ fn becomes_it(
     to: &Moved,
     port: u16,
     before: Before,
-    database: Carried,
+    database: DatabaseCopy,
 ) -> Result<(), String> {
     not_on_trial(home)?;
     let hosted = before.hosted.clone();
@@ -250,9 +187,9 @@ fn becomes_it(
         to: None,
     };
     let keep = || {
-        remove(&home.0.join("gateway.db-wal"));
-        remove(&home.0.join("gateway.db-shm"));
-        database.put(&home.0.join("gateway.db"))?;
+        remove_or_report(&home.0.join("gateway.db-wal"));
+        remove_or_report(&home.0.join("gateway.db-shm"));
+        database.move_to(&home.0.join("gateway.db"))?;
         Config::change(home, |config| {
             config.name.clone_from(&to.name);
             config.role = role;
@@ -364,12 +301,12 @@ fn go_back(home: &Home, before: &Before) -> bool {
     saved
 }
 
-fn refuse(why: String) -> GatewayError {
+pub(crate) fn refuse(why: String) -> GatewayError {
     GatewayError::Worker(why.into())
 }
 
-fn hold_still(gateway: &Gateway, own: &str, goes_to: &str) -> Result<Turn, GatewayError> {
-    let turn = Turn::to_move(own)?;
+fn hold_still(gateway: &Gateway, own: &str, goes_to: &str) -> Result<OperationLock, GatewayError> {
+    let turn = OperationLock::try_transfer(own).map_err(refuse)?;
     gateway.hold(goes_to)?;
     if gateway.worker().is_none_or(|worker| worker.hold_turns()) {
         return Ok(turn);
@@ -390,7 +327,7 @@ fn let_go(gateway: &Gateway) {
 pub(crate) fn carries_on(gateway: &Gateway, home: &Home) {
     log_error(
         "couldn't save that this is still the gateway",
-        step_back(home),
+        Config::clear_transfer_target(home),
     );
     let_go(gateway);
 }
@@ -462,7 +399,7 @@ pub async fn finish(home: &Home, key: &DeviceKey) -> io::Result<Config> {
     if answers_while_it_starts(to, key, (was, start()), || ()).await {
         step_down(home, (**to).clone())?;
     } else {
-        step_back(home)?;
+        Config::clear_transfer_target(home)?;
     }
     Config::load(home)
 }
@@ -487,14 +424,6 @@ fn heads_for(
     }
 }
 
-pub(crate) fn step_back(home: &Home) -> io::Result<()> {
-    Config::change(home, |config| {
-        if let Role::Gateway { to, .. } = &mut config.role {
-            *to = None;
-        }
-    })
-}
-
 pub(crate) fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
     Config::change(home, |config| {
         config.calls_off.retain(|it| it.gateway != paired.gateway);
@@ -515,24 +444,14 @@ pub(crate) fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
 }
 
 fn keep_no_secrets(home: &Home) -> bool {
-    remove(&home.0.join("secrets.json"));
-    forget_half_made(home);
+    remove_or_report(&home.0.join("secrets.json"));
+    delete_unfinished_copies(home);
     let emptied = empty_secrets(&home.0.join("gateway.db"));
     let emptied = log_error(
         "couldn't delete the gateway's keys from its database",
         emptied,
     );
     emptied.unwrap_or_default()
-}
-
-pub(crate) fn forget_half_made(home: &Home) {
-    trial::forget_half_made(home);
-    carrying::clear(home);
-    for name in ["gateway.copy", "gateway.with", "gateway.new", "secrets.new"] {
-        let file = home.0.join(name);
-        private::beside(&file).for_each(|file| remove(&file));
-        remove(&file);
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -650,26 +569,26 @@ pub fn follow(home: &Home, now: &Paired, to: &Moved) -> Paired {
     new
 }
 
+pub fn leave_gateway(config: &mut Config, home: &Home) -> io::Result<()> {
+    config.role = Role::Undecided;
+    config.taken = None;
+    config.calls_off.clear();
+    config.save(home)?;
+    forget(home, false);
+    Ok(())
+}
+
 pub fn forget(home: &Home, points: bool) {
     let is_empty = keep_no_secrets(home);
     trial::forget_gateway_with_secrets(home);
     if !points || !is_empty {
         let database = home.0.join("gateway.db");
-        private::beside(&database).for_each(|file| remove(&file));
-        remove(&database);
+        private::beside(&database).for_each(|file| remove_or_report(&file));
+        remove_or_report(&database);
     }
     if !points {
         trial::forget_gateway(home);
         let _ = std::fs::remove_dir_all(crate::gateway::updates::folder(&home.0));
-    }
-}
-
-pub(crate) fn remove(path: &Path) {
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            meh_telemetry::report!(error, "file.path" = %path.display(), "couldn't remove a file");
-        }
-        _ => {}
     }
 }
 
@@ -697,20 +616,6 @@ mod tests {
         config.role = role(config.device);
         config.save(home).unwrap();
         config
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_move_thats_refused_leaves_the_one_going_on_alone() {
-        let first = Turn::to_move("atlas").unwrap();
-        for _ in 0..2 {
-            let refused = Turn::to_move("atlas").err().unwrap();
-            assert!(refused.to_string().contains("busy with another move"));
-        }
-        let mut update = std::pin::pin!(Turn::to_update());
-        let early = timeout(Duration::from_secs(1), &mut update).await;
-        assert!(early.is_err(), "an update began during a move");
-        drop(first);
-        update.await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -827,7 +732,7 @@ mod tests {
         assert!(outpost.worker().hold_turns(), "it lets turns begin again");
 
         std::fs::create_dir_all(home.0.join("gateway.db/full")).unwrap();
-        let database = Carried::empty(&home.0).unwrap();
+        let database = DatabaseCopy::empty(&home.0).unwrap();
         let before = Before { paired, hosted };
         let refused = becomes_it(home, &to, 1, before, database).unwrap_err();
         assert!(refused.starts_with("couldn't keep"), "{refused}");

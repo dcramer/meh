@@ -15,11 +15,7 @@ use super::{
     store,
 };
 use crate::{
-    aside::aside,
-    home::Home,
-    log_error,
-    moving::{carrying::Carried, step_back},
-    now_ms,
+    aside::aside, config::Config, database_copy::DatabaseCopy, home::Home, log_error, now_ms,
     update::trial,
 };
 use meh_link::{
@@ -156,8 +152,8 @@ impl Gateway {
         }
     }
 
-    pub fn all_it_keeps_for(&self, new: &Moved) -> Result<(String, Carried)> {
-        let database = Carried::empty(&self.0.folder)?;
+    pub fn all_it_keeps_for(&self, new: &Moved) -> Result<(String, DatabaseCopy)> {
+        let database = DatabaseCopy::empty(&self.0.folder)?;
         let core = self.core();
         let state = core.settings.state();
         if let Some(known) = state.devices.get(&new.gateway) {
@@ -340,7 +336,7 @@ impl Gateway {
                 false => core.access.is_the_gateway(),
             };
         }
-        aside(|| step_back(&Home(self.0.folder.clone())))?;
+        aside(|| Config::clear_transfer_target(&Home(self.0.folder.clone())))?;
         self.audit(&mut core, app, "cancelled moving the gateway", false);
         if let Some(cancel) = core.stops_waiting() {
             core.was_cancelled = true;
@@ -354,8 +350,8 @@ impl Gateway {
         self.audit(&mut self.core(), device, &what, false);
     }
 
-    pub fn all_it_keeps(&self) -> Result<Carried> {
-        let database = Carried::empty(&self.0.folder)?;
+    pub fn all_it_keeps(&self) -> Result<DatabaseCopy> {
+        let database = DatabaseCopy::empty(&self.0.folder)?;
         self.core().store.copy(database.path())?;
         Ok(database)
     }

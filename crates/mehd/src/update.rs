@@ -6,7 +6,7 @@ pub use starting::Broken;
 use crate::{
     arriving::{self, Arriving, SentFile},
     home::Home,
-    moving::Turn,
+    operation_lock::OperationLock,
     outpost::Outpost,
     ports,
     spare::why_not_written,
@@ -539,20 +539,20 @@ impl Updates {
                 continue;
             }
             say(NewVersion::default());
-            let turn = Turn::to_update().await;
+            let lock = OperationLock::wait_for_update().await;
             if wanted.has_changed().unwrap_or(false) {
                 continue;
             }
             tracing::info!("{version} is ready, installing");
             let error = match put_in_place(home, own, sent.path(), version, sent.sum()).await {
                 Ok(()) => {
-                    turn.until_it_restarts();
+                    lock.keep_until_restart();
                     outpost.set_info(|info| info.update.is_restarting = true);
                     return version;
                 }
                 Err(error) => error,
             };
-            drop(turn);
+            drop(lock);
             meh_telemetry::report!(error, %version, "couldn't update");
             self.now.send_replace(false);
             last.note(Failed::to_install(
