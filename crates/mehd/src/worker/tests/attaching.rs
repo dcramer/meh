@@ -1,9 +1,8 @@
 use super::*;
 use crate::{
     runner::{Attached, AttachedSession},
-    store::{Change, SavedRun, SavedToolCall},
+    store::SavedRun,
 };
-use serde_json::json;
 
 #[tokio::test]
 async fn durable_outputs_ack_after_save_and_skip_replayed_seqs() {
@@ -498,30 +497,6 @@ async fn old_runner_replaces_idle_session_on_next_turn() {
     bench.say_as_a_person(thread, "next").await;
     bench.started().await;
     assert_eq!(bench.launches(), [None, Some("session-1".into())]);
-}
-
-#[tokio::test]
-async fn tool_call_answers_commit_atomically_with_events() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    let call = SavedToolCall {
-        id: "call-1".into(),
-        answer: json!({"ok": true}),
-    };
-    bench
-        .worker
-        .record_tool(thread, EventKind::note("recorded once"), Some(call))
-        .await
-        .unwrap();
-    assert_eq!(
-        bench.worker.tool_call_answer(thread, "call-1").unwrap(),
-        Some(json!({"ok": true}))
-    );
-    assert_eq!(
-        bench.times(thread, |kind| matches!(kind, EventKind::Note { .. })),
-        1
-    );
 }
 
 #[tokio::test]

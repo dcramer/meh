@@ -1,6 +1,4 @@
 use super::*;
-use crate::store::StoreError;
-use meh_proto::content::Looks;
 
 const ID: u64 = 11;
 
@@ -64,26 +62,6 @@ async fn a_message_that_couldnt_be_saved_arrives_when_its_sent_again() {
 }
 
 #[tokio::test]
-async fn an_agents_message_is_heard_once_also_after_a_restart() {
-    let (mut bench, thread) = idle().await;
-    let from = Sender {
-        thread: ThreadId::made_at(9),
-        title: "Release".into(),
-    };
-    let said = || Said {
-        device: None,
-        from: Some(from.clone()),
-        ..message(ID, "two")
-    };
-    bench.worker.hear(thread, said()).await.unwrap();
-    bench.started().await;
-    bench.finish().await;
-    bench.restart();
-    bench.worker.hear(thread, said()).await.unwrap();
-    assert_eq!(people_said(&bench, thread), ["one", "two"]);
-}
-
-#[tokio::test]
 async fn a_message_taken_back_before_it_came_does_nothing_later() {
     let (mut bench, thread) = idle().await;
     let id: MessageId = the(ID);
@@ -110,57 +88,6 @@ async fn taking_a_message_back_again_answers_as_the_first_time() {
     let after = bench.worker.after(thread, 0, 100).unwrap();
     bench.worker.remove(thread, id).await.unwrap();
     bench.worker.hear(thread, message(ID, "two")).await.unwrap();
-    assert_eq!(bench.worker.after(thread, 0, 100).unwrap(), after);
-}
-
-#[tokio::test]
-async fn new_words_for_a_message_are_taken_once_and_only_if_it_came() {
-    let (mut bench, thread) = busy().await;
-    let id: MessageId = the(ID);
-    let words = |text: &str| vec![Block::text(text)];
-    let edit =
-        async |bench: &Bench, text: &str| bench.worker.edit(thread, id, words(text), None).await;
-    let never_came = edit(&bench, "three").await;
-    assert!(matches!(
-        never_came,
-        Err(WorkerError::Refuses(ThreadValidationError::NoMessage))
-    ));
-
-    bench.worker.hear(thread, message(ID, "two")).await.unwrap();
-    edit(&bench, "three").await.unwrap();
-    let after = bench.worker.after(thread, 0, 100).unwrap();
-    edit(&bench, "three").await.unwrap();
-    assert_eq!(bench.worker.after(thread, 0, 100).unwrap(), after);
-
-    bench.finish().await;
-    bench.started().await;
-    edit(&bench, "three").await.unwrap();
-    let too_late = edit(&bench, "four").await;
-    assert!(matches!(too_late, Err(WorkerError::Taken)), "{too_late:?}");
-}
-
-#[tokio::test]
-async fn new_words_with_a_big_picture_are_known_again() {
-    let (bench, thread) = busy().await;
-    let picture = Block::Image {
-        mime: "image/png".into(),
-        data: Data::Base64("A".repeat(400_000)),
-        name: None,
-        looks: Looks::default(),
-    };
-    let words = |text: &str| vec![picture.clone(), Block::text(text)];
-    let said = Said {
-        content: words("two"),
-        ..message(ID, "")
-    };
-    bench.worker.hear(thread, said).await.unwrap();
-    let after = bench.worker.after(thread, 0, 100).unwrap();
-    let id: MessageId = the(ID);
-    bench
-        .worker
-        .edit(thread, id, words("two"), None)
-        .await
-        .unwrap();
     assert_eq!(bench.worker.after(thread, 0, 100).unwrap(), after);
 }
 

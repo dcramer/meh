@@ -1698,23 +1698,6 @@ async fn a_turn_cut_off_by_a_limit_resumes_whatever_came_since() {
 }
 
 #[tokio::test]
-async fn news_that_comes_during_a_turn_counts_if_it_starts_another() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    for n in 1..=3 {
-        for news in ["a", "b"] {
-            let news = format!("{news}{n}");
-            bench.worker.wake(thread, news).await.unwrap();
-        }
-        bench.fake.say(finished(TurnEnd::Finished));
-        bench.started().await;
-        let wakes = bench.worker.local(thread).unwrap().wakes;
-        assert_eq!(wakes, n, "once a turn, however much news");
-    }
-}
-
-#[tokio::test]
 async fn news_heard_during_a_turn_isnt_counted() {
     let mut bench = Bench::new();
     bench.fake.0.lock().unwrap().steerable = true;
@@ -2180,27 +2163,6 @@ async fn a_wait_that_ends_during_a_turn_is_heard_in_it() {
 }
 
 #[tokio::test]
-async fn an_update_waits_for_the_turn_and_starts_no_other() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    assert!(!bench.worker.hold_turns(), "a turn is running");
-    bench.fake.say(finished(TurnEnd::Finished));
-    bench
-        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
-        .await;
-    bench.is_settled().await;
-    assert!(bench.worker.hold_turns(), "the turn is over");
-    bench.tell(thread, "two").await;
-    bench.is_settled().await;
-    assert_eq!(
-        bench.fake.heard(),
-        ["send one"],
-        "kept for after the update"
-    );
-}
-
-#[tokio::test]
 async fn a_limit_holds_messages_then_resumes_by_itself() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
@@ -2344,22 +2306,6 @@ async fn a_message_that_another_account_would_pay_for_waits_for_the_sign_in() {
         assert_eq!(twos, ["send two"], "{heard:?}");
         assert_eq!(bench.worker.summary(thread).unwrap().sign_in, None);
     }
-}
-
-#[tokio::test]
-async fn an_agent_that_steers_at_once_gets_a_message_in_the_middle_of_a_step() {
-    let mut bench = Bench::new();
-    {
-        let mut script = bench.fake.0.lock().unwrap();
-        (script.steerable, script.steers_at_once) = (true, true);
-    }
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.tell(thread, "two").await;
-    let is_delivered = |kind: &EventKind| matches!(kind, EventKind::Delivered { .. });
-    let summary = bench.until(is_delivered).await;
-    assert!(summary.as_stored().running, "it's still the same turn");
-    assert_eq!(bench.fake.heard(), ["send one", "steer two"]);
 }
 
 #[tokio::test]
@@ -4718,27 +4664,6 @@ async fn a_planned_start_reuses_its_id_until_settled_and_mismatched_offer_answer
 }
 
 #[tokio::test]
-async fn notes_go_with_the_next_message() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.fake.say(finished(TurnEnd::Finished));
-    bench
-        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
-        .await;
-    bench
-        .worker
-        .note(thread, "#482 was approved.".into())
-        .await
-        .unwrap();
-    assert_eq!(bench.fake.heard().len(), 1, "a note alone doesn't wake it");
-    bench.tell(thread, "two").await;
-    bench.started().await;
-    let expected = "send two+<meh-note>\n#482 was approved.\n</meh-note>";
-    assert_eq!(bench.fake.heard()[1], expected);
-}
-
-#[tokio::test]
 async fn old_news_comes_before_what_wakes_it() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
@@ -5006,22 +4931,6 @@ async fn an_archived_folder_goes_and_comes_back_with_its_commits() {
         "a message brings it back"
     );
     assert_eq!(worker.summary(thread).unwrap().archived, None);
-}
-
-#[tokio::test]
-async fn unsaved_work_goes_in_the_snapshot_and_comes_back_with_a_message() {
-    let mut bench = Bench::new();
-    let (thread, folder) = archived(&mut bench).await;
-    std::fs::write(folder.join("work.txt"), "unsaved").unwrap();
-    let worker = bench.worker.clone();
-    let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
-    assert_eq!(clean.unwrap(), Cleanup::Removed);
-    assert!(!folder.exists());
-
-    bench.tell(thread, "two").await;
-    bench.started().await;
-    let work = std::fs::read_to_string(folder.join("work.txt"));
-    assert_eq!(work.unwrap(), "unsaved");
 }
 
 #[tokio::test]

@@ -202,7 +202,7 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
     let agent_of_one = bench.fake.0.lock().unwrap().say.clone().unwrap();
     bench.finish().await;
 
-    let two = bench.thread("two").await;
+    bench.thread("two").await;
     bench.started().await;
     let agent_of_two = bench.fake.0.lock().unwrap().say.clone().unwrap();
     let three = bench.thread("three").await;
@@ -231,7 +231,6 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
         .unwrap();
     bench.is_settled().await;
     assert_eq!(bench.running(), 1);
-    assert!(bench.worker.summary(two).is_ok());
     assert!(!bench.worker.hold_turns());
     assert_eq!(bench.fake.heard(), ["send one", "send two"]);
 

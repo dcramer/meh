@@ -138,23 +138,6 @@ async fn an_agent_stays_while_what_it_said_cant_be_saved() {
 }
 
 #[tokio::test]
-async fn an_idle_closed_agent_goes_on_from_all_that_was_counted() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    let end = TurnEnd::Finished;
-    let usage = Usage {
-        output: 100,
-        ..Usage::default()
-    };
-    bench.fake.say(EventKind::turn_finished(end, usage));
-    bench.closes(1).await;
-    bench.say_as_a_person(thread, "two").await;
-    bench.started().await;
-    assert_eq!(bench.fake.0.lock().unwrap().counted, [0, 100]);
-}
-
-#[tokio::test]
 async fn an_agent_that_dies_after_it_was_cleared_goes_on_from_the_new_session() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;

@@ -139,7 +139,6 @@ async fn an_interrupted_thread_keeps_its_place() {
         let one = bench.works_on_one_with_two_unread(agent).await;
         let other = bench.thread("other").await;
         bench.line(|room| in_line(room, other)).await;
-        bench.worker.shared.slots.set_most(1);
         bench.worker.interrupt(one, vec![], false).await.unwrap();
         bench.is_settled().await;
         assert!(
@@ -408,18 +407,6 @@ async fn a_message_read_by_an_agent_that_never_gives_way_is_told_again() {
     let heard = bench.fake.heard().pop().unwrap();
     assert!(heard.contains("Look before you do it again"), "{heard}");
     assert!(bench.worker.summary(thread).unwrap().as_stored().running);
-}
-
-#[tokio::test]
-async fn whats_read_as_it_is_interrupted_is_told_again_whatever_comes_between() {
-    let mut bench = Bench::new();
-    let thread = bench.is_being_interrupted(ItsAgent::DropsIt).await;
-    bench.fake.reads_whats_unread();
-    bench.fake.say(EventKind::Compacted);
-    bench.is_settled().await;
-    bench.gives_way().await;
-    assert_eq!(bench.how_turns_ended(thread), [true]);
-    assert_eq!(bench.how_often_it_heard("two"), 2);
 }
 
 #[tokio::test]

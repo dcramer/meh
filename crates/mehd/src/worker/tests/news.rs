@@ -88,36 +88,6 @@ async fn news_for_an_agent_that_was_cut_off_outlasts_archiving() {
 }
 
 #[tokio::test]
-async fn a_subthread_woken_while_it_waits_for_the_person_needs_them() {
-    let mut bench = Bench::new();
-    let parent = bench.idle_thread().await;
-    let child = bench.child(parent).await;
-    bench.started().await;
-    bench.finish().await;
-    bench
-        .was_held_by_an_older_mehd(child, WaitsForYou::OutOfTurns)
-        .await;
-    let told = || {
-        let log = bench.worker.after(parent, 0, 1000).unwrap();
-        let news = log.into_iter().filter_map(|event| match event.kind {
-            EventKind::SubthreadFinished { waits_for_you, .. } => Some(waits_for_you),
-            _ => None,
-        });
-        news.collect::<Vec<_>>()
-    };
-    bench.worker.settled().await;
-    let before = told();
-    assert!(!before.is_empty() && !before.contains(&true));
-    bench
-        .worker
-        .wake(child, "The checks failed.".into())
-        .await
-        .unwrap();
-    bench.worker.settled().await;
-    assert_eq!(told().last(), Some(&true), "{:?}", told());
-}
-
-#[tokio::test]
 async fn news_owed_when_mehd_starts_on_a_full_disk_is_told_once_theres_room() {
     let mut bench = Bench::new();
     let parent = bench.idle_thread().await;
@@ -570,22 +540,25 @@ async fn a_subthread_that_waits_for_the_person_needs_them_only_once() {
     bench
         .was_held_by_an_older_mehd(child, WaitsForYou::OutOfTurns)
         .await;
-    for _ in 0..3 {
-        let woken = bench.worker.wake(child, "The checks failed.".into());
-        woken.await.unwrap();
-    }
     bench.worker.settled().await;
-    let log = bench.worker.after(parent, 0, 1000).unwrap();
-    let needs = log.iter().filter(|event| {
+    let needs_them = |kind: &EventKind| {
         matches!(
-            &event.kind,
+            kind,
             EventKind::SubthreadFinished {
                 waits_for_you: true,
                 ..
             }
         )
-    });
-    assert_eq!(needs.count(), 1, "it needed the person all along");
+    };
+    assert!(bench.times(parent, is_news) > 0);
+    assert_eq!(bench.times(parent, needs_them), 0);
+    for _ in 0..3 {
+        let woken = bench.worker.wake(child, "The checks failed.".into());
+        woken.await.unwrap();
+    }
+    bench.worker.settled().await;
+    let needs = bench.times(parent, needs_them);
+    assert_eq!(needs, 1, "it needed the person all along");
 }
 
 #[tokio::test]

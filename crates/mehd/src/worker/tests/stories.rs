@@ -1,6 +1,5 @@
 use super::histories::History;
 use super::*;
-use crate::store::StoreError;
 use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use std::collections::BTreeSet;
 
