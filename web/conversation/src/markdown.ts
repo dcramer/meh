@@ -147,21 +147,22 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
   function list(): Md {
     const from = i;
     const first = ITEM.exec(lines[i]!)!;
-    const outer = first[1]!.length;
+    const outer = indentOf(first[1]!);
     const ordered = /\d/.test(first[2]!);
     const items: { done: boolean | null; of: Md[] }[] = [];
 
     while (i < lines.length) {
       const item = ITEM.exec(lines[i]!);
-      if (!item || item[1]!.length > outer + 1 || item[1]!.length < outer || /\d/.test(item[2]!) !== ordered) break;
+      const before = item ? indentOf(item[1]!) : 0;
+      if (!item || before > outer + 1 || before < outer || /\d/.test(item[2]!) !== ordered) break;
       if (RULE.test(lines[i]!)) break;
-      const indent = item[1]!.length + item[2]!.length + Math.min(item[3]?.length ?? 1, 4);
+      const indent = before + item[2]!.length + Math.min(item[3]?.length ?? 1, 4);
       const nearest = Math.min(indent, outer + 2);
       const inner: string[] = [];
       let margin = indent;
       let close: RegExp | null = null;
       const take = (line: string) => {
-        const inside = line.slice(Math.min(indentOf(line), margin));
+        const inside = outdented(line, margin);
         inner.push(inside);
         const mark = close ? undefined : FENCE.exec(inside)?.[1];
         if (mark) [close, margin] = [closing(mark), Math.min(indentOf(line), indent)];
@@ -275,7 +276,24 @@ function foldFrom(lines: string[], from: number, start: number): { end: number; 
   return { end: lines.length, inside: lines.slice(from).join("\n").slice(start) };
 }
 
-const indentOf = (line: string) => line.length - line.trimStart().length;
+const TAB = 4;
+
+function indentOf(line: string): number {
+  let width = 0;
+  for (const char of line) {
+    if (char === "\t") width += TAB - (width % TAB);
+    else if (/\s/.test(char)) width++;
+    else return width;
+  }
+  return width;
+}
+
+function outdented(line: string, by: number): string {
+  let width = 0;
+  let at = 0;
+  while (width < by && /\s/.test(line[at] ?? "x")) width += line[at++] === "\t" ? TAB - (width % TAB) : 1;
+  return " ".repeat(Math.max(0, width - by)) + line.slice(at);
+}
 
 const WINDOWS_PATH = /^(?:[a-z]:[\\/]|\\\\wsl(?:\.localhost|\$)\\)/i;
 

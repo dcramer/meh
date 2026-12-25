@@ -51,6 +51,15 @@ test("lists", () => {
   assert.equal(md("Born in\n1986. A year."), "<p>Born in 1986. A year.</p>");
 });
 
+test("a tab before a list's item is as far in as four spaces", () => {
+  const nested = "<1><li><p>a</p><ul><li><p>b</p><li><p>c</p></><li><p>d</p></>";
+  assert.equal(md("1. a\n\t- b\n\t- c\n2. d"), nested);
+  assert.equal(md("1. a\n    - b\n\t- c\n2. d"), nested);
+  assert.equal(md("- a\n\t- b\n\t\t- c\n\t\t\t- d\n- e"), "<ul><li><p>a</p><ul><li><p>b</p><ul><li><p>c</p><ul><li><p>d</p></></></><li><p>e</p></>");
+  assert.equal(md("10. a\n\n\tmore\n\n11. b"), "<10><li><p>a</p><p>more</p><li><p>b</p></>");
+  assert.equal(md("1. a\n\t```make\n\tb:\n\t\tc\n\t```\n2. d"), "<1><li><p>a</p><pre make>b:\n\tc</pre><li><p>d</p></>");
+});
+
 test("code keeps every character, and an unfinished fence is still code", () => {
   assert.equal(md("```ts\nconst a = `<b>`;\n\n# x\n```\nafter"), "<pre ts>const a = `<b>`;\n\n# x</pre><p>after</p>");
   assert.equal(md("text\n```js\nlet a"), "<p>text</p><pre js>let a</pre>");
