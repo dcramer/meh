@@ -11,8 +11,10 @@ slots=$main/target/ios-slots
 enough_gigabytes=30
 run_minutes=10
 seconds_to_send=1800
+oldest_ios=$(sed -n 's/^    iOS: "\(.*\)"$/\1/p' ios/project.yml)
 
 fail() { echo "$*" >&2; exit 1; }
+[ -n "$oldest_ios" ] || fail "ios/project.yml doesn't say which iOS the app needs"
 
 usage() {
   cat << 'USAGE'
@@ -160,13 +162,21 @@ compile() {
     > "$log" 2>&1
 }
 
-rust_for() {
+compile_rust() {
   target=$1
+  rust_log=$2/rust.log
+  shift 2
   rustup target add "$target"
+  crates=${CARGO_TARGET_DIR:-$repo/target}/$target
+  cargo_flags=CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_RUSTFLAGS
+  env IPHONEOS_DEPLOYMENT_TARGET="$oldest_ios" "$cargo_flags=--cfg=oldest_ios=\"$oldest_ios\"" cargo rustc --locked --quiet "$@" -p meh-phone --lib --crate-type staticlib --target "$target" \
+    > "$rust_log" 2>&1 || { cat "$rust_log" >&2; fail "meh-phone doesn't build for $target"; }
+}
+
+rust_for() {
   mkdir -p "$built"
-  IPHONEOS_DEPLOYMENT_TARGET=18.4 cargo rustc --locked --quiet -p meh-phone --lib --crate-type staticlib --target "$target" \
-    > "$built/rust.log" 2>&1 || { cat "$built/rust.log" >&2; fail "meh-phone doesn't build for $target"; }
-  library=${CARGO_TARGET_DIR:-$repo/target}/$target/debug
+  compile_rust "$1" "$built"
+  library=$crates/debug
 }
 
 make_project() {
@@ -463,13 +473,11 @@ Or go without, with MEH_SENTRY_DSN=none"
     app_store
     already=$(node scripts/ios-testflight.mjs has "$MEH_NAME" "$apple_build" "$to") || fail "couldn't ask Apple which builds it has"
     if [ "$already" = no ]; then
-      rustup target add aarch64-apple-ios
       release=$repo/target/ios-release.noindex
       rm -rf "$release"
       mkdir -p "$release"
-      IPHONEOS_DEPLOYMENT_TARGET=18.4 cargo rustc --locked --quiet --release -p meh-phone --lib --crate-type staticlib --target aarch64-apple-ios \
-        > "$release/rust.log" 2>&1 || { cat "$release/rust.log" >&2; fail "meh-phone doesn't build for the iPhone"; }
-      library=${CARGO_TARGET_DIR:-$repo/target}/aarch64-apple-ios/release
+      compile_rust aarch64-apple-ios "$release" --release
+      library=$crates/release
       make_project
       take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
         -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \
