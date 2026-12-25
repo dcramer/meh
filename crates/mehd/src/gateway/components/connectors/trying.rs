@@ -206,13 +206,13 @@ async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
         }
     };
     let looked_at = gateway.with(|core| leads_to(&core.view()));
-    let is_a_service = gateway.with(|core| {
+    let is_service = gateway.with(|core| {
         let mut view = core.view();
         let its = serving::of(&view.index().state, whose);
         let own = view.own();
         its.map(|_| is_tried(&mut view, whose, by, &[own]))
     });
-    let looked = match (is_a_service, whose) {
+    let looked = match (is_service, whose) {
         (Some(()), _) => serving::look_again(gateway, whose).await,
         (None, Whose::Connector(id)) => look_on_devices(gateway, &caller, id).await,
         (None, Whose::Extension(_)) => Err(was_removed()),

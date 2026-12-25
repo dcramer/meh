@@ -1,10 +1,10 @@
 use crate::{
-    connectors::{Learned, Runs, Serving, Source},
     log_error,
     mcp::{
         self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words,
         skills::{Found, GET, LookUps, are_served},
     },
+    mcp_servers::{ServerCapabilities, ServerConfig, ServerLifetime, ServerSource},
     outpost::Outpost,
     outpost::extensions::{FOR, WORKTREE_NAME},
     processes, rpc,
@@ -77,15 +77,15 @@ impl At {
         }
     }
 
-    pub fn of(serving: &Serving) -> Self {
-        let is_one_of_several = !matches!(serving.source, Source::Extension { .. });
+    pub fn of(serving: &ServerConfig) -> Self {
+        let is_one_of_several = !matches!(serving.source, ServerSource::Extension { .. });
         Self {
             name: serving.name.clone(),
             leads: is_one_of_several.then(|| serving.leads()),
         }
     }
 
-    pub fn is(&self, serving: &Serving) -> bool {
+    pub fn is(&self, serving: &ServerConfig) -> bool {
         match &self.leads {
             Some(leads) => serving.leads() == *leads,
             None => serving.name == self.name,
@@ -99,7 +99,7 @@ impl At {
 
 #[derive(Clone)]
 pub struct Setup {
-    pub serving: Serving,
+    pub serving: ServerConfig,
     pub secrets: BTreeMap<String, String>,
     pub token: Option<Token>,
     pub signed_in_ms: Option<u64>,
@@ -129,7 +129,7 @@ impl Setup {
             opens: None,
             run,
         };
-        if let Source::Extension { id, mark } = &self.serving.source {
+        if let ServerSource::Extension { id, mark } = &self.serving.source {
             let ready = outpost.get_ready(thread, id, mark).await?;
             ready.fill(&mut start);
             let worktree = self.folder.file_name().unwrap_or_default();
@@ -139,7 +139,7 @@ impl Setup {
             ];
             let told = told.map(|(name, value)| (name.to_owned(), value));
             start.environment.extend(told);
-            if self.serving.runs == Runs::OnTheDevice {
+            if self.serving.runs == ServerLifetime::Device {
                 start.folder = ready.data;
             }
         }
@@ -178,7 +178,7 @@ impl Setup {
     ) -> Result<LocalServerSpec, String> {
         let start = self.starts(outpost, thread, Run::default()).await?;
         let screen_by = match &self.serving.source {
-            Source::Extension { id, .. } => Some(id.to_string()),
+            ServerSource::Extension { id, .. } => Some(id.to_string()),
             _ => None,
         };
         Ok(LocalServerSpec {
@@ -202,9 +202,9 @@ impl Setup {
 
     fn config_hash(&self) -> String {
         let source = match &self.serving.source {
-            Source::Connector(id) => format!("c:{id}"),
-            Source::Extension { id, mark } => format!("e:{id}:{mark}"),
-            Source::Service { .. } => self.serving.leads(),
+            ServerSource::Connector(id) => format!("c:{id}"),
+            ServerSource::Extension { id, mark } => format!("e:{id}:{mark}"),
+            ServerSource::Service { .. } => self.serving.leads(),
         };
         let bytes = serde_json::to_vec(&(
             &self.serving.name,
@@ -237,30 +237,29 @@ impl Setup {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum SlotKey {
-    ForAll(Source, String),
-    ForOne(ThreadId, Source, String),
+    ForAll(ServerSource, String),
+    ForOne(ThreadId, ServerSource, String),
     Extension(ThreadId, Arc<str>),
 }
 
 impl SlotKey {
-    fn of(serving: &Serving, thread: ThreadId) -> Self {
+    fn of(serving: &ServerConfig, thread: ThreadId) -> Self {
         let (source, name) = (serving.source.clone(), serving.name.clone());
         match source {
-            Source::Extension { id, .. } => Self::Extension(thread, id),
+            ServerSource::Extension { id, .. } => Self::Extension(thread, id),
             source if serving.is_remote() => Self::ForAll(source, name),
             source => Self::ForOne(thread, source, name),
         }
     }
 
-    fn wire_id(&self, runs: Runs) -> Option<String> {
+    fn wire_id(&self, runs: ServerLifetime) -> Option<String> {
         match self {
-            Self::ForAll(..) | Self::ForOne(_, Source::Service { .. }, _) => None,
-            Self::ForOne(thread, Source::Connector(connector), name) => {
+            Self::ForAll(..) | Self::ForOne(_, ServerSource::Service { .. }, _) => None,
+            Self::ForOne(thread, ServerSource::Connector(connector), name) => {
                 Some(format!("c:{thread}:{connector}:{name}"))
             }
-            Self::ForOne(thread, Source::Extension { id, .. }, _) | Self::Extension(thread, id) => {
-                Some(runs.slot(*thread, id))
-            }
+            Self::ForOne(thread, ServerSource::Extension { id, .. }, _)
+            | Self::Extension(thread, id) => Some(runs.slot(*thread, id)),
         }
     }
 
@@ -293,7 +292,7 @@ struct Shown {
 }
 
 struct Server {
-    serving: Serving,
+    serving: ServerConfig,
     reach: Reach,
     words: Words,
     pages: tokio::sync::Mutex<HashMap<String, Page>>,
@@ -380,7 +379,7 @@ impl Proxy {
         let wire_slot = key.wire_id(setup.serving.runs);
         let slot = self.slots.lock().unwrap().entry(key).or_default().clone();
         let mut slot = slot.lock().await;
-        let is_an_extension = matches!(setup.serving.source, Source::Extension { .. });
+        let is_an_extension = matches!(setup.serving.source, ServerSource::Extension { .. });
         if wire_slot.is_some() && !outpost.serves(thread, &setup.serving) {
             return Err("it was removed or replaced".into());
         }
@@ -410,7 +409,7 @@ impl Proxy {
                     && !outpost.runtime().local_server_is_closed(&wire_slot)
                 {
                     if let Some(era) = parse_era(&inv.era) {
-                        outpost.connectors().speaks(&setup.serving, era);
+                        outpost.connectors().set_era(&setup.serving, era);
                     }
                     let server = Arc::new(Server {
                         serving: setup.serving.clone(),
@@ -447,19 +446,28 @@ impl Proxy {
             .then(|| server.clone())
     }
 
-    fn known(&self, outpost: &Outpost, thread: ThreadId, at: &At) -> Option<(Learned, bool)> {
+    fn known(
+        &self,
+        outpost: &Outpost,
+        thread: ThreadId,
+        at: &At,
+    ) -> Option<(ServerCapabilities, bool)> {
         let setup = outpost.mcp_server(thread, at).ok()?;
         let learned = outpost.connectors().learned(&setup.serving)?;
         let changed = self
             .running(outpost, &setup, thread)
             .is_some_and(|server| server.reach.tools_changed(outpost.runtime()));
-        let never_changes = matches!(setup.serving.source, Source::Extension { .. });
-        let is_old = learned.is_old() || outpost.connectors().has_to_describe(&setup.serving);
+        let never_changes = matches!(setup.serving.source, ServerSource::Extension { .. });
+        let is_old = learned.is_stale() || outpost.connectors().has_to_describe(&setup.serving);
         let is_current = !changed && (never_changes || !is_old);
         Some((learned, is_current))
     }
 
-    async fn look_up(outpost: Outpost, thread: ThreadId, at: At) -> Result<Learned, Refusal> {
+    async fn look_up(
+        outpost: Outpost,
+        thread: ThreadId,
+        at: At,
+    ) -> Result<ServerCapabilities, Refusal> {
         let server = outpost.proxy().server(&outpost, thread, &at).await?;
         let learned = server.learn(&outpost, thread).await;
         outpost
@@ -489,7 +497,7 @@ impl Proxy {
         outpost: &Outpost,
         thread: ThreadId,
         at: &At,
-    ) -> Result<Learned, Refusal> {
+    ) -> Result<ServerCapabilities, Refusal> {
         let known = self.known(outpost, thread, at);
         if let Some((learned, true)) = known {
             return Ok(learned);
@@ -515,7 +523,7 @@ impl Proxy {
         if let Some(shown) = self.shown.lock().unwrap().get(&key) {
             return Ok(shown.clone());
         }
-        let Learned { hello, tools, .. } = self.learned(outpost, thread, at).await?;
+        let ServerCapabilities { hello, tools, .. } = self.learned(outpost, thread, at).await?;
         let tools = tools.iter().map(as_objects::tool).collect();
         let new = Shown { hello, tools };
         let mut shown = self.shown.lock().unwrap();
@@ -618,7 +626,7 @@ impl Proxy {
                 .iter()
                 .filter_map(|(slot, inv)| {
                     let thread = inv.thread?;
-                    let is_its = |serving: &Serving| {
+                    let is_its = |serving: &ServerConfig| {
                         let its = SlotKey::of(serving, thread).wire_id(serving.runs);
                         its.as_ref() == Some(slot)
                     };
@@ -802,7 +810,7 @@ impl Proxy {
         let key = (thread, name.clone());
         let is_in_the_bell = |why: &Refusal| {
             let serving = outpost.serves_as(thread, at);
-            serving.is_some_and(|its| its.is_about_its_sign_in(why))
+            serving.is_some_and(|its| its.is_sign_in_error(why))
         };
         let refused = refused.filter(|why| why.cause == Cause::NotLetIn && !is_in_the_bell(why));
         let Some(refused) = refused else {
@@ -1100,7 +1108,7 @@ impl Server {
         setup: &Setup,
         run: &Run,
     ) -> Result<Self, Refusal> {
-        if setup.serving.is_a_service() {
+        if setup.serving.runs_through_gateway() {
             return Ok(Self::at(setup, Reach::Gateways, run));
         }
         let known = outpost.connectors().era(&setup.serving);
@@ -1113,7 +1121,7 @@ impl Server {
         let client = started
             .await
             .map_err(|why| didnt_work(outpost, &setup.serving, why))?;
-        outpost.connectors().speaks(&setup.serving, client.era());
+        outpost.connectors().set_era(&setup.serving, client.era());
         Ok(Self::at(setup, Reach::Ours(Box::new(client)), run))
     }
 
@@ -1145,7 +1153,7 @@ impl Server {
             .await
             .map_err(|why| didnt_work(outpost, &setup.serving, why))?;
         if let Some(era) = parse_era(&era) {
-            outpost.connectors().speaks(&setup.serving, era);
+            outpost.connectors().set_era(&setup.serving, era);
         }
         Ok(Self::at(
             setup,
@@ -1159,7 +1167,7 @@ impl Server {
     }
 
     fn heard(&self, outpost: &Outpost, answer: Answer) -> Answer {
-        if self.serving.is_a_service() {
+        if self.serving.runs_through_gateway() {
             return answer;
         }
         let works = match &answer {
@@ -1178,7 +1186,11 @@ impl Server {
         didnt_work(outpost, &self.serving, why)
     }
 
-    async fn learn(&self, outpost: &Outpost, thread: ThreadId) -> Result<Learned, Refusal> {
+    async fn learn(
+        &self,
+        outpost: &Outpost,
+        thread: ThreadId,
+    ) -> Result<ServerCapabilities, Refusal> {
         self.learn_with(outpost, thread, None).await
     }
 
@@ -1197,10 +1209,10 @@ impl Server {
         outpost: &Outpost,
         thread: ThreadId,
         also: Option<&str>,
-    ) -> Result<Learned, Refusal> {
+    ) -> Result<ServerCapabilities, Refusal> {
         if matches!(self.reach, Reach::Gateways) {
             let (hello, listed) = reach::learn(outpost, thread, &At::of(&self.serving)).await?;
-            return Ok(Learned::new(&self.serving, &hello, listed, None));
+            return Ok(ServerCapabilities::new(&self.serving, &hello, listed, None));
         }
         let listed = timeout(checks::LONGEST, self.reach.list_tools(outpost.runtime())).await;
         let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));
@@ -1278,18 +1290,18 @@ impl Server {
     }
 }
 
-fn didnt_work(outpost: &Outpost, serving: &Serving, why: Refusal) -> Refusal {
+fn didnt_work(outpost: &Outpost, serving: &ServerConfig, why: Refusal) -> Refusal {
     if why.cause == Cause::Ended {
         return why;
     }
-    if !serving.is_about_its_sign_in(&why) && outpost.connectors().failed(serving, &why) {
+    if !serving.is_sign_in_error(&why) && outpost.connectors().failed(serving, &why) {
         outpost.tell_connectors();
     }
     if why.printed.is_empty() {
         return why;
     }
     let look_there = match serving.source {
-        Source::Connector(_) => LOOK_IN_SETTINGS,
+        ServerSource::Connector(_) => LOOK_IN_SETTINGS,
         _ => ". What it printed is in mehd's log",
     };
     Refusal {
@@ -1319,15 +1331,15 @@ mod tests {
     async fn a_connector_thats_removed_as_it_starts_doesnt_start() {
         let folder = meh_testing::Folder::new();
         let outpost = no_agents::outpost(&folder);
-        let serving = Serving {
+        let serving = ServerConfig {
             name: "notes".into(),
-            source: Source::Connector(ConnectorId::made_at(1)),
+            source: ServerSource::Connector(ConnectorId::made_at(1)),
             server: McpServer::Command {
                 command: "sh".into(),
                 args: vec![],
                 secrets: vec![],
             },
-            runs: Runs::WithItsThread,
+            runs: ServerLifetime::Thread,
         };
         let setup = Setup {
             serving,

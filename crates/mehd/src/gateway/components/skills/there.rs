@@ -3,11 +3,11 @@ use super::{
     brought::{self, By},
 };
 use crate::{
-    connectors::given::{SourceThere, sources_there},
     gateway::{
         Gateway, GatewayError, Keep, Result, View, While, base::work::Failed,
         shared::access::Caller,
     },
+    mcp_servers::skill_sources::{SkillSourceEntry, list_skill_sources},
     now_ms,
 };
 use meh_link::{
@@ -112,8 +112,8 @@ struct FromSources {
 
 fn from_sources(index: &Index, project: ProjectId) -> FromSources {
     let mut found = FromSources::default();
-    let there = sources_there(index, project).into_iter();
-    for SourceThere { label, source, .. } in there.filter(|its| !its.is_signed_out) {
+    let there = list_skill_sources(index, project).into_iter();
+    for SkillSourceEntry { label, source, .. } in there.filter(|its| !its.is_signed_out) {
         let skills = source.into_iter().flat_map(|source| &source.skills);
         for skill in skills {
             let (name, about) = (format!("{label}:{}", skill.name), skill.about.clone());

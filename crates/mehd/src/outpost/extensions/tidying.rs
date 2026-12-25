@@ -1,6 +1,6 @@
 use super::{CACHE, DATA, ONE_AT_A_TIME, Ready, here, within};
 use crate::{
-    connectors, log_error,
+    log_error, mcp_servers,
     outpost::{
         Outpost, commands,
         janitor::{Owners, Part, Tried},
@@ -76,7 +76,7 @@ impl Outpost {
     fn used_by_extensions(&self, state: &State) -> Result<Used, WorkerError> {
         let tried = self.0.trials.all_serving();
         let ids = tried.iter().filter_map(|serving| match &serving.source {
-            connectors::Source::Extension { id, .. } => Some(&**id),
+            mcp_servers::ServerSource::Extension { id, .. } => Some(&**id),
             _ => None,
         });
         let kept = state.extensions.keys().map(String::as_str).chain(ids);
@@ -88,7 +88,7 @@ impl Outpost {
         });
         let code = self.extensions(state).into_iter().chain(tried);
         let code = code.filter_map(|serving| match serving.source {
-            connectors::Source::Extension { id, mark } => {
+            mcp_servers::ServerSource::Extension { id, mark } => {
                 Some((here::code_of(&id), mark.to_string()))
             }
             _ => None,

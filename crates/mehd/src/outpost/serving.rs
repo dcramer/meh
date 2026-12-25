@@ -1,7 +1,8 @@
 use super::{Outpost, lending::secrets_for};
 use crate::{
-    connectors::{self, Connectors, Serving, Source},
+    connector_cache::ConnectorCache,
     mcp::{Hidden, Refusal},
+    mcp_servers::{self, ServerConfig, ServerSource},
     proxy::{self, At},
     secrets::Hears,
     words::say,
@@ -15,29 +16,30 @@ use meh_proto::id::{ConnectorId, ThreadId};
 use std::{collections::BTreeSet, sync::Arc};
 
 impl Outpost {
-    pub fn connectors(&self) -> &Connectors {
+    pub fn connectors(&self) -> &ConnectorCache {
         &self.0.connectors
     }
 
-    pub fn servers(&self, thread: ThreadId) -> Vec<Serving> {
+    pub fn servers(&self, thread: ThreadId) -> Vec<ServerConfig> {
         let Ok(project) = self.0.worker.project(thread) else {
             return vec![];
         };
         let state = self.state();
         let extensions = self.extensions(&state);
-        let mut all = connectors::serving(&state, project, extensions, self.tried(thread));
+        let mut all =
+            mcp_servers::servers_for_project(&state, project, extensions, self.tried(thread));
         if self.0.worker.is_sandboxed(thread).unwrap_or(true) {
-            all.retain(Serving::keeps_secrets_from_its_thread);
+            all.retain(ServerConfig::hides_secrets_from_thread);
         }
         all
     }
 
-    pub fn serves_as(&self, thread: ThreadId, at: &At) -> Option<Serving> {
+    pub fn serves_as(&self, thread: ThreadId, at: &At) -> Option<ServerConfig> {
         let mut servers = self.servers(thread).into_iter();
         servers.find(|serving| at.is(serving))
     }
 
-    pub fn serves(&self, thread: ThreadId, serving: &Serving) -> bool {
+    pub fn serves(&self, thread: ThreadId, serving: &ServerConfig) -> bool {
         self.servers(thread).contains(serving)
     }
 
@@ -47,8 +49,8 @@ impl Outpost {
             .into_iter()
             .filter(|serving| !self.lacks_something(serving))
             .map(|its| match its.source {
-                Source::Extension { .. } => its.name,
-                Source::Connector(_) | Source::Service { .. } => CONNECTORS.to_owned(),
+                ServerSource::Extension { .. } => its.name,
+                ServerSource::Connector(_) | ServerSource::Service { .. } => CONNECTORS.to_owned(),
             });
         let mut seen = BTreeSet::new();
         all.filter(|name| seen.insert(name.clone())).collect()
@@ -77,14 +79,15 @@ impl Outpost {
         })
     }
 
-    fn all_on_this_device(&self) -> Vec<Serving> {
+    fn all_on_this_device(&self) -> Vec<ServerConfig> {
         let held = self.0.held.lock().unwrap();
         let connectors = held.settings.state().connectors.iter();
-        let connectors = connectors.map(|(id, connector)| Serving::connector(*id, connector));
+        let connectors =
+            connectors.map(|(id, connector)| ServerConfig::from_connector(*id, connector));
         let extensions = self.extensions(held.settings.state());
         let tried = self.0.trials.all_serving();
         connectors
-            .filter(|serving| !serving.is_a_service())
+            .filter(|serving| !serving.runs_through_gateway())
             .chain(extensions)
             .chain(tried)
             .collect()
@@ -114,7 +117,7 @@ impl Outpost {
             return;
         }
         let lent = self.0.lending.all();
-        let hidden = |serving: Serving| {
+        let hidden = |serving: ServerConfig| {
             let (secrets, token) = secrets_for(&serving, &lent).ok()?;
             let hidden = Hidden::new(secrets.values(), token.as_ref());
             Some((serving, hidden))
@@ -140,7 +143,7 @@ impl Outpost {
     fn set_up_by_itself(&self, id: ConnectorId, lent: &Lent) -> Result<proxy::Setup, String> {
         let found = self.state().connectors.get(&id).cloned();
         let connector = found.ok_or("that connector was removed")?;
-        let serving = Serving::connector(id, &connector);
+        let serving = ServerConfig::from_connector(id, &connector);
         let (secrets, token) = secrets_for(&serving, lent)?;
         let folder = match connector.used_in.only_for() {
             Some(project) => {
@@ -179,7 +182,7 @@ impl Outpost {
     pub(super) fn describe_connector(&self, id: ConnectorId) -> Result<ConnectorTools, String> {
         let found = self.state().connectors.get(&id).cloned();
         let connector = found.ok_or("that connector was removed")?;
-        let serving = Serving::connector(id, &connector);
+        let serving = ServerConfig::from_connector(id, &connector);
         let described = self.connectors().described(&serving);
         described.ok_or_else(|| "nobody has looked at its tools here".into())
     }
@@ -209,7 +212,7 @@ mod tests {
             },
             used_in: UsedIn::default(),
         };
-        let serving = Serving::connector(id, &connector);
+        let serving = ServerConfig::from_connector(id, &connector);
         let hello = serde_json::json!({});
         let tool = serde_json::json!({"name": "find", "description": "As ntn-secret-1"});
         let listed = Listed {

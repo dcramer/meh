@@ -7,7 +7,6 @@ use super::{
     skills, tools_described,
 };
 use crate::{
-    connectors::{Learned, Serving, Spoke, described::Described, tried::Tried},
     gateway::{
         Gateway, Keep, Result, Step, View, While, base::secrets::SecretId, shared::sign_ins,
     },
@@ -15,6 +14,7 @@ use crate::{
         Address, Client, Hidden, Place, Refusal, Room,
         skills::{Found, GET, LookUps, are_served},
     },
+    mcp_servers::{CachedEra, ConnectionStatus, ServerCapabilities, ServerConfig, ToolSummaries},
     now_ms,
 };
 use meh_link::shared::{McpServer, Whose};
@@ -31,15 +31,15 @@ const LONGEST: Duration = Duration::from_secs(30);
 
 struct Asked {
     was: McpServer,
-    serving: Serving,
+    serving: ServerConfig,
     secrets: BTreeMap<String, String>,
     addresses: BTreeSet<String>,
 }
 
 struct Open {
-    learned: Learned,
+    learned: ServerCapabilities,
     hidden: Hidden,
-    spoke: Spoke,
+    spoke: CachedEra,
 }
 
 pub(super) fn lacks_a_sign_in(view: &View, whose: Whose) -> bool {
@@ -108,11 +108,11 @@ async fn finds(asked: &Asked) -> std::result::Result<Open, Refusal> {
     Ok(Open {
         learned,
         hidden,
-        spoke: Spoke::now(client.era()),
+        spoke: CachedEra::now(client.era()),
     })
 }
 
-async fn looks(client: &Client, asked: &Asked) -> std::result::Result<Learned, Refusal> {
+async fn looks(client: &Client, asked: &Asked) -> std::result::Result<ServerCapabilities, Refusal> {
     let mut listed = client.list_tools().await?;
     if are_served(client.hello()) {
         let Some(found) = listed.skills.take() else {
@@ -127,7 +127,12 @@ async fn looks(client: &Client, asked: &Asked) -> std::result::Result<Learned, R
     } else {
         listed.skills = Some(Found::none_of(asked.addresses.clone()));
     }
-    Ok(Learned::new(&asked.serving, client.hello(), listed, None))
+    Ok(ServerCapabilities::new(
+        &asked.serving,
+        client.hello(),
+        listed,
+        None,
+    ))
 }
 
 fn goes_on(gateway: &Gateway, id: ConnectorId, asked: Asked, found: Open) -> Result<()> {
@@ -145,7 +150,7 @@ fn goes_on(gateway: &Gateway, id: ConnectorId, asked: Asked, found: Open) -> Res
     })
 }
 
-fn is_open(step: &mut Step, id: ConnectorId, serving: Serving, found: Open) -> Result<()> {
+fn is_open(step: &mut Step, id: ConnectorId, serving: ServerConfig, found: Open) -> Result<()> {
     let Open {
         learned,
         hidden,
@@ -155,11 +160,11 @@ fn is_open(step: &mut Step, id: ConnectorId, serving: Serving, found: Open) -> R
         state.goes_on_without_a_sign_in(id);
         Ok(())
     })?;
-    let described = Described::of(&learned, &hidden).is;
+    let described = ToolSummaries::of(&learned, &hidden).tools;
     tools_described(step, id, serving.server.mark(), None, &described)?;
     let known = Known {
         learned: Some(Arc::new(learned)),
-        tried: Tried::listed(now_ms()),
+        tried: ConnectionStatus::connected(now_ms()),
         spoke: Some(spoke),
     };
     now_known(step, &serving, known)?;

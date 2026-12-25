@@ -309,7 +309,7 @@ impl Office {
     }
 }
 
-pub fn one_that_turns_you_away(serving: &Serving) -> Services {
+pub fn one_that_turns_you_away(serving: &ServerConfig) -> Services {
     let refused = Refusal {
         cause: mcp::Cause::NotLetIn,
         ..Refusal::from("it says no")
@@ -384,7 +384,7 @@ async fn a_call_that_works_doesnt_write_again_what_the_service_can_do() {
         services
             .known
             .values_mut()
-            .for_each(|its| its.tried = Tried::default());
+            .for_each(|its| its.tried = ConnectionStatus::default());
     });
     let forget = "UPDATE services SET tried = '{}'";
     database.execute(forget, []).unwrap();

@@ -132,7 +132,7 @@ async fn look(outpost: &Outpost, setup: &Setup, run: &Run) -> Checked {
         outpost.hears_of_a_sign_in(id)(heard(&token.value, true));
     }
     match looked {
-        Err(why) if !setup.serving.is_about_its_sign_in(&why) => Err(why.into()),
+        Err(why) if !setup.serving.is_sign_in_error(&why) => Err(why.into()),
         _ => Ok(outpost.connectors().use_of(&setup.serving)),
     }
 }
@@ -181,8 +181,8 @@ pub async fn copy_of_a_skill(
 mod tests {
     use super::*;
     use crate::{
-        connectors::{Runs, Serving, Source},
         mcp::Cause,
+        mcp_servers::{ServerConfig, ServerLifetime, ServerSource},
         no_agents, process,
     };
     use meh_link::shared::McpServer;
@@ -211,15 +211,15 @@ mod tests {
                 .map(str::to_owned)
                 .into();
             wraps(&mut args);
-            let serving = Serving {
+            let serving = ServerConfig {
                 name: "notes".into(),
-                source: Source::Connector(ConnectorId::made_at(1)),
+                source: ServerSource::Connector(ConnectorId::made_at(1)),
                 server: McpServer::Command {
                     command: "sh".into(),
                     args,
                     secrets: vec![],
                 },
-                runs: Runs::WithItsThread,
+                runs: ServerLifetime::Thread,
             };
             let setup = Setup {
                 serving,

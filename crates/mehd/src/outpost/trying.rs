@@ -1,8 +1,8 @@
 use super::Outpost;
 use crate::{
-    connectors::{self, Serving},
     habitat::within,
     log_error,
+    mcp_servers::{self, ServerConfig},
     panels::extension::not_from_the_gateway,
     problem::{self, Problem},
     words::say,
@@ -73,7 +73,7 @@ the names it uses now, or move all of plugin.json and main.ts to the new shape a
 struct Agreed {
     mark: String,
     package: Package,
-    serving: Serving,
+    serving: ServerConfig,
 }
 
 impl Agreed {
@@ -82,7 +82,7 @@ impl Agreed {
             let most = Package::LARGEST / 1024;
             return Err(format!("it can be {most} KB at most"));
         }
-        let serving = Serving::extension(&own_id(&package.name()?), &package)?;
+        let serving = ServerConfig::from_extension(&own_id(&package.name()?), &package)?;
         let serving = serving.ok_or("it has no program to run")?;
         Ok(Self {
             mark: package.mark(),
@@ -121,7 +121,7 @@ impl Trials {
         self.agreed.lock().unwrap().keys().copied().collect()
     }
 
-    pub fn all_serving(&self) -> Vec<Serving> {
+    pub fn all_serving(&self) -> Vec<ServerConfig> {
         let agreed = self.agreed.lock().unwrap();
         agreed.values().map(|it| it.serving.clone()).collect()
     }
@@ -264,7 +264,7 @@ impl Outpost {
         let agreed = Agreed::to(package)?;
         let project = self.worker().project(thread).map_err(say)?;
         let serving = agreed.serving.clone();
-        if !connectors::serving(
+        if !mcp_servers::servers_for_project(
             &state,
             project,
             self.extensions(&state),
@@ -299,7 +299,7 @@ impl Outpost {
         self.worker().set_setting(AGREED, &packages)
     }
 
-    pub fn tried(&self, thread: ThreadId) -> Option<Serving> {
+    pub fn tried(&self, thread: ThreadId) -> Option<ServerConfig> {
         let mark = self.worker().summary(thread).ok()?.trying?.agreed?;
         let agreed = self.0.trials.agreed.lock().unwrap();
         let agreed = agreed.get(&thread).filter(|it| it.mark == mark)?;

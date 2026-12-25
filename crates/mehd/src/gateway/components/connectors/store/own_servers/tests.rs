@@ -1,12 +1,11 @@
 use super::*;
 use crate::{
-    connectors::serving,
     gateway::{
         base::secrets,
         components::connectors::SERVICES,
         shared::settings::{self, Settings},
     },
-    proxy::names,
+    mcp_servers::{server_names::assign_name, servers_for_project},
     secrets::connector_secret,
     store::connector_names::Names,
 };
@@ -92,7 +91,7 @@ impl Old {
 }
 
 fn served(state: &State, project: ProjectId) -> Served {
-    let all = serving(state, project, vec![], None).into_iter();
+    let all = servers_for_project(state, project, vec![], None).into_iter();
     let all = all.map(|its| (as_agents_know(&its.name), url(&its.server)));
     all.collect()
 }
@@ -106,7 +105,7 @@ fn served_before(shared: &[(&str, bool)], is_in_work: bool, at: u64, own: &[&str
     let own = own.map(|name| (*name, format!("https://{name}.project-{at}.dev")));
     let all = shared.chain(own).filter(|(name, _)| taken.insert(*name));
     let mut began_with = Names::new();
-    let all = all.map(|(name, url)| (names::kept(name, &url, &mut began_with), url));
+    let all = all.map(|(name, url)| (assign_name(name, &url, &mut began_with), url));
     all.collect()
 }
 

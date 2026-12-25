@@ -1098,7 +1098,7 @@ async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_remov
     let api = ProjectId::made_at(1);
     gateway.set(project(api, "api")).unwrap();
     let state = gateway.index().state;
-    let served = crate::connectors::serving(&state, api, vec![], None);
+    let served = crate::mcp_servers::servers_for_project(&state, api, vec![], None);
     assert!(served.is_empty(), "nobody signed in");
 
     let laptop = Laptop::joins(gateway);
@@ -1277,7 +1277,7 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
     gateway.set(project(api, "api")).unwrap();
     let has = || {
         let state = gateway.index().state;
-        let served = crate::connectors::serving(&state, api, vec![], None);
+        let served = crate::mcp_servers::servers_for_project(&state, api, vec![], None);
         let token = gateway.with(|core| {
             let view = core.view();
             sign_ins::token(&view.index().state, view.secrets(), id.into())

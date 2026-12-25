@@ -1,7 +1,7 @@
 use super::Outpost;
 use crate::{
-    connectors::{Secrets, Serving},
     mcp::{Refusal, Token},
+    mcp_servers::{ServerConfig, ServerSecrets},
     secrets::{account_name, is_chatgpt, is_profile_key, is_provider_key, key_of},
 };
 use meh_link::{
@@ -57,7 +57,7 @@ impl Keys {
 
 pub type ForAServer = (BTreeMap<String, String>, Option<Token>, Option<u64>);
 
-pub(super) fn secrets_for(serving: &Serving, lent: &Lent) -> Result<Secrets, Refusal> {
+pub(super) fn secrets_for(serving: &ServerConfig, lent: &Lent) -> Result<ServerSecrets, Refusal> {
     serving.secrets(|name| lent.0.get(name).cloned())
 }
 
@@ -134,8 +134,8 @@ impl Outpost {
         self.0.runtime.set_tokens(self.tokens());
     }
 
-    pub fn lent_for(&self, serving: &Serving) -> Result<ForAServer, Refusal> {
-        if serving.is_a_service() {
+    pub fn lent_for(&self, serving: &ServerConfig) -> Result<ForAServer, Refusal> {
+        if serving.runs_through_gateway() {
             return Ok(ForAServer::default());
         }
         let lend = self.0.lending.0.lock().unwrap();

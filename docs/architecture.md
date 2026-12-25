@@ -111,7 +111,7 @@ An agent has them as one MCP server, `meh_connectors`. The device puts it togeth
 gateway's `/mcp`, and what `McpServer::is_on_the_device` says it runs or calls itself, a command or `localhost`.
 
 - **A service's key never goes to a device,** and a device never calls a service.
-- **What an agent began with is known by `Serving::leads`,** never by a name. Somebody else's connector can get that name.
+- **What an agent began with is known by `ServerConfig::leads`,** never by a name. Somebody else's connector can get that name.
 - **An answer that was lost isn't asked for again,** since the call may have done something.
 
 ### A request

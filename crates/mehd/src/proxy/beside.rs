@@ -1,7 +1,7 @@
 use crate::{
-    connectors::{Runs, Serving},
     habitat::{Taken, Wants},
     mcp::Refusal,
+    mcp_servers::{ServerConfig, ServerLifetime},
     outpost::Outpost,
     words::say,
 };
@@ -34,11 +34,11 @@ fn given<'a>(params: &'a mut Value, name: &str) -> Result<Option<&'a mut String>
 pub async fn prepare(
     outpost: &Outpost,
     thread: ThreadId,
-    (serving, tool): (&Serving, &Value),
+    (serving, tool): (&ServerConfig, &Value),
     mut params: Value,
 ) -> Result<Prepared, Refusal> {
     let mut taken = vec![];
-    if serving.runs == Runs::OnTheDevice {
+    if serving.runs == ServerLifetime::Device {
         let takes = tool["_meta"].get(TAKES).cloned();
         let takes = takes.map(serde_json::from_value).transpose();
         let Takes { files, addresses } = takes.map_err(say)?.unwrap_or_default();

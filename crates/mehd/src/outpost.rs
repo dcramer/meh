@@ -48,7 +48,7 @@ pub use crate::proxy::At;
 
 use crate::{
     adapter::Catalog,
-    connectors::Connectors,
+    connector_cache::ConnectorCache,
     gateway_client::GatewayClient,
     harness::Described,
     home::Home,
@@ -104,7 +104,7 @@ struct Inner {
     home: Home,
     user: PathBuf,
     proxy: Proxy,
-    connectors: Connectors,
+    connectors: ConnectorCache,
     worker: Worker,
     catalog: Arc<dyn Catalog>,
     runtime: Arc<dyn Runtime>,
@@ -221,7 +221,7 @@ impl Outpost {
             home,
             user,
             proxy: Proxy::default(),
-            connectors: Connectors::new(worker.clone()),
+            connectors: ConnectorCache::new(worker.clone()),
             worker,
             catalog,
             runtime,

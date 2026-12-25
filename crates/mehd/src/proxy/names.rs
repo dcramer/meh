@@ -10,16 +10,6 @@ const LONGEST_CONNECTOR: usize = 20;
 const SUM: usize = 6;
 const OF_MEHS_TOOLS: &str = "skill";
 
-pub fn kept(connector: &str, leads: &str, began_with: &mut Names) -> String {
-    let own = as_agents_know(connector);
-    let others = (2..).map(|n| format!("{own}-{n}"));
-    let mut all = std::iter::once(own.clone()).chain(others);
-    let free = |name: &String| began_with.get(name).is_none_or(|it| it == leads);
-    let name = all.find(free).expect("there's always another number");
-    began_with.insert(name.clone(), leads.to_owned());
-    name
-}
-
 pub fn longest_in(server: &str) -> usize {
     LONGEST_WITH_ITS_SERVER - server.len()
 }
@@ -63,6 +53,7 @@ pub fn in_one_server(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp_servers::server_names::assign_name;
     use meh_link::servers::{CONNECTORS, CONNECTORS_BEFORE};
 
     const LONGEST: usize = 39;
@@ -132,7 +123,7 @@ mod tests {
     #[test]
     fn a_name_that_a_thread_knows_stays_with_the_connector_that_had_it() {
         let mut began_with = Names::new();
-        let mut name = |leads: &str| kept("Tracker", leads, &mut began_with);
+        let mut name = |leads: &str| assign_name("Tracker", leads, &mut began_with);
         assert_eq!(name("connector/1"), "tracker");
         assert_eq!(name("connector/2"), "tracker-2");
         assert_eq!(name("connector/3"), "tracker-3");

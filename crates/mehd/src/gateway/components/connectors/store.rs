@@ -3,7 +3,6 @@ mod own_servers;
 pub use own_servers::own_servers_are_connectors_for_one_project;
 
 use super::{Described, MOST_BYTES, serving::Known};
-use crate::connectors::Learned;
 use crate::gateway::{
     GatewayError, Result,
     base::{
@@ -11,6 +10,7 @@ use crate::gateway::{
         db::{Stored, id, json, pair, parse, text, those_read},
     },
 };
+use crate::mcp_servers::ServerCapabilities;
 use meh_link::api::tools::ConnectorTools;
 use meh_proto::id::ConnectorId;
 use rusqlite::{Connection, params};
@@ -86,7 +86,7 @@ pub(super) fn services(tx: &Tx) -> Stored<BTreeMap<String, Known>> {
     };
     let mut known: BTreeMap<_, _> = those_read(tx, "services", all, [], read)?;
     let all = "SELECT service, learned FROM learned";
-    let learned: Vec<(String, Learned)> = those_read(tx, "learned", all, [], pair)?;
+    let learned: Vec<(String, ServerCapabilities)> = those_read(tx, "learned", all, [], pair)?;
     for (key, its) in learned {
         if let Some(known) = known.get_mut(&key) {
             known.learned = Some(Arc::new(its));

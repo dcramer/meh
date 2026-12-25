@@ -224,7 +224,7 @@ impl Shop {
         looks.await.unwrap();
     }
 
-    fn its(&self) -> Serving {
+    fn its(&self) -> ServerConfig {
         of(&self.bench.gateway.index().state, self.whose).unwrap()
     }
 
@@ -487,7 +487,9 @@ async fn a_connector_with_its_name_stays_and_comes_first() {
     gateway.set(Adds::Connector { id, name, server }).unwrap();
     let serving = |at| {
         let all = serving_in(&gateway.index().state, at);
-        all.iter().filter_map(Serving::whose).collect::<Vec<_>>()
+        all.iter()
+            .filter_map(ServerConfig::whose)
+            .collect::<Vec<_>>()
     };
     let only_its = |at: &ProjectId| serving(*at) == [id.into()];
     assert!(shop.projects.iter().all(only_its), "nobody signed in");

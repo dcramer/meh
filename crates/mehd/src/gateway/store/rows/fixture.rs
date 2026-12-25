@@ -1,9 +1,9 @@
 use super::What;
-use crate::{
-    connectors::Serving,
-    gateway::{bench::summary, store::Store},
-};
 use crate::{gateway::base::kept::KeptKind, now_ms};
+use crate::{
+    gateway::{bench::summary, store::Store},
+    mcp_servers::ServerConfig,
+};
 use meh_link::{
     api::{HeldMessage, Listed},
     keys::DeviceKey,
@@ -239,8 +239,11 @@ fn connectors(db: &Connection, its: &Those) {
     let mut state = State::default();
     let kept = extension::Kept::without_files(&package(its));
     state.extensions.insert(is_on(its), kept);
-    let of_extension = Serving::service(&state, is_on(its).parse().unwrap()).unwrap();
-    for serving in [Serving::connector(its.connector, &connector), of_extension] {
+    let of_extension = ServerConfig::from_service(&state, is_on(its).parse().unwrap()).unwrap();
+    for serving in [
+        ServerConfig::from_connector(its.connector, &connector),
+        of_extension,
+    ] {
         let key = serving.key();
         let service = json!({"key": key, "tried": {}, "spoke": "null"});
         add(db, "services", service);

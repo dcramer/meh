@@ -203,9 +203,9 @@ fn that_have_it(view: &View, connector: ConnectorId) -> Vec<DeviceId> {
 }
 
 fn can_send(view: &View, whose: Whose) -> bool {
-    let is_a_service = serving::of(&view.index().state, whose).is_some();
+    let is_service = serving::of(&view.index().state, whose).is_some();
     let on_a_device = |id| !that_have_it(view, id).is_empty();
-    is_a_service || whose.connector().is_some_and(on_a_device)
+    is_service || whose.connector().is_some_and(on_a_device)
 }
 
 pub async fn copy_of_a_skill(
@@ -214,10 +214,9 @@ pub async fn copy_of_a_skill(
     uri: &str,
     sum: &str,
 ) -> std::result::Result<Copy, NotWhole> {
-    let is_a_service =
-        gateway.with(|core| serving::of(&core.view().index().state, whose).is_some());
+    let is_service = gateway.with(|core| serving::of(&core.view().index().state, whose).is_some());
     match whose {
-        Whose::Connector(id) if !is_a_service => {
+        Whose::Connector(id) if !is_service => {
             let copy = from_a_device(gateway, id, uri, sum).await;
             copy.map_err(|why| match why {
                 NotWhole::Because(why)

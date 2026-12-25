@@ -2,13 +2,13 @@
 mod tests;
 
 use crate::{
-    connectors::{
-        Serving,
-        given::{SourceThere, sources_there, without_a_number},
-    },
     gateway::{
         Gateway, GatewayError, Keep, Result, While,
         components::{connectors, skills},
+    },
+    mcp_servers::{
+        ServerConfig,
+        skill_sources::{SkillSourceEntry, list_skill_sources, strip_mcp_suffix},
     },
 };
 use meh_link::{
@@ -39,7 +39,7 @@ struct Skill {
 
 struct Connector {
     source: String,
-    serving: Serving,
+    serving: ServerConfig,
     whose: Whose,
     is_signed_out: bool,
 }
@@ -65,7 +65,7 @@ fn those_with<'a, T>(
     let has_exactly = all.iter().any(|one| its(one) == wanted);
     all.iter().filter(move |one| match has_exactly {
         true => its(one) == wanted,
-        false => without_a_number(its(one)) == without_a_number(&wanted),
+        false => strip_mcp_suffix(its(one)) == strip_mcp_suffix(&wanted),
     })
 }
 
@@ -88,8 +88,8 @@ fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
 impl There {
     fn of(index: &Index, project: ProjectId) -> Self {
         let (mut skills, mut connectors) = (vec![], vec![]);
-        for its in sources_there(index, project) {
-            let SourceThere {
+        for its in list_skill_sources(index, project) {
+            let SkillSourceEntry {
                 label,
                 from,
                 serving,
@@ -208,7 +208,7 @@ impl There {
         if let Some(its) = skills.find(|its| its.from == from && its.which == uri) {
             return its.found();
         }
-        match connector.serving.is_a_service() {
+        match connector.serving.runs_through_gateway() {
             true => Found::LookUp {
                 whose: connector.whose,
                 uri: uri.to_owned(),

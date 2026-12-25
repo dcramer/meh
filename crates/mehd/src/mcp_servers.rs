@@ -1,0 +1,295 @@
+pub mod capabilities;
+pub mod connection_status;
+pub mod server_names;
+pub mod skill_sources;
+pub mod tool_summaries;
+
+pub use capabilities::{CachedEra, ServerCapabilities};
+pub use connection_status::ConnectionStatus;
+pub use tool_summaries::ToolSummaries;
+
+use crate::{
+    mcp::{BEARER, Cause, Refusal, Token},
+    secrets::{connector_secret, server_secrets, sign_in},
+};
+use meh_link::{
+    servers::{beside_ours, plain_name},
+    shared::{Connector, McpServer, State, Whose},
+};
+use meh_proto::{
+    extension::{ExtensionId, Package, ours_in},
+    id::{ConnectorId, ProjectId, ThreadId},
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ServerSource {
+    Connector(ConnectorId),
+    Extension {
+        id: Arc<str>,
+        mark: Arc<str>,
+    },
+    Service {
+        id: ExtensionId,
+        installation: Arc<str>,
+        word: Option<Arc<str>>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerLifetime {
+    Thread,
+    Device,
+}
+
+impl ServerLifetime {
+    pub fn slot(self, thread: ThreadId, extension: &str) -> String {
+        let kind = match self {
+            Self::Thread => "e",
+            Self::Device => "d",
+        };
+        format!("{kind}:{thread}:{extension}")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerConfig {
+    pub name: String,
+    pub source: ServerSource,
+    pub server: McpServer,
+    pub runs: ServerLifetime,
+}
+
+pub type ServerSecrets = (BTreeMap<String, String>, Option<Token>);
+
+pub fn servers_for_project(
+    state: &State,
+    project: ProjectId,
+    extensions: Vec<ServerConfig>,
+    tried: Option<ServerConfig>,
+) -> Vec<ServerConfig> {
+    let Some(its) = state.projects.get(&project) else {
+        return vec![];
+    };
+    let connectors = its.connectors.iter();
+    let connectors = connectors
+        .filter_map(|id| Some(ServerConfig::from_connector(*id, state.connectors.get(id)?)));
+    let is_tried = |kept: &ServerConfig| {
+        let tried = tried.as_ref();
+        tried.is_some_and(|tried| tried.source.is_a_version_of(&kept.source))
+    };
+    let mut kept = extensions;
+    kept.retain(|kept| !is_tried(kept) && is_used_in(state, project, kept));
+    let services = services_in_project(state, project)
+        .filter(|service| has_its_account(state, service) && !is_tried(service));
+    let services: Vec<_> = services.collect();
+    let mut taken = BTreeSet::new();
+    let own_names = connectors.chain(tried).chain(kept);
+    let own_names = own_names.filter(|serving| taken.insert(serving.name.clone()));
+    own_names
+        .collect::<Vec<_>>()
+        .into_iter()
+        .chain(services)
+        .collect()
+}
+
+pub fn enabled_services(state: &State) -> impl Iterator<Item = ServerConfig> {
+    let kept = state.extensions.keys().filter(|id| state.has_on(id));
+    kept.filter_map(|id| ServerConfig::from_service(state, id.parse().ok()?))
+}
+
+pub fn services_in_project(
+    state: &State,
+    project: ProjectId,
+) -> impl Iterator<Item = ServerConfig> {
+    enabled_services(state).filter(move |service| is_used_in(state, project, service))
+}
+
+fn is_used_in(state: &State, project: ProjectId, serving: &ServerConfig) -> bool {
+    let its = serving.source.extension();
+    its.is_none_or(|id| state.uses(project, id))
+}
+
+fn has_its_account(state: &State, service: &ServerConfig) -> bool {
+    let id = service.whose().and_then(|whose| whose.extension());
+    !service.signs_in() || id.is_some_and(|id| state.is_signed_in(id))
+}
+
+pub fn extension_servers(in_use: &BTreeMap<String, Package>) -> Vec<ServerConfig> {
+    let all = in_use
+        .iter()
+        .filter(|(id, _)| id.parse::<ExtensionId>().is_ok());
+    all.filter_map(|(id, package)| ServerConfig::from_extension(id, package).ok()?)
+        .collect()
+}
+
+impl ServerSource {
+    pub fn is_a_version_of(&self, other: &Self) -> bool {
+        self.extension().is_some() && self.extension() == other.extension()
+    }
+
+    pub fn extension(&self) -> Option<&str> {
+        match self {
+            Self::Connector(_) => None,
+            Self::Extension { id, .. } => Some(id),
+            Self::Service { id, .. } => Some(id.as_str()),
+        }
+    }
+}
+
+impl ServerConfig {
+    pub fn from_extension(id: &str, package: &Package) -> Result<Option<Self>, String> {
+        let needs = ours_in(&package.manifest)?.server.platform;
+        if let Some(needs) = needs.filter(|needs| !needs.fits(std::env::consts::OS)) {
+            return Err(format!("{}, and this device isn't one", needs.words()));
+        }
+        let runs = match package.runs_on_the_device() {
+            true => ServerLifetime::Device,
+            false => ServerLifetime::Thread,
+        };
+        Ok(package.program()?.map(|program| Self {
+            name: beside_ours(&program.name),
+            source: ServerSource::Extension {
+                id: id.into(),
+                mark: package.mark().into(),
+            },
+            server: McpServer::Command {
+                command: program.command,
+                args: program.args,
+                secrets: vec![],
+            },
+            runs,
+        }))
+    }
+
+    pub fn from_service(state: &State, id: ExtensionId) -> Option<Self> {
+        let kept = state.extensions.get(id.as_str())?;
+        let service = kept.service.as_ref()?;
+        let account = kept.account();
+        let word = account
+            .as_ref()
+            .and_then(|its| its.word_for(service.host()));
+        let installation = state.installation(id.as_str()).unwrap_or_default();
+        Some(Self {
+            name: plain_name(&service.name),
+            source: ServerSource::Service {
+                id,
+                installation: installation.into(),
+                word: word.map(Arc::from),
+            },
+            server: McpServer::Http {
+                url: service.url.clone(),
+                secrets: BTreeMap::new(),
+                sign_in: word.is_some(),
+            },
+            runs: ServerLifetime::Thread,
+        })
+    }
+
+    pub fn from_connector(id: ConnectorId, connector: &Connector) -> Self {
+        Self {
+            name: plain_name(&connector.name),
+            source: ServerSource::Connector(id),
+            server: connector.server.clone(),
+            runs: ServerLifetime::Thread,
+        }
+    }
+
+    pub fn is_remote(&self) -> bool {
+        matches!(self.server, McpServer::Http { .. })
+    }
+
+    pub fn signs_in(&self) -> bool {
+        matches!(self.server, McpServer::Http { sign_in: true, .. })
+    }
+
+    pub fn settings(&self) -> &'static str {
+        match self.source {
+            ServerSource::Connector(_) => "Settings, under Connectors",
+            ServerSource::Extension { .. } | ServerSource::Service { .. } => {
+                "Settings, under Extensions"
+            }
+        }
+    }
+
+    pub fn connector_id(&self) -> Option<ConnectorId> {
+        match self.source {
+            ServerSource::Connector(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn whose(&self) -> Option<Whose> {
+        match &self.source {
+            ServerSource::Connector(id) => Some((*id).into()),
+            ServerSource::Service { id, .. } => Some((*id).into()),
+            ServerSource::Extension { .. } => None,
+        }
+    }
+
+    pub fn runs_through_gateway(&self) -> bool {
+        !self.server.is_on_the_device()
+    }
+
+    pub fn hides_secrets_from_thread(&self) -> bool {
+        self.is_remote() || server_secrets(&self.server).is_empty()
+    }
+
+    pub fn is_sign_in_error(&self, why: &Refusal) -> bool {
+        self.signs_in() && why.cause == Cause::NotLetIn
+    }
+
+    pub fn secrets(&self, held: impl Fn(&str) -> Option<String>) -> Result<ServerSecrets, Refusal> {
+        let (name, settings) = (&self.name, self.settings());
+        let mut secrets = BTreeMap::new();
+        for (to, secret) in server_secrets(&self.server) {
+            let kept = match self.source {
+                ServerSource::Connector(id) => connector_secret(id, &secret),
+                ServerSource::Extension { .. } | ServerSource::Service { .. } => continue,
+            };
+            let missing = || format!("{secret} isn't set. Set it in {settings}");
+            secrets.insert(to, held(&kept).ok_or_else(missing)?);
+        }
+        let word = match &self.source {
+            ServerSource::Connector(_) if self.signs_in() => Some(BEARER),
+            ServerSource::Service { word, .. } => word.as_deref(),
+            _ => None,
+        };
+        let token = match word.zip(self.whose()) {
+            Some((word, whose)) => {
+                let missing = || Refusal::not_let_in(format!("sign in to {name} in {settings}"));
+                let value = held(&sign_in(whose)).ok_or_else(missing)?;
+                let word = word.to_owned();
+                Some(Token { word, value })
+            }
+            None => None,
+        };
+        Ok((secrets, token))
+    }
+
+    fn source_key(&self) -> String {
+        match &self.source {
+            ServerSource::Connector(id) => format!("connector/{id}"),
+            ServerSource::Extension { id, mark } => format!("extension/{id}/{mark}"),
+            ServerSource::Service {
+                id, installation, ..
+            } => format!("service/{id}/{installation}"),
+        }
+    }
+
+    pub fn leads(&self) -> String {
+        format!("{}/{}", self.source_key(), self.server.mark())
+    }
+
+    pub fn key(&self) -> String {
+        let source = self.source_key();
+        let server = serde_json::to_vec(&self.server).unwrap_or_default();
+        let hash = Sha256::digest(server);
+        let hash: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{source}/{hash}")
+    }
+}

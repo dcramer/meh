@@ -1,4 +1,4 @@
-use super::Learned;
+use super::ServerCapabilities;
 use crate::mcp::{
     Hidden,
     skills::{MOST_SKILLS, Served, each_with_a_name},
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const WAY: u32 = 4;
+const FORMAT_VERSION: u32 = 4;
 const MOST_TOOLS: usize = 1000;
 const MOST_TAKEN: usize = 50;
 const MOST_REQUIRED: usize = 200;
@@ -33,14 +33,15 @@ const MOST_TEXT_OF_SKILLS: usize = 512 * 1024;
 const LONGEST_ABOUT_A_SKILL: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Described {
-    way: u32,
+pub struct ToolSummaries {
+    #[serde(rename = "way")]
+    format_version: u32,
     #[serde(flatten)]
-    pub is: ConnectorTools,
+    pub tools: ConnectorTools,
 }
 
-impl Described {
-    pub fn of(learned: &Learned, hidden: &Hidden) -> Self {
+impl ToolSummaries {
+    pub fn of(learned: &ServerCapabilities, hidden: &Hidden) -> Self {
         let mut its = Reader::new(hidden);
         let (skills, are_cut) = its.skills(&learned.skills);
         let has = ConnectorTools {
@@ -53,11 +54,15 @@ impl Described {
     }
 
     pub fn is_current(&self) -> bool {
-        self.way == WAY
+        self.format_version == FORMAT_VERSION
     }
 
-    pub fn names(&self) -> Vec<String> {
-        self.is.tools.iter().map(|tool| tool.name.clone()).collect()
+    pub fn tool_names(&self) -> Vec<String> {
+        self.tools
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect()
     }
 }
 
@@ -81,7 +86,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn describe(&mut self, definitions: &[Value], has: ConnectorTools) -> Described {
+    fn describe(&mut self, definitions: &[Value], has: ConnectorTools) -> ToolSummaries {
         let named = definitions.iter().filter(|it| it["name"].is_string());
         let named: Vec<_> = named.collect();
         let mut left = MOST_TEXT;
@@ -114,7 +119,10 @@ impl<'a> Reader<'a> {
             left_out,
             ..has
         };
-        Described { way: WAY, is }
+        ToolSummaries {
+            format_version: FORMAT_VERSION,
+            tools: is,
+        }
     }
 
     fn skills(&mut self, all: &[Served]) -> (Vec<ListedSkill>, bool) {
@@ -307,7 +315,7 @@ mod tests {
     fn described(definitions: &[Value]) -> ConnectorTools {
         Reader::new(&Hidden::default())
             .describe(definitions, ConnectorTools::default())
-            .is
+            .tools
     }
 
     fn one(definition: &Value) -> ConnectorTool {
@@ -465,7 +473,13 @@ mod tests {
                 [schema, branches].map(|schema| json!({"name": "a", "inputSchema": schema}));
             let hidden = Hidden::new([&"sk-12345678".to_owned()], None);
             let mut reader = Reader::new(&hidden);
-            assert!(reader.describe(&tools, ConnectorTools::default()).is.tools[0].is_shortened);
+            assert!(
+                reader
+                    .describe(&tools, ConnectorTools::default())
+                    .tools
+                    .tools[0]
+                    .is_shortened
+            );
             reader.work
         };
         assert_eq!(work(1_000), work(20_000));
@@ -480,7 +494,7 @@ mod tests {
         let mut reader = Reader::new(&hidden);
         let tools = reader
             .describe(&vec![tool; MOST_TOOLS], ConnectorTools::default())
-            .is
+            .tools
             .tools;
         assert_eq!(tools.len(), MOST_TOOLS);
         assert!(!tools[0].about.is_empty());
@@ -509,8 +523,8 @@ mod tests {
         );
         let told = serde_json::to_string(&its).unwrap();
         assert!(!told.contains("sk-") && !told.contains("abc"), "{told}");
-        assert_eq!(its.names(), ["find_•••"]);
-        assert_eq!(its.is.tools[0].takes[0].choices[1], "key=•••");
+        assert_eq!(its.tool_names(), ["find_•••"]);
+        assert_eq!(its.tools.tools[0].takes[0].choices[1], "key=•••");
     }
 
     #[test]
@@ -550,7 +564,7 @@ mod tests {
                 gone_skills: gone.iter().map(|its| (*its).to_owned()).collect(),
                 ..ConnectorTools::default()
             };
-            Reader::new(&Hidden::default()).describe(&[], has).is
+            Reader::new(&Hidden::default()).describe(&[], has).tools
         };
         let gone = with(&["skill://tidy/SKILL.md"]);
         assert_eq!(gone.gone_skills.len(), 1);
@@ -569,6 +583,9 @@ mod tests {
             ConnectorTools::default(),
         );
         assert!(its.is_current());
-        assert_eq!((WAY, &its.is.sum[..16]), (4, "4a10d2937837d71b"));
+        assert_eq!(
+            (FORMAT_VERSION, &its.tools.sum[..16]),
+            (4, "4a10d2937837d71b")
+        );
     }
 }

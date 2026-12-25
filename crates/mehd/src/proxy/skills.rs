@@ -24,7 +24,11 @@ const TOOK_TOO_LONG: &str = "it took too long to get it. Try again";
 
 async fn loads(outpost: &Outpost, thread: ThreadId, its: &Offered) -> Result<Copy, String> {
     let copy = outpost.copy_of(&its.is).await?;
-    if let Some(serving) = its.serving.as_ref().filter(|its| !its.is_a_service()) {
+    if let Some(serving) = its
+        .serving
+        .as_ref()
+        .filter(|its| !its.runs_through_gateway())
+    {
         let (its, at) = (outpost.clone(), At::of(serving));
         outpost.proxy().works(thread, async move {
             its.proxy().learned(&its, thread, &at).await.map(drop)

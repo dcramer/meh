@@ -1,4 +1,4 @@
-use crate::connectors::{Serving, serving};
+use crate::mcp_servers::{ServerConfig, servers_for_project};
 use meh_link::{servers::plain_name, shared::State as Settings};
 use meh_proto::extension::Package;
 use std::collections::BTreeSet;
@@ -7,10 +7,11 @@ pub fn without_services(settings: &mut Settings) {
     let all = settings.clone();
     let mut hidden = BTreeSet::new();
     for (id, project) in &mut settings.projects {
-        let served = serving(&all, *id, vec![], None);
-        let (services, there): (Vec<_>, Vec<_>) =
-            served.into_iter().partition(Serving::is_a_service);
-        let connectors = there.iter().filter_map(Serving::connector_id);
+        let served = servers_for_project(&all, *id, vec![], None);
+        let (services, there): (Vec<_>, Vec<_>) = served
+            .into_iter()
+            .partition(ServerConfig::runs_through_gateway);
+        let connectors = there.iter().filter_map(ServerConfig::connector_id);
         project.connectors = connectors.collect();
         let taken = services
             .into_iter()
@@ -74,7 +75,7 @@ mod tests {
         };
         settings.share_connectors();
         without_services(&mut settings);
-        let left = serving(&settings, project, vec![], None);
+        let left = servers_for_project(&settings, project, vec![], None);
         let left: Vec<_> = left.iter().map(|its| &*its.name).collect();
         assert_eq!(left, ["notes"]);
         assert!(!settings.connectors.contains_key(&tracker));

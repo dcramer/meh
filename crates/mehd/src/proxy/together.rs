@@ -4,9 +4,10 @@ use super::{
     is_for, names,
 };
 use crate::{
-    connectors::{Learned, Source},
     log_error,
     mcp::{Answer, Refusal},
+    mcp_servers::server_names::assign_name,
+    mcp_servers::{ServerCapabilities, ServerSource},
     outpost::Outpost,
     rpc,
     store::connector_names::Names,
@@ -71,7 +72,7 @@ struct Named {
 
 #[derive(Default)]
 struct AllStarted {
-    all: Vec<(At, Learned)>,
+    all: Vec<(At, ServerCapabilities)>,
     locked_out: Vec<String>,
 }
 
@@ -87,7 +88,7 @@ impl Together {
         let AllStarted { all, locked_out } = all;
         let all: Vec<_> = all
             .into_iter()
-            .map(|(at, its)| (names::kept(&at.name, at.leads(), began_with), at, its))
+            .map(|(at, its)| (assign_name(&at.name, at.leads(), began_with), at, its))
             .collect();
         let said = all.iter().map(|(prefix, at, its)| Said {
             name: &at.name,
@@ -267,7 +268,7 @@ impl Proxy {
 
     async fn starts(&self, outpost: &Outpost, thread: ThreadId) -> AllStarted {
         let servers = outpost.servers(thread).into_iter();
-        let servers = servers.filter(|its| !matches!(its.source, Source::Extension { .. }));
+        let servers = servers.filter(|its| !matches!(its.source, ServerSource::Extension { .. }));
         let mut starting = JoinSet::new();
         for (order, serving) in servers.enumerate() {
             let (outpost, at) = (outpost.clone(), At::of(&serving));
@@ -280,7 +281,7 @@ impl Proxy {
                 let started = match learned {
                     Ok(learned) => Ok((at, learned)),
                     Err(why) => {
-                        let is_locked_out = serving.is_about_its_sign_in(&why);
+                        let is_locked_out = serving.is_sign_in_error(&why);
                         let proxy = outpost.proxy();
                         proxy.tell_why_its_missing(&outpost, thread, &at, why).await;
                         Err(is_locked_out.then_some(at.name))
@@ -522,7 +523,7 @@ impl Proxy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{connectors::Serving, mcp::Listed};
+    use crate::{mcp::Listed, mcp_servers::ServerConfig};
     use meh_link::{
         servers::CONNECTORS,
         shared::{Connector, McpServer, UsedIn},
@@ -540,7 +541,7 @@ mod tests {
                 },
                 used_in: UsedIn::default(),
             };
-            let serving = Serving::connector(ConnectorId::made_at(id), &connector);
+            let serving = ServerConfig::from_connector(ConnectorId::made_at(id), &connector);
             let listed = Listed {
                 tools: vec![],
                 fresh_for_ms: None,
@@ -549,7 +550,7 @@ mod tests {
             let hello = json!({"capabilities": {"prompts": {}}});
             (
                 At::of(&serving),
-                Learned::new(&serving, &hello, listed, None),
+                ServerCapabilities::new(&serving, &hello, listed, None),
             )
         });
         let began = AllStarted {
@@ -570,7 +571,7 @@ mod tests {
             },
             used_in: UsedIn::default(),
         };
-        let serving = Serving::connector(ConnectorId::made_at(1), &connector);
+        let serving = ServerConfig::from_connector(ConnectorId::made_at(1), &connector);
         let long = "finds_everything_there_is_to_find_out";
         let named = |server: &str, mut began_with: Names| {
             let listed = Listed {
@@ -579,7 +580,7 @@ mod tests {
                 skills: None,
             };
             let hello = json!({"capabilities": {"tools": {}}});
-            let learned = Learned::new(&serving, &hello, listed, None);
+            let learned = ServerCapabilities::new(&serving, &hello, listed, None);
             let began = AllStarted {
                 all: vec![(At::of(&serving), learned)],
                 ..AllStarted::default()

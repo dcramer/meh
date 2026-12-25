@@ -1,11 +1,11 @@
 use super::{UNCOMMITTED, make_a_plugin};
 use crate::{
     adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
-    connectors::{
-        Serving,
-        given::{Labelled, labelled, without_a_number},
-    },
     harness::on_device,
+    mcp_servers::{
+        ServerConfig,
+        skill_sources::{LabelledServer, label_servers, strip_mcp_suffix},
+    },
     outpost::Outpost,
     packs::{about::for_agents_at_most, sum_of},
     proxy::skills::TOOL,
@@ -36,7 +36,7 @@ const REPOSITORY: &str = "the repository ";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offered {
     pub label: String,
-    pub serving: Option<Serving>,
+    pub serving: Option<ServerConfig>,
     pub is: GivenSkill,
 }
 
@@ -91,7 +91,7 @@ impl Offered {
             }
             (SkillsFrom::Connector(_), Which::Address(uri)) => {
                 let is_from = |source: &str| {
-                    without_a_number(&pack_name(source)) == without_a_number(&self.label)
+                    strip_mcp_suffix(&pack_name(source)) == strip_mcp_suffix(&self.label)
                 };
                 self.is.id == uri && source.is_none_or(is_from)
             }
@@ -102,7 +102,7 @@ impl Offered {
     fn is_called_so_elsewhere(&self, name: &str) -> bool {
         self.serving.is_some()
             && name.rsplit_once(':').is_some_and(|(label, short)| {
-                short == self.is.name && without_a_number(label) == without_a_number(&self.label)
+                short == self.is.name && strip_mcp_suffix(label) == strip_mcp_suffix(&self.label)
             })
     }
 
@@ -189,7 +189,7 @@ impl Outpost {
         if !known.given.iter().any(is_a_connectors) {
             return all;
         }
-        for Labelled { label, serving } in self.connectors_labelled(project) {
+        for LabelledServer { label, serving } in self.connectors_labelled(project) {
             let Some(whose) = serving.whose().filter(|_| !self.lacks_something(&serving)) else {
                 continue;
             };
@@ -203,8 +203,8 @@ impl Outpost {
         all
     }
 
-    fn connectors_labelled(&self, project: ProjectId) -> Vec<Labelled> {
-        labelled(&self.state(), project, &self.plugins(project))
+    fn connectors_labelled(&self, project: ProjectId) -> Vec<LabelledServer> {
+        label_servers(&self.state(), project, &self.plugins(project))
     }
 
     pub fn skills_offered(&self, project: ProjectId) -> Vec<Offered> {
@@ -297,7 +297,7 @@ mod tests {
         let id = ConnectorId::made_at(1);
         Offered {
             label: "sentry".into(),
-            serving: Some(Serving::connector(id, &connector)),
+            serving: Some(ServerConfig::from_connector(id, &connector)),
             is: GivenSkill {
                 from: SkillsFrom::Connector(id.into()),
                 id: "skill://debug-issue/SKILL.md".into(),

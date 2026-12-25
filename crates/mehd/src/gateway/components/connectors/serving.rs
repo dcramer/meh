@@ -7,10 +7,6 @@ use super::{
     store, tools_described, trying, was_removed, whose_is,
 };
 use crate::{
-    connectors::{
-        Learned, Secrets, Serving, Source, Spoke, described::Described, services_in, serving,
-        tried::Tried,
-    },
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::{Tx, db::json},
@@ -22,6 +18,10 @@ use crate::{
     mcp::{
         self, Address, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Room,
         skills::{self, NotWhole},
+    },
+    mcp_servers::{
+        CachedEra, ConnectionStatus, ServerCapabilities, ServerConfig, ServerSecrets, ServerSource,
+        ToolSummaries, servers_for_project, services_in_project,
     },
     now_ms,
     packs::copy::Copy,
@@ -70,9 +70,9 @@ pub(super) struct Services {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Known {
-    pub(super) learned: Option<Arc<Learned>>,
-    pub(super) tried: Tried,
-    pub(super) spoke: Option<Spoke>,
+    pub(super) learned: Option<Arc<ServerCapabilities>>,
+    pub(super) tried: ConnectionStatus,
+    pub(super) spoke: Option<CachedEra>,
 }
 
 #[derive(Clone, Default)]
@@ -146,7 +146,7 @@ impl Services {
         })
     }
 
-    pub(super) fn learned(&self, serving: &Serving) -> Option<Arc<Learned>> {
+    pub(super) fn learned(&self, serving: &ServerConfig) -> Option<Arc<ServerCapabilities>> {
         self.known.get(&serving.key())?.learned.clone()
     }
 
@@ -155,24 +155,24 @@ impl Services {
         all.entry(key.to_owned()).or_default().clone()
     }
 
-    pub(super) fn use_of(&self, serving: &Serving) -> ConnectorUse {
+    pub(super) fn use_of(&self, serving: &ServerConfig) -> ConnectorUse {
         let mut used = ConnectorUse::default();
         if let Some(known) = self.known.get(&serving.key()) {
             if let Some(learned) = &known.learned {
-                learned.tell(serving, &mut used);
+                learned.fill_use(serving, &mut used);
             }
-            known.tried.tell(&mut used);
+            known.tried.fill_use(&mut used);
         }
         used
     }
 }
 
-pub(super) fn of(settings: &Settings, whose: Whose) -> Option<Serving> {
+pub(super) fn of(settings: &Settings, whose: Whose) -> Option<ServerConfig> {
     let serving = match whose {
-        Whose::Connector(id) => Serving::connector(id, settings.connectors.get(&id)?),
-        Whose::Extension(id) => Serving::service(settings, id)?,
+        Whose::Connector(id) => ServerConfig::from_connector(id, settings.connectors.get(&id)?),
+        Whose::Extension(id) => ServerConfig::from_service(settings, id)?,
     };
-    serving.is_a_service().then_some(serving)
+    serving.runs_through_gateway().then_some(serving)
 }
 
 pub(super) fn everyone(settings: &Settings) -> impl Iterator<Item = Whose> {
@@ -192,7 +192,7 @@ pub(super) fn described(view: &View, whose: Whose) -> Result<ConnectorTools> {
     let its = of(&view.index().state, whose).ok_or_else(was_removed)?;
     let learned = view.mine::<State>().services.learned(&its);
     let learned = learned.ok_or_else(|| GatewayError::Worker(NOBODY_LOOKED.into()))?;
-    let is = Described::of(&learned, &hidden(view, whose)).is;
+    let is = ToolSummaries::of(&learned, &hidden(view, whose)).tools;
     Ok(match whose {
         Whose::Connector(_) => is,
         Whose::Extension(_) => ConnectorTools {
@@ -268,7 +268,7 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
     let all: Vec<_> = everyone(settings)
         .filter_map(|whose| of(settings, whose))
         .collect();
-    let keys: BTreeSet<_> = all.iter().map(Serving::key).collect();
+    let keys: BTreeSet<_> = all.iter().map(ServerConfig::key).collect();
     let unread = step.unread();
     let is_there = move |key: &str| {
         let of_unread = whose_is(key).is_some_and(|whose| unread.contains(&whose));
@@ -321,7 +321,7 @@ async fn finds_its_sign_in(gateway: &Gateway, id: ConnectorId) {
     }
 }
 
-fn knows(gateway: &Gateway, serving: &Serving, change: impl FnOnce(&mut Known)) {
+fn knows(gateway: &Gateway, serving: &ServerConfig, change: impl FnOnce(&mut Known)) {
     gateway.with(|core| {
         let before = {
             let view = core.view();
@@ -343,7 +343,7 @@ fn knows(gateway: &Gateway, serving: &Serving, change: impl FnOnce(&mut Known)) 
     });
 }
 
-pub(super) fn now_known(step: &mut Step, serving: &Serving, now: Known) -> Result<()> {
+pub(super) fn now_known(step: &mut Step, serving: &ServerConfig, now: Known) -> Result<()> {
     let key = serving.key();
     let its = serving.whose().and_then(|id| of(step.settings(), id));
     if its.is_none_or(|its| its.key() != key) {
@@ -356,24 +356,24 @@ pub(super) fn now_known(step: &mut Step, serving: &Serving, now: Known) -> Resul
     Ok(())
 }
 
-fn serving_in(settings: &Settings, project: ProjectId) -> Vec<Serving> {
-    let mut all = serving(settings, project, vec![], None);
-    all.retain(Serving::is_a_service);
+fn serving_in(settings: &Settings, project: ProjectId) -> Vec<ServerConfig> {
+    let mut all = servers_for_project(settings, project, vec![], None);
+    all.retain(ServerConfig::runs_through_gateway);
     all
 }
 
-fn all_in(settings: &Settings, project: ProjectId) -> impl Iterator<Item = Serving> {
+fn all_in(settings: &Settings, project: ProjectId) -> impl Iterator<Item = ServerConfig> {
     let all = serving_in(settings, project).into_iter();
-    all.chain(services_in(settings, project))
+    all.chain(services_in_project(settings, project))
 }
 
-type Finds<'a> = &'a (dyn Fn(&View) -> std::result::Result<Serving, String> + Send + Sync);
+type Finds<'a> = &'a (dyn Fn(&View) -> std::result::Result<ServerConfig, String> + Send + Sync);
 
 struct Reached<'a> {
     gateway: Gateway,
     finds: Finds<'a>,
-    serving: Serving,
-    secrets: Secrets,
+    serving: ServerConfig,
+    secrets: ServerSecrets,
     known: Known,
     service: Arc<Service>,
     through: Option<Sender>,
@@ -392,7 +392,7 @@ impl<'a> Reached<'a> {
             let services = &view.mine::<State>().services;
             let key = serving.key();
             let through = match serving.source {
-                Source::Service { .. } => Some(sign_ins::guarded(&view)?),
+                ServerSource::Service { .. } => Some(sign_ins::guarded(&view)?),
                 _ => None,
             };
             Ok(Self {
@@ -443,7 +443,7 @@ impl<'a> Reached<'a> {
         }
     }
 
-    fn lets_in(&self) -> std::result::Result<(Secrets, Option<SignedIn>), Refusal> {
+    fn lets_in(&self) -> std::result::Result<(ServerSecrets, Option<SignedIn>), Refusal> {
         let whose = self.serving.whose().filter(|_| self.serving.signs_in());
         self.gateway.with(|core| {
             let view = core.view();
@@ -454,7 +454,7 @@ impl<'a> Reached<'a> {
 
     async fn greets(
         &self,
-        (secrets, token): Secrets,
+        (secrets, token): ServerSecrets,
         sign_in: Option<SignedIn>,
     ) -> std::result::Result<Connected, Refusal> {
         let whose = self.serving.whose().filter(|_| self.serving.signs_in());
@@ -475,7 +475,7 @@ impl<'a> Reached<'a> {
             room: Some(self.service.room.clone()),
             through: self.through.clone(),
         });
-        let era = self.known.spoke.as_ref().and_then(Spoke::still);
+        let era = self.known.spoke.as_ref().and_then(CachedEra::current);
         let client = Client::connect(&place, hidden, era).await;
         let client = Arc::new(self.heard(client)?);
         let now = whose.and_then(|whose| {
@@ -486,7 +486,7 @@ impl<'a> Reached<'a> {
             return Err(ANOTHER_SIGN_IN.into());
         }
         if era != Some(client.era()) {
-            let spoke = Spoke::now(client.era());
+            let spoke = CachedEra::now(client.era());
             knows(&self.gateway, &self.serving, |its| its.spoke = Some(spoke));
         }
         Ok(Connected {
@@ -511,7 +511,7 @@ impl<'a> Reached<'a> {
     fn heard<T>(&self, answer: std::result::Result<T, Refusal>) -> std::result::Result<T, Refusal> {
         let works = match &answer {
             Ok(_) => Some(true),
-            Err(why) if self.serving.is_about_its_sign_in(why) => None,
+            Err(why) if self.serving.is_sign_in_error(why) => None,
             Err(why) => why.cause.says_it_works(),
         };
         if let Some(works) = works {
@@ -550,7 +550,7 @@ impl<'a> Reached<'a> {
 
     async fn look(
         &self,
-        is_wanted: impl Fn(Option<&Learned>) -> bool,
+        is_wanted: impl Fn(Option<&ServerCapabilities>) -> bool,
         also: Option<&str>,
     ) -> LookedUp {
         let _one_at_a_time = self.service.looking.lock().await;
@@ -587,7 +587,7 @@ impl<'a> Reached<'a> {
     async fn lists(
         &self,
         client: &Client,
-        before: Option<&Learned>,
+        before: Option<&ServerCapabilities>,
         also: Option<&str>,
     ) -> std::result::Result<Listed, Refusal> {
         let mut listed = self.heard(client.list_tools().await)?;
@@ -595,7 +595,9 @@ impl<'a> Reached<'a> {
         if !skills::are_served(client.hello()) {
             listed.skills = Some(skills::Found::none_of(addresses));
         } else if !addresses.is_empty() {
-            let had = before.map(Learned::found_skills).unwrap_or_default();
+            let had = before
+                .map(ServerCapabilities::found_skills)
+                .unwrap_or_default();
             let mut its = skills::LookUps::of(&addresses, listed.skills, had);
             while let Some(uri) = its.asks() {
                 let answer = client.request(skills::GET, json!({"uri": uri}));
@@ -606,25 +608,35 @@ impl<'a> Reached<'a> {
         Ok(listed)
     }
 
-    fn learns(&self, hello: &Value, listed: Listed, before: Option<&Learned>) -> Arc<Learned> {
-        let learned = Arc::new(Learned::new(&self.serving, hello, listed, before));
-        let described = Described::of(&learned, &self.hidden()).is;
+    fn learns(
+        &self,
+        hello: &Value,
+        listed: Listed,
+        before: Option<&ServerCapabilities>,
+    ) -> Arc<ServerCapabilities> {
+        let learned = Arc::new(ServerCapabilities::new(
+            &self.serving,
+            hello,
+            listed,
+            before,
+        ));
+        let described = ToolSummaries::of(&learned, &self.hidden()).tools;
         let mark = self.serving.server.mark();
         self.gateway.with(|core| {
             let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
                 match self.serving.source {
-                    Source::Connector(id) => {
+                    ServerSource::Connector(id) => {
                         tools_described(step, id, mark, None, &described)?;
                     }
-                    Source::Service { id, .. } => {
+                    ServerSource::Service { id, .. } => {
                         super::skills::learn(step, id.into(), &described);
                     }
-                    Source::Extension { .. } => {}
+                    ServerSource::Extension { .. } => {}
                 }
                 let known = &step.mine::<State>().services.known;
                 let mut now = known.get(&self.serving.key()).cloned().unwrap_or_default();
                 now.learned = Some(learned.clone());
-                now.tried = Tried::listed(now_ms());
+                now.tried = ConnectionStatus::connected(now_ms());
                 now_known(step, &self.serving, now)
             });
             if let Err(error) = saved {
@@ -647,7 +659,8 @@ impl<'a> Reached<'a> {
 
     async fn learned(&self) -> LookedUp {
         let known = self.known.learned.clone();
-        let is_old = |its: Option<&Learned>| its.is_none_or(Learned::is_old);
+        let is_old =
+            |its: Option<&ServerCapabilities>| its.is_none_or(ServerCapabilities::is_stale);
         if let Some(known) = known.clone().filter(|its| !is_old(Some(its))) {
             return Ok(known);
         }
@@ -667,13 +680,13 @@ impl<'a> Reached<'a> {
     }
 }
 
-fn secrets_of(view: &View, serving: &Serving) -> std::result::Result<Secrets, Refusal> {
+fn secrets_of(view: &View, serving: &ServerConfig) -> std::result::Result<ServerSecrets, Refusal> {
     serving.secrets(|name| sign_ins::to_lend(view.index(), view.secrets(), name))
 }
 
-type LookedUp = std::result::Result<Arc<Learned>, Refusal>;
+type LookedUp = std::result::Result<Arc<ServerCapabilities>, Refusal>;
 
-fn finds_for_itself(view: &View, whose: Whose) -> std::result::Result<Serving, String> {
+fn finds_for_itself(view: &View, whose: Whose) -> std::result::Result<ServerConfig, String> {
     let settings = &view.index().state;
     let its = of(settings, whose).ok_or_else(|| was_removed().to_string())?;
     match is_on(settings, whose) {
@@ -694,7 +707,7 @@ pub(super) async fn copy_of_a_skill(
     sum: &str,
 ) -> std::result::Result<Copy, NotWhole> {
     let finds = |view: &View| finds_for_itself(view, whose);
-    let that_one = |known: &Learned| {
+    let that_one = |known: &ServerCapabilities| {
         let its = known.skills.iter().find(|its| its.uri == uri);
         its.filter(|its| its.sum().as_deref() == Some(sum)).cloned()
     };
@@ -745,8 +758,8 @@ pub async fn looks_up_a_skill(
             Err(why) if skills::isnt_there(&why) => return Ok(false),
             its => its?,
         };
-        let has_it = |its: &Learned| its.skills.iter().any(|its| its.uri == uri);
-        let is_wanted = |its: Option<&Learned>| !its.is_some_and(has_it);
+        let has_it = |its: &ServerCapabilities| its.skills.iter().any(|its| its.uri == uri);
+        let is_wanted = |its: Option<&ServerCapabilities>| !its.is_some_and(has_it);
         Ok(has_it(&*reached.look(is_wanted, Some(uri)).await?))
     };
     let looked = timeout(LOOKED_UP_WITHIN, unless_its_over(gateway, &finds, looks)).await;
@@ -759,7 +772,7 @@ pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
         for _ in 0..MOST_LOOKS {
             let reached = Reached::with(gateway, &finds).await?;
             match reached.look(|_| true, None).await {
-                Err(why) if reached.serving.is_about_its_sign_in(&why) => {}
+                Err(why) if reached.serving.is_sign_in_error(&why) => {}
                 Ok(_) => {
                     reached.is_let_in();
                     return Ok(());
@@ -795,7 +808,7 @@ fn finds(
     view: &View,
     worker: DeviceId,
     asked: &AskConnector,
-) -> std::result::Result<Serving, String> {
+) -> std::result::Result<ServerConfig, String> {
     let project = runs_there(view, worker, asked.thread)?;
     let mut all = all_in(&view.index().state, project);
     let found = all.find(|serving| serving.leads() == asked.connector);

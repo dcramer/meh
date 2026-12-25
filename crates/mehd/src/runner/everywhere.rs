@@ -7,8 +7,8 @@ use super::{
 use crate::{
     adapter::{Reply, Work},
     commands::{AskToRun, Run},
-    connectors::Runs,
     habitat::sandbox::Asked,
+    mcp_servers::ServerLifetime,
     ports::takes_connections,
 };
 use meh_link::{
@@ -153,11 +153,11 @@ fn serves_from_a_room(
     thread: ThreadId,
     by: &str,
 ) -> bool {
-    let is_open = |runners: &Arc<Runners>, runs: Runs| {
+    let is_open = |runners: &Arc<Runners>, runs: ServerLifetime| {
         let slot = runs.slot(thread, by);
         !runners.runtime().local_server_is_closed(&slot)
     };
-    is_open(room, Runs::WithItsThread) && !is_open(on_host, Runs::OnTheDevice)
+    is_open(room, ServerLifetime::Thread) && !is_open(on_host, ServerLifetime::Device)
 }
 
 pub struct Everywhere {

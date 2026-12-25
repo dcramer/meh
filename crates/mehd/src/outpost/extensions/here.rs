@@ -1,7 +1,8 @@
 use super::{super::Outpost, NotChecked, locked};
 use crate::{
-    connectors::{self, Serving, Source},
-    let_in, log_error, search_path,
+    let_in, log_error,
+    mcp_servers::{self, ServerConfig, ServerSource},
+    search_path,
     worker::{Worker, WorkerError},
 };
 use meh_link::{
@@ -165,13 +166,13 @@ fn after_a_run(before: &Works, says: Works) -> Works {
 }
 
 impl Outpost {
-    pub fn extensions(&self, state: &State) -> Vec<Serving> {
-        connectors::extensions(&self.0.here.in_use(state))
+    pub fn extensions(&self, state: &State) -> Vec<ServerConfig> {
+        mcp_servers::extension_servers(&self.0.here.in_use(state))
     }
 
-    pub(in crate::outpost) fn lacks_something(&self, serving: &Serving) -> bool {
+    pub(in crate::outpost) fn lacks_something(&self, serving: &ServerConfig) -> bool {
         match &serving.source {
-            Source::Extension { id, .. } => self.0.here.is_missing_something(id),
+            ServerSource::Extension { id, .. } => self.0.here.is_missing_something(id),
             _ => false,
         }
     }

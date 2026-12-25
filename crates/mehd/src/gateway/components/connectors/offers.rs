@@ -7,8 +7,8 @@ use super::{
     servers::{already_serves, as_listed, is_inside, is_same, leads_to, the_real_one},
 };
 use crate::{
-    connectors::services,
     gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
+    mcp_servers::enabled_services,
     now_ms,
     packs::sum_of,
     words::truncate,
@@ -335,7 +335,7 @@ fn offers(index: &Index, there: &FoundThere, picked: &UsedIn) -> Vec<Offer> {
 fn is_served(settings: &Settings, found: &Found, whom: &UsedIn) -> bool {
     let mut yours = settings.connectors.values();
     yours.any(|its| its.used_in.was_added_for(whom) && already_serves(&its.server, &found.server))
-        || services(settings).any(|its| is_inside(&its.server, &found.server))
+        || enabled_services(settings).any(|its| is_inside(&its.server, &found.server))
 }
 
 fn in_order(index: &Index, offer: &Offer) -> (bool, String, Option<ProjectId>, String) {

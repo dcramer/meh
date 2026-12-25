@@ -1,5 +1,4 @@
-use super::{Serving, serving};
-use crate::proxy::names;
+use super::{ServerConfig, server_names::assign_name, servers_for_project};
 use meh_link::{
     api::{Index, skill_sources::SkillSource},
     shared::{SkillsFrom, State, Whose},
@@ -8,21 +7,21 @@ use meh_proto::{id::ProjectId, skills::pack_name};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Labelled {
+pub struct LabelledServer {
     pub label: String,
-    pub serving: Serving,
+    pub serving: ServerConfig,
 }
 
 #[derive(Clone, Debug)]
-pub struct SourceThere<'a> {
+pub struct SkillSourceEntry<'a> {
     pub label: String,
     pub from: SkillsFrom,
-    pub serving: Option<Serving>,
+    pub serving: Option<ServerConfig>,
     pub is_signed_out: bool,
     pub source: Option<&'a SkillSource>,
 }
 
-pub fn without_a_number(label: &str) -> &str {
+pub fn strip_mcp_suffix(label: &str) -> &str {
     let is_a_number = |rest: &str| {
         let number = rest.strip_prefix('-').unwrap_or_default();
         rest.is_empty() || number.parse::<usize>().is_ok()
@@ -33,24 +32,28 @@ pub fn without_a_number(label: &str) -> &str {
     }
 }
 
-pub fn labelled(state: &State, project: ProjectId, plugins: &BTreeSet<String>) -> Vec<Labelled> {
+pub fn label_servers(
+    state: &State,
+    project: ProjectId,
+    plugins: &BTreeSet<String>,
+) -> Vec<LabelledServer> {
     let sources = state.skill_sources();
     let packs = state
         .skills_for(project)
         .filter_map(|repository| sources.get(repository).cloned());
     let mut taken: BTreeSet<_> = packs.chain(plugins.iter().cloned()).collect();
     let mut known = BTreeMap::new();
-    let all = serving(state, project, vec![], None).into_iter();
+    let all = servers_for_project(state, project, vec![], None).into_iter();
     let all = all.filter(|serving| serving.whose().is_some());
     let named = all.map(|serving| {
-        let own = names::kept(&serving.name, &serving.leads(), &mut known);
+        let own = assign_name(&serving.name, &serving.leads(), &mut known);
         let own = pack_name(&own);
         let others = (2..).map(|n| format!("{own}-mcp-{n}"));
         let mut names = [own.clone(), format!("{own}-mcp")]
             .into_iter()
             .chain(others);
         let label = names.find(|name| taken.insert(name.clone()));
-        Labelled {
+        LabelledServer {
             label: label.expect("there's always another number"),
             serving,
         }
@@ -58,12 +61,12 @@ pub fn labelled(state: &State, project: ProjectId, plugins: &BTreeSet<String>) -
     named.collect()
 }
 
-pub fn sources_there(index: &Index, project: ProjectId) -> Vec<SourceThere<'_>> {
+pub fn list_skill_sources(index: &Index, project: ProjectId) -> Vec<SkillSourceEntry<'_>> {
     let labels = index.state.skill_sources();
     let repositories = index.state.skills_for(project).map(|repository| {
         let from = SkillsFrom::Repository(repository.to_owned());
         let source = index.skill_source(&from);
-        SourceThere {
+        SkillSourceEntry {
             label: labels[repository].clone(),
             source,
             serving: None,
@@ -71,11 +74,11 @@ pub fn sources_there(index: &Index, project: ProjectId) -> Vec<SourceThere<'_>> 
             from,
         }
     });
-    let connectors = labelled(&index.state, project, &BTreeSet::new()).into_iter();
-    let connectors = connectors.filter_map(|Labelled { label, serving }| {
+    let connectors = label_servers(&index.state, project, &BTreeSet::new()).into_iter();
+    let connectors = connectors.filter_map(|LabelledServer { label, serving }| {
         let whose: Whose = serving.whose()?;
         let from = SkillsFrom::Connector(whose);
-        Some(SourceThere {
+        Some(SkillSourceEntry {
             label,
             source: index.skill_source(&from),
             serving: Some(serving),
@@ -111,7 +114,7 @@ mod tests {
         state.skills.extend(repository);
         state.settle(1);
         let plugins = plugins.iter().map(|name| (*name).to_owned()).collect();
-        let all = labelled(&state, project, &plugins).into_iter();
+        let all = label_servers(&state, project, &plugins).into_iter();
         all.map(|its| its.label).collect()
     }
 
