@@ -185,24 +185,18 @@ impl GatewayClient {
     }
 
     pub async fn send_to_service(&self, request: ServiceRequest) -> Response {
+        let client = match self {
+            Self::Local(gateway) => {
+                return proxy_service_request(gateway.clone(), gateway.id(), None, request).await;
+            }
+            Self::Remote(client) => client,
+        };
         let ServiceRequest {
             target,
             method,
             headers,
             body,
         } = request;
-        let client = match self {
-            Self::Local(gateway) => {
-                let request = ServiceRequest {
-                    target,
-                    method,
-                    headers,
-                    body,
-                };
-                return proxy_service_request(gateway.clone(), gateway.id(), None, request).await;
-            }
-            Self::Remote(client) => client,
-        };
         let has_a_body = !axum::body::HttpBody::is_end_stream(&body);
         let body = match has_a_body {
             true => reqwest::Body::wrap_stream(body.into_data_stream()),

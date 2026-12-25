@@ -154,7 +154,6 @@ struct Inner {
     own: DeviceId,
     key: DeviceKey,
     folder: PathBuf,
-    name: String,
     certificate: GatewayCertificate,
     core: BlockingMutex<Core>,
     github: GitHub,
@@ -284,12 +283,10 @@ impl Gateway {
             waits_for_start: None,
             was_cancelled: false,
         };
-        let name = name.to_owned();
         let inner = Arc::new(Inner {
             own,
             key,
             folder: dir.to_owned(),
-            name,
             certificate,
             core: BlockingMutex::new(core),
             github,
@@ -403,7 +400,7 @@ impl Gateway {
 
     pub async fn own_skills(&self, sum: &str) -> Result<Vec<u8>> {
         let itself = self.admits_worker(self.0.own)?;
-        workflows::skill_files::skill_files(self.clone(), itself, sum.to_owned()).await
+        components::skills::skill_archive_for_device(self.clone(), itself, sum.to_owned()).await
     }
 
     pub async fn own_extension(&self, mark: &str) -> Result<Vec<u8>> {
@@ -421,10 +418,6 @@ impl Gateway {
 
     pub fn key(&self) -> &DeviceKey {
         &self.0.key
-    }
-
-    pub fn name(&self) -> &str {
-        &self.0.name
     }
 
     pub fn folder(&self) -> &Path {

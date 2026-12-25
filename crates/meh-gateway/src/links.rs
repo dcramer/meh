@@ -413,12 +413,7 @@ impl Gateway {
         if let Some((by, Words { did, goes_on })) = by.zip(words) {
             self.audit(&mut self.core(), by, &did, goes_on);
         }
-        let name = || self.core().device_name(device);
-        match self.reaches(by, device, what, within).await {
-            Reached::Answered(answer) => answer,
-            Reached::Not => Err(GatewayError::Offline(name())),
-            Reached::Lost => Err(GatewayError::CutOff(name())),
-        }
+        self.relay_within(device, by, what, within).await
     }
 
     async fn place_with(
@@ -498,44 +493,24 @@ impl Gateway {
     ) -> Result<R::Reply> {
         let command = request.into();
         let what = gateway_rpc::Worker { command }.into();
-        let answer = self.relay_within(worker, device, what, within).await?;
+        let answer = self
+            .relay_within(worker, Some(device), what, within)
+            .await?;
         Ok(read::<R>(answer)?)
     }
 
     pub(super) async fn relay_within(
         &self,
         worker: DeviceId,
-        device: impl Into<Option<DeviceId>>,
-        what: GatewayRequest,
-        within: Duration,
-    ) -> Result<Value> {
-        let asks = asks_a_device(&what.method());
-        let relayed = self.relays(worker, device.into(), what, within);
-        let relayed = relayed.instrument(asks.clone()).await;
-        if let Err(error) = &relayed {
-            meh_telemetry::failed(&asks, error_type(error));
-        }
-        relayed
-    }
-
-    async fn relays(
-        &self,
-        worker: DeviceId,
         device: Option<DeviceId>,
         what: GatewayRequest,
         within: Duration,
     ) -> Result<Value> {
-        let until = tokio::time::Instant::now() + within;
-        let place = self.place_with(worker, until).await?;
-        let wait = {
-            let mut core = self.core();
-            let wrong = starts_one_in_the_wrong_place(&core.index, worker, &what);
-            wrong.map_or(Ok(()), Err)?;
-            core.ask_from(place, worker, device, what)?
-        };
-        match self.answer_unless(worker, wait, sleep_until(until)).await {
-            Some(answer) => answer,
-            None => Err(GatewayError::CutOff(self.core().device_name(worker))),
+        let name = || self.core().device_name(worker);
+        match self.reaches(device, worker, what, within).await {
+            Reached::Answered(answer) => answer,
+            Reached::Not => Err(GatewayError::Offline(name())),
+            Reached::Lost => Err(GatewayError::CutOff(name())),
         }
     }
 

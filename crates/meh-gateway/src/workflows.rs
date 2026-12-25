@@ -20,7 +20,6 @@ pub mod requests;
 pub mod setting_up;
 mod settings_areas;
 mod signing_in;
-pub mod skill_files;
 pub mod start;
 pub mod threads;
 pub mod tidying;

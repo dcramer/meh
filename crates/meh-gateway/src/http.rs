@@ -1,7 +1,10 @@
 pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
-    components::{connectors, extensions, github, programs, threads::described},
+    components::{
+        connectors, extensions, github, programs, skills::skill_archive_for_device,
+        threads::described,
+    },
     shared::{
         access::WorkerCaller,
         api::{
@@ -13,14 +16,13 @@ use super::{
     workflows::{
         self,
         for_agents::{self, AgentGateway},
-        skill_files::skill_files,
     },
 };
 use axum::{
-    Router,
+    Extension, Router,
     body::Bytes as Body,
-    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Request, State},
-    http::{StatusCode, Uri, Version, request::Parts},
+    extract::{ConnectInfo, DefaultBodyLimit, MatchedPath, Request, State},
+    http::{StatusCode, Uri, Version},
     middleware::{Next, from_fn, from_fn_with_state},
     response::{IntoResponse, Response},
     routing::{any, get, post},
@@ -44,10 +46,9 @@ use meh_link::{
     client::IN_FLIGHT_PER_STREAM,
     listen::{Encrypted, Limits, UnauthLimiter, encrypt},
     pairing::PairError,
-    rpc::{RpcError, RpcErrorKind},
+    rpc::RpcErrorKind,
     shared::setting::CantSet,
 };
-use meh_proto::id::DeviceId;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -163,40 +164,6 @@ async fn only_workers(State(gateway): State<Gateway>, request: Request, next: Ne
     }
 }
 
-fn member(parts: &Parts) -> Result<&Member> {
-    parts.extensions.get().ok_or(GatewayError::SignedOut)
-}
-
-struct Caller(DeviceId);
-
-impl FromRequestParts<Gateway> for Caller {
-    type Rejection = GatewayError;
-
-    async fn from_request_parts(parts: &mut Parts, _: &Gateway) -> Result<Self> {
-        member(parts).map(|member| Self(member.caller.device()))
-    }
-}
-
-struct Admits(WorkerCaller);
-
-impl FromRequestParts<Gateway> for Admits {
-    type Rejection = GatewayError;
-
-    async fn from_request_parts(parts: &mut Parts, _: &Gateway) -> Result<Self> {
-        member(parts).map(|member| Self(member.caller.clone()))
-    }
-}
-
-struct UntilRemoved(watch::Receiver<()>);
-
-impl FromRequestParts<Gateway> for UntilRemoved {
-    type Rejection = GatewayError;
-
-    async fn from_request_parts(parts: &mut Parts, _: &Gateway) -> Result<Self> {
-        member(parts).map(|member| Self(member.session.clone()))
-    }
-}
-
 pub fn router(gateway: Gateway, routes: Routes) -> Router {
     let workers = Router::new()
         .route(
@@ -289,20 +256,19 @@ fn api_version(path: &str) -> Option<u32> {
 
 async fn carries(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
+    Extension(member): Extension<Member>,
     Path((owner, repository)): Path<(String, String)>,
 ) -> Json<bool> {
     Json(github::carries(
         &gateway,
-        device,
+        member.caller.device(),
         &format!("{owner}/{repository}"),
     ))
 }
 
 async fn carry(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    UntilRemoved(until_out): UntilRemoved,
+    Extension(Member { caller, session }): Extension<Member>,
     Path((owner, repository, rest)): Path<(String, String, String)>,
     request: Request,
 ) -> Result<Response> {
@@ -315,13 +281,12 @@ async fn carry(
         headers: parts.headers,
         body,
     };
-    github::carry(gateway, device, Some(until_out), request).await
+    github::carry(gateway, caller.device(), Some(session), request).await
 }
 
 async fn proxy_service_request(
     State(gateway): State<Gateway>,
-    Caller(worker): Caller,
-    UntilRemoved(until_out): UntilRemoved,
+    Extension(Member { caller, session }): Extension<Member>,
     Query(asked): Query<command_proxy::CommandProxyRequest>,
     request: Request,
 ) -> Response {
@@ -332,43 +297,44 @@ async fn proxy_service_request(
         headers: parts.headers,
         body,
     };
-    connectors::proxy_request(gateway, worker, Some(until_out), request).await
+    connectors::proxy_request(gateway, caller.device(), Some(session), request).await
 }
 
 async fn streamed(
     State(gateway): State<Gateway>,
-    Caller(worker): Caller,
+    Extension(member): Extension<Member>,
     Path(to): Path<String>,
     request: Request,
 ) {
-    hand_on(&gateway, worker, &to, request.into_body()).await;
+    hand_on(&gateway, member.caller.device(), &to, request.into_body()).await;
 }
 
 async fn enclosed(
     State(gateway): State<Gateway>,
-    Caller(worker): Caller,
+    Extension(member): Extension<Member>,
     Query(asked): Query<GetEnclosed>,
 ) -> Result<Response> {
-    let its = for_agents::enclosed(&AgentGateway::new(gateway, worker), asked).await?;
+    let its =
+        for_agents::enclosed(&AgentGateway::new(gateway, member.caller.device()), asked).await?;
     let Sent { headers, body } = described(its);
     Ok((headers, body).into_response())
 }
 
 async fn files_of_skills(
     State(gateway): State<Gateway>,
-    Admits(caller): Admits,
+    Extension(member): Extension<Member>,
     Path(sum): Path<String>,
 ) -> Result<Response> {
-    let files = skill_files(gateway, caller, sum).await?;
+    let files = skill_archive_for_device(gateway, member.caller, sum).await?;
     Ok(Body::from(files).into_response())
 }
 
 async fn files_of_extension(
     State(gateway): State<Gateway>,
-    Admits(caller): Admits,
+    Extension(member): Extension<Member>,
     Path(mark): Path<String>,
 ) -> Result<Response> {
-    let files = extensions::files_for_device(gateway, caller, mark).await?;
+    let files = extensions::files_for_device(gateway, member.caller, mark).await?;
     Ok(Body::from(files).into_response())
 }
 
@@ -379,16 +345,26 @@ async fn agent(
     programs::agent_file(&gateway, asked).await.map(Json)
 }
 
-async fn database(State(gateway): State<Gateway>, Caller(worker): Caller) -> Result<Response> {
-    Ok(gateway.take_database(worker).await?.into_response())
+async fn database(
+    State(gateway): State<Gateway>,
+    Extension(member): Extension<Member>,
+) -> Result<Response> {
+    Ok(gateway
+        .take_database(member.caller.device())
+        .await?
+        .into_response())
 }
 
 async fn orders(
     State(gateway): State<Gateway>,
-    Caller(worker): Caller,
-    UntilRemoved(mut session): UntilRemoved,
+    Extension(member): Extension<Member>,
     Query(as_one_that): Query<mcp::Links>,
 ) -> Response {
+    let Member {
+        caller,
+        mut session,
+    } = member;
+    let worker = caller.device();
     let (out, received) = mpsc::channel(64);
     let (link, mut orders) = gateway.links_as(worker, as_one_that);
     let linked = Linked {
@@ -423,30 +399,30 @@ async fn orders(
 
 async fn connector(
     State(gateway): State<Gateway>,
-    Caller(worker): Caller,
-    UntilRemoved(until_out): UntilRemoved,
+    Extension(Member { caller, session }): Extension<Member>,
     Query(asked): Query<mcp::AskConnector>,
     Json(message): Json<Value>,
 ) -> Response {
     if message["id"].is_null() {
         return StatusCode::ACCEPTED.into_response();
     }
-    connectors::serve(gateway, worker, until_out, asked, message)
+    connectors::serve(gateway, caller.device(), session, asked, message)
+}
+
+#[derive(Deserialize)]
+struct Loose {
+    link: u64,
+    reports: Vec<Value>,
 }
 
 async fn reports(
     State(gateway): State<Gateway>,
-    Caller(worker): Caller,
-    body: Body,
+    Extension(member): Extension<Member>,
+    Json(Loose { link, reports }): Json<Loose>,
 ) -> Result<Json<bool>> {
-    #[derive(Deserialize)]
-    struct Loose {
-        link: u64,
-        reports: Vec<Value>,
-    }
-    let Loose { link, reports } =
-        serde_json::from_slice(&body).map_err(|e| RpcError::from(e.to_string()))?;
-    gateway.hears(worker, link, reports).map(Json)
+    gateway
+        .hears(member.caller.device(), link, reports)
+        .map(Json)
 }
 
 async fn stop(stops: &mut watch::Receiver<bool>) {
