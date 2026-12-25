@@ -285,13 +285,12 @@ pub(super) fn now(view: &mut View, from: &SkillsFrom) -> crate::gateway::base::w
 }
 
 pub(super) async fn tidies(gateway: Gateway, _: String) -> Did {
-    let (root, gone) = gateway.with(|core| {
+    let gone = gateway.with(|core| {
         let mut view = core.view();
         let wanted = view.mine::<State>().wanted_places();
-        let copies = &mut view.mine_mut::<State>().copies;
-        (copies.root().to_owned(), copies.leaves(&wanted))
+        view.mine_mut::<State>().copies.leaves(&wanted)
     });
-    let tidied = meh_telemetry::blocking(move || copies::tidy(&root, &gone));
+    let tidied = meh_telemetry::blocking(move || copies::tidy(&gone));
     let tidied = tidied.await.map_err(|error| unsaved(error.into()))?;
     tidied.map_err(unsaved)?;
     Ok(Next::Usual)

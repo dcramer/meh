@@ -76,7 +76,7 @@ pub async fn comes<R: Request + Into<What>>(
 ) -> Result<(R::Reply, Body)> {
     let (name, asked) = gateway.with(|core| {
         let view = core.view();
-        let name = view.index().state.device_name(device).to_owned();
+        let name = view.index().state.device_name(device);
         (name, view.mine::<State>().asked.clone())
     });
     let (body, comes) = oneshot::channel();

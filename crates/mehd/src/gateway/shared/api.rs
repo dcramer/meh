@@ -24,7 +24,7 @@ use axum::{
     extract::{
         ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, RawPathParams, Request, State,
     },
-    http::{Extensions, HeaderMap, Method, StatusCode, header, request::Parts},
+    http::{Extensions, HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{MethodFilter, on},
 };
@@ -33,6 +33,7 @@ use meh_link::{
         Endpoint, Hidden, Scope,
         endpoint::{self, File, Means},
         error::{Detailed, PROBLEM},
+        files::UNKNOWN_KIND,
     },
     listen::Guest,
 };
@@ -386,18 +387,25 @@ async fn read<E: Endpoint>(request: Request) -> Result<E> {
     endpoint::read(&in_path, &query, &body).map_err(unreadable)
 }
 
-pub fn kept_forever(mime: &str, bytes: Vec<u8>) -> Response {
-    let mut headers = HeaderMap::new();
-    let mime = mime
-        .parse()
-        .unwrap_or(header::HeaderValue::from_static("application/octet-stream"));
-    headers.insert(header::CONTENT_TYPE, mime);
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        header::HeaderValue::from_static("nosniff"),
-    );
-    let forever = header::HeaderValue::from_static("private, max-age=31536000, immutable");
+pub fn file_headers(mime: &str, bytes: u64) -> HeaderMap {
+    let mime = mime.parse();
+    let mime = mime.unwrap_or(HeaderValue::from_static(UNKNOWN_KIND));
+    let nosniff = HeaderValue::from_static("nosniff");
+    HeaderMap::from_iter([
+        (header::CONTENT_TYPE, mime),
+        (header::CONTENT_LENGTH, bytes.into()),
+        (header::X_CONTENT_TYPE_OPTIONS, nosniff),
+    ])
+}
+
+pub fn keep_forever(headers: &mut HeaderMap) {
+    let forever = HeaderValue::from_static("private, max-age=31536000, immutable");
     headers.insert(header::CACHE_CONTROL, forever);
+}
+
+fn kept_forever(mime: &str, bytes: Vec<u8>) -> Response {
+    let mut headers = file_headers(mime, bytes.len() as u64);
+    keep_forever(&mut headers);
     (headers, Body::from(bytes)).into_response()
 }
 

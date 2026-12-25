@@ -100,7 +100,7 @@ fn next(gateway: &Gateway) -> std::result::Result<Handing, Duration> {
         });
         view.mine_mut::<State>().sets.sending = Some((*to, 0));
         let saved = core.save_by(Some(own), While::ItsTheGateway, Keep::ForSure, |step| {
-            let to_whom = step.settings().device_name(*to).to_owned();
+            let to_whom = step.settings().device_name(*to);
             step.log_anyway(format!("sent meh {} to {to_whom}", name(&build.version)));
             put_handed(step, *to, starts)
         });

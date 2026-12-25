@@ -150,7 +150,7 @@ impl Following<'_> {
 
     fn look(&mut self, index: &Index, say: &mut impl FnMut(String)) -> Result<bool> {
         let shown = version_name(&self.set.release);
-        let name_of = |id: DeviceId| index.state.device_name(id).to_owned();
+        let name_of = |id: DeviceId| index.state.device_name(id);
         let Some(gateway) = index.workers.get(&self.gateway) else {
             return Ok(false);
         };

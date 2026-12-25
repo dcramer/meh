@@ -1,10 +1,11 @@
 use crate::{
-    gateway::shared::coming::{Coming, NOBODY_FINISHES, is_coming},
+    gateway::shared::coming::{Coming, is_coming},
     packs::{
         Saved,
         copy::{Copy, sum_of_all},
         is_a_sum, sum_of,
     },
+    private,
 };
 use meh_link::shared::SkillsFrom;
 use std::{
@@ -192,26 +193,8 @@ impl Copies {
     }
 }
 
-pub(super) fn tidy(root: &Path, gone: &[PathBuf]) -> io::Result<()> {
-    for file in gone {
-        match fs::remove_file(file) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-    }
-    for of in Of::BOTH {
-        let folder = root.join(of.folder());
-        for (source, _) in each_in(&folder)? {
-            let its = folder.join(source);
-            for (name, about) in each_in(&its)? {
-                let age = about.modified()?.elapsed().unwrap_or_default();
-                if is_coming(&name) && age >= NOBODY_FINISHES {
-                    fs::remove_file(its.join(name))?;
-                }
-            }
-        }
-    }
-    Ok(())
+pub(super) fn tidy(gone: &[PathBuf]) -> io::Result<()> {
+    gone.iter().try_for_each(|file| private::remove(file))
 }
 
 #[cfg(test)]
@@ -244,6 +227,12 @@ mod tests {
         place
     }
 
+    fn left_by_a_crash(folder: &Path) -> PathBuf {
+        let coming = std::mem::ManuallyDrop::new(Coming::to(folder).unwrap());
+        fs::write(coming.path(), "half").unwrap();
+        coming.path().to_owned()
+    }
+
     #[test]
     fn whats_kept_is_there_after_a_restart_and_only_whats_wanted_stays() {
         let home = meh_testing::Folder::new();
@@ -252,40 +241,20 @@ mod tests {
         let danas = newest(&mut copies, "dana");
         let sams = newest(&mut copies, "sam");
         let others = approved(&mut copies, "dana/skills", "one");
+        let folders = [copies.root().to_owned(), its.folder(copies.root())];
+        let unfinished = folders.map(|folder| left_by_a_crash(&folder));
         assert_eq!(Copies::load(&home).unwrap(), copies);
+        assert_eq!(unfinished.map(|file| file.exists()), [false, false]);
         assert_ne!(its, others, "a copy is its own source's only");
         assert_ne!(danas, sams, "and only of the account it came with");
 
         let gone = copies.leaves(&[its.clone()].into());
         assert!([&danas, &sams, &others].iter().all(|its| !copies.has(its)));
-        tidy(copies.root(), &gone).unwrap();
+        tidy(&gone).unwrap();
         assert_eq!(Copies::load(&home).unwrap(), copies);
         assert!(matches!(its.read(copies.root()), Saved::AsItWas(_)));
         assert_eq!(others.read(copies.root()), Saved::Lacks);
         assert!(!others.folder(copies.root()).exists());
-    }
-
-    #[test]
-    fn tidying_never_gets_in_the_way_of_a_copy_thats_being_written() {
-        let home = meh_testing::Folder::new();
-        let copies = Copies::load(&home).unwrap();
-        let copy = Copy::of(files(&[("SKILL.md", "one", false)])).unwrap();
-        let place = Place::approved(&from("acme/skills"), &sum_of_all(&copy.sums()));
-        let is_over = std::sync::atomic::AtomicBool::new(false);
-        let order = std::sync::atomic::Ordering::Relaxed;
-        std::thread::scope(|scope| {
-            let tidies = scope.spawn(|| {
-                while !is_over.load(order) {
-                    tidy(copies.root(), &[])?;
-                }
-                io::Result::Ok(())
-            });
-            let writes = || place.clone().write(copies.root(), &copy).map(drop);
-            let written: io::Result<()> = (0..2000).try_for_each(|_| writes());
-            is_over.store(true, order);
-            written.unwrap();
-            tidies.join().unwrap().unwrap();
-        });
     }
 
     #[test]

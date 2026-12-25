@@ -1,11 +1,9 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 const COMING: &str = "coming-";
-pub const NOBODY_FINISHES: Duration = Duration::from_secs(60 * 60);
 
 pub struct Coming(PathBuf);
 

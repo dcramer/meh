@@ -946,7 +946,7 @@ mod tests {
 
         fn says(&self, worker: DeviceId, model: &str, profiles: &[ProfileId]) -> Result<()> {
             let said = profiles.iter().map(|id| (*id, only(model)));
-            reports::models(&mut self.gateway().core(), worker, said.collect(), 5)
+            reports::models(&mut self.gateway().core(), worker, said.collect())
         }
     }
 
@@ -959,7 +959,7 @@ mod tests {
                 .gateway()
                 .core()
                 .save(While::ItsTheGateway, Keep::ForSure, |step| {
-                    agents::models_said(step, worker, [(profile, only("new"))].into(), 9)?;
+                    agents::models_said(step, worker, [(profile, only("new"))].into())?;
                     step.tx()
                         .execute("INSERT INTO audit VALUES (9, 9, 'x', 'said')", [])
                         .map_err(crate::gateway::StoreError::from)?;
@@ -991,7 +991,7 @@ mod tests {
         let asked_for = || {
             let mut core = office.gateway().core();
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                agents::models_said(step, worker, BTreeMap::new(), 9)
+                agents::models_said(step, worker, BTreeMap::new())
             })
         };
         for moving in [
@@ -1239,7 +1239,7 @@ mod tests {
                 .gateway()
                 .core()
                 .save(While::ItsTheGateway, Keep::Soon, |step| {
-                    agents::models_said(step, worker, BTreeMap::new(), 9)?;
+                    agents::models_said(step, worker, BTreeMap::new())?;
                     ends(step)
                 })
         };

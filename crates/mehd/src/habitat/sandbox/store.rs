@@ -2,6 +2,7 @@ use super::objects::{change_refs, exact, existing, fed, is_full_id, without_sett
 use crate::{
     git::{Result, git, git_within, run},
     git_proxy::GitProxy,
+    private::remove_if_there,
     repository::{fetch, one_at_a_time},
 };
 use std::{
@@ -75,10 +76,8 @@ fn make(store: &Path) -> Result<()> {
         return Ok(());
     }
     let unfinished = store.with_extension("making");
-    match fs::remove_dir_all(&unfinished) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-        _ => fs::create_dir(&unfinished)?,
-    }
+    remove_if_there(&unfinished)?;
+    fs::create_dir(&unfinished)?;
     let init = ["init", "--quiet", "--bare", "--template="];
     run(without_settings(), &unfinished, init)?;
     let config = unfinished.join("config");

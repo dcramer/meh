@@ -241,7 +241,6 @@ pub fn models_said(
     step: &mut Step,
     device: DeviceId,
     said: BTreeMap<ProfileId, ModelsSaid>,
-    now_ms: u64,
 ) -> Result<()> {
     let settings = step.settings();
     let is_its = |id: &ProfileId| {
@@ -273,13 +272,11 @@ pub fn models_said(
             }),
         }
     }
+    let as_of_ms = step.now_ms();
     changes.extend(said.into_iter().map(|(profile, is)| Change {
         device,
         profile,
-        said: Some(Said {
-            is,
-            as_of_ms: now_ms,
-        }),
+        said: Some(Said { is, as_of_ms }),
     }));
     make(step, changes)
 }

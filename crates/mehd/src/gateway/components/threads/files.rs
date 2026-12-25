@@ -4,7 +4,7 @@ use crate::{
         Gateway, GatewayError, Result,
         shared::{
             access::Caller,
-            api::{Sent, where_it_runs},
+            api::{Sent, file_headers, keep_forever, where_it_runs},
             streams::passes,
         },
     },
@@ -12,31 +12,17 @@ use crate::{
 };
 use axum::{
     body::{Body, Bytes},
-    http::{HeaderMap, HeaderValue, header},
+    http::{HeaderValue, header},
 };
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        files::{ABOUT, About, GetEnclosed, GetFile, Had, UNKNOWN_KIND, Wanted},
+        files::{ABOUT, About, GetEnclosed, GetFile, Had, Wanted},
         threads::{GetBlob, GetVersion, ThreadsThere, Version},
     },
     icons::sum_of,
 };
 use meh_proto::id::{BlobId, ThreadId};
-
-fn kind(mime: &str) -> HeaderValue {
-    let known = mime.parse().ok();
-    known.unwrap_or(HeaderValue::from_static(UNKNOWN_KIND))
-}
-
-fn headers(mime: &str, bytes: u64) -> HeaderMap {
-    let nosniff = HeaderValue::from_static("nosniff");
-    HeaderMap::from_iter([
-        (header::CONTENT_TYPE, kind(mime)),
-        (header::CONTENT_LENGTH, bytes.into()),
-        (header::X_CONTENT_TYPE_OPTIONS, nosniff),
-    ])
-}
 
 fn in_memory(blob: BlobId, mime: String, bytes: Vec<u8>, had: &Had) -> (About, Body) {
     let mark = sum_of(&bytes);
@@ -56,8 +42,7 @@ fn in_memory(blob: BlobId, mime: String, bytes: Vec<u8>, had: &Had) -> (About, B
 
 fn for_good(its: (About, Body)) -> Sent {
     let mut sent = described(its);
-    let forever = HeaderValue::from_static("private, max-age=31536000, immutable");
-    sent.headers.insert(header::CACHE_CONTROL, forever);
+    keep_forever(&mut sent.headers);
     sent
 }
 
@@ -174,7 +159,7 @@ pub async fn enclosed(gateway: &Gateway, asked: GetEnclosed) -> Result<(About, B
 }
 
 pub fn described((about, body): (About, Body)) -> Sent {
-    let mut headers = headers(&about.mime, about.left());
+    let mut headers = file_headers(&about.mime, about.left());
     let its = about.in_a_header().parse();
     headers.insert(ABOUT, its.expect("only letters, numbers and percent signs"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

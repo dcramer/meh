@@ -1,4 +1,4 @@
-use crate::{disk_reserve::DiskReserve, files::Files};
+use crate::{disk_reserve::DiskReserve, files::Files, private};
 pub use meh_harness::home_folder;
 use std::{
     error::Error,
@@ -111,10 +111,7 @@ impl Home {
         Some(why).filter(|why| !why.is_empty())
     }
     pub fn forget_failure(&self) -> io::Result<()> {
-        match std::fs::remove_file(self.failure()) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        private::remove(&self.failure())
     }
     pub async fn claim(&self) -> io::Result<Claim> {
         std::fs::create_dir_all(&self.0)?;

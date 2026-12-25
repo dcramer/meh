@@ -88,9 +88,8 @@ pub async fn get_debug_report(
     let devices: Vec<_> = gateway.with(|core| {
         let view = core.view();
         let index = view.index();
-        let named = |(id, info): (&DeviceId, &WorkerInfo)| {
-            (index.state.device_name(*id).to_owned(), *id, info.online)
-        };
+        let named =
+            |(id, info): (&DeviceId, &WorkerInfo)| (index.state.device_name(*id), *id, info.online);
         index.workers.iter().map(named).collect()
     });
     let mut asking = JoinSet::new();

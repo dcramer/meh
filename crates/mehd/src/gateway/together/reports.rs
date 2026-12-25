@@ -105,7 +105,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             log_error("couldn't save how much of a limit was used", saved);
         }
         Report::Models { models } => {
-            let saved = self::models(core, worker, models, now_ms());
+            let saved = self::models(core, worker, models);
             log_error("couldn't save which models a device has", saved);
         }
         Report::Ask { ask, what } => {
@@ -231,10 +231,9 @@ pub fn models(
     core: &mut Core,
     device: DeviceId,
     said: BTreeMap<ProfileId, ModelsSaid>,
-    now_ms: u64,
 ) -> Result<()> {
     core.save(While::ItMoves, Keep::Soon, |step| {
-        agents::models_said(step, device, said, now_ms)
+        agents::models_said(step, device, said)
     })
 }
 

@@ -5,7 +5,7 @@ use crate::{
         Outpost, commands,
         janitor::{Owners, Part, Tried},
     },
-    processes,
+    private, processes,
     words::say,
     worker::WorkerError,
 };
@@ -146,10 +146,7 @@ impl Outpost {
         if made.iter().any(|path| path.exists()) {
             return Err(format!("{name} left something it made"));
         }
-        match fs::remove_file(ready.data.join(CLEAN_UP)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(say(error)),
-            _ => Ok(()),
-        }
+        private::remove(&ready.data.join(CLEAN_UP)).map_err(say)
     }
 }
 
