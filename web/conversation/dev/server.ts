@@ -7,7 +7,7 @@ import { bundleShown } from "../build.mjs";
 import { isPage } from "../src/items.ts";
 import { framePolicy } from "../src/frame-policy.ts";
 import type { Hosts } from "../src/proto.ts";
-import { blobs, scenes } from "./scenes.ts";
+import { type Scene, blobs, scenes } from "./scenes.ts";
 
 const TIMING = `<script>
   window.timed = { script: 0, layout: 0 };
@@ -40,7 +40,9 @@ export async function serve({ port = 0 } = {}) {
   const bench = await esbuild.build({ entryPoints: [here("bench.ts")], bundle: true, write: false, format: "esm" });
   let told: (measured: string) => void;
   const measured = new Promise<string>((resolve) => (told = resolve));
-  const threads = Object.values(scenes(Date.now()));
+  const threads = new Map(Object.values(scenes(Date.now())).map((scene) => [scene.thread, scene]));
+  const left = await readFile(here("../../../crates/meh-client/src/addresses/left.html"), "utf8");
+  const spent = new Set<string>();
   const leaks: string[] = [];
 
   const server = createServer((request, response) => {
@@ -56,10 +58,12 @@ export async function serve({ port = 0 } = {}) {
       return reply(200, "text/html", "leaked", { "access-control-allow-origin": "*" });
     }
     if (request.headers.host?.startsWith("meh-app.localhost")) {
-      if (url.pathname === "/model") return framed(viewer);
       if (url.pathname === "/guide") return framed(fromTheGuide);
+      if (!url.search || spent.has(url.href)) return framed(left);
+      spent.add(url.href);
+      if (url.pathname === "/model") return framed(viewer);
       const [, thread, seq, index] = url.pathname.split("/");
-      const event = threads.find((scene) => scene.thread === thread)?.events[Number(seq) - 1];
+      const event = threads.get(thread!)?.events[Number(seq) - 1];
       const blocks = event && "content" in event ? event.content : event?.kind === "step" ? event.result : [];
       const block = blocks?.[Number(index)];
       const html = block?.type === "app" ? block.html : block && isPage(block) ? block.data : null;
@@ -102,5 +106,5 @@ export async function serve({ port = 0 } = {}) {
   });
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
   const bound = (server.address() as AddressInfo).port;
-  return { url: `http://localhost:${bound}/`, frames: `http://meh-app.localhost:${bound}/`, leaks, measured, close: () => server.close() };
+  return { url: `http://localhost:${bound}/`, frames: `http://meh-app.localhost:${bound}/`, leaks, measured, shows: (scene: Scene) => threads.set(scene.thread, scene), close: () => server.close() };
 }

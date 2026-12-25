@@ -1,6 +1,6 @@
 import type { Posted } from "../src/bridge.ts";
 import type { Block, Event } from "../src/proto.ts";
-import { appOn } from "./apps.ts";
+import { addressOf, appOn } from "./apps.ts";
 import { inBrief } from "./brief.ts";
 import { type Scene, names, scenes, summaryAfter, usage } from "./scenes.ts";
 import { looks } from "./looks.ts";
@@ -10,7 +10,8 @@ const find = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const page = find<HTMLIFrameElement>("page").contentWindow as Window;
 const token = crypto.randomUUID();
 const threads: Record<string, Scene> = { ...scenes(Date.now()), script: many(3, Date.now()) };
-const app = appOn("desktop", `http://meh-app.localhost:${location.port}/`);
+const frames = `http://meh-app.localhost:${location.port}/`;
+const app = appOn("desktop");
 const themes = Object.values(looks);
 let look = matchMedia("(prefers-color-scheme: light)").matches ? looks.meh_light : looks.meh_dark;
 let scene: Scene = threads.finished!;
@@ -70,6 +71,9 @@ function received(message: Posted) {
   find("calls").prepend(`${JSON.stringify(message)}\n`);
   if (message.call === "ready" || message.token !== token || message.thread !== scene.thread) return;
   switch (message.call) {
+    case "frame":
+      page.meh.hear({ tell: "frame", id: message.id, address: addressOf(frames, scene.thread, message) });
+      break;
     case "needEvents":
       for (const event of scene.events.slice(message.after)) page.meh.hear({ tell: "append", event: inBrief(event), summary: scene.summary });
       break;

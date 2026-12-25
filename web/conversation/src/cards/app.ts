@@ -2,7 +2,7 @@ import { type File, read } from "../arrival.ts";
 import { asDataUrl } from "../picture.ts";
 import { el } from "../dom.ts";
 import { target } from "../markdown.ts";
-import type { Block, Data, MediaIs } from "../proto.ts";
+import type { Block, Data, FrameOf, MediaIs } from "../proto.ts";
 import type { Component, Its } from "./component.ts";
 import { type Need, type Preview, TALLEST_IN_THREAD, Framed, fileOf, previewIn } from "./framed.ts";
 import { type AppMethod, keyOf } from "./frames.ts";
@@ -22,7 +22,7 @@ type Shown = { uri: string; mime: string; data: Data; at: File | null };
 
 export interface Speaks {
   title: string;
-  address: string | null;
+  page: FrameOf;
   isOurs: boolean;
   needs: Need[];
   file: Shown | null;
@@ -32,6 +32,7 @@ export interface Speaks {
 export class AppFrame extends Framed {
   protected title: string;
   protected readonly what: MediaIs;
+  protected readonly page: FrameOf;
   #speaks: Speaks;
   #preview: Preview | null;
   #ask = el("div", { class: "ask-app", hidden: true });
@@ -43,6 +44,7 @@ export class AppFrame extends Framed {
     super(its, { isViewed: speaks.isOurs || !!preview, preview });
     this.title = speaks.title;
     this.what = speaks.isOurs ? "light" : "original";
+    this.page = speaks.page;
     this.#speaks = speaks;
     this.#preview = preview;
     this.el.append(this.#ask);
@@ -50,10 +52,6 @@ export class AppFrame extends Framed {
 
   get #around() {
     return this.its.frames.around;
-  }
-
-  protected address(): string | null {
-    return this.#speaks.address;
   }
 
   protected needs(): Need[] {
@@ -105,7 +103,7 @@ export class AppFrame extends Framed {
     return this.its.isWhole ? "fullscreen" : "inline";
   }
 
-  receive(data: unknown) {
+  protected receive(data: unknown) {
     if (typeof data !== "object" || data === null) return;
     const { id, method, params } = data as Message;
     if (method === undefined) {
@@ -284,12 +282,12 @@ function saysItKnowsCards(params: unknown): boolean {
 
 type App = Extract<Block, { type: "app" }>;
 
-function speaksFor(block: App, { frames, ref }: Its): Speaks {
+function speaksFor(block: App, { ref }: Its): Speaks {
   const drawn = block.card?.drawn;
   const [page, given] = [fileOf(block.html), block.given ? fileOf(block.given) : null];
   const speaks: Speaks = {
     title: block.card?.name ?? `App from ${block.server}`,
-    address: frames.around.frameUrl(ref),
+    page: { is: "card", at: ref },
     isOurs: false,
     needs: [],
     file: drawn ? { uri: drawn.uri, mime: drawn.mime, data: drawn.data, at: fileOf(drawn.data, drawn.mark) } : null,

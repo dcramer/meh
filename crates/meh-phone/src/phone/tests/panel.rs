@@ -142,6 +142,16 @@ impl Shown {
         self.until(|said| said["heard"] == kind)
     }
 
+    fn tells(&mut self, kind: &str) -> Value {
+        let told = |said: &Value| {
+            let js = said["js"].as_str()?;
+            let told = js.strip_prefix("meh.hear(")?.strip_suffix(')')?;
+            let told: Value = serde_json::from_str(told).ok()?;
+            (told["tell"] == kind).then_some(told)
+        };
+        told(&self.until(|said| told(said).is_some())).expect("it's told")
+    }
+
     fn sees(&mut self, says: &str) -> Value {
         self.until(|said| said["heard"] == "look" && said["view"]["text"] == says)
     }

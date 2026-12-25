@@ -117,4 +117,19 @@ const inside = () => new Promise((done) => {
 </script>`;
 };
 
+export const beside = `<!doctype html><p id="says"></p><script>says.textContent = "Beside it, given " + (location.hash.includes("secret") || window.name ? "a secret" : "nothing")</script>`;
+
+export const leaves = `<!doctype html><p id="says">Goes to the page beside it</p><script>
+if (location.hash.includes("secret") || window.name) says.textContent = "Itself again, given a secret";
+else setTimeout(() => {
+  const [frame, thread, seq, ...rest] = location.pathname.split("/");
+  window.name = "secret";
+  if (seq) location.href = [frame, thread, seq - 1, ...rest].join("/") + "#secret";
+  else {
+    location.hash += "secret";
+    location.reload();
+  }
+}, 2000);
+</script>`;
+
 export const wide = `<!doctype html><h3>Twelve months</h3><table style="border-collapse:collapse;white-space:nowrap"><tr>${Array.from({ length: 12 }, (_, at) => `<th style="padding:4px 16px">Month ${at + 1}</th>`).join('')}</tr><tr>${Array.from({ length: 12 }, (_, at) => `<td style="padding:4px 16px">${(at + 3) * 41}</td>`).join('')}</tr></table><button onclick="this.insertAdjacentHTML('afterend', '<p>It grew</p>'.repeat(8))">Grow</button><p id="width"></p><script>width.textContent = innerWidth + ' wide'</script>`;

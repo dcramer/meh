@@ -37,19 +37,23 @@ struct Bench {
     page: Conversation<Page>,
     board: Board,
     came: UnboundedReceiver<Came>,
+    gates: Gates,
+    asked: u64,
     _happened: UnboundedReceiver<Happened>,
 }
 
 fn bench(threads: Threads) -> Bench {
+    let gates = Gates::default();
     let own = Own {
         host: Host {
             platform: Platform::Desktop,
             has_panel: true,
             has_settings: true,
             is_rounded: false,
-            frames: "frames/".into(),
             runs_pages: true,
         },
+        frames: "frames/".into(),
+        gates: gates.clone(),
         this_device: "this device",
         before_a_shown_page: "<base>",
         model_viewer: "<viewer>",
@@ -61,6 +65,8 @@ fn bench(threads: Threads) -> Bench {
         page,
         board,
         came,
+        gates,
+        asked: 0,
         _happened: happened,
     };
     bench.is_in(around());
@@ -85,6 +91,26 @@ impl Bench {
         let mut said = said;
         (said["token"], said["thread"]) = (json!(self.page.token), json!(self.page.thread()));
         self.page.heard(said, &mut self.board)
+    }
+
+    fn address(&mut self, of: Value) -> Option<String> {
+        self.asked += 1;
+        self.told_all();
+        self.says(json!({"call": "frame", "id": self.asked, "of": of}));
+        let [told] = self.told("frame").try_into().unwrap();
+        assert_eq!(told["id"], self.asked);
+        told["address"].as_str().map(str::to_owned)
+    }
+
+    fn serves(&self, address: &str) -> Option<Framed> {
+        let served = Arc::new(Mutex::new(None));
+        let then = {
+            let served = served.clone();
+            move |page: Result<Framed, String>| *served.lock().expect("a page") = page.ok()
+        };
+        let path = address.strip_prefix("frames").unwrap();
+        self.page.serves().frame(path, then);
+        served.lock().expect("a page").take()
     }
 
     fn comes(&mut self, what: What) {
@@ -160,6 +186,25 @@ fn shows_a_page(seq: u64) -> Event {
     )
 }
 
+fn shows_an_app(seq: u64, domain: &str) -> Event {
+    shows_an_app_of(seq, domain, &json!({"text": "<p>hi"}))
+}
+
+fn shows_an_app_of(seq: u64, domain: &str, html: &Value) -> Event {
+    let app = json!({
+        "type": "app", "server": "board", "uri": "ui://board/a", "html": html,
+        "domains": [domain], "input": null, "result": null,
+    });
+    event(
+        seq,
+        json!({"kind": "shown", "by": "show", "content": [app]}),
+    )
+}
+
+fn card(seq: u64) -> Value {
+    json!({"is": "card", "at": {"seq": seq, "index": 0}})
+}
+
 fn skips(seq: u64, last: u64) -> Event {
     event(seq, json!({"kind": "skipped", "last": last}))
 }
@@ -232,29 +277,24 @@ async fn a_page_is_served_once_its_turn_is_loaded_or_unfolded() {
     let thread = threads.thread("Pages", |_| {});
     let mut bench = bench(threads);
     bench.page.open(&bench.board, thread, None);
-    let has = |bench: &Bench, seq: u64| {
-        let served = Arc::new(Mutex::new(None));
-        let then = {
-            let served = served.clone();
-            move |page: Result<Framed, String>| *served.lock().expect("a page") = page.ok()
-        };
-        let path = format!("/{thread}/{seq}/0");
-        bench.page.serves().frame(&path, |_| {}, then);
-        let served = served.lock().expect("a page").take();
+    bench.ready();
+    let has = |bench: &mut Bench, seq: u64| {
+        let address = bench.address(card(seq)).unwrap();
+        let served = bench.serves(&address);
         served.is_some_and(|page| page.html == b"<base><p>hi" || page.html == b"<p>hi")
     };
     let newest = bench.page_of(thread, vec![skips(5, 7), shows_a_page(8)], Some(5));
     let page = Box::new(newest);
     bench.comes(What::News(ThreadNews::Turns { page }));
-    assert!(has(&bench, 8) && !has(&bench, 6) && !has(&bench, 4));
+    assert!(has(&mut bench, 8) && !has(&mut bench, 6) && !has(&mut bench, 4));
 
     let older = bench.page_of(thread, vec![skips(1, 3), shows_a_page(4)], None);
     bench.comes(What::Older(Box::new(older)));
-    assert!(has(&bench, 4) && !has(&bench, 6));
+    assert!(has(&mut bench, 4) && !has(&mut bench, 6));
 
     let whole = vec![skips(5, 5), shows_a_page(6), skips(7, 7), shows_a_page(8)];
     bench.comes(What::Turn(5, Some(turn_of(whole))));
-    assert!(has(&bench, 4) && has(&bench, 6) && has(&bench, 8));
+    assert!(has(&mut bench, 4) && has(&mut bench, 6) && has(&mut bench, 8));
 }
 
 #[tokio::test]
@@ -264,16 +304,79 @@ async fn whats_drawn_in_3d_is_drawn_by_a_page_of_our_own() {
     let mut bench = bench(threads);
     bench.ready();
     bench.shows(thread, vec![shows_a_page(1)]);
-    let served = Arc::new(Mutex::new(None));
-    let then = {
-        let served = served.clone();
-        move |page: Result<Framed, String>| *served.lock().expect("a page") = page.ok()
-    };
-    let opens = |domains: &[String]| assert!(domains.is_empty());
-    bench.page.serves().frame("/model", opens, then);
-    let page = served.lock().expect("a page").take().unwrap();
+    bench.page.cannot_run_pages();
+    let address = bench.address(json!({"is": "model"})).unwrap();
+    let page = bench.serves(&address).unwrap();
     assert_eq!(page.html, b"<viewer>");
     assert!(page.policy.contains("connect-src 'none'"));
+    assert_eq!(bench.address(card(1)), None);
+}
+
+#[tokio::test]
+async fn a_frame_gets_its_page_once_and_no_other_page_after_it() {
+    let mut threads = Threads::new();
+    let [first, second] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(first, vec![shows_a_page(1), shows_a_page(2)]);
+    let [one, other, gone] = [1, 2, 2].map(|seq| bench.address(card(seq)).unwrap());
+    assert!(one != other && other != gone);
+    bench.says(json!({"call": "leaveFrame", "id": bench.asked}));
+    let is_its = |page: Option<Framed>| page.is_some_and(|page| page.html.ends_with(b"<p>hi"));
+    assert!(is_its(bench.serves(&one)));
+    for spent in [&one, &gone, &format!("frames/{first}/2/0")] {
+        assert!(!is_its(bench.serves(spent)), "{spent}");
+    }
+    bench.ready();
+    assert!(!is_its(bench.serves(&other)), "the page began again");
+    let late = bench.address(card(1)).unwrap();
+    bench.shows(second, vec![shows_a_page(1)]);
+    assert!(!is_its(bench.serves(&late)), "it's another thread's");
+}
+
+#[tokio::test]
+async fn a_domain_is_open_while_a_page_that_named_it_is_there() {
+    let mut threads = Threads::new();
+    let [first, second] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
+    let mut bench = bench(threads);
+    bench.ready();
+    let named = "https://site.dev";
+    let file = json!({"blob": {"id": BlobId::made_at(1), "bytes": 9}});
+    let shows = || {
+        let isnt_here = shows_an_app_of(3, named, &file);
+        vec![shows_a_page(1), shows_an_app(2, named), isnt_here]
+    };
+    bench.shows(first, shows());
+    let is_open = |bench: &Bench| bench.gates.is_open("site.dev", 443);
+    let opens = |bench: &mut Bench, seq| {
+        let address = bench.address(card(seq)).unwrap();
+        bench.serves(&address).unwrap();
+        bench.asked
+    };
+    opens(&mut bench, 1);
+    assert!(!is_open(&bench), "nothing named it");
+    let address = bench.address(card(3)).unwrap();
+    assert!(bench.serves(&address).is_none());
+    assert!(!is_open(&bench), "the page that named it isn't here");
+    let app = opens(&mut bench, 2);
+    assert!(is_open(&bench));
+    bench.says(json!({"call": "leaveFrame", "id": app}));
+    assert!(!is_open(&bench), "its page left");
+    opens(&mut bench, 2);
+    bench.ready();
+    assert!(!is_open(&bench), "the page began again");
+    opens(&mut bench, 2);
+    bench.shows(second, shows());
+    assert!(!is_open(&bench), "its thread was closed");
+    opens(&mut bench, 2);
+    bench.page.close();
+    assert!(!is_open(&bench), "nothing is open");
+    bench.shows(first, shows());
+    opens(&mut bench, 2);
+    assert!(is_open(&bench));
+    let gates = bench.gates.clone();
+    drop(bench);
+    assert!(!gates.is_open("site.dev", 443), "the conversation is gone");
 }
 
 #[tokio::test]
@@ -719,8 +822,7 @@ async fn a_new_page_hears_the_start_first_and_then_what_it_shows() {
     bench.ready();
     let told = bench.told_all();
     let host = json!({
-        "platform": "desktop", "hasPanel": true, "hasSettings": true, "isRounded": false, "frames": "frames/",
-        "runsPages": true,
+        "platform": "desktop", "hasPanel": true, "hasSettings": true, "isRounded": false, "runsPages": true,
     });
     assert_eq!(
         (&told[0]["tell"], &told[0]["host"]),

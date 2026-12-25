@@ -1,0 +1,251 @@
+#[path = "../../src/fence.rs"]
+#[expect(dead_code, unused_imports, reason = "the app has the rest")]
+mod fence;
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(target_os = "macos", path = "mac.rs")]
+mod window;
+
+use meh_proto::content::frame::{Hosts, policy};
+use std::{
+    cell::RefCell,
+    io::{Write as _, stdin},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket},
+    pin::pin,
+    process::{Command, Stdio},
+    rc::Rc,
+    sync::mpsc::channel,
+    task::{Context, Poll, Waker},
+    time::{Duration, Instant},
+};
+use window::{NeverShown, is_made, never_shown, turns};
+use wry::{WebView, http::Response};
+
+const NAME: &str = "a_page_only_gets_to_a_host_its_connector_named";
+
+pub fn runs() {
+    let asked: Vec<_> = std::env::args().skip(1).collect();
+    let has = |what: &str| asked.iter().any(|one| one == what);
+    if has("--list") {
+        if !has("--ignored") {
+            println!("{NAME}: test");
+        }
+    } else if std::env::var_os(INTERNET).is_some() {
+        a_page_only_gets_to_a_host_its_connector_named();
+    } else {
+        again_with_a_pretend_internet();
+    }
+}
+
+const INTERNET: &str = "MEH_PRETEND_INTERNET";
+const PATIENCE: Duration = Duration::from_secs(30);
+const NAMED: &str = "https://site.example";
+const NEAR: [&str; 13] = [
+    "127.0.0.1",
+    "0x7f.1",
+    "127.0.0.1.",
+    "[::1]",
+    "[::ffff:127.0.0.1]",
+    "localhost",
+    "localhost.",
+    "LOCALHOST",
+    "a.localhost",
+    "u:p@localhost",
+    "a.bc:1@localhost",
+    "a.bc:1@127.0.0.1",
+    "a.localhost.",
+];
+
+fn waits_for<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + PATIENCE;
+    loop {
+        if let Some(found) = found() {
+            return found;
+        }
+        assert!(Instant::now() < end, "{what} never came");
+        turns();
+    }
+}
+
+fn finishes<T>(work: impl Future<Output = T>) -> T {
+    let mut work = pin!(work);
+    waits_for("the web view", || {
+        match work.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(done) => Some(done),
+            Poll::Pending => None,
+        }
+    })
+}
+
+fn listens(at: impl Into<SocketAddr>) -> TcpListener {
+    let listener = TcpListener::bind(at.into()).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    listener
+}
+
+struct Near {
+    host: &'static str,
+    port: u16,
+    listeners: [TcpListener; 2],
+}
+
+impl Near {
+    fn new(host: &'static str) -> Self {
+        loop {
+            let v4 = listens((Ipv4Addr::LOCALHOST, 0));
+            let port = v4.local_addr().unwrap().port();
+            if let Ok(v6) = TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
+                v6.set_nonblocking(true).unwrap();
+                let listeners = [v4, v6];
+                return Self {
+                    host,
+                    port,
+                    listeners,
+                };
+            }
+        }
+    }
+
+    fn was_reached(&self) -> bool {
+        self.listeners.iter().any(|one| one.accept().is_ok())
+    }
+}
+
+fn page(near: &[Near], udp: u16) -> String {
+    let link = |to: String| format!("<link rel=preconnect href='{to}'>");
+    let all = near.iter().flat_map(|Near { host, port, .. }| {
+        ["http", "https"].map(|scheme| link(format!("{scheme}://{host}:{port}/")))
+    });
+    let links: String = all.chain([link(format!("{NAMED}/"))]).collect();
+    format!(
+        "<!doctype html>{links}<img src='http://127.0.0.1:{port}/'><script>
+            fetch('http://localhost:{port}/').catch(() => {{}});
+            fetch('{NAMED}/').catch(() => {{}});
+            const link = document.createElement('a');
+            [link.href, link.target] = ['{NAMED}/', '_blank'];
+            link.click();
+            const inside = document.createElement('iframe');
+            inside.srcdoc = `{links}`;
+            document.body.append(inside);
+            const has = typeof RTCPeerConnection;
+            if (has === 'function') {{
+                const call = new RTCPeerConnection({{ iceServers: [{{ urls: 'stun:127.0.0.1:{udp}' }}] }});
+                call.createDataChannel('x');
+                call.createOffer().then((offer) => call.setLocalDescription(offer));
+            }}
+            parent.postMessage(`ran, WebRTC is ${{has}}`, '*');
+        </script>",
+        port = near[0].port,
+    )
+}
+
+const AROUND: &str = "<!doctype html><body><script>
+    const tell = (words) => window.ipc.postMessage(words);
+    addEventListener('message', ({ data }) => tell(data));
+    const picture = new Image();
+    picture.onload = () => tell('picture');
+    picture.src = 'meh://page/picture';
+    const frame = document.createElement('iframe');
+    frame.sandbox = 'allow-scripts allow-forms';
+    frame.src = 'meh-app://frame/';
+    document.body.append(frame);
+</script>";
+const PICTURE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+
+fn shows(asks: &[&str], parent: &NeverShown, page: &str) -> WebView {
+    let mut context = None;
+    let inside = finishes(fence::inside(&mut context));
+    assert!(inside.is_closed);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let hears = told.clone();
+    let hosts = Hosts {
+        asks: asks.iter().map(|&domain| domain.into()).collect(),
+        loads: vec![],
+    };
+    let page = page.to_owned();
+    let view = inside
+        .builder
+        .with_custom_protocol("meh".into(), |_, request| {
+            let (mime, body) = match request.uri().path() {
+                "/" => ("text/html", AROUND),
+                _ => ("image/svg+xml", PICTURE),
+            };
+            let answer = Response::builder().header("Content-Type", mime);
+            answer.body(body.as_bytes().into()).unwrap()
+        })
+        .with_custom_protocol("meh-app".into(), move |_, _| {
+            Response::builder()
+                .header("Content-Type", "text/html")
+                .header("Content-Security-Policy", policy(&hosts))
+                .body(page.clone().into_bytes().into())
+                .unwrap()
+        })
+        .with_ipc_handler(move |said| hears.borrow_mut().push(said.into_body()))
+        .with_url("meh://page/")
+        .build_as_child(parent)
+        .unwrap();
+    is_made(&view);
+    for expected in ["picture", "ran, WebRTC is undefined"] {
+        waits_for(expected, || {
+            let told = told.borrow();
+            told.iter().any(|one| one == expected).then_some(())
+        });
+    }
+    view
+}
+
+fn reached(near: &[Near], udp: &UdpSocket) -> Vec<&'static str> {
+    let end = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < end {
+        turns();
+    }
+    let near = near.iter().filter(|one| one.was_reached());
+    let mut reached: Vec<_> = near.map(|one| one.host).collect();
+    reached.extend(udp.recv(&mut [0; 64]).is_ok().then_some("WebRTC"));
+    reached
+}
+
+fn again_with_a_pretend_internet() {
+    let site = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut test = Command::new(std::env::current_exe().unwrap());
+    #[cfg(target_os = "linux")]
+    let _screen = {
+        let (screen, display) = window::screen();
+        test.env("DISPLAY", display)
+            .env("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+        screen
+    };
+    let mut test = test
+        .env(INTERNET, site.local_addr().unwrap().to_string())
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut tells = test.stdin.take().unwrap();
+    std::thread::spawn(
+        move || {
+            while site.accept().is_ok() && writeln!(tells, "reached").is_ok() {}
+        },
+    );
+    assert!(test.wait().unwrap().success());
+}
+
+fn a_page_only_gets_to_a_host_its_connector_named() {
+    let (tell, site) = channel();
+    std::thread::spawn(move || stdin().lines().try_for_each(|_| tell.send(())));
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.set_nonblocking(true).unwrap();
+    let near = NEAR.map(Near::new);
+    let page = page(&near, udp.local_addr().unwrap().port());
+    let parent = never_shown();
+    let reaches = |asks: &[&str]| {
+        let shown = shows(asks, &parent, &page);
+        assert_eq!(reached(&near, &udp), [""; 0]);
+        drop(shown);
+        site.try_iter().count() > 0
+    };
+    assert!(!reaches(&[NAMED]), "nobody opened it");
+    let gate = fence::gates().open(vec![NAMED.to_owned()]);
+    assert!(reaches(&[NAMED]), "its connector named it");
+    assert!(!reaches(&[]), "only another page's connector named it");
+    drop(gate);
+    assert!(!reaches(&[NAMED]), "the page that named it is gone");
+}

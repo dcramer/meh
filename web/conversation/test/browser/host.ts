@@ -2,7 +2,7 @@ import { after, afterEach } from "node:test";
 import type { Posted } from "../../src/bridge.ts";
 import { looks } from "../../dev/looks.ts";
 import type { Event, EventKind, Platform, Summary, Tell } from "../../src/proto.ts";
-import { appOn } from "../../dev/apps.ts";
+import { addressOf, appOn } from "../../dev/apps.ts";
 import { inBrief } from "../../dev/brief.ts";
 import { type Scene, names, scenes, summaryAfter } from "../../dev/scenes.ts";
 import { serve } from "../../dev/server.ts";
@@ -39,7 +39,7 @@ export async function start() {
     throw error;
   });
 
-  async function open(name: string, options: { before?: string; theme?: keyof typeof looks; width?: number; height?: number; platform?: Platform; isOneBlock?: boolean; ticks?: boolean; picturesHere?: string[]; runsPages?: boolean; edit?: (scene: Scene) => void } = {}) {
+  async function open(name: string, options: { before?: string; theme?: keyof typeof looks; width?: number; height?: number; platform?: Platform; isOneBlock?: boolean; ticks?: boolean; picturesHere?: string[]; runsPages?: boolean; edit?: (scene: Scene) => void; servesEdited?: boolean } = {}) {
     const tab = await chrome.tab();
     if (options.platform === "mobile") await tab.isTouched();
     await tab.size(options.width ?? 1000, options.height ?? 900);
@@ -47,7 +47,7 @@ export async function start() {
     if (!options.ticks) await tab.inject(STANDS_STILL);
     await tab.inject(
       `window.posted = []; window.steps = {};
-        window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.hear({ tell: "step", seq: said.seq, step: steps[said.seq] ?? null })); if (said.call === "bringMedia") setTimeout(() => window.brings?.(said)); };
+        window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.hear({ tell: "step", seq: said.seq, step: steps[said.seq] ?? null })); if (said.call === "bringMedia") setTimeout(() => window.brings?.(said)); if (said.call === "frame") setTimeout(() => meh.hear({ tell: "frame", id: said.id, address: (${addressOf})(${JSON.stringify(server.frames)}, said.thread, said) })); };
         window.brings = ({ file }) => meh.hear({ tell: "media", file, comes: { is: file.includes("/cleared-") ? "cleared" : file.includes("/away-") ? "failed" : "here" } });
         window.pwned = () => { window.wasPwned = true };
         window.ipc = { postMessage: (m) => (window === top ? window.heard(JSON.parse(m)) : top.postMessage({ stolen: m }, "*")) };
@@ -59,9 +59,10 @@ export async function start() {
     await tab.until("return window.posted?.some((m) => m.call === 'ready')");
     const scene = structuredClone(scenes(NOW)[name]!);
     options.edit?.(scene);
+    if (options.servesEdited) server.shows(structuredClone(scene));
     const steps = Object.fromEntries(scene.events.flatMap((event) => (event.kind === "step" ? [[event.seq, event]] : [])));
     scene.events = scene.events.map(inBrief);
-    const app = { ...appOn(options.platform ?? "desktop", server.frames), runsPages: options.runsPages ?? true };
+    const app = { ...appOn(options.platform ?? "desktop"), runsPages: options.runsPages ?? true };
     const begins: Tell = { tell: "start", token: TOKEN, host: app, look: looks[options.theme ?? "meh_dark"], pace: 1, names };
     await tab.run(`Object.assign(window.steps, ${JSON.stringify(steps)}); meh.hear(${JSON.stringify(begins)});`);
     if (options.isOneBlock) return { tab, scene, server };
@@ -100,7 +101,7 @@ export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }
   const all: Extract<Posted, { token: string }>[] = await tab.run(
     `return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)})`,
   );
-  return all.filter((said) => !["system", "entered", "place", "drawn", "mediaDrawn", "bringMedia", "leaveMedia"].includes(said.call));
+  return all.filter((said) => !["system", "entered", "place", "drawn", "mediaDrawn", "bringMedia", "leaveMedia", "frame", "leaveFrame"].includes(said.call));
 }
 
 export const frame = "await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);";

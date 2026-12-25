@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pawn } from '../../web/conversation/dev/model.ts';
-import { escape, wide } from './escape.mjs';
+import { beside, escape, leaves, wide } from './escape.mjs';
 import { fix, heardIn, kind, links, long, picture, pushMore, saveHeard, skills, sleep, title } from './pretend.mjs';
 import { known, works_on } from './storefront.mjs';
 
@@ -505,6 +505,11 @@ async function turn(run, words, handover) {
     if (what === 'escape') {
       const [tcp, udp] = words.match(/\d+/g) ?? [9, 9];
       await tool('html_show', { title: 'Ways out', html: escape(tcp, udp) });
+      return end();
+    }
+    if (what === 'leaves') {
+      await tool('html_show', { title: 'Beside', html: beside });
+      await tool('html_show', { title: 'Leaves', html: leaves });
       return end();
     }
     if (what === 'pictures') {

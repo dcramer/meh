@@ -37,7 +37,6 @@ pub struct Host {
     pub has_panel: bool,
     pub has_settings: bool,
     pub is_rounded: bool,
-    pub frames: String,
     pub runs_pages: bool,
 }
 
@@ -188,6 +187,10 @@ pub enum Tells<'a> {
     SecretTold {
         request: SecretRequestId,
         error: Option<String>,
+    },
+    Frame {
+        id: u64,
+        address: Option<&'a str>,
     },
     AppReply {
         id: u64,

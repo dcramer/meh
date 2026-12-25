@@ -33,6 +33,14 @@ impl BlockRef {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum FrameOf {
+    Card { at: BlockRef },
+    Model,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Place {
@@ -202,6 +210,13 @@ pub enum Said {
     },
     Pressed,
     Entered,
+    Frame {
+        id: u64,
+        of: FrameOf,
+    },
+    LeaveFrame {
+        id: u64,
+    },
     App {
         id: u64,
         block: BlockRef,
@@ -300,6 +315,8 @@ impl Said {
             | Self::System { .. }
             | Self::Pressed
             | Self::Entered
+            | Self::Frame { .. }
+            | Self::LeaveFrame { .. }
             | Self::App { .. } => false,
         }
     }

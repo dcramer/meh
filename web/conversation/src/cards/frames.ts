@@ -1,13 +1,14 @@
-import type { AppReply, BlockRef, Call, Host, Look } from "../proto.ts";
+import type { AppReply, BlockRef, Call, FrameOf, Host, Look } from "../proto.ts";
 import type { Framed } from "./framed.ts";
 
 export type AppMethod = Extract<Call, { call: "app" }>["method"];
 
+export type Given = { address: Promise<string | null>; leave(): void };
+
 export interface Around {
   readonly look: Look;
   readonly host: Host;
-  frames(): string | null;
-  frameUrl(ref: BlockRef): string | null;
+  frame(of: FrameOf): Given;
   callApp(ref: BlockRef, method: AppMethod, params: unknown): Promise<AppReply>;
   openLink(url: string): void;
   openWhole(ref: BlockRef): void;
@@ -32,7 +33,7 @@ export class Frames {
     );
     window.addEventListener("message", (event) => {
       for (const frame of this.#all.values()) {
-        if (frame.owns(event.source)) frame.receive(event.data);
+        if (frame.owns(event.source)) frame.hears(event.data);
       }
     });
   }

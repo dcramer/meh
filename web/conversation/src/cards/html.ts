@@ -1,4 +1,5 @@
 import { el } from "../dom.ts";
+import type { FrameOf } from "../proto.ts";
 import type { Component, Files, Its } from "./component.ts";
 import { type Need, TALLEST_IN_THREAD, Framed, fileOf } from "./framed.ts";
 import { keyOf } from "./frames.ts";
@@ -9,11 +10,13 @@ const HIDES_AT_LEAST = 80;
 class HtmlFrame extends Framed {
   protected title = "Preview";
   protected readonly what = "original";
+  protected readonly page: FrameOf;
   #needs: Need[];
   #cover: HTMLButtonElement;
 
   constructor(block: Files, its: Its) {
     super(its, { isViewed: false, preview: null });
+    this.page = { is: "card", at: its.ref };
     const file = fileOf(block.data, block.mark);
     this.#needs = file ? [{ file }] : [];
     this.#cover = el("button", { class: "cover", hidden: true, onclick: () => its.frames.around.openWhole(its.ref) });
@@ -22,10 +25,8 @@ class HtmlFrame extends Framed {
     this.el.append(this.#cover);
   }
 
-  protected address(): string | null {
-    const { around } = this.its.frames;
-    const url = around.frameUrl(this.its.ref);
-    return url && `${url}#${encodeURIComponent(JSON.stringify(around.look))}`;
+  protected override hash(): string {
+    return `#${encodeURIComponent(JSON.stringify(this.its.frames.around.look))}`;
   }
 
   protected needs(): Need[] {
@@ -40,7 +41,7 @@ class HtmlFrame extends Framed {
     return false;
   }
 
-  receive(data: unknown) {
+  protected receive(data: unknown) {
     const { method, params } = (data ?? {}) as { method?: unknown; params?: { height?: unknown; isUsed?: unknown } };
     const { frames, isWhole, ref } = this.its;
     const height = params?.height;

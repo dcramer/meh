@@ -47,7 +47,7 @@ use meh_client::{
     copies::Copies,
     door::Door,
     drafts::{self, Brings, Of, Written},
-    fence::Fence,
+    fence::{Fence, Gates},
     files::{self, Linked, Opened},
     frames,
     link::{Following, Link, Network, Told, forget_this_app, needs_a_newer_mehd},
@@ -268,22 +268,27 @@ impl View for ToApp {
     }
 }
 
-fn conversation(ear: Ear, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
-    let (mut page, came) = page(ToApp { ear, of: None }, copies);
+fn conversation(
+    ear: Ear,
+    copies: Copies,
+    gates: Gates,
+) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
+    let (mut page, came) = page(ToApp { ear, of: None }, copies, gates);
     page.set_inset(ABOVE_THE_COMPOSER, false);
     (page, came)
 }
 
-fn page(to: ToApp, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
+fn page(to: ToApp, copies: Copies, gates: Gates) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
     let own = Own {
         host: Host {
             platform: Platform::Mobile,
             has_panel: false,
             has_settings: false,
             is_rounded: false,
-            frames: "meh-app://frame/".into(),
             runs_pages: true,
         },
+        frames: "meh-app://frame/".into(),
+        gates,
         this_device: "this phone",
         before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
         model_viewer: meh_pages::MODEL_VIEWER,
@@ -407,11 +412,12 @@ impl Actor {
     ) -> (Self, Outcomes) {
         let copies = Copies::ahead(&stores.local, EARLY);
         let (board, happened) = Board::new(stores);
-        let (page, came) = conversation(ear.clone(), copies.clone());
+        let fence = Fence::raise();
+        let (page, came) = conversation(ear.clone(), copies.clone(), fence.gates());
         let (done, finished) = unbounded_channel();
         let actor = Self {
             words: YourWords::default(),
-            fence: Arc::new(Mutex::new(Fence::raise())),
+            fence: Arc::new(Mutex::new(fence)),
             lock: Lock::load(lock::file(&home)),
             folded: Folded::load(folded::file(&home)),
             you: You::were_in(Last::load(last::file(&home))),
@@ -948,7 +954,11 @@ impl Actor {
             ear: self.ear.clone(),
             of: Some(thing),
         };
-        let page = page(to, self.copies.clone());
+        let gates = {
+            let fence = self.fence.lock().unwrap_or_else(PoisonError::into_inner);
+            fence.gates()
+        };
+        let page = page(to, self.copies.clone(), gates);
         self.large = Large::new(&self.board, opens, known, page);
         if let Some(large) = &mut self.large {
             large.page.set_up(&self.board, around(self.look));
@@ -1935,12 +1945,8 @@ impl Actor {
         let Some(page) = self.page_of(of) else {
             return self.reply(id, Err(ISNT_THERE.into()));
         };
-        let (fence, ear) = (self.fence.clone(), self.ear.clone());
-        let open_to = |domains: &[String]| {
-            let fence = fence.lock().unwrap_or_else(PoisonError::into_inner);
-            fence.open_to(domains);
-        };
-        page.serves().frame(path, open_to, move |found| {
+        let ear = self.ear.clone();
+        page.serves().frame(path, move |found| {
             let page = found.map(|page| {
                 let bytes = STANDARD.encode(page.html);
                 json!({"policy": page.policy, "bytes": bytes})

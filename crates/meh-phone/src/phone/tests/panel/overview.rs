@@ -590,18 +590,33 @@ fn a_drawing_thats_not_in_the_loaded_conversation_opens_as_a_page_of_its_own() {
         (&json!(6), &json!(true))
     );
     its.ask(json!({"ask": "page_said", "of": "7.0", "said": {"call": "ready"}}));
+    let token = its.tells("start")["token"].clone();
     its.until(is_drawn);
 
-    let thread = its.thread;
-    let frame = |of: Value| json!({"ask": "frame", "path": format!("{thread}/7/0"), "of": of});
-    its.ask(frame(json!("7.0")));
+    let address = |its: &mut Shown| {
+        let of = json!({"is": "card", "at": {"seq": 7, "index": 0}});
+        let said = json!({"call": "frame", "id": 1, "of": of, "token": token});
+        its.ask(json!({"ask": "page_said", "of": "7.0", "said": said}));
+        let address = its.tells("frame")["address"].clone();
+        let path = address
+            .as_str()
+            .and_then(|it| it.strip_prefix("meh-app://frame"));
+        path.expect("an address").to_owned()
+    };
+    let frame = |path: &str, of: &str| json!({"ask": "frame", "path": path, "of": of});
+    let path = address(&mut its);
+    its.ask(frame(&path, "8.0"));
+    assert_eq!(its.hears("reply")["error"], ISNT_THERE);
+    its.ask(frame(&path, "7.0"));
     let page = its.hears("reply")["ok"].clone();
     assert!(!page["policy"].as_str().expect("a policy").is_empty());
-    its.ask(frame(json!("8.0")));
-    assert_eq!(its.hears("reply")["error"], ISNT_THERE);
+    let html = STANDARD.decode(page["bytes"].as_str().expect("a page"));
+    let html = String::from_utf8(html.unwrap()).unwrap();
+    assert!(html.ends_with("<p>7</p>"), "{html}");
+    let path = address(&mut its);
     its.ask(json!({"ask": "close_thing"}));
     its.heard.clear();
-    its.ask(frame(json!("7.0")));
+    its.ask(frame(&path, "7.0"));
     assert_eq!(its.hears("reply")["error"], ISNT_THERE);
 }
 

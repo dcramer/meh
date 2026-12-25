@@ -4,7 +4,6 @@ use meh_client::{
     board::Board,
     conversation::{Around, Conversation, Own, Serves, View, Wants},
     copies::Copies,
-    frames::MODEL_VIEWER,
     said::Place,
     tells::{Host, Platform},
 };
@@ -62,9 +61,10 @@ impl Page {
                 has_panel: true,
                 has_settings: true,
                 is_rounded: true,
-                frames: format!("{}/", origin("meh-app", "frame")),
                 runs_pages: true,
             },
+            frames: format!("{}/", origin("meh-app", "frame")),
+            gates: fence::gates(),
             this_device: "this device",
             before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
             model_viewer: meh_pages::MODEL_VIEWER,
@@ -115,10 +115,7 @@ impl Page {
                     .with_incognito(true)
                     .with_devtools(cfg!(debug_assertions))
                     .with_asynchronous_custom_protocol("meh".into(), serve_page(serves.clone()))
-                    .with_asynchronous_custom_protocol(
-                        "meh-app".into(),
-                        serve_frame(serves, is_closed),
-                    )
+                    .with_asynchronous_custom_protocol("meh-app".into(), serve_frame(serves))
                     .with_ipc_handler(listen(post, hears_names))
                     .with_navigation_handler(|url| is_own(&url))
                     .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -131,6 +128,14 @@ impl Page {
                 };
                 match Web::make(&web, cx, builder) {
                     Ok(()) => {
+                        #[cfg(target_os = "linux")]
+                        if let Some(web) = web.upgrade()
+                            && let Some(Err(error)) = web.view().map(fence::close_ways_out)
+                        {
+                            meh_telemetry::report!(error, "pages in a conversation can't be shown");
+                            let _ =
+                                hears.update(cx, |page, _| page.conversation.cannot_run_pages());
+                        }
                         let _ = hears.update(cx, |_, cx| cx.notify());
                         hear(&mut posts, &hears, cx).await;
                     }
@@ -279,12 +284,9 @@ fn serve_page(serves: Serves) -> Serve {
     })
 }
 
-fn serve_frame(serves: Serves, is_closed: bool) -> Serve {
+fn serve_frame(serves: Serves) -> Serve {
     Box::new(move |_, request, responder| {
-        if !is_closed && request.uri().path() != MODEL_VIEWER {
-            return responder.respond(missing(503));
-        }
-        serves.frame(request.uri().path(), fence::open_to, |found| {
+        serves.frame(request.uri().path(), |found| {
             responder.respond(match found {
                 Ok(page) => {
                     let (policy, html) = (Some(page.policy), page.html.into());

@@ -46,7 +46,7 @@ const LINE_GAP_PX = 8;
 let token: string | null = null;
 let thread: Id | null = null;
 let look: Look = { isDark: true, colours: {} };
-let host: Host = { platform: "desktop", hasPanel: false, hasSettings: false, isRounded: false, frames: "", runsPages: true };
+let host: Host = { platform: "desktop", hasPanel: false, hasSettings: false, isRounded: false, runsPages: true };
 let names: Names = { devices: {}, profiles: {}, models: {} };
 let summary: Summary | null = null;
 let log = new Log();
@@ -77,6 +77,7 @@ addEventListener("unhandledrejection", (event) => broke(event.reason));
 
 let calls = 0;
 const waiting = new Map<number, (reply: AppReply) => void>();
+const addresses = new Map<number, (address: string | null) => void>();
 
 const frames = new Frames({
   get look() {
@@ -85,8 +86,20 @@ const frames = new Frames({
   get host() {
     return host;
   },
-  frames: () => host.frames,
-  frameUrl: ({ seq, index }: BlockRef) => (thread && host.runsPages ? `${host.frames}${thread}/${seq}/${index}` : null),
+  frame: (of) => {
+    const id = ++calls;
+    return {
+      address: new Promise((resolve) => {
+        addresses.set(id, resolve);
+        send({ call: "frame", id, of });
+      }),
+      leave() {
+        addresses.get(id)?.(null);
+        addresses.delete(id);
+        send({ call: "leaveFrame", id });
+      },
+    };
+  },
   callApp: (block, method, params) =>
     new Promise((resolve) => {
       const id = ++calls;
@@ -755,6 +768,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   dismiss,
   secretTold({ request, error }) {
     asking.secretTold(request, error);
+  },
+  frame({ id, address }) {
+    addresses.get(id)?.(address);
+    addresses.delete(id);
   },
   appReply({ id, reply }) {
     waiting.get(id)?.(reply);

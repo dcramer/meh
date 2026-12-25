@@ -1,10 +1,12 @@
 use crate::{
     absent::{self, Absent},
+    addresses::{self, Addresses},
     asking::Asking,
     blocks::{self, decode},
     board::{Board, Changed, Ended},
     copies::{Copies, Copy, Mark, Now, OLDER_TURNS, Saves, Which},
     drafts::{Of, Origin, Written, Wrote},
+    fence::Gates,
     frames,
     holds::{self, Held},
     link::{Asked, Following, Link, Since},
@@ -17,7 +19,7 @@ use crate::{
     outbox::is_starting,
     printed::Printed,
     read_link,
-    said::{self, About, BlockRef, Heard, MediaIs, Opens, Place, Said},
+    said::{self, About, BlockRef, FrameOf, Heard, MediaIs, Opens, Place, Said},
     saving,
     sending::Sending,
     subthreads,
@@ -101,6 +103,8 @@ pub trait View {
 
 pub struct Own {
     pub host: Host,
+    pub frames: String,
+    pub gates: Gates,
     pub this_device: &'static str,
     pub before_a_shown_page: &'static str,
     pub model_viewer: &'static str,
@@ -194,8 +198,8 @@ impl Mail {
     }
 }
 
-#[derive(Default)]
 struct Open {
+    addresses: Addresses<FrameOf>,
     copies: Copies,
     link: Option<Link>,
     thread: Option<ThreadId>,
@@ -304,25 +308,24 @@ impl Serves {
         });
     }
 
-    pub fn frame(
-        &self,
-        path: &str,
-        open_to: impl FnOnce(&[String]),
-        then: impl FnOnce(Result<Framed, String>) + Send + 'static,
-    ) {
-        if path == frames::MODEL_VIEWER {
-            open_to(&[]);
-            return then(Ok(Framed {
-                policy: policy(&Hosts::default()),
-                html: self.model_viewer.into(),
-            }));
-        }
+    pub fn frame(&self, path: &str, then: impl FnOnce(Result<Framed, String>) + Send + 'static) {
+        let ours = |html: &str| Framed {
+            policy: policy(&Hosts::default()),
+            html: html.into(),
+        };
+        let mut open = self.lock();
+        let at = match open.addresses.take(path) {
+            Some(FrameOf::Card { at }) => at,
+            other => {
+                drop(open);
+                let html = other.map_or(addresses::LEFT, |_| self.model_viewer);
+                return then(Ok(ours(html)));
+            }
+        };
         let found = {
-            let open = self.lock();
             let from = open.link.clone().zip(open.thread);
             from.and_then(|(link, thread)| {
-                let frame = frames::at(path, thread, open.events())?;
-                open_to(&frame.hosts.all());
+                let frame = frames::at(at, open.events())?;
                 let before = match frame.is_shown {
                     true => self.before_a_shown_page,
                     false => "",
@@ -340,15 +343,20 @@ impl Serves {
                         Err(open.copies.whole(&link, which))
                     }
                 };
-                Some((link, policy(&frame.hosts), before, data))
+                Some((link, frame.hosts, before, data))
             })
         };
-        let Some((link, policy, before, data)) = found else {
+        let Some((link, hosts, before, data)) = found else {
             return then(Err(NOT_HERE.into()));
         };
-        let framed = move |data: Vec<u8>| Framed {
-            policy,
-            html: [before.as_bytes(), &data].concat(),
+        drop(open);
+        let (serves, path) = (self.clone(), path.to_owned());
+        let framed = move |data: Vec<u8>| {
+            serves.lock().addresses.reaches(&path, hosts.all());
+            Framed {
+                policy: policy(&hosts),
+                html: [before.as_bytes(), &data].concat(),
+            }
         };
         match data {
             Ok(data) => then(Ok(framed(data))),
@@ -364,6 +372,12 @@ impl Serves {
 struct Computer {
     name: String,
     is_offline: bool,
+}
+
+impl<V> Drop for Conversation<V> {
+    fn drop(&mut self) {
+        self.serves.lock().addresses.clear();
+    }
 }
 
 pub struct Conversation<V> {
@@ -454,8 +468,13 @@ impl<V: View> Conversation<V> {
     pub fn new(view: V, own: Own, copies: Copies) -> (Self, UnboundedReceiver<Came>) {
         let (comes, came) = unbounded_channel();
         let open = Open {
+            addresses: Addresses::new(own.gates.clone()),
             copies: copies.clone(),
-            ..Open::default()
+            link: None,
+            thread: None,
+            copy: None,
+            only: None,
+            sending: Sending::default(),
         };
         let serves = Serves {
             open: Arc::new(Mutex::new(open)),
@@ -911,6 +930,7 @@ impl<V: View> Conversation<V> {
 
     fn serve(&self, link: &Link, thread: ThreadId, copy: Option<Copy>) {
         let mut open = self.lock();
+        open.addresses.clear();
         open.link = Some(link.clone());
         open.thread = Some(thread);
         open.copy = copy;
@@ -1051,6 +1071,7 @@ impl<V: View> Conversation<V> {
         self.sends_when_stopped = false;
         let copy = {
             let mut open = self.lock();
+            open.addresses.clear();
             open.link = None;
             open.thread = None;
             open.copy.take()
@@ -1379,10 +1400,21 @@ impl<V: View> Conversation<V> {
         (Some(from) == thread).then(|| self.said(from, said, board))?
     }
 
+    fn gives_an_address(&self, id: u64, of: FrameOf) {
+        let runs = self.own.host.runs_pages || of == FrameOf::Model;
+        let path = runs.then(|| self.lock().addresses.make(id, of));
+        let address = path.map(|path| format!("{}{path}", self.own.frames));
+        self.tell(&Tells::Frame {
+            id,
+            address: address.as_deref(),
+        });
+    }
+
     fn is_ready(&mut self) {
         self.ready = true;
         self.starting_view = None;
         self.brings_media.clear();
+        self.lock().addresses.clear();
         (self.closable, self.queues) = (false, false);
         self.sends_when_stopped = false;
         self.begin();
@@ -1474,6 +1506,14 @@ impl<V: View> Conversation<V> {
             Said::NeedTurn { seq } => {
                 let asked = link.ask(ReadTurn { thread, seq });
                 self.bring(asked, move |turn| What::Turn(seq, turn.ok()));
+                return None;
+            }
+            Said::Frame { id, of } => {
+                self.gives_an_address(id, of);
+                return None;
+            }
+            Said::LeaveFrame { id } => {
+                self.lock().addresses.leave(id);
                 return None;
             }
             Said::App {

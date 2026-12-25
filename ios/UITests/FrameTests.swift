@@ -168,4 +168,13 @@ final class FrameTests: PhoneTests {
         XCTAssertFalse(phone.page(saying: "forged").exists)
         XCTAssertTrue(phone.page(saying: "Nothing got out").exists, "the page made the conversation load again")
     }
+
+    func testAPageThatLeavesGetsToNoOtherPage() {
+        let phone = thread(saying: "leaves")
+        phone.see(phone.page(saying: "Beside it, given nothing"), "the page beside it")
+        phone.see(phone.page(saying: "Goes to the page beside it"), "the page that leaves")
+        Phone.never("a page got what another knew") { phone.page(saying: "given a secret").exists }
+        XCTAssertTrue(phone.page(saying: "Goes to the page beside it").exists, "the page is gone after it tried to leave")
+        phone.shoot("leaves")
+    }
 }

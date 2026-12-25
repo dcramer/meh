@@ -118,6 +118,11 @@ impl Web {
     }
 
     #[cfg(target_os = "linux")]
+    pub fn view(&self) -> Option<&WebView> {
+        self.made.get().map(|made| &*made.view)
+    }
+
+    #[cfg(target_os = "linux")]
     pub fn on_unused_key(&self, takes: impl Fn(&Keystroke) -> bool + 'static) {
         if let Some(made) = self.made.get() {
             native::on_unused_key(&made.view, takes);

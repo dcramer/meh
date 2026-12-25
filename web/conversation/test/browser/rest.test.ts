@@ -5,7 +5,7 @@ import { atRest } from "./rest.ts";
 
 const host = hostForTests();
 
-const LEAVES_WHEN_ASKED = `if (window !== top && !location.search) window.atRest = () => {
+const LEAVES_WHEN_ASKED = `if (window !== top && location.search !== "?left") window.atRest = () => {
   location.search = "?left";
   return new Promise(() => {});
 };`;

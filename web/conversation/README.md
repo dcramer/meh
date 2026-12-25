@@ -45,6 +45,11 @@ Leave none out:
 
 - **The page, `/blob/…`, `/light/…` and `/preview/…` have an origin of their own,** and frames another.
 - **A frame gets the policy that `Serves::frame` returns,** as a header.
-- **Every navigation of the page is refused.** It never makes one.
+- **Each document in a frame has an address made for it,** which nobody can guess. It works once, and only until the frame is gone:
+  a frame that leaves, also for its own address, gets nothing of any card. The card is loaded again once, and then
+  says there was no answer. On the iPhone a frame can't leave at all.
+- **A domain is open while a frame that named it is there,** for every frame in the app. So a frame's policy still has to say what
+  only that frame may reach.
+- **The page itself never goes anywhere.** A frame can't leave meh: the page's policy names no other place.
 - **Only the page's own frame is listened to,** and what comes without the page's token is dropped, because on WebKit a frame
   can post to the same channel.

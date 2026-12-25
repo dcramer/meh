@@ -1,4 +1,4 @@
-use crate::files::safe;
+use crate::{files::safe, said::BlockRef};
 use meh_proto::{
     cards::{Kind, plain},
     content::{
@@ -6,7 +6,6 @@ use meh_proto::{
         frame::{Hosts, is_domain},
     },
     event::{Event, EventKind},
-    id::ThreadId,
 };
 
 #[derive(Debug, PartialEq)]
@@ -17,17 +16,8 @@ pub struct Frame<'a> {
     pub is_shown: bool,
 }
 
-pub const MODEL_VIEWER: &str = "/model";
-
-pub fn at<'a>(path: &str, open: ThreadId, events: &'a [Event]) -> Option<Frame<'a>> {
-    let mut parts = path.trim_start_matches('/').split('/');
-    let thread: ThreadId = parts.next()?.parse().ok()?;
-    let (seq, index) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-    if thread != open || parts.next().is_some() {
-        return None;
-    }
-    let block = block(events, seq, index)?;
-    frame(block)
+pub fn at(at: BlockRef, events: &[Event]) -> Option<Frame<'_>> {
+    frame(block(events, at.seq, at.index)?)
 }
 
 pub fn reaches(domain: &str, host: &str, port: u16) -> bool {
@@ -201,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_is_only_served_from_the_open_thread() {
+    fn only_a_page_has_a_frame() {
         let html = || Data::Text("<p>hi".into());
         let content = vec![
             Block::Text {
@@ -235,26 +225,18 @@ mod tests {
                 content,
             },
         }];
-        let (open, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
-        let made = at(&format!("/{open}/4/1"), open, &events).unwrap();
+        let at = |seq, index| at(BlockRef { seq, index }, &events);
+        let made = at(4, 1).unwrap();
         assert!(made.is_shown && made.hosts == Hosts::default());
-        let app = at(&format!("/{open}/4/2"), open, &events).unwrap();
+        let app = at(4, 2).unwrap();
         assert!(!app.is_shown);
         let before = ["https://api.acme.dev"];
         assert_eq!(
             (&*app.hosts.asks, &*app.hosts.loads),
             (&before.map(String::from)[..], &before.map(String::from)[..])
         );
-        for path in [
-            format!("/{other}/4/1"),
-            format!("/{open}/4/0"),
-            format!("/{open}/4/9"),
-            format!("/{open}/5/1"),
-            format!("/{open}/4/1/x"),
-            format!("/{open}"),
-            "/".into(),
-        ] {
-            assert_eq!(at(&path, open, &events), None, "{path}");
+        for (seq, index) in [(4, 0), (4, 9), (5, 1)] {
+            assert_eq!(at(seq, index), None, "{seq} {index}");
         }
     }
 

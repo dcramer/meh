@@ -1,8 +1,14 @@
+#[cfg(target_os = "linux")]
+#[path = "fence/linux.rs"]
+mod linux;
 #[cfg(target_os = "macos")]
 #[path = "fence/mac.rs"]
 mod mac;
 
-use meh_client::fence::Fence;
+#[cfg(target_os = "linux")]
+pub use linux::close_ways_out;
+
+use meh_client::fence::{Fence, Gates};
 use std::{path::PathBuf, sync::LazyLock};
 use wry::{WebContext, WebViewBuilder};
 
@@ -19,8 +25,8 @@ const NO_WAYS_OUT: &str = "
 
 static FENCE: LazyLock<Fence> = LazyLock::new(Fence::raise);
 
-pub fn open_to(domains: &[String]) {
-    FENCE.open_to(domains);
+pub fn gates() -> Gates {
+    FENCE.gates()
 }
 
 pub struct Inside<'a> {

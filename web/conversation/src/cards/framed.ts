@@ -2,7 +2,7 @@ import { Arrival, type File, read } from "../arrival.ts";
 import { type IconName, el, icon } from "../dom.ts";
 import { blobUrl, redraw, whenBack } from "../missing.ts";
 import { PictureView, tellDrawn } from "../picture.ts";
-import type { Block, Data, MediaIs } from "../proto.ts";
+import type { Block, Data, FrameOf, MediaIs } from "../proto.ts";
 import type { Its } from "./component.ts";
 
 export const TALLEST_IN_THREAD = { desktop: 320, mobile: 240 };
@@ -37,6 +37,8 @@ export abstract class Framed {
   #leaving: ReturnType<typeof setTimeout> | undefined;
   #ended: ((how: Ended) => void) | null = null;
   #late: ReturnType<typeof setTimeout>[] = [];
+  #leaves: (() => void) | null = null;
+  #hasLeft = false;
 
   constructor(its: Its, { isViewed, preview }: { isViewed: boolean; preview: Preview | null }) {
     this.its = its;
@@ -49,13 +51,13 @@ export abstract class Framed {
   }
 
   protected abstract title: string;
-  protected abstract address(): string | null;
+  protected abstract readonly page: FrameOf;
   protected abstract needs(): Need[];
   protected abstract height(): number;
   protected abstract saysGoodbye(): boolean;
   protected abstract words(): string;
   protected abstract readonly what: MediaIs;
-  abstract receive(data: unknown): void;
+  protected abstract receive(data: unknown): void;
   abstract changed(): void;
 
   #shows({ of, isTheFile, opens, icon: shape }: Preview) {
@@ -92,16 +94,30 @@ export abstract class Framed {
     return source !== null && source === this.frame?.contentWindow;
   }
 
+  hears(data: unknown) {
+    if ((data as { left?: unknown } | null)?.left === true) this.left();
+    else this.receive(data);
+  }
+
+  protected get runs() {
+    return this.page.is === "model" || this.its.frames.around.host.runsPages;
+  }
+
+  protected hash(): string {
+    return "";
+  }
+
   seen(visible: boolean) {
     clearTimeout(this.#leaving);
     this.#isSeen = visible;
+    this.#hasLeft = false;
     if (!visible) this.#leaving = setTimeout(() => this.#leave(), LINGER_MS);
     else if (this.#startsItself) this.#start();
   }
 
   #start() {
     if (this.frame) return;
-    if (!this.address()) return this.#rests(CANT_RUN);
+    if (!this.runs) return this.#rests(CANT_RUN);
     this.#arrival.stop();
     const hadFocus = document.activeElement === this.#opens;
     const began = performance.now();
@@ -132,35 +148,48 @@ export abstract class Framed {
   async #goesLive(drawn: () => void): Promise<boolean> {
     const how = await this.#show();
     if (how === "live" && this.frame) drawn();
-    if (how === "no answer") this.#arrival.says("No answer.", () => this.#start());
+    if (how === "no answer") this.#saysNoAnswer();
     return how !== "gone";
   }
 
-  #show(): Ended | Promise<Ended> {
-    const address = this.address();
-    if (this.frame || !address || !this.#isWanted) return "live";
+  #saysNoAnswer() {
+    if (this.#opens) this.#opens.hidden = true;
+    this.#arrival.says("No answer.", () => this.#start());
+  }
+
+  async #show(): Promise<Ended> {
+    if (this.frame || !this.#isWanted) return "live";
     const frame = el("iframe", { title: this.title });
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
     frame.referrerPolicy = "no-referrer";
-    frame.src = address;
     this.frame = frame;
     this.hasAnswered = false;
-    if (!this.#isViewed) {
-      const goesIn = () => {
-        this.stage.replaceChildren(frame);
-        this.fit();
-      };
-      if (this.needs().length) redraw(goesIn);
-      else goesIn();
-      return "live";
+    const isLate = () => this.fails("no answer");
+    const ended = new Promise<Ended>((ends) => (this.#ended = ends));
+    this.#late = [setTimeout(isLate, SHOWS_WITHIN_MS)];
+    const { address, leave } = this.its.frames.around.frame(this.page);
+    this.#leaves = leave;
+    const at = await address;
+    if (this.frame !== frame) return ended;
+    if (!at) {
+      this.fails();
+      return ended;
     }
-    return new Promise((ended) => {
-      this.#ended = ended;
-      const isLate = () => this.fails("no answer");
-      this.#late = [setTimeout(isLate, SHOWS_WITHIN_MS)];
+    frame.src = at + this.hash();
+    if (this.#isViewed) {
       frame.onload = () => this.#late.push(setTimeout(() => !this.hasAnswered && isLate(), ANSWERS_WITHIN_MS));
       this.stage.append(frame);
-    });
+      return ended;
+    }
+    this.#ends("live");
+    const goesIn = () => {
+      if (this.frame !== frame) return;
+      this.stage.replaceChildren(frame);
+      this.fit();
+    };
+    if (this.needs().length) redraw(goesIn);
+    else goesIn();
+    return ended;
   }
 
   protected drawn() {
@@ -180,6 +209,8 @@ export abstract class Framed {
     this.el.classList.remove("live");
     this.frame?.remove();
     this.frame = null;
+    this.#leaves?.();
+    this.#leaves = null;
     this.hasAnswered = false;
     this.#ends(how);
   }
@@ -202,11 +233,13 @@ export abstract class Framed {
     this.stop();
     if (!isBack) return;
     this.#isSeen = true;
+    if (this.#hasLeft) return this.#saysNoAnswer();
+    this.#hasLeft = true;
     this.#start();
   }
 
   get #isOnlyANote() {
-    return !this.#opens && !this.address();
+    return !this.#opens && !this.runs;
   }
 
   #rests(say = this.#isOnlyANote ? CANT_RUN : undefined) {

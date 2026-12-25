@@ -11,10 +11,9 @@ export const model: Component<Files> = {
     const { data, mime, uri } = block;
     const { frames, name } = its;
     const from = apart(block);
-    const at = frames.around.frames();
     const speaks: Speaks = {
       title: name,
-      address: at && `${at}model`,
+      page: { is: "model" },
       isOurs: true,
       needs: [],
       file: { uri, mime, data, at: from && { at: from.light, bytes: 0 } },

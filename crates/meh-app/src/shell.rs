@@ -858,6 +858,7 @@ impl Shell {
         (self.wanted, self.coming, self.shows_trouble) = (None, None, false);
         self.fields.activity = View::default();
         self.page.update(cx, |page, _| page.close());
+        self.side_left();
     }
 
     pub fn is_covered(&self) -> bool {

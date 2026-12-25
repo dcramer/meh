@@ -263,6 +263,10 @@ impl Shell {
         }
     }
 
+    pub fn side_left(&mut self) {
+        self.side.go_to(None, Tabs::default());
+    }
+
     pub fn side_lost(&mut self) {
         self.side.is_there = Some(false);
     }

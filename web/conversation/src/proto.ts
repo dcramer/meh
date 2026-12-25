@@ -76,6 +76,8 @@ export type Call =
   | { "call": "system", lessMotion: boolean }
   | { "call": "pressed" }
   | { "call": "entered" }
+  | { "call": "frame", id: number, of: FrameOf }
+  | { "call": "leaveFrame", id: number }
   | { "call": "app", id: number, block: BlockRef, method: "tools/call" | "resources/read" | "ui/message" | "ui/update-model-context", params: unknown };
 
 export type Card = { name: string, preview?: File, drawn?: Drawn, original?: File };
@@ -163,6 +165,8 @@ export type File = { mime: string, data: Data, size?: Size, thumbhash?: string, 
 
 export type FileChange = { path: string, added: number, removed: number };
 
+export type FrameOf = { "is": "card", at: BlockRef } | { "is": "model" };
+
 export type Held =
   | { "by": "away", device: string }
   | { "by": "limit", device: string, most: number, ahead: number }
@@ -173,7 +177,6 @@ export type Host = {
   hasPanel: boolean;
   hasSettings: boolean;
   isRounded: boolean;
-  frames: string;
   runsPages: boolean;
 };
 
@@ -400,6 +403,7 @@ export type Tell =
   | { "tell": "copyMessage" }
   | { "tell": "dismiss" }
   | { "tell": "secretTold", request: Id, error: string | null }
+  | { "tell": "frame", id: number, address: string | null }
   | { "tell": "appReply", id: number, reply: AppReply };
 
 export type Tests = { passed: number, failed: number };

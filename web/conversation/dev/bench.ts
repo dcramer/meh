@@ -124,7 +124,7 @@ function holdStill() {
 async function start() {
   page.ipc = { postMessage() {} };
   holdStill();
-  page.meh.hear({ tell: "start", token: "t", host: appOn("desktop", ""), look: looks.meh_dark, pace: 1, names });
+  page.meh.hear({ tell: "start", token: "t", host: appOn("desktop"), look: looks.meh_dark, pace: 1, names });
   const result = await measure().catch((error: Error) => ({ error: `${error.message}\n${error.stack}` }));
   await fetch("/measured", { method: "POST", body: JSON.stringify(result) });
 }

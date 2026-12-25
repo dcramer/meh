@@ -5735,6 +5735,7 @@ dependencies = [
  "gtk",
  "image",
  "ksni",
+ "libc",
  "meh-bundle",
  "meh-client",
  "meh-desktop",

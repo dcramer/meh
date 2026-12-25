@@ -4,7 +4,7 @@ import { looks } from "../../dev/looks.ts";
 import { type Scene } from "../../dev/scenes.ts";
 import type { Event } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
-import { NOW, TOKEN, calls, frame, hostForTests } from "./host.ts";
+import { HURRIES, NOW, TOKEN, calls, frame, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
@@ -375,6 +375,71 @@ test("an app gets its input and result, and its calls go to the host and back", 
   await tab.run("document.querySelector('.ask-app .main').click()");
   const message = await tab.until<any>("return posted.find((m) => m.method === 'ui/message')");
   assert.deepEqual(message.params, { role: "user", content: [{ type: "text", text: "Why was it 32 before?" }] });
+});
+
+const besideAPage = (html: string) => (scene: Scene) => {
+  const page = (id: number, text: string): Event => ({ seq: scene.events.length + 1, at_ms: NOW, kind: "shown", by: "show", content: [{ type: "resource", uri: `meh://shown/${id}`, mime: "text/html", data: { text } }] }) as Event;
+  scene.events.push(page(1, "<script>parent.postMessage({ given: location.hash + window.name }, '*')</script>"));
+  scene.events.push(page(2, html));
+  scene.summary.seq = scene.events.length;
+};
+const HERE = "<p>Here</p><script>parent.postMessage({ given: 'Here' }, '*')</script>";
+const GIVEN = "if (window === top) { window.given = []; addEventListener('message', ({ data }) => { if (typeof data?.given === 'string') given.push(data.given) }) }";
+const LEAVES = (to: string) => `<p>Here</p><script>onmessage = ({ data }) => { if (!data.others) return; window.name = "secret"; const to = ${to}.replace(/#.*/, ""); const isItself = location.href.startsWith(to); location.href = to + "#secret"; if (isItself) location.reload() }</script>`;
+
+test("a page that leaves for another's address, or its own again, reaches no page with what it knows", async () => {
+  for (const to of ["data.others[0]", "location.href"]) {
+    const { tab } = await host.open("paused", { before: GIVEN, height: 1600, servesEdited: true, edit: besideAPage(LEAVES(to)) });
+    await tab.until("return given.length === 1 && document.querySelectorAll('iframe').length === 2");
+    await tab.run(atRest);
+    await tab.run("window.before = [...document.querySelectorAll('iframe')]; before[1].contentWindow.postMessage({ others: [before[0].src] }, '*')");
+    await tab.until("const now = [...document.querySelectorAll('iframe')]; return now.length === 2 && now[0] === before[0] && now[1] !== before[1]");
+    await tab.run(atRest);
+    assert.doesNotMatch((await tab.run<string[]>("return given")).join(), /secret/, to);
+    const addresses = await tab.run<string[]>("return [...before, document.querySelectorAll('iframe')[1]].map((frame) => frame.src.replace(/#.*/, ''))");
+    assert.equal(new Set(addresses).size, 3, "it's loaded again from an address of its own");
+    assert.deepEqual(tab.errors, []);
+  }
+});
+
+test("a frame's address is given back when it goes, and a new one is asked for when it's back", async () => {
+  const { tab } = await host.open("paused", { before: GIVEN, height: 1600, servesEdited: true, edit: besideAPage(HERE) });
+  await tab.until("return given.length === 2");
+  await tab.run(atRest);
+  const of = (call: string) => tab.run<number[]>(`return posted.filter((said) => said.call === ${JSON.stringify(call)}).map(({ id }) => id)`);
+  const first = await of("frame");
+  assert.deepEqual([first.length, await of("leaveFrame")], [2, []]);
+  await tab.run("document.querySelector('.scroll').style.height = '0'");
+  await tab.until("return !document.querySelector('iframe')");
+  assert.deepEqual(await of("leaveFrame"), first);
+  await tab.run("document.querySelector('.scroll').style.height = ''");
+  await tab.until("return given.length === 4 && document.querySelectorAll('iframe').length === 2");
+  assert.equal(new Set(await of("frame")).size, 4);
+  assert.equal(await tab.run("return given.slice(2).filter((said) => said === 'Here').length"), 1, "both are drawn again, each once");
+});
+
+test("a page that leaves as soon as it's there is loaded again once, and then says there was no answer", async () => {
+  const { tab } = await host.open("paused", { before: GIVEN, height: 1600, servesEdited: true, edit: besideAPage(`${HERE}<script>location.reload()</script>`) });
+  const isOver = (times: number) => tab.until(`return document.querySelectorAll('.still .link').length === 1 && given.filter((said) => said === 'Here').length === ${times}`);
+  await isOver(2);
+  await tab.run(atRest);
+  assert.equal(await tab.run("return document.querySelector('.still .link').parentElement.textContent"), "No answer. Try again");
+  await tab.run("document.querySelector('.still .link').click()");
+  await isOver(3);
+  await tab.run("document.querySelector('.scroll').style.height = '0'");
+  await tab.until("return !document.querySelector('iframe, .still .link')");
+  await tab.run("document.querySelector('.scroll').style.height = ''");
+  await isOver(5);
+  assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 1, "the page beside it stays");
+});
+
+test("a page whose address never comes says there was no answer, and can be tried again", async () => {
+  const silent = `if (window === top) { const { heard } = window; window.heard = (said) => (said.call === "frame" && window.hurries ? posted.push(said) : heard(said)) }`;
+  const { tab } = await host.open("paused", { before: GIVEN + HURRIES + silent, height: 1600, servesEdited: true, edit: besideAPage(HERE) });
+  await tab.until("return document.querySelectorAll('.still .link').length === 2");
+  assert.equal(await tab.run("return document.querySelector('.still .link').parentElement.textContent"), "No answer. Try again");
+  await tab.run("window.hurries = false; for (const again of document.querySelectorAll('.still .link')) again.click()");
+  await tab.until("return given.length === 2 && document.querySelectorAll('iframe').length === 2");
 });
 
 const stageHeight = "parseInt(document.querySelector('.stage').style.height)";

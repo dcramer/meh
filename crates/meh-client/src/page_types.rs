@@ -512,7 +512,6 @@ fn hosts() -> Vec<Host> {
         has_panel: is_a_computer,
         has_settings: is_a_computer,
         is_rounded: is_a_computer,
-        frames: "meh-app://frame/".into(),
         runs_pages: true,
     };
     vec![host(Platform::Desktop, true), host(Platform::Mobile, false)]
@@ -690,6 +689,10 @@ fn tells() -> String {
         Tells::SecretTold {
             request: id(1),
             error: Some("text".into()),
+        },
+        Tells::Frame {
+            id: 1,
+            address: Some("text"),
         },
         Tells::AppReply {
             id: 1,

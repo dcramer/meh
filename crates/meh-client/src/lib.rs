@@ -1,6 +1,7 @@
 pub mod absent;
 pub mod activity;
 pub mod acts;
+pub mod addresses;
 pub mod agent_sign_in;
 pub mod agents;
 pub mod answers;
