@@ -159,7 +159,7 @@ impl Outpost {
             self.show_moved(&moved.unwrap_or_default()),
         );
         self.forgets_removed_servers();
-        self.0.proxy.end_replaced_extensions(self);
+        self.0.proxy.end_replaced_servers(self);
         self.0.here.changed.notify_one();
         self.tell_connectors();
         self.describe_what_was_saved();

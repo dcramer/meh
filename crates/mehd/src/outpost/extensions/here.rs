@@ -289,7 +289,7 @@ impl Outpost {
             }
         };
         self.is_checked(id, check);
-        self.proxy().end_replaced_extensions(self);
+        self.proxy().end_replaced_servers(self);
         self.tell_connectors();
     }
 

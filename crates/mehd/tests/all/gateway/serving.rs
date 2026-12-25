@@ -23,7 +23,10 @@ use meh_proto::{
     event::{Archived, EventKind},
     id::{ConnectorId, ProjectId, ThreadId},
 };
-use mehd::outpost::Outpost;
+use mehd::{
+    outpost::Outpost,
+    runner::{LocalServerSpec, ServerInventory},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -442,6 +445,73 @@ async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails
         .ask(thread, "tools/call", call("tracker-2_find"))
         .await;
     assert_eq!(text(&own.unwrap()), "through the gateway");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_program_of_a_removed_connector_ends_in_threads_that_go_on() {
+    let bench = Bench::new().await;
+    let kept = ConnectorId::made_at(9);
+    let args = |heard: &str| ["-c", PRETEND, "sh", "old", heard].map(str::to_owned);
+    let server = McpServer::Command {
+        command: "sh".into(),
+        args: args("heard-by-kept").into(),
+        secrets: vec![],
+    };
+    let add = Asks::Connector {
+        id: kept,
+        name: "Kept".into(),
+        server,
+    };
+    change(&bench.remote.app, [add]).await;
+    let used = bench.remote.start("Used").await;
+    let attached = bench.remote.start("Attached").await;
+    bench.thread_has(used, kept, true).await;
+    for name in ["notes_find", "kept_find"] {
+        bench.ask(used, "tools/call", call(name)).await.unwrap();
+    }
+    let outpost = &bench.remote.outpost;
+    let folder = meh_testing::Folder::new();
+    let slot = |thread, id, name| format!("c:{thread}:{id}:{name}");
+    for (id, name) in [(bench.notes, "Notes"), (kept, "Kept")] {
+        let spec = LocalServerSpec {
+            slot: slot(attached, id, name),
+            thread: attached,
+            config_hash: String::new(),
+            name: name.to_owned(),
+            command: "sh".to_owned(),
+            args: args("heard").into(),
+            folder: folder.to_path_buf(),
+            environment: BTreeMap::new(),
+            opens: None,
+            secret_values: vec![],
+            era: None,
+            screen_by: None,
+        };
+        let inventory = ServerInventory {
+            slot: spec.slot.clone(),
+            thread: Some(attached),
+            config_hash: String::new(),
+            era: String::new(),
+            hello: Value::Null,
+            tools_changed: false,
+            is_closed: false,
+            has_screen: false,
+        };
+        outpost.runtime().start_local_server(spec).await.unwrap();
+        outpost.attach_servers(vec![inventory]);
+    }
+    let run = |id, name| {
+        let runs = |thread| {
+            let slot = slot(thread, id, name);
+            !outpost.runtime().local_server_is_closed(&slot)
+        };
+        [used, attached].map(runs)
+    };
+    assert_eq!(run(bench.notes, "Notes"), [true, true]);
+    change(&bench.remote.app, [Asks::RemoveConnector(bench.notes)]).await;
+    let removed = async || run(bench.notes, "Notes");
+    meh_testing::until(removed, |run| *run == [false, false]).await;
+    assert_eq!(run(kept, "Kept"), [true, true]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

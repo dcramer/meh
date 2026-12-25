@@ -381,7 +381,7 @@ impl Proxy {
         let slot = self.slots.lock().unwrap().entry(key).or_default().clone();
         let mut slot = slot.lock().await;
         let is_an_extension = matches!(setup.serving.source, Source::Extension { .. });
-        if is_an_extension && !outpost.serves(thread, &setup.serving) {
+        if wire_slot.is_some() && !outpost.serves(thread, &setup.serving) {
             return Err("it was removed or replaced".into());
         }
         if setup.serving.signs_in() {
@@ -595,12 +595,11 @@ impl Proxy {
         });
     }
 
-    pub fn end_replaced_extensions(&self, outpost: &Outpost) {
+    pub fn end_replaced_servers(&self, outpost: &Outpost) {
         let slots = self.slots.lock().unwrap();
-        let its_own = slots.iter().filter_map(|(key, slot)| match key {
-            SlotKey::Extension(thread, _) => Some((*thread, slot.clone())),
-            _ => None,
-        });
+        let its_own = slots
+            .iter()
+            .filter_map(|(key, slot)| Some((key.thread()?, slot.clone())));
         for (thread, slot) in its_own {
             let outpost = outpost.clone();
             tokio::spawn(async move {
@@ -617,7 +616,6 @@ impl Proxy {
             let mut attached = self.attached.lock().unwrap();
             let gone: Vec<String> = attached
                 .iter()
-                .filter(|(slot, _)| !slot.starts_with("c:"))
                 .filter_map(|(slot, inv)| {
                     let thread = inv.thread?;
                     let is_its = |serving: &Serving| {
@@ -1303,7 +1301,8 @@ fn didnt_work(outpost: &Outpost, serving: &Serving, why: Refusal) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::PAGE;
+    use crate::{mcp::PAGE, no_agents};
+    use meh_proto::id::ConnectorId;
 
     #[test]
     fn tools_say_who_they_are_for() {
@@ -1314,6 +1313,34 @@ mod tests {
         assert!(
             is_for(&tool(json!(["model"])), "model") && !is_for(&tool(json!(["model"])), "app")
         );
+    }
+
+    #[tokio::test]
+    async fn a_connector_thats_removed_as_it_starts_doesnt_start() {
+        let folder = meh_testing::Folder::new();
+        let outpost = no_agents::outpost(&folder);
+        let serving = Serving {
+            name: "notes".into(),
+            source: Source::Connector(ConnectorId::made_at(1)),
+            server: McpServer::Command {
+                command: "sh".into(),
+                args: vec![],
+                secrets: vec![],
+            },
+            runs: Runs::WithItsThread,
+        };
+        let setup = Setup {
+            serving,
+            secrets: Default::default(),
+            token: None,
+            signed_in_ms: None,
+            folder: folder.to_path_buf(),
+            port: None,
+        };
+        let thread = ThreadId::made_at(1);
+        let started = outpost.proxy().start(&outpost, thread, setup).await;
+        let why = started.err().map(|why| why.message);
+        assert_eq!(why.as_deref(), Some("it was removed or replaced"));
     }
 
     #[test]

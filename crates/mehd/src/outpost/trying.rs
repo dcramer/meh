@@ -191,7 +191,7 @@ impl Outpost {
                 agreed: None,
             };
             self.worker().record(thread, begun).await.map_err(say)?;
-            self.0.proxy.end_replaced_extensions(self);
+            self.0.proxy.end_replaced_servers(self);
         }
         drop(changing);
         let ran = self.how_it_went(thread, folder).await?;
@@ -229,7 +229,7 @@ impl Outpost {
             self.worker().record(thread, over).await?;
         }
         self.forget_trials_that_are_over()?;
-        self.0.proxy.end_replaced_extensions(self);
+        self.0.proxy.end_replaced_servers(self);
         Ok(())
     }
 
@@ -281,7 +281,7 @@ impl Outpost {
             agreed: Some(mark.to_owned()),
         };
         self.worker().record(thread, runs).await.map_err(say)?;
-        self.0.proxy.end_replaced_extensions(self);
+        self.0.proxy.end_replaced_servers(self);
         self.worker().renew_agent(thread).await.map_err(say)?;
         self.0.trials.has_begun.notify_one();
         Ok(())
@@ -327,7 +327,7 @@ impl Outpost {
             agreed: None,
         };
         self.worker().record(thread, asks_again).await?;
-        self.0.proxy.end_replaced_extensions(self);
+        self.0.proxy.end_replaced_servers(self);
         Ok(())
     }
 
