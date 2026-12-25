@@ -220,6 +220,7 @@ impl Sidecar {
             None => Translator::new(spec.folder),
         };
         translator.session.clone_from(&session);
+        translator.thinks_in_notes = is_anthropics_own(sign_in);
         let translator = Arc::new(Mutex::new(translator));
         let claude = Claude {
             peer: self.peer.clone(),
@@ -458,6 +459,10 @@ fn way_it_pays(account: &Value) -> Option<&str> {
 
 fn read_way(account: &Value) -> Option<Account> {
     way_it_pays(account).map(Account::on_device)
+}
+
+fn is_anthropics_own(sign_in: &SignInSpec) -> bool {
+    sign_in.provider.is_none() && (sign_in.on_plan || !sign_in.as_it_is)
 }
 
 fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
@@ -851,6 +856,22 @@ mod tests {
         };
         assert_eq!(instead(picked_key)[3..5], [None, helper]);
         assert_eq!(pays_instead(&Value::Null, &SignInSpec::default()), None);
+
+        let of = |as_it_is, on_plan, provider| {
+            is_anthropics_own(&SignInSpec {
+                as_it_is,
+                on_plan,
+                provider,
+                ..SignInSpec::default()
+            })
+        };
+        assert!(of(false, false, None) && of(true, true, None));
+        assert!(!of(true, false, None), "it may be Bedrock");
+        assert!(!of(
+            false,
+            false,
+            Some(meh_harness::ProviderSpec::default())
+        ));
         assert!(paid_by_another("bedrock").contains("paid with Amazon Bedrock, not"));
         const SHOWN_AS_WORDS: usize = 200;
         assert!(paid_by_another(KEY).len() < SHOWN_AS_WORDS);

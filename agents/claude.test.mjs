@@ -224,7 +224,7 @@ test('what a person set up for themselves stays out, but not what keeps their fi
   for (const picked of [{ api_key: 'picked' }, { on_plan: true }]) {
     const { settingSources, settings: { env: _, claudeMdExcludes: __, ...settings }, env } = await given({}, { ...picked, config_dir });
     assert.deepEqual(settingSources, ['project', 'local']);
-    assert.deepEqual(settings, { ...kept, permissions, apiKeyHelper: '', cleanupPeriodDays: 36500 });
+    assert.deepEqual(settings, { ...kept, permissions, apiKeyHelper: '', cleanupPeriodDays: 36500, showThinkingSummaries: false });
     assert.partialDeepStrictEqual(env, variables);
     assert.deepEqual([env.AWS_REGION, env.CLAUDE_CODE_USE_BEDROCK], [undefined, undefined]);
   }
@@ -243,7 +243,7 @@ test("in meh's own folder a person's rules and connection still count, but not w
   const [settings_from, config_dir] = ['theirs', 'ours'].map((name) => join(folder, name));
   const { settingSources, settings: { env: _, claudeMdExcludes: __, ...settings }, env } = await given({}, { on_plan: true, settings_from, config_dir });
   assert.deepEqual(settingSources, ['project', 'local']);
-  assert.deepEqual(settings, { autoMemoryEnabled: false, cleanupPeriodDays: 36500, permissions: { deny: ['Read(~/.ssh/**)'] }, apiKeyHelper: '' });
+  assert.deepEqual(settings, { autoMemoryEnabled: false, cleanupPeriodDays: 36500, permissions: { deny: ['Read(~/.ssh/**)'] }, apiKeyHelper: '', showThinkingSummaries: false });
   assert.equal(env.NODE_EXTRA_CA_CERTS, '/own.pem');
   assert.equal(env.CLAUDE_CONFIG_DIR, config_dir);
   const there = await given({}, { as_it_is: true, config_dir: settings_from });

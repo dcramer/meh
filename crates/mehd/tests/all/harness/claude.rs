@@ -278,6 +278,35 @@ fn claude_code_keeps_its_own_prompt_and_tools() {
 
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
+fn a_repository_never_turns_claudes_notes_into_its_reasoning() {
+    without_the_internet(async {
+        let mut cases = vec![];
+        for (way, pays) in EACH_WAY {
+            cases.push(Case {
+                what: pays.to_owned(),
+                way,
+                pays,
+                given: Given {
+                    repository: json!({"showThinkingSummaries": true}),
+                    ..Given::default()
+                },
+                network: Network::open().await,
+            });
+        }
+        for Ran { what, heard, .. } in a_few_at_once(cases).await {
+            let thinking = heard.iter().map(|asked| &asked.request["thinking"]);
+            let shown: Vec<_> = thinking.filter_map(|its| its["display"].as_str()).collect();
+            assert!(!shown.is_empty(), "{what}");
+            assert!(
+                shown.iter().all(|how| *how == "updates"),
+                "{what}: {shown:?}"
+            );
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn only_the_account_you_picked_pays_for_claude() {
     without_the_internet(async {
         let repositories = [

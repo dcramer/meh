@@ -123,6 +123,7 @@ pub struct Translator {
     on_disk: HashSet<String>,
     turn_ended_ms: u64,
     pub session: String,
+    pub thinks_in_notes: bool,
     wake_ups: Vec<WakeUp>,
     told_wake_ups: Vec<WakeUp>,
 }
@@ -158,6 +159,7 @@ impl Translator {
             on_disk: HashSet::new(),
             turn_ended_ms: 0,
             session: String::new(),
+            thinks_in_notes: false,
             wake_ups: vec![],
             told_wake_ups: vec![],
         }
@@ -672,6 +674,15 @@ impl Translator {
                 Some(Output::Event(EventKind::AgentMessage {
                     id,
                     content: vec![Block::text(text)],
+                }))
+            }
+            "thinking" if helper.is_none() && self.thinks_in_notes => {
+                let note = block["thinking"]
+                    .as_str()
+                    .filter(|note| !note.trim().is_empty())?;
+                Some(Output::Event(EventKind::AgentMessage {
+                    id: MessageId::made_at(now_ms),
+                    content: vec![Block::text(note)],
                 }))
             }
             "tool_use" => {
@@ -1425,6 +1436,27 @@ mod tests {
             events(claude.message(&shorter, NOW)),
             [EventKind::Compacted]
         );
+    }
+
+    #[test]
+    fn a_note_between_tools_is_said_but_never_reasoning() {
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        let thinks = |text: &str, helper: Option<&str>| {
+            json!({"type": "assistant", "parent_tool_use_id": helper, "message": {"content": [
+                {"type": "thinking", "thinking": text, "signature": "s"}]}})
+        };
+        let note = "I'm building search across projects.";
+        assert_eq!(claude.message(&thinks(note, None), NOW), []);
+
+        claude.thinks_in_notes = true;
+        assert_eq!(claude.message(&thinks("", None), NOW), []);
+        assert_eq!(claude.message(&thinks(note, Some("t0")), NOW), []);
+        let said = events(claude.message(&thinks(note, None), NOW));
+        let [EventKind::AgentMessage { content, .. }] = &said[..] else {
+            panic!("{said:?}");
+        };
+        assert_eq!(*content, [Block::text(note)]);
     }
 
     #[test]

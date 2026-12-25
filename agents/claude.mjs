@@ -181,6 +181,7 @@ const KEPT_VARIABLES = [
 ];
 const KEPT_SETTINGS = ['autoMemoryEnabled', 'cleanupPeriodDays', 'proxyAuthHelper'];
 const NEVER = { cleanupPeriodDays: 36500 };
+const THINKS_IN_NOTES = { showThinkingSummaries: false };
 const HOW_ITS_SET_UP = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'modelOverrides'];
 const ONLY_COUNT_IN_ITS_OWN_FILE = ['customHeadersHelper', 'forceLoginGatewayUrl'];
 
@@ -303,7 +304,7 @@ function settingsOver(params) {
   const deletes = isInMehsFolder(params) ? NEVER : {};
   const own = { ...keptFromThePerson(params), ...deletes, claudeMdExcludes };
   if (!keepsToOneAccount(params)) return own;
-  return { ...own, apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
+  return { ...own, ...THINKS_IN_NOTES, apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
 }
 
 const MAY_SET = new Set([
