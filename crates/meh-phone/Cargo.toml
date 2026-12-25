@@ -12,7 +12,6 @@ workspace = true
 [dependencies]
 meh-client.workspace = true
 meh-link.workspace = true
-meh-pages.workspace = true
 meh-proto.workspace = true
 meh-screens.workspace = true
 meh-speech.workspace = true

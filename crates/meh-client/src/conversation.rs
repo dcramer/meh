@@ -114,8 +114,6 @@ pub struct Own {
     pub frames: String,
     pub gates: Gates,
     pub this_device: &'static str,
-    pub before_a_shown_page: &'static str,
-    pub model_viewer: &'static str,
     pub traces: bool,
 }
 
@@ -236,8 +234,6 @@ impl Open {
 #[derive(Clone)]
 pub struct Serves {
     open: Arc<Mutex<Open>>,
-    before_a_shown_page: &'static str,
-    model_viewer: &'static str,
 }
 
 pub struct Framed {
@@ -333,7 +329,7 @@ impl Serves {
             Some(FrameOf::Card { at }) => at,
             other => {
                 drop(open);
-                let html = other.map_or(addresses::LEFT, |_| self.model_viewer);
+                let html = other.map_or(addresses::LEFT, |_| meh_pages::MODEL_VIEWER);
                 return then(Ok(ours(html)));
             }
         };
@@ -342,7 +338,7 @@ impl Serves {
             from.and_then(|(link, thread)| {
                 let frame = frames::at(at, open.events())?;
                 let before = match frame.is_shown {
-                    true => self.before_a_shown_page,
+                    true => meh_pages::BEFORE_A_SHOWN_PAGE,
                     false => "",
                 };
                 let data = match frame.data {
@@ -496,8 +492,6 @@ impl<V: View> Conversation<V> {
         };
         let serves = Serves {
             open: Arc::new(Mutex::new(open)),
-            before_a_shown_page: own.before_a_shown_page,
-            model_viewer: own.model_viewer,
         };
         let conversation = Self {
             view,

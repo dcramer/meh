@@ -35,9 +35,6 @@ pub enum Platform {
 #[serde(rename_all = "camelCase")]
 pub struct Host {
     pub platform: Platform,
-    pub has_panel: bool,
-    pub has_settings: bool,
-    pub is_rounded: bool,
     pub runs_pages: bool,
 }
 

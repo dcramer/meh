@@ -67,9 +67,9 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .fade-top { position: sticky; top: 0; z-index: 2; height: 20px; margin-bottom: -20px; pointer-events: none; background: linear-gradient(to top, transparent, var(--ink)); }
 .fade { position: sticky; bottom: 0; z-index: 2; height: calc(var(--inset) + var(--asking) + 20px); margin-top: calc(-20px - var(--inset) - var(--asking)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--ink) 20px); }
 :root:not([style*="--inset"]) .fade { display: none; }
-[data-rounded] body::before, [data-rounded] body::after { content: ""; position: fixed; z-index: 4; bottom: 0; width: 10px; height: 10px; pointer-events: none; }
-[data-rounded] body::before { left: 0; background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--rail) 10px); }
-[data-rounded] body::after { right: 0; background: radial-gradient(circle at 0 0, transparent 9.5px, var(--rail) 10px); }
+[data-platform="desktop"] body::before, [data-platform="desktop"] body::after { content: ""; position: fixed; z-index: 4; bottom: 0; width: 10px; height: 10px; pointer-events: none; }
+[data-platform="desktop"] body::before { left: 0; background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--rail) 10px); }
+[data-platform="desktop"] body::after { right: 0; background: radial-gradient(circle at 0 0, transparent 9.5px, var(--rail) 10px); }
 .aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .log { padding-top: 6px; --hang: calc(-1 * var(--bleed)); }

@@ -46,7 +46,7 @@ const LINE_GAP_PX = 8;
 let token: string | null = null;
 let thread: Id | null = null;
 let look: Look = { isDark: true, colours: {} };
-let host: Host = { platform: "desktop", hasPanel: false, hasSettings: false, isRounded: false, runsPages: true };
+let host: Host = { platform: "desktop", runsPages: true };
 let names: Names = { devices: {}, profiles: {}, models: {} };
 let summary: Summary | null = null;
 let log = new Log();
@@ -116,7 +116,7 @@ function openWhole({ seq, index }: BlockRef) {
 
 const panel: Panel = {
   get hasPanel() {
-    return host.hasPanel;
+    return host.platform === "desktop";
   },
   openWhole,
 };
@@ -145,7 +145,7 @@ const context: ViewContext = {
   opened,
   mood,
   get hasPanel() {
-    return host.hasPanel;
+    return host.platform === "desktop";
   },
   get names() {
     return names;
@@ -330,7 +330,7 @@ function itDoes(): Does {
 let saidHeld = "";
 function drawHeld() {
   const hasBegun = turns.isReading || turns.last?.state === "running";
-  saidHeld = heldLine.update(!hasBegun && held?.of === thread ? held.now : null, !opening, host.hasSettings);
+  saidHeld = heldLine.update(!hasBegun && held?.of === thread ? held.now : null, !opening, host.platform === "desktop");
   startingLine.hidden = !turns.isReading && (hasBegun || !!saidHeld || mood.isAway || !summary!.is_about_to_start);
 }
 
@@ -587,7 +587,6 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     ({ token, host, names } = told);
     setLook(told.look);
     root.style.setProperty("--pace", String(told.pace));
-    root.toggleAttribute("data-rounded", host.isRounded);
     root.dataset.platform = host.platform;
   },
   load({ thread: id, summary: next, events, place, sending: unsent, picturesHere }) {

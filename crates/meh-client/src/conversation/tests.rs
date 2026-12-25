@@ -54,16 +54,11 @@ fn bench(threads: Threads) -> Bench {
     let own = Own {
         host: Host {
             platform: Platform::Desktop,
-            has_panel: true,
-            has_settings: true,
-            is_rounded: false,
             runs_pages: true,
         },
         frames: "frames/".into(),
         gates: gates.clone(),
         this_device: "this device",
-        before_a_shown_page: "<base>",
-        model_viewer: "<viewer>",
         traces: true,
     };
     let (page, came) = Conversation::new(Page::default(), own, Copies::default());
@@ -294,7 +289,7 @@ async fn a_page_is_served_once_its_turn_is_loaded_or_unfolded() {
     let has = |bench: &mut Bench, seq: u64| {
         let address = bench.address(card(seq)).unwrap();
         let served = bench.serves(&address);
-        served.is_some_and(|page| page.html == b"<base><p>hi" || page.html == b"<p>hi")
+        served.is_some_and(|page| page.html.ends_with(b"<p>hi"))
     };
     let newest = bench.page_of(thread, vec![skips(5, 7), shows_a_page(8)], Some(5));
     let page = Box::new(newest);
@@ -320,7 +315,7 @@ async fn whats_drawn_in_3d_is_drawn_by_a_page_of_our_own() {
     bench.page.cannot_run_pages();
     let address = bench.address(json!({"is": "model"})).unwrap();
     let page = bench.serves(&address).unwrap();
-    assert_eq!(page.html, b"<viewer>");
+    assert_eq!(page.html, meh_pages::MODEL_VIEWER.as_bytes());
     assert!(page.policy.contains("connect-src 'none'"));
     assert_eq!(bench.address(card(1)), None);
 }
@@ -847,9 +842,7 @@ async fn a_new_page_hears_the_start_first_and_then_what_it_shows() {
     bench.shows(thread, vec![skips(1, 1)]);
     bench.ready();
     let told = bench.told_all();
-    let host = json!({
-        "platform": "desktop", "hasPanel": true, "hasSettings": true, "isRounded": false, "runsPages": true,
-    });
+    let host = json!({"platform": "desktop", "runsPages": true});
     assert_eq!(
         (&told[0]["tell"], &told[0]["host"]),
         (&json!("start"), &host)

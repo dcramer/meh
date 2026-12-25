@@ -286,16 +286,11 @@ fn page(to: ToApp, copies: Copies, gates: Gates) -> (Conversation<ToApp>, Unboun
     let own = Own {
         host: Host {
             platform: Platform::Mobile,
-            has_panel: false,
-            has_settings: false,
-            is_rounded: false,
             runs_pages: true,
         },
         frames: "meh-app://frame/".into(),
         gates,
         this_device: "this phone",
-        before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
-        model_viewer: meh_pages::MODEL_VIEWER,
         traces: false,
     };
     Conversation::new(to, own, copies)

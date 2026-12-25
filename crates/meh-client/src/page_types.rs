@@ -499,14 +499,11 @@ fn outlined() -> Vec<Event> {
 }
 
 fn hosts() -> Vec<Host> {
-    let host = |platform, is_a_computer| Host {
+    let host = |platform| Host {
         platform,
-        has_panel: is_a_computer,
-        has_settings: is_a_computer,
-        is_rounded: is_a_computer,
         runs_pages: true,
     };
-    vec![host(Platform::Desktop, true), host(Platform::Mobile, false)]
+    [Platform::Desktop, Platform::Mobile].map(host).into()
 }
 
 fn held() -> Vec<Held> {

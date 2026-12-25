@@ -66,16 +66,11 @@ impl Page {
         let own = Own {
             host: Host {
                 platform: Platform::Desktop,
-                has_panel: true,
-                has_settings: true,
-                is_rounded: true,
                 runs_pages: true,
             },
             frames: format!("{}/", origin("meh-app", "frame")),
             gates: fence::gates(),
             this_device: "this device",
-            before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
-            model_viewer: meh_pages::MODEL_VIEWER,
             traces: true,
         };
         let key = format!("{:032x}", rand::rng().random::<u128>());

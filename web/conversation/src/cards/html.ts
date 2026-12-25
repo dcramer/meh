@@ -53,7 +53,7 @@ class HtmlFrame extends Framed {
 
   protected height(): number {
     const { frames, more, ref } = this.its;
-    const { platform, hasPanel } = frames.around.host;
+    const { platform } = frames.around.host;
     const most = TALLEST_IN_THREAD[platform];
     const its = frames.heights.get(keyOf(ref));
     const tall = its ?? HEIGHT.first;
@@ -66,7 +66,7 @@ class HtmlFrame extends Framed {
       this.frame.style.height = isCut || !its ? `${tall}px` : "";
     }
     if (more) {
-      more.hidden = !isTall || !hasPanel;
+      more.hidden = !isTall || platform !== "desktop";
       more.textContent = isCut ? "Show all" : "Show less";
     }
     return isCut ? most : tall;
