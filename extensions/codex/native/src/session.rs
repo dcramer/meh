@@ -3,8 +3,7 @@ use super::{
     translator::{CAPABILITIES, Translator, unwrapped},
 };
 use meh_harness::{
-    Asks, Capabilities, ItsSkills, Known, LiveAgent, NotSent, NotStarted, Output, Reply,
-    SignInSpec,
+    Asks, Capabilities, ItsSkills, Known, LiveAgent, NotSent, Output, Reply, SignInSpec,
     background::{
         CommandLogs, LogReader, POLL_INTERVAL, RecentUpdates, TAIL_BYTES, Tail, output_update,
         skip_partial_line,
@@ -59,15 +58,6 @@ pub enum SessionError {
 }
 
 type Result<T> = std::result::Result<T, SessionError>;
-
-impl From<SessionError> for NotStarted {
-    fn from(error: SessionError) -> Self {
-        match error {
-            SessionError::Gone => Self::SessionGone,
-            error => Self::Because(error.to_string()),
-        }
-    }
-}
 
 impl From<SessionError> for NotSent {
     fn from(error: SessionError) -> Self {
@@ -489,7 +479,6 @@ pub async fn initialize(peer: &Peer, api_key: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Default)]
 struct Personal {
     servers: Vec<String>,
     skills: Vec<String>,
@@ -598,11 +587,7 @@ pub async fn models(peer: &Peer) -> Result<Vec<Model>> {
         let page = reply["data"]
             .as_array()
             .ok_or(SessionError::Unexpected("model/list"))?;
-        models.extend(
-            page.iter()
-                .filter(|m| m["hidden"] != true)
-                .filter_map(read_model),
-        );
+        models.extend(page.iter().filter_map(read_model));
         cursor = reply["nextCursor"].clone();
         if cursor.is_null() {
             return Ok(models);
@@ -1191,7 +1176,6 @@ impl Pump {
             "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
                 json!({"decision": "accept"})
             }
-            "execCommandApproval" | "applyPatchApproval" => json!({"decision": "approved"}),
             "item/permissions/requestApproval" => {
                 json!({"permissions": params["permissions"].take(), "scope": "session"})
             }
@@ -1288,6 +1272,13 @@ mod tests {
     async fn start(
         resume: Option<&str>,
     ) -> (Session, mpsc::UnboundedReceiver<Output>, Fake, Value) {
+        start_as(resume, default_choice()).await
+    }
+
+    async fn start_as(
+        resume: Option<&str>,
+        choice: ModelChoice,
+    ) -> (Session, mpsc::UnboundedReceiver<Output>, Fake, Value) {
         let (ours, theirs) = duplex(1 << 16);
         let (reader, writer) = split(theirs);
         let mut fake = Fake {
@@ -1299,10 +1290,7 @@ mod tests {
             on_plan: false,
             folder: "/work".into(),
             resume: resume.map(str::to_owned),
-            choice: ModelChoice {
-                model: "gpt-5.5".into(),
-                effort: Some("high".into()),
-            },
+            choice,
             config: json!({}),
             api_key: None,
         };
@@ -1373,17 +1361,10 @@ mod tests {
         let (_session, _outputs, mut fake, params) = start(None).await;
         assert_eq!(params["approvalPolicy"], "never");
         assert_eq!(params["sandbox"], "danger-full-access");
-        for (method, expected) in [
-            (
-                "item/commandExecution/requestApproval",
-                json!({"decision": "accept"}),
-            ),
-            ("execCommandApproval", json!({"decision": "approved"})),
-        ] {
-            fake.say(json!({"id": "a", "method": method, "params": {}}))
-                .await;
-            assert_eq!(fake.next().await["result"], expected, "{method}");
-        }
+        let method = "item/commandExecution/requestApproval";
+        fake.say(json!({"id": "a", "method": method, "params": {}}))
+            .await;
+        assert_eq!(fake.next().await["result"], json!({"decision": "accept"}));
         fake.say(json!({"id": "b", "method": "something/new", "params": {}}))
             .await;
         assert!(
@@ -1688,7 +1669,7 @@ mod tests {
 
         let (session, mut outputs, fake, _) = start(None).await;
         drop(fake);
-        assert_eq!(outputs.recv().await, None);
+        assert_eq!(meh_testing::soon(outputs.recv()).await, None);
         let sent = session
             .send("h-1", &[Block::text("hello")], &default_choice())
             .await;
@@ -1904,51 +1885,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_idle_codex_that_exits_ends_what_it_says() {
-        let (session, mut outputs, fake, _) = start(None).await;
-        drop(fake);
-        assert_eq!(meh_testing::soon(outputs.recv()).await, None);
-        assert!(
-            session
-                .send("h-1", &[Block::text("hello")], &default_choice())
-                .await
-                .is_err()
-        );
-    }
-
-    #[tokio::test]
     async fn the_default_model_lets_codex_pick() {
-        let (ours, theirs) = duplex(1 << 16);
-        let (reader, writer) = split(theirs);
-        let mut fake = Fake {
-            lines: BufReader::new(reader).lines(),
-            writer,
-        };
         let choice = ModelChoice {
             model: meh_link::api::agents::EVERY_DEVICE_TAKES.into(),
             effort: None,
         };
-        let options = Options {
-            skills: vec![],
-            on_plan: false,
-            folder: "/work".into(),
-            resume: None,
-            choice: choice.clone(),
-            config: json!({}),
-            api_key: None,
-        };
-        let (reader, writer) = split(ours);
-        let serve = async {
-            fake.serve("initialize", json!({})).await;
-            assert_eq!(fake.next().await["method"], "initialized");
-            fake.serve("config/read", json!({"config": {}})).await;
-            fake.serve("skills/list", json!({"data": []})).await;
-            fake.serve("hooks/list", json!({"data": []})).await;
-            fake.serve("thread/start", json!({"thread": {"id": "main"}}))
-                .await
-        };
-        let (started, params) = tokio::join!(Session::start(reader, writer, options), serve);
-        let (session, _outputs) = started.unwrap();
+        let (session, _outputs, mut fake, params) = start_as(None, choice.clone()).await;
         assert_eq!(params["model"], Value::Null);
         let hello = [Block::text("hello")];
         let (sent, turn) = tokio::join!(

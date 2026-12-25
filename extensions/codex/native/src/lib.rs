@@ -6,7 +6,7 @@ mod translator;
 use axum::http::Method;
 use meh_harness::{
     AdditionalAccountKind, Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native,
-    NotStarted, Probes as ProbesTrait, ProgramSpec, Reply, Setup, Shop, SignInSpec, SignOfASignIn,
+    Probes as ProbesTrait, ProgramSpec, Reply, Setup, Shop, SignInSpec, SignOfASignIn,
     StartSession, folder_from, given_in,
     model_service::{GetsToItsModels, KeyIn, ModelService, ToTell, Told},
     process::{Process, pipes},
@@ -254,9 +254,8 @@ fn read_server(entry: &Value) -> Option<(McpServer, BTreeMap<String, String>)> {
 }
 
 fn has_another_way_in(config: &str) -> bool {
-    let top = config.lines().take_while(|line| !line.starts_with('['));
-    let mut names = top.filter_map(|line| Some(line.split_once('=')?.0.trim()));
-    names.any(|name| OTHER_WAYS_IN.contains(&name))
+    let config: Value = toml::from_str(config).unwrap_or_default();
+    OTHER_WAYS_IN.iter().any(|name| !config[name].is_null())
 }
 
 type Spare = (Process, Peer, mpsc::UnboundedReceiver<Incoming>);
@@ -540,10 +539,8 @@ impl LiveHarness for Live {
                     agent: Box::new(Codex { session, process }),
                     outputs,
                 }),
-                Err(error) => match NotStarted::from(error) {
-                    NotStarted::SessionGone => Ok(LiveStart::SessionGone),
-                    NotStarted::Because(why) => Err(why),
-                },
+                Err(SessionError::Gone) => Ok(LiveStart::SessionGone),
+                Err(error) => Err(error.to_string()),
             }
         })
     }

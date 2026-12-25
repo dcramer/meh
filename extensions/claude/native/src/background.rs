@@ -48,14 +48,6 @@ impl Watching {
 mod tests {
     use super::*;
 
-    struct Folder(meh_testing::TestDir);
-
-    impl Folder {
-        fn new() -> Self {
-            Self(meh_testing::TestDir::new())
-        }
-    }
-
     fn job(output: PathBuf) -> Job {
         Job {
             task: "b1".into(),
@@ -79,8 +71,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_tells_its_latest_output_when_it_changes_and_now_and_then() {
-        let folder = Folder::new();
-        let jobs = [job(folder.0.join("b1.output"))];
+        let folder = meh_testing::TestDir::new();
+        let jobs = [job(folder.join("b1.output"))];
         let mut watching = Watching::default();
         assert_eq!(
             watching.look(&jobs, vec![]).await,
@@ -108,8 +100,8 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_end_of_a_long_output_is_read_from_a_whole_line_on() {
-        let folder = Folder::new();
-        let jobs = [job(folder.0.join("b1.output"))];
+        let folder = meh_testing::TestDir::new();
+        let jobs = [job(folder.join("b1.output"))];
         let lines: Vec<_> = (0..5000).map(|n| format!("line {n} é")).collect();
         std::fs::write(&jobs[0].output, lines.join("\n")).unwrap();
         let news = Watching::default().look(&jobs, vec![]).await;

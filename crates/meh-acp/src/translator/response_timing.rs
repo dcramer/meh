@@ -33,15 +33,12 @@ impl ResponseTiming {
             return;
         }
         self.has_done_something = true;
-        let was_free = self.running.is_empty();
         if is_running {
             self.running.insert(call.to_owned());
         } else {
             self.running.remove(call);
         }
-        if was_free {
-            self.stretch_ends(now_ms);
-        }
+        self.stretch_ends(now_ms);
         self.free_since_ms = self.running.is_empty().then_some(now_ms);
     }
 

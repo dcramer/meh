@@ -14,7 +14,7 @@ use meh_harness::{
     process::Process,
     processes::{Environment, runs_something_besides},
     rpc::{self, INTERNAL, INVALID_PARAMS, Incoming, NOT_FOUND, Peer, RpcError},
-    skills::{BY_ITSELF, in_a_project, in_packs, may_name_one, own_names, spelled_in},
+    skills::{BY_ITSELF, in_a_project, may_name_one, own_names, spelled_in},
 };
 use meh_proto::{
     content::Block,
@@ -441,7 +441,6 @@ pub struct Session {
     options: tokio::sync::Mutex<Value>,
     state: Arc<Mutex<State>>,
     folder: PathBuf,
-    skills: Vec<Skill>,
     own_names: BTreeMap<String, String>,
     outputs: mpsc::WeakUnboundedSender<Output>,
 }
@@ -467,7 +466,7 @@ impl Session {
         if !given.is_empty() {
             asked["additionalDirectories"] = json!(given);
         }
-        let (skills, own_names) = (in_packs(given), own_names(given));
+        let own_names = own_names(given);
         let (mut opened, id) = match options.resume {
             Some(id) => {
                 asked["sessionId"] = json!(id);
@@ -496,7 +495,6 @@ impl Session {
             options: config.into(),
             state,
             folder: options.folder,
-            skills,
             own_names,
             outputs: pump.outputs.downgrade(),
         };
@@ -510,13 +508,13 @@ impl Session {
         if !may_name_one(content) {
             return input(content).into();
         }
+        let given = self.own_names.keys().cloned();
         let now = in_a_project(&self.folder, [BY_ITSELF]).into_iter();
-        let now = now.map(|its| Skill {
-            name: its.name,
-            about: its.about,
+        let named = |name| Skill {
+            name,
             ..Skill::default()
-        });
-        let all: Vec<_> = self.skills.iter().cloned().chain(now).collect();
+        };
+        let all: Vec<_> = given.chain(now.map(|its| its.name)).map(named).collect();
         input(&spelled_in(content, &all, spell)).into()
     }
 

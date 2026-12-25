@@ -153,7 +153,6 @@ fn tool_label(tool: &str) -> Option<String> {
         return None;
     }
     let name = tool.strip_prefix("mcp__").unwrap_or(tool);
-    let name = name.strip_prefix("claude_ai_").unwrap_or(name);
     match name.split_once("__") {
         Some((server, tool)) if shows_itself(server, tool) => None,
         Some((server, tool)) => Some(shown(server, tool)),
@@ -1157,9 +1156,8 @@ mod tests {
     fn a_turn_that_is_over_before_its_message_is_known_to_be_taken_isnt_begun_again() {
         let mut claude = Translator::new("/work");
         let before = claude.turns();
-        let asks = json!({"type": "system", "subtype": "status", "status": "requesting"});
         let result = json!({"type": "result", "subtype": "success"});
-        let seen = [asks, result].map(|said| events(claude.message(&said, NOW)).len());
+        let seen = [asks(), result].map(|said| events(claude.message(&said, NOW)).len());
         assert_eq!(seen, [1, 1]);
         assert_eq!(claude.begin_after(before), []);
         assert!(!claude.in_turn());
@@ -1649,7 +1647,7 @@ mod tests {
             }]
         );
         assert_eq!(claude.message(&changed(json!([tests])), NOW), []);
-        claude.message(&asking(), NOW);
+        claude.message(&asks(), NOW);
         assert_eq!(
             events(claude.message(&changed(json!([watcher])), NOW)),
             [EventKind::Background { tasks: vec![] }]
@@ -1887,12 +1885,13 @@ mod tests {
         assert!(claude.can_rest());
     }
 
+    fn planned(tool: &str, result: Value) -> Value {
+        let content = json!([{"type": "tool_result", "tool_use_id": tool, "content": "ok"}]);
+        json!({"type": "user", "message": {"content": content}, "tool_use_result": result})
+    }
+
     #[test]
     fn a_wake_up_planned_in_a_turn_you_stopped_happens_once() {
-        let planned = |tool: &str, result: Value| {
-            let content = json!([{"type": "tool_result", "tool_use_id": tool, "content": "ok"}]);
-            json!({"type": "user", "message": {"content": content}, "tool_use_result": result})
-        };
         let mut claude = Translator::new("/work");
         claude.begin();
         for result in [
@@ -2032,10 +2031,6 @@ mod tests {
         assert_eq!(titles(listed), ["make test"]);
     }
 
-    fn asking() -> Value {
-        json!({"type": "system", "subtype": "status", "status": "requesting"})
-    }
-
     fn says(text: &str) -> Value {
         json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
     }
@@ -2066,12 +2061,12 @@ mod tests {
     fn a_thread_never_looks_finished_while_claude_goes_on_with_what_ended() {
         let mut claude = Translator::new("/work");
         claude.begin();
-        for message in [asking(), runs(&["tests"]), says("They run."), over("human")] {
+        for message in [asks(), runs(&["tests"]), says("They run."), over("human")] {
             claude.message(&message, NOW);
         }
         assert_eq!(claude.message(&runs(&[]), NOW), []);
         assert!(claude.may_go_on());
-        let thinks = events(claude.message(&asking(), NOW));
+        let thinks = events(claude.message(&asks(), NOW));
         assert_eq!(kinds(&thinks), ["started", "nothing runs"]);
         assert!(!claude.may_go_on());
         assert_eq!(
@@ -2116,10 +2111,6 @@ mod tests {
 
     #[test]
     fn what_claude_planned_in_a_turn_you_stopped_is_known_too() {
-        let planned = |tool: &str, result: Value| {
-            let content = json!([{"type": "tool_result", "tool_use_id": tool, "content": "ok"}]);
-            json!({"type": "user", "message": {"content": content}, "tool_use_result": result})
-        };
         let mut claude = Translator::new("/work");
         claude.begin();
         let [soon, later] = [NOW + 7, NOW + 9];
@@ -2181,7 +2172,7 @@ mod tests {
         claude.begin();
         assert_eq!(claude.message(&over("task-notification"), NOW), []);
         assert!(claude.in_turn());
-        let answers = [asking(), says("It was cut off."), over("human")];
+        let answers = [asks(), says("It was cut off."), over("human")];
         let said: Vec<_> = answers
             .iter()
             .flat_map(|m| claude.message(m, NOW))

@@ -24,7 +24,7 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
-    path::{Path, PathBuf},
+    path::Path,
     process::Stdio,
     sync::{
         Arc, Mutex, PoisonError,
@@ -120,7 +120,6 @@ impl Sidecar {
             .take();
         if let Some(mut child) = child {
             let _ = child.kill().await;
-            let _ = child.wait().await;
         }
     }
 
@@ -155,15 +154,17 @@ impl Sidecar {
         sign_in: &SignInSpec,
         asks: &Asks,
     ) -> Result<Known, RpcError> {
-        let (session, last_known) = (&asks.session, asks.last_known.as_ref());
-        looks_into(
-            &self.peer,
-            &sign_in.home,
-            session,
-            &asks.handovers,
-            last_known,
-        )
-        .await
+        let params = json!({"session": asks.session, "config_dir": sign_in.home,
+            "handovers": asks.handovers, "last_known": asks.last_known});
+        let reply = self.peer.request("what_it_heard", params).await?;
+        let Some(has) = reply["has"].as_array() else {
+            return Ok(Known::NoSession);
+        };
+        let has = has.iter().filter_map(|name| name.as_str());
+        Ok(Known::Has {
+            handovers: has.map(str::to_owned).collect(),
+            would_show_the_rest: reply["would_show_the_rest"] == true,
+        })
     }
 
     pub async fn start(
@@ -237,26 +238,6 @@ impl Sidecar {
             None => Ok((claude, receiver)),
         }
     }
-}
-
-async fn looks_into(
-    peer: &Peer,
-    config_dir: &Option<PathBuf>,
-    session: &str,
-    handovers: &[String],
-    last_known: Option<&String>,
-) -> Result<Known, RpcError> {
-    let params = json!({"session": session, "config_dir": config_dir, "handovers": handovers,
-        "last_known": last_known});
-    let reply = peer.request("what_it_heard", params).await?;
-    let Some(has) = reply["has"].as_array() else {
-        return Ok(Known::NoSession);
-    };
-    let has = has.iter().filter_map(|name| name.as_str());
-    Ok(Known::Has {
-        handovers: has.map(str::to_owned).collect(),
-        would_show_the_rest: reply["would_show_the_rest"] == true,
-    })
 }
 
 struct StopsIfGivenUp<'a>(Option<(&'a Sidecar, u64)>);

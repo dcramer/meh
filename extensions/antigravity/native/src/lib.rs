@@ -381,7 +381,6 @@ mod tests {
 
     #[test]
     fn sign_of_a_sign_in_notices_token_or_state_file() {
-        use meh_harness::Accounts as _;
         let folder = meh_testing::TestDir::new();
         let cli = folder.join("antigravity-cli");
         std::fs::create_dir_all(&cli).unwrap();
