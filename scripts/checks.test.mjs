@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, cratesHere, extensionsToTest, folderOf, inTree, LINT, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
+import { andWhatUsesThem, changedBy, cratesHere, extensionsToTest, folderOf, inTree, LINT, lintedForAMac, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -67,6 +67,12 @@ test('the Windows app is linted when a crate it is built from changed', () => {
   const tree = 'meh-app v0.1.0 (/one/crates/meh-app)\nmeh-link v0.1.0 (/one/crates/meh-link)\nserde v1.0.0\nmeh-link v0.1.0 (/one/crates/meh-link) (*)';
   assert.deepEqual(inTree(tree, ['mehd', 'meh-link', 'meh-app']), ['meh-link', 'meh-app']);
   assert.deepEqual(inTree(tree, ['mehd', 'meh-phone', 'meh']), []);
+});
+
+test('what a Mac runs is linted for one, but for what only a Mac can build', () => {
+  assert.deepEqual(lintedForAMac(['mehd', 'meh-app', 'meh-link']), ['mehd', 'meh-link']);
+  assert.deepEqual(lintedForAMac(['meh-app', 'meh-phone', 'meh-speech']), []);
+  assert.deepEqual(crates.filter((name) => !lintedForAMac(crates).includes(name)).sort(), ['meh-app', 'meh-phone', 'meh-speech']);
 });
 
 test('mehd is linked for a Mac when what that needs may have changed, or nobody says what did', () => {

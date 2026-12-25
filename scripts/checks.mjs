@@ -239,9 +239,29 @@ async function lintForWindows(crates) {
   else console.log('skipped clippy for Windows, since nothing its app is built from changed');
 }
 
+const ONLY_A_MAC_BUILDS = [APP, 'meh-phone', 'meh-speech'];
+export const lintedForAMac = (crates) => [...crates].filter((name) => !ONLY_A_MAC_BUILDS.includes(name));
+
+async function lintForAMac(crates) {
+  if (process.platform === 'darwin') return;
+  if (!lintedForAMac(crates).length) {
+    console.log('skipped clippy for a Mac, since only a Mac can build what changed');
+    return;
+  }
+  if (!has('zig') || !has('cargo-zigbuild')) {
+    console.log('skipped clippy for a Mac, which needs the tools in mise.toml');
+    return;
+  }
+  const zig = execFileSync('sh', ['-c', 'command -v zig'], { encoding: 'utf8' }).trim();
+  const without = ONLY_A_MAC_BUILDS.flatMap((name) => ['--exclude', name]);
+  const lint = ['cargo-zigbuild', 'clippy', '--locked', '--workspace', ...without, '--all-targets', '--target', 'aarch64-apple-darwin'];
+  await run('clippy for a Mac', lint, { ...REFUSES_WARNINGS, CARGO_ZIGBUILD_ZIG_PATH: zig });
+}
+
 async function buildTests(crates) {
   await run('clippy', LINT.split(' '), REFUSES_WARNINGS);
   await lintForWindows(crates);
+  await lintForAMac(crates);
   await run('tests built', [...NEXTEST, '--no-run']);
 }
 
