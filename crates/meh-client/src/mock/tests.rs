@@ -420,8 +420,13 @@ async fn sample_html_pages_are_about_threads_that_open() {
     assert!(again.page.unwrap().files.is_none());
     let progress = link.ask(panel("own:progress", None)).await.unwrap();
     assert!(progress.page.is_some());
+    let checks = link.ask(panel("own:checks", None)).await.unwrap();
+    let threads = checks.page.unwrap().threads.unwrap();
+    assert_eq!(threads["items"][0]["thread"], json!(thread));
+    assert_ne!(threads["items"][1]["thread"], json!(thread));
     for (extension, of) in [
         ("graph", PageOf::Project { project }),
+        ("own:checks", PageOf::Project { project }),
         ("hours", PageOf::Account),
     ] {
         let its = LookAtPage {

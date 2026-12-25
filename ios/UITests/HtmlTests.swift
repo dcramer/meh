@@ -7,13 +7,17 @@ final class HtmlTests: PhoneTests {
         page(in: phone).buttons.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
     }
 
-    private func opensPanel(_ name: String, look: String? = nil) -> Phone {
+    private func opensPanel(_ name: String, of thread: String = "Fix the session timeout banner", look: String? = nil) -> Phone {
         let phone = Phone(paired: true, look: look, mock: "parts")
-        phone.openThread("Fix the session timeout banner")
+        phone.openThread(thread)
+        showsPanel(name, in: phone)
+        return phone
+    }
+
+    private func showsPanel(_ name: String, in phone: Phone) {
         phone.tap("Overview")
         phone.tap(name)
         phone.see(page(in: phone), "\(name), in HTML")
-        return phone
     }
 
     private func opensPage(_ name: String, look: String? = nil) -> Phone {
@@ -28,6 +32,17 @@ final class HtmlTests: PhoneTests {
     private func drags(_ element: XCUIElement, from: CGVector, by: CGVector) {
         let start = element.coordinate(withNormalizedOffset: from)
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(by), withVelocity: .default, thenHoldForDuration: 0.1)
+    }
+
+    private func pauses(_ phone: Phone, _ why: String, while covers: () -> Void) {
+        let its = page(in: phone).staticTexts.matching(NSPredicate(format: "label MATCHES '(Never paused|Paused .*)'")).firstMatch
+        let before = Int(phone.see(its, "how often the page paused").label.filter(\.isNumber)) ?? 0
+        covers()
+        phone.see(page(in: phone).staticTexts["Paused \(before + 1)"].firstMatch, "that the page paused behind \(why)")
+    }
+
+    private func staysCovered() {
+        Phone.never("the page wasn't covered for long enough") { false }
     }
 
     private func isOnItsSide(_ phone: Phone) -> Bool { phone.window.width > phone.window.height }
@@ -90,6 +105,93 @@ final class HtmlTests: PhoneTests {
         phone.shown(phone.named("Progress"), "the list, one step back from a filter")
     }
 
+    func testAQuestionOfAPageIsANoUnlessYouContinue() {
+        let phone = opensPanel("Checks")
+        let (run, question) = (button("Run the action", in: phone), phone.app.alerts["Run it?"].firstMatch)
+        for (number, name, says) in [(1, "Continue", "done"), (2, "Cancel", "It wasn't confirmed"), (3, "Continue", "done")] {
+            phone.shown(run, "the action's button").tap()
+            phone.see(question.buttons[name].firstMatch, "the question").tap()
+            phone.see(phone.page(saying: "Action \(number): \(says)"), "the answer to \(name)")
+            phone.gone(question, "the question")
+        }
+        let other = phone.see(phone.page(saying: "meh://thread/"), "a link to another thread").label
+        run.tap()
+        phone.see(question, "the question, before another thread opens")
+        XCUIDevice.shared.system.open(URL(string: other)!)
+        let open = Phone.system.buttons["Open"]
+        if Phone.mayCome(open) { open.tap() }
+        phone.gone(question, "the question, with its panel")
+        phone.shoot("html-question-gone")
+        phone.showSidebar()
+        phone.openThread("Fix the session timeout banner")
+        showsPanel("Checks", in: phone)
+        Phone.never("the old question came back") { question.exists }
+        run.tap()
+        phone.see(question.buttons["Continue"].firstMatch, "a new question").tap()
+        phone.see(phone.page(saying: "Action 1: done"), "the new page's answer")
+    }
+
+    func testAPagePausesWhileSomethingCoversIt() {
+        let phone = opensPanel("Checks", of: "Speed up invoice export queries")
+        pauses(phone, "the home screen") {
+            if XCUIDevice.shared.hinge == nil { XCUIDevice.shared.press(.home) } else { Phone.system.activate() }
+            Phone.comes("the app never left the screen") { phone.app.state != .runningForeground }
+            staysCovered()
+            phone.app.activate()
+            phone.isInFront()
+        }
+        guard phone.named("Expand").exists else { return }
+        pauses(phone, "a menu") {
+            phone.tap("More")
+            phone.choice("Model")
+            staysCovered()
+            phone.shoot("html-behind-a-menu")
+            phone.closeTheMenu()
+        }
+        pauses(phone, "a sheet") {
+            phone.tap("Usage")
+            let others = phone.shown(phone.text(saying: "Other profiles"), "the profile's limits")
+            staysCovered()
+            phone.shoot("html-behind-a-sheet")
+            let bottom = phone.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99))
+            others.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: bottom)
+            phone.gone(others, "the limits, once swiped away")
+        }
+    }
+
+    func testAProjectsPagePausesBehindTheSidebar() {
+        let phone = opensPage("Checks")
+        guard !phone.hasColumns else { return }
+        pauses(phone, "the sidebar") {
+            phone.showSidebar()
+            staysCovered()
+            phone.shoot("html-behind-the-sidebar")
+            phone.swipeSidebarAway()
+        }
+    }
+
+    func testOnlyATapOpensAThreadOrALink() {
+        let phone = opensPanel("Checks")
+        phone.see(phone.page(saying: "The thread: It needs a click or a key"), "a thread, without a tap")
+        phone.see(phone.page(saying: "The link: It needs a click or a key"), "a link, without a tap")
+        phone.shoot("html-without-a-tap")
+        XCTAssertEqual(phone.app.state, .runningForeground, "the link opened without a tap")
+
+        button("Open the link", in: phone).tap()
+        Phone.comes("the link never opened") { phone.app.state != .runningForeground }
+        phone.app.activate()
+        phone.isInFront()
+        phone.see(phone.page(saying: "The link opened"), "what the page heard")
+
+        let isBeside = phone.named("Expand").exists
+        if isBeside { phone.tap("Expand") }
+        button("Open the thread", in: phone).tap()
+        phone.shown(phone.named("Message box"), "the messages of the thread you're in")
+        if !isBeside { phone.gone(page(in: phone), "the panel") }
+        XCTAssertFalse(phone.named("Back").exists && !isBeside, "nothing is behind the thread you're in")
+        phone.shoot("html-own-thread")
+    }
+
     func testAnAccountsPageKeepsItsDragsAndItsTitleDoesnt() {
         let phone = opensPage("Busy hours")
         button("Monday, 15:00", in: phone).tap()
@@ -122,6 +224,37 @@ final class HtmlTests: PhoneTests {
         XCTAssertEqual(box.frame.minX, before.minX, accuracy: 2, "the graph is where it was")
         XCTAssertEqual(box.frame.minY, before.minY, accuracy: 2, "the graph is where it was")
         phone.shoot("graph-page-after")
+    }
+
+    func testAProjectsPageStaysWhileThreadsOpenFromPanelsAboveIt() {
+        let phone = opensPage("Graph")
+        let box = button("Cart page", in: phone)
+        phone.rests(box, "a thread, in the graph").tap()
+        let opens = button("Open the thread", in: phone)
+        phone.shown(opens, "its details")
+        drags(page(in: phone), from: CGVector(dx: 0.5, dy: 0.05), by: CGVector(dx: 0, dy: 60))
+        let before = phone.rests(box, "the thread, where you dragged it").frame
+        opens.tap()
+        phone.shown(phone.named("Message box"), "the thread")
+        showsPanel("Graph", in: phone)
+        if phone.named("Expand").exists { phone.tap("Expand") }
+        let other = button("Cart API", in: phone)
+        phone.rests(other, "another thread, in the panel")
+        other.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 30, dy: 30)).tap()
+        phone.shown(opens, "the other thread's details").tap()
+        phone.gone(page(in: phone), "the panel")
+        phone.shown(phone.named("Overview"), "the other thread")
+        phone.shoot("graph-page-other-thread")
+        phone.tap("Back")
+        phone.shown(opens, "the panel, once back")
+        phone.closePanel()
+        phone.shown(phone.named("Message box"), "the first thread")
+        phone.tap("Back")
+        phone.shown(opens, "the project's page, once back")
+        phone.rests(box, "the thread, once back")
+        XCTAssertEqual(box.frame.minX, before.minX, accuracy: 2, "the page is where it was")
+        XCTAssertEqual(box.frame.minY, before.minY, accuracy: 2, "the page is where it was")
+        phone.shoot("graph-page-after-panels")
     }
 
     func testAThreadOpenedFromAPanelsGraphComesBackToIt() {

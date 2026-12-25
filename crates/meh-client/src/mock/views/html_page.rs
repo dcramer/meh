@@ -16,6 +16,9 @@ const API: u32 = 17;
 pub(super) const GRAPH: &str = "graph";
 const PROGRESS: &str = "own:progress";
 const HOURS: &str = "hours";
+const CHECKS: &str = "own:checks";
+const CHECKS_HTML: &str = include_str!("checks/view.html");
+const CHECKS_CODE: &str = include_str!("checks/view.js");
 
 #[derive(Deserialize)]
 struct Sample {
@@ -78,7 +81,24 @@ impl PageLocation {
     }
 }
 
+fn checks(index: &Index, location: PageLocation) -> SampledPage {
+    let threads = location.thread_ids(index).into_iter().take(2);
+    let items: Vec<Value> = threads.map(|id| json!({"thread": id})).collect();
+    SampledPage {
+        place: "panel".to_owned(),
+        html: CHECKS_HTML.into(),
+        code: CHECKS_CODE.into(),
+        data: Value::Null,
+        threads: Some(json!({"items": items, "omitted": 0})),
+        details: Map::new(),
+        clicks: vec![],
+    }
+}
+
 fn page(index: &Index, name: &str, location: PageLocation, now_ms: u64) -> Option<SampledPage> {
+    if name == CHECKS {
+        return Some(checks(index, location));
+    }
     let name = name.trim_start_matches("own:");
     let Sample { files, pages, .. } = SAMPLES.iter().find(|its| its.name == name)?;
     let place = match location {
@@ -151,6 +171,12 @@ pub fn add_pages(index: &mut Index, now_ms: u64) {
         "scopes": {"html": true, "threads": true, "thread_activity": true, "say": true},
     }}});
     super::keeps(index, PROGRESS, &progress);
+    let checks = json!({"name": "checks", "extensions": {"tools.meh": {
+        "api": API, "panel": {"name": "Checks", "icon": "list-checks"},
+        "page": {"name": "Checks", "icon": "list-checks"},
+        "scopes": {"html": true, "threads": true, "thread_activity": true, "say": true},
+    }}});
+    super::keeps(index, CHECKS, &checks);
     let hours = json!({"name": HOURS, "extensions": {"tools.meh": {
         "api": API, "name": "Acme", "icon": "box",
         "page": {"name": "Busy hours", "icon": "calendar", "of": "account"},
