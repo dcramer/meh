@@ -300,6 +300,7 @@ impl Shell {
             weight,
             cx,
         )
+        .max_w_full()
         .when(self.waits_in_view(cx), |button| button.opacity(0.6))
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
@@ -416,7 +417,7 @@ impl Shell {
                     div()
                         .map(|detail| match is_a_place {
                             true => detail.flex_1().min_w_0().text_right().truncate(),
-                            false => detail.flex_none(),
+                            false => detail.flex_none().max_w(relative(0.5)).truncate(),
                         })
                         .text_color(look.faint)
                         .text_size(px(12.))
@@ -513,6 +514,7 @@ pub(super) fn nothing(title: &str, text: &str, cx: &App) -> Div {
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
+                .text_center()
                 .child(title.to_owned()),
         )
         .children((!text.is_empty()).then(|| ui::quiet(text.to_owned(), cx).text_center()))
