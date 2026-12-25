@@ -173,7 +173,7 @@ impl Actor {
                 CloseOutcome::Closed | CloseOutcome::NotFound => {
                     self.catch_up().await;
                     if !self.summary.as_stored().running && self.unsaved.is_none() {
-                        self.detach_agent(Change::default());
+                        self.detach_agent();
                     }
                     return self.look_soon(false);
                 }
@@ -309,7 +309,7 @@ impl Actor {
         let so_far = match so_far {
             Ok(so_far) => so_far.flatten(),
             Err(error) => {
-                self.leave_the_new_one();
+                self.process.leave();
                 return self.fail_turn_start(&error.to_string());
             }
         };
@@ -317,7 +317,7 @@ impl Actor {
         local.wakes += u32::from(is_counted);
         if !self.record_turn_handover(&mut local, &batch, so_far.is_some(), &handover) {
             if is_new {
-                self.leave_the_new_one();
+                self.process.leave();
             }
             return;
         }
@@ -366,7 +366,7 @@ impl Actor {
             let mut change = requeue_handover_and_withdraw_history(&handover);
             change.local = Some(before);
             self.happened(change);
-            self.detach_agent(Change::default());
+            self.detach_agent();
             if !self.has_a_newer_sign_in() {
                 self.start_unheard();
             }
@@ -377,10 +377,10 @@ impl Actor {
             change.local = Some(before);
             self.happened(change);
             self.look_soon(false);
-            return self.detach_agent(Change::default());
+            return self.detach_agent();
         }
         if is_new {
-            self.leave_the_new_one();
+            self.process.leave();
         }
         let mut change = Change {
             local: Some(before),
@@ -436,10 +436,6 @@ impl Actor {
         local.withdraws = self.would_withdraw(batch, handover);
         change.local = Some(local.clone());
         self.record_handover(change, ids, handover)
-    }
-
-    fn leave_the_new_one(&mut self) {
-        self.process.leave();
     }
 
     fn start_agent(&mut self, batch: &DeliveryBatch) {

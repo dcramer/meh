@@ -68,11 +68,6 @@ use tokio::{
 };
 use writing::{Unsaved, failed, stopped};
 
-struct AnsweredBy {
-    device: DeviceId,
-    from: Option<Sender>,
-}
-
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 const MINUTE_MS: u64 = 60 * 1000;
 pub(crate) const WRITE_AGAIN: Duration = Duration::from_secs(5);
@@ -205,7 +200,7 @@ type WaitingForSlot = Pin<Box<dyn Future<Output = Slot> + Send>>;
 struct WaitingSaved {
     run_id: RunId,
     seq: u64,
-    done: oneshot::Sender<()>,
+    reply: oneshot::Sender<Result<()>>,
 }
 
 struct Reconcile {
@@ -325,7 +320,7 @@ impl Actor {
         let mut remaining = vec![];
         for waiting in std::mem::take(&mut self.waiting_saved) {
             if self.has_saved(&waiting.run_id, waiting.seq) {
-                let _ = waiting.done.send(());
+                let _ = waiting.reply.send(Ok(()));
             } else {
                 remaining.push(waiting);
             }
@@ -402,14 +397,13 @@ impl Actor {
                         self.settling.push(reply);
                         continue;
                     }
-                    if let Command::WaitSaved { run_id, seq, done } = command {
+                    if let Command::WaitSaved { run_id, seq } = command {
                         self.catch_up().await;
                         if self.has_saved(&run_id, seq) {
-                            let _ = done.send(());
+                            let _ = reply.send(Ok(()));
                         } else {
-                            self.waiting_saved.push(WaitingSaved { run_id, seq, done });
+                            self.waiting_saved.push(WaitingSaved { run_id, seq, reply });
                         }
-                        let _ = reply.send(Ok(()));
                         continue;
                     }
                     if matches!(command, Command::Detach) {
@@ -613,8 +607,7 @@ impl Actor {
                 from,
                 splits_off,
             } => {
-                let by = AnsweredBy { device, from };
-                self.hear_the_answer(question, answer, by, splits_off)
+                self.hear_the_answer(question, answer, device, from, splits_off)
                     .await?
             }
             Command::DismissQuestion(question) => self.dismiss(question).await?,
@@ -1051,7 +1044,8 @@ impl Actor {
         &mut self,
         question: QuestionId,
         answer: String,
-        AnsweredBy { device, from }: AnsweredBy,
+        device: DeviceId,
+        from: Option<Sender>,
         splits_off: Option<EventKind>,
     ) -> Result<()> {
         if self.summary.question != Some(question) {
@@ -1463,7 +1457,7 @@ impl Actor {
             let change = requeue_handover_and_withdraw_history(&handover);
             self.happened(change);
             self.look_soon(false);
-            return self.detach_agent(Change::default());
+            return self.detach_agent();
         }
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::Failed);

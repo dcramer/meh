@@ -4,7 +4,7 @@ use crate::{
     install::Program,
     runner::{
         AttachedSession, Capabilities, CloseOutcome, CloseWhen, InterruptOutcome, ProgramMatch,
-        RunId, Runtime, Session, SessionOutput, StartResult, StartedSession,
+        RunId, Runtime, Session, SessionOutput, StartResult,
     },
 };
 use meh_link::release::Version;
@@ -25,17 +25,8 @@ pub(super) struct Started {
 }
 
 enum PreparedStart {
-    Started(Box<Underway>),
+    Started(Box<Runs>),
     NotSignedIn,
-}
-
-struct Underway {
-    started: StartedSession,
-    harness: Harness,
-    program_version: Option<Version>,
-    program_match: Option<ProgramMatch>,
-    paid_with: Option<String>,
-    hold: Option<Program>,
 }
 
 #[derive(Default)]
@@ -106,13 +97,21 @@ async fn start_one(
     let (thread, harness, program_version) = (spec.thread, spec.harness, spec.program.version);
     let paid_with = spec.paid_with.clone();
     match runtime.start_session(*spec, program_match.clone()).await {
-        Ok(StartResult::Started(started)) => Ok(PreparedStart::Started(Box::new(Underway {
-            started,
+        Ok(StartResult::Started(started)) => Ok(PreparedStart::Started(Box::new(Runs {
+            run_id: started.run_id,
+            runner_id: started.runner_id,
+            session: started.session,
+            session_id: started.id,
+            capabilities: started.capabilities,
             harness,
             program_version,
             program_match,
             paid_with,
-            hold,
+            _hold: hold,
+            outputs: started.outputs,
+            fresh: None,
+            counted: None,
+            has_ended: false,
         }))),
         Ok(StartResult::NotSignedIn) => Ok(PreparedStart::NotSignedIn),
         Ok(StartResult::SessionGone) => match resume {
@@ -259,40 +258,10 @@ impl Process {
         self.state = State::Starting(Box::pin(starting.in_current_span()));
     }
 
-    fn is_there(&mut self, its: Underway, starts_over: bool) {
-        let Underway {
-            started,
-            harness,
-            program_version,
-            program_match,
-            paid_with,
-            hold,
-        } = its;
-        let StartedSession {
-            run_id,
-            runner_id,
-            session,
-            id,
-            capabilities,
-            outputs,
-        } = started;
-        self.says_when_blocked = capabilities.says_when_blocked;
-        self.state = State::Runs(Box::new(Runs {
-            run_id,
-            runner_id,
-            session,
-            session_id: id,
-            capabilities,
-            harness,
-            program_version,
-            program_match,
-            paid_with,
-            _hold: hold,
-            outputs,
-            fresh: Some(Fresh { starts_over }),
-            counted: None,
-            has_ended: false,
-        }));
+    fn is_there(&mut self, mut its: Box<Runs>, starts_over: bool) {
+        its.fresh = Some(Fresh { starts_over });
+        self.says_when_blocked = its.capabilities.says_when_blocked;
+        self.state = State::Runs(its);
     }
 
     pub(super) fn is_told_the_first(&mut self, counted: UsageTotals) {
@@ -438,7 +407,7 @@ impl Actor {
             Ok(Started {
                 outcome: PreparedStart::Started(its),
                 starts_over,
-            }) => self.process.is_there(*its, starts_over),
+            }) => self.process.is_there(its, starts_over),
             Err(error) => {
                 meh_telemetry::report!(
                     error,

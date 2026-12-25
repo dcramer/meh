@@ -49,7 +49,6 @@ impl Entry {
 struct Record {
     entries: Vec<Entry>,
     plan: Option<String>,
-    not_heard: Vec<u64>,
     is_started_by_a_thread: bool,
 }
 
@@ -187,10 +186,8 @@ impl Actor {
 
     pub(super) fn so_far(&self, batch: &DeliveryBatch) -> Result<Option<String>> {
         let store = &self.shared.store;
-        let mut record = Record {
-            not_heard: store.with(|store| store.lines_not_heard(self.thread))?,
-            ..Record::default()
-        };
+        let not_heard = store.with(|store| store.lines_not_heard(self.thread))?;
+        let mut record = Record::default();
         let mut after = 0;
         loop {
             let page = self
@@ -199,7 +196,7 @@ impl Actor {
             let Some(last) = page.last() else { break };
             after = last.seq;
             for event in page {
-                if !record.not_heard.contains(&event.seq) {
+                if !not_heard.contains(&event.seq) {
                     self.recall(&mut record, event.seq, event.kind);
                 }
             }

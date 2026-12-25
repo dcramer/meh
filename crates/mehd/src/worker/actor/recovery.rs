@@ -113,10 +113,10 @@ impl Actor {
         self.wake_waiting_saved();
     }
 
-    pub(super) fn detach_agent(&mut self, mut change: Change) {
+    pub(super) fn detach_agent(&mut self) {
         let mut local = self.next_local();
         self.clear_agent_state(&mut local);
-        change.and(self.record_lost_background_work(CutOff::Agent, false));
+        let mut change = self.record_lost_background_work(CutOff::Agent, false);
         change.local = Some(local);
         self.happened(change);
     }

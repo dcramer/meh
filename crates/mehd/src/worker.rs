@@ -370,7 +370,6 @@ enum Command {
     WaitSaved {
         run_id: RunId,
         seq: u64,
-        done: oneshot::Sender<()>,
     },
     Pin(bool),
     Read(u64),
@@ -681,12 +680,7 @@ impl Worker {
         catalog: Arc<dyn Catalog>,
         runtime: Arc<dyn Runtime>,
     ) -> Result<Self> {
-        let most = store.setting(MOST_TURNS)?;
-        let limits = Limits {
-            turns: turns_here(most),
-            ..Limits::default()
-        };
-        Self::start_with(store, catalog, runtime, limits)
+        Self::start_attached(store, catalog, runtime, Attached::default())
     }
 
     pub fn start_with(
@@ -916,42 +910,31 @@ impl Worker {
         threads.all_here().cloned().collect()
     }
 
-    pub async fn stop(&self) {
-        let mut stopping = vec![];
+    async fn end_all(&self, command: fn() -> Command) {
+        let mut ending = vec![];
         for thread in self.ends() {
             let (reply, wait) = oneshot::channel();
-            let _ = thread.send((Command::Quit, reply));
-            stopping.push(wait);
+            let _ = thread.send((command(), reply));
+            ending.push(wait);
         }
-        for wait in stopping {
+        for wait in ending {
             let _ = wait.await;
         }
     }
 
+    pub async fn stop(&self) {
+        self.end_all(|| Command::Quit).await;
+    }
+
     pub async fn detach(&self) {
-        let mut detaching = vec![];
-        for thread in self.ends() {
-            let (reply, wait) = oneshot::channel();
-            let _ = thread.send((Command::Detach, reply));
-            detaching.push(wait);
-        }
-        for wait in detaching {
-            let _ = wait.await;
-        }
+        self.end_all(|| Command::Detach).await;
     }
 
     pub async fn wait_saved(&self, thread: ThreadId, run_id: RunId, seq: u64) {
         if seq == 0 {
             return;
         }
-        let (done, wait) = oneshot::channel();
-        if self
-            .ask(thread, Command::WaitSaved { run_id, seq, done })
-            .await
-            .is_ok()
-        {
-            let _ = wait.await;
-        }
+        let _ = self.ask(thread, Command::WaitSaved { run_id, seq }).await;
     }
 
     pub fn tool_call_answer(
@@ -1241,7 +1224,6 @@ impl Worker {
     }
 
     pub async fn create(&self, new: NewThread) -> Result<ThreadId> {
-        validate_initial_message(&new.content, new.device.is_some())?;
         let only = self.only_start(new.id).await;
         self.create_alone(new, &only).await
     }
@@ -1346,7 +1328,6 @@ impl Worker {
         let first = [kind].into_iter().chain(noted(new.notes));
         let first = first.chain(new.not_fetched.map(didnt_fetch)).chain([said]);
         let (project, first) = (new.project, first.collect());
-        let store = &self.shared.store;
         let written = store.with(|store| store.create(thread, project, now_ms(), first, &local))?;
         for event in written.events {
             self.shared.media.were_saved(thread, &event.kind);
@@ -1909,12 +1890,7 @@ impl Worker {
             }
             for by in summary.notes.into_keys().filter(|by| is_gone(by)) {
                 let note = serde_json::Value::Null;
-                let forget = Command::Record {
-                    kind: EventKind::Noted { by, note },
-                    auto_wait: None,
-                    tool_call: None,
-                };
-                self.ask(thread, forget).await?;
+                self.record(thread, EventKind::Noted { by, note }).await?;
             }
         }
         Ok(())

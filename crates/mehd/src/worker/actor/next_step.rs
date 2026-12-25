@@ -1,6 +1,6 @@
 use super::{Actor, writing::stopped};
 use crate::store::{
-    Change, Local, StoreError,
+    Local, StoreError,
     inbox::{Item, may_be_in_a_session},
 };
 use meh_thread::{Account, DeliveryState, NextStep, RunnerState, ThreadInput, decide};
@@ -189,7 +189,7 @@ impl Actor {
             return self.handle_startup_exit(None);
         }
         if !self.summary.as_stored().running && !self.process.has_said_more() {
-            self.detach_agent(Change::default());
+            self.detach_agent();
             self.look_soon(false);
         }
     }
