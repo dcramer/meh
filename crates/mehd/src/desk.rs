@@ -34,6 +34,7 @@ mod reporting;
 mod repos;
 mod sandboxes;
 mod serving;
+mod settings;
 mod signing_in;
 pub mod skills;
 mod starting;
@@ -50,11 +51,10 @@ use crate::{
     connectors::Connectors,
     harness::{Described, has_an_adapter},
     home::Home,
-    log_error,
     one_at_a_time::OneAtATime,
     processes::Environment,
     proxy::Proxy,
-    repository::{self, Toward},
+    repository::Toward,
     runner::{Runtime, ServerInventory},
     search_path,
     update::Updates,
@@ -71,13 +71,9 @@ use folders::Folders;
 use hardware::OwnHardware;
 pub use janitor::Tried;
 use lending::{Keys, Lending};
-use meh_link::{
-    api::{KnownProject, Report, order},
-    load::Load,
-    shared::{Profile, State},
-};
+use meh_link::{api::order, load::Load};
 use meh_proto::{
-    id::{DeviceId, ParcelId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, ParcelId, ProfileId, ThreadId},
     profile::Harness,
     readable::WithLater,
 };
@@ -85,6 +81,7 @@ pub use prs::Opened;
 use reporting::Reporting;
 pub use reporting::{Refused, Session};
 use repos::{Checkouts, Repos};
+use settings::Settings;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -96,7 +93,6 @@ use trying::Trials;
 pub use waits::On;
 
 pub const NO_GATEWAY: &str = "this device has no gateway";
-const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
@@ -142,15 +138,11 @@ struct Inner {
 }
 
 struct Held {
-    state: State,
-    has_heard_the_state: bool,
+    settings: Settings,
     about: About,
     folders: Folders,
     load: Option<Load>,
     checkouts: Checkouts,
-    known: BTreeMap<ProjectId, KnownProject>,
-    known_profiles: WithLater<BTreeMap<ProfileId, Profile>>,
-    listed_profiles: BTreeSet<ProfileId>,
     places: WithLater<Vec<Place>>,
     asked: Option<BTreeSet<Harness>>,
     models: Option<models::Models>,
@@ -162,21 +154,6 @@ struct Held {
     checking: BTreeSet<u64>,
     refused_in_sandboxes: BTreeSet<ProfileId>,
     described: Described,
-}
-
-impl Held {
-    fn knows(&self, project: ProjectId) -> Option<KnownProject> {
-        self.known.get(&project).cloned().or_else(|| {
-            let path = self.checkouts.of(project)?;
-            let is_folder = self.state.is_folder(project) || !path.join(".git").exists();
-            Some(KnownProject {
-                name: path.file_name()?.to_string_lossy().into_owned(),
-                remote: (!is_folder).then(|| repository::remote(path)).flatten(),
-                is_for_chats: false,
-                is_folder,
-            })
-        })
-    }
 }
 
 impl Desk {
@@ -215,17 +192,13 @@ impl Desk {
         let clones_to = clones::shown(&repos::clones_folder(&worker, &home)?, &user);
         let here = Here::load(&worker)?;
         let (own_hardware, hardware) = OwnHardware::first_look();
-        let (state, checkouts) = (State::default(), Checkouts::load(&worker)?);
+        let checkouts = Checkouts::load(&worker)?;
         let held = Mutex::new(Held {
             folders: Folders::new(),
-            state,
-            has_heard_the_state: false,
+            settings: Settings::load(&worker)?,
             about: About::first(&home, hardware, clones_to, here.there()),
             load: None,
             checkouts,
-            known: worker.setting("projects")?,
-            known_profiles: worker.setting(KNOWN_PROFILES)?,
-            listed_profiles: BTreeSet::new(),
             places,
             asked: None,
             models: None,
@@ -330,175 +303,6 @@ impl Desk {
         self.0.proxy.attach(servers);
     }
 
-    pub fn state(&self) -> State {
-        self.0.held.lock().unwrap().state.clone()
-    }
-
-    pub fn knows_whats_used(&self) -> bool {
-        self.0.held.lock().unwrap().has_heard_the_state
-    }
-
-    pub fn heard_state(&self) -> Option<State> {
-        let held = self.0.held.lock().unwrap();
-        held.has_heard_the_state.then(|| held.state.clone())
-    }
-
-    fn follow_projects(&self, held: &mut Held) -> Result<Vec<ProjectId>, WorkerError> {
-        let its_projects = self.0.worker.projects()?;
-        let mut known = held.known.clone();
-        let mut moved = vec![];
-        for (id, project) in &held.state.projects {
-            let its = KnownProject {
-                name: project.name.clone(),
-                remote: project.remote.clone(),
-                is_for_chats: project.is_for_chats,
-                is_folder: project.is_folder,
-            };
-            known.insert(*id, its);
-        }
-        for id in its_projects {
-            if held.state.projects.contains_key(&id) {
-                continue;
-            }
-            let Some(remote) = held.knows(id).and_then(|project| project.remote) else {
-                continue;
-            };
-            let Some(to) = held.state.project_at(&remote) else {
-                continue;
-            };
-            self.0.worker.move_threads(id, to)?;
-            known.remove(&id);
-            held.checkouts.go_with(id, to, &self.0.worker)?;
-            moved.push(to);
-        }
-        if known != held.known {
-            self.0.worker.set_setting("projects", &known)?;
-            held.known = known;
-        }
-        Ok(moved)
-    }
-
-    fn show_moved(&self, projects: &[ProjectId]) -> Result<(), WorkerError> {
-        if projects.is_empty() {
-            return Ok(());
-        }
-        for (thread, (project, summary)) in self.0.worker.all()? {
-            if projects.contains(&project) {
-                let summary = Box::new(summary);
-                self.report(Report::Thread {
-                    thread,
-                    project,
-                    summary,
-                });
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn set_state(&self, state: State) {
-        let mut held = self.0.held.lock().unwrap();
-        if let Some(own) = state.devices.get(&self.0.own) {
-            self.0.worker.set_name(own.name.clone());
-            let set = self.0.worker.set_most_turns(own.most_turns);
-            log_error("couldn't save how many turns run at once", set);
-        }
-        let set = self.0.worker.set_advanced(state.advanced);
-        log_error("couldn't save the advanced settings", set);
-        state.apply_to_reports();
-        if (&state.diagnostics, state.install) != (&held.state.diagnostics, held.state.install) {
-            let saved = meh_link::reporting::save(&self.0.home.0, &state);
-            log_error("couldn't save the diagnostics setting", saved);
-        }
-        let (off, gone) = self.profiles_off(&state, &held);
-        self.catalog().forget_keys(&gone);
-        self.forgets_sign_ins_of_another_company(&held, &state);
-        let mut known = held.known_profiles.clone();
-        known.retain(|id, _| !held.listed_profiles.contains(id));
-        held.listed_profiles = state.profiles.keys().copied().collect();
-        known.extend(state.profiles.clone().into_known());
-        if known != held.known_profiles {
-            let saved = self.0.worker.set_setting(KNOWN_PROFILES, &known);
-            log_error("couldn't save which profiles there are", saved);
-            held.known_profiles = known;
-        }
-        self.0.worker.agents_are_off(off);
-        self.follow_skills(&state);
-        self.0.here.forget_whats_off(&state);
-        let github_is_off = state.github_is_off();
-        let fixes_itself = state.fixes_pull_requests();
-        let set = self.0.worker.set_fixes_itself(fixes_itself);
-        log_error("couldn't save if pull requests are fixed", set);
-        let fixes_itself = Some(fixes_itself);
-        let own = self.own();
-        if state.uses_sandboxes_on(own) && !held.state.uses_sandboxes_on(own) {
-            self.0.began_to_use_sandboxes.notify_one();
-        }
-        held.described = self.described(&state);
-        self.catalog().hears_of_agents(held.described.clone());
-        self.makes_places_for_added_agents(&mut held);
-        held.state = state;
-        held.has_heard_the_state = true;
-        let moved = log_error(
-            "couldn't follow where projects went",
-            self.follow_projects(&mut held),
-        );
-        self.takes_sign_ins_for_sandboxes(&mut held);
-        self.forgets_sign_ins_for_sandboxes(&held);
-        self.match_up(&mut held);
-        self.0.agents.notify_one();
-        self.0
-            .github_is_off
-            .send_if_modified(|is_off| std::mem::replace(is_off, github_is_off) != github_is_off);
-        self.0
-            .fixes_itself
-            .send_if_modified(|its| std::mem::replace(its, fixes_itself) != fixes_itself);
-        let missing: Vec<_> = held
-            .state
-            .projects
-            .iter()
-            .filter(|(id, _)| held.checkouts.of(**id).is_none())
-            .filter_map(|(id, project)| Some((*id, project.remote.clone()?)))
-            .collect();
-        drop(held);
-        log_error(
-            "couldn't say where threads went",
-            self.show_moved(&moved.unwrap_or_default()),
-        );
-        self.forgets_removed_servers();
-        self.0.proxy.end_replaced_extensions(self);
-        self.0.here.changed.notify_one();
-        self.tell_connectors();
-        self.describe_what_was_saved();
-        if missing.is_empty() {
-            return;
-        }
-        let desk = self.clone();
-        meh_telemetry::blocking(move || {
-            log_error(
-                "couldn't look for missing projects",
-                desk.look_for(&missing),
-            )
-        });
-    }
-
-    fn profiles_off(
-        &self,
-        state: &State,
-        held: &Held,
-    ) -> (BTreeSet<ProfileId>, BTreeSet<ProfileId>) {
-        let mut all = self.0.worker.profiles_in_use();
-        all.extend(held.known_profiles.keys());
-        all.extend(state.profiles.keys());
-        let mut gone = all.clone();
-        gone.retain(|id| match held.known_profiles.get(id) {
-            _ if state.has_profile(*id) || held.known_profiles.is_from_later(id) => false,
-            Some(its) => its.account.is_shared() || held.listed_profiles.contains(id),
-            None => self.0.worker.agent_is_off(*id),
-        });
-        all.retain(|id| gone.contains(id) || !state.is_on(*id));
-        (all, gone)
-    }
-
     pub fn proxy(&self) -> &Proxy {
         &self.0.proxy
     }
@@ -522,12 +326,10 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::no_agents;
     use meh_proto::{
         content::Block,
         event::ModelChoice,
         id::{ProfileId, ProjectId},
-        profile::{Account, Harness},
     };
 
     pub(super) async fn with_a_thread(desk: &Desk, folder: &meh_testing::Folder) -> ThreadId {
@@ -558,41 +360,5 @@ mod tests {
         desk.worker().hold_turns();
         desk.worker().create(new).await.unwrap();
         thread
-    }
-
-    #[tokio::test]
-    async fn a_removed_profile_stops_its_threads_but_not_one_the_gateway_hasnt_heard_of() {
-        let folder = meh_testing::Folder::new();
-        let desk = no_agents::desk(&folder);
-        let thread = with_a_thread(&desk, &folder).await;
-        let its = desk.worker().summary(thread).unwrap().profile;
-        let own = Account::Subscription {
-            email: None,
-            plan: None,
-            organization: None,
-        };
-        for (account, is_claimed) in [(own, true), (Account::key("sk-one-4f2a"), false)] {
-            let mut with_it = State::default();
-            let profile = Profile {
-                name: "Mine".into(),
-                harness: Harness::Codex,
-                account,
-                group: None,
-            };
-            with_it.profiles.insert(its, profile);
-            desk.set_state(with_it.clone());
-            assert!(!desk.worker().agent_is_off(its));
-
-            let _another_gateway = desk.open(None).await;
-            desk.set_state(State::default());
-            assert_eq!(desk.worker().agent_is_off(its), !is_claimed);
-
-            desk.set_state(with_it);
-            assert!(!desk.worker().agent_is_off(its));
-            for _ in 0..2 {
-                desk.set_state(State::default());
-                assert!(desk.worker().agent_is_off(its));
-            }
-        }
     }
 }

@@ -79,9 +79,9 @@ impl Desk {
 
     fn all_on_this_device(&self) -> Vec<Serving> {
         let held = self.0.held.lock().unwrap();
-        let connectors = held.state.connectors.iter();
+        let connectors = held.settings.state().connectors.iter();
         let connectors = connectors.map(|(id, connector)| Serving::connector(*id, connector));
-        let extensions = self.extensions(&held.state);
+        let extensions = self.extensions(held.settings.state());
         let tried = self.0.trials.all_serving();
         connectors
             .filter(|serving| !serving.is_a_service())

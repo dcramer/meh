@@ -20,7 +20,7 @@ impl Desk {
     }
 
     pub(super) fn say_models(&self, held: &mut Held) {
-        if !held.has_heard_the_state {
+        if !held.settings.have_been_heard() {
             return;
         }
         let listed = |(id, profile)| Some((id, models_of(held, profile)?));
@@ -33,9 +33,14 @@ impl Desk {
 
     fn signed_in_here<'a>(&self, held: &'a Held) -> impl Iterator<Item = (ProfileId, &'a Profile)> {
         let own = self.0.own;
-        let all = held.state.profiles.iter().map(|(id, its)| (*id, its));
+        let all = held
+            .settings
+            .state()
+            .profiles
+            .iter()
+            .map(|(id, its)| (*id, its));
         all.filter(move |(id, profile)| {
-            !profile.account.is_shared() && place::could_use(&held.state, own, *id)
+            !profile.account.is_shared() && place::could_use(held.settings.state(), own, *id)
         })
     }
 
@@ -45,7 +50,7 @@ impl Desk {
             let may_ask = self.may_ask(&held, profile.harness)
                 && !self.is_refused(&held, id, profile)
                 && self
-                    .sign_in(&held.state, &held.places, id, profile)
+                    .sign_in(held.settings.state(), &held.places, id, profile)
                     .is_some();
             let said = models_of(&held, profile);
             may_ask && said.is_none_or(|said| said.agent != self.version_of(profile.harness))
@@ -59,7 +64,9 @@ impl Desk {
     pub async fn look_for_models_of(&self, only: &BTreeSet<ProfileId>) {
         let places = {
             let held = self.0.held.lock().unwrap();
-            let profiles = only.iter().filter_map(|id| held.state.profiles.get(id));
+            let profiles = only
+                .iter()
+                .filter_map(|id| held.settings.state().profiles.get(id));
             let profiles: Vec<_> = profiles.filter(|its| !its.account.is_shared()).collect();
             let is_asked = |place: &&Place| profiles.iter().any(|its| place.is_for(its));
             held.places.iter().filter(is_asked).cloned().collect()

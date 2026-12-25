@@ -152,13 +152,14 @@ impl Desk {
                 .all()
                 .iter()
                 .filter(|(_, path)| is_there(path));
-            let project = its.find_map(|(id, _)| held.state.projects.get(id));
+            let project = its.find_map(|(id, _)| held.settings.state().projects.get(id));
             known.repository.remote = project.and_then(|project| project.remote.clone());
         }
         for known in &mut all {
             let mut its = held.checkouts.all().iter();
             let its = its.find(|(id, path)| {
-                **path == Path::new(&known.repository.path) && held.state.projects.contains_key(id)
+                **path == Path::new(&known.repository.path)
+                    && held.settings.state().projects.contains_key(id)
             });
             known.repository.used_for = its.map(|(id, _)| *id);
         }

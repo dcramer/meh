@@ -74,7 +74,7 @@ impl Desk {
     }
 
     pub(super) fn signed_in_for_sandboxes(&self, held: &Held) -> BTreeSet<ProfileId> {
-        let all = held.state.profiles.iter();
+        let all = held.settings.state().profiles.iter();
         let is_kept = |id: ProfileId, profile: &Profile| {
             let file = self.kept_for_sandboxes(&held.described, id, profile);
             file.is_some_and(|file| file.symlink_metadata().is_ok_and(|its| its.is_file()))
@@ -132,7 +132,7 @@ impl Desk {
                 .file_name()
                 .to_str()
                 .and_then(|name| name.parse().ok());
-            let is_known = |id: ProfileId| held.state.has_profile(id);
+            let is_known = |id: ProfileId| held.settings.state().has_profile(id);
             let path = entry.path();
             let mut all = held.signing_in.iter();
             let is_left = || !all.any(|its| its.is_under_way_in(&path));
@@ -146,7 +146,7 @@ impl Desk {
     pub(super) fn forgets_sign_ins_of_another_company(&self, held: &Held, state: &State) {
         for (id, now) in &state.profiles {
             let is_the_same = |before: &Profile| before.account.is_exactly(&now.account);
-            let was = held.known_profiles.get(id);
+            let was = held.settings.known_profiles().get(id);
             if has_an_adapter(now.harness) && !was.is_none_or(is_the_same) {
                 let folder = self.0.home.sign_ins_of_sandboxes().join(id.to_string());
                 let emptied = match leaves_only(&folder, None) {

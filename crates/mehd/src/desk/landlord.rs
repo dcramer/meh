@@ -27,8 +27,8 @@ const NOT_STARTED: &str = "meh is still starting";
 impl Desk {
     pub(super) fn gets_to_its_models(&self, id: ProfileId) -> Result<GetsToItsModels, String> {
         let held = self.0.held.lock().unwrap();
-        let profile = held.state.profile(id)?;
-        let provider = provider_of(&held.state, &profile.account);
+        let profile = held.settings.state().profile(id)?;
+        let provider = provider_of(held.settings.state(), &profile.account);
         let described = &held.described;
         let its =
             described.gets_to_its_models(profile.harness, &profile.account, provider.as_ref());
@@ -76,7 +76,16 @@ impl Desk {
     }
 
     fn model_key(&self, id: ProfileId) -> Result<String, String> {
-        let profile = self.0.held.lock().unwrap().state.profiles.get(&id).cloned();
+        let profile = self
+            .0
+            .held
+            .lock()
+            .unwrap()
+            .settings
+            .state()
+            .profiles
+            .get(&id)
+            .cloned();
         let key = profile.and_then(|profile| self.lent_to(id, &profile));
         key.ok_or_else(|| "this device has no sign-in for that profile".to_owned())
     }

@@ -134,10 +134,11 @@ impl Desk {
     pub(super) fn project_folders(&self, held: &Held) -> BTreeMap<ProjectId, ProjectFolder> {
         let clones = log_error("couldn't read where repos are cloned", self.clones_folder());
         let its = held.checkouts.all().iter();
-        let its = its.filter(|(id, path)| held.state.projects.contains_key(id) && path.is_dir());
+        let its = its
+            .filter(|(id, path)| held.settings.state().projects.contains_key(id) && path.is_dir());
         let own = self.0.home.repositories();
         let its = its.map(|(id, path)| {
-            let is_folder = held.state.is_folder(*id);
+            let is_folder = held.settings.state().is_folder(*id);
             let is_with_clones =
                 !is_folder && clones.as_ref().is_some_and(|clones| is_in(path, clones));
             let chosen = clones.as_ref().filter(|clones| **clones != own);
@@ -153,11 +154,11 @@ impl Desk {
     }
 
     pub(super) fn failed_setups(&self, held: &Held) -> BTreeMap<ProjectId, FailedSetup> {
-        if !held.has_heard_the_state {
+        if !held.settings.have_been_heard() {
             return held.about.now().projects.setups_failed.clone();
         }
         let still_has = |project, script: &str| {
-            let its = held.state.projects.get(&project);
+            let its = held.settings.state().projects.get(&project);
             its.is_some_and(|its| its.setup.script.as_deref() == Some(script))
         };
         let failed = self.0.worker.failed_setups(still_has);
@@ -210,8 +211,8 @@ impl Desk {
         let held = self.0.held.lock().unwrap();
         let its = held.checkouts.all().iter();
         let its = its.filter(|(id, path)| {
-            held.state.projects.contains_key(id)
-                && !held.state.is_folder(**id)
+            held.settings.state().projects.contains_key(id)
+                && !held.settings.state().is_folder(**id)
                 && path.is_dir()
                 && is_in(path, folder)
         });
@@ -328,7 +329,12 @@ impl Desk {
 
     fn name_and_remote(&self, project: ProjectId) -> Result<(String, Option<String>), String> {
         let held = self.0.held.lock().unwrap();
-        let project = held.state.projects.get(&project).ok_or("no such project")?;
+        let project = held
+            .settings
+            .state()
+            .projects
+            .get(&project)
+            .ok_or("no such project")?;
         Ok((project.name.clone(), project.remote.clone()))
     }
 
@@ -362,7 +368,12 @@ impl Desk {
 
     pub(super) fn known_checkout(&self, project: ProjectId) -> Result<Option<PathBuf>, String> {
         let held = self.0.held.lock().unwrap();
-        let known = held.state.projects.get(&project).ok_or("no such project")?;
+        let known = held
+            .settings
+            .state()
+            .projects
+            .get(&project)
+            .ok_or("no such project")?;
         match held.checkouts.of(project) {
             Some(path) if !path.is_dir() => Err(format!(
                 "{} isn't at {} anymore",
@@ -542,7 +553,7 @@ impl Desk {
         let name = top.file_name().unwrap_or(top.as_os_str());
         let name = name.to_string_lossy().into_owned();
         let held = self.0.held.lock().unwrap();
-        let is_live = |id: &ProjectId| held.state.projects.contains_key(id);
+        let is_live = |id: &ProjectId| held.settings.state().projects.contains_key(id);
         let mut checkouts = held.checkouts.all().iter();
         let used_for = checkouts.find(|(id, path)| **path == top && is_live(id));
         Ok(SeenFolder {

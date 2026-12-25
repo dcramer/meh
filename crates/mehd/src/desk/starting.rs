@@ -192,7 +192,7 @@ impl Desk {
 
     fn may_run(&self, project: &Project) -> Result<(), String> {
         let held = self.0.held.lock().unwrap();
-        let own = held.state.devices.get(&self.0.own);
+        let own = held.settings.state().devices.get(&self.0.own);
         place::may_run(own.ok_or("this device was removed")?, project)
     }
 

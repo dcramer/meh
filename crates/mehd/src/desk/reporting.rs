@@ -145,7 +145,7 @@ impl Desk {
         let is_signed_in_here = |profile: &Profile| {
             !profile.account.is_shared() && held.places.iter().any(|place| place.is_for(profile))
         };
-        let profiles = held.known_profiles.iter();
+        let profiles = held.settings.known_profiles().iter();
         let profiles = profiles
             .filter(|(_, profile)| is_signed_in_here(profile))
             .map(|(id, profile)| (*id, profile.clone()))
@@ -165,7 +165,12 @@ impl Desk {
 
     pub async fn open(&self, threads_at_once: Option<usize>) -> (Session, mpsc::Receiver<Report>) {
         self.looks_at_its_hardware().await;
-        self.0.held.lock().unwrap().listed_profiles.clear();
+        self.0
+            .held
+            .lock()
+            .unwrap()
+            .settings
+            .may_come_from_another_gateway();
         let (out, received) = mpsc::channel(256);
         let watched = Arc::<Watched>::default();
         {
@@ -237,8 +242,9 @@ impl Desk {
                 let hello = self.hello(threads_at_once)?;
                 let (load, models, quotas) = {
                     let held = self.0.held.lock().unwrap();
-                    let is_there =
-                        |id: &ProfileId| !held.has_heard_the_state || held.state.has_profile(*id);
+                    let is_there = |id: &ProfileId| {
+                        !held.settings.have_been_heard() || held.settings.state().has_profile(*id)
+                    };
                     let quotas = self.0.worker.quotas_of(is_there);
                     (held.load.clone(), held.models.clone(), quotas)
                 };

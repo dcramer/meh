@@ -135,7 +135,7 @@ fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
 }
 
 fn organizations_missing(held: &Held) -> BTreeMap<ProfileId, Organization> {
-    let profiles = held.state.profiles.iter();
+    let profiles = held.settings.state().profiles.iter();
     let lack_one = profiles.filter(|(_, its)| its.account.organization().is_none());
     let found = lack_one.filter_map(|(id, profile)| {
         let place = held.places.iter().find(|place| place.is_for(profile))?;
@@ -168,7 +168,7 @@ impl Desk {
             let its = held.places.iter().filter(|place| place.harness == of);
             let found: Vec<_> = its.filter(|place| place.account.is_some()).collect();
             let has_a_profile = |place: &&&Place| {
-                let mut profiles = held.state.profiles.values();
+                let mut profiles = held.settings.state().profiles.values();
                 profiles.any(|profile| place.is_for(profile))
             };
             let known: Vec<_> = found.iter().filter(has_a_profile).collect();
@@ -194,8 +194,8 @@ impl Desk {
         let agents = self.0.catalog.agents();
         held.described.has(of)
             && agents.is_none_or(|agents| agents.installed.contains(&of))
-            && (held.chosen.get(&of) != Some(&false) || held.state.wants_agent(of))
-            && !held.state.agent_is_off(of)
+            && (held.chosen.get(&of) != Some(&false) || held.settings.state().wants_agent(of))
+            && !held.settings.state().agent_is_off(of)
     }
 
     pub async fn look_for_accounts(&self) -> Vec<FoundAccount> {
@@ -209,7 +209,7 @@ impl Desk {
     }
 
     pub(super) async fn asks_who(&self, place: &mut Place) -> Result<(), String> {
-        let sign_in = place.sign_in(&self.0.held.lock().unwrap().state);
+        let sign_in = place.sign_in(self.0.held.lock().unwrap().settings.state());
         let (account, models) = self.0.catalog.inspect(place.harness, &sign_in).await?;
         (place.account, place.models) = (account, models);
         place.agent = self.version_of(place.harness);
@@ -336,11 +336,12 @@ impl Desk {
     }
 
     fn used(&self, held: &Held) -> BTreeSet<Harness> {
-        if !self.runs_threads(&held.state) {
+        if !self.runs_threads(held.settings.state()) {
             return BTreeSet::new();
         }
-        let used = |of: &Harness| held.state.wants_agent(*of) || self.is_used_here(held, *of);
-        held.state.agents_on().filter(used).collect()
+        let used =
+            |of: &Harness| held.settings.state().wants_agent(*of) || self.is_used_here(held, *of);
+        held.settings.state().agents_on().filter(used).collect()
     }
 
     fn is_used_here(&self, held: &Held, of: Harness) -> bool {
@@ -349,9 +350,9 @@ impl Desk {
             let lent = |(id, profile): (&ProfileId, &Profile)| {
                 profile.harness == of
                     && profile.account.is_shared()
-                    && held.state.is_on(*id)
+                    && held.settings.state().is_on(*id)
                     && self
-                        .sign_in(&held.state, &held.places, *id, profile)
+                        .sign_in(held.settings.state(), &held.places, *id, profile)
                         .is_some()
             };
             let is_kept = |place: &Place| {
@@ -363,11 +364,11 @@ impl Desk {
                     })
             };
             held.places.iter().any(|its| place(its) || is_kept(its))
-                || held.state.profiles.iter().any(lent)
+                || held.settings.state().profiles.iter().any(lent)
                 || held.described.accounts(of).seems_signed_in()
         };
         let has_a_profile = |of: Harness| {
-            let mut on = held.state.profiles_on();
+            let mut on = held.settings.state().profiles_on();
             on.any(|(_, profile)| profile.harness == of)
         };
         match held.chosen.get(&of) {
@@ -416,7 +417,7 @@ impl Desk {
 
     pub fn used_agent(&self, harness: Harness) {
         let mut held = self.0.held.lock().unwrap();
-        let is_off = held.state.agent_is_off(harness);
+        let is_off = held.settings.state().agent_is_off(harness);
         if held.chosen.contains_key(&harness) || is_off || !self.is_used_here(&held, harness) {
             return;
         }
@@ -524,7 +525,7 @@ impl Desk {
 
     pub fn sign_in_changed(&self, id: ProfileId, works: bool) {
         let mut held = self.0.held.lock().unwrap();
-        let Some(profile) = held.state.profiles.get(&id).cloned() else {
+        let Some(profile) = held.settings.state().profiles.get(&id).cloned() else {
             return;
         };
         if profile.account.is_shared() {
@@ -541,7 +542,7 @@ impl Desk {
 
     pub(super) fn sign_in_of_sandboxes_changed(&self, id: ProfileId, works: bool) {
         let mut held = self.0.held.lock().unwrap();
-        let its = held.state.profiles.get(&id);
+        let its = held.settings.state().profiles.get(&id);
         if its.is_some_and(|its| its.account.is_shared()) {
             drop(held);
             return self.sign_in_changed(id, works);
@@ -556,8 +557,8 @@ impl Desk {
     pub(super) fn match_up(&self, held: &mut Held) {
         let (mut profiles, mut refused) = (BTreeSet::new(), BTreeSet::new());
         let mut sign_outs = BTreeMap::new();
-        for (id, profile) in &held.state.profiles {
-            if let Some(sign_in) = self.sign_in(&held.state, &held.places, *id, profile) {
+        for (id, profile) in &held.settings.state().profiles {
+            if let Some(sign_in) = self.sign_in(held.settings.state(), &held.places, *id, profile) {
                 let is_its_own =
                     !profile.account.is_shared() && sign_in.cloud.is_none() && !sign_in.as_it_is;
                 if is_its_own {
@@ -588,17 +589,24 @@ impl Desk {
         }
         let organizations = organizations_missing(held);
         let here = |id: &&ProjectId| held.checkouts.of(**id).is_some_and(|path| path.is_dir());
-        let mut projects: BTreeSet<_> = held.state.projects.keys().filter(here).copied().collect();
+        let mut projects: BTreeSet<_> = held
+            .settings
+            .state()
+            .projects
+            .keys()
+            .filter(here)
+            .copied()
+            .collect();
         let unknown = projects.iter().filter(|id| {
-            let project = &held.state.projects[id];
+            let project = &held.settings.state().projects[id];
             project.remote.is_none() && !project.is_folder
         });
         let remotes = unknown
             .filter_map(|id| Some((*id, repository::remote(held.checkouts.of(*id)?)?)))
             .collect();
-        projects.extend(held.state.chats());
+        projects.extend(held.settings.state().chats());
         let mut info = WorkerInfo {
-            is_getting_ready: !(held.has_heard_the_state && held.keys.have_come()),
+            is_getting_ready: !(held.settings.have_been_heard() && held.keys.have_come()),
             projects: ProjectsThere {
                 has: projects,
                 remotes,
@@ -771,12 +779,13 @@ impl Desk {
         let (profile, sign_in) = {
             let held = self.0.held.lock().unwrap();
             let profile = held
-                .state
+                .settings
+                .state()
                 .profiles
                 .get(&id)
                 .ok_or("no such profile")?
                 .clone();
-            let sign_in = self.sign_in(&held.state, &held.places, id, &profile);
+            let sign_in = self.sign_in(held.settings.state(), &held.places, id, &profile);
             (
                 profile,
                 sign_in.ok_or("this profile isn't signed in on this device")?,
@@ -792,7 +801,7 @@ mod tests {
     use super::*;
     use crate::{
         adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
-        desk::{KNOWN_PROFILES, signing_in},
+        desk::{settings::KNOWN_PROFILES, signing_in},
         no_agents,
     };
     use meh_link::{api::order::Lend, shared::ProviderKey};

@@ -145,7 +145,7 @@ impl Desk {
         let held = self.0.held.lock().unwrap();
         let mut checkouts = held.checkouts.all().iter().filter(|(_, at)| *at == path);
         checkouts.find_map(|(id, _)| {
-            let project = held.state.projects.get(id)?;
+            let project = held.settings.state().projects.get(id)?;
             project.is_folder.then(|| (*id, project.name.clone()))
         })
     }
@@ -153,7 +153,8 @@ impl Desk {
     fn uses(&self, path: &Path) -> Option<(ProjectId, String)> {
         let held = self.0.held.lock().unwrap();
         let mut checkouts = held.checkouts.all().iter().filter(|(_, at)| *at == path);
-        checkouts.find_map(|(id, _)| Some((*id, held.state.projects.get(id)?.name.clone())))
+        checkouts
+            .find_map(|(id, _)| Some((*id, held.settings.state().projects.get(id)?.name.clone())))
     }
 
     async fn look_on(&self, path: PathBuf) -> Result<(Ground, Unstarted), String> {

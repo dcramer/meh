@@ -91,8 +91,8 @@ fn is_named_for(harness: Harness, place: &Place) -> bool {
 
 fn is_wanted(held: &Held, profile: ProfileId, found: &FoundAccount) -> bool {
     let is_its = |its: &Profile| its.harness == found.harness && its.account.is(&found.account);
-    let mut all = held.state.profiles.values();
-    match held.state.profiles.get(&profile) {
+    let mut all = held.settings.state().profiles.values();
+    match held.settings.state().profiles.get(&profile) {
         Some(its) => is_its(its),
         None => matches!(found.account, Account::Subscription { .. }) && !all.any(is_its),
     }
@@ -169,7 +169,7 @@ impl Desk {
     }
 
     pub(super) fn takes_sign_ins_for_sandboxes(&self, held: &mut Held) {
-        if !held.has_heard_the_state {
+        if !held.settings.have_been_heard() {
             return;
         }
         self.takes_what_can_be_read(held);
@@ -212,8 +212,10 @@ impl Desk {
     ) -> Is {
         let kept = || {
             let folder = its.folder.as_ref().ok_or(ISNT_OPEN)?;
-            held.state.still_brings(its.harness, its.mark.as_deref())?;
-            let profile = held.state.profile(its.profile)?;
+            held.settings
+                .state()
+                .still_brings(its.harness, its.mark.as_deref())?;
+            let profile = held.settings.state().profile(its.profile)?;
             match whose? {
                 Some(found) if found.is_exactly(&profile.account) => {
                     self.keeps_one(&held.described, its.profile, profile, folder)
@@ -238,11 +240,13 @@ impl Desk {
             let held = self.0.held.lock().unwrap();
             let its = held.signing_in.iter().find(|its| its.id == id);
             let its = its.ok_or(ISNT_OPEN)?;
-            held.state.still_brings(its.harness, its.mark.as_deref())?;
+            held.settings
+                .state()
+                .still_brings(its.harness, its.mark.as_deref())?;
             let sign_in = SignInSpec {
                 home: its.folder.clone(),
                 kept_in: its.folder.clone(),
-                who: Some(held.state.profile(its.profile)?.account.clone()),
+                who: Some(held.settings.state().profile(its.profile)?.account.clone()),
                 on_plan: true,
                 ..SignInSpec::default()
             };
@@ -281,7 +285,7 @@ impl Desk {
                 continue;
             }
             if ended == Is::SignedIn {
-                let profile = held.state.profiles.get(&its.profile);
+                let profile = held.settings.state().profiles.get(&its.profile);
                 let kept = profile.map(|profile| self.takes_one(its.profile, profile, folder));
                 ended = match kept {
                     None => Is::Nobody,
@@ -336,14 +340,16 @@ impl Desk {
         self.need_agent(harness).await?;
         let for_sandboxes = {
             let held = self.0.held.lock().unwrap();
-            let its = held.state.profiles.get(&profile);
+            let its = held.settings.state().profiles.get(&profile);
             habitat == Some(HabitatKind::Sandbox)
-                && its.is_some_and(|its| signs_in_apart(&held.state, its))
+                && its.is_some_and(|its| signs_in_apart(held.settings.state(), its))
         };
         if is_new && !for_sandboxes {
             let found = self.look_for_accounts().await;
             let held = self.0.held.lock().unwrap();
-            held.state.still_brings(harness, mark.as_deref())?;
+            held.settings
+                .state()
+                .still_brings(harness, mark.as_deref())?;
             let mut its = found.into_iter().filter(|its| its.harness == harness);
             if let Some(found) = its.find(|its| is_wanted(&held, profile, its)) {
                 return Ok(Began::SignedIn { found });
@@ -368,7 +374,7 @@ impl Desk {
 
     fn is_a_profile_for(&self, profile: ProfileId, harness: Harness) -> Result<(), String> {
         let held = self.0.held.lock().unwrap();
-        match held.state.profiles.get(&profile) {
+        match held.settings.state().profiles.get(&profile) {
             Some(its) if its.harness != harness => Err(its.is_not_for(harness)),
             _ => Ok(()),
         }
@@ -382,7 +388,7 @@ impl Desk {
 
     fn where_to_sign_in(&self, held: &Held, harness: Harness, profile: ProfileId) -> Option<Place> {
         let the_usual = Place::usual(harness, &self.0.home.accounts());
-        let its = held.state.profiles.get(&profile);
+        let its = held.settings.state().profiles.get(&profile);
         let is_own = |place: &&Place| its.is_some_and(|its| place.is_for(its));
         if let Some(own) = held.places.iter().find(is_own) {
             return Some(own.clone());
@@ -419,7 +425,9 @@ impl Desk {
         mark: Option<String>,
     ) -> Result<Option<PathBuf>, String> {
         let mut held = self.0.held.lock().unwrap();
-        held.state.still_brings(harness, mark.as_deref())?;
+        held.settings
+            .state()
+            .still_brings(harness, mark.as_deref())?;
         self.lets_go_of_sign_ins(&mut held, |its| its.profile == profile);
         let has_one = held.described.accounts(harness).has_one_account_a_device();
         if has_one && !for_sandboxes {
@@ -529,7 +537,10 @@ impl Desk {
     fn is_from_the_same(&self, held: &mut Held, id: u64) -> Result<(), String> {
         let its = held.signing_in.iter().find(|its| its.id == id);
         let its = its.ok_or(ISNT_OPEN)?;
-        let is_the_same = held.state.still_brings(its.harness, its.mark.as_deref());
+        let is_the_same = held
+            .settings
+            .state()
+            .still_brings(its.harness, its.mark.as_deref());
         if is_the_same.is_err() {
             self.lets_go_of_sign_ins(held, |its| its.id == id);
         }
@@ -574,14 +585,16 @@ impl Desk {
         let mut held = self.0.held.lock().unwrap();
         self.is_from_the_same(&mut held, id)?;
         let Held {
-            signing_in, state, ..
+            signing_in,
+            settings,
+            ..
         } = &mut *held;
         let mut all = signing_in.iter_mut();
         let its = all.find(|its| its.id == id).ok_or(ISNT_OPEN)?;
         its.is_told = true;
         let answer = match &its.is {
             Is::SignedIn => {
-                let kept = state.profiles.get(&its.profile);
+                let kept = settings.state().profiles.get(&its.profile);
                 let kept = kept.filter(|_| its.for_sandboxes);
                 Ok(found.or(kept.map(|profile| FoundAccount {
                     harness: profile.harness,
@@ -802,11 +815,11 @@ mod tests {
         assert!(!is_wanted(Account::on_device("bedrock")));
         has(&desk, id);
         assert!(!is_wanted(person("sam@client.co")));
-        let mut held = desk.0.held.lock().unwrap();
-        let mut profile = held.state.profiles[&id].clone();
+        let mut state = desk.state();
+        let mut profile = state.profiles[&id].clone();
         profile.account = Account::on_device("bedrock");
-        held.state.profiles.insert(id, profile);
-        drop(held);
+        state.profiles.insert(id, profile);
+        desk.set_state(state);
         assert!(is_wanted(Account::on_device("bedrock")), "it's its own");
     }
 
