@@ -21,7 +21,11 @@ pub struct DeviceLoad {
 
 impl DeviceLoad {
     pub fn looks_at(&mut self, board: &Board, device: Option<DeviceId>) {
-        self.shown = device.map(|device| board.shows(GetLoad { device }));
+        let shown = self.shown.as_ref();
+        match shown.filter(|its| Some(its.of().device) == device) {
+            Some(shown) => shown.is_old(),
+            None => self.shown = device.map(|device| board.shows(GetLoad { device })),
+        }
     }
 
     pub fn looks_again(&self) {
@@ -269,12 +273,17 @@ fn said(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::query::Fresh;
+    use meh_client::{board::Stores, link::says::Says, query::Fresh};
     use meh_link::{
+        api::{News, endpoint::Endpoint},
         disk::{Own, Taken},
         load::{Moment, Room, ThreadLoad},
     };
     use meh_proto::id::ThreadId;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     const GIB: u64 = 1 << 30;
     const NOW: u64 = 1_797_300_000_000;
@@ -314,6 +323,42 @@ mod tests {
         assert_eq!(value["is_old"], true);
         assert_eq!(value["meters"][0]["value"], "42%");
         assert_eq!(value["why_none"], "Can't reach atlas.");
+    }
+
+    #[tokio::test]
+    async fn a_page_that_stays_open_gets_the_load_again_each_time_it_asks_while_its_seen() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counts = asked.clone();
+        let says = Says::with(move |name, _| {
+            assert_eq!(name, GetLoad::NAME);
+            counts.fetch_add(1, Ordering::Relaxed);
+            Ok(json!(LoadReport::default()))
+        });
+        let (mut board, mut happened) = Board::new(Stores::memory());
+        board.connects(says.link());
+        board.hears(News::All {
+            index: Box::default(),
+        });
+        let (mut load, device) = (DeviceLoad::default(), DeviceId::made_at(1));
+        for times in 1..=2 {
+            load.looks_at(&board, Some(device));
+            let shown = load.shown.as_ref().unwrap();
+            while !matches!(shown.now(), Shows::Here { is: Fresh::Now, .. }) {
+                let next = meh_testing::soon(happened.recv()).await;
+                board.happened(next.unwrap());
+            }
+            assert_eq!(asked.load(Ordering::Relaxed), times);
+        }
+        for _ in 0..3 {
+            load.looks_at(&board, Some(device));
+            load.news(&board, false, NOW);
+            while let Ok(next) = happened.try_recv() {
+                board.happened(next);
+            }
+            meh_testing::comes_to_rest().await;
+        }
+        let while_away = asked.load(Ordering::Relaxed);
+        assert_eq!(while_away, 3, "once since it was last seen");
     }
 
     #[test]
