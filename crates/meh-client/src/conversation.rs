@@ -54,7 +54,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    time::Instant,
+};
 use tracing::Span;
 
 fn step_at(events: EventList, seq: u64) -> Option<Step> {
@@ -76,6 +79,9 @@ mod tests;
 
 const DRAW: &str = "draw";
 const GONE: &str = "it isn't there anymore";
+const KEEPS_CRASHING: &str = "it keeps crashing";
+const MAX_CRASHES: usize = 3;
+const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const OLDER_AGAIN_AFTER: [Duration; 4] = [
     Duration::from_secs(1),
     Duration::from_secs(5),
@@ -99,6 +105,7 @@ fn file_at(path: &str) -> Option<Which> {
 
 pub trait View {
     fn run(&self, script: &str);
+    fn reload(&self);
 }
 
 pub struct Own {
@@ -130,6 +137,7 @@ pub enum Waiting {
     Loading,
     Offline,
     Gone,
+    Crashed,
 }
 
 #[derive(Debug, PartialEq)]
@@ -181,9 +189,15 @@ enum What {
     Turn(u64, Option<Turn>),
     Media(String, Comes),
     Only(BlockRef, Result<EventList, ClientError>),
-    AppAnswered(u64, Result<Value, ClientError>),
+    AppAnswered(AppCall, Result<Value, ClientError>),
     SecretTold(SecretRequestId, Result<(), ClientError>),
     Settled(Option<(About, Option<MessageId>)>, Ended),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct AppCall {
+    page: u64,
+    id: u64,
 }
 
 struct Mail {
@@ -385,6 +399,8 @@ pub struct Conversation<V> {
     own: Own,
     token: String,
     ready: bool,
+    crashes: Vec<Instant>,
+    page_generation: u64,
     serves: Serves,
     copies: Copies,
     shown: bool,
@@ -486,6 +502,8 @@ impl<V: View> Conversation<V> {
             own,
             token: format!("{:032x}", rand::rng().random::<u128>()),
             ready: false,
+            crashes: Vec::new(),
+            page_generation: 0,
             serves,
             copies,
             shown: false,
@@ -549,7 +567,33 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn waiting(&self) -> Waiting {
-        self.waiting
+        match self.keeps_crashing() {
+            true => Waiting::Crashed,
+            false => self.waiting,
+        }
+    }
+
+    pub fn crashed(&mut self) {
+        self.ready = false;
+        self.reset_page_state();
+        self.opening_failed("the page crashed");
+        self.crashes.retain(|at| at.elapsed() < CRASH_WINDOW);
+        self.crashes.push(Instant::now());
+        if !self.keeps_crashing() {
+            self.view.reload();
+        }
+    }
+
+    fn keeps_crashing(&self) -> bool {
+        self.crashes.len() >= MAX_CRASHES
+    }
+
+    fn reset_crashes(&mut self) {
+        let gave_up = self.keeps_crashing();
+        self.crashes.clear();
+        if gave_up {
+            self.view.reload();
+        }
     }
 
     pub fn is_shown(&self) -> bool {
@@ -899,6 +943,7 @@ impl<V: View> Conversation<V> {
         };
         let asking = self.asking.take().filter(|it| it.is_in(thread));
         self.close();
+        self.reset_crashes();
         self.asking = asking;
         let listed = board.index.threads.get(&thread);
         let starting = listed.filter(|listed| is_starting(listed));
@@ -998,7 +1043,8 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn cant_show(&self) -> Option<&str> {
-        self.cant_show.as_deref()
+        let crashes = self.keeps_crashing().then_some(KEEPS_CRASHING);
+        crashes.or(self.cant_show.as_deref())
     }
 
     pub fn event_at(&self, seq: u64) -> Option<Event> {
@@ -1181,7 +1227,8 @@ impl<V: View> Conversation<V> {
                 let error = told.err().map(|error| board.why(&error));
                 self.tell(&Tells::SecretTold { request, error });
             }
-            What::AppAnswered(id, answer) => {
+            What::AppAnswered(call, _) if call.page != self.page_generation => {}
+            What::AppAnswered(AppCall { id, .. }, answer) => {
                 let reply = &match answer {
                     Ok(result) => AppReply::Result(result),
                     Err(error) => AppReply::Error(board.why(&error)),
@@ -1413,14 +1460,22 @@ impl<V: View> Conversation<V> {
     fn is_ready(&mut self) {
         self.ready = true;
         self.starting_view = None;
-        self.brings_media.clear();
-        self.lock().addresses.clear();
-        (self.closable, self.queues) = (false, false);
-        self.sends_when_stopped = false;
+        if self.keeps_crashing() {
+            self.crashes.clear();
+        }
+        self.reset_page_state();
         self.begin();
         if self.waiting == Waiting::No || self.shown {
             self.load();
         }
+    }
+
+    fn reset_page_state(&mut self) {
+        self.page_generation += 1;
+        self.brings_media.clear();
+        self.lock().addresses.clear();
+        (self.closable, self.queues) = (false, false);
+        self.sends_when_stopped = false;
     }
 
     fn said(&mut self, thread: ThreadId, said: Said, board: &mut Board) -> Option<Wants> {
@@ -1532,7 +1587,11 @@ impl<V: View> Conversation<V> {
                     method,
                     params,
                 });
-                self.bring(asked, move |answer| What::AppAnswered(id, answer));
+                let call = AppCall {
+                    page: self.page_generation,
+                    id,
+                };
+                self.bring(asked, move |answer| What::AppAnswered(call, answer));
                 return None;
             }
             Said::GiveSecret { request, value } => {

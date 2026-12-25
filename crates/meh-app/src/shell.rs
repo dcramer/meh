@@ -1535,6 +1535,10 @@ impl Shell {
                 )
             }
             (_, Waiting::Gone) => "This thread was deleted.".into(),
+            (_, Waiting::Crashed) => {
+                "This conversation keeps crashing. Open another thread and come back to try again."
+                    .into()
+            }
             (_, Waiting::Loading) if matches!(hub.status, Status::Offline(_)) => {
                 let gateway = hub.gateway_name();
                 format!(

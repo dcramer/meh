@@ -48,12 +48,16 @@ fun keepsBehind(fence: Int, context: Context, then: () -> Unit) {
 fun PageView(gateway: Gateway, of: String = "", name: String = "Conversation") {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { context -> Conversation(context, gateway, of, name) { focus.clearFocus() } },
-        update = { it.setBackgroundColor(look.ink.toArgb()) },
-        onRelease = { it.release() }
-    )
+    DisposableEffect(of) { onDispose { gateway.pageReloads.remove(of) } }
+    key(gateway.pageReloads[of]) {
+        var crashed by remember { mutableStateOf(false) }
+        if (!crashed) AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context -> Conversation(context, gateway, of, name, { focus.clearFocus() }) { crashed = true } },
+            update = { it.setBackgroundColor(look.ink.toArgb()) },
+            onRelease = { it.release() }
+        )
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -62,7 +66,8 @@ private class Conversation(
     val gateway: Gateway,
     val of: String,
     name: String,
-    val touched: () -> Unit
+    val touched: () -> Unit,
+    crashed: () -> Unit
 ) : WebView(context) {
     private val run: (String) -> Unit = { evaluateJavascript(it, null) }
     private var released = false
@@ -84,7 +89,10 @@ private class Conversation(
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         CookieManager.getInstance().setAcceptCookie(false)
-        webViewClient = PageClient(gateway, of)
+        webViewClient = PageClient(gateway, of) {
+            isReady(false)
+            crashed()
+        }
         webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
         }
@@ -159,7 +167,13 @@ private class Conversation(
     }
 }
 
-private class PageClient(val gateway: Gateway, val of: String) : WebViewClient() {
+private class PageClient(val gateway: Gateway, val of: String, val crashed: () -> Unit) : WebViewClient() {
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        crashed()
+        gateway.ask("page_crashed", "of" to of.ifEmpty { null })
+        return true
+    }
+
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url
         val isWritten = url.toString() == "about:srcdoc"

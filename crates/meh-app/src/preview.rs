@@ -86,7 +86,7 @@ impl Preview {
                 ),
                 None => builder,
             };
-            let made = Web::make(&making, cx, builder);
+            let made = Web::make(&making, cx, builder, || {});
             #[cfg(target_os = "linux")]
             if let Some(web) = making.upgrade() {
                 let (shell, cx) = (shell.clone(), cx.clone());

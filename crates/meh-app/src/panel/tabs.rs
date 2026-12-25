@@ -406,7 +406,7 @@ impl Shell {
 
     fn is_shown_large(&self, at: &Key, cx: &App) -> bool {
         let large = self.side.larges.get(at);
-        large.is_some_and(|large| !large.has_failed(cx))
+        large.is_some_and(|large| !large.is_retryable(cx))
     }
 
     pub fn has_waited_for(&mut self, page: &Entity<Page>) {

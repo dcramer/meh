@@ -639,6 +639,24 @@ fn a_page_thats_ready_at_once_knows_where_it_is_before_it_draws() {
 }
 
 #[test]
+fn a_page_of_its_own_that_keeps_crashing_says_so() {
+    let mut its = listing();
+    its.is_shown_in_the_conversation(drawn_at(8));
+    its.opens_thing("8.0");
+    let ready = json!({"ask": "page_said", "of": "8.0", "said": {"call": "ready"}});
+    for _ in 0..2 {
+        its.ask(ready.clone());
+        its.ask(json!({"ask": "page_crashed", "of": "8.0"}));
+        let again = its.hears("reload_page");
+        assert_eq!(again["of"], "8.0");
+    }
+    its.ask(ready);
+    its.ask(json!({"ask": "page_crashed", "of": "8.0"}));
+    let said = its.until(|said| said["heard"] == "thing" && !said["trouble"].is_null());
+    assert_eq!(said["trouble"], "It keeps crashing.");
+}
+
+#[test]
 fn a_thing_that_went_or_cant_be_brought_says_so() {
     for (answer, says) in [
         (

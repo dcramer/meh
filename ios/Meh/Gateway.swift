@@ -783,6 +783,8 @@ final class Gateway {
         case "start": start = Self.read(StartChoices.self, from: data)
         case "page":
             if let js = said["js"] as? String { pages.object(forKey: (said["of"] as? String ?? "") as NSString)?.run(js) }
+        case "reload_page":
+            pages.object(forKey: (said["of"] as? String ?? "") as NSString)?.load()
         case "waiting":
             if let thread = said["thread"] as? String, let waiting = said["waiting"] as? String {
                 pageWaiting[thread] = waiting

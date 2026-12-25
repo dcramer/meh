@@ -6,7 +6,7 @@ use crate::{
     web::Web,
 };
 use gpui_kit::*;
-use meh_client::{link::Link, said::BlockRef};
+use meh_client::{conversation::Waiting, link::Link, said::BlockRef};
 use meh_link::words::sentence;
 use meh_proto::id::ThreadId;
 use std::{rc::Rc, time::Duration};
@@ -76,8 +76,9 @@ impl Large {
         self.has_waited = true;
     }
 
-    pub fn has_failed(&self, cx: &App) -> bool {
-        self.page.read(cx).cant_show().is_some()
+    pub fn is_retryable(&self, cx: &App) -> bool {
+        let page = self.page.read(cx);
+        page.cant_show().is_some() && page.waiting() != Waiting::Crashed
     }
 
     pub fn render(&self, cx: &App) -> AnyElement {

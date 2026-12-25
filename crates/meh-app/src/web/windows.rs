@@ -11,8 +11,12 @@ pub fn take_down(drop: impl FnOnce()) {
     drop();
 }
 
-pub fn build(parent: &Parent, builder: WebViewBuilder<'_>) -> anyhow::Result<(WebView, Cutter)> {
-    let built = builder.build_as_child(parent);
+pub fn build(
+    parent: &Parent,
+    builder: WebViewBuilder<'_>,
+    crashed: impl Fn() + 'static,
+) -> anyhow::Result<(WebView, Cutter)> {
+    let built = crashes::build(parent, builder, crashed);
     if let Err(wry::Error::WebView2Error(webview2_com::Error::TaskCanceled)) = &built {
         unsafe { PostQuitMessage(0) };
     }

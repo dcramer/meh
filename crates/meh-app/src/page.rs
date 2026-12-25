@@ -18,11 +18,18 @@ use std::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use wry::{RequestAsyncResponder, http::Response};
 
-pub struct InWindow(Rc<Web>);
+pub struct InWindow {
+    web: Rc<Web>,
+    address: String,
+}
 
 impl View for InWindow {
     fn run(&self, script: &str) {
-        self.0.run(script);
+        self.web.run(script);
+    }
+
+    fn reload(&self) {
+        self.web.go(&self.address);
     }
 }
 
@@ -71,8 +78,14 @@ impl Page {
             model_viewer: meh_pages::MODEL_VIEWER,
             traces: true,
         };
-        let (conversation, mut came) = Conversation::new(InWindow(Rc::default()), own, copies);
-        let web = Rc::downgrade(&conversation.view().0);
+        let key = format!("{:032x}", rand::rng().random::<u128>());
+        let address = format!("{}/#{key}", origin("meh", "page"));
+        let shows = InWindow {
+            web: Rc::default(),
+            address: address.clone(),
+        };
+        let (conversation, mut came) = Conversation::new(shows, own, copies);
+        let web = Rc::downgrade(&conversation.view().web);
         let serves = conversation.serves().clone();
         let names = InPage::default();
         let hears_names = names.clone();
@@ -103,8 +116,8 @@ impl Page {
             }
         });
         let (post, mut posts) = unbounded_channel();
-        let key = format!("{:032x}", rand::rng().random::<u128>());
-        let address = format!("{}/#{key}", origin("meh", "page"));
+        let crashes = post.clone();
+        let crashed = move || drop(crashes.send(WebMessage::Crashed));
         let hears = page.downgrade();
         window
             .spawn(cx, async move |cx| {
@@ -129,7 +142,7 @@ impl Page {
                 } else {
                     builder
                 };
-                match Web::make(&web, cx, builder) {
+                match Web::make(&web, cx, builder, crashed) {
                     Ok(()) => {
                         #[cfg(target_os = "linux")]
                         if let Some(web) = web.upgrade()
@@ -157,7 +170,7 @@ impl Page {
     }
 
     pub fn web(&self) -> &Rc<Web> {
-        &self.conversation.view().0
+        &self.conversation.view().web
     }
 
     pub fn with_board<T>(
@@ -193,17 +206,40 @@ impl Page {
     }
 
     fn post(&mut self, message: Value, cx: &mut Context<Self>) {
-        let from = self.thread();
+        let (from, was_shown) = (self.thread(), self.is_shown());
         let wants = self.with_board(cx, |conversation, board| conversation.heard(message, board));
         if let Some((thread, wants)) = from.zip(wants) {
             cx.emit(PageEvent::Wants(thread, wants));
         }
+        if self.is_shown() != was_shown {
+            cx.notify();
+        }
+    }
+
+    fn crashed(&mut self, cx: &mut Context<Self>) {
+        tracing::error!("the conversation page crashed");
+        self.conversation.crashed();
+        cx.notify();
     }
 }
 
-async fn hear(posts: &mut UnboundedReceiver<Value>, page: &WeakEntity<Page>, cx: &mut AsyncApp) {
-    while let Some(message) = posts.recv().await {
-        if page.update(cx, |page, cx| page.post(message, cx)).is_err() {
+#[derive(Debug, PartialEq)]
+enum WebMessage {
+    Posted(Value),
+    Crashed,
+}
+
+async fn hear(
+    posts: &mut UnboundedReceiver<WebMessage>,
+    page: &WeakEntity<Page>,
+    cx: &mut AsyncApp,
+) {
+    while let Some(heard) = posts.recv().await {
+        let done = page.update(cx, |page, cx| match heard {
+            WebMessage::Posted(message) => page.post(message, cx),
+            WebMessage::Crashed => page.crashed(cx),
+        });
+        if done.is_err() {
             return;
         }
     }
@@ -228,7 +264,7 @@ fn is_the_page(uri: &str) -> bool {
 }
 
 fn listen(
-    post: UnboundedSender<Value>,
+    post: UnboundedSender<WebMessage>,
     names: InPage,
     key: String,
 ) -> impl Fn(wry::http::Request<String>) {
@@ -238,7 +274,7 @@ fn listen(
             && (message["call"] != "ready" || message["key"] == *key)
             && !names.heard(&message)
         {
-            let _ = post.send(message);
+            let _ = post.send(WebMessage::Posted(message));
         }
     }
 }
@@ -326,7 +362,7 @@ mod tests {
         assert!(posts.try_recv().is_err());
         let ready = json!({"call": "ready", "key": "the-key"});
         says(ready.clone());
-        assert_eq!(posts.try_recv().unwrap(), ready);
+        assert_eq!(posts.try_recv().unwrap(), WebMessage::Posted(ready));
     }
 
     #[test]

@@ -71,8 +71,12 @@ pub fn take_down(drop: impl FnOnce()) {
     drop();
 }
 
-pub fn build(parent: &Parent, builder: WebViewBuilder<'_>) -> anyhow::Result<(WebView, Cutter)> {
-    let view = builder.build_as_child(parent)?;
+pub fn build(
+    parent: &Parent,
+    builder: WebViewBuilder<'_>,
+    crashed: impl Fn() + 'static,
+) -> anyhow::Result<(WebView, Cutter)> {
+    let view = crashes::build(parent, builder, crashed)?;
     let page = view.webview();
     let main = MainThreadMarker::new().context("the conversation page needs the main thread")?;
     let parent =

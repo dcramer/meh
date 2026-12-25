@@ -22,7 +22,11 @@ pub struct Cutter {
     child: u32,
 }
 
-pub fn build(parent: &Parent, builder: WebViewBuilder<'_>) -> anyhow::Result<(WebView, Cutter)> {
+pub fn build(
+    parent: &Parent,
+    builder: WebViewBuilder<'_>,
+    crashed: impl Fn() + 'static,
+) -> anyhow::Result<(WebView, Cutter)> {
     let parent = match parent.0 {
         RawWindowHandle::Xcb(handle) => handle.window.get(),
         RawWindowHandle::Xlib(handle) => u32::try_from(handle.window)?,
@@ -31,7 +35,8 @@ pub fn build(parent: &Parent, builder: WebViewBuilder<'_>) -> anyhow::Result<(We
     let (x, _) = x11rb::connect(None)?;
     let children = |x: &RustConnection| anyhow::Ok(x.query_tree(parent)?.reply()?.children);
     let before = children(&x)?;
-    let view = builder.build_as_child(&Parent(XlibWindowHandle::new(parent.into()).into()))?;
+    let within = Parent(XlibWindowHandle::new(parent.into()).into());
+    let view = crashes::build(&within, builder, crashed)?;
     gtk::gdk::Display::default().inspect(gtk::gdk::Display::sync);
     let child = children(&x)?.into_iter().find(|id| !before.contains(id));
     let child = child.ok_or_else(|| anyhow::anyhow!("the web view has no window"))?;

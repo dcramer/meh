@@ -13,6 +13,8 @@ use wry::{
 #[cfg(any(target_os = "macos", test))]
 #[path = "web/around.rs"]
 mod around;
+#[path = "web/crashes.rs"]
+mod crashes;
 #[cfg_attr(target_os = "linux", path = "web/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "web/mac.rs")]
 #[cfg_attr(windows, path = "web/windows.rs")]
@@ -70,6 +72,7 @@ impl Web {
         web: &Weak<Self>,
         cx: &mut AsyncWindowContext,
         builder: WebViewBuilder<'_>,
+        crashed: impl Fn() + 'static,
     ) -> anyhow::Result<()> {
         if web.strong_count() == 0 {
             return Ok(());
@@ -82,7 +85,7 @@ impl Web {
             size: PhysicalSize::new(1, 1).into(),
         };
         let builder = builder.with_bounds(nowhere).with_focused(false);
-        let (view, cutter) = native::build(&parent, builder)?;
+        let (view, cutter) = native::build(&parent, builder, crashed)?;
         cutter.show(&view, false, &[]);
         let made = Made {
             view: ManuallyDrop::new(view),

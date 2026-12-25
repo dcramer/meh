@@ -1,3 +1,5 @@
+#[path = "../../src/web/crashes.rs"]
+mod crashes;
 #[path = "../../src/fence.rs"]
 #[expect(dead_code, unused_imports, reason = "the app has the rest")]
 mod fence;
@@ -17,26 +19,37 @@ use std::{
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
-use window::{NeverShown, is_made, never_shown, turns};
+use window::{NeverShown, crashes_now, is_made, never_shown, turns};
 use wry::{WebView, http::Response};
 
-const NAME: &str = "a_page_only_gets_to_a_host_its_connector_named";
+const NAMED_HOSTS: &str = "a_page_only_gets_to_a_host_its_connector_named";
+const CRASHES: &str = "a_page_that_crashed_says_so_and_loads_again";
 
 pub fn runs() {
     let asked: Vec<_> = std::env::args().skip(1).collect();
     let has = |what: &str| asked.iter().any(|one| one == what);
     if has("--list") {
         if !has("--ignored") {
-            println!("{NAME}: test");
+            println!("{NAMED_HOSTS}: test\n{CRASHES}: test");
         }
     } else if std::env::var_os(INTERNET).is_some() {
         a_page_only_gets_to_a_host_its_connector_named();
+    } else if std::env::var_os(CRASHING).is_some() {
+        a_page_that_crashed_says_so_and_loads_again();
     } else {
-        again_with_a_pretend_internet();
+        let is_wanted = |name| !(has(NAMED_HOSTS) || has(CRASHES)) || has(name);
+        if is_wanted(NAMED_HOSTS) {
+            again_with_a_pretend_internet();
+        }
+        if is_wanted(CRASHES) {
+            let ends = on_a_screen(|test| test.env(CRASHING, "1").status());
+            assert!(ends.unwrap().success());
+        }
     }
 }
 
 const INTERNET: &str = "MEH_PRETEND_INTERNET";
+const CRASHING: &str = "MEH_PAGE_CRASHES";
 const PATIENCE: Duration = Duration::from_secs(30);
 const NAMED: &str = "https://site.example";
 const NEAR: [&str; 13] = [
@@ -204,8 +217,7 @@ fn reached(near: &[Near], udp: &UdpSocket) -> Vec<&'static str> {
     reached
 }
 
-fn again_with_a_pretend_internet() {
-    let site = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+fn on_a_screen<T>(runs: impl FnOnce(&mut Command) -> T) -> T {
     let mut test = Command::new(std::env::current_exe().unwrap());
     #[cfg(target_os = "linux")]
     let _screen = {
@@ -214,18 +226,48 @@ fn again_with_a_pretend_internet() {
             .env("DBUS_SESSION_BUS_ADDRESS", "disabled:");
         screen
     };
-    let mut test = test
-        .env(INTERNET, site.local_addr().unwrap().to_string())
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut tells = test.stdin.take().unwrap();
-    std::thread::spawn(
-        move || {
-            while site.accept().is_ok() && writeln!(tells, "reached").is_ok() {}
-        },
-    );
-    assert!(test.wait().unwrap().success());
+    runs(&mut test)
+}
+
+fn again_with_a_pretend_internet() {
+    let site = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let at = site.local_addr().unwrap().to_string();
+    let ends =
+        on_a_screen(|test| {
+            let test = test.env(INTERNET, at).stdin(Stdio::piped());
+            let mut test = test.spawn().unwrap();
+            let mut tells = test.stdin.take().unwrap();
+            std::thread::spawn(move || {
+                while site.accept().is_ok() && writeln!(tells, "reached").is_ok() {}
+            });
+            test.wait()
+        });
+    assert!(ends.unwrap().success());
+}
+
+fn a_page_that_crashed_says_so_and_loads_again() {
+    const ADDRESS: &str = "meh://page/#a-key";
+    let parent = never_shown();
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let [hears, crashes] = [told.clone(), told.clone()];
+    let mut context = None;
+    let builder = finishes(fence::inside(&mut context))
+        .builder
+        .with_custom_protocol("meh".into(), |_, _| {
+            let page = "<!doctype html><script>window.ipc.postMessage('ready')</script>";
+            let answer = Response::builder().header("Content-Type", "text/html");
+            answer.body(page.as_bytes().into()).unwrap()
+        })
+        .with_ipc_handler(move |said| hears.borrow_mut().push(said.into_body()))
+        .with_url(ADDRESS);
+    let crashed = move || crashes.borrow_mut().push("crashed".to_owned());
+    let view = crashes::build(&parent, builder, crashed).unwrap();
+    let hears = |all: &[&str]| waits_for(&all.join(", "), || (*told.borrow() == all).then_some(()));
+    hears(&["ready"]);
+    crashes_now(&view);
+    hears(&["ready", "crashed"]);
+    view.load_url(ADDRESS).unwrap();
+    hears(&["ready", "crashed", "ready"]);
 }
 
 fn a_page_only_gets_to_a_host_its_connector_named() {

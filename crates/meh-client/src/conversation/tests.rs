@@ -21,15 +21,22 @@ use meh_proto::{
 };
 use meh_testing::Pretend as _;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
 use tokio::runtime::Handle;
 
 #[derive(Default)]
-struct Page(Mutex<Vec<String>>);
+struct Page(Mutex<Vec<String>>, AtomicUsize);
 
 impl View for Page {
     fn run(&self, script: &str) {
         self.0.lock().expect("calls").push(script.into());
+    }
+
+    fn reload(&self) {
+        self.1.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -85,6 +92,10 @@ impl Bench {
     fn ready(&mut self) {
         let heard = self.page.heard(json!({"call": "ready"}), &mut self.board);
         assert_eq!(heard, None);
+    }
+
+    fn reload_count(&self) -> usize {
+        self.page.view().1.swap(0, Ordering::Relaxed)
     }
 
     fn says(&mut self, said: Value) -> Option<Wants> {
@@ -258,12 +269,14 @@ async fn what_was_asked_in_one_thread_isnt_told_in_the_next() {
     bench.shows(first, vec![skips(1, 1)]);
     let opened = bench.page.opened;
     bench.shows(second, vec![skips(1, 1)]);
-    let answers = || What::AppAnswered(7, Ok(json!({"a": 1})));
+    let page = bench.page.page_generation;
+    let answers = || What::AppAnswered(AppCall { page, id: 7 }, Ok(json!({"a": 1})));
     let what = answers();
     bench.page.came(Came { opened, what }, &bench.board);
     assert_eq!(bench.told("appReply"), [] as [Value; 0]);
     bench.comes(answers());
-    bench.comes(What::AppAnswered(8, Err(ClientError::Lost)));
+    let lost = Err(ClientError::Lost);
+    bench.comes(What::AppAnswered(AppCall { page, id: 8 }, lost));
     let replies = [
         json!({"tell": "appReply", "id": 7, "reply": {"result": {"a": 1}}}),
         json!({"tell": "appReply", "id": 8, "reply": {"error": "can't reach atlas"}}),
@@ -1148,4 +1161,103 @@ async fn the_page_has_a_card_for_each_pull_request_also_after_a_rename() {
     bench.lists(thread, |summary| summary.has_pull_requests(both));
     let told = bench.told("made");
     assert_eq!(told[0]["made"][1]["link"], at("acme/backend", 2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_crashed_loads_again_and_shows_what_it_did() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    for _ in 0..2 * MAX_CRASHES {
+        bench.page.crashed();
+        assert_eq!(bench.reload_count(), 1);
+        assert!(!bench.page.is_shown());
+        bench.is_in(Around {
+            pace: 2.,
+            ..around()
+        });
+        assert_eq!(
+            bench.told_all(),
+            [] as [Value; 0],
+            "nobody is there to hear"
+        );
+        bench.ready();
+        let told = bench.told_all();
+        assert_eq!(told[0]["tell"], "start");
+        assert_eq!(told.last().expect("it hears more")["tell"], "load");
+        assert!(bench.page.is_shown());
+        tokio::time::advance(CRASH_WINDOW).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_keeps_crashing_stays_away_until_another_thread_opens() {
+    let mut threads = Threads::new();
+    let [crashes, other] = ["a", "b"].map(|name| threads.thread(name, |_| {}));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(crashes, vec![skips(1, 1)]);
+    for _ in 1..MAX_CRASHES {
+        bench.page.crashed();
+        bench.ready();
+    }
+    assert_eq!(bench.reload_count(), MAX_CRASHES - 1);
+    assert_ne!(bench.page.waiting(), Waiting::Crashed);
+    bench.page.crashed();
+    assert_eq!(bench.reload_count(), 0);
+    assert_eq!(bench.page.waiting(), Waiting::Crashed);
+    assert_eq!(bench.page.cant_show(), Some(KEEPS_CRASHING));
+    tokio::time::advance(CRASH_WINDOW).await;
+    assert_eq!(bench.page.waiting(), Waiting::Crashed);
+    bench.page.open(&bench.board, crashes, None);
+    assert_eq!(bench.reload_count(), 0, "it's open already");
+    bench.page.open(&bench.board, other, None);
+    assert_eq!(bench.reload_count(), 1);
+    assert_eq!(bench.page.waiting(), Waiting::Loading);
+    assert_eq!(bench.page.cant_show(), None);
+    bench.ready();
+    bench.shows(crashes, vec![skips(1, 1)]);
+    assert_eq!(bench.reload_count(), 0, "the page is there");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_page_asked_before_it_crashed_isnt_told_to_the_next() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    let answered = |bench: &Bench| {
+        let page = bench.page.page_generation;
+        What::AppAnswered(AppCall { page, id: 1 }, Ok(json!({"a": 1})))
+    };
+    let late = answered(&bench);
+    bench.page.crashed();
+    bench.ready();
+    bench.comes(late);
+    assert_eq!(bench.told("appReply"), [] as [Value; 0]);
+    let its_own = answered(&bench);
+    bench.comes(its_own);
+    assert_eq!(bench.told("appReply").len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_made_again_after_it_kept_crashing_shows() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    for _ in 1..MAX_CRASHES {
+        bench.page.crashed();
+        bench.ready();
+    }
+    bench.page.crashed();
+    assert_eq!(bench.page.waiting(), Waiting::Crashed);
+    bench.ready();
+    assert_ne!(bench.page.waiting(), Waiting::Crashed);
+    assert_eq!(bench.page.cant_show(), None);
+    assert!(bench.page.is_shown());
 }

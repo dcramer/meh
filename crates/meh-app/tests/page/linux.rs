@@ -1,4 +1,5 @@
 use super::fence;
+use gtk::glib::object::ObjectType as _;
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
 };
@@ -7,7 +8,7 @@ use std::{
     process::{Child, Command, Stdio},
     time::Duration,
 };
-use wry::WebView;
+use wry::{WebView, WebViewExtUnix as _};
 use x11rb::{
     COPY_FROM_PARENT,
     connection::Connection as _,
@@ -82,4 +83,13 @@ pub fn turns() {
 
 pub fn is_made(view: &WebView) {
     fence::close_ways_out(view).unwrap();
+}
+
+#[link(name = "webkit2gtk-4.1")]
+unsafe extern "C" {
+    fn webkit_web_view_terminate_web_process(view: *mut std::ffi::c_void);
+}
+
+pub fn crashes_now(view: &WebView) {
+    unsafe { webkit_web_view_terminate_web_process(view.webview().as_ptr().cast()) };
 }

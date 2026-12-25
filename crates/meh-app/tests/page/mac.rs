@@ -1,12 +1,12 @@
-use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
 use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSDate, NSRunLoop};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
-use std::ptr::NonNull;
-use wry::WebView;
+use std::{process::Command, ptr::NonNull};
+use wry::{WebView, WebViewExtMacOS as _};
 
 pub struct NeverShown {
     _window: Retained<NSWindow>,
@@ -46,3 +46,11 @@ pub fn turns() {
 }
 
 pub fn is_made(_: &WebView) {}
+
+pub fn crashes_now(view: &WebView) {
+    let page: i32 = unsafe { msg_send![&view.webview(), _webProcessIdentifier] };
+    let killed = Command::new("kill")
+        .args(["-9", &page.to_string()])
+        .status();
+    assert!(killed.unwrap().success());
+}

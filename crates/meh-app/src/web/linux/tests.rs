@@ -184,7 +184,7 @@ fn shows_a_page(tells: &Path) {
     let builder = WebViewBuilder::new()
         .with_html(PAGE)
         .with_ipc_handler(move |said| tell(&tells, said.body()));
-    let (view, cutter) = build(&parent, builder).unwrap();
+    let (view, cutter) = build(&parent, builder, || {}).unwrap();
     on_unused_key(&view, move |it| {
         let held = if it.modifiers.control { "ctrl-" } else { "" };
         tell(&left, &format!("the page left {held}{}", it.key));

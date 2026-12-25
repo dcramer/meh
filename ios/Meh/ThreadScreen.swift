@@ -118,6 +118,8 @@ struct ThreadScreen: View {
             Cover(words: nil)
         case "gone":
             Cover(words: "This thread was deleted.")
+        case "crashed":
+            Cover(words: "This conversation keeps crashing. Open another thread and come back to try again.")
         case "offline":
             Cover(words: info?.livesAway.map { "\($0). It'll open once \(info?.workerName ?? "it") is back." })
         default:

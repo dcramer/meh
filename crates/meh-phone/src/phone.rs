@@ -266,6 +266,10 @@ impl View for ToApp {
     fn run(&self, script: &str) {
         (self.ear)(json!({"heard": "page", "js": script, "of": self.of}).to_string());
     }
+
+    fn reload(&self) {
+        (self.ear)(json!({"heard": "reload_page", "of": self.of}).to_string());
+    }
 }
 
 fn conversation(
@@ -304,6 +308,7 @@ fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
         Waiting::Offline if is_shown => "away",
         Waiting::Offline => "offline",
         Waiting::Gone => "gone",
+        Waiting::Crashed => "crashed",
     }
 }
 
@@ -1517,6 +1522,18 @@ impl Actor {
                     None => self.page_said(said),
                 };
             }
+            Ask::PageCrashed { of } => match of {
+                None => {
+                    self.page.crashed();
+                    self.tell(json!({"heard": "queues", "on": false}));
+                }
+                Some(thing) => {
+                    if let Some(large) = self.large.as_mut().filter(|large| large.is(thing)) {
+                        large.page.crashed();
+                        self.dirty = true;
+                    }
+                }
+            },
             Ask::Draft { key, text, set } => {
                 let of = Of::keyed(&key).filter(|_| set == self.writing.set());
                 if let Some(of) = of {

@@ -150,6 +150,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private val arriving = mutableStateMapOf<String, Int>()
     var loaded by mutableStateOf(false)
     val runPages = mutableMapOf<String, (String) -> Unit>()
+    val pageReloads = mutableStateMapOf<String, Int>()
     var pageAsked: ((JSONObject) -> Unit)? = null
     var glassMoved: (() -> Unit)? = null
     @Volatile var frame: ((Long, ByteArray, Boolean, Boolean, Int, Int) -> Unit)? = null
@@ -497,6 +498,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "skills" -> skillsHeard++
             "drawings" -> Drawings.hear(event)
             "page" -> runPages[event.str("of")]?.invoke(event.str("js"))
+            "reload_page" -> pageReloads[event.str("of")] = (pageReloads[event.str("of")] ?: 0) + 1
             "waiting" -> {
                 pageWaiting[thread] = event.str("waiting")
                 if (pageWaiting[thread] == "loading") hasQueue = false

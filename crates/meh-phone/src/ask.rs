@@ -104,6 +104,10 @@ pub enum Ask {
         #[serde(default)]
         of: Option<At>,
     },
+    PageCrashed {
+        #[serde(default)]
+        of: Option<At>,
+    },
     CopyMessage,
     Dismiss,
     OpenLink {
@@ -340,6 +344,7 @@ impl Ask {
                 | Self::ChooseLock { .. }
                 | Self::Theme { .. }
                 | Self::PageSaid { .. }
+                | Self::PageCrashed { .. }
                 | Self::Draft { .. }
                 | Self::Goal { .. }
                 | Self::Attach { .. }
@@ -376,6 +381,7 @@ impl Ask {
             | Self::Unwatch { .. } => WhileLocked::Works,
             Self::PageSaid { said, .. } if said::decides(said) => WhileLocked::IsRefused,
             Self::PageSaid { .. }
+            | Self::PageCrashed { .. }
             | Self::Served { .. }
             | Self::Frame { .. }
             | Self::Open { .. }

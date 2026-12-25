@@ -49,6 +49,7 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
                 when (waiting) {
                     "loading" -> Cover(null)
                     "gone" -> Cover("This thread was deleted.")
+                    "crashed" -> Cover("This conversation keeps crashing. Open another thread and come back to try again.")
                     "offline" -> Cover(livesAway?.let { "$it. It'll open once ${info?.str("worker_name")} is back." })
                 }
             }

@@ -66,8 +66,12 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         if of.isEmpty { isTheConversation() }
         Task {
             await letOnlyNamesOut()
-            webView?.load(URLRequest(url: Self.address))
+            load()
         }
+    }
+
+    func load() {
+        webView?.load(URLRequest(url: Self.address))
     }
 
     private func isTheConversation() {
@@ -260,7 +264,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         loaded = false
-        webView.load(URLRequest(url: Self.address))
+        gateway.tell(["ask": "page_crashed", "of": whose])
     }
 
     func webView(

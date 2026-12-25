@@ -1011,6 +1011,46 @@ fn the_phone_hears_when_back_closes_something_in_the_conversation() {
 }
 
 #[test]
+fn a_page_that_crashed_has_no_queue_until_it_says_so_again() {
+    let mut bench = bench();
+    let thread = showing(&mut bench, &json!([]));
+    bench.heard();
+    let queues = |bench: &Bench| {
+        let heard = bench.heard().into_iter();
+        let told = heard.filter(|said| said["heard"] == "queues");
+        told.map(|said| said["on"] == true).collect::<Vec<_>>()
+    };
+    says(
+        &mut bench,
+        thread,
+        json!({"call": "queues", "on": true, "goes": true}),
+    );
+    assert_eq!(queues(&bench), [true]);
+    bench.ask(json!({"ask": "page_crashed"}));
+    assert_eq!(queues(&bench), [false]);
+}
+
+#[test]
+fn what_a_page_said_before_it_crashed_is_heard_first_also_after_a_lock() {
+    let mut bench = bench();
+    showing(&mut bench, &json!([]));
+    let ready = json!({"ask": "page_said", "said": {"call": "ready"}});
+    let crashed = json!({"ask": "page_crashed"});
+    for _ in 0..2 {
+        bench.ask(crashed.clone());
+        assert_ne!(bench.actor.page.waiting(), Waiting::Crashed);
+        bench.ask(ready.clone());
+    }
+    bench.ask(json!({"ask": "choose_lock", "on": true}));
+    bench.ask(json!({"ask": "lock"}));
+    bench.ask(ready);
+    bench.ask(crashed);
+    bench.ask(json!({"ask": "unlock"}));
+    assert_eq!(bench.actor.page.waiting(), Waiting::Crashed);
+    assert!(!bench.actor.page.is_shown());
+}
+
+#[test]
 fn a_block_you_copy_reaches_the_phone() {
     let mut bench = bench();
     let content = json!([
@@ -1399,6 +1439,7 @@ fn a_thread_whose_device_is_off_says_so_or_shows_what_it_has() {
     assert_eq!(waits(Waiting::Offline, true), "away", "what was read stays");
     assert_eq!(waits(Waiting::Loading, false), "loading");
     assert_eq!(waits(Waiting::Loading, true), "no");
+    assert_eq!(waits(Waiting::Crashed, false), "crashed");
 }
 
 #[test]
