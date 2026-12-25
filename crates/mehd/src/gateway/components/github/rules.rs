@@ -34,7 +34,7 @@ pub(super) fn is_among(
 }
 
 pub(super) fn repository_of(id: &PrId) -> String {
-    format!("{}/{}", id.owner(), id.repository())
+    id.repository().to_string()
 }
 
 pub(super) fn knows_its_pr(

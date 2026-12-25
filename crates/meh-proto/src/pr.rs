@@ -1,6 +1,6 @@
 use crate::{
     event::{Checks, PrState, PrStatus, PullRequest},
-    remote::{is_plain, parts_of_a_link},
+    remote::{Repository, parts_of_a_link},
 };
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
@@ -18,8 +18,7 @@ the changes, then push.";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PrId {
-    owner: String,
-    repository: String,
+    repository: Repository,
     number: u64,
 }
 
@@ -29,15 +28,11 @@ pub struct NotAPr;
 
 impl PrId {
     pub fn new(repository: &str, number: u64) -> Result<Self, NotAPr> {
-        let (owner, name) = repository.split_once('/').ok_or(NotAPr)?;
-        if !is_plain(owner) || !is_plain(name) || number == 0 {
+        let repository = repository.parse().map_err(|_| NotAPr)?;
+        if number == 0 {
             return Err(NotAPr);
         }
-        Ok(Self {
-            owner: owner.to_ascii_lowercase(),
-            repository: name.to_ascii_lowercase(),
-            number,
-        })
+        Ok(Self { repository, number })
     }
 
     pub fn of_url(url: &str) -> Option<Self> {
@@ -49,11 +44,7 @@ impl PrId {
         }
     }
 
-    pub fn owner(&self) -> &str {
-        &self.owner
-    }
-
-    pub fn repository(&self) -> &str {
+    pub fn repository(&self) -> &Repository {
         &self.repository
     }
 
@@ -64,7 +55,7 @@ impl PrId {
 
 impl fmt::Display for PrId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}#{}", self.owner, self.repository, self.number)
+        write!(f, "{}#{}", self.repository, self.number)
     }
 }
 
@@ -705,9 +696,12 @@ mod tests {
             "acme/a\"b#1",
             "acme/api/x#1",
             "acme/api#x",
+            "git.acme.dev/acme/api#0",
         ] {
             assert!(no.parse::<PrId>().is_err(), "{no}");
         }
+        let elsewhere = "git.acme.dev/Group/team/api#7";
+        assert_eq!(elsewhere.parse::<PrId>().unwrap().to_string(), elsewhere);
     }
 
     fn check(name: &str, state: CheckState) -> Check {

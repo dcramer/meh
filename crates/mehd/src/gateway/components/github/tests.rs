@@ -899,6 +899,35 @@ async fn one_thats_open_already_is_read_and_nobody_is_said_to_have_opened_it() {
 }
 
 #[tokio::test]
+async fn github_is_never_asked_about_the_same_path_at_another_host() {
+    let desk = Desk::for_a_project_at("acme/api").await;
+    let gateway = &desk.bench.gateway;
+    desk.github.set(|seen| seen.open = vec![Open::usual(7)]);
+    let asks = |id: &str| {
+        let (gateway, worker) = (gateway.clone(), desk.worker.id);
+        let id = id.parse().unwrap();
+        async move { that_a_device_asks_for(&gateway, worker, &id, Duration::ZERO).await }
+    };
+    let refused = asks("git.acme.dev/acme/api#7").await.unwrap_err();
+    assert!(refused.to_string().contains("isn't on GitHub"), "{refused}");
+    let elsewhere = "git.acme.dev/acme/api";
+    for (repository, from) in [(elsewhere, "acme/api"), ("acme/api", elsewhere)] {
+        let new = NewPr {
+            repository: repository.into(),
+            from: from.into(),
+            branch: "meh/fix-it".into(),
+            title: "Fix it".into(),
+            body: String::new(),
+            draft: false,
+        };
+        let refused = open(gateway, desk.worker.id, new).await.unwrap_err();
+        assert!(refused.to_string().contains("isn't on GitHub"), "{refused}");
+    }
+    assert_eq!(desk.github.times("repository("), 0);
+    assert_eq!(asks("acme/api#7").await.unwrap().is.number, 7);
+}
+
+#[tokio::test]
 async fn the_gateway_before_this_one_changes_nothing_until_its_settled() {
     let desk = Desk::for_a_project_at("acme/api").await;
     let gateway = &desk.bench.gateway;

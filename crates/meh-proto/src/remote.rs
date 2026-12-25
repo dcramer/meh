@@ -1,3 +1,88 @@
+use std::{fmt, num::NonZeroU16, str::FromStr};
+
+const GITHUB: &str = "github.com";
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Repository {
+    host: Option<String>,
+    path: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("that isn't a repository, such as acme/api")]
+pub struct NotARepository;
+
+impl Repository {
+    pub fn on_github(&self) -> Option<(&str, &str)> {
+        match (&self.host, &self.path[..]) {
+            (None, [owner, name]) => Some((owner, name)),
+            _ => None,
+        }
+    }
+
+    pub fn is_at_the_host_of(&self, other: &Self) -> bool {
+        self.host == other.host
+    }
+}
+
+impl fmt::Display for Repository {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(host) = &self.host {
+            write!(f, "{host}/")?;
+        }
+        f.write_str(&self.path.join("/"))
+    }
+}
+
+impl FromStr for Repository {
+    type Err = NotARepository;
+
+    fn from_str(text: &str) -> Result<Self, NotARepository> {
+        let parts: Vec<_> = text.split('/').collect();
+        let (host, path) = match &parts[..] {
+            [host, path @ ..] if path.len() > 1 => (*host, path),
+            path => (GITHUB, path),
+        };
+        let is_on_github = host.eq_ignore_ascii_case(GITHUB);
+        let is_whole = match is_on_github {
+            true => path.len() == 2,
+            false => is_a_host(host),
+        };
+        if !is_whole || !path.iter().all(|part| is_plain(part)) {
+            return Err(NotARepository);
+        }
+        let path = path.iter();
+        Ok(match is_on_github {
+            true => Self {
+                host: None,
+                path: path.map(|part| part.to_ascii_lowercase()).collect(),
+            },
+            false => Self {
+                host: Some(host.to_ascii_lowercase()),
+                path: path.map(|part| (*part).to_owned()).collect(),
+            },
+        })
+    }
+}
+
+fn is_a_host(text: &str) -> bool {
+    let (name, port) = match text.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (text, None),
+    };
+    let is_in_a_name = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    let is_a_label = |label: &str| {
+        let has_its_ends = !label.is_empty() && !label.starts_with('-') && !label.ends_with('-');
+        has_its_ends && label.bytes().all(is_in_a_name)
+    };
+    let is_a_port = |port: &str| {
+        let its = port.parse::<NonZeroU16>();
+        its.is_ok_and(|its| its.to_string() == port)
+    };
+    let is_a_name = name.contains('.') && name.split('.').all(is_a_label);
+    is_a_name && !name.eq_ignore_ascii_case(GITHUB) && port.is_none_or(is_a_port)
+}
+
 pub(crate) fn is_plain(name: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     !matches!(name, "" | "." | "..") && name.chars().all(plain)
@@ -121,6 +206,57 @@ mod tests {
             "ext::sh -c secret",
         ] {
             assert_eq!(web_address(remote), None, "{remote}");
+        }
+    }
+
+    #[test]
+    fn a_repository_says_its_host_unless_thats_github() {
+        let is = |text: &str| text.parse::<Repository>().unwrap();
+        for text in ["Acme/API", "github.com/acme/api", "GitHub.com/Acme/api"] {
+            assert_eq!(is(text).to_string(), "acme/api", "{text}");
+            assert_eq!(is(text).on_github(), Some(("acme", "api")), "{text}");
+        }
+        for (text, its) in [
+            ("git.acme.dev/acme/api", "git.acme.dev/acme/api"),
+            ("Git.Acme.dev/Group/team/API", "git.acme.dev/Group/team/API"),
+            ("git.acme.dev:8443/acme/api", "git.acme.dev:8443/acme/api"),
+        ] {
+            assert_eq!(is(text).to_string(), its);
+            assert_eq!(is(text).on_github(), None, "{text}");
+            assert_eq!(is(its), is(text));
+        }
+        assert_ne!(is("git.acme.dev/acme/api"), is("git.acme.dev/Acme/api"));
+        assert_ne!(
+            is("git.acme.dev/acme/api"),
+            is("git.acme.dev:8443/acme/api")
+        );
+        assert!(is("acme/web") < is("acme-tools/api"), "by owner, then name");
+        assert!(is("git.acme.dev/a/b").is_at_the_host_of(&is("git.acme.dev/c/d")));
+        assert!(!is("git.acme.dev/acme/api").is_at_the_host_of(&is("acme/api")));
+        for no in [
+            "",
+            "acme",
+            "/api",
+            "acme/",
+            "acme/a b",
+            "../orders",
+            "github.com/acme/api/more",
+            "acme/api/more",
+            "git.acme.dev/acme/..",
+            "git.acme.dev/acme//api",
+            "git.acme.dev/acme/api/",
+            "git..dev/acme/api",
+            "../acme/api",
+            "git.acme.dev:/acme/api",
+            "git.acme.dev:080/acme/api",
+            "git.acme.dev:0/acme/api",
+            "github.com:443/acme/api",
+            "git.-acme.dev/acme/api",
+            "git.acme.dev:99999/acme/api",
+            "dana@git.acme.dev/acme/api",
+            "https://git.acme.dev/acme/api",
+        ] {
+            assert!(no.parse::<Repository>().is_err(), "{no}");
         }
     }
 

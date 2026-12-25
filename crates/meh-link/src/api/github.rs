@@ -91,16 +91,21 @@ pub struct GetPullRequest {
 
 impl GetPullRequest {
     pub fn of(pr: &PrId) -> Self {
+        let its = pr.repository().to_string();
+        let (owner, repository) = its.rsplit_once('/').unwrap_or_default();
         Self {
-            owner: pr.owner().to_owned(),
-            repository: pr.repository().to_owned(),
+            owner: owner.to_owned(),
+            repository: repository.to_owned(),
             number: pr.number(),
             at_most: A_MINUTE,
         }
     }
 
     pub fn id(&self) -> Result<PrId, NotAPr> {
-        PrId::new(&format!("{}/{}", self.owner, self.repository), self.number)
+        let is_one_part = |part: &str| !part.contains('/');
+        let are_parts = is_one_part(&self.owner) && is_one_part(&self.repository);
+        let its = are_parts.then(|| format!("{}/{}", self.owner, self.repository));
+        PrId::new(&its.ok_or(NotAPr)?, self.number)
     }
 }
 
@@ -134,6 +139,14 @@ mod tests {
         let odd = GetPullRequest {
             owner: "..".into(),
             ..asked
+        };
+        assert!(odd.id().is_err());
+        let elsewhere = PrId::new("git.acme.dev/Group/team/api", 7).unwrap();
+        let asked = GetPullRequest::of(&elsewhere);
+        assert!(asked.id().is_err(), "this one only knows GitHub");
+        let odd = GetPullRequest {
+            owner: "github.com/acme".into(),
+            ..GetPullRequest::of(&id)
         };
         assert!(odd.id().is_err());
     }

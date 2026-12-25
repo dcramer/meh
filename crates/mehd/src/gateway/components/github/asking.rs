@@ -9,6 +9,7 @@ use meh_proto::{
         Check, CheckState, Comment, Dropped, MergeMethod, Mergeable, Merging, NewPr, PrChange,
         PrDetail, PrId, Queued, Review, Size, Verdict,
     },
+    remote::Repository,
     watched::{Built, Ended, Watched},
 };
 use reqwest::Method;
@@ -59,6 +60,35 @@ fn halves(repository: &str) -> (&str, &str) {
     repository.split_once('/').unwrap_or_default()
 }
 
+fn named(repository: &str) -> Result<Repository> {
+    let its = repository.parse::<Repository>().ok();
+    let is_it = |its: &Repository| {
+        its.on_github().is_some() && its.to_string().eq_ignore_ascii_case(repository)
+    };
+    its.filter(is_it)
+        .ok_or_else(|| refused("that repository isn't on GitHub"))
+}
+
+pub fn is_on_github(id: &PrId) -> Result<()> {
+    let its = id.repository().on_github().map(drop);
+    its.ok_or_else(|| refused(format!("{id} isn't on GitHub")))
+}
+
+pub fn are_on_github(new: &NewPr) -> Result<()> {
+    named(&new.repository).and(named(&new.from)).map(drop)
+}
+
+fn only_on_github<T>(ids: &[PrId]) -> (Vec<PrId>, Each<T>) {
+    let (mut ours, mut others) = (vec![], Each::new());
+    for id in ids {
+        match is_on_github(id) {
+            Ok(()) => ours.push(id.clone()),
+            Err(why) => drop(others.insert(id.clone(), Err(why))),
+        }
+    }
+    (ours, others)
+}
+
 async fn tell(github: &GitHub, mutation: &str, input: Value) -> Result<Value> {
     let kind = format!("{}{}Input", mutation[..1].to_uppercase(), &mutation[1..]);
     let result = match mutation {
@@ -79,17 +109,14 @@ pub struct Opened {
 }
 
 pub async fn open(github: &GitHub, new: &NewPr) -> Result<Opened> {
-    let bad = |_| refused("that repository isn't on GitHub");
-    let (into, from) = (
-        PrId::new(&new.repository, 1).map_err(bad)?,
-        PrId::new(&new.from, 1).map_err(bad)?,
-    );
+    let (into, from) = (named(&new.repository)?, named(&new.from)?);
+    let (owner, name) = into.on_github().unwrap_or_default();
+    let (from_owner, from_name) = from.on_github().unwrap_or_default();
     let query = "query($owner: String!, $name: String!, $fromOwner: String!, $fromName: String!) {
             into: repository(owner: $owner, name: $name) { id defaultBranchRef { name } }
             from: repository(owner: $fromOwner, name: $fromName) { id parent { id } } }";
     let variables = json!({
-        "owner": into.owner(), "name": into.repository(),
-        "fromOwner": from.owner(), "fromName": from.repository(),
+        "owner": owner, "name": name, "fromOwner": from_owner, "fromName": from_name,
     });
     let (said, errors) = github.ask(query, variables).await?;
     if let Some(error) = errors.first() {
@@ -339,7 +366,8 @@ fn asks_for_a_pr(id: &PrId, fields: &str) -> String {
     let number = id.number();
     let pr =
         format!("viewerDefaultMergeMethod pullRequest(number: {number}) {{ number {fields} }}");
-    within(id.owner(), id.repository(), &pr)
+    let (owner, name) = id.repository().on_github().unwrap_or_default();
+    within(owner, name, &pr)
 }
 
 fn pr_in(id: &PrId, Said { mut is, errors }: Said) -> Result<Value> {
@@ -377,7 +405,7 @@ async fn read_some(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
 }
 
 pub async fn peek(github: &GitHub, ids: &[PrId]) -> Result<Each<String>> {
-    let mut found = BTreeMap::new();
+    let (ids, mut found) = only_on_github(ids);
     for (at, some) in ids.chunks(PEEKED_AT_ONCE).enumerate() {
         let each = some.iter().map(|id| (id, asks_for_a_pr(id, PEEKED)));
         let each: Vec<_> = each.collect();
@@ -398,7 +426,7 @@ pub async fn peek(github: &GitHub, ids: &[PrId]) -> Result<Each<String>> {
 }
 
 pub async fn read(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
-    let mut found = BTreeMap::new();
+    let (ids, mut found) = only_on_github(ids);
     for (at, some) in ids.chunks(READ_AT_ONCE).enumerate() {
         match read_some(github, some).await {
             Ok(some) => found.extend(some),

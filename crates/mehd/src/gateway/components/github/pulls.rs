@@ -129,6 +129,7 @@ fn has_to_plan_for(
 }
 
 pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Known<PrDetail>> {
+    asking::is_on_github(id)?;
     let wanted = gateway.with(|core| Wanted::since(&core.view(), at_most, now_ms()));
     let find = |view: &mut View| {
         let pulls = &view.mine::<State>().pulls;
@@ -198,6 +199,7 @@ pub async fn open(gateway: &Gateway, worker: DeviceId, new: NewPr) -> Result<Kno
     let caller = may_act(gateway, worker)?;
     let github = gateway.with(|core| core.view().github().clone());
     github.token()?;
+    asking::are_on_github(&new)?;
     reaches(gateway, worker, &[&new.from], &new.from).await?;
     let opened = asking::open(&github, &new).await;
     let opened = opened.inspect_err(|_| gateway.with(|core| follow(&mut core.view())))?;

@@ -35,7 +35,7 @@ impl Watched {
                 run: run.parse().ok().filter(|run| *run > 0)?,
             }),
             _ => PrId::of_url(url).map(|pr| Self::PullRequest {
-                repository: format!("{}/{}", pr.owner(), pr.repository()),
+                repository: pr.repository().to_string(),
                 number: pr.number(),
             }),
         }

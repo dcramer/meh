@@ -486,7 +486,11 @@ impl Summary {
 
     pub fn pull_request(&self, id: &PrId) -> Option<&PullRequest> {
         let is_it = |pr: &&PullRequest| pr.id().as_ref() == Some(id);
-        let had_its_number = |pr: &&PullRequest| pr.number == id.number();
+        let may_be_it = |its: PrId| its.repository().is_at_the_host_of(id.repository());
+        let had_its_number = |pr: &&PullRequest| {
+            let is_on_github = id.repository().on_github().is_some();
+            pr.number == id.number() && pr.id().map_or(is_on_github, may_be_it)
+        };
         self.pull_requests()
             .find(is_it)
             .or_else(|| self.pull_requests().find(had_its_number))
@@ -773,6 +777,19 @@ mod tests {
         log.push(of("N1", "api", PrState::Open));
         log.push(of("N2", "backend", PrState::Open));
         assert_eq!(log.0.pull_requests().count(), 2);
+        let has = |id: &str| log.0.pull_request(&id.parse().unwrap()).is_some();
+        assert!(has("acme/before#482"), "it was renamed since");
+        assert!(!has("git.acme.dev/acme/api#482"), "that's another one");
+        let EventKind::PrChanged { mut pr, .. } = pr(PrState::Open, Checks::None, false) else {
+            unreachable!()
+        };
+        pr.url.clear();
+        let number = pr.number;
+        let mut from_before = log.0.clone();
+        from_before.has_pull_requests(vec![pr]);
+        let has = |id: String| from_before.pull_request(&id.parse().unwrap()).is_some();
+        assert!(has(format!("acme/api#{number}")), "it had no address");
+        assert!(!has(format!("git.acme.dev/acme/api#{number}")));
     }
 
     #[test]

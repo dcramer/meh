@@ -109,6 +109,9 @@ fn a_device_sees_a_pull_request_into_or_from_its_repositories() {
     assert!(!office.knows("acme/web#482", "acme/web"));
     assert!(!office.knows("acme/home#482", "acme/home"));
     assert!(!office.knows("acme/web#482", ""), "its fork is gone");
+    assert!(!office.knows("git.acme.dev/acme/api#482", "someone/api"));
+    office.has("https://git.acme.dev/acme/web", Some("Work"));
+    assert!(!office.knows("acme/web#482", "acme/web"));
 }
 
 #[test]
