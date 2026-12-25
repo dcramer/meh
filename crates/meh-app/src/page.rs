@@ -214,9 +214,8 @@ impl Page {
     }
 
     pub fn open(&mut self, thread: ThreadId, place: Option<Place>, cx: &mut Context<Self>) {
-        let hub = self.hub.read(cx);
-        self.conversation.stands_still(hub.cut_off());
-        self.conversation.open(&hub.board, thread, place);
+        let board = &self.hub.read(cx).board;
+        self.conversation.open(board, thread, place);
         cx.notify();
     }
 
@@ -310,7 +309,7 @@ impl Closed {
 }
 
 pub fn origin(scheme: &str, host: &str) -> String {
-    if cfg!(any(windows, target_os = "android")) {
+    if cfg!(windows) {
         format!("http://{scheme}.localhost")
     } else {
         format!("{scheme}://{host}")

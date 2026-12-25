@@ -529,10 +529,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let thread = match self.at {
-            At::Thread(thread) => Some(thread),
-            _ => None,
-        };
+        let thread = self.at.thread();
         if self.side.thread == thread {
             if thread.is_some() {
                 match focus {
@@ -641,7 +638,6 @@ impl Shell {
             look.asks_again();
         }
         self.side.following = None;
-        self.follow_screens(window, cx);
         let ids: Vec<CardId> = {
             let threads = &self.hub.read(cx).index.threads;
             self.cards
