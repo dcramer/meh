@@ -133,12 +133,21 @@ pub fn a_screen_reader_finds_the_page(view: &WebView, shown: &NeverShown, reader
     assert!(reader.at(50., 50.).is_some_and(|found| found != own[0]));
     assert!(is_own(reader.at(300., 50.)), "beside the page");
 
-    holder.set_holes(vec![CGRect::new(
-        CGPoint::new(0., 0.),
-        CGSize::new(100., 100.),
-    )]);
+    let hole = CGRect::new(CGPoint::new(0., 0.), CGSize::new(100., 100.));
+    holder.set_holes_in_page(vec![page.convertRect_fromView(hole, Some(&holder))]);
+    let clicks = |x, y| {
+        let clicked = holder.hitTest(CGPoint::new(x, y));
+        clicked.is_some_and(|view| view.isDescendantOf(&page))
+    };
     assert!(is_own(reader.at(50., 50.)), "over the page");
     assert!(!is_own(reader.at(50., 200.)));
+    assert!(!clicks(50., 50.) && clicks(50., 200.));
+
+    page.setFrameOrigin(CGPoint::new(100., 0.));
+    assert!(is_own(reader.at(150., 50.)), "moved with the page");
+    assert!(!is_own(reader.at(250., 50.)));
+    assert!(!clicks(150., 50.) && clicks(250., 50.));
+    page.setFrameOrigin(CGPoint::new(0., 0.));
 
     assert!(is_own(reader.focused()));
     assert!(shown.window.makeFirstResponder(Some(&page)));
