@@ -5,7 +5,7 @@ use meh_client::{
     harness::agent_icon,
     limits, now_ms,
     provider_keys::{
-        self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR, about_agent, agents, credit_says,
+        self, FamilyRow, Ticked, WHAT_MODELS_ARE_FOR, about_agent, agents, credit_says,
         how_many_on, models, no_agent_has_a_model, turning_agent, waits_for_models,
     },
     query::LiveQuery,
@@ -163,13 +163,9 @@ fn family(its: &FamilyRow) -> Value {
         "turns": turns,
         "turns_on": on,
         "can_turn": !turns.is_empty(),
-        "front": its.front.iter().map(model).collect::<Vec<_>>(),
-        "older": its.older.iter().map(model).collect::<Vec<_>>(),
+        "front": its.front,
+        "older": its.older,
     })
-}
-
-fn model(its: &ModelRow) -> Value {
-    json!({"id": its.id, "name": its.name, "says": its.says, "is_on": its.is_on, "can_turn": its.can_turn})
 }
 
 fn limits_of(index: &Index, key: KeyId, now_ms: u64) -> Option<Value> {

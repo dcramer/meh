@@ -1,8 +1,8 @@
-use super::overview::SLOW;
 use meh_client::{
     blocks,
     board::Board,
     conversation::{Came, Conversation, View},
+    query::SAYS_LOADING_AFTER,
     said::BlockRef,
     words::sentence,
 };
@@ -63,7 +63,7 @@ impl<V: View> Large<V> {
     pub fn news(&mut self) -> Option<Value> {
         let is_here = self.page.shows_only_one();
         let trouble = self.page.cant_show().map(sentence);
-        let is_slow = !is_here && trouble.is_none() && self.since.elapsed() >= SLOW;
+        let is_slow = !is_here && trouble.is_none() && self.since.elapsed() >= SAYS_LOADING_AFTER;
         let now = json!({
             "heard": "thing",
             "thread": self.its.thread,

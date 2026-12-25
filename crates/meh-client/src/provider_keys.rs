@@ -21,6 +21,7 @@ use meh_proto::{
     id::{KeyId, ProfileId},
     profile::{Account, Harness},
 };
+use serde::Serialize;
 use std::{cmp::Reverse, collections::BTreeSet};
 
 pub const WHAT_MODELS_ARE_FOR: &str =
@@ -282,7 +283,7 @@ pub enum Ticked {
     All,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ModelRow {
     pub id: String,
     pub name: String,

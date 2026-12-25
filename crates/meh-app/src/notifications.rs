@@ -391,12 +391,12 @@ impl Shell {
 
     fn render_clear(
         &self,
-        lines: &[Line],
+        lines: &[&Line],
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let ids = notifications::can_be_read(lines);
+        let ids = notifications::can_be_read(lines.iter().copied());
         let button = ui::icon_button("clear-all", "brush-cleaning", "Clear all", &self.holes, cx);
-        notifications::can_be_cleared(lines).then(|| {
+        notifications::can_be_cleared(lines.iter().copied()).then(|| {
             button.on_click(cx.listener(move |shell, _, _, cx| {
                 let ids = ids.clone();
                 shell
@@ -674,13 +674,13 @@ impl Shell {
         };
         all.history.is_drawn();
         let lines = all.rows.iter().filter_map(|row| match row {
-            Row::Line(line) => Some(Line::clone(line)),
+            Row::Line(line) => Some(&**line),
             _ => None,
         });
         let lines: Vec<_> = lines.collect();
         let is_security = all.history.is_security();
         let does = (!is_security).then(|| {
-            let readable = notifications::can_be_read(&lines);
+            let readable = notifications::can_be_read(lines.iter().copied());
             div()
                 .flex()
                 .gap(px(2.))

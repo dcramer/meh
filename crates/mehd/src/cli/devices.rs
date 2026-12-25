@@ -86,12 +86,6 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
     Ok(())
 }
 
-fn running(reach: &Reach, id: DeviceId) -> usize {
-    let all = reach.index.threads.values();
-    all.filter(|it| it.worker == id && it.status.is_running)
-        .count()
-}
-
 pub fn say(its: &DeviceState, now: u64) -> String {
     match (its.is, its.seen_ms) {
         (DeviceIs::Online, _) => "online".to_owned(),
@@ -112,7 +106,7 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             continue;
         }
         let tags: Vec<_> = tags.into_iter().collect();
-        let (name, running) = (reach.device_name(id), running(reach, id));
+        let (name, running) = (reach.device_name(id), reach.index.running_on(id));
         let is_gateway = id == reach.gateway();
         let device = reach.index.state.devices.get(&id);
         let group = device.and_then(|device| device.group.clone());

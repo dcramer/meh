@@ -12,9 +12,10 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    connectors::differing_in,
     project_page::{
         From, LeadsTo, NO_INSTRUCTIONS, SetupFailed, Shared, WITHOUT_INSTRUCTIONS, not_added,
-        own_connectors, setup_failed, shared_connectors, shared_skills, sign_in_problems,
+        setup_failed, shared_connectors, shared_skills, sign_in_problems,
     },
     prompts::{NEW_SKILL, WRITE_INSTRUCTIONS, fix_setup},
     query::Shows,
@@ -257,7 +258,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let index = &self.hub.read(cx).index;
-        let (mut own, shared) = (own_connectors(index, id), shared_connectors(index, id));
+        let (mut own, shared) = (differing_in(index, id), shared_connectors(index, id));
         let offers = self.shown_connectors(cx).found;
         let mut offers = not_added(offers, id);
         let (count, words) = (own.len() + offers.len(), "Search its connectors");
@@ -328,19 +329,19 @@ impl Shell {
             .pl(UNDER)
             .child(icon)
             .child(words);
-        let kept_in = ui::quiet(from.kept_in, cx).flex_none().into_any_element();
         let switch = match from.leads_to {
             LeadsTo::Whose(whose) => turns_off_in
                 .map(|project| self.switch_in_project(whose, project, from.name.clone(), true, cx)),
             LeadsTo::Skills(_) => None,
         };
+        let (kept_in, to) = match from.leads_to {
+            LeadsTo::Skills(mark) => ("Skills", At::Skills(mark)),
+            LeadsTo::Whose(Whose::Connector(id)) => ("Connectors", At::Connector(id)),
+            LeadsTo::Whose(Whose::Extension(id)) => ("Extensions", At::ExtensionSettings(id)),
+        };
+        let kept_in = ui::quiet(kept_in, cx).flex_none().into_any_element();
         let ends = [kept_in].into_iter();
         let ends = ends.chain(switch.map(IntoElement::into_any_element));
-        let to = match from.leads_to {
-            LeadsTo::Skills(mark) => At::Skills(mark),
-            LeadsTo::Whose(Whose::Connector(id)) => At::Connector(id),
-            LeadsTo::Whose(Whose::Extension(id)) => At::ExtensionSettings(id),
-        };
         let go = cx.listener(move |shell, _, window, cx| shell.go(to, window, cx));
         let row = Row::new(from.name).two_lines(who, ends.collect(), true);
         row.opens(key, go).render(cx)

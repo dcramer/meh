@@ -132,14 +132,14 @@ pub fn many_finished(many: usize) -> String {
     format!("{many} threads finished")
 }
 
-pub fn can_be_read(lines: &[Line]) -> Vec<String> {
-    let can = lines.iter().filter(|line| line.can_read);
+pub fn can_be_read<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Vec<String> {
+    let can = lines.into_iter().filter(|line| line.can_read);
     can.map(|line| line.id.clone()).collect()
 }
 
-pub fn can_be_cleared(lines: &[Line]) -> bool {
+pub fn can_be_cleared<'a>(lines: impl IntoIterator<Item = &'a Line>) -> bool {
     let stays = |line: &Line| line.security.is_some() && line.is_unread();
-    let mut others = lines.iter().filter(|line| !stays(line));
+    let mut others = lines.into_iter().filter(|line| !stays(line));
     others.any(|line| line.can_read || !line.is_unread())
 }
 

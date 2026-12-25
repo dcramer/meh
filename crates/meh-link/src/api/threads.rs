@@ -545,6 +545,12 @@ impl HeldMessage {
 }
 
 impl Index {
+    pub fn running_on(&self, device: DeviceId) -> usize {
+        let threads = self.threads.values();
+        let running = threads.filter(|its| its.worker == device && its.status.is_running);
+        running.count()
+    }
+
     pub fn is_kept_back(&self, its: &HeldMessage) -> bool {
         let writer = its.writer().map(|by| self.state.devices.get(&by));
         writer.is_some_and(|by| by.is_none_or(|by| by.suspended.is_some()))

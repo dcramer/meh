@@ -1,5 +1,5 @@
 use crate::{
-    connectors::{self, InAProject, Offer, Row},
+    connectors::{self, Offer, Row},
     extensions::icon_of,
     servers,
     skills::{self, Source},
@@ -22,9 +22,6 @@ use std::collections::BTreeSet;
 pub const NO_INSTRUCTIONS: &str = "No AGENTS.md yet";
 pub const WITHOUT_INSTRUCTIONS: &str = "Agents start without knowing how things work here";
 const MOST_NAMED: usize = 3;
-const IN_SKILLS: &str = "Skills";
-const IN_CONNECTORS: &str = "Connectors";
-const IN_EXTENSIONS: &str = "Extensions";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupFailed {
@@ -52,7 +49,6 @@ pub struct From {
     pub icon: Icon,
     pub name: String,
     pub about: String,
-    pub kept_in: &'static str,
     is_for_every: bool,
 }
 
@@ -86,12 +82,8 @@ pub fn setup_failed(index: &Index, project: ProjectId) -> Option<SetupFailed> {
     })
 }
 
-pub fn own_connectors(index: &Index, project: ProjectId) -> Vec<InAProject> {
-    connectors::differing_in(index, project)
-}
-
 pub fn sign_in_problems(index: &Index, project: ProjectId) -> Vec<(Whose, String)> {
-    let on = own_connectors(index, project)
+    let on = connectors::differing_in(index, project)
         .into_iter()
         .filter(|it| it.is_on);
     let rows = on.filter_map(|it| connectors::row_of(index, it.whose));
@@ -132,7 +124,6 @@ pub fn shared_connectors(index: &Index, project: ProjectId) -> Shared {
             icon: Icon::Site(row.site),
             name: row.name,
             about: row.host.unwrap_or_default(),
-            kept_in: IN_CONNECTORS,
             is_for_every: connector.used_in.projects,
         })
     });
@@ -168,7 +159,6 @@ pub fn shared_skills(index: &Index, project: ProjectId) -> Shared {
             about: whats_on(&it),
             icon: it.icon,
             name: it.is.name,
-            kept_in: IN_SKILLS,
             is_for_every,
         })
     });
@@ -211,7 +201,6 @@ fn from_extension(index: &Index, id: ExtensionId, about: String) -> From {
         icon: Icon::Extension(icon_of(&index.state, id.as_str())),
         name: index.state.extension_name(id.as_str()),
         about,
-        kept_in: IN_EXTENSIONS,
         is_for_every: index
             .state
             .used_in(id.into())
@@ -284,13 +273,12 @@ mod tests {
     #[test]
     fn whats_only_here_is_apart_from_what_other_projects_have() {
         let (index, here) = index();
-        let own = own_connectors(&index, here);
+        let own = connectors::differing_in(&index, here);
         assert_eq!(own.len(), 1);
         assert_eq!(own[0].name, "Linear");
         let shared = shared_connectors(&index, here);
         assert_eq!(shared.title, "In Work and every project");
         assert_eq!(shared.about, "Figma, Notion");
-        assert!(shared.all.iter().all(|it| it.kept_in == IN_CONNECTORS));
     }
 
     #[test]
@@ -305,7 +293,7 @@ mod tests {
                 on,
             };
             index.state.show(&turned, 1).unwrap();
-            let own = own_connectors(&index, here).into_iter();
+            let own = connectors::differing_in(&index, here).into_iter();
             let own: Vec<_> = own.map(|it| (it.name, it.is_on)).collect();
             let problems = sign_in_problems(&index, here).len();
             (own, shared_connectors(&index, here).about, problems)

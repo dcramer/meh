@@ -201,7 +201,7 @@ impl Shell {
             beside: beside.collect(),
             warnings,
             running: if its.is_online() {
-                self.running_on(id, cx)
+                hub.index.running_on(id)
             } else {
                 0
             },
@@ -282,7 +282,7 @@ impl Shell {
             let its = devices::without_its_pc(&hub.device_name(*id), name);
             warnings.add_all_of(&its, self.warnings(*id, cx));
         }
-        let running = systems.iter().map(|id| self.running_on(*id, cx));
+        let running = systems.iter().map(|id| hub.index.running_on(*id));
         let line = Line {
             id: format!("pc-{name}").into(),
             name: name.to_owned(),

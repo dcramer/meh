@@ -6,12 +6,10 @@ use crate::{
     web::Web,
 };
 use gpui_kit::*;
-use meh_client::{conversation::Waiting, link::Link, said::BlockRef};
+use meh_client::{conversation::Waiting, link::Link, query::SAYS_LOADING_AFTER, said::BlockRef};
 use meh_link::words::sentence;
 use meh_proto::id::ThreadId;
-use std::{rc::Rc, time::Duration};
-
-const SAYS_ITS_LOADING_AFTER: Duration = Duration::from_millis(400);
+use std::rc::Rc;
 
 pub struct Large {
     pub page: Entity<Page>,
@@ -37,7 +35,7 @@ impl Large {
         page.update(cx, |page, _| page.open_only(link, thread, at, known));
         let waits = page.downgrade();
         cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(SAYS_ITS_LOADING_AFTER).await;
+            cx.background_executor().timer(SAYS_LOADING_AFTER).await;
             let _ = shell.update(cx, |shell, cx| {
                 if let Some(page) = waits.upgrade() {
                     shell.has_waited_for(&page);

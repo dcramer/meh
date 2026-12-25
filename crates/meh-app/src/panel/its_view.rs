@@ -11,7 +11,7 @@ use meh_client::{
     acts::Ended,
     board::Board,
     connectors,
-    query::{Fresh, LiveQuery, Shows},
+    query::{Fresh, LiveQuery, SAYS_LOADING_AFTER, Shows},
     sidebar::Page,
     views::{Clicks, place, places},
 };
@@ -21,9 +21,7 @@ use meh_link::api::{
 };
 use meh_proto::{extension::ExtensionId, ui::View};
 use serde_json::Value;
-use std::{rc::Rc, sync::Arc, time::Duration};
-
-const IS_SLOW: Duration = Duration::from_millis(400);
+use std::{rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -572,7 +570,7 @@ impl Shell {
         its.has_ended();
         its.picked = picked;
         its.slow = Some(cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(IS_SLOW).await;
+            cx.background_executor().timer(SAYS_LOADING_AFTER).await;
             let _ = shell.update(cx, |shell, cx| {
                 shell.fields.its_view.is_slow = true;
                 cx.notify();

@@ -15,7 +15,7 @@ use crate::{
     panel::{
         self, Click, Panel,
         large::{Large, Opens as OpensThing},
-        overview::{Around as AroundList, SLOW, is_only_for_a_computer},
+        overview::{Around as AroundList, is_only_for_a_computer},
     },
     profiles,
     savings::{self, Savings},
@@ -55,6 +55,7 @@ use meh_client::{
     now_ms,
     outbox::is_starting,
     overview::Row,
+    query::SAYS_LOADING_AFTER,
     said::{self, BlockRef, Opens},
     saving::Went,
     search::{Looking, Typed},
@@ -939,7 +940,7 @@ impl Actor {
     fn draws_once_its_slow(&self) {
         let done = self.done.clone();
         self.runtime.spawn(async move {
-            tokio::time::sleep(SLOW).await;
+            tokio::time::sleep(SAYS_LOADING_AFTER).await;
             let _ = done.send(Done::Waited);
         });
     }

@@ -15,6 +15,7 @@ use meh_client::{
     views::{Leads, Pick, To, leads_to},
     words,
 };
+use meh_link::find;
 use meh_proto::{
     thread::State,
     ui::{Button, Does, Icon, Row, View},
@@ -493,11 +494,8 @@ fn icon_of(icon: Icon, look: &Look) -> AnyElement {
 }
 
 fn has_words(row: &Row, words: &str) -> bool {
-    let text = format!("{} {}", row.title, row.detail).to_lowercase();
-    words
-        .to_lowercase()
-        .split_whitespace()
-        .all(|word| text.contains(word))
+    let text = format!("{} {}", row.title, row.detail);
+    find::score(words, &text, "").is_some()
 }
 
 fn row_of(its: AnyElement, key: &str, cx: &App) -> Stateful<Div> {

@@ -15,15 +15,6 @@ pub enum About {
     SignIn(ProfileId),
 }
 
-impl About {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Concern(concern) => concern.name(),
-            Self::SignIn(_) => "sign_in",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     pub device: DeviceId,
@@ -33,10 +24,6 @@ pub struct Ask {
 }
 
 impl Ask {
-    pub fn tag(&self) -> String {
-        format!("{}-{}", self.about.name(), self.device)
-    }
-
     fn is_about_joining(&self) -> bool {
         self.about == About::Concern(Concern::Joined)
     }

@@ -28,6 +28,7 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 use tokio::sync::oneshot;
 
@@ -43,6 +44,7 @@ const LONGEST_VERSION: usize = 64;
 const AT_MOST_EVERY_MS: u64 = 1_000;
 const TRIES_AFTER_MS: [u64; 4] = [1_000, 5_000, 15_000, 60_000];
 const SAYS_LOADING_AFTER_MS: u64 = 400;
+pub const SAYS_LOADING_AFTER: Duration = Duration::from_millis(SAYS_LOADING_AFTER_MS);
 const SAYS_WHY_AFTER_TRIES: usize = 2;
 const MOST_AT_ONCE: usize = 6;
 const MOST_AHEAD_AT_ONCE: usize = 2;

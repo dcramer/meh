@@ -20,7 +20,7 @@ impl Shell {
     pub fn used(&self, id: ProfileId, cx: &App) -> Option<Used> {
         let kept = self.usage_kept();
         let (index, now) = (&self.hub.read(cx).index, meh_client::now_ms());
-        Some(usage::used(index, kept.here()?, id, DAYS_SHOWN, now))
+        Some(usage::used(index, kept.here()?, id, now))
     }
 
     pub fn render_used(&self, id: ProfileId, cx: &mut Context<Self>) -> AnyElement {

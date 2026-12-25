@@ -7,16 +7,19 @@ use meh_client::{
         ASKS_BEFORE_THE_END, NOTHING_YET, Row, SEARCH, icon_or_puzzle, made, searches, shown_by,
     },
     pleasantries::{Moment, say},
-    query::{Fresh, LiveQueries, Shows},
+    query::{Fresh, LiveQueries, SAYS_LOADING_AFTER, Shows},
     tabs::{Key, Tab, not_on},
     things::ThingsIn,
     views::{needs_a_newer_gateway, places},
     words::{age, sentence},
 };
-use meh_link::api::{
-    Index, OnScreen, WhatsNew,
-    threads::ThingPage,
-    views::{GetPanels, Inside},
+use meh_link::{
+    api::{
+        Index, OnScreen, WhatsNew,
+        threads::ThingPage,
+        views::{GetPanels, Inside},
+    },
+    find,
 };
 use meh_proto::{
     id::ThreadId,
@@ -25,10 +28,8 @@ use meh_proto::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use url::{Host, Url};
-
-pub const SLOW: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Listing {
@@ -138,9 +139,8 @@ fn known(things: &Shows<ThingPage>) -> Option<ThingPage> {
 }
 
 fn has(row: &Row, words: &str) -> bool {
-    let its = format!("{}\n{}", row.tab.name, row.about).to_lowercase();
-    let words = words.to_lowercase();
-    words.split_whitespace().all(|word| its.contains(word))
+    let its = format!("{}\n{}", row.tab.name, row.about);
+    find::score(words, &its, "").is_some()
 }
 
 impl Overview {
@@ -229,7 +229,9 @@ impl Overview {
     fn is_loading(&self, things: &Shows<ThingPage>) -> bool {
         match things {
             Shows::NotYet { is_slow } if self.held.is_some() => *is_slow,
-            _ => self.since.is_some_and(|since| since.elapsed() >= SLOW),
+            _ => self
+                .since
+                .is_some_and(|since| since.elapsed() >= SAYS_LOADING_AFTER),
         }
     }
 

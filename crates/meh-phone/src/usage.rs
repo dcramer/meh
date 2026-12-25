@@ -61,7 +61,7 @@ fn said(index: &Index, shown: &Shows<UsageKept>, now: u64) -> Value {
     let profiles = listed(&index.state);
     let used: Vec<_> = profiles
         .iter()
-        .filter_map(|(id, _)| Some(usage::used(index, known?, *id, DAYS_SHOWN, now)))
+        .filter_map(|(id, _)| Some(usage::used(index, known?, *id, now)))
         .collect();
     let cards: Vec<_> = profiles
         .iter()

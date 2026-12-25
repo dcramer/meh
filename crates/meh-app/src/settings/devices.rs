@@ -147,7 +147,7 @@ impl Shell {
                     let act = update.can?;
                     return Some(self.update_button(id, act, cx));
                 }
-                let key = format!("{answer:?}-{}", ask.tag());
+                let key = format!("{answer:?}-{about:?}-{id}");
                 let label = asks::label(answer, about);
                 let button = ui::button(SharedString::from(key), label, Weight::Plain, cx);
                 Some(
@@ -349,12 +349,6 @@ impl Shell {
     fn suspended(&self, id: DeviceId, cx: &App) -> Option<Suspended> {
         let devices = &self.hub.read(cx).index.state.devices;
         devices.get(&id)?.suspended
-    }
-
-    fn running_on(&self, id: DeviceId, cx: &App) -> usize {
-        let threads = self.hub.read(cx).index.threads.values();
-        let running = threads.filter(|it| it.worker == id && it.status.is_running);
-        running.count()
     }
 
     fn app_row(&self, at: usize, id: DeviceId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -608,7 +602,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let on = !device.no_threads;
-        let words = match (on, self.running_on(id, cx)) {
+        let words = match (on, self.hub.read(cx).index.running_on(id)) {
             (true, _) => "",
             (false, 0) => "Doesn't run threads",
             (false, _) => "No new threads. The ones already running get to finish.",
