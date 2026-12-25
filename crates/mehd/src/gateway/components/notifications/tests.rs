@@ -56,7 +56,7 @@ fn asked(after: Option<&str>) -> ListNotifications {
         after: after.map(str::to_owned),
         limit: None,
         flags: true,
-        only_security: false,
+        ..ListNotifications::default()
     }
 }
 
@@ -75,6 +75,65 @@ fn a_page_says_where_the_next_one_starts_and_the_last_one_says_nothing() {
         (owned(["d", "c"]), Some("2 c".into()))
     );
     assert_eq!(page_of(&bench, Some("2 c")), (owned(["b", "a"]), None));
+}
+
+#[test]
+fn the_latest_about_each_thing_is_grouped_before_its_paged() {
+    let bench = Bench::new();
+    let [one, two] = [1, 2].map(ThreadId::made_at);
+    let of = |thread, id: &str, at_ms| {
+        let mut row = read_at(id, at_ms);
+        row.is.thread = thread;
+        row
+    };
+    let puts = |rows: Vec<Row>| {
+        does(&bench, |step| {
+            for row in &rows {
+                store::put(step.tx(), row)?;
+            }
+            Ok(())
+        });
+    };
+    let asked = |after: Option<String>, latest| ListNotifications {
+        latest,
+        ..asked(after.as_deref())
+    };
+    let ids = |page: &NotificationPage| -> Vec<_> {
+        let items = page.items.iter();
+        items.map(|is| is.id.clone()).collect()
+    };
+    let paged = |after, latest| page(&bench.gateway.core().view(), &asked(after, latest), 1);
+    puts(vec![
+        of(one, "asked", 1),
+        of(two, "two", 2),
+        of(one, "asked again", 3),
+        of(one, "finished", 4),
+    ]);
+    let first = paged(None, true).unwrap();
+    assert_eq!(ids(&first), ["finished"]);
+    assert_eq!(first.about["finished"], one.to_string());
+    let second = paged(first.next, true).unwrap();
+    assert_eq!((ids(&second), second.next), (vec!["two".to_owned()], None));
+    let older = page(&bench.gateway.core().view(), &asked(None, false), 50).unwrap();
+    assert_eq!(ids(&older).len(), 4, "an older app gets all of them");
+    assert!(older.about.is_empty());
+
+    let mut unread = of(two, "still unread", 0);
+    unread.is.read_ms = None;
+    let mut coming = of(one, "about to come", now_ms());
+    (coming.is.read_ms, coming.is.came_ms) = (None, now_ms() + HOUR_MS);
+    does(&bench, |step| {
+        put(step, unread)?;
+        put(step, coming)
+    });
+    let all = page(&bench.gateway.core().view(), &asked(None, true), 50).unwrap();
+    assert_eq!(ids(&all), ["finished", "two", "still unread"]);
+
+    let mut signs_in = of(two, "an older sign-in", 9);
+    signs_in.is.read_ms = None;
+    puts(vec![signs_in]);
+    let all = page(&bench.gateway.core().view(), &asked(None, true), 50).unwrap();
+    assert_eq!(ids(&all), ["finished", "two", "still unread"]);
 }
 
 #[test]

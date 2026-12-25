@@ -330,16 +330,16 @@ pub fn build(
         "unread": lines(index, notifications::unread(index, now)),
         "push_relay": !index.state.no_push_relay,
         "history": history.map(|all| {
-            let (first, days) = (all.needs_you(index, now), all.days(index, now));
+            let days = all.days(index, now);
             let can_clear = days.iter().any(|day| notifications::can_be_cleared(&day.lines));
             let has_todos = todos.as_array().is_some_and(|rows| !rows.is_empty());
-            let is_empty = first.is_empty() && days.is_empty() && !has_todos;
+            let is_empty = days.is_empty() && !has_todos;
             let not_yet = board.has_no_list_yet().filter(|_| is_empty);
             let ends_with = not_yet.or_else(|| all.ends_with(is_empty));
             let days = days.into_iter();
             let days = days.map(|day| json!({"name": day.name, "lines": lines(index, day.lines)}));
             let days: Vec<_> = days.collect();
-            json!({"is_security": all.is_security(), "needs_you": lines(index, first), "days": days, "complete": all.is_complete(), "can_clear": can_clear && !all.is_security(), "ends_with": ends_with})
+            json!({"is_security": all.is_security(), "days": days, "complete": all.is_complete(), "can_clear": can_clear && !all.is_security(), "ends_with": ends_with})
         }),
     })
 }

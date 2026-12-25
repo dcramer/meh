@@ -113,7 +113,7 @@ pub fn unread(index: &Index, now: u64) -> Vec<Line> {
         (is.at_ms, line)
     });
     let mut all: Vec<_> = threads.chain(flags).collect();
-    all.sort_by_key(|(at_ms, line)| (line.state != State::NeedsYou, Reverse(*at_ms)));
+    all.sort_by_key(|(at_ms, _)| Reverse(*at_ms));
     all.into_iter().map(|(_, line)| line).collect()
 }
 
@@ -331,6 +331,7 @@ pub struct History {
     besides: Threads,
     newest: Option<Arc<NotificationPage>>,
     paged: BTreeSet<String>,
+    about: BTreeMap<String, String>,
     next: Option<String>,
     is_reaching_back: bool,
     cleared_ms: Option<u64>,
@@ -387,6 +388,7 @@ impl History {
             limit: Some(PAGE),
             flags: true,
             only_security: self.is_security,
+            latest: !self.is_security,
         }
     }
 
@@ -456,8 +458,10 @@ impl History {
         if !joins {
             self.all.retain(|is| is.read_ms.is_none());
             self.updates.clear();
-            self.flags.clear();
+            let opened = &self.opened;
+            self.flags.retain(|is| opened.contains_key(&is.id));
             self.paged.clear();
+            self.about.clear();
         }
         self.add(&newest);
         if joins {
@@ -494,7 +498,35 @@ impl History {
         let known: BTreeSet<_> = self.all.iter().map(|is| is.id.clone()).collect();
         let new = unread.values().filter(|is| !known.contains(&is.id));
         self.all.extend(new.cloned());
+        let came = unread.values();
+        let came = came.map(|is| (is.id.clone(), is.thread.to_string()));
+        self.about.extend(came);
         self.sort();
+    }
+
+    fn replaced(&self) -> BTreeSet<&str> {
+        let cleared_ms = self.cleared_ms.unwrap_or_default();
+        let threads = self.all.iter().map(|is| (is.at_ms, &is.id, is.read_ms));
+        let updates = self.updates.iter();
+        let updates = updates.map(|is| (is.at_ms, &is.id, Some(is.at_ms)));
+        let flags = self.flags.iter().map(|is| (is.at_ms, &is.id, is.read_ms));
+        let mut latest = BTreeMap::new();
+        let mut read = vec![];
+        for (at_ms, id, read_ms) in threads.chain(updates).chain(flags) {
+            let Some(about) = self.about.get(id) else {
+                continue;
+            };
+            if read_ms.is_none_or(|at| at > cleared_ms) {
+                let newest = latest.entry(about).or_insert((at_ms, id));
+                *newest = (*newest).max((at_ms, id));
+            }
+            if read_ms.is_some() && !self.opened.contains_key(id) {
+                read.push((about, (at_ms, id)));
+            }
+        }
+        let is_old = |(about, its): &(_, _)| latest.get(about).is_some_and(|newest| its < newest);
+        let old = read.into_iter().filter(is_old);
+        old.map(|(_, (_, id))| id.as_str()).collect()
     }
 
     fn forgets_devices_but(&mut self, devices: &BTreeMap<DeviceId, Device>) {
@@ -520,6 +552,7 @@ impl History {
 
     fn add(&mut self, page: &NotificationPage) {
         self.besides.extend(page.not_on_the_list.clone());
+        self.about.extend(page.about.clone());
         for is in &page.flags {
             let had = self.flags.iter().find(|own| own.id == is.id);
             if had.is_some_and(|had| had.at_ms < is.at_ms) {
@@ -567,12 +600,6 @@ impl History {
         has_all || is_cleared
     }
 
-    pub fn needs_you(&self, index: &Index, now: u64) -> Vec<Line> {
-        let lines = self.lines(index, now).into_iter();
-        let lines = lines.filter(|(_, line)| line.state == State::NeedsYou);
-        lines.map(|(_, line)| line).collect()
-    }
-
     fn lines(&self, index: &Index, now: u64) -> Vec<(u64, Line)> {
         let today = words::start_of_day(now);
         let cleared_ms = self.cleared_ms.unwrap_or_default();
@@ -611,16 +638,16 @@ impl History {
             };
             (is.at_ms, line)
         }));
+        let replaced = self.replaced();
+        lines.retain(|(_, line)| !replaced.contains(&*line.id));
         lines.sort_by_key(|(at_ms, _)| Reverse(*at_ms));
         lines
     }
 
     pub fn days(&self, index: &Index, now: u64) -> Vec<Day> {
         let today = words::start_of_day(now);
-        let lines = self.lines(index, now).into_iter();
-        let lines = lines.filter(|(_, line)| line.state != State::NeedsYou);
         let mut days: Vec<(u64, Day)> = vec![];
-        for (at_ms, line) in lines {
+        for (at_ms, line) in self.lines(index, now) {
             let day = words::start_of_day(at_ms);
             match days.last_mut().filter(|(at, _)| *at == day) {
                 Some((_, last)) => last.lines.push(line),
@@ -685,7 +712,7 @@ mod tests {
     }
 
     #[test]
-    fn what_needs_you_is_first_and_then_the_newest() {
+    fn the_newest_is_first_also_before_what_needs_you() {
         let mut bench = Bench::new();
         let done = bench.thread("Fix the menus", |_| {});
         let gone = bench.thread("Add breadcrumbs", |s| s.archived = Some(Archived::Merged));
@@ -701,15 +728,15 @@ mod tests {
         assert_eq!(
             said,
             [
-                "Limit the key: Needs you (9h)",
                 "Add breadcrumbs: Merged #65, archived (12m)",
-                "Fix the menus: Finished (1h)"
+                "Fix the menus: Finished (1h)",
+                "Limit the key: Needs you (9h)"
             ]
         );
         assert_eq!(can_be_read(&lines).len(), 2, "a question needs an answer");
-        assert!(lines[1].can_restore && !lines[2].can_restore);
+        assert!(lines[0].can_restore && !lines[1].can_restore);
         assert_eq!(
-            lines[2].aloud(),
+            lines[1].aloud(),
             "Fix the menus, unread, Finished, 1h",
             "the mark isn't only a colour"
         );
@@ -802,6 +829,111 @@ mod tests {
     }
 
     #[test]
+    fn only_the_latest_about_the_same_thing_stays_but_nothing_unread_goes() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let is_read = |is: Notification| Notification {
+            read_ms: Some(is.at_ms),
+            ..is
+        };
+        let asked = is_read(note(thread, NOW - 5 * HOUR, asks()));
+        let update = |id: &str, at_ms| FinishedUpdate {
+            id: id.into(),
+            at_ms,
+            what: Updated::Meh,
+            on: BTreeSet::new(),
+            version: Some(id.into()),
+        };
+        let about = |its: &[(&str, &str)]| {
+            let its = its.iter();
+            its.map(|(id, about)| ((*id).into(), (*about).into()))
+                .collect()
+        };
+        let page = NotificationPage {
+            items: vec![asked],
+            updates: vec![update("0.4.4", NOW - 4 * HOUR)],
+            flags: vec![
+                flagged("seen", NOW - 3 * HOUR, Some(NOW)),
+                flagged("not seen", NOW - 3 * HOUR, None),
+            ],
+            about: about(&[
+                (&format!("{thread} {}", NOW - 5 * HOUR), &thread.to_string()),
+                ("0.4.4", "meh"),
+                ("seen", "x"),
+                ("not seen", "y"),
+            ]),
+            next: Some("older".into()),
+            ..NotificationPage::default()
+        };
+        let not_seen = page.flags[1].clone();
+        bench.index.notifications.flags = vec![not_seen.clone()];
+        let mut history = History::default();
+        history.starts_with(Arc::new(page.clone()));
+        let shown = |history: &mut History, bench: &Bench| -> Vec<_> {
+            history.learn(&bench.index.notifications, NOW);
+            let days = history.days(&bench.index, NOW).into_iter();
+            let lines = days.flat_map(|day| day.lines);
+            lines.map(|line| line.id).collect()
+        };
+        assert_eq!(shown(&mut history, &bench).len(), 4);
+
+        let finished = note(thread, NOW, Happened::Finished);
+        is_told(&mut bench, &finished);
+        let newer = NotificationPage {
+            updates: vec![update("0.4.5", NOW - HOUR), page.updates[0].clone()],
+            flags: vec![
+                flagged("x again", NOW - 2 * HOUR, Some(NOW)),
+                flagged("y again", NOW - 2 * HOUR + 1, Some(NOW)),
+            ],
+            about: about(&[
+                ("0.4.5", "meh"),
+                ("0.4.4", "meh"),
+                ("x again", "x"),
+                ("y again", "y"),
+            ]),
+            ..page
+        };
+        history.add(&newer);
+        let left = [&*finished.id, "0.4.5", "y again", "x again", "not seen"];
+        assert_eq!(shown(&mut history, &bench), left);
+
+        history.turns("not seen");
+        bench.index.notifications.flags.clear();
+        assert_eq!(shown(&mut history, &bench), left, "you're reading it");
+        history.opened.clear();
+        assert_eq!(shown(&mut history, &bench), left[..4]);
+        bench.index.notifications.flags = vec![not_seen];
+        assert_eq!(shown(&mut history, &bench), left, "the gateway refused it");
+
+        history.turns("not seen");
+        bench.index.notifications.flags.clear();
+        let mut again = newer;
+        again.updates.push(update("before it all", NOW - 9 * HOUR));
+        history.starts_with(Arc::new(again));
+        let is_there = shown(&mut history, &bench).contains(&"not seen".to_owned());
+        assert!(is_there, "also once the first page reaches further");
+    }
+
+    #[test]
+    fn an_older_gateway_sends_all_of_them_and_none_goes_missing() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let is = |hour| Notification {
+            read_ms: Some(NOW),
+            ..note(thread, NOW - hour * HOUR, asks())
+        };
+        let mut history = History::default();
+        history.starts_with(Arc::new(NotificationPage {
+            items: vec![is(1), is(2)],
+            ..NotificationPage::default()
+        }));
+        history.learn(&bench.index.notifications, NOW);
+        let days = history.days(&bench.index, NOW).into_iter();
+        let many = days.map(|day| day.lines.len()).sum::<usize>();
+        assert_eq!(many, 2, "phones ask for more once there are more");
+    }
+
+    #[test]
     fn clearing_empties_the_list_but_for_what_needs_you() {
         let mut bench = Bench::new();
         let threads = ["a", "b", "c"].map(|title| bench.thread(title, |_| {}));
@@ -825,8 +957,7 @@ mod tests {
             history.learn(&bench.index.notifications, now);
             let days = history.days(&bench.index, now);
             let lines = days.into_iter().flat_map(|day| day.lines);
-            let first = history.needs_you(&bench.index, now).into_iter();
-            first.chain(lines).map(|line| line.title).collect()
+            lines.map(|line| line.title).collect()
         };
         assert_eq!(shown(&mut history, &bench, NOW).len(), 3);
         assert!(!history.is_complete());

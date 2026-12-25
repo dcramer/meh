@@ -39,8 +39,7 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
     var security by rememberSaveable { mutableStateOf(false) }
     val history = gateway.state.obj("history")
     val days = history?.rows("days").orEmpty()
-    val first = history?.rows("needs_you").orEmpty()
-    val shown = first + days.flatMap { it.rows("lines") }
+    val shown = days.flatMap { it.rows("lines") }
     val todos = if (history == null) emptyList() else gateway.state.rows("todos")
     val updates = if (history?.bool("is_security") == false) gateway.state.rows("updates") else emptyList()
     val readable = shown.filter { it.bool("can_read") }.map { it.str("id") }
@@ -78,7 +77,6 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
                     TodoRow(gateway, row, at == 0, at == todos.lastIndex)
                 }
                 if (todos.isNotEmpty()) item { Spacer(Modifier.height(8.dp)) }
-                items(first, key = { it.str("id") }) { line -> NotificationRow(gateway, line, go) }
                 items(updates, key = { "update-" + it.str("key") }) { UpdateRow(it) }
                 for (day in days) {
                     item {

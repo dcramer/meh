@@ -124,6 +124,8 @@ pub struct ListNotifications {
     pub flags: bool,
     #[serde(default)]
     pub only_security: bool,
+    #[serde(default)]
+    pub latest: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -135,6 +137,8 @@ pub struct NotificationPage {
     pub flags: Vec<FlagEntry>,
     #[serde(default)]
     pub copied_keys: BTreeMap<DeviceId, Vec<Evidence>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub about: BTreeMap<String, String>,
     #[serde(default)]
     pub next: Option<String>,
     #[serde(default)]

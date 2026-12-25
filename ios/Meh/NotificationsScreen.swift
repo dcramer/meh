@@ -51,7 +51,6 @@ struct NotificationDay: Codable, Identifiable, Equatable, Sendable {
 
 struct NotificationHistory: Codable, Equatable, Sendable {
     let isSecurity: Bool
-    let needsYou: [NotificationLine]
     let days: [NotificationDay]
     let complete: Bool
     let canClear: Bool
@@ -99,8 +98,7 @@ struct NotificationsScreen: View {
     private var isSecurity: Bool { shows == Self.security }
 
     private var shown: [NotificationLine] {
-        guard let history = gateway.history else { return [] }
-        return history.needsYou + history.days.flatMap(\.lines)
+        gateway.history?.days.flatMap(\.lines) ?? []
     }
 
     var body: some View {
@@ -147,7 +145,6 @@ struct NotificationsScreen: View {
             TodoRow(row: row, isFirst: row.id == todos.first?.id, isLast: row.id == todos.last?.id)
         }
         if !todos.isEmpty { Color.clear.frame(height: 8).accessibilityHidden(true).modifier(InList()) }
-        ForEach(history.needsYou) { NotificationRow(line: $0, go: go) }
         if !history.isSecurity { ForEach(gateway.updates) { UpdateRow(update: $0) } }
         ForEach(history.days) { day in
             Text(day.name)

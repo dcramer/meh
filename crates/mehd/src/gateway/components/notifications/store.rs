@@ -7,6 +7,7 @@ use meh_link::api::flags::{FlagEntry, MOST_UNREAD_SHOWN};
 use meh_proto::id::{DeviceId, ThreadId};
 use rusqlite::{Connection, Params, params};
 use serde::{Deserialize, de::DeserializeOwned};
+use std::collections::BTreeSet;
 
 const FLAGS: &str = "flag ";
 
@@ -108,7 +109,7 @@ pub(super) fn unread_flags(db: &Connection) -> Stored<Vec<FlagEntry>> {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Place {
     at_ms: u64,
-    id: String,
+    pub(super) id: String,
 }
 
 impl Place {
@@ -138,31 +139,61 @@ pub(super) struct Asked {
     pub(super) after: Option<Place>,
     pub(super) limit: usize,
     pub(super) which: Which,
+    pub(super) latest: bool,
+    pub(super) shown: BTreeSet<String>,
 }
 
-pub(super) fn page(db: &Connection, asked: &Asked, cleared_ms: u64) -> Stored<Vec<Entry>> {
-    let sql = "SELECT row FROM notifications
+pub(super) struct Found {
+    pub(super) about: String,
+    pub(super) entry: Entry,
+}
+
+pub(super) fn page(db: &Connection, asked: &Asked, cleared_ms: u64) -> Stored<Vec<Found>> {
+    let sql = "SELECT at_ms, id, thread, is_read, row FROM notifications
                WHERE (?1 IS NULL OR (at_ms, id) < (?1, ?2))
                AND (?5 OR is_read = 0 OR
                    CASE WHEN json_valid(row) THEN
                        coalesce(json_extract(row, '$.is.read_ms'), at_ms) END > ?3)
                AND CASE WHEN substr(thread, 1, length(?6)) = ?6 THEN ?4 ELSE NOT ?5 END
                ORDER BY at_ms DESC, id DESC";
-    let Asked {
-        after,
-        limit,
-        which,
-    } = asked;
-    let at_ms = after.as_ref().map(|after| after.at_ms as i64);
-    let id = after.as_ref().map(|after| after.id.as_str());
-    let with_flags = *which != Which::WithoutFlags;
-    let only_flags = *which == Which::OnlySecurity;
-    rows(
-        db,
-        sql,
-        params![at_ms, id, cleared_ms as i64, with_flags, only_flags, FLAGS],
-        *limit,
-    )
+    let after = asked.after.as_ref();
+    let starts_after = after.filter(|_| !asked.latest);
+    let at_ms = starts_after.map(|after| after.at_ms as i64);
+    let id = starts_after.map(|after| after.id.as_str());
+    let with_flags = asked.which != Which::WithoutFlags;
+    let only_flags = asked.which == Which::OnlySecurity;
+    let mut query = db.prepare(sql)?;
+    let mut rows = query.query(params![
+        at_ms,
+        id,
+        cleared_ms as i64,
+        with_flags,
+        only_flags,
+        FLAGS
+    ])?;
+    let (mut found, mut had) = (vec![], BTreeSet::new());
+    while found.len() < asked.limit
+        && let Some(row) = rows.next()?
+    {
+        let place = (row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?);
+        let (about, is_read): (String, bool) = (row.get(2)?, row.get(3)?);
+        if asked.latest && is_read && had.contains(&about) {
+            continue;
+        }
+        let entry = parse(&row.get::<_, String>(4)?);
+        let Some(entry) = unless_unread("notifications", entry)? else {
+            continue;
+        };
+        let is_thread = matches!(entry, Entry::Thread(_));
+        if is_thread && !is_read && !asked.shown.contains(&place.1) {
+            continue;
+        }
+        had.insert(about.clone());
+        if after.is_none_or(|after| place < (after.at_ms, after.id.clone())) {
+            found.push(Found { about, entry });
+        }
+    }
+    Ok(found)
 }
 
 struct Written<'a> {

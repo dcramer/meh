@@ -438,31 +438,28 @@ pub fn read_flags(step: &mut Step, ids: &[String], upto_ms: Option<u64>) -> Resu
 
 fn page(view: &View, asked: &ListNotifications, limit: usize) -> Result<NotificationPage> {
     let shown = &view.index().notifications;
-    let is_shown = |thread: &ThreadId| shown.unread.contains_key(thread);
-    let unread = view.mine::<State>().unread.keys();
-    let hidden = unread.filter(|thread| !is_shown(thread)).count();
     let wanted = Asked {
         after: asked.after.as_deref().and_then(Place::read),
-        limit: limit + hidden + 1,
+        limit: limit + 1,
+        latest: asked.latest,
+        shown: shown.unread.values().map(|is| is.id.clone()).collect(),
         which: match (asked.flags, asked.only_security) {
             (false, _) => Which::WithoutFlags,
             (true, false) => Which::All,
             (true, true) => Which::OnlySecurity,
         },
     };
-    let rows = view.read(|db| store::page(db, &wanted, shown.cleared_ms))?;
-    let came = rows.into_iter().filter(|entry| match entry {
-        Entry::Thread(row) => row.is.read_ms.is_some() || is_shown(&row.is.thread),
-        Entry::Update(_) | Entry::Flag(_) => true,
-    });
-    let mut came: Vec<_> = came.collect();
+    let mut came = view.read(|db| store::page(db, &wanted, shown.cleared_ms))?;
     let has_more = came.len() > limit;
     came.truncate(limit);
     let next = came.last().filter(|_| has_more);
-    let next = next.map(|entry| entry.place().to_string());
+    let next = next.map(|found| found.entry.place().to_string());
+    let about = came.iter().filter(|_| asked.latest);
+    let about = about.map(|found| (found.entry.place().id, found.about.clone()));
+    let about = about.collect();
     let (mut items, mut updates, mut flags) = (vec![], vec![], vec![]);
-    for entry in came {
-        match entry {
+    for found in came {
+        match found.entry {
             Entry::Thread(row) => items.push(row.is),
             Entry::Update(logged) => updates.push(logged.shown()),
             Entry::Flag(flagged) => flags.push(flagged.is),
@@ -476,6 +473,7 @@ fn page(view: &View, asked: &ListNotifications, limit: usize) -> Result<Notifica
         updates,
         flags,
         copied_keys: BTreeMap::new(),
+        about,
         next,
         not_on_the_list,
     })

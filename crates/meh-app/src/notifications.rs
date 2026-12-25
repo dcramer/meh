@@ -601,8 +601,6 @@ impl Shell {
             }));
         }
         rows.extend((!is_security && self.has_an_update(cx)).then_some(Row::Restart));
-        let first = all.history.needs_you(&hub.index, now);
-        rows.extend(AllNotifications::rows_of(first));
         let days = all.history.days(&hub.index, now);
         let is_empty = rows.is_empty() && days.is_empty();
         let ends_with = all.history.ends_with(is_empty);

@@ -37,7 +37,7 @@ impl Remote {
             after,
             limit,
             flags: true,
-            only_security: false,
+            ..ListNotifications::default()
         };
         self.app.ask(asked).await.unwrap()
     }
@@ -412,7 +412,7 @@ async fn notifications_are_seen_read_and_cleared_a_page_at_a_time() {
         after,
         limit: Some(1),
         flags: true,
-        only_security: false,
+        ..ListNotifications::default()
     };
     let first = app.ask(one(None)).await.unwrap();
     let second = app.ask(one(first.next)).await.unwrap();
