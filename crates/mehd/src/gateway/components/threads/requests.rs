@@ -25,9 +25,10 @@ macro_rules! relays {
         }
 
         #[cfg(test)]
-        fn waits() -> Vec<(&'static str, Duration)> {
+        fn waits() -> Vec<(String, Duration)> {
+            use meh_link::api::Endpoint;
             vec![$((
-                <$request as meh_link::api::Endpoint>::NAME,
+                format!("{} {}", $request::METHOD, $request::PATH),
                 <$request as ThreadRelay>::WAITS,
             )),*]
         }
@@ -95,10 +96,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_request_that_waits_for_news_isnt_told_as_slow() {
+    fn only_a_request_that_waits_for_news_starts_no_trace() {
         for (name, waits) in waits() {
             let is_for_news = waits == FOR_SOMETHING_NEW;
-            assert_eq!(meh_telemetry::waits_for_news(name), is_for_news, "{name}");
+            assert_eq!(meh_telemetry::is_untraced(&name), is_for_news, "{name}");
         }
     }
 }

@@ -13,7 +13,6 @@ workspace = true
 test = ["sentry/test"]
 
 [dependencies]
-jiff.workspace = true
 meh-version.workspace = true
 regex.workspace = true
 reqwest.workspace = true

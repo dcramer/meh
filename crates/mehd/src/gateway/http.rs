@@ -535,10 +535,35 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::{
+        Endpoint, What, for_thread, order,
+        updates::{GetBuildPart, GiveBuildPart},
+        views::WaitForViews,
+    };
+    use meh_proto::id::ThreadId;
     use serde_json::json;
     use std::collections::BTreeMap;
 
     const DOCS: &str = include_str!("../../../../web/site/src/content/docs/docs/api.mdx");
+
+    #[test]
+    fn what_waits_for_news_or_carries_a_build_starts_no_trace() {
+        fn name<E: Endpoint>() -> String {
+            format!("{} {}", E::METHOD, E::PATH)
+        }
+        let thread = ThreadId::made_at(1);
+        let see = for_thread::SeeScreens { after: 0 };
+        let watch = for_thread::WatchFolder { watched: vec![] };
+        for name in [
+            name::<WaitForViews>(),
+            name::<GiveBuildPart>(),
+            name::<GetBuildPart>(),
+            What::from(order::Thread::new(thread, see)).method(),
+            What::from(order::Thread::new(thread, watch)).method(),
+        ] {
+            assert!(meh_telemetry::is_untraced(&name), "{name}");
+        }
+    }
 
     #[test]
     fn the_docs_say_what_each_code_is() {

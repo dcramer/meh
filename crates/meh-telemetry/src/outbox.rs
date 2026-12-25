@@ -153,7 +153,10 @@ pub(crate) fn repacked(
         shape::complete(&kind, &mut body);
         let is_told = reader == Reader::Developer
             || match kind.as_str() {
-                "transaction" => shape::is_worth_telling(&mut body),
+                "transaction" => {
+                    shape::remove_untraced_spans(&mut body);
+                    !shape::is_retry_while_offline(&body)
+                }
                 "log" => shape::only_what_happened(&mut body),
                 _ => true,
             };
@@ -239,10 +242,7 @@ pub(crate) fn began() -> SystemTime {
 mod tests {
     use super::*;
     use crate::Uuid;
-    use sentry::{
-        ClientOptions,
-        protocol::{Breadcrumb, Event},
-    };
+    use sentry::protocol::{Breadcrumb, Event};
 
     fn receiver() -> Receiver {
         let mut receiver = Receiver::at("https://key@example.com/7").unwrap();
@@ -346,29 +346,6 @@ mod tests {
         let sent = repacked(&envelope, &receiver(), Reader::Developer).unwrap();
         let sent = String::from_utf8(sent).unwrap();
         assert!(sent.contains("claude: [key]"), "{sent}");
-    }
-
-    #[test]
-    fn what_sentry_itself_wrote_is_left_out_when_it_was_quick() {
-        let is_told = |own_ms: u64, inside_ms: u64| {
-            let start = SystemTime::now();
-            let at = |ms| start + Duration::from_millis(ms);
-            let sent = sentry::test::with_captured_envelopes_options(
-                || {
-                    let about = sentry::TransactionContext::new("open thread", "ui.load");
-                    let whole = sentry::start_transaction_with_timestamp(about, start);
-                    let inside =
-                        whole.start_child_with_details("step", "draw", <_>::default(), start);
-                    inside.finish_with_timestamp(at(inside_ms));
-                    whole.finish_with_timestamp(at(own_ms));
-                },
-                ClientOptions::new().traces_sample_rate(1.0),
-            );
-            repacked(&sent[0], &receiver(), Reader::Us).is_some()
-        };
-        assert!(!is_told(100, 90));
-        assert!(is_told(900, 90));
-        assert!(is_told(100, 900));
     }
 
     #[test]

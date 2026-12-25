@@ -1,37 +1,28 @@
 use crate::{Uuid, trace::nobody_in};
+use sentry::TransactionContext;
 use serde_json::{Value, json};
 use std::sync::{LazyLock, RwLock};
 
-const SLOW_S: f64 = 0.5;
-const TIMED_BY_WHATS_INSIDE: f64 = f64::INFINITY;
-const LIMITS: [(&str, f64); 12] = [
-    ("DrewScreen", TIMED_BY_WHATS_INSIDE),
-    ("connect", 2.0),
-    ("give the gateway a newer mehd", TIMED_BY_WHATS_INSIDE),
-    ("hand out a build", TIMED_BY_WHATS_INSIDE),
-    ("open app", TIMED_BY_WHATS_INSIDE),
-    ("open window", 2.0),
-    ("send message", TIMED_BY_WHATS_INSIDE),
-    ("speech", TIMED_BY_WHATS_INSIDE),
-    ("start thread", TIMED_BY_WHATS_INSIDE),
-    ("wait for the agent", 10.0),
-    ("thread/drew_screen", TIMED_BY_WHATS_INSIDE),
-    ("worker/take_build", TIMED_BY_WHATS_INSIDE),
-];
-const PARTS_OF_A_BUILD: [&str; 2] = ["GiveBuildPart", "worker/take_part"];
-const WAIT_FOR_NEWS: [&str; 5] = [
-    "ListScreens",
-    "WaitForViews",
-    "WatchFolder",
+const UNTRACED: [&str; 9] = [
+    "GET /v2/builds/{sum}",
+    "GET /v2/threads/{thread}/screens",
+    "POST /link/reports",
+    "POST /v2/builds/{sum}",
+    "POST /v2/threads/{thread}/folder/watch",
+    "POST /v2/views/wait",
     "thread/see_screens",
     "thread/watch_folder",
+    "worker/take_part",
 ];
-const ANSWERS: [&str; 5] = ["401", "404", "426", "cancelled", LEFT];
 pub const LEFT: &str = "left";
 pub const UNSEEN: &str = "unseen";
 
-pub fn waits_for_news(request: &str) -> bool {
-    WAIT_FOR_NEWS.contains(&request)
+pub fn is_untraced(name: &str) -> bool {
+    UNTRACED.contains(&name)
+}
+
+pub(crate) fn should_sample(context: &TransactionContext) -> bool {
+    context.sampled() != Some(false) && !is_untraced(context.name())
 }
 
 const PREVIOUS: &str = "sentry.previous_trace";
@@ -161,86 +152,18 @@ fn read_link(previous: &str) -> Option<Value> {
     })
 }
 
-fn seconds(time: &Value) -> Option<f64> {
-    let written = || time.as_str()?.parse::<jiff::Timestamp>().ok();
-    time.as_f64()
-        .or_else(|| Some(written()?.as_duration().as_secs_f64()))
-}
-
-struct Part<'a> {
-    names: [&'a str; 2],
-    data: &'a Value,
-    took: Option<f64>,
-}
-
-impl<'a> Part<'a> {
-    fn of(name: &'a Value, data: &'a Value, times: &Value) -> Self {
-        let took = seconds(&times["timestamp"]).zip(seconds(&times["start_timestamp"]));
-        Self {
-            names: [name, &data["rpc.method"]].map(|name| name.as_str().unwrap_or_default()),
-            data,
-            took: took.map(|(end, start)| end - start),
-        }
-    }
-
-    fn has_failed(&self) -> bool {
-        match &self.data["error.type"] {
-            Value::Null => false,
-            Value::String(kind) => !ANSWERS.contains(&kind.as_str()),
-            _ => true,
-        }
-    }
-
-    fn is_part_of_a_build(&self) -> bool {
-        self.names
-            .iter()
-            .any(|name| PARTS_OF_A_BUILD.contains(name))
-    }
-
-    fn is_slow(&self) -> bool {
-        if self.is_part_of_a_build() || self.names.iter().any(|name| waits_for_news(name)) {
-            return false;
-        }
-        let own = LIMITS.iter().find(|(name, _)| self.names.contains(name));
-        let limit = own.map_or(SLOW_S, |(_, limit)| *limit);
-        self.took.is_none_or(|took| took >= limit)
-    }
-}
-
-fn is_an_agents(transaction: &Value) -> bool {
-    let op = transaction["contexts"]["trace"]["op"].as_str();
-    op.is_some_and(|op| op.starts_with("gen_ai.") || op.starts_with("mcp."))
-}
-
-fn is_a_try_while_its_gateway_is_away(transaction: &Value) -> bool {
+pub(crate) fn is_retry_while_offline(transaction: &Value) -> bool {
     let trace = &transaction["contexts"]["trace"];
     trace["op"] == "http.client" && trace["data"]["error.type"] == "connection_error"
 }
 
-fn is_unseen(transaction: &Value) -> bool {
-    transaction["contexts"]["trace"]["data"]["error.type"] == UNSEEN
-}
-
-pub(crate) fn is_worth_telling(transaction: &mut Value) -> bool {
-    if is_an_agents(transaction) {
-        return true;
-    }
-    if is_a_try_while_its_gateway_is_away(transaction) || is_unseen(transaction) {
-        return false;
-    }
-    let inside = |span: &Value| {
-        let part = Part::of(&span["description"], &span["data"], span);
-        (part.has_failed(), part.is_slow(), part.is_part_of_a_build())
-    };
+pub(crate) fn remove_untraced_spans(transaction: &mut Value) {
     if let Some(spans) = transaction["spans"].as_array_mut() {
-        spans.retain(|span| !matches!(inside(span), (false, _, true)));
+        spans.retain(|span| {
+            let name = span["description"].as_str().unwrap_or_default();
+            !is_untraced(name) || !span["data"]["error.type"].is_null()
+        });
     }
-    let data = &transaction["contexts"]["trace"]["data"];
-    let whole = Part::of(&transaction["transaction"], data, transaction);
-    let mut spans = transaction["spans"].as_array().into_iter().flatten();
-    whole.has_failed()
-        || whole.is_slow()
-        || spans.any(|span| matches!(inside(span), (true, ..) | (_, true, _)))
 }
 
 pub(crate) fn only_what_happened(log: &mut Value) -> bool {
@@ -262,123 +185,65 @@ pub(crate) fn whose(log: &mut Value, install: Uuid) {
 mod tests {
     use super::*;
 
-    fn at(seconds: f64) -> String {
-        let time = jiff::SignedDuration::from_secs_f64(seconds);
-        jiff::Timestamp::from_duration(time).unwrap().to_string()
-    }
-
-    fn did(name: &str, took: f64, data: &Value, inside: &[(&str, f64, Option<&str>)]) -> Value {
-        let spans = inside.iter().map(|(name, took, error)| {
+    fn did(name: &str, data: &Value, inside: &[(&str, Option<&str>)]) -> Value {
+        let spans = inside.iter().map(|(name, error)| {
             json!({
-                "description": name, "start_timestamp": 0.0, "timestamp": at(*took),
+                "description": name, "start_timestamp": 0.0, "timestamp": 0.1,
                 "data": {"error.type": error},
             })
         });
         json!({
             "transaction": name,
-            "start_timestamp": 0.0, "timestamp": at(took),
+            "start_timestamp": 0.0, "timestamp": 0.1,
             "tags": {"service.name": "mehd"},
             "contexts": {"trace": {"op": "http.server", "data": data}},
             "spans": spans.collect::<Vec<_>>(),
         })
     }
 
-    fn is_told(mut it: Value) -> bool {
-        is_worth_telling(&mut it)
-    }
-
     #[test]
-    fn a_trace_is_told_when_something_was_slow_or_failed() {
-        for (took, error, expected) in [
-            (0.1, None, false),
-            (0.7, None, true),
-            (0.1, Some("503"), true),
-            (0.1, Some("refused"), true),
-            (0.1, Some("404"), false),
-            (0.1, Some("cancelled"), false),
-            (0.9, Some("cancelled"), true),
-            (0.1, Some(LEFT), false),
-            (9.0, Some(UNSEEN), false),
-        ] {
-            let it = did("open thread", took, &json!({"error.type": error}), &[]);
-            assert_eq!(is_told(it), expected, "{took} {error:?}");
+    fn whoever_starts_a_trace_decides_for_everyone_in_it() {
+        let (trace, span) = ("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331");
+        let should_sample = |name: &str, flags: &str| {
+            let from = crate::resume(Some(&format!("00-{trace}-{span}-{flags}")));
+            let from = [("sentry-trace", from.as_str())];
+            should_sample(&TransactionContext::continue_from_headers(name, "op", from))
+        };
+        assert!(should_sample("thread/panels", "01"));
+        assert!(!should_sample("thread/panels", "00"));
+        assert!(super::should_sample(&TransactionContext::new(
+            "GET /", "op"
+        )));
+        for name in UNTRACED {
+            assert!(!should_sample(name, "01"), "{name}");
+            assert!(!super::should_sample(&TransactionContext::new(name, "op")));
         }
-    }
-
-    #[test]
-    fn what_takes_long_by_nature_is_told_for_what_happened_inside() {
-        let send = |inside: &[_]| is_told(did("send message", 9.0, &Value::Null, inside));
-        assert!(!send(&[
-            ("POST", 0.1, None),
-            ("wait for the agent", 8.9, None)
-        ]));
-        assert!(send(&[
-            ("POST", 0.1, None),
-            ("wait for the agent", 11.0, None)
-        ]));
-        assert!(send(&[("POST", 0.8, None)]));
-        assert!(send(&[("POST", 0.1, Some("timeout"))]));
     }
 
     #[test]
     fn trying_again_while_the_gateway_is_away_isnt_told_unless_somebody_waited() {
         let error = Some("connection_error");
-        let mut alone = did("POST", 6.0, &json!({"error.type": error}), &[]);
+        let mut alone = did("POST", &json!({"error.type": error}), &[]);
         alone["contexts"]["trace"]["op"] = "http.client".into();
-        assert!(!is_told(alone));
-        assert!(is_told(did(
-            "send message",
-            6.0,
-            &Value::Null,
-            &[("POST", 6.0, error)]
-        )));
+        assert!(is_retry_while_offline(&alone));
+        let asked = did("send message", &Value::Null, &[("POST", error)]);
+        assert!(!is_retry_while_offline(&asked));
     }
 
     #[test]
-    fn an_agents_turn_is_always_told() {
-        for op in ["gen_ai.invoke_agent", "gen_ai.execute_tool", "mcp.server"] {
-            let mut it = did("invoke_agent Codex", 0.1, &Value::Null, &[]);
-            it["contexts"]["trace"]["op"] = op.into();
-            assert!(is_told(it), "{op}");
-        }
-    }
-
-    #[test]
-    fn a_build_is_told_only_when_sending_it_failed_and_then_by_the_parts_that_did() {
-        for (sending, part) in [
-            ("give the gateway a newer mehd", "GiveBuildPart"),
-            ("hand out a build", "worker/take_part"),
-        ] {
-            let of_a_part = json!({"rpc.method": part});
-            let sends = |parts: &[_]| {
-                let mut it = did(sending, 60.0, &Value::Null, parts);
-                for span in it["spans"].as_array_mut().unwrap() {
-                    span["data"]["rpc.method"] = part.into();
-                }
-                it
-            };
-            assert!(!is_told(sends(&[("POST", 9.0, None)])), "{sending}");
-            assert!(!is_told(did("POST", 9.0, &of_a_part, &[])), "{part}");
-            let mut failed = sends(&[("POST", 9.0, None), ("POST", 0.2, Some("timeout"))]);
-            assert!(is_worth_telling(&mut failed));
-            assert_eq!(failed["spans"].as_array().unwrap().len(), 1);
-        }
-    }
-
-    #[test]
-    fn waiting_for_news_isnt_slow_but_what_it_did_meanwhile_can_be() {
-        for request in WAIT_FOR_NEWS {
-            let data = json!({"rpc.method": request});
-            assert!(!is_told(did("POST", 25.0, &data, &[])), "{request}");
-            assert!(!is_told(did(request, 25.0, &Value::Null, &[])));
-            let inside = [("git diff", 0.9, None)];
-            assert!(is_told(did("POST", 25.0, &data, &inside)), "{request}");
-        }
+    fn sending_a_build_leaves_out_its_parts_but_those_that_failed() {
+        let part = "POST /v2/builds/{sum}";
+        let failed = (part, Some("timeout"));
+        let mut sent = did("send", &Value::Null, &[(part, None), failed, ("GET", None)]);
+        remove_untraced_spans(&mut sent);
+        let left = sent["spans"].as_array().unwrap().iter();
+        let left: Vec<_> = left.map(|span| &span["description"]).collect();
+        assert_eq!(left, [part, "GET"]);
     }
 
     #[test]
     fn everything_says_which_run_it_is_from_and_every_span_where() {
-        let mut sent = did("start", 1.0, &json!({}), &[("git diff", 0.1, None)]);
+        let mut sent = did("start", &json!({}), &[("git diff", None)]);
         complete("transaction", &mut sent);
         for data in [
             &sent["contexts"]["trace"]["data"],
@@ -402,7 +267,7 @@ mod tests {
     fn a_trace_links_to_the_one_before_it_only_when_that_is_one() {
         let (trace, span) = ("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331");
         let linked = |previous: &str| {
-            let mut sent = did("invoke_agent", 1.0, &json!({PREVIOUS: previous}), &[]);
+            let mut sent = did("invoke_agent", &json!({PREVIOUS: previous}), &[]);
             complete("transaction", &mut sent);
             sent["contexts"]["trace"].take()
         };

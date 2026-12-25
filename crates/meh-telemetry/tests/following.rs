@@ -43,7 +43,7 @@ fn a_device_follows_the_setting_without_starting_again() {
             "invoke_agent",
             sentry.op = "gen_ai.invoke_agent",
             sentry.name = "invoke_agent Codex",
-            sentry.trace = "0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-0",
+            sentry.trace = "0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-1",
             gen_ai.request.model = "gpt-6-luna",
             gen_ai.conversation.id = "secret",
         );

@@ -1,6 +1,6 @@
 # Errors, traces, logs and metrics
 
-In OpenTelemetry's words, sent to Sentry's kind of receiver. [Logs and reports](../web/site/src/content/docs/docs/logs.mdx)
+In OpenTelemetry's words, sent to Sentry's kind of receiver. [Telemetry](../web/site/src/content/docs/docs/security.mdx)
 is what people are promised. **No report is sent until they say yes,** except
 `meh.install`, which is on until they turn it off.
 
@@ -38,7 +38,7 @@ mise trace --home meh-moving-2a0100c6   what one mehd did
 | --- | --- |
 | What somebody did, and what led to an error | Logs, by `session.id`: one run of a program |
 | How a conversation went | Its trace, whose ID is the thread's. Each turn is a branch. In logs the thread is `meh.thread` |
-| Why one thing was slow or failed, and where | A trace of just that, across devices |
+| What one thing took, and where | A trace of just that, across devices |
 | How fast something usually is | Metrics |
 
 `user.id` is the install, the same on all its devices. So "users" counts installs.
@@ -48,8 +48,10 @@ mise trace --home meh-moving-2a0100c6   what one mehd did
 `0.2.1-dev`, and `meh.build`, such as 2012. People are promised nothing else is in it. Count installs with `count_unique(user.id)`,
 never by adding it up.
 
-- **A conversation is always sent.** Another trace only if something in it failed or took over 500 ms. `LIMITS` in `shape.rs`
-  has what may take longer. Each device decides about its own part, so a quick part elsewhere can be missing.
+- **Every trace is sent whole.** Whoever starts it decides, and `traceparent` tells the gateway and each device. What's in
+  `UNTRACED` in `shape.rs` starts none, also when it fails: long waits for news, the parts of a build, and reports with the
+  orders they cause. Without that, idle apps would send all day.
+- **`unseen`** means a window opened that was never drawn. Leave it out when you look at how long opening takes.
 - **`restarted`** means mehd stopped during the turn. `cancelled` is only for what a person stopped.
 - **A turn that's going on** has steps without a turn above them.
 - **The iPhone app sends no traces,** since the gateway and the worker tell the same. iOS ends an app without telling it, so

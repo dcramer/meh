@@ -18,7 +18,7 @@ pub use happened::{Happened, happened};
 pub use kind::kind_of;
 pub use outbox::{content, follow, follow_ours, is_on};
 pub use receiver::{Ours, Receiver, Setting, is_built_in};
-pub use shape::{LEFT, UNSEEN, reaches_its_gateway_by, waits_for_news};
+pub use shape::{LEFT, UNSEEN, is_untraced, reaches_its_gateway_by};
 pub use trace::{
     Past, answered, apart, asks_a_device, beside, blocking, conversation, exited, failed, here,
     process, resume, step, timed,
@@ -152,10 +152,7 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         .auto_session_tracking(true)
         .session_mode(SessionMode::Application)
         .shutdown_timeout(Duration::from_secs(2))
-        .traces_sampler(|context| {
-            let wanted = is_on() && !ROUTINE.contains(&context.name());
-            f32::from(u8::from(wanted))
-        })
+        .traces_sampler(|context| f32::from(u8::from(is_on() && shape::should_sample(context))))
         .before_send(|event| is_on().then(|| since_when(exception::found(event))))
         .before_breadcrumb(|crumb| content().then_some(crumb))
 }
@@ -194,8 +191,6 @@ fn since_when(mut event: Event<'static>) -> Event<'static> {
         .insert("app".into(), Context::App(Box::new(app)));
     event
 }
-
-const ROUTINE: [&str; 1] = ["POST /link/reports"];
 
 #[cfg(test)]
 mod tests {

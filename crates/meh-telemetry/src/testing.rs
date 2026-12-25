@@ -43,7 +43,8 @@ pub struct Recorded {
 
 pub fn spans(content: bool, run: impl FnOnce()) -> Vec<Recorded> {
     CONTENT.set(Some(content));
-    let options = ClientOptions::new().traces_sample_rate(1.0);
+    let options = ClientOptions::new()
+        .traces_sampler(|context| f32::from(u8::from(crate::shape::should_sample(context))));
     let envelopes = sentry::test::with_captured_envelopes_options(
         || {
             let layers = tracing_subscriber::registry().with(SpanLayer::new());

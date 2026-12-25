@@ -224,7 +224,7 @@ impl From<WorkerError> for Failure {
 }
 
 fn answered_within(method: &str, took: Duration) {
-    if !meh_telemetry::waits_for_news(method) {
+    if !meh_telemetry::is_untraced(method) {
         let about = [("rpc.method", method)];
         meh_telemetry::timed("rpc.server.call.duration", took, &about);
     }
