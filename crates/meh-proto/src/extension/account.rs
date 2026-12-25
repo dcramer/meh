@@ -1,4 +1,4 @@
-use super::{Commands, spelling::account_once_saved};
+use super::{Commands, Service, spelling::account_once_saved};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -186,6 +186,18 @@ impl Account {
 
     pub fn word_for(&self, host: &str) -> Option<&str> {
         self.hosts.get(host).map(String::as_str)
+    }
+
+    pub fn may_go_to(
+        &self,
+        (host, is_usual): (&str, bool),
+        server: Option<&Service>,
+    ) -> Result<&str, String> {
+        if server.is_some_and(|its| its.host() == host) {
+            return Err(format!("{host} is only for its server's tools"));
+        }
+        let word = self.word_for(host).filter(|_| is_usual);
+        word.ok_or_else(|| format!("{host} isn't one of the hosts its account is for"))
     }
 
     pub fn has_or_is_above(&self, host: &str) -> bool {

@@ -10,10 +10,10 @@ pub use writing::write;
 use super::sign_ins;
 use crate::{
     gateway::{Gateway, GatewayError, Result, View},
-    internet::is_usual,
     mcp::{Hidden, Token},
 };
 use meh_link::{
+    address::{self, LARGEST_ANSWER, is_usual},
     api::extensions::{AccountAnswer, AccountUser, GetAccountUser, ReadAccount},
     keyed::{Keyed, Sender},
     shared::{State as Settings, Whose, setting::CantSet},
@@ -28,7 +28,6 @@ use std::time::Duration;
 use tokio::time::timeout;
 use url::Url;
 
-const LARGEST: usize = 2 * 1024 * 1024;
 const LONGEST: Duration = Duration::from_secs(30);
 const MOST_REQUESTS: u32 = 20;
 
@@ -85,12 +84,8 @@ fn asking(view: &View, id: ExtensionId, drawn_for: &str, at: &Url) -> Result<Ask
     let host = at.host_str().unwrap_or_default();
     let kept = settings.extensions.get(id.as_str());
     let server = kept.and_then(|kept| kept.service.as_ref());
-    if server.is_some_and(|its| its.host() == host) {
-        return Err(refused(format!("{host} is only for its server's tools")));
-    }
-    let word = account.word_for(host).filter(|_| is_usual(at));
-    let word =
-        word.ok_or_else(|| refused(format!("{host} isn't one of the hosts its account is for")))?;
+    let word = account.may_go_to((host, is_usual(at)), server);
+    let word = word.map_err(refused)?;
     is_still(settings, id, drawn_for)?;
     let value = sign_ins::token(settings, view.secrets(), Whose::Extension(id));
     let value = value.ok_or_else(|| refused("sign in again"))?;
@@ -108,7 +103,7 @@ fn asking(view: &View, id: ExtensionId, drawn_for: &str, at: &Url) -> Result<Ask
 
 pub async fn read(gateway: &Gateway, asked: ReadAccount) -> Result<AccountAnswer> {
     let url = &asked.url;
-    let at = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
+    let at = address::read(url).map_err(refused)?;
     let host = at.host_str().unwrap_or_default().to_owned();
     let within = Duration::from_millis(asked.within_ms).min(LONGEST);
     let mut requests = 0;
@@ -149,7 +144,7 @@ async fn all_pages(
     } = asked;
     let host = at.host_str().unwrap_or_default().to_owned();
     let mut so_far = vec![];
-    let mut room = LARGEST;
+    let mut room = LARGEST_ANSWER;
     let mut look = async |at: &Url| page(gateway, *extension, drawn_for, at, &mut room).await;
     while *requests < (*most_requests).clamp(1, MOST_REQUESTS) {
         *requests += 1;
@@ -200,7 +195,7 @@ async fn page(
         });
     }
     let next = pages::next(answer.headers(), at);
-    let bytes = whole(answer, host, room, LARGEST).await?;
+    let bytes = whole(answer, host, room, LARGEST_ANSWER).await?;
     let json = serde_json::from_slice(&bytes);
     let mut json = json.map_err(|_| refused(format!("{host} answered with something else")))?;
     hidden.leave(&mut json);
@@ -221,10 +216,8 @@ pub async fn whole(
     let mut all = vec![];
     let lost = |_| refused(format!("lost the connection to {host}"));
     while let Some(chunk) = answer.chunk().await.map_err(lost)? {
-        *room = room.checked_sub(chunk.len()).ok_or_else(|| {
-            let most = most / 1024 / 1024;
-            refused(format!("{host} answered with more than {most} MB"))
-        })?;
+        let left = room.checked_sub(chunk.len());
+        *room = left.ok_or_else(|| refused(address::answered_more_than(host, most)))?;
         all.extend_from_slice(&chunk);
     }
     Ok(all)
@@ -236,9 +229,9 @@ pub async fn read_one_page(
     drawn_for: &str,
     url: &str,
 ) -> Result<Value> {
-    let at = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
+    let at = address::read(url).map_err(refused)?;
     let host = at.host_str().unwrap_or_default();
-    let mut room = LARGEST;
+    let mut room = LARGEST_ANSWER;
     let page = timeout(LONGEST, page(gateway, id, drawn_for, &at, &mut room)).await;
     let page = page.map_err(|_| refused(format!("{host} took too long")))??;
     match page.status {

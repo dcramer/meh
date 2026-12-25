@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use meh_proto::{
-    extension::{self, Kept, Needs, fits},
+    extension::{self, Kept, Needs, fits_a_project},
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::Harness,
     skills::repository_of,
@@ -321,8 +321,9 @@ impl Setting for Change {
                     choices.remove(by);
                     return Ok(());
                 };
-                if !fits(choice) || !extension::has_room(choices, by) {
-                    let why = "that's more than an extension can keep for a project";
+                fits_a_project(choice).map_err(CantSet::because)?;
+                if !extension::has_room(choices, by) {
+                    let why = "too many extensions keep something for this project";
                     return Err(CantSet::because(why));
                 }
                 choices.insert(by.clone(), choice.clone());

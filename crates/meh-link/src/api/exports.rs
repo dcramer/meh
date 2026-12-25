@@ -163,16 +163,21 @@ pub struct Picked {
 }
 
 impl Picked {
-    pub fn check(asked: &SendThreadsTo) -> Result<(), CantSet> {
-        if asked.label.trim().is_empty() || asked.label.chars().count() > LONGEST_LABEL {
+    pub fn check(label: &str, value: &Value) -> Result<(), CantSet> {
+        if label.trim().is_empty() || label.chars().count() > LONGEST_LABEL {
             let why = format!("What it's called has 1 to {LONGEST_LABEL} letters.");
             return Err(CantSet::Refused(why));
         }
-        if asked.value.to_string().len() > LARGEST_VALUE {
+        if value.to_string().len() > LARGEST_VALUE {
             let why = format!("Its value can have {LARGEST_VALUE} bytes at most.");
             return Err(CantSet::Refused(why));
         }
         Ok(())
+    }
+
+    pub fn found_at(pointer: &str, answer: &Value) -> String {
+        let dsn = answer.pointer(pointer).and_then(Value::as_str);
+        dsn.unwrap_or_default().to_owned()
     }
 
     fn host(&self) -> String {
@@ -182,16 +187,16 @@ impl Picked {
         to.host().unwrap_or_default()
     }
 
-    fn is_at(&self, account: &Account) -> Result<(), CantSet> {
-        let dsn = web(&self.dsn).filter(|dsn| {
-            sentry(&self.dsn).is_ok()
-                && dsn.scheme() == "https"
-                && dsn.port().is_none()
-                && dsn.password().is_none()
+    pub fn is_at(dsn: &str, label: &str, account: &Account) -> Result<(), CantSet> {
+        let dsn = web(dsn).filter(|its| {
+            sentry(dsn).is_ok()
+                && its.scheme() == "https"
+                && its.port().is_none()
+                && its.password().is_none()
         });
         let site = account.signs_in_at();
         let Some(dsn) = dsn else {
-            let why = format!("{site} has no public DSN for {}.", self.label);
+            let why = format!("{site} has no public DSN for {label}.");
             return Err(CantSet::Refused(why));
         };
         let host = dsn.host_str().unwrap_or_default();
@@ -211,7 +216,8 @@ impl Setting for Picked {
         let id = self.extension;
         let kept = state.extensions.get(id.as_str());
         let account = kept.and_then(Kept::account);
-        self.is_at(&account.ok_or(CantSet::Gone("extension"))?)?;
+        let account = account.ok_or(CantSet::Gone("extension"))?;
+        Self::is_at(&self.dsn, &self.label, &account)?;
         let mut picked = shared::Destination {
             installation: state.installation(id.as_str()),
             signed_in_ms: state.accounts.get(&id).map_or(0, |its| its.since_ms),

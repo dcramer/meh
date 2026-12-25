@@ -10,6 +10,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_link::{
+    address,
     coming_back::is_published,
     keyed::{Follows, Sender},
     shared::{Whose, is_this_device},
@@ -1052,7 +1053,7 @@ fn is_loopback(url: &Url) -> bool {
 }
 
 fn safe(url: &str) -> Result<Url> {
-    let url = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
+    let url = address::read(url).map_err(refused)?;
     let is_private = url.scheme() == "https" || url.scheme() == "http" && is_loopback(&url);
     if is_private {
         Ok(url)

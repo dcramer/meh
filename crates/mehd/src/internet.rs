@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 use tokio::net::TcpStream;
-use url::{Host, Url};
+use url::Url;
 
 const STAYS_CONNECTED: Duration = Duration::from_secs(30);
 const PROXIES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
@@ -29,14 +29,6 @@ pub enum Unreached {
     BehindAProxy,
     #[error(transparent)]
     Names(#[from] names::Unreached),
-}
-
-pub fn is_usual(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.port().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && matches!(url.host(), Some(Host::Domain(_)))
 }
 
 pub async fn at_most(most: usize, mut reply: Response) -> Option<Vec<u8>> {

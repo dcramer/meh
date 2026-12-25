@@ -127,7 +127,7 @@ async fn an_answer_that_cant_be_read_may_have_worked() {
     says(502, "{}");
     let odd = shop.writes(shop.asks()).await;
     assert_eq!(odd, may_have_worked("acme.dev answered 502"));
-    says(201, &json!("x".repeat(LARGEST)).to_string());
+    says(201, &json!("x".repeat(LARGEST_ANSWER)).to_string());
     let large = shop.writes(shop.asks()).await;
     let more = "acme.dev answered with more than 2 MB";
     assert_eq!(large, may_have_worked(more));

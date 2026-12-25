@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::names::LookUp;
+use meh_link::{address::is_usual, names::LookUp};
 use std::{process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},

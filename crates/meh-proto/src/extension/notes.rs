@@ -10,6 +10,12 @@ pub fn fits(note: &Value) -> bool {
     note.to_string().len() <= LARGEST_NOTE
 }
 
+pub fn fits_a_project(choice: &Value) -> Result<(), &'static str> {
+    fits(choice)
+        .then_some(())
+        .ok_or("that's more than an extension can keep for a project")
+}
+
 pub fn has_room(notes: &Notes, by: &str) -> bool {
     notes.contains_key(by) || notes.len() < MOST_NOTES
 }

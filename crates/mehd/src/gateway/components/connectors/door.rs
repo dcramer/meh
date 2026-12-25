@@ -10,7 +10,6 @@ use crate::{
             sign_ins,
         },
     },
-    internet::is_usual,
     mcp::Token,
     streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
@@ -21,6 +20,7 @@ use axum::{
     response::Response,
 };
 use meh_link::{
+    address::is_usual,
     api::door::{AskThroughDoor, FROM_THE_SERVICE, opened_for},
     keyed::Sender,
     place,

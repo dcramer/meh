@@ -31,7 +31,6 @@ use meh_proto::{
     id::{ClickId, MessageId, ProfileId, ProjectId, ThreadId},
 };
 use reqwest::header::HeaderValue;
-use serde_json::Value;
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -144,7 +143,7 @@ pub async fn begins_sending(
     asked: SendThreadsTo,
     along: impl FnOnce(&mut Step) -> Result<()>,
 ) -> Result<()> {
-    Picked::check(&asked)?;
+    Picked::check(&asked.label, &asked.value)?;
     let SendThreadsTo {
         extension,
         drawn_for,
@@ -161,8 +160,7 @@ pub async fn begins_sending(
         Result::Ok(account::chooses(&mut view, click))
     })?;
     let answer = account::read_one_page(&gateway, extension, &drawn_for, &url).await?;
-    let dsn = answer.pointer(&pointer).and_then(Value::as_str);
-    let dsn = dsn.unwrap_or_default().to_owned();
+    let dsn = Picked::found_at(&pointer, &answer);
     let picked = Picked {
         extension,
         label,

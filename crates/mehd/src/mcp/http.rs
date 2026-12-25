@@ -8,7 +8,10 @@ use crate::{
     secrets::{Hears, heard},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::keyed::{Follows, Keyed, Sender, Unsent};
+use meh_link::{
+    address,
+    keyed::{Follows, Keyed, Sender, Unsent},
+};
 use meh_proto::extension::name_in;
 use reqwest::{
     RequestBuilder, Response,
@@ -175,7 +178,7 @@ fn is_ours(header: &HeaderName) -> bool {
 impl Web {
     pub fn new(address: &Address) -> Result<Self, String> {
         let url = &address.url;
-        let url = Url::parse(url).map_err(|_| format!("{url} isn't an address"))?;
+        let url = address::read(url)?;
         let http = match &address.through {
             Some(sender) => sender.clone(),
             None => {

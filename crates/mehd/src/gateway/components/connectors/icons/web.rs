@@ -5,8 +5,9 @@ use super::{
 };
 use crate::{
     gateway::shared::trouble::{self, Trouble},
-    internet::{Internet, is_usual},
+    internet::Internet,
 };
+use meh_link::address::is_usual;
 use reqwest::{
     Response, StatusCode,
     header::{LOCATION, USER_AGENT},

@@ -1,11 +1,12 @@
 use super::{
-    Asking, LARGEST, LONGEST, State, asking, is_the_one_it_was_drawn_by, refused, that_is_on, whole,
+    Asking, LONGEST, State, asking, is_the_one_it_was_drawn_by, refused, that_is_on, whole,
 };
 use crate::{
     gateway::{Gateway, Result, View, shared::sign_ins},
     mcp::Hidden,
 };
 use meh_link::{
+    address::{self, LARGEST_ANSWER},
     api::extensions::{WriteToAccount, Written},
     shared::{State as Settings, Whose},
 };
@@ -64,8 +65,8 @@ async fn sends(
     if status.is_server_error() {
         return Sent::Lost(format!("{host} answered {}", status.as_u16()));
     }
-    let mut room = LARGEST;
-    let bytes = whole(answer, host, &mut room, LARGEST).await;
+    let mut room = LARGEST_ANSWER;
+    let bytes = whole(answer, host, &mut room, LARGEST_ANSWER).await;
     let read = bytes.map(|bytes| match bytes.is_empty() {
         true => Some(Value::Null),
         false => serde_json::from_slice(&bytes).ok(),
@@ -80,7 +81,7 @@ async fn sends(
 
 pub async fn write(gateway: &Gateway, asked: WriteToAccount) -> Result<Written> {
     let url = &asked.url;
-    let at = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
+    let at = address::read(url).map_err(refused)?;
     let host = at.host_str().unwrap_or_default();
     let body = asked.body.to_string();
     if body.len() > WriteToAccount::LARGEST_BODY {

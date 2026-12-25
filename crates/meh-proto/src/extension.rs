@@ -42,7 +42,7 @@ pub use id::{
     tags_which,
 };
 pub use kept::Kept;
-pub use notes::{Notes, fits, has_room, may_note};
+pub use notes::{Notes, fits, fits_a_project, has_room, may_note};
 pub use npm::{AtNpm, NpmPackage};
 pub use offered::{OfferedModel, version_in};
 pub use options::{Choice, Options};

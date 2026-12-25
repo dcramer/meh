@@ -198,7 +198,7 @@ async fn an_answer_that_isnt_json_or_is_too_large_is_refused() {
     acme.says(THINGS, 200, None, "<html>");
     assert!(why(&acme, THINGS).await.contains("something else"));
     let next = format!("<{THINGS}?page=2>; rel=\"next\"");
-    let large = json!(["x".repeat(LARGEST / 2)]);
+    let large = json!(["x".repeat(LARGEST_ANSWER / 2)]);
     acme.says(THINGS, 200, Some(&next), &large);
     acme.says(&format!("{THINGS}?page=2"), 200, None, large);
     assert!(why(&acme, THINGS).await.contains("more than 2 MB"));
