@@ -3,7 +3,6 @@ use meh_proto::event::{Event, EventKind, TurnEnd};
 use serde_json::{Value, json};
 use std::{
     io::Write,
-    os::unix::fs::PermissionsExt,
     process::{Command, Stdio},
 };
 
@@ -155,10 +154,8 @@ async fn one_on_trial_that_cant_start_lets_go_of_its_databases_and_goes_back() {
     }
     let trial = json!({"from": "0.0.1", "to": version, "starts": 0, "agents": []});
     std::fs::write(home.join("updates/trial.json"), trial.to_string()).unwrap();
-    let previous = home.join("updates/previous");
-    let says_so = "#!/bin/sh\necho \"$$ $MEH_GOES_BACK\" > \"$MEH_HOME/ran\"\n";
-    std::fs::write(&previous, says_so).unwrap();
-    std::fs::set_permissions(&previous, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let says_so = "echo \"$$ $MEH_GOES_BACK\" > \"$MEH_HOME/ran\"";
+    meh_testing::write_stub_script(&home.join("updates"), "previous", says_so);
 
     let port = ("127.0.0.1", place.port.number);
     let _takes_its_port = std::net::TcpListener::bind(port).unwrap();

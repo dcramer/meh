@@ -1,11 +1,10 @@
-use super::{Sandboxed, all_end, grounds, needs_a_sandbox, runners, who_works_in};
+use super::{
+    Sandboxed, all_end, grounds, needs_a_sandbox, runners, sandbox_launcher, who_works_in,
+};
 use meh_daemon_common::{home::Home, internet::Internet};
 use meh_proto::id::ThreadId;
 use mehd::{
-    habitat::{
-        SandboxInstance,
-        sandbox::{Grounds, SandboxLauncher, restrict_macos_keychain_lookups},
-    },
+    habitat::sandbox::{Grounds, restrict_macos_keychain_lookups},
     runner::{multi_runtime::SandboxHandle, starting::Starts},
 };
 use rustix::process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit};
@@ -15,7 +14,6 @@ use std::{
     os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
 };
 
 const LISTENS: &str = "import socket
@@ -225,13 +223,8 @@ async fn sandbox_starts_through_chained_mehd_symlinks() {
         program,
         ..grounds(Home(its.folder.join("meh")), Internet::nowhere())
     };
-    let instance = SandboxInstance {
-        room: its.layout.clone(),
-        store: its.folder.join("store"),
-        repository: "acme/api".to_owned(),
-    };
-    let launcher = SandboxLauncher::new(Arc::new(grounds), its.thread, instance, its.work.clone());
-    let runners = runners(&Arc::new(launcher));
+    let launcher = sandbox_launcher(&its.folder, its.thread, &its.layout, &its.work, grounds);
+    let runners = runners(&launcher);
     let script = runners.runtime().start_script(its.script("true")).await;
     (&mut script.unwrap().done).await.unwrap();
     runners.shutdown_all().await;

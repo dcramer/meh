@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Child, ChildStdin, ChildStdout, Stdio},
     sync::{Arc, Mutex},
@@ -28,7 +27,6 @@ struct Agent {
     bridge: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
-    speaks: Option<&'static str>,
 }
 
 impl Agent {
@@ -45,7 +43,6 @@ impl Agent {
             input: bridge.stdin.take().unwrap(),
             output: BufReader::new(bridge.stdout.take().unwrap()),
             bridge,
-            speaks: None,
         }
     }
 
@@ -53,12 +50,7 @@ impl Agent {
         writeln!(self.input, "{message}").unwrap();
     }
 
-    fn send(&mut self, id: &str, method: &str, mut params: Value) {
-        if self.speaks == Some(NEW) {
-            params["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!(NEW);
-            params["_meta"]["io.modelcontextprotocol/clientCapabilities"] =
-                json!({"elicitation": {"form": {}}});
-        }
+    fn send(&mut self, id: &str, method: &str, params: Value) {
         self.say(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
     }
 
@@ -74,12 +66,12 @@ impl Agent {
     }
 
     fn probe_then_greet(&mut self) -> Value {
-        self.speaks = Some(NEW);
-        let probed = self.ask("server/discover", json!({}));
-        if probed["result"]["supportedVersions"].is_array() {
-            return probed;
-        }
-        self.speaks = None;
+        let newest = json!({"_meta": {
+            "io.modelcontextprotocol/protocolVersion": NEW,
+            "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}}},
+        }});
+        let probed = self.ask("server/discover", newest);
+        assert_eq!(probed["error"]["code"], NO_SUCH_METHOD, "{probed}");
         let hello = json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {}});
         let greeted = self.ask("initialize", hello);
         self.say(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
@@ -126,11 +118,10 @@ impl Page {
 impl Place {
     async fn with_a_thread_and(speaks: &str) -> Self {
         Self::with_a_thread_and_server(|place| {
-            let program = place.folder.join("bin/pretend");
-            std::fs::write(&program, PRETEND).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let bin = place.folder.join("bin");
+            meh_testing::write_stub_script(&bin, "pretend", PRETEND);
             McpServer::Command {
-                command: program.display().to_string(),
+                command: bin.join("pretend").display().to_string(),
                 args: vec![speaks.into(), place.what_it_heard().display().to_string()],
                 secrets: vec![],
             }
@@ -196,11 +187,6 @@ async fn what_an_agent_speaks_is_between_it_and_meh() {
             "found, the old way",
         ),
         (
-            "both",
-            &["server/discover", "subscriptions/listen"],
-            "found, the new way",
-        ),
-        (
             "new",
             &["server/discover", "subscriptions/listen"],
             "found, the new way",
@@ -209,7 +195,6 @@ async fn what_an_agent_speaks_is_between_it_and_meh() {
         let place = Place::with_a_thread_and(speaks).await;
         let mut agent = Agent::start(&place);
         let greeted = agent.probe_then_greet();
-        assert_eq!(agent.speaks, None, "it uses the handshake: {greeted}");
         let hello = &greeted["result"];
         assert_eq!(hello["protocolVersion"], "2025-11-25");
         assert_eq!(

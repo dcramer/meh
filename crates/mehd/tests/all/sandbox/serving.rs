@@ -1,44 +1,11 @@
-use super::{Owner, grounds, needs_a_sandbox, runners};
+use super::{Owner, grounds, needs_a_sandbox, runners, sandbox_launcher};
 use meh_daemon_common::{home::Home, internet::Internet};
-use meh_proto::id::ProfileId;
 use meh_proto::id::ThreadId;
 use mehd::{
-    adapter::Reply,
-    habitat::SandboxInstance,
-    habitat::sandbox::{
-        Grounds, Landlord, SandboxLauncher,
-        egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
-        layout::SandboxLayout,
-    },
+    habitat::sandbox::{Grounds, layout::SandboxLayout},
     runner::{ScriptKind, StartScript, client::Runners, multi_runtime::SandboxHandle},
 };
 use std::{fs, sync::Arc};
-
-struct Serves(u16);
-
-impl ProxyHost for Serves {
-    fn branch(&self, thread: ThreadId) -> Option<String> {
-        Owner.branch(thread)
-    }
-
-    fn model_key(&self, profile: ProfileId) -> Reply<'_, String> {
-        Owner.model_key(profile)
-    }
-
-    fn on_blocked(&self, _: ThreadId, _: BlockedRequest) {}
-
-    fn on_git_push(&self, _: ThreadId) {}
-}
-
-impl Landlord for Serves {
-    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
-        let dev_server_port = Some(self.0);
-        Ok(EgressProxyConfig {
-            dev_server_port,
-            ..Owner.proxy_config(thread)?
-        })
-    }
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn its_dev_server_answers_outside_only_while_it_runs() {
@@ -53,20 +20,13 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     fs::create_dir_all(&work).unwrap();
     fs::write(work.join("hello"), "from inside").unwrap();
     let grounds = Grounds {
-        landlord: Arc::new(Serves(port)),
+        landlord: Arc::new(Owner {
+            port: Some(port),
+            ..Owner::default()
+        }),
         ..grounds(Home(folder.join("meh")), Internet::nowhere())
     };
-    let instance = SandboxInstance {
-        room: layout,
-        store: folder.join("store"),
-        repository: "acme/api".to_owned(),
-    };
-    let its = Arc::new(SandboxLauncher::new(
-        Arc::new(grounds),
-        thread,
-        instance,
-        work.clone(),
-    ));
+    let its = sandbox_launcher(&folder, thread, &layout, &work, grounds);
     assert_eq!(its.preview_host(), None, "nobody runs there yet");
     let runners = runners(&its);
     let spec = StartScript {

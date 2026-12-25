@@ -1,4 +1,5 @@
 use crate::asks::{Asks, change, checks_out, finds_accounts};
+pub use meh_harness::now_ms;
 use meh_link::{
     api::{
         Index, StartThread,
@@ -30,7 +31,6 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const AGENT_THAT_FINISHES_WHEN_TOLD: &str = r#"#!/bin/sh
@@ -38,12 +38,11 @@ while IFS= read -r line; do
   printf '%s\n' "$line" >> "$HOME/heard"
   id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\).*/\1/p')
   case "$line" in
-    *'"method":"inspect"'*) result='{"account":{"email":"dana@acme.dev","subscriptionType":"max"},"models":[{"value":"default","displayName":"Opus","description":"Most capable"}]}' ;;
+    *'"method":"inspect"'*)
+      result='{"account":{"email":"dana@acme.dev","subscriptionType":"max"},"models":[{"value":"default","displayName":"Opus","description":"Most capable"}]}'
+      [ ! -e "$HOME/signed-out" ] || result='{"account":{},"models":[]}' ;;
     *'"method":"ask"'*) result='"A title"' ;;
     *) result='{}' ;;
-  esac
-  case "$line" in
-    *'"method":"inspect"'*) [ ! -e "$HOME/signed-out" ] || result='{"account":{},"models":[]}' ;;
   esac
   [ -z "$id" ] || printf '{"id":%s,"result":%s}\n' "$id" "$result"
   run=$(printf '%s' "$line" | sed -n 's/.*"run":\([0-9]*\).*/\1/p')
@@ -60,12 +59,7 @@ const NO_SERVICE_MANAGER: &str = "#!/bin/sh\nexit 1\n";
 
 const CLAUDE_VERSION: &str = "#!/bin/sh\necho '2.1.0 (Claude Code)'\n";
 
-pub fn now_ms() -> u64 {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    u64::try_from(now.as_millis()).unwrap()
-}
-
-fn client_in(folder: &Path) -> Client {
+pub fn client_in(folder: &Path) -> Client {
     let app = std::fs::read(folder.join("app.json")).unwrap();
     let app: Value = serde_json::from_slice(&app).unwrap();
     let paired: Paired = serde_json::from_value(app["paired"].clone()).unwrap();

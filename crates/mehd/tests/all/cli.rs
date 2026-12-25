@@ -1,14 +1,8 @@
 use crate::{
     asks::{Asks, change},
-    place::{Place, Said, once_its_up},
+    place::{Place, Said, client_in, once_its_up},
 };
-use meh_link::{
-    api::settings::Change,
-    cli_error::ErrorReason,
-    client::{Client, Paired},
-    keys::DeviceKey,
-    pairing::DeviceKind,
-};
+use meh_link::{api::settings::Change, cli_error::ErrorReason, pairing::DeviceKind};
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
@@ -57,12 +51,8 @@ async fn a_script_joins_as_a_device_of_its_own() {
     assert_eq!(mode(folder.clone()), 0o700);
     assert_eq!(mode(folder.join("device.key")), 0o600);
 
-    let app = std::fs::read(folder.join("app.json")).unwrap();
-    let app: Value = serde_json::from_slice(&app).unwrap();
-    let paired: Paired = serde_json::from_value(app["paired"].clone()).unwrap();
-    let device = paired.device;
-    let key = DeviceKey::load_or_create(&folder.join("device.key")).unwrap();
-    let client = Client::new(paired, key).unwrap();
+    let client = client_in(&folder);
+    let device = client.paired().device;
     let index = once_its_up(&client).await;
     assert_eq!(index.state.devices[&device].kind, DeviceKind::Script);
     assert_eq!(index.state.devices[&device].name, "deploy-bot");
@@ -313,13 +303,10 @@ async fn a_stopped_doctor_leaves_no_program_it_asked() {
     place.running = None;
     let its_pid = place.folder.join("its-pid");
     let hangs = format!(
-        "#!/bin/sh\necho $$ > {0}.new\nmv {0}.new {0}\nexec sleep 600\n",
+        "echo $$ > {0}.new\nmv {0}.new {0}\nexec sleep 600",
         its_pid.display()
     );
-    let git = place.folder.join("bin/git");
-    let _ = std::fs::remove_file(&git);
-    std::fs::write(&git, hangs).unwrap();
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    meh_testing::write_stub_script(&place.folder.join("bin"), "git", &hangs);
 
     let mut doctor = place.command("meh doctor", &[]).spawn().unwrap();
     let asked = async || std::fs::read_to_string(&its_pid).ok();
@@ -566,10 +553,8 @@ async fn a_mehd_you_built_takes_the_next_one_once_it_can_be_put_in_place() {
     place.stop();
     let newer = place.has_a_newer_mehd_built();
     let mehd = place.folder.join("bin/mehd");
-    let starts = place.folder.join("bin/leaves-one");
-    let script = format!("#!/bin/sh\ntrue &\nexec '{}'\n", mehd.display());
-    std::fs::write(&starts, script).unwrap();
-    std::fs::set_permissions(&starts, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = format!("true &\nexec '{}'", mehd.display());
+    meh_testing::write_stub_script(&place.folder.join("bin"), "leaves-one", &script);
     let running = place.command("leaves-one", &[]).spawn().unwrap();
     let pid = running.id();
     place.running = Some(running);

@@ -5,11 +5,12 @@ use super::{
     openai::PretendOpenai,
     site::Site,
 };
+use crate::runner_updates::acked_runs;
 use meh_daemon_common::home::Home;
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd, Usage},
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, ProfileId, ThreadId},
     profile::Harness,
 };
 use mehd::{
@@ -281,20 +282,12 @@ impl Bench {
         (agents, worker)
     }
 
-    pub async fn start_attached(&self, limits: Limits) -> (Arc<Agents>, Worker, Arc<Runners>) {
+    pub async fn start_attached(&self) -> (Arc<Agents>, Worker, Arc<Runners>) {
         let (runners, agents, store) = self.parts();
         let attached = runners.attach_all(false).await.unwrap();
-        let mut store_acked = BTreeMap::new();
-        for thread in store.reads().all().unwrap().into_keys() {
-            if let Ok(local) = store.local(thread)
-                && let Some(run) = local.run
-            {
-                store_acked.insert(run.id, run.acked);
-            }
-        }
+        let store_acked = acked_runs(&store);
         let worker =
-            Worker::start_with_attached(store, agents.clone(), runners.runtime(), limits, attached)
-                .unwrap();
+            Worker::start_attached(store, agents.clone(), runners.runtime(), attached).unwrap();
         runners.begin_all(store_acked, BTreeMap::new()).await;
         (agents, worker, runners)
     }
@@ -305,25 +298,9 @@ impl Bench {
 
     pub fn new_thread(&self, text: &str) -> NewThread {
         NewThread {
-            sandbox: None,
-            message: None,
-            is_chat: false,
-            is_folder: false,
-            id: ThreadId::made_at(1),
-            title: None,
-            setup: Default::default(),
-            project: ProjectId::made_at(1),
             profile: self.profile,
             choice: self.choice.clone(),
-            repo: self.site.path("repo"),
-            root: self.site.path("trees"),
-            from: "main".into(),
-            parent: None,
-            sender: None,
-            content: vec![Block::text(text)],
-            device: None,
-            notes: Default::default(),
-            not_fetched: None,
+            ..crate::new_thread(&self.site.path(""), text)
         }
     }
 

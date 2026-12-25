@@ -8,7 +8,7 @@ use meh_link::api::{
 };
 use meh_proto::extension::{Package, SERVERS, Works};
 use serde_json::{Value, json};
-use std::{os::unix::fs::PermissionsExt, process::Command};
+use std::process::Command;
 
 fn found_by_the_last_agent(place: &Place, program: &str) -> bool {
     let heard = std::fs::read_to_string(place.folder.join("home/heard")).unwrap();
@@ -38,8 +38,6 @@ async fn a_program_added_to_path_while_mehd_runs_is_found_by_the_next_agent() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "").unwrap();
         place.start_with(&bare);
-        let is_up = |said: &Said| said.out.contains("Listening");
-        place.until("meh status", is_up).await;
 
         place.start_a_thread("Look before", "Before").await;
         until_heard(&place, "Look before", 1).await;
@@ -89,10 +87,7 @@ async fn a_shell_that_cant_answer_is_a_problem_until_it_can() {
     place.until_index(couldnt_say).await;
 
     let folder = place.folder.join("new");
-    std::fs::create_dir(&folder).unwrap();
-    let wheel = folder.join("wheel");
-    std::fs::write(&wheel, "#!/bin/sh\necho wheel 2.1\n").unwrap();
-    std::fs::set_permissions(&wheel, std::fs::Permissions::from_mode(0o755)).unwrap();
+    meh_testing::write_stub_script(&folder, "wheel", "echo wheel 2.1");
     std::fs::write(&profile, format!("PATH=\"{}:$PATH\"\n", folder.display())).unwrap();
     place.start_a_thread("Look again", "Again").await;
     let is_fine = |said: &Said| said.json()[0]["problems"] == json!([]);
@@ -144,10 +139,7 @@ async fn git_finds_what_a_new_worktree_needs() {
     place.until("meh status", is_up).await;
 
     let folder = place.folder.join("new/bin");
-    std::fs::create_dir_all(&folder).unwrap();
-    let program = folder.join("my-lfs");
-    std::fs::write(&program, "#!/bin/sh\ncat\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    meh_testing::write_stub_script(&folder, "my-lfs", "cat");
     let line = format!("PATH=\"{}:$PATH\"\n", folder.display());
     std::fs::write(home.join(".profile"), line).unwrap();
     let look = place.start_a_thread("Look at it", "Look").await;
@@ -199,9 +191,8 @@ async fn what_a_shell_left_is_stopped_although_nobody_waits_for_its_answer_anymo
 #[test]
 fn a_service_from_before_forgets_the_path_its_file_has() {
     let place = Place::new();
-    let systemctl = place.folder.join("bin/systemctl");
-    let says = "#!/bin/sh\necho 'PATH=/from-systemd:/usr/bin:/bin'\n";
-    std::fs::write(systemctl, says).unwrap();
+    let says = "echo 'PATH=/from-systemd:/usr/bin:/bin'";
+    meh_testing::write_stub_script(&place.folder.join("bin"), "systemctl", says);
     let old = format!("{}/bin:/stale:/usr/bin:/bin", place.folder.display());
     let path = || {
         let said = place.run_with("mehd path", &[("PATH", &old)]);
@@ -225,10 +216,7 @@ fn a_service_from_before_forgets_the_path_its_file_has() {
 fn a_service_in_wsl_has_the_windows_folders_of_a_new_session() {
     let place = Place::new();
     let program = |name: &str, does: &str| {
-        let text = format!("#!/bin/sh\n{does}\n");
-        std::fs::write(place.folder.join("bin").join(name), text).unwrap();
-        let mode = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(place.folder.join("bin").join(name), mode).unwrap();
+        meh_testing::write_stub_script(&place.folder.join("bin"), name, does);
     };
     let bin = place.folder.join("bin").display().to_string();
     let services = format!("{bin}:/only/systemd:/usr/bin:/bin");

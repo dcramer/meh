@@ -3,7 +3,7 @@ mod signing_in;
 
 use crate::{
     runner_updates::real_node,
-    sandbox::{leads_to, needs_a_sandbox},
+    sandbox::{grounds, leads_to, needs_a_sandbox},
 };
 use axum::{
     Json, Router,
@@ -12,13 +12,9 @@ use axum::{
     routing::post,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_daemon_common::{home::Home, internet::Internet};
+use meh_daemon_common::home::Home;
 use meh_harness::Program;
-use meh_link::{
-    listen::encrypt,
-    release::Version,
-    tls::{self, GatewayCertificate},
-};
+use meh_link::{listen::encrypt, release::Version, tls::GatewayCertificate};
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd},
@@ -35,7 +31,6 @@ use mehd::{
         sandbox::{
             Grounds, Landlord, SandboxLauncher,
             egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
-            isolation::platform_backend,
             layout::SandboxLayout,
         },
     },
@@ -52,9 +47,7 @@ use mehd::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    fs::Permissions,
     net::SocketAddr,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -288,19 +281,17 @@ async fn serves(folder: &meh_testing::TestDir, service: Arc<Service>) -> (PathBu
     let pem = format!("-----BEGIN CERTIFICATE-----\n{pem}\n-----END CERTIFICATE-----\n");
     let roots = folder.write("roots.pem", &pem);
     let mehd = [
-        "#!/bin/sh".to_owned(),
         format!("export SSL_CERT_FILE='{}'", roots.display()),
         format!("export MEH_PRETEND_INTERNET={at}"),
         "export MEH_PRETEND_ALWAYS_SAYS_GO_ON=1".to_owned(),
-        format!("exec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_mehd")),
+        format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_mehd")),
     ];
-    let mehd = folder.write("mehd", mehd.join("\n"));
-    std::fs::set_permissions(&mehd, Permissions::from_mode(0o700)).unwrap();
+    meh_testing::write_stub_script(folder, "mehd", &mehd.join("\n"));
     let router = Router::new()
         .route("/v1/chat/completions", answers(Api::ChatCompletions))
         .route("/v1/responses", answers(Api::Responses));
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    (mehd, at)
+    (folder.join("mehd"), at)
 }
 
 struct Owner {
@@ -352,18 +343,13 @@ fn small_agent() -> Harness {
 }
 
 fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<SandboxLauncher> {
-    let person = PathBuf::from(std::env::var("HOME").unwrap());
     let node = real_node().canonicalize().unwrap();
     let grounds = Grounds {
-        home: Home(folder.join("meh")),
-        program: PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
         agents: [&agent.adapter, &agent.program, &node]
             .map(|file| file.canonicalize().unwrap().parent().unwrap().to_owned())
             .into(),
-        isolation: platform_backend(person.clone()),
-        person,
         landlord: Arc::new(Owner { api: agent.api }),
-        internet: leads_to(internet),
+        ..grounds(Home(folder.join("meh")), leads_to(internet))
     };
     let thread = ThreadId::made_at(1);
     let instance = SandboxInstance {
@@ -522,8 +508,7 @@ impl<'a> Place<'a> {
     }
 
     async fn probes_with(&self, program: Program) -> Probing {
-        let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
-        let internet = Internet::pretend(self.internet, trusting);
+        let internet = crate::trusting(self.internet);
         let path = std::env::var("PATH").unwrap();
         let environment = BTreeMap::from([("PATH".to_owned(), path)]);
         let adapter = self.adapter();

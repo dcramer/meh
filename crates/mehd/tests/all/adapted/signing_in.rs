@@ -15,7 +15,7 @@ use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd},
     extension::{InstalledExtension, Package},
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, ProfileId, ThreadId},
     profile::{Account, Harness, Organization},
     thread::Summary,
 };
@@ -33,8 +33,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
-    fs::Permissions,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::PathBuf,
     sync::{
         Arc,
@@ -44,8 +43,7 @@ use std::{
 use tokio::sync::{Mutex, mpsc};
 
 const ACME: &str = "acme";
-const ITS_PROGRAM: &str = r#"#!/bin/sh
-case "$1" in
+const ITS_PROGRAM: &str = r#"case "$1" in
   login)
     printf 'Open https://acme.dev/login\nPaste the code: '
     read -r who
@@ -107,8 +105,8 @@ impl Device {
         let folder = meh_testing::TestDir::new();
         folder.repository("repo");
         folder.write("agents/with-acme-1.2.0/program", "acme/acme");
-        let program = folder.write("agents/with-acme-1.2.0/acme/acme", ITS_PROGRAM);
-        std::fs::set_permissions(program, Permissions::from_mode(0o700)).unwrap();
+        let its = folder.join("agents/with-acme-1.2.0/acme");
+        meh_testing::write_stub_script(&its, "acme", ITS_PROGRAM);
         for made in ["trees", "user", "meh"] {
             std::fs::create_dir_all(folder.join(made)).unwrap();
         }
@@ -264,28 +262,14 @@ impl Device {
 
     async fn starts(&self, number: u64) -> ThreadId {
         let new = NewThread {
-            sandbox: None,
-            message: None,
-            is_chat: false,
-            is_folder: false,
             id: ThreadId::made_at(number),
             title: Some("Look".into()),
-            setup: Default::default(),
-            project: ProjectId::made_at(1),
             profile: self.profile,
             choice: ModelChoice {
                 model: "acme-1".into(),
                 effort: None,
             },
-            repo: self.folder.join("repo"),
-            root: self.folder.join("trees"),
-            from: "main".into(),
-            parent: None,
-            sender: None,
-            content: vec![Block::text("Look around")],
-            device: None,
-            notes: Default::default(),
-            not_fetched: None,
+            ..crate::new_thread(&self.folder, "Look around")
         };
         self.local_device.worker().create(new).await.unwrap()
     }

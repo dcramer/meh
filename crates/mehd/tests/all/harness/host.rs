@@ -12,7 +12,6 @@ use mehd::{
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -43,7 +42,7 @@ pub fn what_codex_lists_of_it() -> String {
 #[derive(Default)]
 pub struct Meh(
     pub Mutex<Vec<(ThreadId, String, Value)>>,
-    pub Mutex<Vec<PathBuf>>,
+    pub Vec<PathBuf>,
     pub Mutex<Option<PathBuf>>,
     pub Mutex<Option<(PathBuf, PathBuf)>>,
 );
@@ -63,7 +62,7 @@ impl Meh {
         }
         Self(
             Mutex::default(),
-            Mutex::new(vec![folder.to_owned()]),
+            vec![folder.to_owned()],
             Mutex::default(),
             Mutex::default(),
         )
@@ -73,9 +72,7 @@ impl Meh {
         let shims_dir = folder.join(SHIMS_DIR);
         let mehd = Path::new(env!("CARGO_BIN_EXE_mehd"));
         shim::sync_shims(&shims_dir, mehd, &BTreeSet::from([COMMAND.to_owned()])).unwrap();
-        let program = folder.join(COMMAND);
-        std::fs::write(&program, "#!/bin/sh\necho \"$1 by $ACME_BY\"\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        meh_testing::write_stub_script(folder, COMMAND, "echo \"$1 by $ACME_BY\"");
         *self.2.lock().unwrap() = Some(folder.to_owned());
     }
 }
@@ -89,7 +86,7 @@ impl SessionSetup for Meh {
         vec![meh_link::servers::CONNECTORS.to_owned()]
     }
     fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
-        let skills = self.1.lock().unwrap().clone();
+        let skills = self.1.clone();
         Box::pin(async { skills })
     }
     fn shell(&self, path: Option<&str>) -> Result<BTreeMap<String, String>, String> {

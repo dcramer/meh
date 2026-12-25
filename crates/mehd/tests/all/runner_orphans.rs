@@ -1,21 +1,12 @@
-use crate::runner_updates::{parent_pid, pid_is_alive, runs};
+use crate::{
+    runner_updates::{parent_pid, pid_is_alive, runs},
+    sandbox::Nobody,
+};
 use meh_daemon_common::home::Home;
 use meh_link::release::Version;
 use meh_proto::id::ThreadId;
-use mehd::{
-    adapter::Work,
-    runner::{CallContext, HostCall, ScriptKind, StartScript, client::Runners},
-};
-use serde_json::Value;
+use mehd::runner::{ScriptKind, StartScript, client::Runners};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
-
-struct Nobody;
-
-impl HostCall for Nobody {
-    fn call(&self, _: ThreadId, _: CallContext, _: String, _: Value) -> Work<Value> {
-        Box::pin(async { Value::Null })
-    }
-}
 
 struct Started(Arc<Runners>);
 

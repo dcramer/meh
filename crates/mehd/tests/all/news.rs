@@ -1,8 +1,7 @@
 use meh_daemon_common::home::Home;
-use meh_link::shared::Setup;
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, TurnEnd, Usage},
+    event::{EventKind, TurnEnd, Usage},
     id::{DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
 };
@@ -104,7 +103,7 @@ fn heard_of(worker: &Worker, parent: ThreadId) -> Vec<ThreadId> {
 #[tokio::test]
 async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
     let dir = meh_testing::TestDir::new();
-    let repo = dir.repository("repo");
+    dir.repository("repo");
     let office = std::sync::Arc::new(Office::default());
     let store = Store::open(&dir.join("threads.db")).unwrap();
     let worker = Worker::start(store, office.clone(), office.clone()).unwrap();
@@ -121,28 +120,11 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
     let following = tokio::spawn(local_device.follow());
     let project = ProjectId::made_at(1);
     let start = |id: ThreadId, parent| NewThread {
-        sandbox: None,
-        message: None,
-        is_chat: false,
-        is_folder: false,
         id,
-        title: Some("Work".into()),
-        setup: Setup::default(),
         project,
-        profile: ProfileId::made_at(1),
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        repo: repo.clone(),
-        root: dir.join("trees"),
-        from: "main".into(),
+        title: Some("Work".into()),
         parent,
-        sender: None,
-        content: vec![Block::text("go")],
-        notes: Default::default(),
-        not_fetched: None,
-        device: None,
+        ..crate::new_thread(&dir, "go")
     };
     let [parent, first, second, chatty] = [1, 2, 3, 4].map(ThreadId::made_at);
     *office.slow.lock().unwrap() = Some(parent);

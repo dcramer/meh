@@ -11,13 +11,9 @@ use meh_proto::{
     id::ThreadId,
     profile::Harness,
 };
-use mehd::{
-    adapter::Catalog,
-    worker::{Limits, Worker},
-};
+use mehd::{adapter::Catalog, worker::Worker};
 use serde_json::{Value, json};
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -241,10 +237,7 @@ const ONLY_READ_WHEN_CODEX_LOOKS_AT_THE_SHELL: [&str; 2] = [".bashrc", ".zshrc"]
 
 fn puts_their_own_first(home: &Path, files: impl IntoIterator<Item = &'static str>) {
     let own = home.join("own");
-    std::fs::create_dir(&own).unwrap();
-    let program = own.join(COMMAND);
-    std::fs::write(&program, "#!/bin/sh\necho $1 by nobody\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    meh_testing::write_stub_script(&own, COMMAND, "echo $1 by nobody");
     let line = format!("export PATH='{}':\"$PATH\"\n", own.display());
     for file in files {
         std::fs::write(home.join(file), &line).unwrap();
@@ -375,7 +368,7 @@ fn survives_a_mehd_detach_and_reattach(harness: Harness) {
         };
         bench.mind().plans("Wait for the gate", steps);
 
-        let (agents1, worker1, runners1) = bench.start_attached(Limits::default()).await;
+        let (agents1, worker1, runners1) = bench.start_attached().await;
         let thread = bench
             .thread(&worker1, "Wait for the gate and notify.")
             .await;
@@ -399,7 +392,7 @@ fn survives_a_mehd_detach_and_reattach(harness: Harness) {
         runners1.close_connections();
         drop((worker1, agents1, runners1));
 
-        let (_agents2, worker2, _runners2) = bench.start_attached(Limits::default()).await;
+        let (_agents2, worker2, _runners2) = bench.start_attached().await;
         assert!(worker2.summary(thread).unwrap().now().is_in_a_turn());
         let mut updates = worker2.updates();
         std::fs::write(worktree.join(".detach-gate"), "go").unwrap();

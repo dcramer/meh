@@ -6,12 +6,7 @@ mod serving;
 use crate::runner_updates::runs;
 use axum::{Router, http::HeaderMap};
 use meh_daemon_common::{home::Home, internet::Internet};
-use meh_link::{
-    api::Hidden,
-    listen::encrypt,
-    release::Version,
-    tls::{self, GatewayCertificate},
-};
+use meh_link::{api::Hidden, release::Version, tls};
 use meh_proto::{
     id::{ProfileId, ThreadId},
     profile::{Account, Harness},
@@ -37,7 +32,7 @@ use std::{
     collections::BTreeMap,
     fs,
     io::Write as _,
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    net::{SocketAddr, TcpListener},
     os::unix::{
         fs::{PermissionsExt as _, symlink},
         net::UnixListener,
@@ -49,7 +44,7 @@ use std::{
     },
 };
 
-struct Nobody;
+pub struct Nobody;
 
 impl HostCall for Nobody {
     fn call(&self, _: ThreadId, _: CallContext, _: String, _: Value) -> Work<Value> {
@@ -74,7 +69,11 @@ impl Drop for Sandboxed {
 
 const REAL: &str = "sk-the-real-one";
 
-pub struct Owner;
+#[derive(Default)]
+pub struct Owner {
+    port: Option<u16>,
+    reads: Vec<PathBuf>,
+}
 
 impl ProxyHost for Owner {
     fn branch(&self, _: ThreadId) -> Option<String> {
@@ -94,7 +93,7 @@ impl Landlord for Owner {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         let account = Account::key(REAL);
         Ok(EgressProxyConfig {
-            dev_server_port: None,
+            dev_server_port: self.port,
             thread,
             profile: ProfileId::made_at(1),
             repository: "acme/api".to_owned(),
@@ -102,6 +101,10 @@ impl Landlord for Owner {
                 .gets_to_its_models(&account, None)
                 .unwrap(),
         })
+    }
+
+    fn read_by_extensions(&self) -> Vec<PathBuf> {
+        self.reads.clone()
     }
 }
 
@@ -112,7 +115,7 @@ struct OnAPlan {
 
 impl ProxyHost for OnAPlan {
     fn branch(&self, thread: ThreadId) -> Option<String> {
-        Owner.branch(thread)
+        Owner::default().branch(thread)
     }
 
     fn model_key(&self, _: ProfileId) -> Reply<'_, String> {
@@ -136,34 +139,8 @@ impl Landlord for OnAPlan {
         Ok(EgressProxyConfig {
             models,
             profile: self.profile,
-            ..Owner.proxy_config(thread)?
+            ..Owner::default().proxy_config(thread)?
         })
-    }
-}
-
-struct WithExtensions(Vec<PathBuf>);
-
-impl ProxyHost for WithExtensions {
-    fn branch(&self, thread: ThreadId) -> Option<String> {
-        Owner.branch(thread)
-    }
-
-    fn model_key(&self, profile: ProfileId) -> Reply<'_, String> {
-        Owner.model_key(profile)
-    }
-
-    fn on_blocked(&self, _: ThreadId, _: BlockedRequest) {}
-
-    fn on_git_push(&self, _: ThreadId) {}
-}
-
-impl Landlord for WithExtensions {
-    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
-        Owner.proxy_config(thread)
-    }
-
-    fn read_by_extensions(&self) -> Vec<PathBuf> {
-        self.0.clone()
     }
 }
 
@@ -175,7 +152,7 @@ pub fn grounds(home: Home, internet: Internet) -> Grounds {
         agents: vec![],
         isolation: platform_backend(person.clone()),
         person,
-        landlord: Arc::new(Owner),
+        landlord: Arc::new(Owner::default()),
         internet,
     }
 }
@@ -185,16 +162,15 @@ fn sandbox_launcher(
     thread: ThreadId,
     layout: &SandboxLayout,
     work: &Path,
-    internet: Internet,
+    grounds: Grounds,
 ) -> Arc<SandboxLauncher> {
-    let grounds = Arc::new(grounds(Home(folder.join("meh")), internet));
     let instance = SandboxInstance {
         room: layout.clone(),
         store: folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
     };
     Arc::new(SandboxLauncher::new(
-        grounds,
+        Arc::new(grounds),
         thread,
         instance,
         work.to_owned(),
@@ -222,7 +198,8 @@ impl Sandboxed {
         layout.create_dirs().unwrap();
         let work = folder.join("work");
         fs::create_dir_all(&work).unwrap();
-        let its = sandbox_launcher(&folder, thread, &layout, &work, internet);
+        let grounds = grounds(Home(folder.join("meh")), internet);
+        let its = sandbox_launcher(&folder, thread, &layout, &work, grounds);
         let runners = runners(&its);
         Self {
             folder,
@@ -235,13 +212,8 @@ impl Sandboxed {
     }
 
     fn again(&self, internet: Internet) -> Arc<SandboxLauncher> {
-        sandbox_launcher(
-            &self.folder,
-            self.thread,
-            &self.layout,
-            &self.work,
-            internet,
-        )
+        let grounds = grounds(Home(self.folder.join("meh")), internet);
+        sandbox_launcher(&self.folder, self.thread, &self.layout, &self.work, grounds)
     }
 
     fn script(&self, script: &str) -> StartScript {
@@ -394,16 +366,14 @@ async fn it_reads_what_an_extension_needs_but_never_a_folder_with_everything() {
         not_there,
     ];
     let grounds = Grounds {
-        landlord: Arc::new(WithExtensions(reads.into_iter().chain(more).collect())),
+        landlord: Arc::new(Owner {
+            reads: reads.into_iter().chain(more).collect(),
+            ..Owner::default()
+        }),
         ..grounds(Home(home), Internet::nowhere())
     };
-    let instance = SandboxInstance {
-        room: its.layout.clone(),
-        store: its.folder.join("store"),
-        repository: "acme/api".to_owned(),
-    };
-    let launcher = SandboxLauncher::new(Arc::new(grounds), its.thread, instance, its.work.clone());
-    its.runners = runners(&Arc::new(launcher));
+    let launcher = sandbox_launcher(&its.folder, its.thread, &its.layout, &its.work, grounds);
+    its.runners = runners(&launcher);
     assert_eq!(its.says(&tool.display().to_string()).await, "It works\n");
     let writes = format!("echo changed > '{}'", app.join("data").display());
     assert!(its.runs(&writes).await.is_err());
@@ -652,10 +622,7 @@ async fn a_company() -> (SocketAddr, Keys) {
         hears.lock().unwrap().extend(key);
         async { "answered" }
     };
-    let config = GatewayCertificate::generate().unwrap();
-    let config = Arc::new(config.server_config().unwrap());
-    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
-    let listener = encrypt(listener.unwrap(), config.into(), None).unwrap();
+    let listener = crate::listens_over_tls().await;
     let at = listener.address;
     let router = Router::new().fallback(answers);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -723,17 +690,7 @@ async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
         profile,
         was_updated: was_updated.clone(),
     });
-    let instance = SandboxInstance {
-        room: its.layout.clone(),
-        store: its.folder.join("stores/acme/api.git"),
-        repository: "acme/api".to_owned(),
-    };
-    its.its = Arc::new(SandboxLauncher::new(
-        Arc::new(grounds),
-        its.thread,
-        instance,
-        its.work.clone(),
-    ));
+    its.its = sandbox_launcher(&its.folder, its.thread, &its.layout, &its.work, grounds);
     its.runners = runners(&its.its);
     assert!(
         !its.its.passes_sign_in_precheck(),

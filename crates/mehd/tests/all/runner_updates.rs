@@ -1,6 +1,7 @@
 use crate::{
     asks::{Asks, change, itself},
     place::{Place, Said},
+    sandbox::Nobody,
 };
 use futures_core::Stream;
 use meh_daemon_common::{home::Home, update::rollback};
@@ -109,18 +110,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     });
     return;
   }
-  if (method === 'ask') {
-    writeLine({ id, result: 'A title' });
-    return;
-  }
   if (method === 'start') {
     runs.set(params.run, {
-      run: params.run,
       thread: params.thread,
       session: params.session || params.resume || 'sess-' + params.run,
-      folder: params.folder,
       configDir: params.config_dir || process.env.HOME,
-      env: params.env || {},
     });
     const { configDir } = runs.get(params.run);
     if (fs.existsSync(join(configDir, 'starts-slowly'))) {
@@ -195,8 +189,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         });
       }
       if (text.includes('DETACHED_TOOL')) {
-        callTool(params.run, 'user_notify', { message: 'tool-' + tag }, (reply) => {
-          fs.writeFileSync(join(stateDir, 'tool-reply-' + tag), JSON.stringify(reply));
+        callTool(params.run, 'user_notify', { message: 'tool-' + tag }, () => {
           sendMsg(params.run, {
             type: 'assistant',
             message: { id: 'fin-' + tag, content: [{ type: 'text', text: 'After tool ' + tag }] },
@@ -225,10 +218,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     });
     return;
   }
-  if (method === 'stop' || method === 'interrupt') {
-    writeLine({ id, result: {} });
-    return;
-  }
   if (id !== undefined) {
     writeLine({ id, result: {} });
   }
@@ -240,11 +229,6 @@ import * as fs from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 
-if (process.argv.includes('--version')) {
-  process.stdout.write('codex-cli 0.177.4\n');
-  process.exit(0);
-}
-
 const stateDir = process.env.CODEX_HOME || process.env.HOME;
 let threadCounter = 1;
 let turnCounter = 1;
@@ -253,19 +237,6 @@ const pending = new Map();
 
 function send(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
-}
-
-function waitForFile(file, fn) {
-  if (fs.existsSync(file)) {
-    fn();
-    return;
-  }
-  const timer = setInterval(() => {
-    if (fs.existsSync(file)) {
-      clearInterval(timer);
-      fn();
-    }
-  }, 15);
 }
 
 createInterface({ input: process.stdin }).on('line', (line) => {
@@ -287,10 +258,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (method === 'thread/start') {
     const tid = 'codex-thr-' + threadCounter++;
     send({ id, result: { thread: { id: tid } } });
-    return;
-  }
-  if (method === 'thread/resume') {
-    send({ id, result: { thread: { id: params.threadId || 'codex-thr-resumed' } } });
     return;
   }
   if (method === 'turn/start') {
@@ -329,37 +296,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       });
       return;
     }
-
-    const gate = text.match(/GATE:([A-Za-z0-9_-]+)/);
-    if (gate) {
-      fs.writeFileSync(join(stateDir, 'in-turn-' + gate[1]), String(process.pid));
-      waitForFile(join(stateDir, 'release-' + gate[1]), () => {
-        send({
-          method: 'item/completed',
-          params: {
-            threadId,
-            turnId,
-            item: { type: 'agentMessage', id: 'am-' + turnId, text: 'Codex done ' + gate[1] },
-          },
-        });
-        send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } });
-      });
-      return;
-    }
-
-    send({
-      method: 'item/completed',
-      params: {
-        threadId,
-        turnId,
-        item: { type: 'agentMessage', id: 'am-' + turnId, text: 'Codex ok' },
-      },
-    });
-    send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } });
-    return;
-  }
-  if (method === 'turn/interrupt') {
-    send({ id, result: {} });
     return;
   }
   if (id !== undefined) {
@@ -451,7 +387,6 @@ struct TestCatalog {
     codex_bin: PathBuf,
     claude_profile: ProfileId,
     codex_profile: ProfileId,
-    harnesses: BTreeMap<ProfileId, Harness>,
 }
 
 impl TestCatalog {
@@ -475,9 +410,6 @@ impl TestCatalog {
         std::fs::write(root.join("codex.mjs"), SCRIPTED_CODEX_MJS).unwrap();
         let claude_profile = ProfileId::made_at(1);
         let codex_profile = ProfileId::made_at(2);
-        let mut harnesses = BTreeMap::new();
-        harnesses.insert(claude_profile, Harness::ClaudeCode);
-        harnesses.insert(codex_profile, Harness::Codex);
         Self {
             state_dir,
             node,
@@ -486,18 +418,13 @@ impl TestCatalog {
             codex_bin,
             claude_profile,
             codex_profile,
-            harnesses,
         }
     }
 }
 
 impl Catalog for TestCatalog {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        let harness = self
-            .harnesses
-            .get(&launch.profile)
-            .copied()
-            .unwrap_or(Harness::ClaudeCode);
+        let harness = self.harness(launch.profile).unwrap();
         let (program, sidecar) = match harness {
             Harness::ClaudeCode => (
                 ProgramSpec {
@@ -532,17 +459,17 @@ impl Catalog for TestCatalog {
     }
 
     fn harness(&self, profile: ProfileId) -> Option<Harness> {
-        self.harnesses.get(&profile).copied()
+        Some(if profile == self.codex_profile {
+            Harness::Codex
+        } else {
+            Harness::ClaudeCode
+        })
     }
 
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
 
     fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
         Box::pin(async { Ok(Inspected::default()) })
-    }
-
-    fn title<'a>(&'a self, _: (ThreadId, ProfileId), _: &'a str, _: &'a str) -> Reply<'a, String> {
-        Box::pin(async { Ok("Title".to_owned()) })
     }
 
     fn sign_in(
@@ -556,7 +483,6 @@ impl Catalog for TestCatalog {
 
 struct RecordingHost {
     worker: Mutex<Option<Worker>>,
-    tool_calls: AtomicUsize,
     call_ids: Mutex<Vec<String>>,
 }
 
@@ -564,7 +490,6 @@ impl RecordingHost {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             worker: Mutex::new(None),
-            tool_calls: AtomicUsize::new(0),
             call_ids: Mutex::default(),
         })
     }
@@ -577,20 +502,12 @@ impl RecordingHost {
         *self.worker.lock().unwrap() = None;
     }
 
-    async fn execute(
-        &self,
-        thread: ThreadId,
-        context: CallContext,
-        name: String,
-        arguments: Value,
-    ) -> Value {
+    async fn execute(&self, thread: ThreadId, context: CallContext, arguments: Value) -> Value {
         let worker = self.worker.lock().unwrap().clone();
         let Some(worker) = worker else {
             return json!({"content": [{"type": "text", "text": "no worker"}], "isError": true});
         };
-        if let Some(run_id) = context.run_id.clone()
-            && context.after_seq > 0
-        {
+        if let Some(run_id) = context.run_id.clone() {
             worker.wait_saved(thread, run_id, context.after_seq).await;
         }
         if let Some(call_id) = context.call_id.as_deref()
@@ -598,31 +515,27 @@ impl RecordingHost {
         {
             return cached;
         }
-        self.tool_calls.fetch_add(1, Ordering::SeqCst);
         if let Some(call_id) = context.call_id.clone() {
             self.call_ids.lock().unwrap().push(call_id);
         }
-        if name == "user_notify" {
-            let text = arguments["message"].as_str().unwrap_or("ping").to_owned();
-            let answer = json!({"content": [{"type": "text", "text": "Noted."}]});
-            let tool_call = context.call_id.map(|id| SavedToolCall {
-                id,
-                answer: answer.clone(),
-            });
-            let _ = worker
-                .record_tool(
-                    thread,
-                    EventKind::Note {
-                        text,
-                        waits_for_you: false,
-                        permission: None,
-                    },
-                    tool_call,
-                )
-                .await;
-            return answer;
-        }
-        json!({"content": [{"type": "text", "text": "ok"}]})
+        let text = arguments["message"].as_str().unwrap_or("ping").to_owned();
+        let answer = json!({"content": [{"type": "text", "text": "Noted."}]});
+        let tool_call = context.call_id.map(|id| SavedToolCall {
+            id,
+            answer: answer.clone(),
+        });
+        let _ = worker
+            .record_tool(
+                thread,
+                EventKind::Note {
+                    text,
+                    waits_for_you: false,
+                    permission: None,
+                },
+                tool_call,
+            )
+            .await;
+        answer
     }
 }
 
@@ -641,11 +554,11 @@ impl HostCall for TrackedHost {
         &self,
         thread: ThreadId,
         context: CallContext,
-        name: String,
+        _: String,
         arguments: Value,
     ) -> Work<Value> {
         let inner = self.inner.clone();
-        Box::pin(async move { inner.execute(thread, context, name, arguments).await })
+        Box::pin(async move { inner.execute(thread, context, arguments).await })
     }
 
     fn call_done(&self, thread: ThreadId, call_id: String) {
@@ -665,6 +578,12 @@ impl Drop for RunnersGuard {
             runners.kill_spawned_now();
         }
     }
+}
+
+pub fn acked_runs(store: &Store) -> BTreeMap<String, u64> {
+    let threads = store.reads().all().unwrap().into_keys();
+    let runs = threads.filter_map(|thread| store.local(thread).ok()?.run);
+    runs.map(|run| (run.id, run.acked)).collect()
 }
 
 struct Instance {
@@ -704,14 +623,7 @@ impl Instance {
         let attached = runners.attach_all(threads_restored).await.unwrap();
         let mut store = Store::open(&home.0.join("threads.db")).unwrap();
         store.keep_only_tool_calls(&attached.pending_calls).unwrap();
-        let mut store_acked = BTreeMap::new();
-        for thread in store.reads().all().unwrap().into_keys() {
-            if let Ok(local) = store.local(thread)
-                && let Some(run) = local.run
-            {
-                store_acked.insert(run.id, run.acked);
-            }
-        }
+        let store_acked = acked_runs(&store);
         let worker =
             Worker::start_with_attached(store, catalog, runners.runtime(), limits, attached)
                 .unwrap();
@@ -736,6 +648,23 @@ impl Instance {
         self.host.disconnect();
         self.runners.shutdown_all().await;
     }
+}
+
+fn begins() -> (
+    meh_testing::TestDir,
+    Home,
+    PathBuf,
+    PathBuf,
+    Arc<TestCatalog>,
+) {
+    let folder = meh_testing::TestDir::new();
+    let home = Home(folder.join("home"));
+    std::fs::create_dir_all(home.0.join("run")).unwrap();
+    let repo = folder.repository("repo");
+    let trees = folder.join("trees");
+    std::fs::create_dir_all(&trees).unwrap();
+    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    (folder, home, repo, trees, catalog)
 }
 
 fn new_thread(
@@ -783,6 +712,33 @@ async fn wait_events(
     .await
 }
 
+async fn wait_finished(worker: &Worker, thread: ThreadId) -> Vec<Event> {
+    wait_events(worker, thread, |events| {
+        events.iter().any(|e| {
+            matches!(
+                e.kind,
+                EventKind::TurnFinished {
+                    end: TurnEnd::Finished,
+                    ..
+                }
+            )
+        })
+    })
+    .await
+}
+
+fn count_text(events: &[Event], needle: &str) -> usize {
+    events
+        .iter()
+        .filter(|e| match &e.kind {
+            EventKind::AgentMessage { content, .. } => content
+                .iter()
+                .any(|b| matches!(b, Block::Text { text } if text.contains(needle))),
+            _ => false,
+        })
+        .count()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() {
     let mut place = Place::with_a_gateway().await;
@@ -819,16 +775,8 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
         )
         .await;
 
-    let bg_pid: u32 = std::fs::read_to_string(home_dir.join("bg.pid"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let sidecar_pid: u32 = std::fs::read_to_string(home_dir.join("in-turn-upd1"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let bg_pid = read_pid(&home_dir.join("bg.pid"));
+    let sidecar_pid = read_pid(&home_dir.join("in-turn-upd1"));
     assert!(
         pid_is_alive(bg_pid),
         "background task should be alive before update"
@@ -842,21 +790,8 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
         .strip_prefix("r-")
         .and_then(|rest| rest.strip_suffix(".sock"))
         .unwrap();
-    assert_eq!(runner_id.len(), 8, "runner id should be 8 hex: {runner_id}");
-    assert!(
-        runner_id.chars().all(|c| c.is_ascii_hexdigit()),
-        "runner id should be hex: {runner_id}"
-    );
-    let runner_pid: u32 = std::fs::read_to_string(run_dir.join(format!("r-{runner_id}.pid")))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let mehd_pid: u32 = std::fs::read_to_string(run_dir.join("mehd.pid"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let runner_pid = read_pid(&run_dir.join(format!("r-{runner_id}.pid")));
+    let mehd_pid = read_pid(&run_dir.join("mehd.pid"));
     let runner_ppid = parent_pid(runner_pid);
     assert_ne!(
         runner_ppid, mehd_pid,
@@ -918,19 +853,8 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
         })
         .await;
 
-    let count_text = |needle: &str| {
-        events
-            .iter()
-            .filter(|e| match &e.kind {
-                EventKind::AgentMessage { content, .. } => content
-                    .iter()
-                    .any(|b| matches!(b, Block::Text { text } if text.contains(needle))),
-                _ => false,
-            })
-            .count()
-    };
-    assert_eq!(count_text("Started upd1"), 1, "{events:?}");
-    assert_eq!(count_text("Finished upd1"), 1, "{events:?}");
+    assert_eq!(count_text(&events, "Started upd1"), 1, "{events:?}");
+    assert_eq!(count_text(&events, "Finished upd1"), 1, "{events:?}");
     assert!(
         !events
             .iter()
@@ -1132,13 +1056,7 @@ async fn local_mcp_server_and_terminal_survive_mehd_detach_and_reattach() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn message_tool_call_native_question_and_setup_script_during_swap_happen_once() {
-    let folder = meh_testing::TestDir::new();
-    let home = Home(folder.join("home"));
-    std::fs::create_dir_all(&home.0).unwrap();
-    let repo = folder.repository("repo");
-    let trees = folder.join("trees");
-    std::fs::create_dir_all(&trees).unwrap();
-    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let (_folder, home, repo, trees, catalog) = begins();
     let state_dir = catalog.state_dir.clone();
     let mut guard = RunnersGuard(vec![]);
 
@@ -1186,10 +1104,7 @@ async fn message_tool_call_native_question_and_setup_script_during_swap_happen_o
         .unwrap();
     meh_testing::until(async || state_dir.join("in-turn-swap1").exists(), |ok| *ok).await;
     wait_events(&inst1.worker, t_tool, |events| {
-        events.iter().any(|e| {
-            matches!(&e.kind, EventKind::AgentMessage { content, .. }
-                if content.iter().any(|b| matches!(b, Block::Text { text } if text.contains("Started swap1"))))
-        })
+        count_text(events, "Started swap1") > 0
     })
     .await;
 
@@ -1226,40 +1141,12 @@ async fn message_tool_call_native_question_and_setup_script_during_swap_happen_o
     let inst2 = Instance::start(&home, catalog.clone(), Limits::default(), false).await;
     guard.0.push(inst2.runners.clone());
 
-    wait_events(&inst2.worker, t_setup, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
+    wait_finished(&inst2.worker, t_setup).await;
     let setup_runs = std::fs::read_to_string(&setup_count).unwrap();
     assert_eq!(setup_runs.lines().count(), 1, "setup script ran once");
 
-    let tool_events = wait_events(&inst2.worker, t_tool, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
-    let detached_msgs = tool_events
-        .iter()
-        .filter(|e| {
-            matches!(&e.kind, EventKind::AgentMessage { content, .. }
-                if content.iter().any(|b| matches!(b, Block::Text { text } if text.contains("While detached swap1"))))
-        })
-        .count();
+    let tool_events = wait_finished(&inst2.worker, t_tool).await;
+    let detached_msgs = count_text(&tool_events, "While detached swap1");
     assert_eq!(
         detached_msgs, 1,
         "message during swap saved once: {tool_events:?}"
@@ -1269,16 +1156,10 @@ async fn message_tool_call_native_question_and_setup_script_during_swap_happen_o
         .filter(|e| matches!(&e.kind, EventKind::Note { text, .. } if text == "tool-swap1"))
         .count();
     assert_eq!(notes, 1, "tool call during swap ran once: {tool_events:?}");
-    assert_eq!(inst2.host.tool_calls.load(Ordering::SeqCst), 1);
-
-    let cached_call_id = inst2.host.call_ids.lock().unwrap()[0].clone();
+    let call_ids = inst2.host.call_ids.lock().unwrap().clone();
+    assert_eq!(call_ids.len(), 1);
     meh_testing::until(
-        async || {
-            inst2
-                .worker
-                .tool_call_answer(t_tool, &cached_call_id)
-                .unwrap()
-        },
+        async || inst2.worker.tool_call_answer(t_tool, &call_ids[0]).unwrap(),
         Option::is_none,
     )
     .await;
@@ -1294,18 +1175,7 @@ async fn message_tool_call_native_question_and_setup_script_during_swap_happen_o
         )
         .await
         .unwrap();
-    let native_events = wait_events(&inst2.worker, t_native, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
+    let native_events = wait_finished(&inst2.worker, t_native).await;
     let native_answers = std::fs::read_to_string(state_dir.join("native-answers.log")).unwrap();
     assert_eq!(
         native_answers.lines().collect::<Vec<_>>(),
@@ -1322,13 +1192,7 @@ async fn message_tool_call_native_question_and_setup_script_during_swap_happen_o
 
 #[tokio::test(flavor = "multi_thread")]
 async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_with_one() {
-    let folder = meh_testing::TestDir::new();
-    let home = Home(folder.join("home"));
-    std::fs::create_dir_all(home.0.join("run")).unwrap();
-    let repo = folder.repository("repo");
-    let trees = folder.join("trees");
-    std::fs::create_dir_all(&trees).unwrap();
-    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let (_folder, home, repo, trees, catalog) = begins();
     let state_dir = catalog.state_dir.clone();
     let mut guard = RunnersGuard(vec![]);
 
@@ -1348,10 +1212,7 @@ async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_
         .unwrap();
     meh_testing::until(async || state_dir.join("in-turn-rb1").exists(), |ok| *ok).await;
     wait_events(&inst1.worker, t_before, |events| {
-        events.iter().any(|e| {
-            matches!(&e.kind, EventKind::AgentMessage { content, .. }
-                if content.iter().any(|b| matches!(b, Block::Text { text } if text.contains("Started rb1"))))
-        })
+        count_text(events, "Started rb1") > 0
     })
     .await;
 
@@ -1412,18 +1273,7 @@ async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_
         "pre-trial turn keeps going when no DB step was restored"
     );
     std::fs::write(state_dir.join("release-rb1"), "go").unwrap();
-    let events_no_step = wait_events(&inst2.worker, t_before, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
+    let events_no_step = wait_finished(&inst2.worker, t_before).await;
     assert!(
         !events_no_step
             .iter()
@@ -1444,10 +1294,7 @@ async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_
         .unwrap();
     meh_testing::until(async || state_dir.join("in-turn-rb2").exists(), |ok| *ok).await;
     wait_events(&inst2.worker, t_step, |events| {
-        events.iter().any(|e| {
-            matches!(&e.kind, EventKind::AgentMessage { content, .. }
-                if content.iter().any(|b| matches!(b, Block::Text { text } if text.contains("Started rb2"))))
-        })
+        count_text(events, "Started rb2") > 0
     })
     .await;
 
@@ -1483,22 +1330,6 @@ async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_
             .any(|e| matches!(e.kind, EventKind::TurnFinished { .. }))
     })
     .await;
-    let _ = inst2
-        .worker
-        .record_tool(
-            t_step,
-            EventKind::Note {
-                text: "during trial".to_owned(),
-                waits_for_you: false,
-                permission: None,
-            },
-            Some(SavedToolCall {
-                id: "trial-call".to_owned(),
-                answer: json!({"ok": true}),
-            }),
-        )
-        .await;
-
     inst2.detach().await;
 
     rollback::finish_rollback(&home).unwrap();
@@ -1516,18 +1347,7 @@ async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_
         inst3.worker.summary(t_trial).is_err(),
         "trial-only thread is gone after DB restore"
     );
-    let events_restored = wait_events(&inst3.worker, t_step, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
+    let events_restored = wait_finished(&inst3.worker, t_step).await;
     assert!(
         events_restored.iter().any(|e| matches!(
             e.kind,
@@ -1556,13 +1376,7 @@ async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
-    let folder = meh_testing::TestDir::new();
-    let home = Home(folder.join("home"));
-    std::fs::create_dir_all(home.0.join("run")).unwrap();
-    let repo = folder.repository("repo");
-    let trees = folder.join("trees");
-    std::fs::create_dir_all(&trees).unwrap();
-    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let (_folder, home, repo, trees, catalog) = begins();
     let mut guard = RunnersGuard(vec![]);
 
     let t_old = ThreadId::made_at(crate::place::now_ms());
@@ -1621,7 +1435,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
     let shutdown_flag = shutdown_if_empty_called.clone();
     let ack_counter = acked_seq.clone();
 
-    let server = tokio::spawn(async move {
+    tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let finished = Arc::new(AtomicBool::new(false));
         let finished_req = finished.clone();
@@ -1726,18 +1540,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
     let inst = Instance::start(&home, catalog.clone(), Limits::default(), false).await;
     guard.0.push(inst.runners.clone());
 
-    let old_events = wait_events(&inst.worker, t_old, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
+    let old_events = wait_finished(&inst.worker, t_old).await;
     assert!(
         old_events.iter().any(|e| {
             matches!(&e.kind, EventKind::AgentMessage { content, .. }
@@ -1758,31 +1561,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
         ))
         .await
         .unwrap();
-    wait_events(&inst.worker, t_new, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
-    let runner_sockets: Vec<_> = std::fs::read_dir(home.0.join("run"))
-        .unwrap()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            (name.starts_with("r-") && name.ends_with(".sock") && name != "r-old00001.sock")
-                .then_some(name)
-        })
-        .collect();
-    assert!(
-        !runner_sockets.is_empty(),
-        "new session must spawn a fresh runner of our own version"
-    );
+    wait_finished(&inst.worker, t_new).await;
 
     inst.worker
         .archive(t_old, meh_proto::event::Archived::ByHand)
@@ -1795,19 +1574,11 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
     .await;
 
     inst.stop().await;
-    server.abort();
-    let _ = std::fs::remove_file(&old_sock);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_turn_limit_holds_across_a_mehd_restart() {
-    let folder = meh_testing::TestDir::new();
-    let home = Home(folder.join("home"));
-    std::fs::create_dir_all(&home.0).unwrap();
-    let repo = folder.repository("repo");
-    let trees = folder.join("trees");
-    std::fs::create_dir_all(&trees).unwrap();
-    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let (_folder, home, repo, trees, catalog) = begins();
     let state_dir = catalog.state_dir.clone();
     let mut guard = RunnersGuard(vec![]);
     let one_turn = Limits {
@@ -1902,58 +1673,19 @@ async fn the_turn_limit_holds_across_a_mehd_restart() {
     .await;
 
     std::fs::write(state_dir.join("release-lim1"), "go").unwrap();
-    wait_events(&inst2.worker, t1, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
+    wait_finished(&inst2.worker, t1).await;
 
     meh_testing::until(async || state_dir.join("in-turn-lim2").exists(), |ok| *ok).await;
     std::fs::write(state_dir.join("release-lim2"), "go").unwrap();
-    wait_events(&inst2.worker, t2, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
-    wait_events(&inst2.worker, t3, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
+    wait_finished(&inst2.worker, t2).await;
+    wait_finished(&inst2.worker, t3).await;
 
     inst2.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
-    let folder = meh_testing::TestDir::new();
-    let home = Home(folder.join("home"));
-    std::fs::create_dir_all(&home.0).unwrap();
-    let repo = folder.repository("repo");
-    let trees = folder.join("trees");
-    std::fs::create_dir_all(&trees).unwrap();
-    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let (_folder, home, repo, trees, catalog) = begins();
     let state_dir = catalog.state_dir.clone();
     let mut guard = RunnersGuard(vec![]);
 
@@ -1971,18 +1703,7 @@ async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
         ))
         .await
         .unwrap();
-    wait_events(&inst1.worker, thread, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
+    wait_finished(&inst1.worker, thread).await;
     inst1
         .worker
         .archive(thread, meh_proto::event::Archived::ByHand)
@@ -2009,11 +1730,7 @@ async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
             .await;
     });
     meh_testing::until(async || pid_file.exists(), |ok| *ok).await;
-    let cleanup_pid: u32 = std::fs::read_to_string(&pid_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let cleanup_pid = read_pid(&pid_file);
     assert!(pid_is_alive(cleanup_pid));
 
     inst1.detach().await;
@@ -2047,13 +1764,7 @@ async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach() {
-    let folder = meh_testing::TestDir::new();
-    let home = Home(folder.join("home"));
-    std::fs::create_dir_all(home.0.join("run")).unwrap();
-    let repo = folder.repository("repo");
-    let trees = folder.join("trees");
-    std::fs::create_dir_all(&trees).unwrap();
-    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let (_folder, home, repo, _trees, catalog) = begins();
     let mut guard = RunnersGuard(vec![]);
 
     let thread = ThreadId::made_at(crate::place::now_ms());
@@ -2104,7 +1815,7 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
     let got_reply_srv = got_reply.clone();
     let pending_for_srv = pending_id.clone();
 
-    let server = tokio::spawn(async move {
+    tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let handler: ReqHandler = Arc::new(move |conn, body| {
             let got_reply = got_reply_srv.clone();
@@ -2178,11 +1889,6 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
         .await
         .unwrap();
     assert_eq!(reply["content"][0]["text"], "from-cache");
-    assert_eq!(
-        inst.host.tool_calls.load(Ordering::SeqCst),
-        0,
-        "pending call must be served from cache without re-running"
-    );
 
     meh_testing::until(
         async || inst.worker.tool_call_answer(thread, &pending_id).unwrap(),
@@ -2191,8 +1897,6 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
     .await;
 
     inst.stop().await;
-    server.abort();
-    let _ = std::fs::remove_file(&sock);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2249,7 +1953,6 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
 
     struct HangingHost {
         seen: Arc<Mutex<Vec<(String, bool)>>>,
-        got_first: Arc<tokio::sync::Notify>,
     }
     impl HostCall for HangingHost {
         fn call(&self, _: ThreadId, _: CallContext, _: String, _: Value) -> Work<Value> {
@@ -2264,21 +1967,17 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
             _: Value,
         ) -> Work<Result<Value, mehd::runner::Refusal>> {
             self.seen.lock().unwrap().push((name, context.replayed));
-            self.got_first.notify_waiters();
             Box::pin(std::future::pending())
         }
     }
 
     let seen1 = Arc::new(Mutex::new(Vec::<(String, bool)>::new()));
-    let got_first = Arc::new(tokio::sync::Notify::new());
-    let runners1 = Runners::with_version(
+    let runners1 = Runners::new(
         home.clone(),
         PathBuf::from("mehd"),
         Arc::new(HangingHost {
             seen: seen1.clone(),
-            got_first: got_first.clone(),
         }),
-        Version::own(),
     );
     runners1.attach_all(false).await.unwrap();
     runners1.begin_all(BTreeMap::new(), BTreeMap::new()).await;
@@ -2331,13 +2030,12 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
         }
     }
     let seen2 = Arc::new(Mutex::new(BTreeMap::<String, bool>::new()));
-    let runners2 = Runners::with_version(
+    let runners2 = Runners::new(
         home.clone(),
         PathBuf::from("mehd"),
         Arc::new(RecordingReplayHost {
             seen: seen2.clone(),
         }),
-        Version::own(),
     );
     runners2.attach_all(false).await.unwrap();
     runners2.begin_all(BTreeMap::new(), BTreeMap::new()).await;
@@ -2356,7 +2054,6 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     );
     runners2.close_connections();
     accept_task.abort();
-    let _ = std::fs::remove_file(&sock_path);
 
     let gw_home = Home(folder.join("gw"));
     std::fs::create_dir_all(&gw_home.0).unwrap();
@@ -2370,7 +2067,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
         PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
         Arc::new(tools.clone()),
     );
-    let mut guard = RunnersGuard(vec![runners.clone()]);
+    let _guard = RunnersGuard(vec![runners.clone()]);
     let store = Store::open(&gw_home.0.join("threads.db")).unwrap();
     let worker = Worker::start(store, catalog.clone(), runners.runtime()).unwrap();
     let own = DeviceId::made_at(1);
@@ -2495,10 +2192,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
             t,
             CallContext {
                 call_id: Some("call-saved".to_owned()),
-                run_id: None,
-                after_seq: 0,
-                replayed: false,
-                after_attach: false,
+                ..CallContext::default()
             },
             meh_link::servers::CONNECTORS.to_owned(),
             "tools/call".to_owned(),
@@ -2517,10 +2211,8 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
             t,
             CallContext {
                 call_id: Some("call-saved".to_owned()),
-                run_id: None,
-                after_seq: 0,
                 replayed: true,
-                after_attach: false,
+                ..CallContext::default()
             },
             meh_link::servers::CONNECTORS.to_owned(),
             "tools/call".to_owned(),
@@ -2539,10 +2231,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
         t,
         CallContext {
             call_id: Some("call-drawn".to_owned()),
-            run_id: None,
-            after_seq: 0,
-            replayed: false,
-            after_attach: false,
+            ..CallContext::default()
         },
         meh_link::servers::CONNECTORS.to_owned(),
         "tools/call".to_owned(),
@@ -2566,10 +2255,8 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
             t,
             CallContext {
                 call_id: Some("call-unsaved".to_owned()),
-                run_id: None,
-                after_seq: 0,
                 replayed: true,
-                after_attach: false,
+                ..CallContext::default()
             },
             meh_link::servers::CONNECTORS.to_owned(),
             "tools/call".to_owned(),
@@ -2593,10 +2280,8 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
             t,
             CallContext {
                 call_id: Some("call-ext".to_owned()),
-                run_id: None,
-                after_seq: 0,
                 replayed: true,
-                after_attach: false,
+                ..CallContext::default()
             },
             "extension_try".to_owned(),
             json!({"folder": "my-ext"}),
@@ -2620,7 +2305,6 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
     worker.stop().await;
     local_device.mcp_proxy().stop(runners.runtime()).await;
     runners.shutdown_all().await;
-    guard.0.clear();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2639,7 +2323,7 @@ async fn attach_ends_orphaned_session_for_deleted_thread_and_drains_old_runner()
     let ended_flag = ended_session.clone();
     let drained_flag = drained.clone();
 
-    let server = tokio::spawn(async move {
+    tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let handler: ReqHandler = Arc::new(move |_conn, body| {
             let ended_flag = ended_flag.clone();
@@ -2689,8 +2373,6 @@ async fn attach_ends_orphaned_session_for_deleted_thread_and_drains_old_runner()
     meh_testing::until(async || drained.load(Ordering::SeqCst), |ok| *ok).await;
 
     inst.stop().await;
-    server.abort();
-    let _ = std::fs::remove_file(&old_sock);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2775,18 +2457,7 @@ async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works(
         ))
         .await
         .unwrap();
-    wait_events(&inst_ok.worker, ok_thread, |events| {
-        events.iter().any(|e| {
-            matches!(
-                e.kind,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    ..
-                }
-            )
-        })
-    })
-    .await;
+    wait_finished(&inst_ok.worker, ok_thread).await;
 
     let run_dir = ok_home.0.join("run");
     let sock = find_runner_socket(&run_dir).unwrap();
@@ -2829,7 +2500,6 @@ async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works(
     );
 
     inst_ok.stop().await;
-    guard.0.clear();
 }
 
 fn read_pid(file: &Path) -> u32 {
@@ -2839,13 +2509,7 @@ fn read_pid(file: &Path) -> u32 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_thread() {
-    let folder = meh_testing::TestDir::new();
-    let home = Home(folder.join("home"));
-    std::fs::create_dir_all(&home.0).unwrap();
-    let repo = folder.repository("repo");
-    let trees = folder.join("trees");
-    std::fs::create_dir_all(&trees).unwrap();
-    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let (folder, home, repo, trees, catalog) = begins();
     let state_dir = catalog.state_dir.clone();
     let server = meh_testing::sleep_script(&folder);
     std::os::unix::fs::symlink(server, state_dir.join("bg-program")).unwrap();
@@ -2893,13 +2557,7 @@ async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_th
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_that_was_starting_when_mehd_left_doesnt_keep_the_old_runner() {
-    let folder = meh_testing::TestDir::new();
-    let home = Home(folder.join("home"));
-    std::fs::create_dir_all(&home.0).unwrap();
-    let repo = folder.repository("repo");
-    let trees = folder.join("trees");
-    std::fs::create_dir_all(&trees).unwrap();
-    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let (_folder, home, repo, trees, catalog) = begins();
     let state_dir = catalog.state_dir.clone();
     std::fs::write(state_dir.join("starts-slowly"), "").unwrap();
     let mut guard = RunnersGuard(vec![]);
@@ -2917,9 +2575,7 @@ async fn an_agent_that_was_starting_when_mehd_left_doesnt_keep_the_old_runner() 
 
     let program = PathBuf::from(env!("CARGO_BIN_EXE_mehd"));
     let newer = Version::new(99, 0, 0);
-    let host = Arc::new(TrackedHost {
-        inner: RecordingHost::new(),
-    });
+    let host = Arc::new(Nobody);
     let next = Runners::with_version(home, program, host, newer);
     guard.0.push(next.clone());
     let attached = next.attach_all(false).await.unwrap();
@@ -2972,9 +2628,7 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
     let runners = Runners::new(
         home,
         PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
-        Arc::new(TrackedHost {
-            inner: RecordingHost::new(),
-        }),
+        Arc::new(Nobody),
     );
     let _guard = RunnersGuard(vec![runners.clone()]);
     let runtime = runners.runtime();

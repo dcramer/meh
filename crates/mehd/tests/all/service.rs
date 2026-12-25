@@ -1,6 +1,6 @@
 use crate::place::Place;
 use serde_json::json;
-use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+use std::path::PathBuf;
 
 const ANSWERS: &str = "[ \"$*\" != '--user show-environment' ] || exit 0";
 const WITHOUT_A_MANAGER: &str = "✗ neither systemd nor launchd runs for this user, so it won't start by itself. After each restart, run: meh start";
@@ -8,9 +8,7 @@ const NO_ANSWER: &str =
     "✗ systemd doesn't answer, so meh can't tell if it starts by itself. Try again: meh doctor";
 
 fn pretend(place: &Place, name: &str, does: &str) {
-    let path = place.folder.join("bin").join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{does}\n")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    meh_testing::write_stub_script(&place.folder.join("bin"), name, does);
 }
 
 fn unit(place: &Place) -> PathBuf {
@@ -99,9 +97,7 @@ fn doctor_asks_systemd_if_mehd_starts_by_itself() {
 #[test]
 fn doctor_finds_systemd_where_no_login_says_where_it_is() {
     let place = set_up();
-    let id = std::process::Command::new("id").arg("-u").output().unwrap();
-    let id = String::from_utf8(id.stdout).unwrap();
-    let own = format!("/run/user/{}", id.trim());
+    let own = format!("/run/user/{}", rustix::process::geteuid());
     let is_there = std::path::Path::new(&own).is_dir();
     pretend(
         &place,

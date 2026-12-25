@@ -24,10 +24,22 @@ mod service;
 mod signing_in;
 mod tools;
 
+use meh_daemon_common::internet::Internet;
+use meh_link::{
+    listen::{Encrypted, encrypt},
+    tls::{self, GatewayCertificate},
+};
+use meh_proto::{
+    content::Block,
+    event::ModelChoice,
+    id::{ProfileId, ProjectId, ThreadId},
+};
+use mehd::worker::NewThread;
 use rustix::io::{FdFlags, fcntl_setfd};
 use std::{
-    net::{Ipv4Addr, TcpListener, UdpSocket},
+    net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 fn an_agent_worked_in(user: &Path, folders: impl IntoIterator<Item = PathBuf>) {
@@ -37,6 +49,45 @@ fn an_agent_worked_in(user: &Path, folders: impl IntoIterator<Item = PathBuf>) {
         .collect();
     let settings = serde_json::json!({"projects": projects}).to_string();
     std::fs::write(user.join(".claude.json"), settings).unwrap();
+}
+
+fn new_thread(folder: &Path, text: &str) -> NewThread {
+    NewThread {
+        sandbox: None,
+        message: None,
+        is_chat: false,
+        is_folder: false,
+        id: ThreadId::made_at(1),
+        title: None,
+        setup: Default::default(),
+        project: ProjectId::made_at(1),
+        profile: ProfileId::made_at(1),
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        repo: folder.join("repo"),
+        root: folder.join("trees"),
+        from: "main".into(),
+        parent: None,
+        sender: None,
+        content: vec![Block::text(text)],
+        device: None,
+        notes: Default::default(),
+        not_fetched: None,
+    }
+}
+
+async fn listens_over_tls() -> Encrypted {
+    let certificate = GatewayCertificate::generate().unwrap();
+    let config = Arc::new(certificate.server_config().unwrap());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    encrypt(listener, config.into(), None).unwrap()
+}
+
+fn trusting(at: SocketAddr) -> Internet {
+    let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
+    Internet::pretend(at, trusting)
 }
 
 struct Port {
