@@ -2,12 +2,9 @@ use super::{
     super::{Result, WorkerError},
     Actor,
 };
-use crate::{
-    habitat::LivesIn,
-    store::{Change, inbox::ItemChange},
-};
+use crate::store::{Change, inbox::ItemChange};
 use meh_proto::event::EventKind;
-use meh_thread::{AsArchived, AsExpired};
+use meh_thread::AsArchived;
 
 impl Actor {
     pub(super) async fn expire_by_itself(&mut self, seen: AsArchived) -> Result<()> {
@@ -50,21 +47,6 @@ impl Actor {
         self.forget_secrets();
         self.facts.clear();
         Ok(())
-    }
-
-    pub(super) async fn delete_by_itself(&mut self, seen: AsExpired) -> Result<()> {
-        if AsExpired::of(&self.summary) != Some(seen) {
-            return Err(WorkerError::ArchivedAgain);
-        }
-        let has_only_its_words = match &self.local.lives_in {
-            LivesIn::Folder => true,
-            LivesIn::Host => self.local.forgotten,
-            LivesIn::Sandbox(its) => self.local.forgotten && its.room.is_gone(),
-        };
-        if !has_only_its_words {
-            return Err(WorkerError::HasMoreLeft);
-        }
-        self.delete().await
     }
 
     pub(super) async fn has_no_folder(&mut self) -> bool {

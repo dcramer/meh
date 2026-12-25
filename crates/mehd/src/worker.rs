@@ -109,8 +109,6 @@ pub enum WorkerError {
     Expired,
     #[error("this thread isn't archived anymore, or was archived again")]
     ArchivedAgain,
-    #[error("this thread left more on its device than its conversation")]
-    HasMoreLeft,
     #[error("ask one question at a time: the last one hasn't been answered yet")]
     AlreadyAsking,
     #[error("the agent has already taken that message")]

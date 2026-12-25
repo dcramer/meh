@@ -1,8 +1,5 @@
 use super::{news::far_news, *};
-use crate::{
-    git::git,
-    habitat::{LivesIn, Lodging, sandbox::room::Room},
-};
+use crate::git::git;
 use meh_thread::{AsArchived, AsExpired};
 use rusqlite::Connection;
 
@@ -240,65 +237,29 @@ async fn it_doesnt_expire_by_itself_while_a_message_waits_in_it() {
 }
 
 #[tokio::test]
-async fn an_expired_thread_is_deleted_by_itself_only_once_nothing_else_is_left_of_it() {
+async fn an_expired_thread_is_deleted_by_itself_only_as_it_was_seen_and_with_all_thats_left() {
     let mut bench = Bench::new();
-    let (thread, _) = archived(&mut bench).await;
+    let (thread, folder) = archived(&mut bench).await;
     let worker = bench.worker.clone();
     let now = || AsExpired::of(&worker.summary(thread).unwrap());
-    let stays = async |seen| {
-        let why = worker.delete_by_itself(thread, seen).await;
-        assert!(worker.summary(thread).is_ok());
-        why.unwrap_err()
+    let isnt_it = async |seen| {
+        let deleted = worker.delete_by_itself(thread, seen).await;
+        assert!(
+            matches!(deleted, Err(WorkerError::ArchivedAgain)),
+            "{deleted:?}"
+        );
+        assert!(worker.summary(thread).is_ok() && folder.exists());
     };
-    let (expired_at_ms, last_active_ms) = (0, 0);
-    let never = AsExpired {
-        expired_at_ms,
-        last_active_ms,
-    };
-    assert!(matches!(stays(never).await, WorkerError::ArchivedAgain));
+    isnt_it(AsExpired {
+        expired_at_ms: 0,
+        last_active_ms: 0,
+    })
+    .await;
     bench.expires(thread).await;
     let mut before = now().unwrap();
     before.last_active_ms -= 1;
-    let another = stays(before).await;
-    assert!(matches!(another, WorkerError::ArchivedAgain));
-    assert!(matches!(
-        stays(now().unwrap()).await,
-        WorkerError::HasMoreLeft
-    ));
-    let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
-    assert_eq!(clean.unwrap(), Cleanup::Removed);
-    assert!(matches!(
-        stays(now().unwrap()).await,
-        WorkerError::HasMoreLeft
-    ));
-    worker.forget_folder(thread).await.unwrap();
+    isnt_it(before).await;
     let deleted = worker.delete_by_itself(thread, now().unwrap()).await;
     deleted.unwrap();
-    assert!(worker.summary(thread).is_err());
-}
-
-#[tokio::test]
-async fn an_expired_thread_stays_while_its_sandbox_has_commits_nothing_else_has() {
-    let mut bench = Bench::new();
-    let (thread, _) = archived(&mut bench).await;
-    bench.expires(thread).await;
-    bench.worker.stop().await;
-    let room = bench.dir.join("rooms").join(thread.to_string());
-    std::fs::create_dir_all(room.join("in/git")).unwrap();
-    let lodging = Lodging {
-        room: Room::of(&bench.dir.join("rooms"), thread),
-        store: bench.dir.join("store"),
-        repository: "repo".into(),
-    };
-    let lives_in = serde_json::to_string(&LivesIn::Sandbox(lodging)).unwrap();
-    let db = Connection::open(bench.dir.join("threads.db")).unwrap();
-    let is_settled = "UPDATE threads SET local = json_set(local, '$.removed', json('true'),
-         '$.forgotten', json('true'), '$.lives_in', json(?1))";
-    db.execute(is_settled, [lives_in]).unwrap();
-    bench.restart();
-    let worker = bench.worker.clone();
-    let seen = AsExpired::of(&worker.summary(thread).unwrap()).unwrap();
-    let deleted = worker.delete_by_itself(thread, seen).await;
-    assert!(matches!(deleted, Err(WorkerError::HasMoreLeft)));
-    assert!(worker.summary(thread).is_ok() && room.join("in/git").exists());
+    assert!(worker.summary(thread).is_err() && !folder.exists());
 }

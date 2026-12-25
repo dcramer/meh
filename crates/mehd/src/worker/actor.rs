@@ -44,8 +44,8 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    Arrival, Fact, HadSeen, Interrupt, Question, State, What, arrives, had_nothing_for_you,
-    look_again_at,
+    Arrival, AsExpired, Fact, HadSeen, Interrupt, Question, State, What, arrives,
+    had_nothing_for_you, look_again_at,
 };
 use process::{Next, Process};
 use std::{
@@ -405,19 +405,14 @@ impl Actor {
                         let _ = reply.send(answer);
                         continue;
                     }
-                    if let Command::DeleteByItself(seen) = command {
-                        let deleted = self.delete_by_itself(seen).await;
-                        let is_over = deleted.is_ok();
-                        let _ = reply.send(deleted);
-                        if is_over {
-                            return;
-                        }
+                    if let Command::DeleteByItself(seen) = command && AsExpired::of(&self.summary) != Some(seen) {
+                        let _ = reply.send(Err(WorkerError::ArchivedAgain));
                         continue;
                     }
-                    if matches!(command, Command::Send { .. } | Command::Restore(_) | Command::Delete | Command::Quit) {
+                    if matches!(command, Command::Send { .. } | Command::Restore(_) | Command::Delete | Command::DeleteByItself(_) | Command::Quit) {
                         self.stop_cleaning().await;
                     }
-                    if matches!(command, Command::Delete) {
+                    if matches!(command, Command::Delete | Command::DeleteByItself(_)) {
                         let deleted = self.delete().await;
                         let is_over = deleted.is_ok();
                         if !is_over {
