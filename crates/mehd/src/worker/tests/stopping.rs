@@ -1,7 +1,7 @@
-use super::*;
+use super::{holds::limit_is_reached, interrupting::ItsAgent, *};
 use WaitsForYou::YouStoppedIt;
 use meh_proto::thread::{Does, OnItsDevice, Status};
-use std::os::unix::process::CommandExt;
+use std::{os::unix::process::CommandExt, process::Command as Process};
 
 struct Checkout {
     goes_on: PathBuf,
@@ -79,20 +79,6 @@ impl Bench {
         });
         ends.collect()
     }
-
-    async fn has_an_unread_message(&mut self) -> ThreadId {
-        {
-            let mut script = self.fake.0.lock().unwrap();
-            (script.steerable, script.steers_at_once) = (true, true);
-            (script.reads_late, script.begins_by_itself) = (true, true);
-            script.gives_nothing_back = true;
-        }
-        let thread = self.thread("one").await;
-        self.started().await;
-        self.say_as_a_person(thread, "two").await;
-        self.is_settled().await;
-        thread
-    }
 }
 
 #[tokio::test]
@@ -165,7 +151,7 @@ async fn a_worktree_that_cant_come_back_leaves_its_thread_archived() {
 #[tokio::test]
 async fn a_dev_server_runs_on_when_what_you_wrote_goes_next() {
     let mut bench = Bench::new();
-    let thread = bench.has_an_unread_message().await;
+    let thread = bench.works_on_one_with_two_unread(ItsAgent::MustEnd).await;
     let mut server = bench.dev_server(thread);
     bench.worker.stop_turn(thread).await.unwrap();
     bench.is_settled().await;
@@ -176,7 +162,7 @@ async fn a_dev_server_runs_on_when_what_you_wrote_goes_next() {
 #[tokio::test]
 async fn what_you_wrote_goes_next_though_mehd_is_killed_before_the_session_answers() {
     let mut bench = Bench::new();
-    let thread = bench.has_an_unread_message().await;
+    let thread = bench.works_on_one_with_two_unread(ItsAgent::MustEnd).await;
     bench.fake.0.lock().unwrap().answers_after = Some(Arc::default());
     bench.worker.stop_turn(thread).await.unwrap();
     bench.restart();
@@ -214,13 +200,7 @@ async fn stop_ends_a_turn_its_tasks_and_what_it_left_running() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let tests = BackgroundTask {
-        id: "b1".into(),
-        subject: "Run the tests".into(),
-        since_ms: None,
-        is_left: false,
-        helper: None,
-    };
+    let tests = tests_in_the_background();
     bench.fake.say(EventKind::Background { tasks: vec![tests] });
     let mut server = bench.dev_server(thread);
     bench.worker.stop_turn(thread).await.unwrap();
@@ -354,8 +334,7 @@ async fn stop_before_a_turn_reads_your_message_waits_for_you_at_once() {
     bench.started().await;
     bench.is_settled().await;
     bench.worker.stop_turn(thread).await.unwrap();
-    let ends = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
-    let summary = bench.until(ends).await;
+    let summary = bench.until(is_over).await;
     assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
     bench.is_settled().await;
     let summary = bench.worker.summary(thread).unwrap();
@@ -366,7 +345,7 @@ async fn stop_before_a_turn_reads_your_message_waits_for_you_at_once() {
 async fn while_the_session_is_asked_a_second_interrupt_changes_nothing_and_a_stop_stops() {
     for stops in [false, true] {
         let mut bench = Bench::new();
-        let thread = bench.has_an_unread_message().await;
+        let thread = bench.works_on_one_with_two_unread(ItsAgent::MustEnd).await;
         let answers = Arc::new(tokio::sync::Notify::new());
         bench.fake.0.lock().unwrap().answers_after = Some(answers.clone());
         bench.worker.stop_turn(thread).await.unwrap();
@@ -398,10 +377,7 @@ async fn an_interrupted_turn_is_stopped_once_what_you_wrote_wont_go() {
     bench.started().await;
     bench.say_as_a_person(thread, "two").await;
     let log = bench.worker.after(thread, 0, 100).unwrap();
-    let sent = log.iter().rev().find_map(|event| match event.kind {
-        EventKind::UserMessage { id, .. } => Some(id),
-        _ => None,
-    });
+    let sent = queued(&log)[0];
     bench.fake.0.lock().unwrap().wont_stop = true;
     bench.worker.stop_turn(thread).await.unwrap();
     bench.is_settled().await;
@@ -410,7 +386,7 @@ async fn an_interrupted_turn_is_stopped_once_what_you_wrote_wont_go() {
         Status::of(&summary, OnItsDevice::default()).does
     };
     assert_eq!(does(), Does::Turn);
-    bench.worker.remove(thread, sent.unwrap()).await.unwrap();
+    bench.worker.remove(thread, sent).await.unwrap();
     bench.fake.say(finished(TurnEnd::Interrupted));
     bench.is_settled().await;
     assert_eq!(bench.how_turns_ended(thread), [false]);
@@ -420,7 +396,7 @@ async fn an_interrupted_turn_is_stopped_once_what_you_wrote_wont_go() {
 #[tokio::test]
 async fn an_interrupted_turn_ends_before_its_thread_is_archived() {
     let mut bench = Bench::new();
-    let thread = bench.has_an_unread_message().await;
+    let thread = bench.works_on_one_with_two_unread(ItsAgent::MustEnd).await;
     bench.fake.0.lock().unwrap().answers_after = Some(Arc::default());
     bench.worker.stop_turn(thread).await.unwrap();
     let why = Archived::ByHand;
@@ -506,13 +482,7 @@ async fn a_limit_that_comes_as_its_agent_is_turned_off_doesnt_start_it_again() {
     bench.fake.0.lock().unwrap().wont_stop = true;
     let profile = bench.worker.summary(thread).unwrap().profile;
     bench.worker.agents_are_off([profile].into());
-    bench.fake.say(EventKind::Paused {
-        window: "w".into(),
-        until_ms: now_ms(),
-        auto_resume: true,
-        tries_again: false,
-        cut_off: None,
-    });
+    bench.fake.say(limit_is_reached());
     bench.fake.say(finished(TurnEnd::Interrupted));
     bench
         .until(|kind| matches!(kind, EventKind::Paused { .. }))

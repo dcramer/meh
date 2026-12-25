@@ -7,10 +7,6 @@ impl Bench {
         let why = WHY.to_owned();
         self.worker.unread_because(thread, why).await.unwrap();
     }
-
-    fn unread_because(&self, thread: ThreadId) -> Option<String> {
-        self.worker.summary(thread).unwrap().unread_because
-    }
 }
 
 #[tokio::test]
@@ -26,12 +22,12 @@ async fn a_reason_from_during_a_turn_outlasts_the_turns_that_follow_at_once() {
         bench.started().await;
     }
     bench.finish().await;
-    assert_eq!(bench.unread_because(thread).as_deref(), Some(WHY));
+    assert_eq!(bench.why_its_unread(thread).as_deref(), Some(WHY));
 
     bench.tell(thread, "four").await;
     bench.started().await;
     bench.finish().await;
-    assert_eq!(bench.unread_because(thread), None, "it was shown before");
+    assert_eq!(bench.why_its_unread(thread), None, "it was shown before");
 }
 
 #[tokio::test]
@@ -54,7 +50,7 @@ async fn a_reason_from_before_a_stop_is_told_once_what_you_wrote_is_done() {
     answers.notify_one();
     bench.started().await;
     bench.finish().await;
-    assert_eq!(bench.unread_because(thread).as_deref(), Some(WHY));
+    assert_eq!(bench.why_its_unread(thread).as_deref(), Some(WHY));
 }
 
 #[tokio::test]

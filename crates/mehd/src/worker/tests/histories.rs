@@ -221,12 +221,16 @@ impl History {
     }
 }
 
-async fn shortest(mut steps: Vec<&str>, mut why: String) -> (Vec<&str>, String) {
+pub(super) async fn shortest(
+    mut steps: Vec<&str>,
+    mut why: String,
+    plays: impl AsyncFn(&[&str]) -> std::result::Result<(), String>,
+) -> (Vec<&str>, String) {
     let mut at = 0;
     while at < steps.len() {
         let mut fewer = steps.clone();
         fewer.remove(at);
-        match History::play(&fewer).await {
+        match plays(&fewer).await {
             Err(still) => (steps, why, at) = (fewer, still, 0),
             Ok(()) => at += 1,
         }
@@ -251,7 +255,7 @@ async fn no_history_loses_repeats_or_reorders_a_message() {
         println!("seed {seed}: HISTORIES=\"{all}\" {AGAIN}");
         let steps: Vec<_> = all.split(' ').collect();
         if let Err(why) = History::play(&steps).await {
-            let (steps, why) = shortest(steps, why).await;
+            let (steps, why) = shortest(steps, why, History::play).await;
             let steps = steps.join(" ");
             panic!("seed {seed}, {all}\n{why}\nThe shortest: HISTORIES=\"{steps}\" {AGAIN}");
         }

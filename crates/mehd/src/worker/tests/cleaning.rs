@@ -1,9 +1,7 @@
 use super::*;
 
 async fn finished_with_work(bench: &mut Bench) -> (ThreadId, PathBuf) {
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.finish().await;
+    let thread = bench.idle_thread().await;
     let folder = bench
         .worker
         .local(thread)
@@ -46,9 +44,7 @@ async fn a_finished_threads_worktree_makes_room_and_comes_back_with_its_work() {
 #[tokio::test]
 async fn a_worktree_with_nothing_in_it_is_still_known_to_be_empty_once_its_gone() {
     let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.finish().await;
+    let thread = bench.idle_thread().await;
     bench
         .worker
         .clean(thread, None, OnUnsaved::Save)
@@ -163,7 +159,6 @@ async fn an_archived_worktree_goes_even_if_its_cleanup_script_keeps_failing() {
 
 #[tokio::test]
 async fn an_archived_worktree_that_cant_be_saved_stays_until_its_given_up() {
-    use std::os::unix::fs::PermissionsExt as _;
     let mut bench = Bench::new();
     let (thread, folder) = archived(&mut bench).await;
     std::fs::write(folder.join("notes"), "not committed").unwrap();

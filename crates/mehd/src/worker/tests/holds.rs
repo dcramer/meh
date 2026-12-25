@@ -118,8 +118,7 @@ async fn only_what_may_start_a_held_thread_does_and_the_rest_is_heard_after_it()
 
 #[tokio::test]
 async fn a_thread_in_line_can_be_stopped_and_what_would_start_it_waits() {
-    let mut bench = Bench::new();
-    bench.restart_with(one_turn());
+    let mut bench = Bench::with_room_for(1);
     bench.thread("one").await;
     bench.started().await;
     let two = bench.thread("two").await;
@@ -149,8 +148,7 @@ async fn a_thread_in_line_can_be_stopped_and_what_would_start_it_waits() {
 
 #[tokio::test]
 async fn stopping_a_thread_thats_about_to_start_tells_its_parent_once() {
-    let mut bench = Bench::new();
-    bench.restart_with(one_turn());
+    let mut bench = Bench::with_room_for(1);
     let parent = bench.idle_thread().await;
     bench.thread("another").await;
     bench.started().await;
@@ -178,8 +176,7 @@ async fn stopping_a_thread_thats_about_to_start_tells_its_parent_once() {
 
 #[tokio::test]
 async fn stopping_ends_the_background_and_holds_what_was_about_to_start() {
-    let mut bench = Bench::new();
-    bench.restart_with(one_turn());
+    let mut bench = Bench::with_room_for(1);
     let thread = leaves_tests_running(&mut bench).await;
     let _agent = bench.fake.0.lock().unwrap().say.clone().unwrap();
     bench.thread("blocker").await;
@@ -328,9 +325,7 @@ pub(super) fn limit_is_reached() -> EventKind {
 
 impl Bench {
     async fn out_of_turns(&mut self) -> ThreadId {
-        let thread = self.thread("one").await;
-        self.started().await;
-        self.finish().await;
+        let thread = self.idle_thread().await;
         self.was_held_by_an_older_mehd(thread, OutOfTurns).await;
         thread
     }
@@ -526,8 +521,7 @@ async fn an_archived_thread_that_a_message_brings_back_says_when_it_waits() {
 
 #[tokio::test]
 async fn a_stop_before_a_turn_doesnt_keep_a_later_one_from_carrying_on() {
-    let mut bench = Bench::new();
-    bench.restart_with(one_turn());
+    let mut bench = Bench::with_room_for(1);
     bench.thread("one").await;
     bench.started().await;
     let two = bench.thread("two").await;

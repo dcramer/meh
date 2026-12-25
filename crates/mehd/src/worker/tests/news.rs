@@ -1,6 +1,4 @@
 use super::*;
-use crate::store::inbox::Body;
-use meh_link::api::Finished;
 use rusqlite::{Connection, params};
 
 const WARNING: &str = "You may already have heard this";
@@ -147,33 +145,6 @@ impl Catalog for LocksUp {
     }
 }
 
-impl Runtime for LocksUp {
-    fn start_session(
-        &self,
-        spec: StartSession,
-        program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, StartResult> {
-        self.fake.start_session(spec, program_match)
-    }
-    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
-        self.fake.start_script(spec)
-    }
-    fn stop_processes<'a>(
-        &'a self,
-        threads: &'a [ThreadId],
-        program_match: Option<ProgramMatch>,
-    ) -> Reply<'a, ()> {
-        self.fake.stop_processes(threads, program_match)
-    }
-    fn runners(&self) -> Vec<u32> {
-        vec![]
-    }
-
-    fn uses(&self) -> Reply<'_, Uses> {
-        self.fake.uses()
-    }
-}
-
 #[tokio::test]
 async fn news_an_agent_never_got_comes_back_when_the_database_was_locked() {
     let mut bench = Bench::new();
@@ -188,7 +159,8 @@ async fn news_an_agent_never_got_comes_back_when_the_database_was_locked() {
     let store = Store::open(&path).unwrap();
     store.gives_up_on_locks();
     bench.fake.0.lock().unwrap().has_no_agent_left();
-    bench.worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
+    let runtime = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start(store, launcher.clone(), runtime).unwrap();
     bench.updates = bench.worker.updates();
     bench.worker.put_news(far_news(thread), None).unwrap();
     bench.until(is_news).await;
@@ -239,9 +211,7 @@ async fn news_an_agent_refuses_goes_with_the_next_message() {
     bench.until(is_news).await;
     bench.wont_listen(Some(refused()));
     bench.say_as_a_person(thread, "two").await;
-    bench
-        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
-        .await;
+    bench.until(is_over).await;
     bench.wont_listen(None);
     bench.say_as_a_person(thread, "three").await;
     bench.started().await;

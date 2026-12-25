@@ -63,13 +63,7 @@ async fn an_agent_that_does_or_waits_for_something_stays() {
     bench.started().await;
     bench.stays("a turn").await;
 
-    let tests = BackgroundTask {
-        id: "b1".into(),
-        subject: "Run the tests".into(),
-        since_ms: None,
-        is_left: false,
-        helper: None,
-    };
+    let tests = tests_in_the_background();
     bench.fake.say(EventKind::Background { tasks: vec![tests] });
     bench.finish().await;
     bench.stays("something in the background").await;

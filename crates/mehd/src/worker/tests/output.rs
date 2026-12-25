@@ -1,6 +1,5 @@
 use super::*;
 use crate::worker::output::Did;
-use meh_proto::content::Looks;
 use rusqlite::{Connection, params};
 
 fn printed_before(bench: &Bench, thread: ThreadId, text: &str, times: u64) {

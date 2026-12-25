@@ -1,14 +1,7 @@
-use super::*;
-use meh_proto::content::Looks;
+use super::{once::the, *};
 
 fn id() -> MessageId {
-    "00000000000000000000000011".parse().unwrap()
-}
-
-fn edit(which: u64) -> EditId {
-    format!("000000000000000000000000{which:02}")
-        .parse()
-        .unwrap()
+    the(11)
 }
 
 fn words(text: &str) -> Vec<Block> {
@@ -26,19 +19,19 @@ impl Bench {
     }
 
     async fn begins(&self, thread: ThreadId, which: u64) {
-        let begun = self.worker.begin_edit(thread, id(), edit(which));
+        let begun = self.worker.begin_edit(thread, id(), the(which));
         begun.await.unwrap();
     }
 
     async fn leaves(&self, thread: ThreadId, which: u64) {
-        let left = self.worker.leave_edit(thread, id(), edit(which));
+        let left = self.worker.leave_edit(thread, id(), the(which));
         left.await.unwrap();
     }
 
     async fn sends(&self, thread: ThreadId, text: &str, which: u64) {
         let sent = self
             .worker
-            .edit(thread, id(), words(text), Some(edit(which)));
+            .edit(thread, id(), words(text), Some(the(which)));
         sent.await.unwrap();
     }
 
@@ -115,9 +108,7 @@ async fn a_working_agent_doesnt_get_a_message_being_edited_between_two_tool_call
     bench.tell(thread, "three").await;
     bench.begins(thread, 1).await;
     bench.fake.say(step("a", StepStatus::Done));
-    bench
-        .until(|kind| matches!(kind, EventKind::Delivered { .. }))
-        .await;
+    bench.until(is_delivered).await;
     assert_eq!(bench.fake.heard(), ["send one", "steer three"]);
     assert!(bench.holds_it(thread));
 }
@@ -149,8 +140,7 @@ impl Bench {
 
     async fn reads_it(&mut self) {
         self.fake.reads_whats_unread();
-        self.until(|kind| matches!(kind, EventKind::Delivered { .. }))
-            .await;
+        self.until(is_delivered).await;
     }
 }
 
@@ -196,7 +186,7 @@ async fn a_message_that_began_the_turn_isnt_taken_from_it() {
     bench.fake.0.lock().unwrap().is_deaf = true;
     bench.finish().await;
     bench.started().await;
-    let late = bench.worker.begin_edit(thread, id(), edit(1)).await;
+    let late = bench.worker.begin_edit(thread, id(), the(1)).await;
     assert!(matches!(late, Err(WorkerError::Taken)));
     assert_eq!(bench.unread(), "send two");
 }
@@ -251,10 +241,7 @@ async fn sending_an_edited_message_again_restores_its_archived_thread() {
 #[tokio::test]
 async fn whats_asked_twice_or_late_changes_nothing() {
     let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.queues(thread, "two").await;
-    bench.begins(thread, 1).await;
+    let thread = bench.works_with_one_held().await;
     let begun = bench.log(thread);
     bench.begins(thread, 1).await;
     assert_eq!(bench.log(thread), begun);
@@ -282,9 +269,7 @@ async fn whats_asked_twice_or_late_changes_nothing() {
 #[tokio::test]
 async fn a_message_edited_before_it_came_is_paused_once_it_comes() {
     let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.finish().await;
+    let thread = bench.idle_thread().await;
     bench.is_settled().await;
     bench.begins(thread, 1).await;
     bench.queues(thread, "two").await;
@@ -305,11 +290,11 @@ async fn editing_one_the_agent_has_is_refused() {
     bench.queues(thread, "two").await;
     bench.finish().await;
     bench.started().await;
-    let late = bench.worker.begin_edit(thread, id(), edit(1)).await;
+    let late = bench.worker.begin_edit(thread, id(), the(1)).await;
     assert!(matches!(late, Err(WorkerError::Taken)));
     let late = bench
         .worker
-        .edit(thread, id(), words("better"), Some(edit(1)));
+        .edit(thread, id(), words("better"), Some(the(1)));
     assert!(matches!(late.await, Err(WorkerError::Taken)));
 }
 
@@ -436,7 +421,7 @@ async fn what_an_agent_heard_before_it_died_is_told_again_in_the_order_it_was_he
 
 #[tokio::test]
 async fn your_message_keeps_the_place_when_you_stop_editing_it_in_a_turn_nobody_asked_for() {
-    let mut bench = Bench::with_room_for(1).await;
+    let mut bench = Bench::with_room_for(1);
     let one = bench.works_with_one_held().await;
     let two = bench.thread("another").await;
     bench.line(|room| in_line(room, two)).await;

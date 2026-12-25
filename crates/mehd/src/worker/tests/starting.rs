@@ -179,16 +179,11 @@ async fn what_you_write_after_stopping_a_start_begins_another_with_all_of_it() {
 #[tokio::test]
 async fn an_agent_with_nothing_left_to_hear_stops_starting_and_gives_its_place_back() {
     for script in [None, Some("true".to_owned())] {
-        let mut bench = Bench::new();
-        bench.restart_with(one_turn());
+        let mut bench = Bench::with_room_for(1);
         bench.setup.script = script;
         let thread = bench.thread_that_starts().await;
-        let log = bench.worker.after(thread, 0, 100).unwrap();
-        let said = log.iter().find_map(|event| match event.kind {
-            EventKind::UserMessage { id, .. } => Some(id),
-            _ => None,
-        });
-        bench.worker.remove(thread, said.unwrap()).await.unwrap();
+        let said = once::first_message(&bench, thread);
+        bench.worker.remove(thread, said).await.unwrap();
         bench.is_settled().await;
         assert_eq!(bench.agents_left(), 0);
         let summary = bench.worker.summary(thread).unwrap();
@@ -360,9 +355,7 @@ async fn an_agent_that_refused_its_first_message_has_ended_before_the_next_start
     bench.fake.0.lock().unwrap().ends_after = Some(ends.clone());
     bench.wont_listen(Some(refused()));
     let thread = bench.thread("one").await;
-    bench
-        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
-        .await;
+    bench.until(is_over).await;
     bench.wont_listen(None);
     bench.say_as_a_person(thread, "two").await;
     meh_testing::comes_to_rest().await;

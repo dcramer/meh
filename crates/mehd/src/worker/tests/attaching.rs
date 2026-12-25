@@ -99,23 +99,8 @@ async fn wait_saved_blocks_until_target_seq_is_committed() {
 
 #[tokio::test]
 async fn attach_claims_slot_reconciles_and_delivers_already_answered_native_question() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-
     let question = QuestionId::made_at(300);
-    bench.fake.say(EventKind::Asked {
-        id: question,
-        question: "Proceed?".into(),
-        choices: vec!["Yes".into(), "No".into()],
-        pick: None,
-        blocks: true,
-        offer: None,
-    });
-    bench
-        .until(|kind| matches!(kind, EventKind::Asked { .. }))
-        .await;
-    bench.is_settled().await;
+    let (mut bench, thread) = asks_and_waits(question).await;
 
     let (run_id, last_seq, session_id) = {
         let script = bench.fake.0.lock().unwrap();
@@ -284,7 +269,7 @@ fn holds_its_turn_with(question: QuestionId) -> EventKind {
     }
 }
 
-async fn asks_and_waits(question: QuestionId) -> (Bench, ThreadId) {
+pub(super) async fn asks_and_waits(question: QuestionId) -> (Bench, ThreadId) {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
@@ -501,10 +486,7 @@ async fn old_runner_replaces_idle_session_on_next_turn() {
 
 #[tokio::test]
 async fn attach_keeps_cleanup_script_running_and_adopts_clean() {
-    use crate::runner::{AttachedScript, RunningScript, ScriptKind};
-    use crate::worker::{Cleanup, OnUnsaved};
-    use meh_proto::event::Archived;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use crate::runner::{AttachedScript, ScriptKind};
 
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
@@ -575,8 +557,6 @@ async fn attach_keeps_cleanup_script_running_and_adopts_clean() {
 
 #[tokio::test]
 async fn attach_ends_sessions_whose_threads_are_gone() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     struct OrphanSession {
         ended: Arc<AtomicBool>,
     }

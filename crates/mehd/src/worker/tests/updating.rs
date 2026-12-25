@@ -115,16 +115,8 @@ async fn a_thread_that_works_waits_or_that_the_person_wants_isnt_archived_by_ano
     bench.worker.pin(thread, true).await.unwrap();
     bench.stays_open_as(thread, bench.a_thread_archives(thread).await, Pinned);
     bench.worker.pin(thread, false).await.unwrap();
-    let id = WaitId::made_at(1);
-    let wait = Wait {
-        id,
-        what: Awaited::Time,
-        text: "an hour".into(),
-        until_ms: now_ms() + 3_600_000,
-        has_deadline: false,
-        is_automatic: false,
-        auto_track: Default::default(),
-    };
+    let wait = wait("an hour");
+    let id = wait.id;
     bench.worker.wait(thread, wait).await.unwrap();
     bench.stays_open_as(thread, bench.a_thread_archives(thread).await, Waits);
     bench.worker.cancel_wait(thread, id).await.unwrap();

@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    runner::{Attached, AttachedSession},
-    store::Change,
-};
+use crate::runner::{Attached, AttachedSession};
 use rusqlite::Connection;
 
 impl Bench {

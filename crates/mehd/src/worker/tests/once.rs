@@ -2,7 +2,7 @@ use super::*;
 
 const ID: u64 = 11;
 
-fn the<T: std::str::FromStr<Err: std::fmt::Debug>>(number: u64) -> T {
+pub(super) fn the<T: std::str::FromStr<Err: std::fmt::Debug>>(number: u64) -> T {
     format!("{number:026}").parse().unwrap()
 }
 
@@ -13,7 +13,7 @@ fn message(id: u64, text: &str) -> Said {
     }
 }
 
-fn first_message(bench: &Bench, thread: ThreadId) -> MessageId {
+pub(super) fn first_message(bench: &Bench, thread: ThreadId) -> MessageId {
     let log = bench.worker.after(thread, 0, 100).unwrap();
     let id = log.iter().find_map(|event| match event.kind {
         EventKind::UserMessage { id, .. } => Some(id),
@@ -34,9 +34,7 @@ fn has_room(bench: &Bench) {
 
 async fn idle() -> (Bench, ThreadId) {
     let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.finish().await;
+    let thread = bench.idle_thread().await;
     (bench, thread)
 }
 

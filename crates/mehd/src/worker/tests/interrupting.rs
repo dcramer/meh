@@ -6,7 +6,7 @@ use crate::{
 use meh_proto::thread::{Does, OnItsDevice, Status};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ItsAgent {
+pub(super) enum ItsAgent {
     GivesItBack,
     DropsIt,
     MustEnd,
@@ -20,7 +20,7 @@ struct Pressed {
 }
 
 impl Bench {
-    async fn works_on_one_with_two_unread(&mut self, agent: ItsAgent) -> ThreadId {
+    pub(super) async fn works_on_one_with_two_unread(&mut self, agent: ItsAgent) -> ThreadId {
         {
             let mut script = self.fake.0.lock().unwrap();
             (script.steerable, script.steers_at_once) = (true, true);
@@ -114,15 +114,10 @@ async fn a_message_read_just_before_leaves_its_turn_alone() {
 #[tokio::test]
 async fn a_message_read_as_it_is_interrupted_is_told_again() {
     let mut bench = Bench::new();
-    let thread = bench.works_on_one_with_two_unread(ItsAgent::DropsIt).await;
-    bench.fake.0.lock().unwrap().wont_stop = true;
-    bench.worker.interrupt(thread, vec![], false).await.unwrap();
-    bench.is_settled().await;
+    let thread = bench.is_being_interrupted(ItsAgent::DropsIt).await;
     bench.fake.reads_whats_unread();
     bench.is_settled().await;
-    bench.fake.0.lock().unwrap().wont_stop = false;
-    bench.fake.say(finished(TurnEnd::Interrupted));
-    bench.is_settled().await;
+    bench.gives_way().await;
     assert_eq!(bench.how_turns_ended(thread), [true]);
     assert_eq!(bench.how_often_it_heard("two"), 2);
     let heard = bench.fake.heard().pop().unwrap();
@@ -135,7 +130,7 @@ async fn a_message_read_as_it_is_interrupted_is_told_again() {
 #[tokio::test]
 async fn an_interrupted_thread_keeps_its_place() {
     for agent in AGENTS {
-        let mut bench = Bench::with_room_for(1).await;
+        let mut bench = Bench::with_room_for(1);
         let one = bench.works_on_one_with_two_unread(agent).await;
         let other = bench.thread("other").await;
         bench.line(|room| in_line(room, other)).await;
@@ -241,10 +236,7 @@ async fn an_interrupt_outlives_a_restart() {
 #[tokio::test]
 async fn a_limit_that_comes_as_it_is_interrupted_still_pauses_it() {
     let mut bench = Bench::new();
-    let thread = bench.works_on_one_with_two_unread(ItsAgent::DropsIt).await;
-    bench.fake.0.lock().unwrap().wont_stop = true;
-    bench.worker.interrupt(thread, vec![], false).await.unwrap();
-    bench.is_settled().await;
+    let thread = bench.is_being_interrupted(ItsAgent::DropsIt).await;
     bench.fake.say(EventKind::Paused {
         window: "w".into(),
         until_ms: now_ms() + 60 * 60 * 1000,
@@ -262,10 +254,7 @@ async fn a_limit_that_comes_as_it_is_interrupted_still_pauses_it() {
 #[tokio::test]
 async fn a_turn_that_finishes_as_it_is_interrupted_holds_nothing() {
     let mut bench = Bench::new();
-    let thread = bench.works_on_one_with_two_unread(ItsAgent::DropsIt).await;
-    bench.fake.0.lock().unwrap().wont_stop = true;
-    bench.worker.interrupt(thread, vec![], false).await.unwrap();
-    bench.is_settled().await;
+    let thread = bench.is_being_interrupted(ItsAgent::DropsIt).await;
     bench.fake.reads_whats_unread();
     bench.finish().await;
     bench.is_settled().await;
@@ -550,11 +539,7 @@ async fn an_interrupt_for_a_message_does_nothing_once_its_read_however_often_its
     let mut bench = Bench::new();
     let thread = bench.runs_something_with_one_waiting().await;
     let log = bench.worker.after(thread, 0, 100).unwrap();
-    let two = log.iter().rev().find_map(|event| match event.kind {
-        EventKind::UserMessage { id, .. } => Some(id),
-        _ => None,
-    });
-    let two = two.unwrap();
+    let two = queued(&log)[0];
     for _ in 0..3 {
         let asked = bench.worker.interrupt(thread, vec![two], false);
         asked.await.unwrap();

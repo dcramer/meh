@@ -1,4 +1,4 @@
-use super::*;
+use super::{attaching::asks_and_waits, *};
 
 const THEY_ANSWERED: &str = "The person answered your question";
 
@@ -105,10 +105,7 @@ async fn whoever_answers_first_did_and_only_the_same_one_may_say_it_again() {
 
 #[tokio::test]
 async fn a_threads_answer_doesnt_let_a_thread_go_on_that_waits_for_the_person() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    let question = bench.asks_which(thread).await;
+    let (mut bench, thread, question) = Bench::that_asks().await;
     bench
         .was_held_by_an_older_mehd(thread, WaitsForYou::OutOfTurns)
         .await;
@@ -160,21 +157,8 @@ async fn a_threads_answer_is_still_its_own_after_a_restart_and_in_a_new_session(
 
 #[tokio::test]
 async fn only_the_person_answers_what_holds_a_turn_open_or_is_an_offer() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
     let id = QuestionId::made_at(1);
-    bench.fake.say(EventKind::Asked {
-        id,
-        question: "Which?".into(),
-        choices: vec![],
-        pick: None,
-        blocks: true,
-        offer: None,
-    });
-    bench
-        .until(|kind| matches!(kind, EventKind::Asked { .. }))
-        .await;
+    let (bench, thread) = asks_and_waits(id).await;
     let refused = bench.thread_answers(thread, id, "A", parent()).await;
     assert!(matches!(refused, Err(WorkerError::OnlyThePerson)));
 
@@ -221,21 +205,8 @@ async fn a_dismissed_question_starts_nothing_and_the_agent_hears_of_it_with_your
 
 #[tokio::test]
 async fn an_agent_that_holds_its_turn_for_a_question_hears_at_once_that_its_dismissed() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
     let question = QuestionId::made_at(301);
-    bench.fake.say(EventKind::Asked {
-        id: question,
-        question: "Ship it?".into(),
-        choices: vec!["Yes".into()],
-        pick: None,
-        blocks: true,
-        offer: None,
-    });
-    bench
-        .until(|kind| matches!(kind, EventKind::Asked { .. }))
-        .await;
+    let (bench, thread) = asks_and_waits(question).await;
     let dismissed = bench.worker.dismiss_question(thread, question);
     dismissed.await.unwrap();
     let heard = bench.fake.heard().pop().unwrap();
@@ -251,21 +222,8 @@ async fn an_answer_comes_as_a_message_only_if_the_agent_surely_didnt_take_it() {
         (NotSent::Refused("it had moved on".into()), true),
         (NotSent::Unsure, false),
     ] {
-        let mut bench = Bench::new();
-        let thread = bench.thread("one").await;
-        bench.started().await;
         let question = QuestionId::made_at(302);
-        bench.fake.say(EventKind::Asked {
-            id: question,
-            question: "Ship it?".into(),
-            choices: vec!["Yes".into()],
-            pick: None,
-            blocks: true,
-            offer: None,
-        });
-        bench
-            .until(|kind| matches!(kind, EventKind::Asked { .. }))
-            .await;
+        let (mut bench, thread) = asks_and_waits(question).await;
         bench.fake.0.lock().unwrap().wont_answer = Some(why);
         bench.person_answers(thread, question, "Yes").await.unwrap();
         bench.finish().await;

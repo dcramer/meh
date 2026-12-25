@@ -214,8 +214,7 @@ async fn an_agent_asks_for_one_thing_at_a_time_and_only_by_a_plain_name() {
     bench.fake.say(finished(TurnEnd::Failed {
         error: "It broke".into(),
     }));
-    let over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
-    bench.until(over).await;
+    bench.until(is_over).await;
     assert_eq!(
         bench.times(thread, is_asked),
         0,

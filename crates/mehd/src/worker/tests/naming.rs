@@ -12,7 +12,7 @@ impl Bench {
         tree
     }
 
-    async fn agent_calls_it(&self, title: &str) {
+    pub(super) async fn agent_calls_it(&self, title: &str) {
         self.fake.durable(DurableOutput::Title(title.into()));
         self.is_settled().await;
     }

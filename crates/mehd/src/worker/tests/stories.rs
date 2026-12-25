@@ -1,4 +1,4 @@
-use super::histories::History;
+use super::histories::{History, shortest};
 use super::*;
 use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use std::collections::BTreeSet;
@@ -290,17 +290,13 @@ impl Story {
         let holds_all = meh_testing::TestDir::new();
         let dir = holds_all.to_path_buf();
         let database = dir.join("threads.db");
-        let (kind, first, length) = match fault {
-            Some((kind, first, length)) => (Some(kind), first, length),
-            None => (None, 0, 0),
-        };
-        let faults = Arc::new(Mutex::new(Faults {
-            writes: 0,
-            refused: 0,
+        let faults = fault.map(|(kind, first, length)| Faults {
             first,
             last: first + length,
-            kind,
-        }));
+            kind: Some(kind),
+            ..Faults::default()
+        });
+        let faults = Arc::new(Mutex::new(faults.unwrap_or_default()));
         let stops: Arc<Mutex<Vec<Stop>>> = Arc::default();
         let fake: Arc<Mutex<Option<Fake>>> = Arc::default();
         let prepare = {
@@ -552,13 +548,7 @@ impl Story {
             "linger" => self.history.fake.0.lock().unwrap().wont_stop = true,
             "leave" => {
                 if self.history.has_agent() && self.history.runs() {
-                    let tests = BackgroundTask {
-                        id: "b1".into(),
-                        subject: "Run the tests".into(),
-                        since_ms: None,
-                        is_left: false,
-                        helper: None,
-                    };
+                    let tests = tests_in_the_background();
                     self.history
                         .fake
                         .say(EventKind::Background { tasks: vec![tests] });
@@ -578,13 +568,7 @@ impl Story {
             }
             "limit" => {
                 if self.history.has_agent() && self.history.runs() {
-                    self.history.fake.say(EventKind::Paused {
-                        window: "w".into(),
-                        until_ms: now_ms(),
-                        auto_resume: true,
-                        tries_again: false,
-                        cut_off: None,
-                    });
+                    self.history.fake.say(holds::limit_is_reached());
                     self.history.fake.say(finished(TurnEnd::Finished));
                 }
             }
@@ -766,24 +750,6 @@ async fn plays(steps: &[&str], seed: u64, fault: Option<(Fault, usize, usize)>) 
     story.survives_every_stop().await
 }
 
-async fn shortest(
-    mut steps: Vec<&str>,
-    seed: u64,
-    fault: Option<(Fault, usize, usize)>,
-    mut why: String,
-) -> (Vec<&str>, String) {
-    let mut at = 0;
-    while at < steps.len() {
-        let mut fewer = steps.clone();
-        fewer.remove(at);
-        match plays(&fewer, seed, fault).await {
-            Err(still) => (steps, why, at) = (fewer, still, 0),
-            Ok(()) => at += 1,
-        }
-    }
-    (steps, why)
-}
-
 fn steps_of(seed: u64) -> Vec<&'static str> {
     let mut dice = StdRng::seed_from_u64(seed);
     let known: Vec<_> = STEPS.split(", ").collect();
@@ -854,7 +820,8 @@ once_went_wrong! {
 async fn play_seed(seed: u64) {
     let (steps, fault) = (steps_of(seed), fault_of(seed));
     if let Err(why) = plays(&steps, seed, fault).await {
-        let (few, why) = shortest(steps.clone(), seed, fault, why).await;
+        let again = async |fewer: &[&str]| plays(fewer, seed, fault).await;
+        let (few, why) = shortest(steps.clone(), why, again).await;
         panic!(
             "seed {seed}, {steps:?} with {fault:?}\n{why}\nThe shortest: {few:?}\nAgain: \
              STORIES={seed} {AGAIN}"
