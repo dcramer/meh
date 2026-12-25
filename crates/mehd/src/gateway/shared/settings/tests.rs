@@ -5,6 +5,7 @@ use crate::{
 };
 use meh_link::{
     api::extensions::{Known, RunsOn},
+    habitat::HabitatKind,
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
@@ -158,6 +159,7 @@ fn some_of_each(state: &mut State) {
     state.no_updates = true;
     state.no_basic_telemetry = true;
     state.advanced.archived_days = None;
+    state.habitat = HabitatKind::Sandbox;
     state.share_connectors();
 }
 
@@ -184,6 +186,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "updates",
         "basic telemetry",
         "advanced",
+        "the habitat",
     ];
     assert_eq!(kept.count("settings"), rows.len() as i64);
     assert_eq!(kept.row("updates"), json!({"off": true}));

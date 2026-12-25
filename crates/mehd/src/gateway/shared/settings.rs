@@ -18,6 +18,7 @@ use crate::{
     },
 };
 use meh_link::{
+    habitat::HabitatKind,
     release::Channel,
     shared::{Device, Diagnostics, ExportTo, Project, State, Whose, advanced::Advanced},
 };
@@ -70,6 +71,7 @@ const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
 const PUSH_RELAY: &str = "push_relay";
 const BASIC_TELEMETRY: &str = "basic_telemetry";
+const HABITAT: &str = "habitat";
 const EXPORT: &str = "export";
 const ADVANCED: &str = "advanced";
 pub const LARGER_PARCELS: &str = "UPDATE settings
@@ -173,6 +175,11 @@ struct PushRelay {
 struct BasicTelemetry {
     #[serde(default)]
     off: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Habitat {
+    kind: HabitatKind,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -342,6 +349,11 @@ impl Settings {
             BASIC_TELEMETRY => {
                 let BasicTelemetry { off } = parse(json).ok()?;
                 state.no_basic_telemetry = off;
+                Some(())
+            }
+            HABITAT => {
+                let Habitat { kind } = parse(json).ok()?;
+                state.habitat = kind;
                 Some(())
             }
             ADVANCED => {
@@ -559,6 +571,38 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         all.iter()
             .map(move |(id, it)| ((kind, id.to_string()), json(it)))
     }
+    let State {
+        devices: _,
+        projects: _,
+        profiles: _,
+        keys: _,
+        connectors: _,
+        diagnostics: _,
+        export: _,
+        no_updates: _,
+        no_push_relay: _,
+        no_basic_telemetry: _,
+        channel: _,
+        advanced: _,
+        extensions_off: _,
+        extensions: _,
+        runs_on: _,
+        extensions_used_in: _,
+        extensions_gone: _,
+        agents_wanted: _,
+        accounts: _,
+        destinations: _,
+        pages_pinned: _,
+        options_on: _,
+        skills: _,
+        asked_skills: _,
+        newer_commands: _,
+        words: _,
+        habitat,
+        off_only_here: _is_only_told_to_workers,
+        extension_facts: _are_worked_out,
+        install: _has_a_table_of_its_own,
+    } = state;
     let only = |kind, json| ((kind, THE_ONLY_ONE.to_owned()), json);
     let its = Updates {
         off: state.no_updates,
@@ -571,6 +615,8 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
     let basic_telemetry = state
         .no_basic_telemetry
         .then(|| only(BASIC_TELEMETRY, json(&BasicTelemetry { off: true })));
+    let habitat =
+        (!habitat.is_the_usual()).then(|| only(HABITAT, json(&Habitat { kind: *habitat })));
     let is_set = state.diagnostics != Diagnostics::default();
     let diagnostics = is_set.then(|| only(DIAGNOSTICS, json(&state.diagnostics)));
     let agents_wanted =
@@ -598,6 +644,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(updates)
         .chain(push_relay)
         .chain(basic_telemetry)
+        .chain(habitat)
         .chain(diagnostics)
         .chain(export)
         .chain(advanced)
