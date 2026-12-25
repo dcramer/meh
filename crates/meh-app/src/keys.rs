@@ -20,6 +20,7 @@ pub struct Shortcut {
 
 const IS_MAC: bool = cfg!(target_os = "macos");
 const FULL_SCREEN: &str = if IS_MAC { "ctrl-cmd-f" } else { "f11" };
+pub const NEW_LINE: &str = if IS_MAC { "cmd-enter" } else { "ctrl-enter" };
 const PICKS: &str = "123456789abcdefghijklmnopqrstuvwxyz";
 
 macro_rules! pressed {

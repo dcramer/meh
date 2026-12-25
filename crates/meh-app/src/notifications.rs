@@ -6,6 +6,7 @@ use self::todos::Place;
 use crate::{
     overlays::Overlay,
     rows::{segment, segments},
+    settings::page::centred,
     shell::{At, Shell},
     theme::look,
     ui::{self, Lit as _, Ring as _, heading},
@@ -364,7 +365,7 @@ impl Shell {
                     .child(all),
             )
             .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, window, cx| {
-                if !shell.spots.is_on("bell", event.position) {
+                if !shell.spots.has("bell", event.position) {
                     shell.dismiss(window, cx);
                 }
             }));
@@ -731,11 +732,6 @@ impl Shell {
             )
             .into_any_element()
     }
-}
-
-pub fn centred(content: Div) -> Div {
-    let column = content.w_full().max_w(px(748.)).px(px(24.));
-    div().w_full().flex().justify_center().child(column)
 }
 
 #[cfg(test)]

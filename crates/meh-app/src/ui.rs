@@ -123,10 +123,6 @@ impl Spots {
         }
     }
 
-    pub fn is_on(&self, id: &'static str, at: Point<Pixels>) -> bool {
-        self.of(id).contains(&at)
-    }
-
     pub fn is_right_of(&self, id: &'static str, other: &'static str) -> bool {
         self.of(id).left() > self.of(other).left()
     }
@@ -1141,11 +1137,7 @@ pub fn trouble_line(trouble: &str, cx: &App) -> AnyElement {
 }
 
 pub fn text(words: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_color(look(cx).quiet)
-        .text_size(CONTROL)
-        .line_height(relative(1.5))
-        .child(words.into())
+    quiet(words, cx).line_height(relative(1.5))
 }
 
 pub fn gets(words: &'static str, cx: &App) -> AnyElement {
@@ -1441,15 +1433,6 @@ pub fn choice(
         .ring(look.focus)
         .child(steady(label, on))
 }
-
-pub fn shortcut(key: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("⌘{key}")
-    } else {
-        format!("Ctrl+{key}")
-    }
-}
-
 pub fn vertical_scroll(
     id: impl Into<ElementId>,
     scroll: &ScrollHandle,

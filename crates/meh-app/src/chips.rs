@@ -130,7 +130,7 @@ impl Shell {
         let shorter = |than: Fit| fit as u8 >= than as u8;
         let profile = self
             .profile(cx)
-            .and_then(|id| Some((id, hub.index.state.profiles.get(&id)?)));
+            .and_then(|id| hub.index.state.profiles.get(&id));
         let choice = self.choice(cx).zip(self.profile(cx));
         let of = |(choice, profile): &(ModelChoice, ProfileId)| {
             if needs_a_model(&hub.index, *profile).is_some() {
@@ -156,7 +156,7 @@ impl Shell {
         };
 
         if fit == Fit::One {
-            let lead = profile.map_or(Lead::None, |(_, profile)| Lead::Agent(profile.harness));
+            let lead = profile.map_or(Lead::None, |profile| Lead::Agent(profile.harness));
             let words = short.unwrap_or_else(|| {
                 if self.is_getting_agents_ready(cx) {
                     GETTING_READY.into()
@@ -168,11 +168,7 @@ impl Shell {
             let words = [project.clone(), Some(words)];
             let words = words.into_iter().flatten().collect::<Vec<_>>().join(", ");
             let mut chip = Chip::new("choices", lead, words).opens(Kind::Choices);
-            let known = [
-                project,
-                profile.map(|(_, profile)| profile.name.clone()),
-                model,
-            ];
+            let known = [project, profile.map(|profile| profile.name.clone()), model];
             chip.name = known.into_iter().flatten().collect::<Vec<_>>().join(", ");
             return vec![chip];
         }
@@ -206,12 +202,12 @@ impl Shell {
             chips.push(Chip::only_icon("where", lead, name, Kind::Device));
         }
         match profile {
-            Some((_, profile)) if started => {
+            Some(profile) if started => {
                 let lead = Lead::Agent(profile.harness);
                 let name = profile.name.clone();
                 chips.push(Chip::only_icon("profile", lead, name, Kind::Profiles));
             }
-            Some((_, profile)) => {
+            Some(profile) => {
                 let lead = Lead::Agent(profile.harness);
                 let mut chip = Chip::new("profile", lead, profile.name.clone());
                 if shorter(Fit::LogoForProfile) {

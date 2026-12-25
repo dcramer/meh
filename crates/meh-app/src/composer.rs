@@ -2,12 +2,12 @@ mod lists;
 mod skills;
 
 use crate::{
-    mascot_peek,
+    keys, mascot_peek,
     middle_click::{MiddleClick as _, insert, point_at},
     overlays::{Kind, then},
     shell::{At, Shell},
     theme::{SLAB, look},
-    ui::{self, Ring as _, Weight, sentence, shortcut},
+    ui::{self, Ring as _, Weight, sentence},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -572,8 +572,7 @@ impl Shell {
             self.cant("This thread hasn't started yet. Give it a second.", cx);
             return false;
         }
-        let (worker, summary) = (listed.worker, listed.summary.clone());
-        let profile = summary.profile;
+        let (worker, profile) = (listed.worker, listed.summary.profile);
         if let Some(why) = placement::why_off(&hub.index, Some(worker), profile) {
             let Some(undo) = turning_on(&hub.index, profile) else {
                 self.cant(why, cx);
@@ -636,7 +635,7 @@ impl Shell {
         drafts.written(of, text, &files)
     }
 
-    pub fn say_to(&self, thread: ThreadId, written: impl Into<Written>, cx: &mut Context<Self>) {
+    pub fn say_to(&self, thread: ThreadId, written: Written, cx: &mut Context<Self>) {
         let on_tab = self.has_active_tab();
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
@@ -1086,7 +1085,7 @@ impl Shell {
             .when(!empty, |button| button.cursor_pointer())
             .children(ui_inspector::off(empty))
             .tooltip(ui::tip(
-                format!("Send. {} for a new line", shortcut("Enter")),
+                format!("Send. {} for a new line", keys::shown(keys::NEW_LINE)),
                 &self.holes,
             ))
             .when_some(send_at, |button, until| {

@@ -9,10 +9,6 @@ publish = false
 [lints]
 workspace = true
 
-[[bin]]
-name = "meh-app"
-path = "src/main.rs"
-
 [dependencies]
 meh-app-web.workspace = true
 meh-client.workspace = true

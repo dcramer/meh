@@ -1,6 +1,6 @@
 use crate::{
-    notifications::centred,
     rows::{segment, segments},
+    settings::page::centred,
     shell::{At, Shell},
     theme::{look, mix},
     ui::{self, Lit as _, Ring as _, busy, heading},

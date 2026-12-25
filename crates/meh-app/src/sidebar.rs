@@ -71,7 +71,7 @@ impl Shell {
         }
     }
 
-    fn render_pages(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pages(&self, frame: Div, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let pages =
             Page::ALL.into_iter().map(|page| {
@@ -98,15 +98,7 @@ impl Shell {
                     }))
             });
         let pages: Vec<_> = pages.collect();
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(self.widths(window).sidebar()))
-            .h_full()
-            .bg(look.rail)
-            .text_size(ui::CONTROL)
+        frame
             .child(
                 div().px(px(8.)).pb(px(10.)).child(
                     line(
@@ -146,9 +138,17 @@ impl Shell {
 
     pub fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let settings = self.at.page().is_some();
-        if settings {
-            return self.render_pages(window, cx);
+        let frame = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(self.widths(window).sidebar()))
+            .h_full()
+            .bg(look.rail)
+            .text_size(ui::CONTROL);
+        if self.at.page().is_some() {
+            return self.render_pages(frame, cx);
         }
         let sections = self.listed(cx);
         let hub = self.hub.read(cx);
@@ -198,15 +198,7 @@ impl Shell {
             .flex_col()
             .child(self.spots.record("threads".into()))
             .child(list);
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(self.widths(window).sidebar()))
-            .h_full()
-            .bg(look.rail)
-            .text_size(ui::CONTROL)
+        frame
             .child(
                 div().px(px(8.)).child(
                     line("new", "square-pen", "New thread", "", new, cx)
@@ -223,7 +215,7 @@ impl Shell {
                     .p(px(8.))
                     .pr(px(10.))
                     .child(
-                        line("settings", "settings", "Settings", "", settings, cx)
+                        line("settings", "settings", "Settings", "", false, cx)
                             .flex_1()
                             .on_click(cx.listener(|shell, _, window, cx| {
                                 shell.go(At::Settings(Page::General), window, cx)

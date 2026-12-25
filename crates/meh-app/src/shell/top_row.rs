@@ -1,11 +1,13 @@
 use super::{At, GAP, Shell, logo_with_face};
 use crate::{
+    Jump,
     app_state::Status,
+    keys,
     overlays::{Line as MenuLine, Sits},
     tab_drag::{DragFrom, DragKind, DragScope, DraggedTab, DropTarget},
     theme::{button_ground, look},
     titlebar,
-    ui::{self, Ring as _, Weight, shortcut},
+    ui::{self, Ring as _, Weight},
     ui_inspector::Named as _,
     zoom,
 };
@@ -528,7 +530,7 @@ impl Shell {
                 .text_color(look.quiet)
                 .on_click(cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)))
         });
-        let jump = format!("Jump to anything, {}", shortcut("K"));
+        let jump = format!("Jump to anything, {}", keys::that(&Jump));
         let make_search = |cx: &mut Context<Self>| {
             ui::icon_button("jump", "search", jump.clone(), &self.holes, cx)
                 .occlude()

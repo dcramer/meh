@@ -16,7 +16,7 @@ use crate::{
     html_page::{HtmlView, HtmlViewEvent},
     mascot_peek::MascotPeek,
     motion::{News, pace},
-    overlays::{Answer, Kind, Overlay, Wait, then},
+    overlays::{Answer, Kind, Overlay, then},
     page::{self, PageEvent},
     page_keys::KeySource,
     pairing_approval::PairingApproval,
@@ -1550,10 +1550,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(
-            wants,
-            Wants::Pressed | Wants::Entered | Wants::Place(_) | Wants::Key { .. }
-        ) {
+        if matches!(wants, Wants::Entered | Wants::Place(_)) {
             self.hub.update(cx, AppState::is_used);
         }
         if matches!(wants, Wants::Pressed | Wants::Key { .. }) {
@@ -2057,16 +2054,21 @@ impl Shell {
             &last.unwrap_or_default(),
             "Connect",
             |shell, typed, _, cx| {
-                let Some(link) = shell.link(cx).filter(|_| !typed.trim().is_empty()) else {
+                let Some(link) = shell.link(cx) else {
                     return Answer::Done;
                 };
-                Answer::Waits(Wait {
-                    on: Box::pin(link.find_at(typed)),
-                    to: "connect".into(),
-                    then: then(|shell, _, cx| {
-                        shell.hub.update(cx, |hub, cx| hub.keep_addresses(cx));
-                    }),
-                })
+                let found = link.find_at(typed);
+                Answer::Does(Box::new(move |shell, opened, window, cx| {
+                    shell.ask_either(found, window, cx, move |shell, answer, window, cx| {
+                        let why = answer.err();
+                        let is_open = shell.closes(opened, why.as_deref(), window, cx);
+                        match why {
+                            None => shell.hub.update(cx, |hub, cx| hub.keep_addresses(cx)),
+                            Some(why) if !is_open => shell.failed("Couldn't connect", &why, cx),
+                            Some(_) => {}
+                        }
+                    });
+                }))
             },
             window,
             cx,
@@ -2199,13 +2201,10 @@ impl Shell {
     fn render_nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let hub = self.hub.read(cx);
-        if let Status::Offline(why) = &hub.status {
-            return self.render_unreachable(&why.clone(), cx);
-        }
         let words = match &hub.status {
             Status::Connecting if hub.starting => "Starting meh on this device.".into(),
             Status::Connecting => format!("Connecting to {}.", hub.gateway_name()),
-            Status::Offline(_) => String::new(),
+            Status::Offline(why) => return self.render_unreachable(&why.clone(), cx),
             Status::Refused(why) => format!("{} won't let this app in: {why}.", hub.gateway_name()),
             Status::Suspended => {
                 let back = how_to_resume(&hub.gateway_name());

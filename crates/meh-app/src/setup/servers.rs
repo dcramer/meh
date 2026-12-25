@@ -199,7 +199,7 @@ impl Shell {
     }
 
     pub fn is_over_server_field(&self, at: Point<Pixels>) -> bool {
-        self.is_server_list_open() && self.spots.is_on(SERVER_FIELD, at)
+        self.is_server_list_open() && self.spots.has(SERVER_FIELD, at)
     }
 
     pub fn server_list_bounds(&self) -> (Pixels, Point<Pixels>) {

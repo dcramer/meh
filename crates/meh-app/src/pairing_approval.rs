@@ -5,8 +5,7 @@ use crate::{
     shell::Shell,
     theme::look,
     toasts,
-    ui::{self, Ring as _, Weight},
-    ui_inspector::Named as _,
+    ui::{self, Weight},
 };
 use gpui_kit::{
     component::input::{InputEvent, InputState},
@@ -195,26 +194,14 @@ impl Shell {
             }
         };
         let not_now = letting.is_some().then(|| {
-            div()
-                .id("not-now")
-                .role(Role::Button)
-                .named("Close")
-                .tab_index(0)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(22.))
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(|style| style.bg(paper.raise_3))
-                .ring(paper.focus)
-                .child(ui::icon("x").size(px(14.)).text_color(paper.quiet))
-                .on_click(cx.listener(|shell, _, window, cx| {
+            toasts::close_button(&paper, "not-now", "Close").on_click(cx.listener(
+                |shell, _, window, cx| {
                     shell.letting_in = None;
                     shell.hub.update(cx, |hub, _| hub.approving = None);
                     shell.focus_main(window, cx);
                     cx.notify();
-                }))
+                },
+            ))
         });
         let head = div()
             .w_full()

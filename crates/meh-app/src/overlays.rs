@@ -31,30 +31,21 @@ use meh_client::skills::Usage;
 use meh_client::theme::Theme;
 use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
-use meh_link::{api::permissions::Question, client::ClientError, thread_search::score};
+use meh_link::{api::permissions::Question, thread_search::score};
 use meh_proto::{
     extension::ExtensionId, id::ThreadId, pr::display::Tone, profile::Harness, thread::State,
 };
-use std::{cmp::Reverse, pin::Pin, rc::Rc, time::Duration};
+use std::{cmp::Reverse, rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
-
-pub type Asks = Pin<Box<dyn Future<Output = Result<(), ClientError>>>>;
 
 pub type Starts = Box<dyn FnOnce(&mut Shell, usize, &mut Window, &mut Context<Shell>)>;
 
 pub enum Answer {
     Done,
     Not(String),
-    Waits(Wait),
     Does(Starts),
-}
-
-pub struct Wait {
-    pub on: Asks,
-    pub to: String,
-    pub then: Then,
 }
 
 impl Answer {
@@ -1113,20 +1104,6 @@ impl Shell {
                 dialog.confirmation.trouble = Some(why);
                 self.ask_again(dialog, window, cx);
             }
-            Answer::Waits(Wait { on, to, then }) => {
-                let opened = self.waits(dialog, window, cx);
-                self.ask_either(on, window, cx, move |shell, answer, window, cx| {
-                    let why = answer.err();
-                    let is_open = shell.closes(opened, why.as_deref(), window, cx);
-                    match why {
-                        None => then(shell, window, cx),
-                        Some(why) if !is_open => {
-                            shell.failed(format!("Couldn't {to}"), &why, cx);
-                        }
-                        Some(_) => {}
-                    }
-                });
-            }
             Answer::Does(starts) => {
                 let opened = self.waits(dialog, window, cx);
                 starts(self, opened, window, cx);
@@ -1148,7 +1125,7 @@ impl Shell {
         opened
     }
 
-    fn closes(
+    pub fn closes(
         &mut self,
         opened: usize,
         why_not: Option<&str>,
@@ -1401,7 +1378,7 @@ impl Shell {
                 if shell.is_over_server_field(event.position) {
                     return;
                 }
-                if !inside || !shell.spots.is_on("inside", event.position) {
+                if !inside || !shell.spots.has("inside", event.position) {
                     shell.dismiss(window, cx);
                 }
             }));
@@ -1603,12 +1580,7 @@ impl Shell {
                 .min_w_0()
                 .child(div().truncate().text_color(title).child(line.title.clone()))
                 .child(quick_open::render_said_in_a_row(said, &look))
-        } else if line.detail.is_empty() && !tall {
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(titled(line, cx).text_color(title))
-        } else if tall {
+        } else if tall || line.detail.is_empty() {
             div()
                 .flex_1()
                 .min_w_0()
