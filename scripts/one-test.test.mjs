@@ -73,3 +73,11 @@ test('a test an agent runs sees nothing of where that agent keeps its settings',
   const { stdout } = spawnSync(script('one-test.sh'), ['20', '2', 'sh', '-c', says], { env, encoding: 'utf8' });
   assert.equal(stdout, '\n');
 });
+
+test('a test works in its own folders, not in the repository of the git hook or rebase that runs it', () => {
+  const env = { ...process.env, GIT_COMMON_DIR: '/a/.git', GIT_DIR: '/a/.git', GIT_INDEX_FILE: '/a/index', GIT_PREFIX: 'b/', GIT_WORK_TREE: '/a' };
+  delete env.MEH_TESTS_GROUP;
+  const says = 'echo "${GIT_COMMON_DIR-}${GIT_DIR-}${GIT_INDEX_FILE-}${GIT_PREFIX-}${GIT_WORK_TREE-}"';
+  const { stdout } = spawnSync(script('one-test.sh'), ['20', '2', 'sh', '-c', says], { env, encoding: 'utf8' });
+  assert.equal(stdout, '\n');
+});

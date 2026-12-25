@@ -5,6 +5,7 @@ most=$1
 ends_within=$2
 shift 2
 unset CLAUDE_CONFIG_DIR CODEX_HOME ZDOTDIR BASH_ENV
+unset GIT_COMMON_DIR GIT_DIR GIT_INDEX_FILE GIT_PREFIX GIT_WORK_TREE
 [ -n "${MEH_TESTS_GROUP:-}" ] || exec "$@"
 
 group=$MEH_TESTS_GROUP/$$
