@@ -5939,6 +5939,7 @@ dependencies = [
  "base64 0.23.1",
  "flate2",
  "futures-core",
+ "markdown",
  "meh-bundle",
  "meh-link",
  "meh-pages",

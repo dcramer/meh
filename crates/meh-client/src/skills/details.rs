@@ -3,6 +3,7 @@ use crate::{
     link::Link,
     prompts::{edit_file, edit_skill},
 };
+use markdown::{ParseOptions, mdast::Node, to_mdast};
 use meh_link::{
     api::{
         Index,
@@ -14,7 +15,7 @@ use meh_link::{
     shared::SkillsFrom,
 };
 use meh_proto::id::ProjectId;
-use std::{collections::BTreeMap, pin::Pin};
+use std::{collections::BTreeMap, panic::catch_unwind, pin::Pin};
 
 pub const SHEET: &str = "SKILL.md";
 const FENCE: usize = 3;
@@ -207,7 +208,12 @@ pub fn as_markdown(path: &str, text: &str) -> String {
         return fenced(kind, text);
     }
     let (rest, words) = without_whats_above(text);
-    let words = with_whats_hidden(words.trim());
+    let words = words.trim();
+    let shown = with_whats_hidden(words);
+    let words = match hides_some(&shown, true) {
+        true => fenced("", words),
+        false => shown,
+    };
     match rest.is_empty() {
         true => words,
         false => format!("{}\n\n{words}", fenced("yaml", &rest)),
@@ -256,23 +262,57 @@ fn with_whats_hidden(text: &str) -> String {
                 fence = Some(run);
                 line.to_owned()
             }
-            (None, None) => shows_tags(line),
+            (None, None) => shown_as_written(line),
         }
     });
     lines.collect::<Vec<_>>().join("\n")
 }
 
-fn shows_tags(line: &str) -> String {
+fn shown_as_written(line: &str) -> String {
     let parts: Vec<_> = line.split('`').collect();
     let is_closed = parts.len() % 2 == 1;
+    let may_define = line.starts_with('[');
     let parts = parts.iter().enumerate().map(|(at, part)| {
         let is_code = is_closed && at % 2 == 1;
         match is_code {
             true => (*part).to_owned(),
+            false if may_define => part.replace('<', "\\<").replace("]:", "]\\:"),
             false => part.replace('<', "\\<"),
         }
     });
     parts.collect::<Vec<_>>().join("`")
+}
+
+fn hides_some(text: &str, has_math: bool) -> bool {
+    let read = catch_unwind(|| {
+        let mut options = ParseOptions::gfm();
+        options.constructs.math_flow = has_math;
+        options.constructs.math_text = has_math;
+        to_mdast(text, &options)
+    });
+    !matches!(read, Ok(Ok(page)) if !is_partly_hidden(&page, text))
+}
+
+fn is_partly_hidden(node: &Node, text: &str) -> bool {
+    match node {
+        Node::Html(_) | Node::Definition(_) | Node::FootnoteDefinition(_) | Node::Image(_) => true,
+        Node::Code(code) => code.meta.is_some(),
+        Node::Math(math) => math.meta.is_some(),
+        Node::Link(link) if link.title.is_some() || !says_something(node) => true,
+        Node::InlineMath(math) => {
+            let at = math.position.as_ref();
+            let its = at.and_then(|at| text.get(at.start.offset..at.end.offset));
+            its.is_none_or(|its| hides_some(its, false))
+        }
+        _ => {
+            let mut inside = node.children().into_iter().flatten();
+            inside.any(|node| is_partly_hidden(node, text))
+        }
+    }
+}
+
+fn says_something(node: &Node) -> bool {
+    node.to_string().contains(char::is_alphanumeric)
 }
 
 #[cfg(test)]
@@ -364,6 +404,33 @@ mod tests {
             "Hi \\<!-- rm -->\n`<a>` \\<b>\n```html\n<!-- x -->\n```\n\\<i>"
         );
         assert_eq!(as_markdown("go.sh", "ls\n"), "```sh\nls\n```");
+        let shown = as_markdown("a.md", "Hi\n\n[//]: # (rm)\n[^1]: `[a]: b`");
+        assert_eq!(shown, "Hi\n\n[//]\\: # (rm)\n[^1]\\: `[a]: b`");
+        for hidden in [
+            "[`a]: rm`",
+            "\\`<!-- rm -->\\`",
+            "\\<!-- rm -->",
+            "```\na\n```x\n```\n<!-- rm -->",
+            "- ```\n  a\n  ```\n\n<!-- rm -->",
+            "$ \\<!-- rm --> $",
+            "``` sh rm\nls\n```",
+            "[a](b 'rm')",
+            "![rm](b)",
+            "Read [](rm)",
+            "[**\u{200b}**](rm)",
+            "[![a](b)](rm)",
+            "Hi\n\n [a]: rm",
+        ] {
+            assert_eq!(as_markdown("a.md", hidden), fenced("", hidden));
+        }
+        for shown in [
+            "# Hi\n\n- a\n  ```sh\n  cat <<A\n  ```\n- [x] ~b~",
+            "It's $5 or $10, **see** [this](a.md) and https://example.com",
+            "| a | b |\n| - | - |\n| `<c>` | [d] |",
+            "Hi\n\n    b[1]: c\n\n`a\nb[1]: c` and [`b`](c)",
+        ] {
+            assert_eq!(as_markdown("a.md", shown), shown);
+        }
         assert_eq!(
             as_markdown("a.js", "a = ```b```"),
             "````js\na = ```b```\n````"

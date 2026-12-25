@@ -102,6 +102,10 @@ impl Shell {
         self.list_focus.focus(window, cx);
         let opened = self.next_opened();
         let asked = of.reads(&link);
+        let asked = cx.background_spawn(async move {
+            let whole = asked.await?;
+            Ok((as_markdown(SHEET, &whole.sheet), whole))
+        });
         let listed = of.listed(&self.hub.read(cx).index);
         let asks = listed.and_then(|(its, id)| Asks::about(its.is.skill(id)?));
         let asks = asks.or_else(|| once_its_on.is_some().then_some(Asks::TurnOn));
@@ -123,9 +127,8 @@ impl Shell {
                 return;
             };
             match read {
-                Ok(whole) => {
-                    let text = as_markdown(SHEET, &whole.sheet).into();
-                    dialog.texts.insert(SHEET.to_owned(), Ok(text));
+                Ok((text, whole)) => {
+                    dialog.texts.insert(SHEET.to_owned(), Ok(text.into()));
                     dialog.whole = Some(whole);
                 }
                 Err(why) => {
@@ -159,10 +162,14 @@ impl Shell {
         dialog.texts.remove(path);
         let asked = dialog.of.reads_file(&link, &whole.sum, path);
         let (opened, path) = (dialog.opened, path.to_owned());
+        let its = path.clone();
+        let asked = cx.background_spawn(async move {
+            let file = asked.await?;
+            Ok(as_markdown(&its, &file.text))
+        });
         self.ask_either(asked, window, cx, move |shell, read, _, _| {
             if let Some(dialog) = shell.skill_dialog(opened) {
-                let read = read.map(|file| as_markdown(&path, &file.text).into());
-                dialog.texts.insert(path, read);
+                dialog.texts.insert(path, read.map(SharedString::from));
             }
         });
     }
