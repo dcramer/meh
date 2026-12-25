@@ -1,10 +1,11 @@
 pub mod adding;
 
-use crate::keys;
+use crate::{keys, usage::windows};
 use meh_client::{
     agents::{self, Act, Behind},
     compose, devices,
-    harness::{PaidBy, agent_icon},
+    harness::{PaidBy, agent_icon, limits_seen_elsewhere},
+    limits,
     paying::{self, KeyFrom},
     provider_keys, sign_ins,
     system::{System, device_icon},
@@ -146,13 +147,6 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         Some(provider) => keys::icon(state, provider),
         None => agent_icon(profile.harness),
     };
-    let limits_about = if profile.account.provider().is_some() || state.pays_per_use(profile) {
-        None
-    } else if let Some(elsewhere) = meh_client::harness::limits_seen_elsewhere(&profile.account) {
-        Some(format!("{} doesn't tell meh what's left.", elsewhere.on))
-    } else {
-        Some("Shown after its first reply.".to_owned())
-    };
     let is_its_agents = key.is_none();
     let agent_update = is_its_agents.then(|| agent_update_view(index, profile.harness, now));
     let has_update = is_its_agents && agents::mark(index, profile.harness, now).is_some();
@@ -179,10 +173,23 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         },
         "devices": devices,
         "remove_summary": remove_summary(index, id, profile),
-        "limits_about": limits_about,
+        "limits": limits_of(index, id, profile, now),
         "agent_update": agent_update.flatten(),
         "has_update": has_update,
     })
+}
+
+fn limits_of(index: &Index, id: ProfileId, profile: &Profile, now: u64) -> Option<Value> {
+    if profile.account.provider().is_some() || index.state.pays_per_use(profile) {
+        return None;
+    }
+    let windows = windows(&limits::limits(index, id, &[], now));
+    let about = match limits_seen_elsewhere(&profile.account) {
+        Some(elsewhere) => format!("{} doesn't tell meh what's left.", elsewhere.on),
+        None => "Shown after its first reply.".to_owned(),
+    };
+    let note = windows.is_empty().then_some(about);
+    Some(json!({"windows": windows, "note": note}))
 }
 
 fn agent_update_view(index: &Index, of: Harness, now: u64) -> Option<Value> {
@@ -326,7 +333,7 @@ fn remove_summary(index: &Index, id: ProfileId, profile: &Profile) -> String {
 mod tests {
     use super::*;
     use meh_link::{api::WorkerInfo, habitat::Sandboxes, keys::DeviceKey, shared::Device};
-    use meh_proto::extension::Kept;
+    use meh_proto::{extension::Kept, quota::Reading};
     use std::collections::BTreeSet;
 
     #[test]
@@ -415,6 +422,39 @@ mod tests {
             email: None,
         };
         assert_eq!(signs_in_on(&index), json!(workstation), "any will do");
+    }
+
+    #[test]
+    fn a_subscriptions_limits_show_once_it_has_replied() {
+        let mut index = Index::default();
+        let id = ProfileId::made_at(1);
+        let account = Account::Subscription {
+            email: None,
+            plan: None,
+            organization: None,
+        };
+        let profile = Profile {
+            name: "Claude".into(),
+            harness: Harness::ClaudeCode,
+            account,
+            group: None,
+        };
+        index.state.profiles.insert(id, profile);
+        let limits = |index: &Index| list(index)[0]["limits"].clone();
+        let before = json!({"windows": [], "note": "Shown after its first reply."});
+        assert_eq!(limits(&index), before);
+
+        let reading = Reading {
+            name: None,
+            limit: String::new(),
+            window: "weekly".into(),
+            used_percent: 38.0,
+            resets_at_ms: None,
+            as_of_ms: meh_client::now_ms(),
+        };
+        index.quotas.insert(id, vec![reading]);
+        let window = json!({"name": "Weekly", "left": 62.0, "low": false, "resets": ""});
+        assert_eq!(limits(&index), json!({"windows": [window], "note": null}));
     }
 
     #[test]

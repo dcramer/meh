@@ -204,7 +204,7 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let signInMethod: String?
     let devices: [ProfileDevice]
     let removeSummary: String
-    let limitsAbout: String?
+    let limits: ProfileLimits?
     let agentUpdate: AgentUpdateInfo?
     let hasUpdate: Bool?
 }

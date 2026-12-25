@@ -66,7 +66,7 @@ struct KeyModels: Codable, Equatable, Sendable {
     let families: [ModelFamily]
 }
 
-struct KeyLimits: Codable, Equatable, Sendable {
+struct ProfileLimits: Codable, Equatable, Sendable {
     let windows: [Usage.Window]
     let note: String?
 }
@@ -75,7 +75,7 @@ struct KeyPage: Codable, Equatable, Sendable {
     let key: String
     let credit: String?
     let addCredit: String?
-    let limits: KeyLimits?
+    let limits: ProfileLimits?
     let agents: [KeyAgent]
     let on: String
     let needsAModel: Bool
@@ -118,21 +118,7 @@ struct KeySections: View {
                         }
                     }
                 }
-                if let limits = page.limits {
-                    RowGroup(title: "Limits") {
-                        Panel {
-                            Group {
-                                if let note = limits.note {
-                                    Text(note).font(.control).foregroundStyle(look.quiet)
-                                } else {
-                                    Meters(windows: limits.windows)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
-                        }
-                    }
-                }
+                if let limits = page.limits { LimitsGroup(limits: limits) }
                 if gateway.manages {
                     RowGroup(title: "Agents that may use it") {
                         ForEach(page.agents) { agent in
@@ -191,6 +177,30 @@ struct KeySections: View {
                 let says = stops["says"] as? String
             else { return }
             turningOff = TurningOff(agent: agent, asks: asks, says: says)
+        }
+    }
+}
+
+struct LimitsGroup: View {
+    let limits: ProfileLimits
+    @Environment(\.look) private var look
+
+    var body: some View {
+        RowGroup(title: "Limits") {
+            Panel {
+                Group {
+                    if let note = limits.note {
+                        Text(note)
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Meters(windows: limits.windows)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+            }
         }
     }
 }

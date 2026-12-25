@@ -67,16 +67,7 @@ internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String
             }
         }
     }
-    page.obj("limits")?.let { limits ->
-        RowGroup("Limits") {
-            Panel {
-                Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    if (limits.isNull("note")) Meters(limits.rows("windows"))
-                    else Text(limits.str("note"), style = Type.control, color = look.quiet)
-                }
-            }
-        }
-    }
+    page.obj("limits")?.let { LimitsGroup(it) }
     if (!gateway.manages) return
     RowGroup("Agents that may use it") {
         for (agent in page.rows("agents")) {
@@ -92,6 +83,18 @@ internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String
     }
     if (picking) Sheet({ picking = false }, large = true) {
         ModelsPage(gateway, key, name) { picking = false }
+    }
+}
+
+@Composable
+internal fun LimitsGroup(limits: JSONObject) {
+    RowGroup("Limits") {
+        Panel {
+            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                if (limits.isNull("note")) Meters(limits.rows("windows"))
+                else Text(limits.str("note"), style = Type.control, color = LocalLook.current.quiet)
+            }
+        }
     }
 }
 

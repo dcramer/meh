@@ -169,11 +169,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
         }
         if (key != null) KeySections(gateway, key, name)
         if (gateway.manages) GroupPicker(gateway, profile.str("group"), { dialog = "group" }, ::group)
-        if (!profile.isNull("limits_about")) {
-            RowGroup("Limits") {
-                Panel { Text(profile.str("limits_about"), style = Type.control, color = look.quiet) }
-            }
-        }
+        profile.obj("limits")?.let { LimitsGroup(it) }
         profile.obj("agent_update")?.let { update ->
             val act = update.str("act")
             val behind = update.rows("behind")

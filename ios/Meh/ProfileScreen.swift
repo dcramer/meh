@@ -155,16 +155,7 @@ struct ProfileScreen: View {
                                 }
                             }
                         }
-                        if let about = profile.limitsAbout {
-                            RowGroup(title: "Limits") {
-                                Panel {
-                                    Text(about)
-                                        .font(.control)
-                                        .foregroundStyle(look.quiet)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
+                        if let limits = profile.limits { LimitsGroup(limits: limits) }
                         if let update = profile.agentUpdate {
                             RowGroup(title: update.name) {
                                 Panel {
