@@ -10,7 +10,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     var wantedSignIn: String?
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var asked = false
-    @ObservationIgnored private var kinds: [String: [String]] = [:]
+    @ObservationIgnored private var kinds: [String: (at: Date, choices: [String])] = [:]
     @ObservationIgnored private var opensToAnswer = true
     @ObservationIgnored private var reconciling: Task<Void, Never>?
 
@@ -19,19 +19,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     func start(gateway: Gateway) {
         self.gateway = gateway
         watch(gateway)
-        recallChoices()
-    }
-
-    private func recallChoices() {
-        UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable [weak self] delivered in
-            let asking = delivered.map(\.request.content).filter { !$0.categoryIdentifier.isEmpty }
-            let choices = asking.map { ($0.categoryIdentifier, $0.userInfo["choices"] as? [String] ?? []) }
-            Task { @MainActor [weak self] in
-                guard let self, !choices.isEmpty else { return }
-                kinds.merge(choices) { newest, _ in newest }
-                offerAnswers()
-            }
-        }
+        Task { await offerAnswers() }
     }
 
     private func watch(_ gateway: Gateway) {
@@ -83,12 +71,19 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     private func followLock() {
         guard let gateway, gateway.lock.mayBeOn != opensToAnswer else { return }
         opensToAnswer = gateway.lock.mayBeOn
-        offerAnswers()
+        Task { await offerAnswers() }
     }
 
-    private func offerAnswers() {
-        let all = kinds.map { kind, choices in
-            PushCategories.question(identifier: kind, choices: choices, opensToAnswer: opensToAnswer)
+    private func offerAnswers() async {
+        for one in await UNUserNotificationCenter.current().deliveredNotifications() {
+            let content = one.request.content
+            let kind = content.categoryIdentifier
+            guard !kind.isEmpty, one.date > kinds[kind]?.at ?? .distantPast else { continue }
+            kinds[kind] = (at: one.date, choices: content.userInfo["choices"] as? [String] ?? [])
+        }
+        guard !kinds.isEmpty else { return }
+        let all = kinds.map { kind, asked in
+            PushCategories.question(identifier: kind, choices: asked.choices, opensToAnswer: opensToAnswer)
         }
         UNUserNotificationCenter.current().setNotificationCategories(Set(all))
     }
@@ -137,14 +132,17 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         content.sound = .default
         if let question = alert.question {
             let kind = "question-\(thread)"
-            kinds[kind] = alert.choices
-            offerAnswers()
+            kinds[kind] = (at: .now, choices: alert.choices)
             content.categoryIdentifier = kind
             content.userInfo["choices"] = alert.choices
             content.userInfo["question"] = question
         }
         let id = "\(thread) \(alert.why) \(alert.text.hashValue)"
-        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        Task {
+            await offerAnswers()
+            try? await center.add(request)
+        }
     }
 
     func userNotificationCenter(
