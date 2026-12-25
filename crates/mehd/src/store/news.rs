@@ -135,6 +135,9 @@ fn what_it_needs(summary: &Summary, asks: Option<&Asks>, why: &[EventKind]) -> O
     if summary.pause().is_some() {
         return Some("It was interrupted, and goes on once someone writes to it.".to_owned());
     }
+    if let Some(stuck) = summary.stuck() {
+        return Some(format!("It's stuck on its goal: {}", stuck.words()));
+    }
     let waits = why.iter().any(says_it_waits);
     waits.then(|| what_holds(summary.waits_for_you))
 }

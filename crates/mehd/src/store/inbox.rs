@@ -44,6 +44,9 @@ pub enum Body {
     WaitCancelled {
         text: String,
     },
+    Goal {
+        text: String,
+    },
     Message {
         message: MessageId,
         content: Vec<Block>,
@@ -169,6 +172,8 @@ pub enum ItemChange {
 
 pub const GO_ON: &str = "go-on";
 pub const PAST: &str = "past";
+pub const GOAL: &str = "goal";
+pub const GOAL_TURN: &str = "goal-turn";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Letter {
@@ -260,11 +265,54 @@ fn whats_coming(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<
         let item = Item::read(row?).map(|item| item.known(&summary.waits));
         items.extend(item.ok());
     }
-    if items.is_empty() {
+    if items.is_empty() && !meh_thread::goes_on_for_its_goal(summary, false) {
         return Ok(Coming::Nothing);
     }
-    let hold = hold_after_the_stop(db, thread, read_local(db, thread)?, &items)?;
-    Ok(coming(&items, hold.why(), hold.next_turn_is_free))
+    let local = read_local(db, thread)?;
+    let for_its_goal = goes_on_for_its_goal(db, thread, summary, &local, &items)?;
+    if items.is_empty() && !for_its_goal {
+        return Ok(Coming::Nothing);
+    }
+    let hold = hold_after_the_stop(db, thread, local, &items)?;
+    let is_free = hold.next_turn_is_free;
+    Ok(coming(&items, hold.why(), is_free, for_its_goal))
+}
+
+fn goes_on_for_its_goal(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &Summary,
+    local: &Local,
+    waiting: &[meh_thread::Item],
+) -> Result<bool> {
+    let was_just_changed = waiting.iter().any(meh_thread::Item::changes_its_goal);
+    let holds_a_question = local.unshown.is_some() || local.unshown_secret.is_some();
+    let goes_on = meh_thread::goes_on_for_its_goal(summary, was_just_changed) && !holds_a_question;
+    Ok(goes_on && !holds_any(db, thread)?)
+}
+
+fn holds_any(db: &Connection, thread: ThreadId) -> Result<bool> {
+    let held = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND state = 'held')";
+    let mut query = db.prepare_cached(held)?;
+    Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
+}
+
+fn withdraw_what_was_of_a_goal(db: &Connection, thread: &str) -> Result<()> {
+    db.execute(
+        "UPDATE inbox SET state = 'withdrawn', body = NULL
+         WHERE thread = ?1 AND id GLOB ?2 AND state = 'waiting'",
+        [thread, &format!("{GOAL_TURN}:*")],
+    )?;
+    db.execute(
+        "UPDATE inbox SET state = 'withdrawn', body = NULL
+         WHERE thread = ?1 AND id GLOB ?2 AND state = 'waiting' AND EXISTS (
+             SELECT 1 FROM events WHERE events.thread = inbox.thread AND seq > inbox.event
+             AND body ->> '$.kind' IN ('goal_set', 'goal_edited', 'goal_resumed', 'goal_stuck',
+                 'goal_over', 'archived')
+         )",
+        [thread, &format!("{GOAL}:*")],
+    )?;
+    Ok(())
 }
 
 fn hold_after_the_stop(
@@ -509,6 +557,7 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
                  )",
                 params![own, handover, is_doubtful],
             )?;
+            withdraw_what_was_of_a_goal(db, &own)?;
         }
         ItemChange::TheseComeBack { ids, is_doubtful } => {
             for id in ids {
@@ -518,6 +567,7 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
                     params![own, id, is_doubtful],
                 )?;
             }
+            withdraw_what_was_of_a_goal(db, &own)?;
         }
         ItemChange::Refuse(id) => {
             db.execute(
@@ -654,9 +704,26 @@ impl Store {
     }
 
     pub fn holds_any(&self, thread: ThreadId) -> Result<bool> {
-        let held = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND state = 'held')";
-        let its = [thread.to_string()];
-        Ok(self.db.query_row(held, its, |row| row.get(0))?)
+        holds_any(&self.db, thread)
+    }
+
+    pub fn goes_on_for_its_goal(
+        &self,
+        thread: ThreadId,
+        summary: &Summary,
+        local: &Local,
+        waiting: &[meh_thread::Item],
+    ) -> Result<bool> {
+        goes_on_for_its_goal(&self.db, thread, summary, local, waiting)
+    }
+
+    pub fn had_the_goal(&self, thread: ThreadId, id: MessageId) -> Result<bool> {
+        let had = "SELECT EXISTS (
+             SELECT 1 FROM events WHERE thread = ?1 AND body ->> '$.kind' = 'goal_set'
+             AND body ->> '$.id' = ?2
+         )";
+        let its = [thread.to_string(), id.to_string()];
+        Ok(self.db.query_row(had, its, |row| row.get(0))?)
     }
 
     pub fn knows(&self, thread: ThreadId, message: Option<MessageId>) -> Result<bool> {
@@ -931,6 +998,7 @@ impl Item {
                 is_awaited: waits.iter().any(|wait| wait.is_for(finished.thread)),
             },
             Body::GoOn { .. } => What::GoOn,
+            Body::Goal { .. } => What::Goal,
             Body::Lost { .. } => What::Lost,
             Body::Past { .. } => What::Past,
             Body::WaitOver { .. }

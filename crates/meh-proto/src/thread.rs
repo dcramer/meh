@@ -18,7 +18,8 @@ use crate::{
     },
     extension::Notes,
     gist,
-    id::{ProfileId, QuestionId, SecretRequestId, ThreadId},
+    goal::{Goal, GoalEnd, Stuck},
+    id::{MessageId, ProfileId, QuestionId, SecretRequestId, ThreadId},
     pr::PrId,
     readable::in_an_app,
     remote::is_on_github,
@@ -166,6 +167,8 @@ pub struct Summary {
     pub notes: Notes,
     #[serde(default, skip_serializing_if = "Pace::is_plain")]
     pub pace: Pace,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<Goal>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +256,7 @@ impl Summary {
             unread_because: None,
             shown_unread: None,
             pace: Pace::default(),
+            goal: None,
         })
     }
 
@@ -276,6 +280,9 @@ impl Summary {
             EventKind::TurnStarted => {
                 self.running = true;
                 self.blocked = false;
+                if let Some(goal) = &mut self.goal {
+                    goal.turns = goal.turns.saturating_add(1);
+                }
                 (self.due, self.goes_on) = (false, false);
                 self.failed = false;
                 self.go_on();
@@ -314,6 +321,7 @@ impl Summary {
                 self.stop_waiting();
                 if from.is_none() {
                     self.read();
+                    self.goes_on_with_its_goal();
                 }
             }
             EventKind::QuestionWithdrawn { id, dismissed, .. } if self.question == Some(*id) => {
@@ -333,6 +341,7 @@ impl Summary {
             {
                 self.stop_waiting();
                 self.read();
+                self.goes_on_with_its_goal();
             }
             EventKind::SecretWithdrawn { id, .. } if self.needs_the_secret(*id) => {
                 self.stop_waiting();
@@ -423,6 +432,7 @@ impl Summary {
                 self.read();
                 self.background.clear();
                 self.trying = None;
+                self.goal = None;
             }
             EventKind::Delivered { .. }
             | EventKind::MessageRemoved { .. }
@@ -432,6 +442,39 @@ impl Summary {
             } => self.due = false,
             EventKind::Waiting(wait) => self.waits.push(wait.clone()),
             EventKind::WaitOver { id, .. } => self.waits.retain(|wait| wait.id != *id),
+            EventKind::GoalSet { id, text } => {
+                self.goal = Some(Goal {
+                    turns: u32::from(self.running),
+                    ..Goal::new(*id, text.clone(), event.at_ms)
+                });
+            }
+            EventKind::GoalEdited { id, text } => {
+                if let Some(goal) = self.goal.as_mut().filter(|goal| goal.id == *id) {
+                    goal.text.clone_from(text);
+                    goal.edits += 1;
+                    goal.stuck = None;
+                    self.read();
+                }
+            }
+            EventKind::GoalResumed { id } if self.has_the_goal(*id) => {
+                self.goes_on_with_its_goal();
+                self.read();
+            }
+            EventKind::GoalStuck { id, why, note } => {
+                if let Some(goal) = self.goal.as_mut().filter(|goal| goal.id == *id) {
+                    goal.stuck = Some(Stuck {
+                        why: *why,
+                        note: note.clone(),
+                        since_ms: event.at_ms,
+                    });
+                }
+            }
+            EventKind::GoalOver { id, end, .. } if self.has_the_goal(*id) => {
+                self.goal = None;
+                if *end == GoalEnd::Cleared {
+                    self.read();
+                }
+            }
             EventKind::WakeUps { wake_ups } => self.wake_ups.clone_from(wake_ups),
             EventKind::Background { tasks } => self.runs_behind(tasks, event.at_ms),
             EventKind::Restored => {
@@ -443,6 +486,7 @@ impl Summary {
                 self.restore();
                 if device.is_some() {
                     self.read();
+                    self.goes_on_with_its_goal();
                 }
                 self.due = true;
                 if device.is_some() && !queued {
@@ -591,6 +635,20 @@ impl Summary {
 
     pub fn needs_the_secret(&self, id: SecretRequestId) -> bool {
         self.secret.as_ref().is_some_and(|secret| secret.id == id)
+    }
+
+    pub fn has_the_goal(&self, id: MessageId) -> bool {
+        self.goal.as_ref().is_some_and(|goal| goal.id == id)
+    }
+
+    fn goes_on_with_its_goal(&mut self) {
+        if let Some(goal) = &mut self.goal {
+            goal.stuck = None;
+        }
+    }
+
+    pub fn stuck(&self) -> Option<&Stuck> {
+        self.goal.as_ref()?.stuck.as_ref()
     }
 
     fn stop_waiting(&mut self) {

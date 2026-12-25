@@ -157,6 +157,9 @@ impl Outpost {
                 worker.move_before(thread, message, before).await
             }
             ThreadCommand::CancelWait { wait } => worker.cancel_wait(thread, wait).await,
+            goal @ (ThreadCommand::EditGoal { .. }
+            | ThreadCommand::ResumeGoal { .. }
+            | ThreadCommand::ClearGoal { .. }) => worker.change_goal(thread, goal).await,
             ThreadCommand::StopTask { task } => worker.stop_task(thread, task).await,
             ThreadCommand::Stop if device.is_none() => worker.stop_turn_for_a_thread(thread).await,
             ThreadCommand::Stop => worker.stop_turn(thread).await,

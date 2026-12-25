@@ -5,6 +5,7 @@ pub mod event;
 pub mod extension;
 pub mod folder;
 pub mod gist;
+pub mod goal;
 pub mod hlc;
 pub mod id;
 pub mod json_lines;

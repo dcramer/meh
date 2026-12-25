@@ -1,8 +1,8 @@
 use super::{
     delivering,
     sending::{
-        Passed, describes, hears_once, long_enough_for, may_get, passes_if_its_there,
-        passes_once_its_back,
+        Passed, describes, hears_once, long_enough_for, may_get, may_get_a_goal,
+        passes_if_its_there, passes_once_its_back,
     },
 };
 use crate::{
@@ -105,6 +105,7 @@ fn places(
                 agent_is_on(&view, Some(device), start.profile)?;
             }
             may_get(index, device, parcel.as_ref())?;
+            may_get_a_goal(index, device, &start.content, start.sender.as_ref())?;
             (device, habitat_on(device))
         }
         None => {
@@ -118,6 +119,7 @@ fn places(
             let device = picked.map_err(Failure::from)?;
             let habitat = habitat_on(device);
             may_get(index, device, parcel.as_ref())?;
+            may_get_a_goal(index, device, &start.content, start.sender.as_ref())?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 threads::goes_to(step, start.id, device, (start.parent, habitat))?;
                 threads::start_goes(step, start.id, device, start.message)

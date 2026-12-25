@@ -13,15 +13,15 @@ use crate::{
         },
     },
     now_ms,
-    refuses::ThreadRefuses,
+    refuses::{ThreadRefuses, is_a_goal},
 };
 use meh_link::{
     answer::Failure,
     api::{
         ThreadCommand, agents, order,
         threads::{
-            AsksAThread as _, CancelWait, ChooseModel, DismissQuestion, DontResume, KeepNote,
-            MarkUnread, PinThread, RenameThread,
+            AsksAThread as _, CancelWait, ChooseModel, ClearGoal, DismissQuestion, DontResume,
+            EditGoal, KeepNote, MarkUnread, PinThread, RenameThread, ResumeGoal,
         },
         work::Kind,
     },
@@ -112,6 +112,19 @@ pub async fn mark_unread(gateway: Gateway, caller: Caller, asked: MarkUnread) ->
 }
 
 pub async fn cancel_wait(gateway: Gateway, caller: Caller, asked: CancelWait) -> Result<()> {
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn edit_goal(gateway: Gateway, caller: Caller, asked: EditGoal) -> Result<()> {
+    is_a_goal(&asked.text).map_err(Failure::from)?;
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn resume_goal(gateway: Gateway, caller: Caller, asked: ResumeGoal) -> Result<()> {
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn clear_goal(gateway: Gateway, caller: Caller, asked: ClearGoal) -> Result<()> {
     changes(gateway, caller, asked.thread, asked.command()).await
 }
 

@@ -40,7 +40,8 @@ use meh_proto::{
     thread::{ApplyError, Summary},
 };
 use meh_thread::{
-    Approval, Edits, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Tries, Withdraws,
+    Approval, Edits, GoalTurns, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Tries,
+    Withdraws,
 };
 use output::{Output, Printed, Stays, letting_go::LettingGo, moving, that_stayed};
 pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
@@ -115,7 +116,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 const WAITS: Duration = Duration::from_secs(5);
 const QUERIES_KEPT_READY: usize = 128;
 
-pub const STEPS: [Step; 52] = [
+pub const STEPS: [Step; 53] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -206,6 +207,18 @@ pub const STEPS: [Step; 52] = [
     Step::Sql(tidying::EXPIRED),
     Step::Sql(pull_requests::SEVERAL),
     Step::Sql(pull_requests::FIXING),
+    Step::Saves(&[
+        "Body: goal",
+        "GoalEnd: cleared",
+        "GoalEnd: dropped",
+        "GoalEnd: met",
+        "GoalEnd: unknown",
+        "StuckBy: blocked",
+        "StuckBy: failed",
+        "StuckBy: no_progress",
+        "StuckBy: turn_limit",
+        "StuckBy: unknown",
+    ]),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "
@@ -278,6 +291,8 @@ pub struct Local {
     pub names_its_branch: bool,
     #[serde(default)]
     pub wakes: u32,
+    #[serde(default, skip_serializing_if = "GoalTurns::is_plain")]
+    pub goal_turns: GoalTurns,
     #[serde(default, skip_serializing_if = "Tries::is_empty")]
     pub tries: Tries,
     #[serde(default)]
@@ -309,6 +324,7 @@ pub struct Local {
 impl Local {
     pub fn is_free_again(&mut self) {
         self.wakes = 0;
+        self.goal_turns = GoalTurns::default();
         self.tries.clear();
     }
 

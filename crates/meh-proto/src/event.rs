@@ -1,6 +1,7 @@
 use crate::{
     brief::Brief,
     content::Block,
+    goal::{GoalEnd, StuckBy},
     id::{
         DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SecretRequestId, SuggestionId,
         THREAD_LINK, ThreadId, WaitId,
@@ -941,6 +942,29 @@ pub enum EventKind {
         nothing_for_you: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         goes_on: bool,
+    },
+    GoalSet {
+        id: MessageId,
+        text: String,
+    },
+    GoalEdited {
+        id: MessageId,
+        text: String,
+    },
+    GoalResumed {
+        id: MessageId,
+    },
+    GoalStuck {
+        id: MessageId,
+        why: StuckBy,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+    },
+    GoalOver {
+        id: MessageId,
+        end: GoalEnd,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
     },
     PrChanged {
         pr: PullRequest,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type PlacedStep, type Turn, awaited, isPending, isUnseen, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
-import type { Archived, Block, Event, EventKind, Made, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
+import type { Archived, Block, Event, EventKind, GoalEnd, Made, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
@@ -283,6 +283,16 @@ test("only a person's message during a turn makes the first answer to it as larg
 
 test("a turn with nothing but an answer has no work to show", () => {
   assert.deepEqual(work(turnsOf(you("a"), started, said("m"), finished).last!), []);
+});
+
+test("a goal's changes and its end are lines of their own", () => {
+  const goal = { id: "a" };
+  const over = (end: GoalEnd, note?: string): EventKind => ({ kind: "goal_over", ...goal, end, ...(note && { note }) });
+  const lines = (...events: EventKind[]) => turnsOf(you("a"), started, ...events).last!.items.flatMap((item) => (item.is === "note" ? [item.text] : []));
+  const set: EventKind = { kind: "goal_set", ...goal, text: "Tests pass" };
+  assert.deepEqual(lines(set, { kind: "goal_edited", ...goal, text: "All tests pass" }), ["You changed the goal."]);
+  assert.deepEqual(lines(set, over("met", "All 12 pass.")), ["Goal met. All 12 pass."]);
+  assert.deepEqual(lines(set, over("cleared")), ["You cleared the goal."]);
 });
 
 const begin = (thread: string): EventKind => ({ kind: "subthread_started", thread, title: `Title ${thread}` });

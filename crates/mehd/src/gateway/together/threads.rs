@@ -17,8 +17,8 @@ mod turned_off;
 pub use answering::answer_question;
 pub use archiving::{archive_thread, restore_thread, stays_open_at_the_gateway};
 pub use changing::{
-    cancel_wait, choose_model, dismiss_question, dont_resume, keep_note, mark_unread, pin_thread,
-    rename_thread,
+    cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
+    mark_unread, pin_thread, rename_thread, resume_goal,
 };
 pub use clicked::does_whats_clicked;
 pub use deleting::{delete_thread, delete_threads};
@@ -63,6 +63,9 @@ pub fn routes() -> Routes {
         .on(see_in_panel)
         .on(pin_thread)
         .on(cancel_wait)
+        .on(edit_goal)
+        .on(resume_goal)
+        .on(clear_goal)
         .on(dismiss_question)
         .on(dont_resume)
         .on(keep_note)

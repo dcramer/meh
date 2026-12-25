@@ -93,7 +93,14 @@ export const events: Event[] = [
   {"seq":90,"at_ms":1,"kind":"noted","by":"text"},
   {"seq":91,"at_ms":1,"kind":"skipped","last":1,"steps":1,"failed":1,"files":[{"path":"text","added":1,"removed":2}]},
   {"seq":92,"at_ms":1,"kind":"skipped","last":1,"steps":0,"failed":0},
-  {"seq":93,"at_ms":1,"kind":"unknown"},
+  {"seq":93,"at_ms":1,"kind":"goal_set","id":"00000000000000000000000001","text":"text"},
+  {"seq":94,"at_ms":1,"kind":"goal_edited","id":"00000000000000000000000001","text":"text"},
+  {"seq":95,"at_ms":1,"kind":"goal_resumed","id":"00000000000000000000000001"},
+  {"seq":96,"at_ms":1,"kind":"goal_stuck","id":"00000000000000000000000001","why":"blocked","note":"text"},
+  {"seq":97,"at_ms":1,"kind":"goal_stuck","id":"00000000000000000000000001","why":"blocked"},
+  {"seq":98,"at_ms":1,"kind":"goal_over","id":"00000000000000000000000001","end":"met","note":"text"},
+  {"seq":99,"at_ms":1,"kind":"goal_over","id":"00000000000000000000000001","end":"met"},
+  {"seq":100,"at_ms":1,"kind":"unknown"},
 ];
 
 export const told: Event[] = [

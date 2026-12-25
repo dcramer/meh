@@ -325,6 +325,7 @@ pub fn keeps_the_path(path: &str) -> [String; 2] {
 }
 
 const NO_PLUGINS: [&str; 2] = ["-c", "features.plugins=false"];
+const NO_GOALS_OF_ITS_OWN: [&str; 2] = ["-c", "features.goals=false"];
 const NO_SHELL_SETUP: [&str; 4] = [
     "-c",
     "allow_login_shell=false",
@@ -348,6 +349,7 @@ pub fn spawn(
 ) -> std::io::Result<Child> {
     let mut settings = meh.map(Meh::hooks).unwrap_or_default();
     settings.extend(NO_PLUGINS.map(str::to_owned));
+    settings.extend(NO_GOALS_OF_ITS_OWN.map(str::to_owned));
     if meh.is_some_and(|meh| shell::is_left_out_in(&meh.environment)) {
         settings.extend(NO_SHELL_SETUP.map(str::to_owned));
     }

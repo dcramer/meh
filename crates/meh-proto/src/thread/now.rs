@@ -14,6 +14,7 @@ pub struct Now {
 pub enum Need {
     SignIn,
     Answer,
+    Goal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +83,9 @@ impl Summary {
         let needs = match self.sign_in {
             _ if self.archived.is_some() => None,
             Some(_) => Some(Need::SignIn),
-            None => self.asks_something().then_some(Need::Answer),
+            None if self.asks_something() => Some(Need::Answer),
+            None if self.running || self.failed => None,
+            None => self.stuck().map(|_| Need::Goal),
         };
         Now {
             needs,

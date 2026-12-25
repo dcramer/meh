@@ -1,7 +1,7 @@
 use super::{Failure, Reads, Result, Store, StoreError, read_summary};
 use meh_link::api::TurnPage;
 use meh_proto::{
-    event::{CheckedOut, Event, EventKind, TurnEnd},
+    event::{CheckedOut, Event, EventKind, SETUP_STEP, TurnEnd},
     id::ThreadId,
     outline::{Skipped, Turn, outline},
 };
@@ -398,6 +398,16 @@ fn in_brief(events: Vec<Event>) -> Option<Turn> {
 }
 
 impl Store {
+    pub fn has_taken_a_step(&self, thread: ThreadId) -> Result<bool> {
+        let mut query = self.db.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE thread = ?1 AND seq > ?2
+             AND body ->> '$.kind' = 'step' AND body ->> '$.id' <> ?3)",
+        )?;
+        let since = last_finished(&self.db, thread)?;
+        let asked = params![thread.to_string(), since, SETUP_STEP];
+        Ok(query.query_row(asked, |row| row.get(0))?)
+    }
+
     pub fn this_turn(&self, thread: ThreadId) -> Result<Vec<Event>> {
         said_from(
             &self.db,

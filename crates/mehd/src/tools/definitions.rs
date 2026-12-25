@@ -508,6 +508,29 @@ pub const TOOLS: &[Tool] = &[
         before: &[renamed("notify")],
     },
     Tool {
+        name: "goal_update",
+        about: "Say that a goal the person set is met, or that you're stuck on it. Only for a goal \
+                that meh told you of by name: never make one up. While it's open, meh starts another \
+                turn each time yours ends.",
+        arguments: &[
+            text("goal", "The name meh gave it").required(),
+            argument(
+                "status",
+                Kind::OneOf(&["met", "blocked", "dropped"]),
+                "met only once you checked that all of it is true. blocked when only the person can \
+                 get you further. dropped only when they said to give it up",
+            )
+            .required(),
+            text(
+                "note",
+                "In a sentence or two, for the person: what proves it, what you need, or why it's \
+                 dropped",
+            )
+            .required(),
+        ],
+        before: &[],
+    },
+    Tool {
         name: "html_check",
         about: "See a page you wrote before html_show shows it: a picture at its real width and in \
                 the app's look, its height, and what went wrong. Only you see it. Never use a \

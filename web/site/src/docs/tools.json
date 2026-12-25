@@ -460,6 +460,35 @@
       ]
     },
     {
+      "name": "goal_update",
+      "about": "Say that a goal the person set is met, or that you're stuck on it. Only for a goal that meh told you of by name: never make one up. While it's open, meh starts another turn each time yours ends.",
+      "arguments": [
+        {
+          "name": "goal",
+          "kind": "string",
+          "required": true,
+          "about": "The name meh gave it"
+        },
+        {
+          "name": "status",
+          "kind": "enum",
+          "required": true,
+          "about": "met only once you checked that all of it is true. blocked when only the person can get you further. dropped only when they said to give it up",
+          "values": [
+            "met",
+            "blocked",
+            "dropped"
+          ]
+        },
+        {
+          "name": "note",
+          "kind": "string",
+          "required": true,
+          "about": "In a sentence or two, for the person: what proves it, what you need, or why it's dropped"
+        }
+      ]
+    },
+    {
       "name": "html_check",
       "about": "See a page you wrote before html_show shows it: a picture at its real width and in the app's look, its height, and what went wrong. Only you see it. Never use a server or a browser for that.",
       "arguments": [

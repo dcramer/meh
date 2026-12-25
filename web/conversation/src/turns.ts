@@ -1,4 +1,4 @@
-import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, Made, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
+import type { BackgroundTask, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isRunning, isSamePr, isUnseen, lastWords, lastingName, needsFix, standsAlone, withItsOwn } from "./items.ts";
 import { introduction } from "./words.ts";
 import { date } from "./time.ts";
@@ -48,6 +48,13 @@ const ARCHIVED: Record<string, string> = {
   empty: ", because it hadn't been used for a day",
   unused: ", because it hadn't been used for a while",
   with_parent: ", along with the thread that started it",
+};
+
+const GOAL_OVER: Record<GoalEnd, string> = {
+  met: "Goal met.",
+  dropped: "Goal dropped.",
+  cleared: "You cleared the goal.",
+  unknown: "The goal is over.",
 };
 
 type Of<K extends Item["is"]> = { turn: Turn; item: ItemOf<K> };
@@ -300,6 +307,12 @@ export class Turns {
         if (event.waits_for_you) this.#handToYou({ key, is: "yourTurn", text: event.text }, at, seq);
         else this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
         break;
+      case "goal_edited":
+        this.#say({ key, is: "note", text: "You changed the goal." }, at, this.#between(seq));
+        break;
+      case "goal_over":
+        this.#say({ key, is: "note", text: [GOAL_OVER[event.end], event.note].filter(Boolean).join(" ") }, at, this.#between(seq));
+        break;
       case "asked": {
         const { id, question, choices, pick } = event;
         this.#dropQuestions();
@@ -487,6 +500,9 @@ export class Turns {
       case "responded":
       case "checked_out":
       case "blocked":
+      case "goal_set":
+      case "goal_resumed":
+      case "goal_stuck":
       case "unknown":
         break;
       default:

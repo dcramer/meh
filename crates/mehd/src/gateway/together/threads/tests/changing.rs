@@ -2,21 +2,23 @@ use super::*;
 use crate::gateway::{
     Core, Keep, While,
     together::threads::{
-        cancel_wait, choose_model, dismiss_question, dont_resume, keep_note, mark_unread,
-        pin_thread, rename_thread,
+        cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
+        mark_unread, pin_thread, rename_thread, resume_goal,
     },
 };
 use meh_link::api::{
     WorkerCommand,
     extensions::SetsUp,
     threads::{
-        CancelWait, ChooseModel, DismissQuestion, DontResume, KeepNote, PinThread, RenameThread,
+        CancelWait, ChooseModel, ClearGoal, DismissQuestion, DontResume, EditGoal, KeepNote,
+        PinThread, RenameThread, ResumeGoal,
     },
 };
 use meh_proto::{
     event::{Awaited, Wait},
+    goal::{Goal, StuckBy},
     hlc::Stamp,
-    id::{QuestionId, WaitId},
+    id::{MessageId, QuestionId, WaitId},
 };
 use meh_testing::Pretend as _;
 
@@ -280,6 +282,131 @@ async fn a_question_dismissed_while_its_device_is_off_is_gone_at_once_and_told_b
     home.near
         .is_asked(is_told(say(*WRITTEN, Some(its[0].1.seq))))
         .await;
+}
+
+#[tokio::test]
+async fn a_goal_changed_and_cleared_while_its_device_is_off_is_only_cleared_before_a_message() {
+    let mut home = Home::new();
+    let thread = home.start.id;
+    let [goal, older] = [5, 4].map(MessageId::made_at);
+    let mut stuck = home.its();
+    for kind in [
+        EventKind::GoalSet {
+            id: goal,
+            text: "Tests pass".into(),
+        },
+        EventKind::GoalStuck {
+            id: goal,
+            why: StuckBy::Blocked,
+            note: "It needs a key.".into(),
+        },
+    ] {
+        let (seq, at_ms) = (stuck.seq + 1, 1);
+        stuck.apply(&Event { seq, at_ms, kind }).unwrap();
+    }
+    let its = [(thread, stuck)];
+    home.has(&home.near, &its);
+    home.works();
+    home.is_off();
+    let edits = |text: &str| {
+        let text = text.into();
+        let asked = EditGoal { thread, goal, text };
+        at_once(edit_goal(home.gateway.clone(), home.someone(), asked))
+    };
+    let clears = |goal| {
+        let asked = ClearGoal { thread, goal };
+        at_once(clear_goal(home.gateway.clone(), home.someone(), asked))
+    };
+    let shown = || home.listed().summary.goal;
+    edits(&"x".repeat(Goal::LONGEST + 1)).unwrap_err();
+    let asked = ResumeGoal { thread, goal };
+    at_once(resume_goal(home.gateway.clone(), home.someone(), asked)).unwrap();
+    edits("All tests pass").unwrap();
+    let now = shown().unwrap();
+    assert_eq!((&*now.text, now.stuck), ("All tests pass", None));
+    clears(older).unwrap();
+    assert!(shown().is_some(), "a late clear is for the goal it names");
+    clears(goal).unwrap();
+    assert_eq!(shown(), None);
+    soon(home.writes(None)).await.unwrap();
+    home.comes_back_with(&its);
+    assert_eq!(home.listed().summary.goal, None, "its device doesn't know");
+    let order = home
+        .near
+        .is_asked(is_told(ThreadCommand::ClearGoal { goal }))
+        .await;
+    let is_other = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Send { .. } | ThreadCommand::EditGoal { .. } | ThreadCommand::ResumeGoal { .. })));
+    meh_testing::comes_to_rest().await;
+    assert!(home.near.wasnt_asked(is_other));
+    home.near.answers(&home.gateway, order, &Value::Null);
+    home.near
+        .is_asked(is_told(say(*WRITTEN, Some(its[0].1.seq))))
+        .await;
+}
+
+#[tokio::test]
+async fn a_device_that_keeps_no_goals_never_gets_the_command() {
+    let mut home = Home::new();
+    home.is_older = true;
+    home.says_hello(&home.near, true);
+    home.has(&home.near, &[(home.start.id, home.its())]);
+    home.works();
+    let says = |text: &str| {
+        let asked = SendMessage {
+            thread: home.start.id,
+            id: MessageId::made_at(7),
+            content: vec![Block::text(text)],
+            seen: None,
+        };
+        send_message(home.gateway.clone(), home.someone(), asked)
+    };
+    let edits = || {
+        let asked = EditMessage {
+            thread: home.start.id,
+            message: MessageId::made_at(7),
+            content: vec![Block::text("/goal All tests pass")],
+            edit: None,
+        };
+        edit_message(home.gateway.clone(), home.someone(), asked)
+    };
+    for refused in [at_once(says("/goal All tests pass")), at_once(edits())] {
+        let Err(GatewayError::Worker(why)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(why.kind, FailureKind::TooOld);
+    }
+    assert!(
+        home.near
+            .wasnt_asked(|what| matches!(what, What::Thread(_)))
+    );
+}
+
+#[tokio::test]
+async fn a_device_that_went_back_to_keeping_no_goals_still_gets_messages() {
+    let mut home = Home::new();
+    let (thread, goal) = (home.start.id, MessageId::made_at(5));
+    home.is_older = true;
+    home.says_hello(&home.near, true);
+    let mut its = home.its();
+    let (seq, text) = (its.seq + 1, "Tests pass".to_owned());
+    let kind = EventKind::GoalSet { id: goal, text };
+    its.apply(&Event {
+        seq,
+        at_ms: 1,
+        kind,
+    })
+    .unwrap();
+    home.has(&home.near, &[(thread, its.clone())]);
+    home.works();
+    home.is_off();
+    let asked = ClearGoal { thread, goal };
+    at_once(clear_goal(home.gateway.clone(), home.someone(), asked)).unwrap();
+    soon(home.writes(None)).await.unwrap();
+    its.goal = None;
+    let its = [(thread, its)];
+    home.comes_back_with(&its);
+    let is_said = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Send { .. })));
+    home.near.is_asked(is_said).await;
 }
 
 #[tokio::test]

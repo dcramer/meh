@@ -472,6 +472,25 @@ pub fn every_kind() -> Vec<EventKind> {
                 removed: 2,
             }],
         }),
+        EventKind::GoalSet {
+            id: id(1),
+            text: text(),
+        },
+        EventKind::GoalEdited {
+            id: id(1),
+            text: text(),
+        },
+        EventKind::GoalResumed { id: id(1) },
+        EventKind::GoalStuck {
+            id: id(1),
+            why: StuckBy::Blocked,
+            note: text(),
+        },
+        EventKind::GoalOver {
+            id: id(1),
+            end: GoalEnd::Met,
+            note: text(),
+        },
         EventKind::Unknown,
     ];
     let mut seen = std::collections::HashSet::new();
@@ -531,8 +550,13 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::SecretWithdrawn { .. } => 51,
             EventKind::Blocked(_) => 52,
             EventKind::Expired => 53,
+            EventKind::GoalSet { .. } => 54,
+            EventKind::GoalEdited { .. } => 55,
+            EventKind::GoalResumed { .. } => 56,
+            EventKind::GoalStuck { .. } => 57,
+            EventKind::GoalOver { .. } => 58,
         });
     }
-    assert_eq!(seen.len(), 54, "a kind is missing from the list");
+    assert_eq!(seen.len(), 59, "a kind is missing from the list");
     kinds
 }

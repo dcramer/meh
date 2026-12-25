@@ -158,6 +158,9 @@ impl Actor {
                         let withdrawn = self.withdrawn(&mut local, &handover, &doubt.items);
                         change.events.extend(withdrawn);
                         change.events.extend(delivered(&doubt.items));
+                        change
+                            .events
+                            .extend(self.sets_or_resumes_goals(&doubt.items));
                         change.items.push(ItemChange::Heard(handover.clone()));
                     }
                     change.items.push(ItemChange::Sure(handover));
@@ -227,6 +230,7 @@ impl Actor {
         let withdrawn = self.withdrawn(&mut local, &handover, &told);
         change.events.extend(withdrawn);
         change.events.extend(delivered(&told));
+        change.events.extend(self.sets_or_resumes_goals(&told));
         change.items.push(ItemChange::Heard(handover.clone()));
         let is_the_turns_own = local.began_with.as_ref() == Some(&handover);
         let interrupt = local.interrupt.as_mut().filter(|_| !is_the_turns_own);

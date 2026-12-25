@@ -7,7 +7,7 @@ use crate::{
     runner::{CloseWhen, InterruptOutcome},
     store::{
         Change, Local, StoreError,
-        inbox::{GO_ON, Item, ItemChange},
+        inbox::{GO_ON, GOAL, Item, ItemChange},
     },
     worker::{Result, WorkerError},
 };
@@ -125,7 +125,10 @@ impl Actor {
             self.log(wont)?;
         }
         let its = &self.summary;
-        let has_plans = !its.waits.is_empty() || !its.wake_ups.is_empty() || its.sign_in.is_some();
+        let has_plans = !its.waits.is_empty()
+            || !its.wake_ups.is_empty()
+            || its.sign_in.is_some()
+            || its.goal.is_some();
         if has_plans && !self.is_running() {
             self.hold(WaitsForYou::AgentOff, &[]);
             self.look_soon(false);
@@ -173,9 +176,11 @@ impl Actor {
         } = self.summary.as_stored();
         let ends_a_turn = archives.is_none() || running || goes_on;
         let ends = ends_a_turn.then(stopped).into_iter();
+        let mut items = vec![ItemChange::WithdrawAll(GO_ON)];
+        items.extend(archives.is_some().then_some(ItemChange::WithdrawAll(GOAL)));
         Change {
             events: ends.chain(archives).collect(),
-            items: vec![ItemChange::WithdrawAll(GO_ON)],
+            items,
             ..Change::default()
         }
     }

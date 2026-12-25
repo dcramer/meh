@@ -3,6 +3,7 @@ pub(super) mod cut_off;
 mod deciding;
 mod expiring;
 pub(super) mod folder;
+mod goal;
 pub(super) mod handing;
 pub(super) mod inbox;
 pub(super) mod interrupting;
@@ -21,7 +22,7 @@ use crate::{
     habitat::LivesIn,
     log_error, now_ms,
     panics::{Panics, panicked},
-    refuses::ThreadRefuses,
+    refuses::{ThreadRefuses, may_be_said},
     runner::{
         AttachedSession, DurableOutput, EphemeralOutput, NotSent, NumberedOutput, RunId, ScriptId,
         SessionOutput,
@@ -38,7 +39,9 @@ use handing::wasnt_taken;
 use meh_link::api::{Hidden, ThreadCommand};
 use meh_proto::{
     content::{Block, reworded, words},
-    event::{Archived, CutOff, EventKind, Offer, SecretRequest, Sender, StepStatus, TurnEnd},
+    event::{
+        Archived, CutOff, EventKind, Offer, SETUP_STEP, SecretRequest, Sender, StepStatus, TurnEnd,
+    },
     gist,
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     quota::keep_newest,
@@ -87,15 +90,18 @@ impl Shared {
     }
 
     pub(super) fn actor(self: &Arc<Self>, thread: ThreadId) -> Result<Actor> {
-        let (summary, local, handed) = self.store.with(|store| {
-            let handed = store.handed(thread)?;
-            Ok::<_, StoreError>((store.summary(thread)?, store.local(thread)?, handed))
+        let (summary, local, handed, did_something) = self.store.with(|store| {
+            let summary = store.summary(thread)?.ok_or(StoreError::NoThread)?;
+            let is_counted = summary.goal.is_some() && summary.as_stored().running;
+            let did_something = is_counted && store.has_taken_a_step(thread)?;
+            let (local, handed) = (store.local(thread)?, store.handed(thread)?);
+            Ok::<_, StoreError>((summary, local, handed, did_something))
         })?;
-        let summary = summary.ok_or(StoreError::NoThread)?;
         Ok(Actor {
             outlived: summary.asks_something() && !summary.as_stored().running,
             shared: self.clone(),
             thread,
+            did_something,
             summary,
             local,
             process: Process::default(),
@@ -231,6 +237,7 @@ pub(super) struct Actor {
     gives_way_by: Option<Instant>,
     goes_now: BTreeMap<MessageId, bool>,
     holds_a_step: bool,
+    did_something: bool,
     writes_at: Option<Instant>,
     pending_ack: Option<(RunId, u64)>,
     pending_script_acks: Vec<ScriptId>,
@@ -566,9 +573,7 @@ impl Actor {
                 seen,
                 traceparent,
             } => {
-                if content.is_empty() {
-                    return Err(ThreadRefuses::Empty.into());
-                }
+                may_be_said(&content, device.is_some())?;
                 self.is_in_time(device, seen)?;
                 self.hear(id, content, device, from, traceparent)?;
             }
@@ -627,6 +632,13 @@ impl Actor {
             Command::Tell { events, item } => self.tell(events, item)?,
             Command::Wait { waits, tool_call } => self.wait_for(waits, tool_call).await?,
             Command::CancelWait(id) => self.cancel_wait(id)?,
+            Command::ChangeGoal(asked) => self.change_goal(&asked)?,
+            Command::UpdateGoal {
+                name,
+                end,
+                note,
+                tool_call,
+            } => self.update_goal(&name, end, note, tool_call)?,
             Command::StopTask(id) => {
                 let found = self.summary.background.iter().find(|task| task.id == id);
                 let Some(subject) = found.map(|task| task.subject.clone()) else {
@@ -784,9 +796,7 @@ impl Actor {
         let said = said.ok_or(ThreadRefuses::NoMessage)?;
         let (before, now) = (words(&said), words(&content));
         let content = reworded(&said, &now);
-        if content.is_empty() {
-            return Err(ThreadRefuses::Empty.into());
-        }
+        may_be_said(&content, true)?;
         if edit.is_some_and(|edit| self.next_local().edits.has_ended(edit)) {
             return Ok(());
         }
@@ -1318,6 +1328,7 @@ impl Actor {
                 EphemeralOutput::ToolDone => {
                     self.shared.tool_done_counted(self.thread);
                     self.holds_a_step = true;
+                    self.did_something = true;
                     self.look_soon(true);
                 }
             },
@@ -1397,6 +1408,11 @@ impl Actor {
             local.wakes += 1;
         }
         match &kind {
+            EventKind::TurnStarted => self.did_something = false,
+            EventKind::Step(step) => self.did_something |= step.id != SETUP_STEP,
+            _ => {}
+        }
+        match &kind {
             EventKind::TurnStarted if local.starts_over => {
                 local.starts_over = false;
                 change.events = vec![kind, self.why_it_started_over()];
@@ -1412,6 +1428,7 @@ impl Actor {
                 change.and(self.leaves_a_session_that_heard_nothing(&mut local));
                 local.counted.add(usage);
                 let went_well = *end == TurnEnd::Finished;
+                local.goal_turns.finishes(self.did_something);
                 let question = local.asks.take().filter(|_| went_well);
                 let secret = local.needs_secret.take().filter(|_| went_well);
                 let asks = question.is_some() || secret.is_some();
@@ -1420,7 +1437,10 @@ impl Actor {
                 change
                     .events
                     .extend(self.finished_plan().filter(|_| went_well));
+                let stuck = self.gets_stuck(&local, end).filter(|_| !asks && !goes_on);
+                let nothing_for_you = nothing_for_you && stuck.is_none();
                 change.events.extend(asked);
+                change.events.extend(stuck);
                 change.events.push(EventKind::TurnFinished {
                     end: end.clone(),
                     usage: usage.clone(),
@@ -1483,7 +1503,8 @@ impl Actor {
     }
 
     fn finished_plan(&self) -> Option<EventKind> {
-        let goes_on = self.summary.asks_something()
+        let goes_on = self.summary.goal.is_some()
+            || self.summary.asks_something()
             || self.next_local().asks.is_some()
             || self.next_local().needs_secret.is_some()
             || !self.summary.waits.is_empty()

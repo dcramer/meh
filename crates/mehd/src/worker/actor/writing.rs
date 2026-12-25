@@ -200,7 +200,9 @@ impl Actor {
         let is_running = self.summary.as_stored().running;
         let is_on_its_way = !is_running
             && (self.process.is_starting() || self.process.is_running() && !self.handed.is_empty());
-        let would_start = self.waiting_items().iter().any(|item| item.starts);
+        let waiting = self.waiting_items();
+        let would_start = waiting.iter().any(|item| item.starts)
+            || self.goes_on_for_its_goal(&self.local, &waiting);
         if !is_running && !is_on_its_way && !would_start {
             if self.unsaved.is_none() {
                 self.look_soon(false);

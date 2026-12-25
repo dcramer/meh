@@ -31,7 +31,7 @@ impl Bench {
         self.worker.summary(thread).unwrap().question.is_some()
     }
 
-    fn last_heard(&self) -> String {
+    pub(super) fn last_heard(&self) -> String {
         self.fake.heard().pop().unwrap()
     }
 }

@@ -44,6 +44,7 @@ use meh_proto::{
     event::{EventKind, FileChange, ModelChoice, SecretRequest, Sender},
     extension::Notes,
     gist,
+    goal::{Goal, GoalEnd},
     id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
     profile::Harness,
     thread::{Does, Needs, Status, WaitsForYou, Went},
@@ -130,6 +131,41 @@ struct Ask {
 }
 
 #[derive(Deserialize)]
+struct GoalUpdate {
+    goal: String,
+    status: GoalStatus,
+    note: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GoalStatus {
+    Met,
+    Blocked,
+    Dropped,
+}
+
+impl GoalStatus {
+    fn means(self) -> (Option<GoalEnd>, &'static str) {
+        match self {
+            Self::Met => (
+                Some(GoalEnd::Met),
+                "The goal is over. Tell the person how it went, then end your turn.",
+            ),
+            Self::Dropped => (
+                Some(GoalEnd::Dropped),
+                "The goal is dropped. Don't go on toward it.",
+            ),
+            Self::Blocked => (
+                None,
+                "The person sees it once your turn ends. Finish what doesn't need them. The goal \
+                 goes on once they write.",
+            ),
+        }
+    }
+}
+
+#[derive(Deserialize)]
 struct SecretWanted {
     name: String,
     why: String,
@@ -153,6 +189,9 @@ pub fn state(status: &Status) -> &'static str {
     match status.needs {
         Some(Needs::SignIn) => return "held until the person signs in again",
         Some(Needs::Answer) => return "waiting for the person",
+        Some(Needs::Message) if status.held.is_none() => {
+            return "stuck on its goal, and waits for the person";
+        }
         Some(Needs::Message) | None => {}
     }
     let is_at_rest = !status.is_in_a_turn() && status.does != Does::Background;
@@ -506,6 +545,26 @@ impl Tools {
                     .await
                     .map_err(say)?;
                 Ok(reply)
+            }
+            "goal_update" => {
+                let GoalUpdate { goal, status, note } = read(arguments)?;
+                let note = note.trim().to_owned();
+                if note.is_empty() {
+                    return Err(Problem::usage(
+                        "say in the note what proves it or what you need",
+                    ));
+                }
+                if note.chars().count() > Goal::LONGEST_NOTE {
+                    return Err(Problem::usage(format!(
+                        "say it in at most {} characters",
+                        Goal::LONGEST_NOTE
+                    )));
+                }
+                let (end, reply) = status.means();
+                let saved = saved_call(call_id, reply);
+                let updated = worker.update_goal(thread, goal, end, note, saved).await;
+                updated.map_err(say)?;
+                Ok(reply.to_owned())
             }
             "plan_update" => plan::update(outpost, thread, read(arguments)?, call_id).await,
             "thread_offer" => plan::offer(outpost, thread, read(arguments)?, call_id).await,

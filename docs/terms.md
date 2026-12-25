@@ -67,6 +67,7 @@ purpose:**
   unless a person lets that source's new versions go live by themselves.
 
 Codex only lists their names unless `features.omit_skill_descriptions` is off, so meh turns it off.
+It also turns off `features.goals`: a goal is meh's own, the same for every agent, and Codex would start turns by itself.
 
 [A person's own stay out](architecture.md#what-a-thread-reads), also with what the makers have for it: `CLAUDE_CONFIG_DIR`,
 `settingSources` and `claudeMdExcludes` in Claude Code, `CODEX_HOME`, `skills.config`, `hooks.state`, `notify`, `features.plugins`, `allow_login_shell` and

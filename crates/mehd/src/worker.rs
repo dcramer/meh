@@ -22,7 +22,7 @@ use crate::{
     media::{Found, Media},
     now_ms,
     one_at_a_time::OneAtATime,
-    refuses::ThreadRefuses,
+    refuses::{ThreadRefuses, may_be_said},
     repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
@@ -34,7 +34,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Asks, Finished, Hidden, TurnPage,
+        Asks, Finished, Hidden, ThreadCommand, TurnPage,
         threads::{SearchThreads, Version},
         usage::TurnUsed,
     },
@@ -50,6 +50,7 @@ use meh_proto::{
     },
     extension::Notes,
     gist,
+    goal::GoalEnd,
     id::{
         BlobId, DeviceId, EditId, MessageId, ProfileId, ProjectId, QuestionId, SecretRequestId,
         SuggestionId, ThreadId, WaitId,
@@ -109,6 +110,15 @@ pub enum WorkerError {
     Taken,
     #[error("the person named that thread, so its title stays")]
     NamedByThePerson,
+    #[error("this thread has no open goal, so there's nothing to update")]
+    NoGoal,
+    #[error("the goal is another one by now. Its name is {name}:\n\n{text}")]
+    AnotherGoal { name: String, text: String },
+    #[error(
+        "the person said nothing since you last went on with the goal, so it can't be dropped. If \
+         you can't get any further, use the status blocked"
+    )]
+    NobodyDroppedIt,
     #[error("this thread is already waiting for {MOST_WAITS} things")]
     TooManyWaits,
     #[error("{0}")]
@@ -293,6 +303,13 @@ enum Command {
         tool_call: Option<SavedToolCall>,
     },
     CancelWait(WaitId),
+    ChangeGoal(ThreadCommand),
+    UpdateGoal {
+        name: String,
+        end: Option<GoalEnd>,
+        note: String,
+        tool_call: Option<SavedToolCall>,
+    },
     StopTask(String),
     DontResume(Option<u64>),
     Renew,
@@ -1142,9 +1159,7 @@ impl Worker {
     }
 
     pub async fn create(&self, new: NewThread) -> Result<ThreadId> {
-        if new.content.is_empty() {
-            return Err(ThreadRefuses::Empty.into());
-        }
+        may_be_said(&new.content, new.device.is_some())?;
         let only = self.only_start(new.id).await;
         self.create_alone(new, &only).await
     }
@@ -1163,9 +1178,7 @@ impl Worker {
     }
 
     pub async fn create_alone(&self, new: NewThread, _: &OnlyStart) -> Result<ThreadId> {
-        if new.content.is_empty() {
-            return Err(ThreadRefuses::Empty.into());
-        }
+        may_be_said(&new.content, new.device.is_some())?;
         let thread = new.id;
         if self.summary(thread).is_ok() {
             let was_told = self
@@ -1568,6 +1581,27 @@ impl Worker {
 
     pub async fn cancel_wait(&self, thread: ThreadId, wait: WaitId) -> Result<()> {
         self.ask(thread, Command::CancelWait(wait)).await
+    }
+
+    pub async fn change_goal(&self, thread: ThreadId, asked: ThreadCommand) -> Result<()> {
+        self.ask(thread, Command::ChangeGoal(asked)).await
+    }
+
+    pub async fn update_goal(
+        &self,
+        thread: ThreadId,
+        name: String,
+        end: Option<GoalEnd>,
+        note: String,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
+        let update = Command::UpdateGoal {
+            name,
+            end,
+            note,
+            tool_call,
+        };
+        self.ask(thread, update).await
     }
 
     pub async fn stop_task(&self, thread: ThreadId, task: String) -> Result<()> {

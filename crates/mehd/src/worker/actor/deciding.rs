@@ -34,7 +34,15 @@ impl Actor {
                 self.start_unheard();
             }
             Next::LineUp => self.line_up(),
-            Next::Start { items, counts } => self.start(these(items), counts).await,
+            Next::Start {
+                items,
+                counts,
+                for_its_goal,
+            } => {
+                let mut items = these(items);
+                items.extend(self.starts_for_its_goal().filter(|_| for_its_goal));
+                self.start(items, counts).await;
+            }
             Next::Steer { items } => self.steer(these(items)).await,
             Next::Interrupt => self.interrupts_its_turn().await,
             Next::EndTurn => {
@@ -72,6 +80,7 @@ impl Actor {
     }
 
     pub(super) fn known(&self, waiting: &Waiting, local: &Local, between: bool) -> Thread {
+        let waits = waiting.as_deref().unwrap_or_default();
         Thread {
             state: self.state(between),
             is_behind: self.is_quitting
@@ -82,10 +91,11 @@ impl Actor {
                 || self.process.has_exited()
                 || waiting.is_err(),
             told: self.told(),
-            waiting: self.known_as(waiting.as_deref().unwrap_or_default()),
+            waiting: self.known_as(waits),
             waits_for_you: local.hold.why(),
             interrupts: local.interrupt.is_some(),
             next_turn_is_free: local.hold.next_turn_is_free,
+            goes_on_for_its_goal: self.goes_on_for_its_goal(local, waits),
             has_session: local.session.is_some(),
             has_place: self.slot.is_some(),
             account: self.account(),

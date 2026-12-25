@@ -116,6 +116,7 @@ impl Status {
         let needs = match now.needs {
             Some(Need::SignIn) => Some(Needs::SignIn),
             Some(Need::Answer) => Some(Needs::Answer),
+            Some(Need::Goal) => Some(Needs::Message),
             None => held
                 .filter(|why| why.is_news_to_you())
                 .map(|_| Needs::Message),
@@ -172,8 +173,13 @@ impl Status {
             does,
             went,
             needs,
-            needs_since_ms: needs
-                .map(|_| summary.waiting_since_ms.unwrap_or(summary.last_active_ms)),
+            needs_since_ms: needs.map(|_| {
+                let stuck = summary.stuck().filter(|_| now.needs == Some(Need::Goal));
+                let since = stuck
+                    .map(|stuck| stuck.since_ms)
+                    .or(summary.waiting_since_ms);
+                since.unwrap_or(summary.last_active_ms)
+            }),
             held,
             is_unread,
             is_running,

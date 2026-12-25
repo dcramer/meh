@@ -6,6 +6,7 @@ use meh_proto::{
     extension::Tried,
     folder::{Look, Seen, Watched},
     gist,
+    goal::GoalEnd,
     id::{EditId, MessageId, QuestionId, SecretRequestId, SuggestionId, WaitId},
     thread::Summary,
     ui::{Shown, Tab},
@@ -56,6 +57,16 @@ pub enum ThreadCommand {
     },
     CancelWait {
         wait: WaitId,
+    },
+    EditGoal {
+        goal: MessageId,
+        text: String,
+    },
+    ResumeGoal {
+        goal: MessageId,
+    },
+    ClearGoal {
+        goal: MessageId,
     },
     StopTask {
         task: String,
@@ -166,6 +177,23 @@ impl ThreadCommand {
                     note: format!("Stopped waiting for {}.", its.text),
                 })
             }
+            Self::EditGoal { goal, text } => {
+                let its = summary.goal.as_ref().filter(|its| its.id == *goal)?;
+                let text = text.trim();
+                (its.text != text).then(|| EventKind::GoalEdited {
+                    id: *goal,
+                    text: text.to_owned(),
+                })
+            }
+            Self::ResumeGoal { goal } => {
+                let is_stuck = summary.has_the_goal(*goal) && summary.stuck().is_some();
+                is_stuck.then_some(EventKind::GoalResumed { id: *goal })
+            }
+            Self::ClearGoal { goal } => summary.has_the_goal(*goal).then(|| EventKind::GoalOver {
+                id: *goal,
+                end: GoalEnd::Cleared,
+                note: String::new(),
+            }),
             Self::DismissQuestion { question } => {
                 (summary.question == Some(*question)).then(|| EventKind::QuestionWithdrawn {
                     id: *question,
@@ -189,6 +217,13 @@ impl ThreadCommand {
         }
     }
 
+    pub fn is_about_a_goal(&self) -> bool {
+        matches!(
+            self,
+            Self::EditGoal { .. } | Self::ResumeGoal { .. } | Self::ClearGoal { .. }
+        )
+    }
+
     pub fn is_too_late(&self, summary: &Summary) -> bool {
         match self {
             Self::DontResume { until_ms } => {
@@ -196,6 +231,7 @@ impl ThreadCommand {
                 now.is_none() || until_ms.is_some() && now != *until_ms
             }
             Self::Unread => summary.archived.is_some(),
+            Self::EditGoal { goal, .. } | Self::ResumeGoal { goal } => !summary.has_the_goal(*goal),
             _ => false,
         }
     }
@@ -210,6 +246,9 @@ impl ThreadCommand {
             Self::SendPaused { .. } => "sent a paused message in",
             Self::Move { .. } => "moved a queued message in",
             Self::CancelWait { .. } => "cancelled a wait in",
+            Self::EditGoal { .. } => "changed the goal of",
+            Self::ResumeGoal { .. } => "resumed the goal of",
+            Self::ClearGoal { .. } => "cleared the goal of",
             Self::StopTask { .. } => "stopped something in the background of",
             Self::Stop => "stopped",
             Self::InterruptTurn { .. } => "interrupted",

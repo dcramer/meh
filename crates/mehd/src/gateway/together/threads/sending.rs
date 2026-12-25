@@ -35,6 +35,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, Sender},
+    goal,
     id::{DeviceId, MessageId, ThreadId},
     ui::Shown,
 };
@@ -81,6 +82,22 @@ pub fn may_get(index: &Index, device: DeviceId, parcel: Option<&Parcel>) -> Resu
     }
     let name = index.state.device_name(device);
     let why = format!("{name} needs an update before it can get files");
+    Err(Failure::new(FailureKind::TooOld, why).into())
+}
+
+pub fn may_get_a_goal(
+    index: &Index,
+    device: DeviceId,
+    content: &[Block],
+    sender: Option<&Sender>,
+) -> Result<()> {
+    let info = index.workers.get(&device);
+    let is_a_goal = sender.is_none() && goal::set_by(content).is_some();
+    if !is_a_goal || info.is_none_or(|info| info.threads.keeps_goals) {
+        return Ok(());
+    }
+    let name = index.state.device_name(device);
+    let why = format!("{name} needs an update before it can keep a goal");
     Err(Failure::new(FailureKind::TooOld, why).into())
 }
 
@@ -321,6 +338,7 @@ fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>)
     is_up_to_date(&view.index().state, to)?;
     may_go_on(&view, thread)?;
     may_get(view.index(), to, parcel)?;
+    may_get_a_goal(view.index(), to, &sent.content, sent.from.as_ref())?;
     let is_away = !view.has_said_hello(to);
     if parcel.is_some() && is_away && !is_restarting(&view, to) {
         let name = view.index().state.device_name(to);
@@ -576,6 +594,16 @@ pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) ->
 pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) -> Result<()> {
     let (thread, message, by) = (asked.thread, asked.message, caller.device());
     let content = asked.content.clone();
+    gateway.with(|core| {
+        let view = core.view();
+        let index = view.index();
+        let runs_on = index.threads.get(&thread).map(|its| its.worker);
+        let starts_on = || index.starting.get(&thread).and_then(|its| its.on);
+        let device = runs_on.or_else(starts_on);
+        device.map_or(Ok(()), |device| {
+            may_get_a_goal(index, device, &content, None)
+        })
+    })?;
     let change = |step: &mut Step| threads::edit(step, thread, message, content, by);
     if changes_held(&gateway, &caller, &asked, message, true, change)?.is_some() {
         return Ok(());

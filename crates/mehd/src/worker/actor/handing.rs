@@ -17,7 +17,7 @@ use crate::{
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
-    gist,
+    gist, goal,
     id::MessageId,
     thread::WaitsForYou,
 };
@@ -136,6 +136,7 @@ pub(super) fn delivered(items: &[Item]) -> Option<EventKind> {
             | Body::Over { .. }
             | Body::WaitOver { .. }
             | Body::WaitCancelled { .. }
+            | Body::Goal { .. }
             | Body::PullRequest(_)
             | Body::GoOn { .. }
             | Body::Lost { .. }
@@ -393,6 +394,9 @@ impl Actor {
             local.hold.set(WaitsForYou::Failed);
         }
         change.and(wasnt_taken(&handover));
+        let local = change.local.as_ref();
+        let stuck = local.and_then(|local| self.fails_its_goal(local));
+        change.events.extend(stuck);
         change.events.push(failed(&error.to_string()));
         self.happened(change);
     }
@@ -425,6 +429,8 @@ impl Actor {
         local.hold.next_turn_is_free = false;
         change.items.extend(self.drops_its_interrupt(local));
         local.began_with = Some(handover.to_owned());
+        local.goal_turns.starts(going.is_for_the_goal());
+        change.items.extend(going.puts_the_goal_in());
         local.withdraws = self.would_withdraw(going, handover);
         change.local = Some(local.clone());
         self.hand(change, ids, handover)
@@ -474,7 +480,11 @@ impl Actor {
         if !going.are_messages {
             let along = joined(along).as_deref().map(note);
             let news = joined(self.words_of(&going.said, going)).unwrap_or_default();
-            let news = Block::text(self.with_a_quiet_end(news, wakes));
+            let news = match going.is_for_the_goal() {
+                true => news,
+                false => self.with_a_quiet_end(news, wakes),
+            };
+            let news = Block::text(news);
             return Ok(along.into_iter().chain([news]).collect());
         }
         let mut content = vec![];
@@ -492,12 +502,14 @@ impl Actor {
                     let of = message.to_string();
                     files.save_what_no_agent_takes(self.thread, &of, &mut said)?;
                 }
+                goal::without_the_command(&mut said);
                 content.extend(as_paths(said));
             }
         }
         if going.said.iter().any(|item| self.may_be_known(item, going)) {
             along.push(MESSAGE_MAY_BE_KNOWN.to_owned());
         }
+        along.extend(self.says_its_a_goal(going));
         along.extend(self.says_whats_withdrawn(going));
         along.extend(self.shared.catalog.about_skills(self.thread, &content));
         content.extend(joined(along).as_deref().map(note));
@@ -508,6 +520,7 @@ impl Actor {
         let is_news = match item.body {
             Body::Over { .. } | Body::WaitOver { .. } => true,
             Body::WaitCancelled { .. }
+            | Body::Goal { .. }
             | Body::Message { .. }
             | Body::Answer { .. }
             | Body::Secret { .. }

@@ -20,6 +20,8 @@ pub fn had_nothing_for_you(turn: &[Event]) -> bool {
             | EventKind::SecretAsked(_)
             | EventKind::SecretGiven { .. }
             | EventKind::SecretDeclined { .. }
+            | EventKind::GoalStuck { .. }
+            | EventKind::GoalOver { .. }
             | EventKind::Replied { .. } => return false,
             EventKind::AgentMessage { content, .. } => answer = Some(content),
             EventKind::TurnStarted => has_begun = true,

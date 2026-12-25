@@ -187,6 +187,7 @@ fn what_arrives_starts_a_turn_or_shows_as_queued() {
         waits_for_you: None,
         interrupts: false,
         next_turn_is_free: false,
+        goes_on_for_its_goal: false,
         has_session: true,
         has_place: false,
         account: Account::Ready,

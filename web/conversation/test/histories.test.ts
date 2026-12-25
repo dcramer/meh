@@ -123,6 +123,8 @@ function history(seed: number): Event[] {
       const wait = take(waits);
       return wait === undefined ? undefined : { kind: "wait_over", id: wait, end: "happened", note: "They finished." };
     },
+    () => ({ kind: "goal_edited", id: "g", text: "All tests pass" }),
+    () => ({ kind: "goal_over", id: "g", end: "met", note: "All 12 pass." }),
     () => ({ kind: "subthread_finished", thread: one(["s", "t"]) ?? "s", title: "Sub", summary: "Done.", end: "finished" }),
     () => ({ kind: "pr_changed", pr: { number: 1 + below(2), url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" }, note: one(["", "Checks failed."]) ?? "" }),
     () => {

@@ -35,6 +35,7 @@ fn with<const N: usize>(items: [Item; N]) -> Thread {
         waits_for_you: None,
         interrupts: false,
         next_turn_is_free: false,
+        goes_on_for_its_goal: false,
         has_session: true,
         has_place: true,
         account: Account::Ready,
@@ -100,14 +101,20 @@ fn subthread(is_shown: bool, is_awaited: bool) -> Item {
     item("subthread", what, false)
 }
 
+fn starts<const N: usize>(items: [&str; N], counts: bool, for_its_goal: bool) -> Next {
+    Next::Start {
+        items: items.map(str::to_owned).into(),
+        counts,
+        for_its_goal,
+    }
+}
+
 fn start<const N: usize>(items: [&str; N]) -> Next {
-    let (items, counts) = (items.map(str::to_owned).into(), false);
-    Next::Start { items, counts }
+    starts(items, false, false)
 }
 
 fn start_counted<const N: usize>(items: [&str; N]) -> Next {
-    let (items, counts) = (items.map(str::to_owned).into(), true);
-    Next::Start { items, counts }
+    starts(items, true, false)
 }
 
 fn steer<const N: usize>(items: [&str; N]) -> Next {
@@ -300,7 +307,7 @@ fn a_thread_is_about_to_start_only_if_whats_waiting_starts_it() {
         ),
     ] {
         assert_eq!(
-            coming(&items, waits_for_you, is_free),
+            coming(&items, waits_for_you, is_free, false),
             expected,
             "{items:?} {waits_for_you:?} {is_free}"
         );
@@ -345,4 +352,56 @@ fn nothing_starts_or_goes_on_while_its_agent_is_off() {
     };
     assert_eq!(next(&listens), steer(["yours"]));
     assert_ne!(next(&off(listens)), steer(["yours"]));
+}
+
+#[test]
+fn a_goal_starts_a_turn_only_when_nothing_else_does() {
+    let goal = |thread: Thread| Thread {
+        goes_on_for_its_goal: true,
+        ..thread
+    };
+    let in_state = |state, thread: Thread| Thread { state, ..thread };
+    let told = || item("told", What::Goal, false);
+    check([
+        ("nothing else", goal(with([])), starts([], true, true)),
+        (
+            "news that starts nothing",
+            goal(with([note()])),
+            starts(["note"], true, true),
+        ),
+        ("your message", goal(with([yours()])), start(["yours"])),
+        (
+            "no place yet",
+            Thread {
+                has_place: false,
+                ..goal(with([]))
+            },
+            LineUp,
+        ),
+        ("it was cleared in line", in_state(InLine, with([])), Rest),
+        (
+            "it was cleared as its turn began",
+            in_state(STARTING_IN_A_TURN, with([])),
+            EndTurn,
+        ),
+        (
+            "you stopped it",
+            Thread {
+                waits_for_you: Some(YouStoppedIt),
+                ..goal(with([]))
+            },
+            Rest,
+        ),
+        (
+            "a turn that runs",
+            in_state(LISTENING, goal(with([]))),
+            Wait,
+        ),
+        (
+            "news of the goal mid-turn",
+            in_state(LISTENING, with([told()])),
+            steer(["told"]),
+        ),
+        ("news of the goal at rest", with([told()]), Rest),
+    ]);
 }

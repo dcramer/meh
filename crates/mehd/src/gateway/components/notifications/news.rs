@@ -61,7 +61,8 @@ fn newest(thread: ThreadId, listed: &Listed) -> Option<Newest> {
             }
             Needs::Message => {
                 let told = summary.unread_because.clone();
-                let text = told.or_else(|| status.held.map(waits_for_you));
+                let stuck = summary.stuck().map(|stuck| stuck.words().to_owned());
+                let text = stuck.or(told).or_else(|| status.held.map(waits_for_you));
                 is(format!("held-{since}"), since, needs_you(text))
             }
         };

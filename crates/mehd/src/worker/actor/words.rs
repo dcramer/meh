@@ -33,6 +33,7 @@ impl Item {
             Body::WaitCancelled { text } => {
                 format!("The person doesn't want you to wait for {text} anymore.")
             }
+            Body::Goal { text } => text.clone(),
             Body::Message { .. } | Body::Past { .. } => String::new(),
             Body::Answer {
                 asked,
@@ -103,6 +104,7 @@ impl Body {
             Self::PullRequest(news) => Some(&news.news),
             Self::Over { .. }
             | Self::WaitCancelled { .. }
+            | Self::Goal { .. }
             | Self::Message { .. }
             | Self::Answer { .. }
             | Self::Secret { .. }
@@ -122,6 +124,7 @@ impl Body {
             Self::Over { .. }
             | Self::WaitOver { .. }
             | Self::WaitCancelled { .. }
+            | Self::Goal { .. }
             | Self::Secret { .. }
             | Self::PullRequest(_)
             | Self::GoOn { .. }

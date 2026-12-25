@@ -94,6 +94,8 @@ pub struct ThreadsThere {
     pub follows_several_prs: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub starts_in_others: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keeps_goals: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -701,6 +703,40 @@ pub struct CancelWait {
 asks_a_thread!(
     CancelWait: DELETE "/v2/threads/{thread}/waits/{wait}" (thread, wait), Operate => (),
     ThreadCommand: |it| ThreadCommand::CancelWait { wait: it.wait }
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditGoal {
+    pub thread: ThreadId,
+    pub goal: MessageId,
+    pub text: String,
+}
+
+asks_a_thread!(
+    EditGoal: PUT "/v2/threads/{thread}/goals/{goal}" (thread, goal), Operate => (),
+    ThreadCommand: |it| ThreadCommand::EditGoal { goal: it.goal, text: it.text }
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeGoal {
+    pub thread: ThreadId,
+    pub goal: MessageId,
+}
+
+asks_a_thread!(
+    ResumeGoal: POST "/v2/threads/{thread}/goals/{goal}/resume" (thread, goal), Operate => (),
+    ThreadCommand: |it| ThreadCommand::ResumeGoal { goal: it.goal }
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClearGoal {
+    pub thread: ThreadId,
+    pub goal: MessageId,
+}
+
+asks_a_thread!(
+    ClearGoal: DELETE "/v2/threads/{thread}/goals/{goal}" (thread, goal), Operate => (),
+    ThreadCommand: |it| ThreadCommand::ClearGoal { goal: it.goal }
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -46,6 +46,11 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::ThreadStopped { .. }
         | EventKind::ModelChanged { .. }
         | EventKind::Resumed
+        | EventKind::GoalSet { .. }
+        | EventKind::GoalEdited { .. }
+        | EventKind::GoalResumed { .. }
+        | EventKind::GoalStuck { .. }
+        | EventKind::GoalOver { .. }
         | EventKind::PrChanged { .. }
         | EventKind::Pinned { .. }
         | EventKind::Unread { .. }

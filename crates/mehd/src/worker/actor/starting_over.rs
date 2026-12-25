@@ -6,6 +6,7 @@ use meh_proto::{
         EventKind, OtherProject, PlanStatus, SETUP_STEP, SecretRequest, Step, StepKind, StepStatus,
         TurnEnd,
     },
+    goal::GoalEnd,
     id::{MessageId, QuestionId},
 };
 use std::path::Path;
@@ -203,6 +204,7 @@ impl Actor {
             }
         }
         let open = self.what_is_open(going).filter(|_| !going.carries_on());
+        let open = open.into_iter().chain(self.its_open_goal(going)).collect();
         Ok(record.has_begun().then(|| self.tell_so_far(record, open)))
     }
 
@@ -344,6 +346,18 @@ impl Actor {
                 let said: Vec<_> = files.into_iter().chain([Block::text(message)]).collect();
                 record.said(seq, who, &said);
             }
+            EventKind::GoalEdited { text, .. } => {
+                let who = "The person changed the goal to".to_owned();
+                record.said(seq, who, &[Block::text(text)]);
+            }
+            EventKind::GoalOver { end, note, .. } => {
+                let how = match end {
+                    GoalEnd::Met => "You met the goal",
+                    GoalEnd::Dropped => "You dropped the goal, as the person said",
+                    GoalEnd::Cleared | GoalEnd::Unknown => "The person cleared the goal",
+                };
+                record.done(seq, how, &note);
+            }
             EventKind::TurnFinished { end, .. } => match end {
                 TurnEnd::Finished => {}
                 TurnEnd::Interrupted => record.done(seq, "You were stopped here", ""),
@@ -365,7 +379,7 @@ impl Actor {
         }
     }
 
-    fn tell_so_far(&self, mut record: Record, open: Option<String>) -> String {
+    fn tell_so_far(&self, mut record: Record, open: Vec<String>) -> String {
         let left_out = record.leave_out_the_oldest();
         let mut about = "You worked on this thread before, but your own record of it is gone, so \
                          this is a new session. Here is what meh wrote down, oldest first. What \

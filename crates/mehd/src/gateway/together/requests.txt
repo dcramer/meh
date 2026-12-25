@@ -141,6 +141,9 @@ POST   /v2/threads/{thread}/fetch       admin    FetchFromPort 64 MB
 GET    /v2/threads/{thread}/file        read     GetFile
 POST   /v2/threads/{thread}/folder/look read     LookInFolder
 POST   /v2/threads/{thread}/folder/watch admin    WatchFolder 1 MB
+DELETE /v2/threads/{thread}/goals/{goal} operate  ClearGoal
+PUT    /v2/threads/{thread}/goals/{goal} operate  EditGoal
+POST   /v2/threads/{thread}/goals/{goal}/resume operate  ResumeGoal
 POST   /v2/threads/{thread}/inline-app  operate  CallInlineApp 64 MB
 PUT    /v2/threads/{thread}/interrupt   operate  InterruptThread
 POST   /v2/threads/{thread}/keep        operate  KeepThread

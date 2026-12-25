@@ -116,7 +116,7 @@ impl Actor {
 
     fn has_something_waiting(&self, local: &Local) -> bool {
         let (why, is_free) = (local.hold.why(), local.hold.next_turn_is_free);
-        coming(&self.known_items(), why, is_free) == Coming::Starts
+        coming(&self.known_items(), why, is_free, false) == Coming::Starts
     }
 
     fn has_something_to_go_on_with(&self, local: &Local) -> bool {

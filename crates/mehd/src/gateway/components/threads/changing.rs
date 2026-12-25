@@ -34,6 +34,20 @@ impl Changed {
             ThreadCommand::Note { by, .. } => {
                 matches!(&other.to, ThreadCommand::Note { by: other, .. } if other == by)
             }
+            ThreadCommand::EditGoal { goal, .. } => {
+                matches!(
+                    &other.to,
+                    ThreadCommand::EditGoal { goal: other, .. }
+                        | ThreadCommand::ResumeGoal { goal: other } if other == goal
+                )
+            }
+            ThreadCommand::ResumeGoal { .. } => self.to == other.to,
+            ThreadCommand::ClearGoal { goal } => matches!(
+                &other.to,
+                ThreadCommand::EditGoal { goal: other, .. }
+                    | ThreadCommand::ResumeGoal { goal: other }
+                    | ThreadCommand::ClearGoal { goal: other } if other == goal
+            ),
             to => discriminant(to) == discriminant(&other.to),
         }
     }
@@ -68,6 +82,9 @@ pub(super) fn comes_before_messages(state: &State, thread: ThreadId) -> bool {
             ThreadCommand::Choose { .. }
                 | ThreadCommand::DontResume { .. }
                 | ThreadCommand::DismissQuestion { .. }
+                | ThreadCommand::EditGoal { .. }
+                | ThreadCommand::ResumeGoal { .. }
+                | ThreadCommand::ClearGoal { .. }
         )
     })
 }
@@ -98,7 +115,14 @@ pub fn still_changes(view: &View, thread: ThreadId, changed: &Changed) -> bool {
 pub fn is_too_late(view: &View, thread: ThreadId, changed: &Changed) -> bool {
     let index = view.index();
     let listed = index.threads.get(&thread);
-    listed.is_some_and(|its| changed.is_too_late(&index.state, &its.summary))
+    let keeps_no_goals = |on: &DeviceId| {
+        let info = index.workers.get(on);
+        info.is_some_and(|info| !info.threads.keeps_goals)
+    };
+    listed.is_some_and(|its| {
+        changed.is_too_late(&index.state, &its.summary)
+            || changed.to.is_about_a_goal() && keeps_no_goals(&its.worker)
+    })
 }
 
 pub fn waits_with(view: &View, thread: ThreadId, change: &Changed) -> bool {

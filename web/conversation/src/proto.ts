@@ -148,6 +148,11 @@ export type EventKind =
   | { "kind": "resumed" }
   | { "kind": "sign_in_needed", text: string, told: boolean }
   | { "kind": "turn_finished", usage: Usage, nothing_for_you?: boolean, goes_on?: boolean } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
+  | { "kind": "goal_set", id: Id, text: string }
+  | { "kind": "goal_edited", id: Id, text: string }
+  | { "kind": "goal_resumed", id: Id }
+  | { "kind": "goal_stuck", id: Id, why: StuckBy, note?: string }
+  | { "kind": "goal_over", id: Id, end: GoalEnd, note?: string }
   | { "kind": "pr_changed", pr: PullRequest, note: string }
   | { "kind": "pinned", pinned: boolean }
   | { "kind": "unread", unread: boolean, because?: string }
@@ -166,6 +171,8 @@ export type File = { mime: string, data: Data, size?: Size, thumbhash?: string, 
 export type FileChange = { path: string, added: number, removed: number };
 
 export type FrameOf = { "is": "card", at: BlockRef } | { "is": "model" };
+
+export type GoalEnd = "met" | "dropped" | "cleared" | "unknown";
 
 export type Held =
   | { "by": "away", device: string }
@@ -336,6 +343,8 @@ export type Step = {
 export type StepKind = "read" | "edit" | "run" | "search" | "other";
 
 export type StepStatus = "running" | "done" | "failed";
+
+export type StuckBy = "blocked" | "no_progress" | "turn_limit" | "unknown";
 
 export type SubthreadEnd = "finished" | "stopped" | "failed";
 

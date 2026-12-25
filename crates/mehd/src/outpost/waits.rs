@@ -374,6 +374,8 @@ async fn changed(updates: &mut Receiver<Update>) -> bool {
                 | EventKind::Paused { .. }
                 | EventKind::SignInNeeded { .. }
                 | EventKind::Note { .. }
+                | EventKind::GoalStuck { .. }
+                | EventKind::GoalOver { .. }
                 | EventKind::Waiting(_) => return true,
                 _ => {}
             },

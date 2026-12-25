@@ -9,6 +9,7 @@ pub struct Thread {
     pub waits_for_you: Option<WaitsForYou>,
     pub interrupts: bool,
     pub next_turn_is_free: bool,
+    pub goes_on_for_its_goal: bool,
     pub has_session: bool,
     pub has_place: bool,
     pub account: Account,
@@ -58,6 +59,7 @@ pub enum What {
     Answer { from_a_person: bool },
     Subthread { is_shown: bool, is_awaited: bool },
     GoOn,
+    Goal,
     Lost,
     Past,
     News,
@@ -73,6 +75,7 @@ pub enum Next {
     Start {
         items: Vec<String>,
         counts: bool,
+        for_its_goal: bool,
     },
     Steer {
         items: Vec<String>,
@@ -114,6 +117,15 @@ impl What {
 }
 
 impl Item {
+    #[must_use]
+    pub fn changes_its_goal(&self) -> bool {
+        self.starts && self.what == What::Goal
+    }
+
+    fn starts_by_itself(&self) -> bool {
+        self.starts && self.may_go() && self.what != What::Goal
+    }
+
     fn may_go(&self) -> bool {
         match self.what {
             What::Subthread {
@@ -130,7 +142,7 @@ impl Item {
     }
 
     fn goes_mid_turn(&self) -> bool {
-        self.starts || matches!(self.what, What::Subthread { .. })
+        self.starts || matches!(self.what, What::Subthread { .. } | What::Goal)
     }
 }
 
@@ -182,12 +194,13 @@ pub fn coming(
     waiting: &[Item],
     waits_for_you: Option<WaitsForYou>,
     next_turn_is_free: bool,
+    goes_on_for_its_goal: bool,
 ) -> Coming {
-    let starts = waiting.iter().filter(|item| item.starts && item.may_go());
+    let starts = waiting.iter().filter(|item| item.starts_by_itself());
     let whats: Vec<_> = starts.map(|item| item.what).collect();
     let goes_on = next_turn_is_free && whats.contains(&What::GoOn);
     match waits_for_you {
-        _ if whats.is_empty() => Coming::Nothing,
+        _ if whats.is_empty() && !goes_on_for_its_goal => Coming::Nothing,
         Some(why) if !goes_on => Coming::Held(why),
         Some(_) | None => Coming::Starts,
     }
@@ -244,7 +257,8 @@ fn start(thread: &Thread) -> Next {
         State::Prepared | State::Starting { in_a_turn: true }
     );
     let (waits_for_you, is_free) = (thread.waits_for_you, thread.next_turn_is_free);
-    if coming(&thread.waiting, waits_for_you, is_free) != Coming::Starts {
+    let for_its_goal = thread.goes_on_for_its_goal;
+    if coming(&thread.waiting, waits_for_you, is_free, for_its_goal) != Coming::Starts {
         return if has_begun { Next::EndTurn } else { Next::Rest };
     }
     let mut items = what_may_go(thread);
@@ -258,7 +272,8 @@ fn start(thread: &Thread) -> Next {
     if waits_for_you.is_some() {
         items.retain(|item| matches!(item.what, What::GoOn | What::Lost));
     }
-    let is_asked = thread.next_turn_is_free || items.iter().any(|item| item.is_from_a_person());
+    let is_from_you = |item: &&Item| item.is_from_a_person() || item.changes_its_goal();
+    let is_asked = thread.next_turn_is_free || items.iter().any(is_from_you);
     let has_a_message = items
         .iter()
         .any(|item| matches!(item.what, What::Message { .. }));
@@ -272,8 +287,13 @@ fn start(thread: &Thread) -> Next {
             return Next::LineUp;
         }
     }
+    let for_its_goal = !items.iter().any(|item| item.starts);
     let items = ids(&items);
-    Next::Start { items, counts }
+    Next::Start {
+        items,
+        counts,
+        for_its_goal,
+    }
 }
 
 fn what_may_go(thread: &Thread) -> Vec<&Item> {

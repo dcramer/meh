@@ -223,6 +223,7 @@ impl Item {
             },
             Body::WaitOver { .. }
             | Body::WaitCancelled { .. }
+            | Body::Goal { .. }
             | Body::Message { .. }
             | Body::Answer { .. }
             | Body::Secret { .. }
