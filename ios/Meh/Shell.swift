@@ -273,7 +273,10 @@ struct Shell: View {
                 open: open, canExpand: layout.arrangement == .columns,
                 coversThread: !seen(in: layout).contains(.place), isWide: $panelWide,
                 showMessage: { showMessage(in: layout) },
-                openThread: { trail.opensFromPanel($0, isExpanded: panelWide) }
+                openThread: { thread in
+                    if thread == trail.place.thread { return showMessage(in: layout) }
+                    trail.opensFromPanel(thread, isExpanded: panelWide)
+                }
             ) { trail.back() }
             .environment(\.hasKeyboard, keyboard.isShown)
             .environment(\.isCovered, gateway.showsUsage != nil || !seen(in: layout).contains(.panel))

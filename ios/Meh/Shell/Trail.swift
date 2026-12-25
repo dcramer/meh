@@ -103,16 +103,18 @@ struct Trail: Equatable {
     }
 
     mutating func opensFromPanel(_ thread: String, isExpanded: Bool) {
-        guard let panel, panel.thread != thread else { return go(to: .thread(thread)) }
-        let from = behind + [Behind(panel: panel, isExpanded: isExpanded)]
+        guard let panel else { return go(to: .thread(thread)) }
+        let (from, page) = (behind + [Behind(panel: panel, isExpanded: isExpanded)], page)
         go(to: .thread(thread))
+        self.page = page
         behind = from.suffix(Self.mostBehind)
     }
 
     mutating func backToPanel() {
         guard let from = behind.last else { return }
-        let others = behind.dropLast()
+        let (others, page) = (behind.dropLast(), page)
         go(to: .thread(from.panel.thread))
+        self.page = page
         (panel, behind) = (from.panel, Array(others))
     }
 

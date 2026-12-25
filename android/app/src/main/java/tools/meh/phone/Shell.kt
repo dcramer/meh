@@ -123,7 +123,7 @@ fun Shell(gateway: Gateway) {
     val kept = rememberSaveableStateHolder()
     trail.page?.id?.let { page -> DisposableEffect(page) { onDispose { kept.removeState(page) } } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val phone = maxWidth < 600.dp
+        val phone = maxWidth < 600.dp || maxHeight < 480.dp
         val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
         val three = maxWidth >= 1080.dp
         val isAway = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
@@ -225,7 +225,7 @@ private fun Drawer(
         }
         if (trail.panel != null) {
             Sheet(trail::closePanel, large = true, handle = false, hasPages = true) {
-                Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) { SidePanel(gateway, trail, false) }
+                Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) { SidePanel(gateway, card, trail, false) }
             }
         }
     }
@@ -264,17 +264,20 @@ private fun Columns(
                     }
                 })
             }
-            if (trail.panel != null) Box(pane) { SidePanel(gateway, trail, true) }
+            if (trail.panel != null) Box(pane) { SidePanel(gateway, card, trail, true) }
         }
     }
 }
 
 @Composable
-private fun SidePanel(gateway: Gateway, trail: Trail, wide: Boolean) {
+private fun SidePanel(gateway: Gateway, card: ThreadCard, trail: Trail, wide: Boolean) {
     val thread = trail.thread ?: return
     val expand: (() -> Unit)? = if (wide) ({ trail.expanded = !trail.expanded }) else null
     val showMessage = { if (wide) trail.expanded = false else trail.closePanel() }
-    PanelPane(gateway, thread, trail, expand, coversThread = !wide || trail.expanded, showMessage)
+    val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null
+    CompositionLocalProvider(LocalCovered provides covered) {
+        PanelPane(gateway, thread, trail, expand, coversThread = !wide || trail.expanded, showMessage)
+    }
 }
 
 @Composable
