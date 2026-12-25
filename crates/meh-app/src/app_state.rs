@@ -166,34 +166,30 @@ fn ring(tag: Tag, title: String, text: &str, cx: &App) {
     });
 }
 
-impl AppState {
-    pub fn start(cx: &mut App) -> anyhow::Result<Entity<Self>> {
-        let folder = Folder::usual();
-        let mut prefs = folder.load()?;
-        let key = folder.key()?;
-        let device = *prefs
-            .device
-            .get_or_insert_with(|| DeviceId::made_at(meh_client::now_ms()));
-        prefs.diagnostics.apply(prefs.install);
-        let network = Network::start()?;
-        let crowd = FleetFixture::pretended();
-        let stores = match crowd {
-            Some(_) => Stores::memory(),
-            None => Stores::open_after(&folder.0, |_| Ok(prefs.older_drafts()))?,
-        };
-        if drafts::folder(&folder.0).exists() {
-            prefs.forgets_older_drafts();
+fn keep_awake(system: String, cx: &App) {
+    cx.background_spawn(async move {
+        if let Err(error) = wsl::keep_awake(&system) {
+            tracing::warn!("exception.message" = %error, "couldn't keep WSL awake");
         }
-        folder.save(&prefs)?;
+    })
+    .detach();
+}
+
+impl AppState {
+    fn new(
+        folder: Folder,
+        prefs: Prefs,
+        key: DeviceKey,
+        device: DeviceId,
+        stores: Stores,
+        shut_out: AccessRevokedStore,
+        cx: &mut App,
+    ) -> anyhow::Result<Entity<Self>> {
+        let network = Network::start()?;
         let copies = ThreadCache::on(&stores.local);
-        let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let (board, mut happened) = ClientState::new(stores);
-        let shut_out = match crowd {
-            Some(_) => AccessRevokedStore::memory(),
-            None => AccessRevokedStore::open(&folder.0),
-        };
-        let initial_status = match shut_out.get() {
+        let status = match shut_out.get() {
             Some(AccessRevoked::Blocked) => Status::Suspended,
             Some(AccessRevoked::Removed) => Status::Refused("This computer was removed.".into()),
             None => Status::Connecting,
@@ -212,10 +208,10 @@ impl AppState {
             copies,
             icons: Icons::default(),
             untold: VecDeque::new(),
-            crowd,
-            status: initial_status,
+            crowd: None,
+            status,
             shut_out,
-            updates,
+            updates: AppUpdates::new(None),
             speech,
             starting: false,
             start_failed: None,
@@ -249,6 +245,35 @@ impl AppState {
                     }
                 }
             }));
+        });
+        Ok(hub)
+    }
+
+    pub fn start(cx: &mut App) -> anyhow::Result<Entity<Self>> {
+        let folder = Folder::usual();
+        let mut prefs = folder.load()?;
+        let key = folder.key()?;
+        let device = *prefs
+            .device
+            .get_or_insert_with(|| DeviceId::made_at(meh_client::now_ms()));
+        prefs.diagnostics.apply(prefs.install);
+        let crowd = FleetFixture::pretended();
+        let stores = match crowd {
+            Some(_) => Stores::memory(),
+            None => Stores::open_after(&folder.0, |_| Ok(prefs.older_drafts()))?,
+        };
+        let shut_out = match crowd {
+            Some(_) => AccessRevokedStore::memory(),
+            None => AccessRevokedStore::open(&folder.0),
+        };
+        if drafts::folder(&folder.0).exists() {
+            prefs.forgets_older_drafts();
+        }
+        folder.save(&prefs)?;
+        let hub = Self::new(folder, prefs, key, device, stores, shut_out, cx)?;
+        hub.update(cx, |hub, cx| {
+            hub.crowd = crowd;
+            hub.updates = AppUpdates::new(Updater::new(&hub.folder));
             if let Some(paired) = hub.prefs.paired.clone() {
                 match hub.shut_out.get() {
                     Some(AccessRevoked::Removed) => {}
@@ -279,80 +304,25 @@ impl AppState {
         let key = DeviceKey::generate();
         let device = paired.device;
         let mut prefs = Prefs::default();
-        prefs.device = Some(device);
         prefs.paired = Some(paired);
         prefs.theme = launch.theme;
-        prefs.welcomed = true;
         if let Some([width, height]) = launch.size {
             prefs.window.bounds = Some([0., 0., width, height]);
         }
-        let network = Network::start()?;
-        let updates = AppUpdates::new(None);
-        let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let stores = Stores::memory();
-        let copies = ThreadCache::on(&stores.local);
-        let (board, mut happened) = ClientState::new(stores);
-        let link = mock.link(network.handle());
-        let mut following = link.follow();
-        let hub = cx.new(|_| Self {
+        let hub = Self::new(
             folder,
-            mock: Some(mock),
             prefs,
             key,
             device,
-            network,
-            board,
-            arriving: BTreeMap::new(),
-            draft_generations: BTreeMap::new(),
-            hearing: None,
-            copies,
-            icons: Icons::default(),
-            untold: VecDeque::new(),
-            crowd: None,
-            status: Status::Connecting,
-            shut_out: AccessRevokedStore::memory(),
-            updates,
-            speech,
-            starting: false,
-            start_failed: None,
-            gone_since: None,
-            hosted_here: false,
-            tried: true,
-            here: None,
-            awake_for: BTreeSet::new(),
-            answered: true,
-            following: None,
-            saving: None,
-            notified: BTreeMap::new(),
-            used: None,
-            you: PresenceTracker::default(),
-            saying_here: None,
-            approving: None,
-            signs_in_to: None,
-            last_used: None,
-            answered_in: BTreeMap::new(),
-            on_screen: None,
-            open: BTreeMap::new(),
-            moves_to: None,
-            cancels_move: false,
-        });
-        cx.set_global(Shared(hub.clone()));
+            stores,
+            AccessRevokedStore::memory(),
+            cx,
+        )?;
         hub.update(cx, |hub, cx| {
-            hub.hearing = Some(cx.spawn(async move |hub, cx| {
-                while let Some(it) = happened.recv().await {
-                    if hub.update(cx, |hub, cx| hub.happened(it, cx)).is_err() {
-                        return;
-                    }
-                }
-            }));
-            hub.board.connects(link);
-            hub.following = Some(cx.spawn(async move |hub, cx| {
-                while let Some(told) = following.news.recv().await {
-                    if hub.update(cx, |hub, cx| hub.told(told, cx)).is_err() {
-                        return;
-                    }
-                }
-            }));
+            let link = mock.link(hub.network.handle());
+            hub.mock = Some(mock);
+            hub.follow_link(link, cx);
         });
         Ok(hub)
     }
@@ -388,18 +358,9 @@ impl AppState {
         let stores = Stores::memory();
         self.copies.moves_to(&stores.local);
         self.board.swap_stores(stores);
-        let link = mock.link(self.network.handle());
-        let mut following = link.follow();
-        self.board.connects(link);
+        self.follow_link(mock.link(self.network.handle()), cx);
         self.shut_out = AccessRevokedStore::memory();
         self.status = Status::Connecting;
-        self.following = Some(cx.spawn(async move |hub, cx| {
-            while let Some(told) = following.news.recv().await {
-                if hub.update(cx, |hub, cx| hub.told(told, cx)).is_err() {
-                    return;
-                }
-            }
-        }));
         cx.notify();
     }
 
@@ -610,6 +571,15 @@ impl AppState {
                 return cx.notify();
             }
         };
+        self.follow_link(link, cx);
+        self.bring_icons(cx);
+        if in_wsl.is_some() {
+            self.start_gateway(cx);
+        }
+        cx.notify();
+    }
+
+    fn follow_link(&mut self, link: Link, cx: &mut Context<Self>) {
         let mut following = link.follow();
         self.board.connects(link);
         self.following = Some(cx.spawn(async move |hub, cx| {
@@ -619,11 +589,6 @@ impl AppState {
                 }
             }
         }));
-        self.bring_icons(cx);
-        if in_wsl.is_some() {
-            self.start_gateway(cx);
-        }
-        cx.notify();
     }
 
     pub fn start_gateway(&mut self, cx: &mut Context<Self>) {
@@ -658,12 +623,7 @@ impl AppState {
                 hub.remember(cx, |prefs| prefs.awake.clone_from(&awake));
                 for wsl::Awake { device, system } in awake {
                     if hub.in_wsl(device).is_none() {
-                        cx.background_spawn(async move {
-                            if let Err(error) = wsl::keep_awake(&system) {
-                                tracing::warn!("exception.message" = %error, "couldn't keep WSL awake");
-                            }
-                        })
-                        .detach();
+                        keep_awake(system, cx);
                     }
                 }
             });
@@ -677,12 +637,7 @@ impl AppState {
             prefs.awake.retain(|known| known.system != new.system);
             prefs.awake.push(new);
         });
-        cx.background_spawn(async move {
-            if let Err(error) = wsl::keep_awake(&system) {
-                tracing::warn!("exception.message" = %error, "couldn't keep WSL awake");
-            }
-        })
-        .detach();
+        keep_awake(system, cx);
     }
 
     pub fn reach(&self) -> Reachability {
@@ -819,10 +774,6 @@ impl AppState {
         self.forget_icons();
     }
 
-    pub fn finish_keeping(&mut self) {
-        self.board.finish_keeping();
-    }
-
     pub fn takes_back(&mut self, message: MessageId, cx: &mut Context<Self>) -> Option<FilledIn> {
         cx.notify();
         self.board.takes_back(message)
@@ -951,7 +902,7 @@ impl AppState {
         let tag = Tag::Device(device, about);
         ring(
             tag,
-            self.ask_line(its, &[device]),
+            self.ask_line(its, device),
             device_alerts::advice(its),
             cx,
         );
@@ -1044,13 +995,12 @@ impl AppState {
         device_alerts::all(&self.board.index, self.device)
     }
 
-    pub fn ask_line(&self, about: About, devices: &[DeviceId]) -> String {
-        let name = |id: &DeviceId| match *id == self.device {
+    pub fn ask_line(&self, about: About, device: DeviceId) -> String {
+        let name = match device == self.device {
             true => "This app".to_owned(),
-            false => self.device_name(*id),
+            false => self.device_name(device),
         };
-        let names: Vec<_> = devices.iter().map(name).collect();
-        device_alerts::line(about, &names)
+        device_alerts::line(about, &[name])
     }
 
     pub fn approve(&mut self, device: DeviceId, cx: &mut Context<Self>) {

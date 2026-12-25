@@ -128,7 +128,7 @@ impl Shell {
         } else {
             device_alerts::detail(&hub.index, &ask, meh_client::now_ms())
         };
-        let row = Row::new(hub.ask_line(about, &[id]))
+        let row = Row::new(hub.ask_line(about, id))
             .icon(logos::device(hub, id), cx)
             .detail(detail);
         let answers = self.answers_to(&ask, cx);

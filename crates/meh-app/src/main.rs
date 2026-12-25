@@ -256,7 +256,7 @@ fn start(
     cx.on_app_quit(move |cx| {
         last.update(cx, |hub, cx| {
             hub.save(cx);
-            hub.finish_keeping();
+            hub.board.finish_keeping();
             hub.update_while_quitting();
         });
         async {}
