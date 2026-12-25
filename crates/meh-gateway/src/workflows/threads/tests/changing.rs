@@ -237,8 +237,7 @@ async fn a_message_waits_until_its_thread_was_told_not_to_resume() {
     ] {
         let order = home.near.is_asked(is_told(command)).await;
         meh_testing::comes_to_rest().await;
-        let is_message = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::ThreadCommand(ThreadCommand::Send { .. })));
-        assert!(home.near.wasnt_asked(is_message));
+        assert!(home.near.wasnt_asked(message(*WRITTEN)));
         home.near.answers(&home.gateway, order, &Value::Null);
     }
     home.near
@@ -280,8 +279,7 @@ async fn a_question_dismissed_while_its_device_is_off_is_gone_at_once_and_told_b
     let command = ThreadCommand::DismissQuestion { question };
     let order = home.near.is_asked(is_told(command)).await;
     meh_testing::comes_to_rest().await;
-    let is_message = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::ThreadCommand(ThreadCommand::Send { .. })));
-    assert!(home.near.wasnt_asked(is_message));
+    assert!(home.near.wasnt_asked(message(*WRITTEN)));
     home.near.answers(&home.gateway, order, &Value::Null);
     home.near
         .is_asked(is_told(say(*WRITTEN, Some(its[0].1.seq))))
@@ -701,12 +699,7 @@ async fn a_device_is_checked_again_once_the_agent_that_sets_it_up_stops() {
             }
         };
         summary.patch("running", runs);
-        let report = Report::Thread {
-            thread,
-            project: home.start.project,
-            summary: Box::new(summary),
-        };
-        on.reports(&home.gateway, report);
+        home.says(on, thread, summary);
     };
     says(&home, main, true);
     says(&home, below, true);

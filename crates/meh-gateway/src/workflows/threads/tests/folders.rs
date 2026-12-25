@@ -13,12 +13,12 @@ fn on_branch(branch: &str) -> There {
 }
 
 impl Home {
-    fn has_folder(&self, on: &Worker, there: There) {
+    pub(super) fn has_folder(&self, on: &Worker, there: There) {
         let thread = self.start.id;
         on.reports(&self.gateway, Report::There { thread, there });
     }
 
-    fn says_what_it_has(&self, on: &Worker, there: Option<There>) {
+    pub(super) fn says_what_it_has(&self, on: &Worker, there: Option<There>) {
         let thread = self.start.id;
         let hello = Report::Hello {
             info: self.gateway.index().workers[&on.id].clone(),
@@ -45,12 +45,7 @@ async fn a_branch_or_a_push_is_told_of_its_thread_alone_and_stays_with_it() {
 
     let mut summary = home.its();
     summary.archived = Some(Archived::ByHand);
-    let report = Report::Thread {
-        thread: home.start.id,
-        project: home.start.project,
-        summary: Box::new(summary),
-    };
-    home.near.reports(&home.gateway, report);
+    home.says(&home.near, home.start.id, summary);
     assert_eq!(home.listed().there, its);
     home.restarts();
     assert_eq!(home.listed().there.branch, its.branch);
@@ -129,12 +124,7 @@ async fn each_device_that_has_a_thread_has_a_folder_of_its_own() {
     home.says_what_it_has(&home.far, Some(on_branch("meh/far")));
     assert_eq!(home.listed().there, on_branch("meh/near"));
     home.has_folder(&home.far, on_branch("meh/far-later"));
-    let report = Report::Thread {
-        thread: home.start.id,
-        project: home.start.project,
-        summary: Box::new(home.its()),
-    };
-    home.far.reports(&home.gateway, report);
+    home.says(&home.far, home.start.id, home.its());
     assert_eq!(home.listed().there, on_branch("meh/near"));
 
     home.has(&home.near, &[]);
@@ -150,12 +140,7 @@ async fn a_copy_thats_all_there_is_left_is_listed_with_its_folder() {
     let thread = home.start.id;
     home.near
         .reports(&home.gateway, Report::ThreadGone { thread });
-    let report = Report::Thread {
-        thread,
-        project: home.start.project,
-        summary: Box::new(home.its()),
-    };
-    home.far.reports(&home.gateway, report);
+    home.says(&home.far, thread, home.its());
     assert_eq!(home.listed().worker, home.far.id);
     assert_eq!(home.listed().there, on_branch("meh/far"));
 }

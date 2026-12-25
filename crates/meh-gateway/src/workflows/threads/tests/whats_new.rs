@@ -1,8 +1,5 @@
 use super::{super::see_in_panel, *};
-use crate::workflows::threads::archive_thread;
-use meh_link::api::{
-    News, PanelItem, ScreenRef, panel_unseen::MarkPanelSeen, threads::ArchiveThread,
-};
+use meh_link::api::{News, PanelItem, ScreenRef, panel_unseen::MarkPanelSeen};
 use meh_proto::{
     artifact::{Artifact, ArtifactRef},
     content::{Data, Looks},
@@ -50,25 +47,8 @@ impl Home {
         at_once(see_in_panel(self.gateway.clone(), self.someone(), asked))
     }
 
-    fn reports(&self, on: &Worker, there: There) {
-        let thread = self.start.id;
-        on.reports(&self.gateway, Report::There { thread, there });
-    }
-
     fn has_new(&self) -> (Vec<u64>, usize) {
         whats_new(&self.listed())
-    }
-
-    fn begins(&self, there: There) {
-        let hello = Report::Hello {
-            info: self.gateway.index().workers[&self.near.id].clone(),
-            threads: [(self.start.id, (self.start.project, self.its()))].into(),
-            projects: Default::default(),
-            profiles: Default::default(),
-            there: [(self.start.id, there)].into(),
-            parts: 0,
-        };
-        self.near.reports(&self.gateway, hello);
     }
 }
 
@@ -79,7 +59,7 @@ async fn whats_opened_on_one_app_goes_on_the_others_and_stays_so() {
         screens: vec![screen()],
         ..shows(&[5, 3])
     };
-    home.begins(there.clone());
+    home.says_what_it_has(&home.near, Some(there.clone()));
     assert_eq!(home.has_new(), (vec![3, 5], 1), "it showed them before");
     let (_, mut news) = home.gateway.news();
     home.sees(PanelItem::Thing(at(5))).unwrap();
@@ -94,7 +74,7 @@ async fn whats_opened_on_one_app_goes_on_the_others_and_stays_so() {
     home.sees(PanelItem::Screen(screen())).unwrap();
     home.restarts();
     assert_eq!(home.has_new(), (vec![3], 0));
-    home.begins(there);
+    home.says_what_it_has(&home.near, Some(there));
     assert_eq!(home.has_new(), (vec![3], 0), "its device kept the screen");
     home.lists();
     assert_eq!(home.has_new(), (vec![3], 0));
@@ -107,19 +87,19 @@ async fn a_device_that_takes_over_brings_nothing_back_and_has_its_own_screens() 
         screens: vec![screen()],
         ..shows(newest)
     };
-    home.begins(with_a_screen(&[6, 5, 3]));
+    home.says_what_it_has(&home.near, Some(with_a_screen(&[6, 5, 3])));
     for what in [PanelItem::Thing(at(3)), PanelItem::Screen(screen())] {
         home.sees(what).unwrap();
     }
     let mut its = home.its();
     its.seq = 5;
     home.has(&home.far, &[(home.start.id, its)]);
-    home.reports(&home.far, with_a_screen(&[5, 3]));
+    home.has_folder(&home.far, with_a_screen(&[5, 3]));
     assert_eq!(home.has_new(), (vec![5, 6], 0));
     home.has(&home.near, &[]);
     assert_eq!(home.listed().worker, home.far.id);
     assert_eq!(home.has_new(), (vec![5], 1), "it doesn't have the last one");
-    home.reports(&home.far, with_a_screen(&[6, 5, 3]));
+    home.has_folder(&home.far, with_a_screen(&[6, 5, 3]));
     assert_eq!(home.has_new(), (vec![5, 6], 1));
 }
 
@@ -145,24 +125,18 @@ async fn a_thread_kept_from_before_has_nothing_new() {
         (home.has_new(), home.listed().new_trial()),
         ((vec![], 0), None)
     );
-    home.reports(&home.near, shows(&[8]));
+    home.has_folder(&home.near, shows(&[8]));
     assert_eq!(home.has_new(), (vec![], 0));
-    home.reports(&home.near, shows(&[10, 8]));
+    home.has_folder(&home.near, shows(&[10, 8]));
     assert_eq!(home.has_new(), (vec![10], 0));
 }
 
 #[tokio::test]
 async fn whats_new_stays_when_its_archived_with_its_device_off() {
     let home = Home::new();
-    home.begins(shows(&[5]));
+    home.says_what_it_has(&home.near, Some(shows(&[5])));
     home.is_off();
-    let thread = home.start.id;
-    let archives = archive_thread(
-        home.gateway.clone(),
-        home.someone(),
-        ArchiveThread { thread },
-    );
-    soon(archives).await.unwrap();
+    soon(home.archives()).await.unwrap();
     assert!(home.listed().summary.archived.is_some());
     assert_eq!(home.has_new(), (vec![5], 0));
     home.sees(PanelItem::Thing(at(5))).unwrap();

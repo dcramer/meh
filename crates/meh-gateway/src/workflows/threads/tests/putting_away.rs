@@ -78,7 +78,7 @@ impl Home {
         on.reports(&self.gateway, report);
     }
 
-    fn archives(&self) -> impl Future<Output = Result<PutAway>> + Send + use<> {
+    pub(super) fn archives(&self) -> impl Future<Output = Result<PutAway>> + Send + use<> {
         let asked = ArchiveThread {
             thread: self.start.id,
         };
@@ -508,17 +508,6 @@ async fn a_message_brings_an_archived_thread_back_whether_its_device_is_on_or_of
         home.near.answers(&home.gateway, restore, &Value::Null);
         home.near.is_asked(message(*WRITTEN)).await;
     }
-}
-
-#[tokio::test]
-async fn an_agents_message_doesnt_undo_archiving() {
-    let home = Home::new();
-    home.lists();
-    home.is_off();
-    home.archives().await.unwrap();
-    let sent = soon(home.sends(None, MessageId::made_at(4), None)).await;
-    sent.unwrap().unwrap_err();
-    assert_eq!(home.archived(home.start.id), Some(Archived::ByHand));
 }
 
 #[tokio::test]

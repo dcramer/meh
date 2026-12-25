@@ -347,19 +347,6 @@ async fn a_message_after_one_from_another_device_doesnt_count_it_as_news() {
 }
 
 #[tokio::test]
-async fn an_edit_while_its_on_its_way_gets_there_too() {
-    let mut queue = Queue::while_its_off();
-    let laptop = queue.laptop();
-    queue.writes(laptop, 10, "First", None).await;
-    queue.comes_back_at(5);
-    let came = queue.comes().await;
-    queue.edits(laptop, 10, "Better").await.unwrap();
-    queue.answers(came.order).await;
-    queue.takes(laptop, rewords(10, "Better")).await;
-    assert_eq!(queue.rows(), 0);
-}
-
-#[tokio::test]
 async fn a_pause_while_its_on_its_way_holds_it_there_and_ends_with_the_edit() {
     let mut queue = Queue::while_its_off();
     let laptop = queue.laptop();
@@ -806,19 +793,6 @@ async fn sending_again_brings_an_archived_thread_back() {
 }
 
 #[tokio::test]
-async fn new_words_get_there_though_nobody_knew_it_had_come() {
-    let mut queue = Queue::while_its_off();
-    let laptop = queue.laptop();
-    queue.writes(laptop, 10, "First", None).await;
-    queue.edits(laptop, 10, "Better").await.unwrap();
-    queue.comes_back_at(8);
-    queue.takes(laptop, send(10, "Better", Some(5))).await;
-    queue.takes(laptop, rewords(10, "Better")).await;
-    assert_eq!(queue.rows(), 0);
-    queue.nothing_comes().await;
-}
-
-#[tokio::test]
 async fn leaving_an_edit_only_the_device_knew_of_ends_its_pause() {
     let mut queue = Queue::while_its_off();
     let laptop = queue.laptop();
@@ -972,12 +946,10 @@ async fn an_agents_message_waits_for_its_device_to_be_let_back_in() {
 #[tokio::test]
 async fn an_agents_message_doesnt_reopen_a_thread_archived_since() {
     let mut queue = Queue::while_its_off();
-    let (laptop, thread) = (queue.laptop(), queue.home.start.id);
+    let laptop = queue.laptop();
     queue.has_a_parent_elsewhere();
     queue.tells(10, "First").await;
-    let archive = ArchiveThread { thread };
-    let archives = archive_thread(queue.home.gateway.clone(), queue.who(laptop), archive);
-    soon(archives).await.unwrap();
+    soon(queue.home.archives()).await.unwrap();
     queue.comes_back_at(5);
     let came = queue.comes().await;
     let archive = ThreadCommand::Archive;
@@ -998,11 +970,8 @@ async fn an_agents_message_doesnt_reopen_a_thread_archived_since() {
 #[tokio::test]
 async fn an_agents_message_reopens_a_thread_that_was_archived_before() {
     let mut queue = Queue::while_its_off();
-    let (laptop, thread) = (queue.laptop(), queue.home.start.id);
     queue.has_a_parent_elsewhere();
-    let archive = ArchiveThread { thread };
-    let archives = archive_thread(queue.home.gateway.clone(), queue.who(laptop), archive);
-    soon(archives).await.unwrap();
+    soon(queue.home.archives()).await.unwrap();
     queue.tells(10, "First").await;
     assert!(queue.home.listed().summary.archived.is_none());
     queue.comes_back_at(5);

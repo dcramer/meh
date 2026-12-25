@@ -1,5 +1,5 @@
 use super::{
-    super::{archive_thread, changing::pin_thread, start_thread},
+    super::{changing::pin_thread, start_thread},
     delivering::{Queue, big, big_as_kept, id},
     habitats::{says, uses_sandboxes},
     *,
@@ -11,13 +11,13 @@ use meh_link::api::{
     members::{RemoveDevice, ReplaceDevice, ResumeDevice, SuspendDevice},
     profiles::RemoveProfile,
     projects::RemoveProject,
-    threads::{ArchiveThread, PinThread, StartedThread},
+    threads::{PinThread, StartedThread},
 };
 use meh_link::{
     habitat::{HabitatKind, Sandboxes},
     hardware::Hardware,
 };
-use meh_proto::{content::texts, extension::SINCE_AGENTS};
+use meh_proto::{content::words, extension::SINCE_AGENTS};
 use std::collections::BTreeSet;
 
 const HASNT_STARTED: &str = "this thread hasn't started yet";
@@ -26,10 +26,6 @@ struct Start {
     order: u64,
     by: Option<DeviceId>,
     start: StartThread,
-}
-
-fn words(content: &[Block]) -> String {
-    texts(content).collect()
 }
 
 async fn start_comes(worker: &mut Worker) -> Start {
@@ -138,12 +134,7 @@ impl Queue {
     }
 
     async fn archives(&self) -> Result<()> {
-        let thread = self.home.start.id;
-        let who = self.who(self.laptop());
-        let asked = ArchiveThread { thread };
-        soon(archive_thread(self.home.gateway.clone(), who, asked))
-            .await
-            .map(drop)
+        soon(self.home.archives()).await.map(drop)
     }
 }
 
@@ -154,14 +145,7 @@ async fn a_new_thread_waits_for_a_device_and_starts_once_with_the_words_it_has_b
     assert_eq!(queue.starts_it().await.unwrap().device, None, "asked again");
     assert_eq!(words(&queue.held()[0].content), "Fix the race");
     assert_eq!(queue.starting().unwrap().start.content, []);
-    assert!(
-        !queue
-            .home
-            .gateway
-            .index()
-            .threads
-            .contains_key(&queue.home.start.id)
-    );
+    assert!(!queue.home.is_listed(queue.home.start.id));
 
     queue.edits(laptop, 10, "Fix both races").await.unwrap();
     queue.writes(laptop, 11, "Then test it", None).await;
@@ -512,8 +496,7 @@ async fn one_taken_back_while_its_device_starts_it_is_deleted_there_once_it_is_l
     let came = queue.comes().await;
     assert_eq!(came.command, ThreadCommand::Delete);
     queue.answers(came.order).await;
-    let index = queue.home.gateway.index();
-    assert!(!index.threads.contains_key(&queue.home.start.id));
+    assert!(!queue.home.is_listed(queue.home.start.id));
     queue.is_forgotten();
 }
 
@@ -574,8 +557,7 @@ async fn once_it_went_its_device_deletes_what_you_take_back() {
         queue.comes_back_at(5);
         let deletes = is_told(ThreadCommand::Delete);
         queue.home.near.is_asked(deletes).await;
-        let index = queue.home.gateway.index();
-        assert!(!index.threads.contains_key(&queue.home.start.id));
+        assert!(!queue.home.is_listed(queue.home.start.id));
         assert!(queue.home.far.wasnt_asked(is_a_start));
     }
 }

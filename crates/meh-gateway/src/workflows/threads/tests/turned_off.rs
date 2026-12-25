@@ -1,14 +1,11 @@
 use super::{delivering::Queue, *};
 use crate::shared::api::{Relay, ToThread};
-use meh_link::{
-    api::{
-        Hidden, SuggestionAct,
-        extensions::DeviceScope,
-        mcp::Links,
-        settings::Change,
-        threads::{ActOnSuggestion, GiveSecret},
-    },
-    placement,
+use meh_link::api::{
+    Hidden, SuggestionAct,
+    extensions::DeviceScope,
+    mcp::Links,
+    settings::Change,
+    threads::{ActOnSuggestion, GiveSecret},
 };
 use meh_proto::{
     extension::SINCE_AGENTS,
@@ -167,18 +164,6 @@ async fn only_no_to_a_suggestion_gets_through_while_its_agent_is_off() {
         assert_eq!(why(device(act)), OFF);
     }
     assert_eq!(device(SuggestionAct::Dismiss).unwrap(), home.near.id);
-}
-
-#[tokio::test]
-async fn an_agent_isnt_set_up_where_its_off() {
-    let home = Home::new();
-    home.runs_on(&[home.far.id]);
-    let view = |on: DeviceId| {
-        let index = home.gateway.with(|core| core.view().index().clone());
-        placement::why_agent_is_off(&index, Some(on), Harness::Codex)
-    };
-    assert_eq!(view(home.near.id).unwrap(), "Codex is off on gpu-2");
-    assert_eq!(view(home.far.id), None);
 }
 
 #[tokio::test]

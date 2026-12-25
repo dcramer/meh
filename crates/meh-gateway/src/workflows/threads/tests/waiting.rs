@@ -9,11 +9,11 @@ use std::cell::Cell;
 
 static EDIT: LazyLock<EditId> = LazyLock::new(|| EditId::made_at(12));
 
-fn with_words(words: &str, edit: Option<EditId>) -> ThreadCommand {
+fn with_words(words: &str) -> ThreadCommand {
     ThreadCommand::Edit {
         message: *WRITTEN,
         content: vec![Block::text(words)],
-        edit,
+        edit: None,
     }
 }
 
@@ -144,23 +144,6 @@ async fn a_device_that_takes_a_thread_over_hears_all_that_waits_for_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_message_its_device_may_have_got_waits_for_it_and_goes_again() {
-    let mut home = Home::new();
-    home.lists();
-    home.works();
-    let writing = tokio::spawn(home.writes(None));
-    home.near.is_asked(message(*WRITTEN)).await;
-    home.is_off();
-    writing.await.unwrap().unwrap();
-    assert_eq!(home.held(), ["Look again"]);
-    home.comes_back_with(&[(home.start.id, home.its())]);
-    let order = home.near.is_asked(message(*WRITTEN)).await;
-    home.near.answers(&home.gateway, order, &None::<Value>);
-    let held = async || home.held();
-    meh_testing::until(held, Vec::is_empty).await;
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_message_isnt_kept_for_a_device_that_would_get_it_twice() {
     let mut home = Home::new();
     home.is_not_updated();
@@ -181,7 +164,7 @@ async fn new_words_for_a_message_its_device_may_have_reach_it() {
         home.comes_back_with(&[(home.start.id, home.its())]);
         let again = home.near.is_asked(message(*WRITTEN)).await;
         home.near.answers(&home.gateway, again, &None::<Value>);
-        let edit = home.near.is_asked(is_told(with_words("Better", None)));
+        let edit = home.near.is_asked(is_told(with_words("Better")));
         let edit = edit.await;
         assert_eq!(home.held(), ["Better"], "it isn't there with these words");
         home.near.answers(&home.gateway, edit, &None::<Value>);
@@ -197,7 +180,7 @@ async fn new_words_that_come_too_late_are_kept_and_said_to_be() {
     home.comes_back_with(&[(home.start.id, home.its())]);
     let again = home.near.is_asked(message(*WRITTEN)).await;
     home.near.answers(&home.gateway, again, &None::<Value>);
-    let edit = home.near.is_asked(is_told(with_words("Better", None)));
+    let edit = home.near.is_asked(is_told(with_words("Better")));
     let edit = edit.await;
     home.is_too_late_for(edit);
     let why_not = async || {

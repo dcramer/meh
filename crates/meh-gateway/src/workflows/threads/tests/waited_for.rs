@@ -55,12 +55,8 @@ impl Waiting {
             is_automatic: false,
             auto_track: Default::default(),
         }];
-        let report = Report::Thread {
-            thread: self.home.start.id,
-            project: self.home.start.project,
-            summary: Box::new(self.waits.clone()),
-        };
-        self.home.near.reports(&self.home.gateway, report);
+        let (home, waits) = (&self.home, self.waits.clone());
+        home.says(&home.near, home.start.id, waits);
     }
 
     fn child(&self, running: bool, seq: u64) -> Summary {
@@ -73,17 +69,9 @@ impl Waiting {
         its
     }
 
-    fn says(&self, on: &Worker, at: u64, summary: Summary) {
-        let report = Report::Thread {
-            thread: thread(at),
-            project: self.home.start.project,
-            summary: Box::new(summary),
-        };
-        on.reports(&self.home.gateway, report);
-    }
-
     fn is(&self, at: u64, running: bool, seq: u64) {
-        self.says(&self.home.far, at, self.child(running, seq));
+        let its = self.child(running, seq);
+        self.home.says(&self.home.far, thread(at), its);
     }
 
     fn heard(&mut self) -> Vec<Said> {
@@ -130,7 +118,6 @@ async fn a_device_is_told_of_what_its_threads_wait_for_only_when_that_matters() 
     its.begins(2, &[CHILD]);
     its.is_told(2, &[(CHILD, Some((far, false)))]);
 
-    its.waits.waits.clear();
     its.begins(3, &[]);
     its.is(CHILD, true, 10);
     assert_eq!(its.heard(), []);
@@ -146,7 +133,8 @@ async fn it_hears_of_one_that_is_gone_wherever_that_ran() {
     its.home.far.reports(&its.home.gateway, gone);
     its.is_told(1, &[(CHILD, None)]);
 
-    its.says(&its.home.near, 21, its.child(true, 3));
+    let child = its.child(true, 3);
+    its.home.says(&its.home.near, thread(21), child);
     its.begins(2, &[21]);
     assert_eq!(its.heard(), [], "it knows its own");
     let gone = Report::ThreadGone { thread: thread(21) };

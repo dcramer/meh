@@ -61,15 +61,11 @@ impl Clock {
         (thread, its)
     }
 
-    fn deleting_after(days: Option<u32>) -> Self {
+    fn deleting_after_90_days() -> Self {
         let clock = Self::with(None, None);
-        clock.deletes_after(days);
+        let set = |state: &mut meh_link::shared::State| state.advanced.expired_days = Some(90);
+        clock.home.bench.edits(set).unwrap();
         clock
-    }
-
-    fn deletes_after(&self, days: Option<u32>) {
-        let set = |state: &mut meh_link::shared::State| state.advanced.expired_days = days;
-        self.home.bench.edits(set).unwrap();
     }
 
     fn expired(
@@ -159,7 +155,7 @@ fn yes() -> PutAway {
 
 #[tokio::test]
 async fn nothing_goes_until_the_clock_was_steady_for_an_hour() {
-    let clock = Clock::deleting_after(Some(90));
+    let clock = Clock::deleting_after_90_days();
     let its = clock.expired(&clock.home.near, 1, 100, None);
     soon(clock.looks_after(59)).await.unwrap();
     assert!(clock.home.is_listed(its.0));
@@ -331,7 +327,7 @@ async fn nothing_expires_while_the_gateways_update_may_still_go_back() {
 
 #[tokio::test]
 async fn an_expired_thread_is_deleted_everywhere_like_by_hand() {
-    let mut clock = Clock::deleting_after(Some(90));
+    let mut clock = Clock::deleting_after_90_days();
     let its = clock.expired(&clock.home.near, 1, 90, None);
     let stays = clock.expired(&clock.home.near, 2, 89, None);
     clock.home.has(&clock.home.far, std::slice::from_ref(&its));
@@ -356,7 +352,7 @@ async fn nothing_is_deleted_unless_you_chose_a_time() {
 
 #[tokio::test]
 async fn an_expired_thread_stays_while_any_below_it_does() {
-    let clock = Clock::deleting_after(Some(90));
+    let clock = Clock::deleting_after_90_days();
     let parent = clock.expired(&clock.home.near, 1, 100, None).0;
     let middle = clock.expired(&clock.home.near, 2, 100, Some(parent)).0;
     let (child, mut its) = clock.expired(&clock.home.far, 3, 10, Some(middle));
@@ -373,7 +369,7 @@ async fn an_expired_thread_stays_while_any_below_it_does() {
 
 #[tokio::test]
 async fn a_shorter_time_says_how_many_more_would_be_deleted_with_those_below() {
-    let clock = Clock::deleting_after(Some(90));
+    let clock = Clock::deleting_after_90_days();
     let near = &clock.home.near;
     let parent = clock.expired(near, 1, 100, None);
     clock.expired(near, 2, 50, Some(parent.0));

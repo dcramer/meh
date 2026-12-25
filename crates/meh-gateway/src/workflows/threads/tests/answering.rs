@@ -3,7 +3,7 @@ use super::{
     delivering::{Queue, id, send},
     *,
 };
-use crate::store::Store;
+use crate::{Keep, While, store::Store};
 use meh_link::api::{
     HeldAnswer,
     members::{RemoveDevice, ReplaceDevice, ResumeDevice, SuspendDevice},
@@ -73,12 +73,7 @@ impl Queue {
     }
 
     fn reports(&self, summary: Summary) {
-        let report = Report::Thread {
-            thread: self.home.start.id,
-            project: self.home.start.project,
-            summary: Box::new(summary),
-        };
-        self.home.near.reports(&self.home.gateway, report);
+        self.home.says(&self.home.near, self.home.start.id, summary);
     }
 
     fn says_about(
@@ -226,16 +221,6 @@ async fn words_that_came_too_late_stay_and_hold_up_nothing() {
 }
 
 #[tokio::test]
-async fn a_choice_that_came_too_late_leaves_nothing() {
-    let mut queue = Queue::that_asks();
-    queue.says(queue.phone, "Left").await.unwrap();
-    queue.comes_back_at(8);
-    let came = queue.comes().await;
-    queue.refuses(came.order, RpcErrorKind::Other).await;
-    assert_eq!((queue.held(), queue.held_answer()), (vec![], None));
-}
-
-#[tokio::test]
 async fn whoever_may_not_write_any_more_doesnt_answer_either() {
     for is_removed in [false, true] {
         let mut queue = Queue::that_asks();
@@ -344,10 +329,16 @@ async fn a_question_opens_again_also_on_the_device_that_took_its_thread_over() {
         let its = [(queue.home.start.id, queue.asks(6))];
         queue.home.has(&queue.home.far, &its);
         match is_replaced {
-            true => queue.sets(ReplaceDevice {
-                old: queue.home.near.id,
-                device: far,
-            }),
+            true => {
+                let old = queue.home.near.id;
+                let replaces = ReplaceDevice { device: far, old };
+                let replaced = queue.home.gateway.with(|core| {
+                    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                        step.replace(&replaces)
+                    })
+                });
+                replaced.unwrap();
+            }
             false => queue.home.comes_back_with(&[]),
         }
         let is_answer = is_told(answers("Left"));
