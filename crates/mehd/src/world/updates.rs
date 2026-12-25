@@ -45,7 +45,10 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     let ready = tokio::spawn({
         let (updates, home, outpost, own) =
             (updates.clone(), home.clone(), outpost.clone(), own.clone());
-        async move { updates.ready(&home, &outpost, &own).await }
+        async move {
+            let report = |next| outpost.set_info(|info| info.update.next = next);
+            updates.ready(&home, &own, report).await
+        }
     });
     let told = until(
         async || outpost.info().update.next,

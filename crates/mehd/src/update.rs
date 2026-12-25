@@ -7,7 +7,6 @@ use crate::{
     arriving::{self, Arriving, SentFile},
     home::Home,
     operation_lock::OperationLock,
-    outpost::Outpost,
     ports,
     spare::why_not_written,
 };
@@ -496,7 +495,12 @@ impl Updates {
         }
     }
 
-    pub async fn ready(&self, home: &Home, outpost: &Outpost, own: &Path) -> Version {
+    pub async fn ready(
+        &self,
+        home: &Home,
+        own: &Path,
+        report: impl Fn(Option<NewVersion>),
+    ) -> Version {
         self.proven().await;
         let mut wanted = self.wanted.subscribe();
         let mut notice = self.notice.subscribe();
@@ -513,7 +517,7 @@ impl Updates {
                 let offered = notice.borrow().as_ref().map(|notice| notice.version);
                 let failed = last.one_to_tell(offered);
                 let failed = failed.cloned().map(Failed::told);
-                outpost.set_info(|info| info.update.next = failed);
+                report(failed);
                 let ended = tokio::select! {
                     changed = wanted.changed() => changed,
                     changed = notice.changed() => changed,
@@ -529,7 +533,7 @@ impl Updates {
                     sum: sent.sum().to_owned(),
                     ..how
                 };
-                outpost.set_info(|info| info.update.next = Some(update));
+                report(Some(update));
             };
             if !*self.now.borrow()
                 && let Some(failed) = last.keeps_back(sent.sum())
@@ -547,7 +551,6 @@ impl Updates {
             let error = match put_in_place(home, own, sent.path(), version, sent.sum()).await {
                 Ok(()) => {
                     lock.keep_until_restart();
-                    outpost.set_info(|info| info.update.is_restarting = true);
                     return version;
                 }
                 Err(error) => error,

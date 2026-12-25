@@ -429,7 +429,11 @@ impl Daemon {
     }
 
     pub async fn updated(&self, own: &Path) -> Version {
-        self.updates.ready(&self.home, &self.outpost, own).await
+        let report = |next| self.outpost.set_info(|info| info.update.next = next);
+        let version = self.updates.ready(&self.home, own, report).await;
+        self.outpost
+            .set_info(|info| info.update.is_restarting = true);
+        version
     }
 
     pub async fn proven(&self, trial: Option<&Trial>) -> String {

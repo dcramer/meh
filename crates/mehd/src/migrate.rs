@@ -1,5 +1,6 @@
-use crate::{log_error, spare::has_room, steps::short_sum, update::trial};
+use crate::{log_error, spare::has_room, update::trial};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
+use sha2::{Digest, Sha256};
 use std::{io::ErrorKind, path::Path};
 
 pub type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -44,6 +45,12 @@ impl Step {
         }
         Ok(())
     }
+}
+
+pub fn short_sum(sql: &str) -> String {
+    let hash = Sha256::digest(sql.split_whitespace().collect::<Vec<_>>().join(" "));
+    let start = hash.iter().take(4);
+    start.map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[derive(Debug, thiserror::Error)]

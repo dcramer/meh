@@ -1,6 +1,9 @@
-use crate::{gateway, migrate::Step, store};
+use crate::{
+    gateway,
+    migrate::{Step, short_sum},
+    store,
+};
 use rusqlite::Connection;
-use sha2::{Digest, Sha256};
 
 const ALL: [(&str, &[Step]); 3] = [
     ("threads", &store::STEPS),
@@ -22,12 +25,6 @@ pub fn list() -> Result<String, crate::migrate::MigrateError> {
         }
     }
     Ok(lines)
-}
-
-pub fn short_sum(sql: &str) -> String {
-    let hash = Sha256::digest(sql.split_whitespace().collect::<Vec<_>>().join(" "));
-    let start = hash.iter().take(4);
-    start.map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]

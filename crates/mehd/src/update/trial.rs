@@ -1,8 +1,8 @@
 use crate::{
-    gateway::has_secrets,
     home::Home,
     log_error, now_ms, private,
     spare::{has_room, why_not_written},
+    stored_secrets,
 };
 pub use meh_link::release::STAYS_UP;
 use meh_link::{
@@ -588,7 +588,7 @@ pub fn forget_gateway_with_secrets(home: &Home) {
 fn forget_secrets(kept: &Path) {
     private::remove_or_report(&kept.join(SECRETS));
     let database = kept.join(GATEWAY);
-    if has_secrets(&database) {
+    if stored_secrets::may_exist_in(&database) {
         private::remove_or_report(&database);
     }
 }
@@ -1134,6 +1134,21 @@ pub mod tests {
         assert_eq!(all_kept(&home).len(), 2);
         trial.pass(&home).unwrap();
         assert_eq!(all_kept(&home), [format!("before-{own}/threads.db")]);
+    }
+
+    #[test]
+    fn another_build_of_a_number_keeps_no_database_with_keys() {
+        for (rows, stays) in [("", true), ("INSERT INTO secrets VALUES ('it')", false)] {
+            let home = home();
+            let kept = before(&home, &Version::own().to_string());
+            fs::create_dir_all(&kept).unwrap();
+            let db = Connection::open(kept.join(GATEWAY)).unwrap();
+            db.execute_batch(&format!("CREATE TABLE secrets (name TEXT); {rows}"))
+                .unwrap();
+            drop(db);
+            on_trial(&home);
+            assert_eq!(all_kept(&home).len(), usize::from(stays), "{rows}");
+        }
     }
 
     #[test]

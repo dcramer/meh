@@ -28,6 +28,7 @@ use crate::{
     migrate::{self, Step, code, migrate},
     now_ms,
     private::{self, remove_or_report},
+    stored_secrets::{self, has_table, may_have_rows},
     update::trial,
 };
 use meh_link::api::Listed;
@@ -165,8 +166,11 @@ fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migr
     Ok(())
 }
 
-const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
-const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
+const KEYS: [(&str, &str); 3] = [
+    stored_secrets::TABLES[0],
+    stored_secrets::TABLES[1],
+    members::RECEIPT_KEYS,
+];
 
 pub struct Store {
     durable: Database,
@@ -184,40 +188,15 @@ pub fn look(path: &Path) -> Result<Settings> {
     seen?
 }
 
-pub fn has_secrets(path: &Path) -> bool {
-    has_any(path, &SECRETS)
-}
-
-fn has_any(path: &Path, of: &[(&str, &str)]) -> bool {
-    path.exists() && count(path, of).is_none_or(|count| count > 0)
-}
-
-fn count(path: &Path, of: &[(&str, &str)]) -> Option<i64> {
-    let db = Connection::open(path).ok()?;
-    let count = |(table, which): &(&str, &str)| match has_table(&db, table).ok()? {
-        false => Some(0),
-        true => {
-            let all = format!("SELECT count(*) FROM {table} WHERE {which}");
-            db.query_row(&all, [], |row| row.get(0)).ok()
-        }
-    };
-    of.iter().map(count).sum()
-}
-
-fn has_table(db: &Connection, table: &str) -> Result<bool> {
-    let is_there = "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = ?1)";
-    Ok(db.query_row(is_there, [table], |row| row.get(0))?)
-}
-
 pub fn empty_secrets(path: &Path) -> Result<bool> {
     if !path.exists() {
         return Ok(true);
     }
-    if !has_any(path, &KEYS) && !private::beside(path).any(|file| file.exists()) {
+    if !may_have_rows(path, &KEYS) && !private::beside(path).any(|file| file.exists()) {
         return Ok(true);
     }
     let db = open(path, "FULL")?;
-    if has_any(path, &KEYS) {
+    if may_have_rows(path, &KEYS) {
         for (table, which) in KEYS {
             if has_table(&db, table)? {
                 db.execute(&format!("DELETE FROM {table} WHERE {which}"), [])?;
@@ -1266,13 +1245,13 @@ mod tests {
     #[test]
     fn one_without_its_secrets_has_none_in_any_file() {
         let (path, store) = with_a_secret();
-        assert!(has_secrets(&path));
+        assert!(stored_secrets::may_exist_in(&path));
         drop(store);
         assert!(empty_secrets(&path).unwrap());
-        assert!(!has_secrets(&path) && !has(&path, "hush-"));
+        assert!(!stored_secrets::may_exist_in(&path) && !has(&path, "hush-"));
         assert!(empty_secrets(&path).unwrap());
         assert!(empty_secrets(&path.with_file_name("never.there")).unwrap());
         fs::write(&*path, "not a database").unwrap();
-        assert!(has_secrets(&path), "it can't be ruled out");
+        assert!(stored_secrets::may_exist_in(&path), "it can't be ruled out");
     }
 }

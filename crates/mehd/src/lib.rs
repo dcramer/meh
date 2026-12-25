@@ -63,6 +63,7 @@ mod service_request;
 mod spare;
 mod steps;
 pub mod store;
+mod stored_secrets;
 mod streamed;
 mod swapping;
 mod terminal;
