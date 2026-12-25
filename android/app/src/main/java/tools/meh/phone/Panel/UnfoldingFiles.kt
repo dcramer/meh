@@ -196,7 +196,9 @@ fun FilterField(words: String, typed: String, go: (() -> Unit)? = null, type: (S
         keyboardActions = KeyboardActions(onGo = { go?.invoke() }), singleLine = true
     ) { field ->
         Box(contentAlignment = Alignment.CenterStart) {
-            if (typed.isEmpty()) Text(words, style = Type.control, color = look.quiet)
+            if (typed.isEmpty()) {
+                Text(words, style = Type.control, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             field()
         }
     }

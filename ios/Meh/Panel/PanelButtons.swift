@@ -127,8 +127,9 @@ struct AsksPanelQuestion: ViewModifier {
     }
 }
 
-private struct Wrapping: SwiftUI.Layout {
+struct Wrapping: SwiftUI.Layout {
     let gap: CGFloat
+    var isAtTheEnd = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let all = places(subviews, within: proposal.width ?? .infinity)
@@ -136,8 +137,11 @@ private struct Wrapping: SwiftUI.Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (view, its) in zip(subviews, places(subviews, within: bounds.width)) {
-            view.place(at: CGPoint(x: bounds.minX + its.minX, y: bounds.minY + its.minY), proposal: .init(its.size))
+        let all = places(subviews, within: bounds.width)
+        for (view, its) in zip(subviews, all) {
+            let ends = all.filter { $0.minY == its.minY }.map(\.maxX).max() ?? 0
+            let left = isAtTheEnd ? bounds.width - ends : 0
+            view.place(at: CGPoint(x: bounds.minX + left + its.minX, y: bounds.minY + its.minY), proposal: .init(its.size))
         }
     }
 

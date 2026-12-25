@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -85,6 +86,9 @@ fun PanelButton(
         contentAlignment = Alignment.Center
     ) {
         val weight = if (isWide && primary) FontWeight.SemiBold else FontWeight.Normal
-        Text(button.str("label"), color = if (primary) look.ink else look.text, style = Type.sans(Size.control, weight))
+        Text(
+            button.str("label"), color = if (primary) look.ink else look.text, style = Type.sans(Size.control, weight),
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
     }
 }

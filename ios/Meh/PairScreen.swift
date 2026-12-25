@@ -224,6 +224,7 @@ struct PlainButton: View {
     var body: some View {
         Button(action: action) {
             Text(words)
+                .lineLimit(1)
                 .font(.sans(Size.control, isWide && isMain ? .semibold : .regular))
                 .foregroundStyle(isMain ? look.ink : look.text)
                 .padding(.horizontal, 14)

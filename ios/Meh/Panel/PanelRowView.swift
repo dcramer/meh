@@ -7,7 +7,7 @@ struct PanelRowView: View {
 
     var body: some View {
         let opens = on.follows(row)
-        HStack(spacing: 0) {
+        WordsAndButtons {
             if let opens {
                 Button(action: opens) { inside(opens: true) }
                     .buttonStyle(Press())
@@ -17,12 +17,13 @@ struct PanelRowView: View {
                 inside(opens: false)
             }
             if !row.buttons.isEmpty {
-                HStack(spacing: 8) {
+                Wrapping(gap: 8, isAtTheEnd: true) {
                     ForEach(Array(row.buttons.enumerated()), id: \.offset) { _, button in
-                        PanelButtonView(on: on, button: button).fixedSize()
+                        PanelButtonView(on: on, button: button)
                     }
                 }
                 .padding(.trailing, 16)
+                .padding(.vertical, 8)
             }
         }
         .background(look.panel)
@@ -82,5 +83,27 @@ struct PanelRowView: View {
         case .failed: look.failed
         default: look.quiet
         }
+    }
+}
+
+private struct WordsAndButtons: SwiftUI.Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let all = sizes(of: subviews, within: proposal.width)
+        return CGSize(width: all.map(\.width).reduce(0, +), height: all.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (view, size) in zip(subviews, sizes(of: subviews, within: bounds.width)) {
+            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: .init(size))
+            x += size.width
+        }
+    }
+
+    private func sizes(of subviews: Subviews, within width: CGFloat?) -> [CGSize] {
+        let most = width.map { $0 * 0.55 + 16 }
+        let buttons = subviews.dropFirst().map { $0.sizeThatFits(.init(width: most, height: nil)) }
+        let left = width.map { $0 - buttons.map(\.width).reduce(0, +) }
+        return [subviews[0].sizeThatFits(.init(width: left, height: nil))] + buttons
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -19,7 +20,7 @@ fun PanelRow(on: OnPanel, row: JSONObject) {
     val opens = on.follows(row)
     if (opens != null && !row.bool("is_a_pick")) {
         val kind = if (row.str("thread").isEmpty()) "step" else "thread"
-        LaunchedEffect(Unit) { if (on.gateway.taps(kind)) opens() }
+        LaunchedEffect(Unit) { if (on.gateway.taps(kind) || on.gateway.taps(row.str("title"))) opens() }
     }
     val buttons = row.rows("buttons")
     val press = if (opens == null) Modifier else Modifier.press(!on.waits, opens)
@@ -44,12 +45,19 @@ fun PanelRow(on: OnPanel, row: JSONObject) {
             }
             if (hasTrend && opens == null) BigTrend(row)
         }
-        if (buttons.isNotEmpty()) Row(
-            Modifier.padding(end = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)
+        if (buttons.isNotEmpty()) FlowRow(
+            Modifier.leavesWordsRoom().padding(end = 16.dp, top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             for (button in buttons) PanelButton(on, button)
         }
     }
+}
+
+private fun Modifier.leavesWordsRoom() = layout { its, within ->
+    val most = within.maxWidth * 55 / 100 + 16.dp.roundToPx()
+    val drawn = its.measure(within.copy(minWidth = 0, maxWidth = most))
+    layout(drawn.width, drawn.height) { drawn.place(0, 0) }
 }
 
 @Composable
