@@ -2,7 +2,7 @@ use crate::{Hold, facts::Seen};
 use meh_proto::{
     event::{Awaited, Checks, EventKind, PrState, PullRequest},
     id::WaitId,
-    pr::{PrDetail, PrId},
+    pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrDetail, PrId, RESOLVE},
     thread::{Doing, Later, Summary},
 };
 use serde::{Deserialize, Serialize};
@@ -10,12 +10,6 @@ use serde::{Deserialize, Serialize};
 mod settling;
 
 pub use settling::{Fixing, MOST_TRIES, Problem, Tries, tries_of, was_set_back};
-
-pub const ONLY_ITS_OWN: &str =
-    "Fix only the failures this pull request caused, and never skip a check.";
-pub const RESOLVE: &str = "Bring the branch up to date with it, keep what both sides meant, see \
-that it still works, and push.";
-pub const FIND_OUT_WHY: &str = "Find out why, and fix it if this pull request caused it.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItsPullRequest {

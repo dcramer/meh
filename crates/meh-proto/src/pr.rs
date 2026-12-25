@@ -6,6 +6,13 @@ use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
 pub const PULL_REQUEST_PANEL: &str = "pull_request";
+pub const ONLY_ITS_OWN: &str =
+    "Fix only the failures this pull request caused, and never skip a check.";
+pub const RESOLVE: &str = "Bring the branch up to date with its base branch, keep what both sides \
+meant, see that it still works, and push.";
+pub const FIND_OUT_WHY: &str = "Find out why, and fix it if this pull request caused it.";
+pub const READ_THE_REVIEWS: &str = "Read the reviews and comments with meh's pr_status tool, make \
+the changes, then push.";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PrId {
@@ -464,6 +471,14 @@ impl PrDetail {
         before != now
             || (self.was_only_cancelled() && !old.was_only_cancelled())
             || (has_results && self.is_a_newer_commit_than(old))
+    }
+
+    pub fn needs_fixed(&self) -> Vec<PrStatus> {
+        let mut all = self.short().needs_fixed();
+        if self.is_dropped() && !all.contains(&PrStatus::Dropped) {
+            all.push(PrStatus::Dropped);
+        }
+        all
     }
 
     pub fn is_dropped(&self) -> bool {

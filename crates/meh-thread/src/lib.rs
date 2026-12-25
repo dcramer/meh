@@ -27,9 +27,8 @@ pub use next::{
     hears_a_person_next, may_show_its_question, next,
 };
 pub use pull_request::{
-    FIND_OUT_WHY, Fixing, ItsPullRequest, MOST_TRIES, ONLY_ITS_OWN, PrNews, Problem, RESOLVE,
-    Tries, has_to_be_looked_at_soon, has_to_be_looked_for, is_known, waits_for_its_pull_request,
-    was_set_back,
+    Fixing, ItsPullRequest, MOST_TRIES, PrNews, Problem, Tries, has_to_be_looked_at_soon,
+    has_to_be_looked_for, is_known, waits_for_its_pull_request, was_set_back,
 };
 pub use question::{Question, Withdraws};
 pub use stays_open::{StaysOpen, stays_open};

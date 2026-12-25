@@ -425,9 +425,17 @@ impl Said {
                 let EventKind::PrChanged { pr, note } = &event.kind else {
                     return None;
                 };
+                let all = pr.needs_fixed().into_iter().filter_map(|status| {
+                    Some(format!("- {}. {}", status.words(), status.how_to_fix()?))
+                });
+                let all: Vec<_> = all.collect();
+                if all.is_empty() {
+                    return None;
+                }
+                let number = pr.number;
                 format!(
-                    "{note}\n\nPlease look at pull request #{} and fix this. Fix only what this pull request caused, and never skip a check.",
-                    pr.number
+                    "{note}\n\nPlease fix pull request #{number}:\n{}",
+                    all.join("\n")
                 )
             }
             _ => return None,
@@ -578,8 +586,22 @@ mod tests {
             changes_requested: false,
             status: PrStatus::of(PrState::Open, Checks::Failing, false),
         };
+        let approved = "maria approved #12.".to_owned();
+        let conflicts = PullRequest {
+            status: PrStatus::Conflicts,
+            ..pr.clone()
+        };
+        let merged = PullRequest {
+            status: PrStatus::Merged,
+            ..pr.clone()
+        };
+        let changed = |pr, note| EventKind::PrChanged { pr, note };
         let note = "Checks failed: lint".to_owned();
-        let events = [event(3, EventKind::PrChanged { pr, note })];
+        let events = [
+            event(3, changed(pr, note)),
+            event(5, changed(conflicts, approved.clone())),
+            event(6, changed(merged, approved)),
+        ];
         let asks = |seq| Said::AskToFix { seq }.message(&events);
         let content = asks(3).expect("a message");
         let [Block::Text { text }] = &content[..] else {
@@ -587,7 +609,14 @@ mod tests {
         };
         assert!(text.starts_with("Checks failed: lint\n\n"), "{text}");
         assert!(text.contains("#12"), "{text}");
-        assert_eq!(asks(4), None);
+        assert!(text.contains("never skip a check"), "{text}");
+        let content = asks(5).expect("a message");
+        let [Block::Text { text }] = &content[..] else {
+            panic!("{content:?}");
+        };
+        assert!(text.contains("Has conflicts. Bring the branch"), "{text}");
+        assert!(text.contains("Checks failed. Fix only"), "{text}");
+        assert_eq!((asks(4), asks(6)), (None, None));
     }
 
     #[test]

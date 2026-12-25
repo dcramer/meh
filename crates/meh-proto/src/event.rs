@@ -6,7 +6,7 @@ use crate::{
         ThreadId, WaitId,
     },
     outline::Skipped,
-    pr::PrId,
+    pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrId, READ_THE_REVIEWS, RESOLVE},
     tally::Tally,
     watched::Watched,
     words,
@@ -594,8 +594,28 @@ impl PrStatus {
         }
     }
 
+    pub fn how_to_fix(self) -> Option<&'static str> {
+        match self {
+            Self::Conflicts => Some(RESOLVE),
+            Self::ChecksFail => Some(ONLY_ITS_OWN),
+            Self::ChangesRequested => Some(READ_THE_REVIEWS),
+            Self::Dropped => Some(FIND_OUT_WHY),
+            Self::Draft
+            | Self::ChecksRun
+            | Self::InReview
+            | Self::Blocked
+            | Self::Open
+            | Self::MergesItself
+            | Self::Queued
+            | Self::Ready
+            | Self::Behind
+            | Self::Merged
+            | Self::Closed => None,
+        }
+    }
+
     pub fn needs_a_fix(self) -> bool {
-        self.is_for_the_agent() || self == Self::ChangesRequested
+        self.how_to_fix().is_some()
     }
 
     pub fn is_for_the_agent(self) -> bool {
@@ -667,6 +687,21 @@ impl PullRequest {
 
     pub fn is_open(&self) -> bool {
         self.state.is_open()
+    }
+
+    pub fn needs_fixed(&self) -> Vec<PrStatus> {
+        if !self.status.needs_a_fix() {
+            return vec![];
+        }
+        let is = |status| self.status == status;
+        let all = [
+            (is(PrStatus::Conflicts), PrStatus::Conflicts),
+            (self.checks == Checks::Failing, PrStatus::ChecksFail),
+            (self.changes_requested, PrStatus::ChangesRequested),
+            (is(PrStatus::Dropped), PrStatus::Dropped),
+        ];
+        let all = all.into_iter().filter(|(is_so, _)| *is_so);
+        all.map(|(_, status)| status).collect()
     }
 
     pub fn is_the_same_as(&self, other: &Self) -> bool {

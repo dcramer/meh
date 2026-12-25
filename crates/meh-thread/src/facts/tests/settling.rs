@@ -1,6 +1,6 @@
 use super::*;
-use crate::{FIND_OUT_WHY, ONLY_ITS_OWN, RESOLVE};
 use meh_proto::event::Archived;
+use meh_proto::pr::{FIND_OUT_WHY, ONLY_ITS_OWN, RESOLVE};
 
 struct Thread {
     summary: Summary,

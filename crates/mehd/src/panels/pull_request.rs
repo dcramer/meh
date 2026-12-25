@@ -18,7 +18,6 @@ use meh_proto::{
         Shown, Standing, Tab, View,
     },
 };
-use meh_thread::{FIND_OUT_WHY, ONLY_ITS_OWN, RESOLVE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -256,42 +255,48 @@ async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
             let found = pr.comments.iter().find(|its| its.id == *comment);
             fix(&pr, found.ok_or("that comment is gone")?)
         }
-        Action::Tell(Tell::FixIt) => fix_it(&known()?),
+        Action::Tell(Tell::FixIt) => fix_it(&known()?).ok_or("there's nothing left to fix")?,
     };
     let sent = desk.worker().send(thread, vec![Block::text(text)], device);
     sent.await.map_err(say)?;
     Ok(())
 }
 
-fn fix_it(pr: &PrDetail) -> String {
+fn fix_it(pr: &PrDetail) -> Option<String> {
+    let all = pr.needs_fixed().into_iter().filter_map(|status| {
+        let how = status.how_to_fix()?;
+        let what = match status {
+            PrStatus::Conflicts => pr.says_it_conflicts(),
+            PrStatus::ChecksFail => which_checks_failed(pr),
+            PrStatus::ChangesRequested => format!("Changes were requested on #{}.", pr.number),
+            PrStatus::Dropped => pr.says_it_dropped(),
+            status => format!("#{}: {}.", pr.number, status.words()),
+        };
+        Some(format!("{what} {how}"))
+    });
+    let all: Vec<_> = all.collect();
+    (!all.is_empty()).then(|| all.join("\n\n"))
+}
+
+fn which_checks_failed(pr: &PrDetail) -> String {
+    let failed = pr.checks.iter();
+    let failed = failed.filter(|check| check.state == CheckState::Failed);
+    let list = failed.map(|check| {
+        let url = check.url.as_deref().unwrap_or("no link");
+        let how = if check.was_cancelled {
+            " (cancelled)"
+        } else {
+            ""
+        };
+        format!("- {}{how}: {url}", check.name)
+    });
+    let list = list.collect::<Vec<_>>().join("\n");
+    let how = match pr.has_failed() {
+        true => "failed",
+        false => "were cancelled",
+    };
     let number = pr.number;
-    match pr.status() {
-        PrStatus::Conflicts => format!("{} {RESOLVE}", pr.says_it_conflicts()),
-        PrStatus::Dropped => format!("{} {FIND_OUT_WHY}", pr.says_it_dropped()),
-        PrStatus::ChangesRequested => format!(
-            "Changes were requested on #{number}. Read the reviews and comments with meh's \
-             pr_status tool, make the changes, then push."
-        ),
-        _ => {
-            let failed = pr.checks.iter();
-            let failed = failed.filter(|check| check.state == CheckState::Failed);
-            let list = failed.map(|check| {
-                let url = check.url.as_deref().unwrap_or("no link");
-                let how = if check.was_cancelled {
-                    " (cancelled)"
-                } else {
-                    ""
-                };
-                format!("- {}{how}: {url}", check.name)
-            });
-            let list = list.collect::<Vec<_>>().join("\n");
-            let how = match pr.has_failed() {
-                true => "failed",
-                false => "were cancelled",
-            };
-            format!("These checks {how} on #{number}:\n{list}\n\nFind out why. {ONLY_ITS_OWN}")
-        }
-    }
+    format!("These checks {how} on #{number}:\n{list}\n\nFind out why.")
 }
 
 fn fix(pr: &PrDetail, comment: &Comment) -> String {
@@ -1018,20 +1023,50 @@ mod tests {
         }
         assert_eq!(glance(&pr).more, "Checks were cancelled");
         assert_eq!(about_the_checks(&pr).says, "2 of 3 cancelled");
-        assert!(fix_it(&pr).starts_with("These checks were cancelled on #1:"));
+        assert!(asks(&pr).starts_with("These checks were cancelled on #1:"));
         pr.state = PrState::Merged;
         assert_eq!(glance(&pr), Glance::new("#1", "Merged"));
+    }
+
+    fn asks(pr: &PrDetail) -> String {
+        fix_it(pr).unwrap()
     }
 
     #[test]
     fn the_agent_is_told_what_to_fix() {
         let conflicts = with(|it| it.mergeable = Mergeable::Conflicts);
-        assert!(fix_it(&conflicts).starts_with("#1 has conflicts with main. Bring the branch"));
-        assert!(fix_it(&open()).starts_with("These checks failed on #1:\n- test: no link"));
+        assert!(asks(&conflicts).starts_with("#1 has conflicts with main. Bring the branch"));
+        assert!(asks(&open()).starts_with("These checks failed on #1:\n- test: no link"));
         let dropped = with(|it| it.merging.dropped = Some(Dropped::Unknown));
-        assert!(fix_it(&dropped).starts_with("#1 dropped out of the merge queue. Find out"));
+        assert!(asks(&dropped).starts_with("#1 dropped out of the merge queue. Find out"));
         let asked = with(|it| it.changes_requested = true);
-        assert!(fix_it(&asked).starts_with("Changes were requested on #1."));
+        assert!(asks(&asked).starts_with("Changes were requested on #1."));
+        let several = PrDetail {
+            mergeable: Mergeable::Conflicts,
+            changes_requested: true,
+            ..open()
+        };
+        let says = asks(&several);
+        for wrong in [
+            "has conflicts",
+            "These checks failed",
+            "Changes were requested",
+        ] {
+            assert!(says.contains(wrong), "{says}");
+        }
+        assert_eq!(fix_it(&passed()), None);
+        let merged = PrDetail {
+            state: PrState::Merged,
+            ..several
+        };
+        assert_eq!(fix_it(&merged), None);
+        let mut both = open();
+        both.merging.dropped = Some(Dropped::ChecksFailed);
+        let says = asks(&both);
+        assert!(
+            says.contains("These checks failed") && says.contains("dropped out"),
+            "{says}"
+        );
     }
 
     #[test]
