@@ -14,7 +14,7 @@ use meh_daemon_common::packs::{
 use meh_link::{
     api::{
         connector_skills::{FileToReview, NotShown, SkillFile, SkillToReview},
-        project_guide::{GuideSkill, Instructions},
+        project_guide::{GuideSkill, Instructions, ProjectGuide},
     },
     text_sanitize,
 };
@@ -36,14 +36,9 @@ const LARGEST_FILE: u64 = 1024 * 1024;
 const NOT_THERE: &str = "the repository doesn't have that any more";
 const TOO_LARGE: &str = "it's too large to show";
 
-#[derive(Debug, Default)]
-pub struct Guide {
-    pub instructions: Vec<Instructions>,
-    pub skills: Vec<GuideSkill>,
-}
-
-pub fn guide(folder: &Path, is_all_for_agents: bool) -> Guide {
-    Guide {
+pub fn guide(folder: &Path, sum: String, is_all_for_agents: bool) -> ProjectGuide {
+    ProjectGuide {
+        sum,
         instructions: instructions(folder, is_all_for_agents),
         skills: skills(folder),
     }
@@ -316,7 +311,7 @@ mod tests {
     #[test]
     fn each_thing_agents_read_is_listed_once() {
         let folder = a_repository();
-        let guide = guide(&folder, true);
+        let guide = guide(&folder, String::new(), true);
         let its = guide.instructions.iter();
         let its: Vec<_> = its.map(|its| (&*its.path, its.headings.clone())).collect();
         assert_eq!(
@@ -359,7 +354,7 @@ mod tests {
     #[test]
     fn a_plain_folder_isnt_looked_through() {
         let folder = a_repository();
-        let guide = guide(&folder, false);
+        let guide = guide(&folder, String::new(), false);
         assert_eq!(guide.instructions.len(), 1);
         assert_eq!(guide.skills.len(), 1);
     }

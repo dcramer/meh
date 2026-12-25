@@ -1,6 +1,7 @@
 use super::{NEWEST_WITHIN, make_a_plugin};
 use crate::{
     adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
+    git::GitError,
     local_device::LocalDevice,
     repository::{agent_worktree_include_files_at_start, uncommitted_skills},
 };
@@ -27,24 +28,30 @@ fn link(skills: &BTreeMap<String, PathBuf>, sum: &str, folder: &Path) -> io::Res
 }
 
 impl LocalDevice {
-    pub(super) async fn uncommitted(&self, project: ProjectId) -> Result<Option<PathBuf>, String> {
+    pub(super) async fn uncommitted(
+        &self,
+        project: ProjectId,
+    ) -> Result<(Vec<String>, Option<PathBuf>), String> {
         let skips = self.is_for_chats(project) || self.is_folder(project);
         let Some(repo) = self.known_checkout(project)?.filter(|_| !skips) else {
-            return Ok(None);
+            return Ok((vec![], None));
         };
         let look = meh_telemetry::blocking(move || {
-            uncommitted_skills(&repo, &agent_worktree_include_files_at_start(&repo)?)
+            let copied = agent_worktree_include_files_at_start(&repo)?;
+            let skills = uncommitted_skills(&repo, &copied)?;
+            Ok::<_, GitError>((copied, skills))
         });
         let found = tokio::time::timeout(NEWEST_WITHIN, look).await;
         let found = found.map_err(|_| "looking for them took too long")?;
-        let skills = found.map_err(error_string)?.map_err(error_string)?;
+        let (copied, skills) = found.map_err(error_string)?.map_err(error_string)?;
         if skills.is_empty() {
-            return Ok(None);
+            return Ok((copied, None));
         }
         let sum = sum_of(&serde_json::to_vec(&skills).map_err(error_string)?);
         let name = format!("{UNCOMMITTED}-{}", &sum[..16]);
         let put = async |folder: &Path| link(&skills, &sum, folder).map_err(error_string);
-        self.0.skills.materialized(&name, put).await.map(Some)
+        let folder = self.0.skills.materialized(&name, put).await?;
+        Ok((copied, Some(folder)))
     }
 }
 

@@ -1,14 +1,16 @@
 use super::LocalDevice;
 use crate::habitat::{Question, is_external_spelling};
 use meh_daemon_common::formatting::error_string;
-use meh_link::rpc::{RpcErrorKind, RpcResult};
+use meh_link::{
+    api::views::mark_of,
+    rpc::{RpcErrorKind, RpcResult},
+};
 use meh_proto::{
     folder::{Found, Look, Seen, Watched},
     id::ThreadId,
 };
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use std::{fmt::Write as _, time::Duration};
+use std::time::Duration;
 use tokio::time::Instant;
 
 const EVERY: Duration = Duration::from_secs(1);
@@ -29,7 +31,7 @@ impl LocalDevice {
             }
         };
         Ok(Seen {
-            stamp: stamp(&found),
+            stamp: mark_of(&found),
             found,
         })
     }
@@ -101,14 +103,6 @@ impl LocalDevice {
 
 fn rest(took: Duration, among: u32) -> Duration {
     EVERY.max(took.saturating_mul(REST_FOR_WORK.saturating_mul(among)))
-}
-
-fn stamp(found: &Found) -> String {
-    let bytes = Sha256::digest(json!(found).to_string());
-    bytes.iter().take(8).fold(String::new(), |mut stamp, byte| {
-        let _ = write!(stamp, "{byte:02x}");
-        stamp
-    })
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ use crate::{
     git::GitError,
     habitat::{self, LivesIn},
     local_device::LocalDevice,
-    log_error, now_ms, system_load,
+    log_error, system_load,
     worker::{Cleanup, OnUnsaved, WorkerError},
 };
 use meh_link::{
@@ -28,7 +28,6 @@ struct Folder {
     thread: ThreadId,
     project: ProjectId,
     summary: Summary,
-    worked_in_ms: Option<u64>,
     bytes: u64,
 }
 
@@ -38,7 +37,7 @@ impl Folder {
     }
 
     fn goes(&self, stays_ms: Option<u64>) -> Goes {
-        when_it_goes(&self.summary, self.worked_in_ms, stays_ms)
+        when_it_goes(&self.summary, None, stays_ms)
     }
 }
 
@@ -90,9 +89,9 @@ impl LocalDevice {
         let mut all_bytes = sizes.values().map(ThreadStorage::temporary_bytes).sum();
         let mut is_short = self.is_short(limit, all_bytes).await?;
         let size = |thread| sizes.get(&thread).map_or(0, ThreadStorage::goes_bytes);
-        let mut folders = self.folders_there(size).await?;
+        let mut folders = self.folders_there(size)?;
         sort_by_use(&mut folders);
-        for mut folder in folders {
+        for folder in folders {
             let (thread, goes) = (folder.thread, folder.goes(stays_ms));
             let is_due = goes.is_due(now_ms);
             let is_archived = folder.is_archived();
@@ -110,7 +109,7 @@ impl LocalDevice {
             let activity = if is_archived_and_due || !is_due {
                 Activity::NotChecked
             } else {
-                match self.is_still_due(&mut folder, stays_ms, now_ms).await {
+                match self.is_still_due(&folder, stays_ms, now_ms).await {
                     Ok(true) => Activity::Due,
                     Ok(false) => Activity::Active,
                     Err(error) => {
@@ -170,23 +169,15 @@ impl LocalDevice {
         Ok(meh_telemetry::blocking(delete).await??)
     }
 
-    async fn folders_there(
-        &self,
-        size: impl Fn(ThreadId) -> u64,
-    ) -> Result<Vec<Folder>, WorkerError> {
-        let there: Vec<_> = self
-            .worker()
-            .look_up(|reads| reads.with_a_folder())?
-            .into_iter()
-            .filter(|(_, _, _, local)| local.lives_in != LivesIn::Folder)
-            .collect();
+    fn folders_there(&self, size: impl Fn(ThreadId) -> u64) -> Result<Vec<Folder>, WorkerError> {
+        let there = self.worker().look_up(|reads| reads.with_a_folder())?;
         let folders = there
             .into_iter()
+            .filter(|(_, _, _, local)| local.lives_in != LivesIn::Folder)
             .map(|(thread, project, summary, _)| Folder {
                 thread,
                 project,
                 summary,
-                worked_in_ms: None,
                 bytes: size(thread),
             });
         Ok(folders.collect())
@@ -198,15 +189,14 @@ impl LocalDevice {
 
     async fn is_still_due(
         &self,
-        folder: &mut Folder,
+        folder: &Folder,
         stays_ms: Option<u64>,
         now_ms: u64,
     ) -> Result<bool, WorkerError> {
         let habitat = self.worker().habitat(folder.thread)?;
         let last_ms = habitat.last_worked_in_ms().await?;
         self.is_worked_in_since(folder.thread, last_ms);
-        folder.worked_in_ms = Some(last_ms);
-        Ok(folder.goes(stays_ms).is_due(now_ms))
+        Ok(when_it_goes(&folder.summary, Some(last_ms), stays_ms).is_due(now_ms))
     }
 
     async fn remove_worktree(&self, folder: Folder) -> Result<Cleanup, WorkerError> {
@@ -233,7 +223,7 @@ impl LocalDevice {
     }
 
     fn has_cleaned_up(&self, thread: ThreadId, why: CleanupReason) -> Result<(), WorkerError> {
-        self.record_cleanup(thread, why, now_ms())?;
+        self.record_cleanup(thread, why)?;
         self.has_removed_the_folder_of(thread);
         Ok(())
     }
@@ -312,7 +302,6 @@ mod tests {
                 thread: ThreadId::made_at(1),
                 project: ProjectId::made_at(1),
                 summary,
-                worked_in_ms: None,
                 bytes: 1,
             }
         };

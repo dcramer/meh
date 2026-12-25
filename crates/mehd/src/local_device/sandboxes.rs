@@ -1,4 +1,4 @@
-use super::{Held, LocalDevice};
+use super::{Held, LocalDevice, skills::storage::remove_path};
 use crate::{
     habitat::{delete, sandbox::restrict_macos_keychain_lookups},
     harness::{Described, model_service::GetsToItsModels},
@@ -43,10 +43,7 @@ fn leaves_only(folder: &Path, file: Option<&OsStr>) -> std::io::Result<()> {
         if Some(entry.file_name().as_os_str()) == file {
             continue;
         }
-        match entry.file_type()?.is_dir() {
-            true => delete(&entry.path())?,
-            false => std::fs::remove_file(entry.path())?,
-        }
+        remove_path(&entry.path())?;
     }
     Ok(())
 }

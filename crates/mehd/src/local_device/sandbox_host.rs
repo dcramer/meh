@@ -13,10 +13,7 @@ use crate::{
 };
 use meh_daemon_common::{formatting::error_string, internet};
 use meh_proto::id::{ProfileId, ThreadId};
-use std::{
-    path::PathBuf,
-    sync::{Arc, OnceLock},
-};
+use std::{path::PathBuf, sync::OnceLock};
 use url::{Host, Url};
 
 const NOT_ITS_PAGE: &str =
@@ -102,10 +99,6 @@ pub struct SandboxHost {
 }
 
 impl SandboxHost {
-    pub fn new() -> Arc<Self> {
-        Arc::default()
-    }
-
     pub fn connect(&self, local_device: LocalDevice) {
         let _ = self.local_device.set(local_device);
     }

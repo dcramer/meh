@@ -55,11 +55,6 @@ enum QueryError {
     UncertainDelivery,
 }
 
-fn gateway_unreachable() -> RpcError {
-    let why = "meh can't reach its gateway right now";
-    RpcError::new(RpcErrorKind::Unreachable, why)
-}
-
 fn uncertain_delivery_error() -> RpcError {
     let why = "meh lost the other device before it answered. It may have done that, so look before \
                you try again";
@@ -108,7 +103,8 @@ impl ProjectThreads {
 
 impl LocalDevice {
     pub fn gateway_unreachable() -> RpcError {
-        gateway_unreachable()
+        let why = "meh can't reach its gateway right now";
+        RpcError::new(RpcErrorKind::Unreachable, why)
     }
 
     pub async fn known_to_deduplicate_delivery(
@@ -156,7 +152,7 @@ impl LocalDevice {
         request: R,
     ) -> Result<R::Reply, RpcError> {
         let answer = self.send_query(request.into()).await;
-        read::<R>(answer.map_err(|_| gateway_unreachable())??)
+        read::<R>(answer.map_err(|_| Self::gateway_unreachable())??)
     }
 
     pub async fn ask_with_retry<R: RpcRequest + Into<WorkerRequest>>(
@@ -184,7 +180,7 @@ impl LocalDevice {
             if Instant::now() >= gives_up {
                 return Err(match may_have_it {
                     true => uncertain_delivery_error(),
-                    false => gateway_unreachable(),
+                    false => Self::gateway_unreachable(),
                 });
             }
             tokio::time::sleep(RETRY_POLL_INTERVAL).await;

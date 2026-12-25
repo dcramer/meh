@@ -12,10 +12,10 @@ use crate::{
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::{FoundServer, Lent},
+    icons::sum_of,
     shared::McpServer,
 };
 use meh_proto::{id::ProjectId, profile::Harness};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -29,7 +29,6 @@ pub struct Found {
     pub secrets: Lent,
 }
 
-#[derive(Default)]
 pub struct Places {
     settings: Vec<(Harness, OwnSettings)>,
     checkouts: BTreeMap<ProjectId, PathBuf>,
@@ -136,11 +135,9 @@ fn names(server: &McpServer) -> BTreeSet<String> {
 
 fn id(name: &str, server: &McpServer, project: Option<ProjectId>) -> String {
     let what = serde_json::to_vec(&(name, server, project)).unwrap_or_default();
-    let hash = Sha256::digest(what);
-    hash[..12]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    let mut id = sum_of(&what);
+    id.truncate(24);
+    id
 }
 
 impl LocalDevice {

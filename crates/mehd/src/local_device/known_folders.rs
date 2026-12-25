@@ -65,7 +65,6 @@ impl KnownFolders {
             repository: repository(&at, &self.user, None, 0),
             is_protected: true,
         });
-        let protected: Vec<_> = protected.collect();
         let open = open.iter().take(MOST).map(|(at, config)| Known {
             repository: repository(at, &self.user, repository::remote_in(config), touched(at)),
             is_protected: false,

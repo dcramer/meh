@@ -88,7 +88,7 @@ impl SkillArchiveCache {
     }
 }
 
-fn remove_path(place: &Path) -> io::Result<()> {
+pub fn remove_path(place: &Path) -> io::Result<()> {
     match place.symlink_metadata()?.is_dir() {
         true => delete(place),
         false => fs::remove_file(place),

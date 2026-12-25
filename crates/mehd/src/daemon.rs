@@ -87,7 +87,7 @@ impl Daemon {
         let mut store = Store::open(&home.0.join("threads.db"))?;
         let host = Arc::new(tools.clone());
         let on_host = Runners::new(home.clone(), program.clone(), host.clone());
-        let sandbox_host = SandboxHost::new();
+        let sandbox_host = Arc::<SandboxHost>::default();
         let both = Internet::usual_and_one_that_can_switch_protocols;
         let [internet, switches] = meh_telemetry::blocking(both).await?;
         let grounds = Grounds {

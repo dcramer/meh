@@ -915,7 +915,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     };
     assert!(listed.contains(r#""toy":"a wheel""#), "{listed}");
 
-    let sandbox_host = SandboxHost::new();
+    let sandbox_host = Arc::<SandboxHost>::default();
     sandbox_host.connect(remote.local_device.clone());
     assert!(sandbox_host.read_by_extensions().is_empty());
     remote.answers(r#"{"ready": true, "reads": ["/opt/toy"]}"#);

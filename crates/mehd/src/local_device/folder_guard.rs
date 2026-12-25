@@ -94,12 +94,9 @@ impl FolderGuard {
 
     pub fn resolve(&self, path: &Path, allowed: &AllowedFolder) -> PathAccess {
         let parts = |path: &Path| -> Vec<OsString> {
-            let named = path.components().filter(|part| {
-                !matches!(
-                    part,
-                    Component::RootDir | Component::CurDir | Component::Prefix(_)
-                )
-            });
+            let named = path
+                .components()
+                .filter(|part| !matches!(part, Component::RootDir | Component::CurDir));
             named.map(|part| part.as_os_str().to_owned()).collect()
         };
         if !path.is_absolute() {
@@ -196,7 +193,7 @@ impl FolderGuard {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;

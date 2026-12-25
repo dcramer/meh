@@ -1,4 +1,4 @@
-use super::last_used;
+use super::{LAID_OUT, SUM_LENGTH, last_used};
 use crate::{
     local_device::LocalDevice,
     repository::guide::{self, guide, part},
@@ -12,8 +12,6 @@ use meh_link::api::{
 use meh_proto::id::ProjectId;
 use std::path::PathBuf;
 
-const LAID_OUT: &str = "project-";
-const SUM: usize = 16;
 const CHANGED_SINCE: &str = "it changed just now. Look at it again";
 
 struct Laid {
@@ -28,13 +26,8 @@ impl LocalDevice {
     ) -> Result<ProjectGuide, String> {
         let Laid { folder, sum } = self.lays_out_guide(project).await?;
         let is_all_for_agents = !self.is_folder(project);
-        let look = move || guide(&folder, is_all_for_agents);
-        let its = meh_telemetry::blocking(look).await.map_err(error_string)?;
-        Ok(ProjectGuide {
-            sum,
-            instructions: its.instructions,
-            skills: its.skills,
-        })
+        let look = move || guide(&folder, sum, is_all_for_agents);
+        meh_telemetry::blocking(look).await.map_err(error_string)
     }
 
     pub(in crate::local_device) async fn read_guide_part(
@@ -59,7 +52,7 @@ impl LocalDevice {
     }
 
     async fn guide_with(&self, project: ProjectId, sum: &str) -> Result<Laid, String> {
-        let is_one = sum.len() == SUM && sum.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let is_one = sum.len() == SUM_LENGTH && sum.bytes().all(|byte| byte.is_ascii_hexdigit());
         if is_one && !self.is_folder(project) {
             let _one = self.0.skills.laying.lock().await;
             let folder = self

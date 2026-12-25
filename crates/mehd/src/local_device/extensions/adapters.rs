@@ -1,4 +1,3 @@
-use super::installed;
 use crate::{
     harness::Described,
     local_device::LocalDevice,
@@ -7,7 +6,7 @@ use crate::{
 use meh_daemon_common::native_agents::uses_adapter;
 use meh_link::shared::State;
 use meh_proto::{
-    extension::{Agent, in_root, ours_in},
+    extension::{in_root, ours_in},
     profile::Harness,
 };
 
@@ -33,17 +32,10 @@ impl LocalDevice {
         let package = self.0.installed_extensions.in_use(&state).remove(id);
         let package = package.filter(|_| state.has_on(id));
         let package = package.ok_or_else(|| format!("{} was removed", of.name()))?;
-        let agent = ours_in(&package.manifest)?
-            .agent
-            .filter(Agent::uses_adapter);
         let none = || format!("{} has no adapter", of.name());
-        let agent = agent.ok_or_else(none)?;
+        let agent = ours_in(&package.manifest)?.agent.ok_or_else(none)?;
         let adapter = agent.adapter.as_ref().ok_or_else(none)?;
-        let code = self
-            .home()
-            .code_of_extensions()
-            .join(installed::code_of(id));
-        let root = code.join(package.mark());
+        let root = self.root_of(id, &package.mark());
         self.unpack_extension(package, &root).await?;
         let within = root.to_string_lossy();
         let command = match &*adapter.command {

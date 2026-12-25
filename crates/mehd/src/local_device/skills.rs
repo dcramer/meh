@@ -4,7 +4,7 @@ mod served;
 pub mod storage;
 mod uncommitted;
 
-pub use crate::repository::{guide::skills_for, shared_skills};
+pub use crate::repository::guide::skills_for;
 
 use self::{offered::Offered, uncommitted::UNCOMMITTED};
 use super::{LocalDevice, last_used};
@@ -13,10 +13,7 @@ use crate::{
     git::GitError,
     git_proxy::ProxyUse,
     log_error,
-    repository::{
-        self, ForAgents, Toward, agent_worktree_include_files,
-        agent_worktree_include_files_at_start, for_agents,
-    },
+    repository::{self, ForAgents, Toward, agent_worktree_include_files, for_agents},
 };
 use meh_daemon_common::{
     formatting::error_string,
@@ -41,6 +38,8 @@ use std::{
     time::Duration,
 };
 
+const LAID_OUT: &str = "project-";
+const SUM_LENGTH: usize = 16;
 const NEWEST_WITHIN: Duration = Duration::from_secs(5);
 const KEEP_UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const KNOWN: &str = "skills";
@@ -211,7 +210,7 @@ impl LocalDevice {
             }
         }
         match self.uncommitted(project).await {
-            Ok(folder) => ready.extend(folder),
+            Ok((_, folder)) => ready.extend(folder),
             Err(error) => tracing::warn!(
                 "exception.message" = %error, "a thread starts without what isn't committed"
             ),
@@ -220,27 +219,11 @@ impl LocalDevice {
     }
 
     pub(super) fn is_for_chats(&self, project: ProjectId) -> bool {
-        let state = self.state();
-        let its = state.projects.get(&project);
-        its.is_some_and(|project| project.is_for_chats)
+        self.state().is_for_chats(project)
     }
 
     pub(super) fn is_folder(&self, project: ProjectId) -> bool {
         self.state().is_folder(project)
-    }
-
-    async fn copied(&self, project: ProjectId) -> Vec<String> {
-        let skips = self.is_for_chats(project) || self.is_folder(project);
-        let Ok(Some(repo)) = self.known_checkout(project).map(|it| it.filter(|_| !skips)) else {
-            return vec![];
-        };
-        let look = meh_telemetry::blocking(move || agent_worktree_include_files_at_start(&repo));
-        let found = tokio::time::timeout(NEWEST_WITHIN, look).await;
-        found
-            .ok()
-            .and_then(Result::ok)
-            .and_then(Result::ok)
-            .unwrap_or_default()
     }
 
     async fn as_a_new_thread_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
@@ -279,7 +262,7 @@ impl LocalDevice {
     ) -> Result<PathBuf, String> {
         let find = move || {
             let its = find()?;
-            let name = format!("project-{}", &sum_of(&its.whats_in_it()?)[..16]);
+            let name = format!("{LAID_OUT}{}", &sum_of(&its.whats_in_it()?)[..SUM_LENGTH]);
             Ok::<_, GitError>((name, its))
         };
         let found = meh_telemetry::blocking(find).await.map_err(error_string)?;
@@ -316,18 +299,15 @@ impl LocalDevice {
     ) -> Result<Vec<Skill>, String> {
         let agent = self.state().profiles.get(&of.profile).map(|it| it.harness);
         let agent = agent.ok_or("this device doesn't know that profile yet")?;
-        let (copied, folder, uncommitted) = tokio::join!(
-            self.copied(of.project),
-            self.its_folder(&of),
-            self.uncommitted(of.project)
-        );
+        let (folder, uncommitted) =
+            tokio::join!(self.its_folder(&of), self.uncommitted(of.project));
         let folder = folder?;
         if !folder.is_dir() {
             return Err("that project's folder isn't there now".to_owned());
         }
-        let uncommitted = uncommitted.unwrap_or_else(|error| {
+        let (copied, uncommitted) = uncommitted.unwrap_or_else(|error| {
             tracing::warn!("exception.message" = %error, "couldn't list what isn't committed");
-            None
+            Default::default()
         });
         let look = move || {
             let inside = std::fs::canonicalize(&folder).unwrap_or_default();

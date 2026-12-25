@@ -171,8 +171,7 @@ impl Ready {
         }
     }
 
-    async fn clean_up(&self, name: &str, more: Environment) -> Result<(), String> {
-        let mut more = more;
+    async fn clean_up(&self, name: &str, mut more: Environment) -> Result<(), String> {
         more.insert("MEH_CLEAN_UP".to_owned(), "1".to_owned());
         let start = self.starts(name, search_path::now().await, more)?;
         let running = mcp::Program::start(&start)
@@ -221,6 +220,10 @@ fn folders_in(path: Option<&String>) -> String {
 }
 
 impl LocalDevice {
+    fn root_of(&self, id: &str, mark: &str) -> PathBuf {
+        let code = self.home().code_of_extensions();
+        code.join(installed::code_of(id)).join(mark)
+    }
     pub async fn get_ready(&self, thread: ThreadId, id: &str, mark: &str) -> Result<Ready, String> {
         let state = self.state();
         let kept = self.0.installed_extensions.in_use(&state).remove(id);
@@ -232,11 +235,7 @@ impl LocalDevice {
         let package = package.ok_or("that extension was replaced")?;
         let node = self.0.catalog.node().await?;
         let (all, folder) = (self.home().extensions(), installed::folder_of(&state, id));
-        let root = self
-            .home()
-            .code_of_extensions()
-            .join(installed::code_of(id))
-            .join(mark);
+        let root = self.root_of(id, mark);
         let (data, cache, opens) = match self.worker().local(thread).map_err(error_string)?.lives_in
         {
             LivesIn::Sandbox(SandboxInstance { room, .. }) if !package.runs_on_the_device() => (
@@ -316,11 +315,7 @@ impl LocalDevice {
             .join(installed::folder_of(&self.state(), id));
         let opens = self.0.installed_extensions.opens(&self.state(), id);
         let mut ready = Ready {
-            root: self
-                .home()
-                .code_of_extensions()
-                .join(installed::code_of(id))
-                .join(mark),
+            root: self.root_of(id, mark),
             data: cache.clone(),
             cache,
             node: self.0.catalog.node().await?,
@@ -365,10 +360,7 @@ fn unpack(package: &Package, root: &Path) -> io::Result<()> {
         fs::write(to, &*package.files[file])?;
     }
     fs::create_dir_all(&partial)?;
-    match fs::rename(&partial, root) {
-        Err(_) if root.is_dir() => Ok(()),
-        done => done,
-    }
+    fs::rename(&partial, root)
 }
 
 pub(super) fn within(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
