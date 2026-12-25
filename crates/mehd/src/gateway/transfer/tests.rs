@@ -1,11 +1,9 @@
 use super::*;
 use crate::{
     config::{Config, Role},
-    gateway::{
-        bench::{Bench, Laptop, Worker},
-        http,
-    },
-    moving::{could_move, hand_over},
+    gateway::bench::{Bench, Laptop, Worker},
+    gateway_server,
+    gateway_transfer::{check, transfer},
     no_agents,
     operation_lock::OperationLock,
 };
@@ -49,11 +47,11 @@ async fn a_device_that_never_answers_is_slow_and_not_offline() {
     let gateway = &bench.gateway;
     let (app, gpu) = (Laptop::joins(gateway).id, Worker::joins(gateway, 2));
 
-    let asked = could_move(gateway, app, gpu.id).await.unwrap_err();
+    let asked = check(gateway, app, gpu.id).await.unwrap_err();
     assert_eq!(asked.to_string(), "gpu-2 took too long to answer");
     let there = at(&gpu, "127.0.0.1:1".into());
-    let database = gateway.all_it_keeps().unwrap();
-    let handed = gateway.hand(gpu.id, there, database);
+    let database = gateway.copy_database().unwrap();
+    let handed = gateway.send_database(gpu.id, there, database);
     let handed = handed.await.unwrap_err();
     assert_eq!(handed.to_string(), "gpu-2 took too long to answer");
 }
@@ -64,15 +62,15 @@ async fn its_database_goes_once_and_only_to_who_takes_over() {
     let gateway = &bench.gateway;
     let [mut gpu, other] = [2, 3].map(|at| Worker::joins(gateway, at));
     let there = at(&gpu, "127.0.0.1:1".into());
-    let database = gateway.all_it_keeps().unwrap();
+    let database = gateway.copy_database().unwrap();
     let size = database.size().unwrap();
     let (hands, to) = (gateway.clone(), gpu.id);
-    let handing = tokio::spawn(async move { hands.hand(to, there, database).await });
+    let handing = tokio::spawn(async move { hands.send_database(to, there, database).await });
     let takes = |what: &What| matches!(what, What::TakeOver(take) if take.size == size);
     let order = gpu.is_asked(takes).await;
-    assert!(gateway.hands_over(other.id).await.is_err());
-    let body = gateway.hands_over(gpu.id).await.unwrap();
-    assert!(gateway.hands_over(gpu.id).await.is_err());
+    assert!(gateway.take_database(other.id).await.is_err());
+    let body = gateway.take_database(gpu.id).await.unwrap();
+    assert!(gateway.take_database(gpu.id).await.is_err());
     let sent = axum::body::to_bytes(body, usize::MAX).await.unwrap();
     assert_eq!(sent.len() as u64, size);
     assert!(sent.starts_with(b"SQLite format 3"));
@@ -80,11 +78,11 @@ async fn its_database_goes_once_and_only_to_who_takes_over() {
     meh_testing::soon(handing).await.unwrap().unwrap();
 
     let there = at(&gpu, "127.0.0.1:1".into());
-    let database = gateway.all_it_keeps().unwrap();
+    let database = gateway.copy_database().unwrap();
     let hands = gateway.clone();
-    let handing = tokio::spawn(async move { hands.hand(to, there, database).await });
+    let handing = tokio::spawn(async move { hands.send_database(to, there, database).await });
     gpu.is_asked(takes).await;
-    let body = gateway.hands_over(gpu.id).await.unwrap();
+    let body = gateway.take_database(gpu.id).await.unwrap();
     gateway.unlink(gpu.id, gpu.link);
     let cut_off = meh_testing::soon(handing).await.unwrap().unwrap_err();
     assert!(matches!(cut_off, GatewayError::CutOff(_)), "{cut_off}");
@@ -107,7 +105,10 @@ async fn what_arrives_may_be_of_any_size_and_the_ticket_stays_good_until_its_tak
             .header("authorization", format!("Bearer {}", ticket.0))
             .body(Body::from(bytes))
             .unwrap();
-        let answer = http::router(gateway.clone()).call(request).await.unwrap();
+        let answer = gateway_server::router(gateway.clone(), None)
+            .call(request)
+            .await
+            .unwrap();
         let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await;
         String::from_utf8(body.unwrap().to_vec()).unwrap()
     };
@@ -131,7 +132,6 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let gateway = &bench.gateway;
     let (app, mut gpu) = (Laptop::joins(gateway).id, Worker::joins(gateway, 2));
     let worker = no_agents::worker();
-    gateway.has_worker(worker.clone());
     let home = Home(gateway.folder().to_owned());
     let config = Config {
         role: Role::Gateway {
@@ -146,10 +146,11 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
 
     let listens = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let there = at(&gpu, listens.local_addr().unwrap().to_string());
-    let moving = tokio::spawn(hand_over(gateway.clone(), app, gpu.id));
+    let moving = tokio::spawn(transfer(gateway.clone(), Some(worker.clone()), app, gpu.id));
     let order = gpu.is_asked(could_host).await;
     gpu.answers(gateway, order, &there);
     let order = gpu.is_asked(|what| matches!(what, What::TakeOver(_))).await;
+    assert!(!worker.hold_turns(), "no turn begins during a transfer");
     let result = Err("couldn't keep the gateway's data".into());
     gpu.reports(gateway, Report::Answer { order, result });
     let refused = meh_testing::soon(moving).await.unwrap().unwrap_err();
@@ -159,11 +160,12 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     assert!(worker.hold_turns(), "it lets turns begin again");
 
     worker.let_turns();
-    let moving = tokio::spawn(hand_over(gateway.clone(), app, gpu.id));
+    let moving = tokio::spawn(transfer(gateway.clone(), Some(worker.clone()), app, gpu.id));
     let order = gpu.is_asked(could_host).await;
     gpu.answers(gateway, order, &there);
     let order = gpu.is_asked(|what| matches!(what, What::TakeOver(_))).await;
-    let too_early = gateway.cancels_move(app).unwrap_err();
+    assert!(!worker.hold_turns(), "no turn begins during a transfer");
+    let too_early = gateway.cancel_transfer(app).unwrap_err();
     assert!(matches!(too_early, GatewayError::Moving(_)), "{too_early}");
     gpu.answers(gateway, order, &());
     let waits = async || gateway.core().waits_for_start.is_some();
@@ -175,10 +177,10 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
         _ = OperationLock::wait_for_update() => panic!("an update could begin now"),
         () = std::future::ready(()) => {}
     }
-    gateway.start_is_slow(gpu.id, "gpu-2");
+    gateway.report_slow_start(gpu.id, "gpu-2");
     let slow = gateway.index().slow_move.unwrap();
     assert_eq!((slow.to, slow.name.as_str()), (gpu.id, "gpu-2"));
-    gateway.cancels_move(app).unwrap();
+    gateway.cancel_transfer(app).unwrap();
     assert!(
         !goes_there(Config::load(&home).unwrap()),
         "it's saved first"
@@ -192,10 +194,10 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     assert_eq!(Config::load(&home).unwrap(), config);
     bench.edits(|_| {}).unwrap();
     assert!(worker.hold_turns(), "it lets turns begin again");
-    gateway.cancels_move(app).unwrap();
+    gateway.cancel_transfer(app).unwrap();
     let update = meh_testing::soon(OperationLock::wait_for_update()).await;
     worker.let_turns();
-    let moving = tokio::spawn(hand_over(gateway.clone(), app, gpu.id));
+    let moving = tokio::spawn(transfer(gateway.clone(), Some(worker.clone()), app, gpu.id));
     let order = gpu.is_asked(could_host).await;
     gpu.answers(gateway, order, &there);
     let updates = meh_testing::soon(moving).await.unwrap().unwrap_err();
@@ -205,23 +207,25 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     );
     drop(update);
     bench.edits(|_| {}).unwrap();
-    gateway.cancels_move(app).unwrap();
-    gateway.start_is_slow(gpu.id, "gpu-2");
+    gateway.cancel_transfer(app).unwrap();
+    gateway.report_slow_start(gpu.id, "gpu-2");
     assert_eq!(gateway.index().slow_move, None, "nothing waits");
 
     let own_file = home.0.join("mehd");
     std::fs::write(&own_file, "").unwrap();
     trial::begin(&home, &own_file, Version::own(), "its sum").unwrap();
-    let on_trial = hand_over(gateway.clone(), app, gpu.id).await.unwrap_err();
+    let on_trial = transfer(gateway.clone(), Some(worker.clone()), app, gpu.id)
+        .await
+        .unwrap_err();
     assert_eq!(
         on_trial.to_string(),
         "atlas was just updated. Try again in a few minutes"
     );
 
-    let own = hand_over(gateway.clone(), app, gateway.id()).await;
+    let own = transfer(gateway.clone(), Some(worker.clone()), app, gateway.id()).await;
     assert_eq!(own.unwrap_err().to_string(), "atlas is the gateway already");
     gateway.unlink(gpu.id, gpu.link);
-    let offline = hand_over(gateway.clone(), app, gpu.id).await;
+    let offline = transfer(gateway.clone(), Some(worker.clone()), app, gpu.id).await;
     assert_eq!(offline.unwrap_err().to_string(), "gpu-2 is offline");
 }
 
@@ -239,7 +243,7 @@ async fn a_vpn_that_only_leads_out_isnt_called_a_way_in_or_a_local_network() {
         entrance(Through::OnlyOut, "10.64.12.7:7433"),
         entrance(Through::Itself, "127.0.0.1:7433"),
     ];
-    gateway.is_at(&all).unwrap();
+    gateway.save_addresses(&all).unwrap();
     let index = gateway.index();
     let own = index.state.devices[&gateway.id()].gateway.clone().unwrap();
     assert_eq!(
@@ -264,7 +268,7 @@ async fn only_the_gateway_looks_like_one_once_no_move_is_going_on() {
         let those = devices.into_iter().filter(|(_, its)| its.gateway.is_some());
         those.map(|(id, _)| id).collect::<Vec<_>>()
     };
-    gateway.is_at(&[at_home]).unwrap();
+    gateway.save_addresses(&[at_home]).unwrap();
     let put_back = gateway.core().save(While::ItMoves, Keep::ForSure, |step| {
         step.edit(|state| {
             let its = state.devices[&gateway.id()].gateway.clone();
@@ -274,11 +278,11 @@ async fn only_the_gateway_looks_like_one_once_no_move_is_going_on() {
     });
     put_back.unwrap();
 
-    gateway.only(before);
-    gateway.is_at(&[at_home]).unwrap();
+    gateway.accept_only(before);
+    gateway.save_addresses(&[at_home]).unwrap();
     assert_eq!(look_like_one().len(), 2, "the move isn't over");
     gateway.core().moves(Moving::No);
-    gateway.is_at(&[at_home]).unwrap();
+    gateway.save_addresses(&[at_home]).unwrap();
     assert_eq!(look_like_one(), [gateway.id()]);
 }
 
@@ -288,7 +292,9 @@ async fn it_answers_what_it_was_asked_before_it_stops() {
     let gateway = &bench.gateway;
     let mut gpu = Worker::joins(gateway, 2);
     let any_port = ["127.0.0.1:0".parse().unwrap()];
-    let listening = http::serve(gateway.clone(), &any_port).await.unwrap();
+    let listening = gateway_server::serve(gateway.clone(), None, &any_port)
+        .await
+        .unwrap();
     let code = gateway.new_code().code.0.parse().unwrap();
     let key = DeviceKey::generate();
     let introduction = Introduction {

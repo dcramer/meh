@@ -38,7 +38,7 @@ async fn each_request_is_refused_without_its_scope_whatever_is_in_it() {
         let device = member.paired().device;
         let is_yours = Asks::Settle(device, Concern::Joined);
         change(&net.itself(), [is_yours]).await;
-        for it in http::requests() {
+        for it in gateway_server::requests() {
             let segments = it.path.split('/').map(|part| match part.starts_with('{') {
                 true => "Odd",
                 false => part,

@@ -471,7 +471,7 @@ async fn a_gateway_is_only_lost_once_it_doesnt_answer() {
     assert!(config.has_lost_its_gateway(&home).await.unwrap());
 
     net.gpu.stop();
-    mehd::moving::leave_gateway(&mut config, &home).unwrap();
+    mehd::gateway_transfer::leave_gateway(&mut config, &home).unwrap();
     assert_eq!(net.gpu.config().role, Role::Undecided);
     config.become_gateway(&home, None).unwrap();
 }

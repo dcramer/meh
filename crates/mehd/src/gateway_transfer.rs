@@ -1,20 +1,24 @@
-pub mod moving_out;
-mod reach;
-pub(crate) mod stepping_in;
+pub(crate) mod join;
+pub mod move_out;
+mod reachability;
+mod requests;
+
+pub use requests::routes;
 
 use crate::{
     config::{self, Before, Config, Role},
     database_copy::DatabaseCopy,
     gateway::{Gateway, GatewayError, delete_unfinished_copies, empty_secrets},
+    gateway_client::GatewayClient,
     home::Home,
     log_error,
     operation_lock::{OperationLock, mark_restarting},
-    outpost::Outpost,
     ports::{self, PORTS},
     private::{self, remove_or_report},
     spare::why_not_written,
     update::{self, trial},
     words::say,
+    worker::Worker,
 };
 use meh_link::{
     api::{ErrorCode, Index, Moved, devices::GetIndex, for_worker, order::TakeOver},
@@ -48,45 +52,45 @@ const START: Duration = Duration::from_secs(15);
 const STARTS_SLOWLY: u32 = 12;
 const POINT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-static AGAIN: Notify = Notify::const_new();
+static RESTART: Notify = Notify::const_new();
 
-static HELD: Mutex<Option<Held>> = Mutex::new(None);
+static RESERVED: Mutex<Option<ReservedPorts>> = Mutex::new(None);
 
-struct Held {
+struct ReservedPorts {
     until: Instant,
     sockets: Vec<TcpListener>,
 }
 
-impl Held {
+impl ReservedPorts {
     fn keep_for(&mut self, time: Duration) {
         let until = Instant::now() + time;
         self.until = until;
         tokio::spawn(async move {
             tokio::time::sleep_until(until).await;
-            HELD.lock().unwrap().take_if(|held| held.until <= until);
+            RESERVED.lock().unwrap().take_if(|held| held.until <= until);
         });
     }
 }
 
-pub fn start_over(own: &Path) -> io::Error {
-    let held = HELD.lock().unwrap().take();
+pub fn restart(own: &Path) -> io::Error {
+    let held = RESERVED.lock().unwrap().take();
     let reserved = held.as_ref().map_or(&[][..], |held| &held.sockets);
     update::start_over_with(own, None, reserved)
 }
 
-pub async fn start_again() {
-    AGAIN.notified().await;
+pub async fn restart_requested() {
+    RESTART.notified().await;
 }
 
-pub(crate) fn again_in(wait: Duration) {
+pub(crate) fn request_restart(wait: Duration) {
     mark_restarting();
     tokio::spawn(async move {
         tokio::time::sleep(wait).await;
-        AGAIN.notify_one();
+        RESTART.notify_one();
     });
 }
 
-pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
+pub fn reserve_address(home: &Home, own: DeviceId) -> Result<Moved, String> {
     let config = Config::load(home).map_err(say)?;
     let key = DeviceKey::load_or_create(&home.0.join("device.key")).map_err(say)?;
     let certificate = GatewayCertificate::load_or_create(&home.0).map_err(say)?;
@@ -108,14 +112,14 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
         let addresses = listen::addresses(&hosted.listen, hosted.port);
         return Ok(there(&addresses, config.name));
     }
-    let mut held = HELD.lock().unwrap();
+    let mut held = RESERVED.lock().unwrap();
     let held = match &mut *held {
         Some(held) => held,
         none => {
             let (_, sockets) = ports::bind_first(&[], PORTS)
                 .map_err(|error| format!("couldn't listen on a port there: {error}"))?;
             let until = Instant::now();
-            none.insert(Held { until, sockets })
+            none.insert(ReservedPorts { until, sockets })
         }
     };
     held.keep_for(TRY_IT);
@@ -124,10 +128,14 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
     Ok(there(&addresses, config.name))
 }
 
-pub async fn take_over(outpost: &Outpost, take: TakeOver) -> Result<(), String> {
-    let _turn = OperationLock::try_transfer("this device")?;
+pub async fn take_over(
+    home: &Home,
+    worker: &Worker,
+    gateway_client: Option<GatewayClient>,
+    take: TakeOver,
+) -> Result<(), String> {
+    let _lock = OperationLock::try_transfer("this device")?;
     let TakeOver { to, size } = take;
-    let home = outpost.home();
     let config = Config::load(home).map_err(say)?;
     let Role::Worker { paired, hosted } = config.role else {
         return Err("this device doesn't belong to that gateway".into());
@@ -137,47 +145,49 @@ pub async fn take_over(outpost: &Outpost, take: TakeOver) -> Result<(), String> 
         port.parse().ok()
     });
     let port = port.ok_or("it didn't say which port to use")?;
-    not_on_trial(home)?;
-    if !outpost.worker().hold_turns() {
+    check_not_on_trial(home)?;
+    if !worker.hold_turns() {
         return Err("a thread is running there. Wait for it, or stop it".into());
     }
-    let held = HELD.lock().unwrap().take();
+    let held = RESERVED.lock().unwrap().take();
     let before = Before { paired, hosted };
     let becomes = async {
-        let database = brings(outpost, size).await;
+        let database = download_database(home, gateway_client, size).await;
         let database =
             database.map_err(|error| format!("couldn't get the gateway's data: {error}"))?;
-        becomes_it(home, &to, port, before, database)
+        save_as_gateway(home, &to, port, before, database)
     };
     if let Err(error) = becomes.await {
-        outpost.worker().let_turns();
+        worker.let_turns();
         return Err(error);
     }
     if let Some(mut held) = held {
         held.keep_for(UNTIL_AGAIN);
-        *HELD.lock().unwrap() = Some(held);
+        *RESERVED.lock().unwrap() = Some(held);
     }
-    again_in(Duration::from_millis(500));
+    request_restart(Duration::from_millis(500));
     Ok(())
 }
 
-async fn brings(outpost: &Outpost, size: u64) -> Result<DatabaseCopy, String> {
-    let gateway_client = outpost
-        .gateway_client()
-        .ok_or("it isn't linked to that gateway")?;
+async fn download_database(
+    home: &Home,
+    gateway_client: Option<GatewayClient>,
+    size: u64,
+) -> Result<DatabaseCopy, String> {
+    let gateway_client = gateway_client.ok_or("it isn't linked to that gateway")?;
     let database = gateway_client.download_database().await?;
-    let received = DatabaseCopy::receive(&outpost.home().0, Some(size), database).await;
+    let received = DatabaseCopy::receive(&home.0, Some(size), database).await;
     received.map_err(|error| why_not_written(&error))
 }
 
-fn becomes_it(
+fn save_as_gateway(
     home: &Home,
     to: &Moved,
     port: u16,
     before: Before,
     database: DatabaseCopy,
 ) -> Result<(), String> {
-    not_on_trial(home)?;
+    check_not_on_trial(home)?;
     let hosted = before.hosted.clone();
     let was_gateway = hosted.is_some();
     let role = Role::Gateway {
@@ -196,24 +206,24 @@ fn becomes_it(
         })
     };
     keep().map_err(|error| {
-        forget(home, was_gateway);
+        delete_gateway_data(home, was_gateway);
         format!("couldn't keep the gateway's data: {error}")
     })
 }
 
-pub(crate) fn not_kept(error: io::Error) -> GatewayError {
+pub(crate) fn save_error(error: io::Error) -> GatewayError {
     let why = why_not_written(&error);
-    refuse(format!("couldn't keep the gateway's data: {why}"))
+    refusal(format!("couldn't keep the gateway's data: {why}"))
 }
 
-pub(crate) fn not_on_trial(home: &Home) -> Result<(), String> {
+pub(crate) fn check_not_on_trial(home: &Home) -> Result<(), String> {
     match trial::is_on(home) {
         true => Err("it was just updated. Try again in a few minutes".into()),
         false => Ok(()),
     }
 }
 
-async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
+async fn is_confirmed_gateway(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
     let mut wait = Duration::from_millis(200);
     loop {
         let client = Client::new(before.clone(), key.clone());
@@ -238,24 +248,24 @@ async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
     }
 }
 
-async fn works_for(gateway: &Gateway, before: DeviceId) {
+async fn wait_until_linked(gateway: &Gateway, before: DeviceId) {
     while !gateway.is_linked(before) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
 
-pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool {
+pub async fn confirm(gateway: &Gateway, home: &Home, before: &Before) -> bool {
     let is_it = tokio::select! {
-        is_it = is_it_me(&before.paired, gateway.id(), gateway.key()) => is_it,
-        () = works_for(gateway, before.paired.gateway) => true,
+        is_it = is_confirmed_gateway(&before.paired, gateway.id(), gateway.key()) => is_it,
+        () = wait_until_linked(gateway, before.paired.gateway) => true,
     };
     if !is_it {
         tracing::warn!("the gateway before this one carries on instead");
-        go_back(home, before);
-        again_in(Duration::ZERO);
+        restore_previous(home, before);
+        request_restart(Duration::ZERO);
         return false;
     }
-    gateway.carry_on();
+    gateway.unfreeze();
     tracing::info!("this device is the gateway now");
     trial::forget_gateway_once_it_works(home);
     let saved = Config::change(home, |config| {
@@ -264,12 +274,12 @@ pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool 
         }
     });
     log_error("couldn't save that this is the gateway", saved);
-    let noted = gateway.is_the_only_one();
+    let noted = gateway.clear_other_gateways();
     log_error("couldn't note who the gateway is", noted);
     true
 }
 
-pub async fn give_up(home: &Home) -> bool {
+pub async fn roll_back(home: &Home) -> bool {
     let config = Config::load(home).ok();
     let Some((
         Role::Gateway {
@@ -283,10 +293,10 @@ pub async fn give_up(home: &Home) -> bool {
     let Ok(key) = DeviceKey::load_or_create(&home.0.join("device.key")) else {
         return false;
     };
-    !is_it_me(&before.paired, own, &key).await && go_back(home, &before)
+    !is_confirmed_gateway(&before.paired, own, &key).await && restore_previous(home, &before)
 }
 
-fn go_back(home: &Home, before: &Before) -> bool {
+fn restore_previous(home: &Home, before: &Before) -> bool {
     let saved = Config::change(home, |config| {
         config.role = Role::Worker {
             paired: before.paired.clone(),
@@ -296,115 +306,121 @@ fn go_back(home: &Home, before: &Before) -> bool {
     let saved = log_error("couldn't save who the gateway is", saved).is_some();
     if saved {
         trial::forget_gateway(home);
-        forget(home, before.hosted.is_some());
+        delete_gateway_data(home, before.hosted.is_some());
     }
     saved
 }
 
-pub(crate) fn refuse(why: String) -> GatewayError {
+pub(crate) fn refusal(why: String) -> GatewayError {
     GatewayError::Worker(why.into())
 }
 
-fn hold_still(gateway: &Gateway, own: &str, goes_to: &str) -> Result<OperationLock, GatewayError> {
-    let turn = OperationLock::try_transfer(own).map_err(refuse)?;
-    gateway.hold(goes_to)?;
-    if gateway.worker().is_none_or(|worker| worker.hold_turns()) {
-        return Ok(turn);
+fn pause(
+    gateway: &Gateway,
+    worker: Option<&Worker>,
+    own: &str,
+    goes_to: &str,
+) -> Result<OperationLock, GatewayError> {
+    let lock = OperationLock::try_transfer(own).map_err(refusal)?;
+    gateway.freeze(goes_to)?;
+    if worker.is_none_or(Worker::hold_turns) {
+        return Ok(lock);
     }
-    gateway.carry_on();
-    Err(refuse(format!(
+    gateway.unfreeze();
+    Err(refusal(format!(
         "{own} is running a thread. Wait for it to finish, or stop it"
     )))
 }
 
-fn let_go(gateway: &Gateway) {
-    gateway.carry_on();
-    if let Some(worker) = gateway.worker() {
+fn resume(gateway: &Gateway, worker: Option<&Worker>) {
+    gateway.unfreeze();
+    if let Some(worker) = worker {
         worker.let_turns();
     }
 }
 
-pub(crate) fn carries_on(gateway: &Gateway, home: &Home) {
+pub(crate) fn abort(gateway: &Gateway, worker: Option<&Worker>, home: &Home) {
     log_error(
         "couldn't save that this is still the gateway",
         Config::clear_transfer_target(home),
     );
-    let_go(gateway);
+    resume(gateway, worker);
 }
 
-pub async fn could_move(
+pub async fn check(
     gateway: &Gateway,
     device: DeviceId,
     to: DeviceId,
 ) -> Result<(String, Moved), GatewayError> {
-    let (own, name) = gateway.may_move(device, to)?;
+    let (own, name) = gateway.check_transfer_to(device, to)?;
     let command = for_worker::CouldHost {};
     let mut new = gateway.ask_worker(device, to, command, ASK).await?;
     if new.gateway != to {
-        return Err(refuse(format!("{name} didn't say who it is")));
+        return Err(refusal(format!("{name} didn't say who it is")));
     }
     new.name = name;
     Ok((own, new))
 }
 
-pub async fn hand_over(
+pub async fn transfer(
     gateway: Gateway,
+    worker: Option<Worker>,
     device: DeviceId,
     to: DeviceId,
 ) -> Result<Moved, GatewayError> {
-    let (own, new) = could_move(&gateway, device, to).await?;
+    let (own, new) = check(&gateway, device, to).await?;
     let name = new.name.clone();
-    reach::everybody_reaches(&gateway, device, &own, &new).await?;
-    let _still = gateway.stands_still().await?;
-    let _turn = hold_still(&gateway, &own, &name)?;
+    reachability::check_all_devices(&gateway, device, &own, &new).await?;
+    let _still = gateway.pause_work().await?;
+    let _lock = pause(&gateway, worker.as_ref(), &own, &name)?;
     let home = Home(gateway.folder().to_owned());
     let result = async {
-        gateway.note_move(device, &name);
-        let database = gateway.all_it_keeps()?;
+        gateway.audit_transfer(device, &name);
+        let database = gateway.copy_database()?;
         let paired = new.paired(gateway.id());
-        heads_for(&home, &own, &paired, |_| ())?;
-        gateway.hand(to, new.clone(), database).await?;
-        starts(&gateway, &own, &paired, Was::AWorker).await?;
-        step_down(&home, paired)?;
+        save_target(&home, &own, &paired, |_| ())?;
+        gateway.send_database(to, new.clone(), database).await?;
+        wait_for_start(&gateway, &own, &paired, PreviousRole::Worker).await?;
+        save_as_worker(&home, paired)?;
         Ok(())
     }
     .await;
     if let Err(error) = result {
-        carries_on(&gateway, &home);
+        abort(&gateway, worker.as_ref(), &home);
         return Err(error);
     }
-    pass_it_on(&gateway, &new).await;
+    redirect_devices(&gateway, &new).await;
     Ok(new)
 }
 
-pub(crate) async fn pass_it_on(gateway: &Gateway, new: &Moved) {
-    gateway.step_down(new.clone());
+pub(crate) async fn redirect_devices(gateway: &Gateway, new: &Moved) {
+    gateway.mark_transferred(new.clone());
     let paired = new.paired(gateway.id());
-    let _ = timeout(ASK, there_for_everybody(&paired, gateway.key())).await;
-    gateway.point_to(new.clone());
-    again_in(Duration::from_secs(2));
+    let _ = timeout(ASK, wait_for_address_removal(&paired, gateway.key())).await;
+    gateway.redirect_to(new.clone());
+    request_restart(Duration::from_secs(2));
 }
 
-pub async fn finish(home: &Home, key: &DeviceKey) -> io::Result<Config> {
+pub async fn finish_interrupted(home: &Home, key: &DeviceKey) -> io::Result<Config> {
     let config = Config::load(home)?;
     let Role::Gateway { to: Some(to), .. } = &config.role else {
         return Ok(config);
     };
     let was_a_gateway = config.calls_off.iter().any(|it| it.gateway == to.gateway);
     let was = if was_a_gateway {
-        Was::AGateway
+        PreviousRole::Gateway
     } else {
-        Was::AWorker
+        PreviousRole::Worker
     };
-    if answers_while_it_starts(to, key, (was, start()), || ()).await {
-        step_down(home, (**to).clone())?;
+    if wait_for_answer(to, key, (was, start_timeout()), || ()).await {
+        save_as_worker(home, (**to).clone())?;
     } else {
         Config::clear_transfer_target(home)?;
     }
     Config::load(home)
 }
 
-fn heads_for(
+fn save_target(
     home: &Home,
     own: &str,
     new: &Paired,
@@ -420,11 +436,11 @@ fn heads_for(
     })?;
     match is_a_gateway {
         true => Ok(()),
-        false => Err(refuse(format!("{own} isn't set up as a gateway"))),
+        false => Err(refusal(format!("{own} isn't set up as a gateway"))),
     }
 }
 
-pub(crate) fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
+pub(crate) fn save_as_worker(home: &Home, paired: Paired) -> io::Result<()> {
     Config::change(home, |config| {
         config.calls_off.retain(|it| it.gateway != paired.gateway);
         if let Role::Gateway { listen, port, .. } = &config.role {
@@ -439,11 +455,11 @@ pub(crate) fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
         }
     })?;
     trial::forget_gateway(home);
-    keep_no_secrets(home);
+    delete_secrets(home);
     Ok(())
 }
 
-fn keep_no_secrets(home: &Home) -> bool {
+fn delete_secrets(home: &Home) -> bool {
     remove_or_report(&home.0.join("secrets.json"));
     delete_unfinished_copies(home);
     let emptied = empty_secrets(&home.0.join("gateway.db"));
@@ -455,57 +471,57 @@ fn keep_no_secrets(home: &Home) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Was {
-    AWorker,
-    AGateway,
+pub(crate) enum PreviousRole {
+    Worker,
+    Gateway,
 }
 
-impl Was {
-    fn is_again(self, answer: &ClientError) -> bool {
+impl PreviousRole {
+    fn is_running_again(self, answer: &ClientError) -> bool {
         match answer {
             ClientError::WrongGateway { .. } => true,
             ClientError::Refused { code, .. } => {
-                self == Self::AGateway && *code == ErrorCode::NotPaired
+                self == Self::Gateway && *code == ErrorCode::NotPaired
             }
             _ => false,
         }
     }
 }
 
-pub(crate) async fn starts(
+pub(crate) async fn wait_for_start(
     gateway: &Gateway,
     own: &str,
     to: &Paired,
-    was: Was,
+    was: PreviousRole,
 ) -> Result<(), GatewayError> {
     let name = &to.gateway_name;
-    let cancelled = gateway.waits_for_start();
-    let is_slow = || gateway.start_is_slow(to.gateway, name);
+    let cancelled = gateway.begin_start_wait();
+    let is_slow = || gateway.report_slow_start(to.gateway, name);
     let started = tokio::select! {
         _ = cancelled => false,
-        started = answers_while_it_starts(to, gateway.key(), (was, start()), is_slow) => started,
+        started = wait_for_answer(to, gateway.key(), (was, start_timeout()), is_slow) => started,
     };
-    if !gateway.waits_no_more() {
-        return Err(refuse(format!(
+    if !gateway.end_start_wait() {
+        return Err(refusal(format!(
             "the move was cancelled, so {own} is still the gateway"
         )));
     }
     match started {
         true => Ok(()),
-        false => Err(refuse(format!(
+        false => Err(refusal(format!(
             "{name} didn't start as the gateway, so {own} still is"
         ))),
     }
 }
 
-fn start() -> Duration {
+fn start_timeout() -> Duration {
     pretend::wait_for_start().unwrap_or(START)
 }
 
-async fn answers_while_it_starts(
+async fn wait_for_answer(
     to: &Paired,
     key: &DeviceKey,
-    (was, start): (Was, Duration),
+    (was, start): (PreviousRole, Duration),
     is_slow: impl FnOnce(),
 ) -> bool {
     let Ok(client) = Client::new(to.clone(), key.clone()) else {
@@ -514,7 +530,7 @@ async fn answers_while_it_starts(
     let is_as_before = AtomicBool::new(false);
     let answers = async {
         while let Err(error) = client.ask(GetIndex::OURS).await {
-            is_as_before.store(was.is_again(&error), Relaxed);
+            is_as_before.store(was.is_running_again(&error), Relaxed);
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     };
@@ -544,7 +560,7 @@ async fn answers_while_it_starts(
     }
 }
 
-async fn there_for_everybody(to: &Paired, key: &DeviceKey) {
+async fn wait_for_address_removal(to: &Paired, key: &DeviceKey) {
     let Ok(client) = Client::new(to.clone(), key.clone()) else {
         return;
     };
@@ -557,7 +573,7 @@ async fn there_for_everybody(to: &Paired, key: &DeviceKey) {
     }
 }
 
-pub fn follow(home: &Home, now: &Paired, to: &Moved) -> Paired {
+pub fn follow_new_gateway(home: &Home, now: &Paired, to: &Moved) -> Paired {
     let new = now.with(to);
     let saved = Config::change(home, |config| {
         if let Role::Worker { paired, .. } = &mut config.role {
@@ -574,12 +590,12 @@ pub fn leave_gateway(config: &mut Config, home: &Home) -> io::Result<()> {
     config.taken = None;
     config.calls_off.clear();
     config.save(home)?;
-    forget(home, false);
+    delete_gateway_data(home, false);
     Ok(())
 }
 
-pub fn forget(home: &Home, points: bool) {
-    let is_empty = keep_no_secrets(home);
+pub fn delete_gateway_data(home: &Home, points: bool) {
+    let is_empty = delete_secrets(home);
     trial::forget_gateway_with_secrets(home);
     if !points || !is_empty {
         let database = home.0.join("gateway.db");
@@ -637,7 +653,7 @@ mod tests {
         let key = DeviceKey::generate();
         let gateway = Gateway::open(&home.0, config.device, key, "gpu").unwrap();
         std::fs::write(home.0.join("secrets.json"), "{}").unwrap();
-        let settling = settle_in(&gateway, &home, before.as_ref().unwrap());
+        let settling = confirm(&gateway, &home, before.as_ref().unwrap());
         assert!(
             timeout(Duration::from_secs(60 * 60), settling)
                 .await
@@ -657,7 +673,9 @@ mod tests {
             to: Some(Box::new(paired(device, "gpu"))),
         });
         let began = Instant::now();
-        let config = finish(&home, &DeviceKey::generate()).await.unwrap();
+        let config = finish_interrupted(&home, &DeviceKey::generate())
+            .await
+            .unwrap();
         assert!(matches!(config.role, Role::Gateway { to: None, .. }));
         let devices_without_a_gateway = began.elapsed();
         assert!(devices_without_a_gateway < Duration::from_secs(30));
@@ -674,7 +692,7 @@ mod tests {
             };
             let mut was_slow = false;
             let is_slow = || was_slow = true;
-            let answered = answers_while_it_starts(&to, &key, (Was::AWorker, start), is_slow);
+            let answered = wait_for_answer(&to, &key, (PreviousRole::Worker, start), is_slow);
             assert!(!answered.await);
             was_slow
         };
@@ -694,13 +712,13 @@ mod tests {
         let another = ClientError::WrongGateway {
             address: String::new(),
         };
-        for was in [Was::AWorker, Was::AGateway] {
-            assert!(was.is_again(&another));
-            assert!(!was.is_again(&refused(ErrorCode::Moving)));
-            assert!(!was.is_again(&ClientError::Lost));
+        for was in [PreviousRole::Worker, PreviousRole::Gateway] {
+            assert!(was.is_running_again(&another));
+            assert!(!was.is_running_again(&refused(ErrorCode::Moving)));
+            assert!(!was.is_running_again(&ClientError::Lost));
         }
-        assert!(Was::AGateway.is_again(&refused(ErrorCode::NotPaired)));
-        assert!(!Was::AWorker.is_again(&refused(ErrorCode::NotPaired)));
+        assert!(PreviousRole::Gateway.is_running_again(&refused(ErrorCode::NotPaired)));
+        assert!(!PreviousRole::Worker.is_running_again(&refused(ErrorCode::NotPaired)));
     }
 
     #[tokio::test]
@@ -726,7 +744,9 @@ mod tests {
             to: Box::new(to.clone()),
             size: 1,
         };
-        let refused = take_over(&outpost, take).await.unwrap_err();
+        let refused = take_over(home, outpost.worker(), outpost.gateway_client(), take)
+            .await
+            .unwrap_err();
         assert!(refused.starts_with("couldn't get"), "{refused}");
         assert_eq!(Config::load(home).unwrap(), config);
         assert!(outpost.worker().hold_turns(), "it lets turns begin again");
@@ -734,7 +754,7 @@ mod tests {
         std::fs::create_dir_all(home.0.join("gateway.db/full")).unwrap();
         let database = DatabaseCopy::empty(&home.0).unwrap();
         let before = Before { paired, hosted };
-        let refused = becomes_it(home, &to, 1, before, database).unwrap_err();
+        let refused = save_as_gateway(home, &to, 1, before, database).unwrap_err();
         assert!(refused.starts_with("couldn't keep"), "{refused}");
         assert_eq!(Config::load(home).unwrap(), config);
     }

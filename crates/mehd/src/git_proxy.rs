@@ -128,7 +128,7 @@ async fn handle(State(state): State<ProxyState>, received: Request) -> Response 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::{Gateway, http};
+    use crate::{gateway::Gateway, gateway_server};
     use meh_link::{
         client::{Client, pair},
         keys::DeviceKey,
@@ -146,7 +146,9 @@ mod tests {
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         let gateway = Gateway::open(&folder, own, key, "atlas").unwrap();
         let here = ["127.0.0.1:0".parse().unwrap()];
-        let listening = http::serve(gateway.clone(), &here).await.unwrap();
+        let listening = gateway_server::serve(gateway.clone(), None, &here)
+            .await
+            .unwrap();
         let address = listening[0].to_string();
         let code = gateway.new_code().code.0.parse().unwrap();
         let key = DeviceKey::generate();

@@ -720,7 +720,9 @@ impl Restarts {
         let gateway = gateway.unwrap();
         updates::is_proven(&gateway);
         let at = ["127.0.0.1:0".parse().unwrap()];
-        let listening = http::serve(gateway.clone(), &at).await.unwrap();
+        let listening = gateway_server::serve(gateway.clone(), None, &at)
+            .await
+            .unwrap();
         let address = listening[0].to_string();
         let app = asks::itself(&gateway, address);
         (gateway, app)

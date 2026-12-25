@@ -1,11 +1,11 @@
 use crate::{
     config::{Config, Role},
     gateway::{Gateway, GatewayError},
+    gateway_transfer::{pause, reachability::reachable, refusal, request_restart, resume},
     home::Home,
-    machine,
-    moving::{self, hold_still, let_go, reach::those_that_answer, refuse},
-    now_ms,
+    machine, now_ms,
     private::remove_or_report,
+    worker::Worker,
 };
 use meh_link::{
     api::moving::JoinGateway,
@@ -24,43 +24,44 @@ fn next_key(home: &Home) -> PathBuf {
     home.0.join("device.next")
 }
 
-pub async fn become_worker(
+pub async fn join_gateway(
     gateway: Gateway,
+    worker: Option<Worker>,
     app: DeviceId,
     ask: JoinGateway,
 ) -> Result<DeviceId, GatewayError> {
-    let own = gateway.may_move_out(app)?;
+    let own = gateway.check_transfer(app)?;
     if ask.gateway == gateway.id() {
-        return Err(refuse(format!("{own} is the gateway already")));
+        return Err(refusal(format!("{own} is the gateway already")));
     }
     let home = Home(gateway.folder().to_owned());
     let own_addresses = Config::load(&home)?.own_addresses();
     let mut addresses = ask.addresses;
     addresses.retain(|address| !own_addresses.contains(address));
-    let answers = those_that_answer(&addresses).await;
+    let answers = reachable(&addresses).await;
     if answers.is_empty() {
         let at = addresses.join(" or ");
-        return Err(refuse(format!("{own} can't reach that gateway at {at}")));
+        return Err(refusal(format!("{own} can't reach that gateway at {at}")));
     }
-    let _still = gateway.stands_still().await?;
-    let _turn = hold_still(&gateway, &own, "another gateway")?;
-    let mut joined = Err(refuse(format!("{own} can't reach that gateway")));
+    let _still = gateway.pause_work().await?;
+    let _lock = pause(&gateway, worker.as_ref(), &own, "another gateway")?;
+    let mut joined = Err(refusal(format!("{own} can't reach that gateway")));
     for address in &answers {
-        joined = join(&home, address, &ask.code.0, ask.gateway).await;
+        joined = pair(&home, address, &ask.code.0, ask.gateway).await;
         if joined.is_ok() {
             break;
         }
     }
     if joined.is_err() {
         remove_or_report(&next_key(&home));
-        let_go(&gateway);
+        resume(&gateway, worker.as_ref());
     } else {
-        moving::again_in(Duration::from_millis(500));
+        request_restart(Duration::from_millis(500));
     }
     joined
 }
 
-async fn join(
+async fn pair(
     home: &Home,
     address: &str,
     code: &str,
@@ -68,7 +69,7 @@ async fn join(
 ) -> Result<DeviceId, GatewayError> {
     let code: Code = code
         .parse()
-        .map_err(|_| refuse("that isn't a code".into()))?;
+        .map_err(|_| refusal("that isn't a code".into()))?;
     let key = DeviceKey::generate().replace(&next_key(home))?;
     let name = Config::load(home)?.name;
     let introduction = Introduction {
@@ -79,9 +80,9 @@ async fn join(
     };
     let id = introduction.id;
     let pairing = client::pair_machine(address, &code, false, introduction, machine::id(home));
-    let (paired, another_name) = pairing.await.map_err(|error| refuse(error.to_string()))?;
+    let (paired, another_name) = pairing.await.map_err(|error| refusal(error.to_string()))?;
     if paired.gateway != of {
-        return Err(refuse(format!(
+        return Err(refusal(format!(
             "{address} is {}, not the gateway you chose",
             paired.gateway_name
         )));
@@ -104,12 +105,12 @@ pub fn finish(home: &Home) -> io::Result<()> {
     if !Config::load(home)?.was_gateway {
         return Ok(());
     }
-    take_key(&next_key(home), &home.0.join("device.key"))?;
-    moving::forget(home, false);
+    replace_key(&next_key(home), &home.0.join("device.key"))?;
+    super::delete_gateway_data(home, false);
     Config::change(home, |config| config.was_gateway = false)
 }
 
-fn take_key(next: &Path, key: &Path) -> io::Result<()> {
+fn replace_key(next: &Path, key: &Path) -> io::Result<()> {
     match std::fs::rename(next, key) {
         Err(error) if error.kind() == io::ErrorKind::NotFound && key.exists() => Ok(()),
         done => done,

@@ -48,7 +48,8 @@ use meh_testing::soon;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply, Work},
     config::{Config, Role},
-    gateway::{App, Apps, Elsewhere, Gateway, github::Places, http, updates},
+    gateway::{App, Apps, Elsewhere, Gateway, github::Places, updates},
+    gateway_server,
     home::Home,
     install,
     internet::Internet,
@@ -655,9 +656,10 @@ impl Net {
         std::fs::create_dir_all(dir.join("atlas")).unwrap();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         let gateway = Gateway::open_with(&dir.join("atlas"), own, key, "atlas", elsewhere).unwrap();
-        let listening = http::serve(gateway.clone(), &["127.0.0.1:0".parse().unwrap()])
-            .await
-            .unwrap();
+        let listening =
+            gateway_server::serve(gateway.clone(), None, &["127.0.0.1:0".parse().unwrap()])
+                .await
+                .unwrap();
         Self {
             dir,
             gateway,
@@ -1543,7 +1545,7 @@ async fn a_gateway_that_moves_is_found_again() {
         move |addresses| drop(tell.send(addresses)),
     ));
 
-    let new = http::serve(net.gateway.clone(), &["127.0.0.1:0".parse().unwrap()])
+    let new = gateway_server::serve(net.gateway.clone(), None, &["127.0.0.1:0".parse().unwrap()])
         .await
         .unwrap()[0]
         .to_string();
@@ -1551,7 +1553,7 @@ async fn a_gateway_that_moves_is_found_again() {
         through: listen::Through::Vpn,
         at: new.parse().unwrap(),
     };
-    net.gateway.is_at(&[entrance]).unwrap();
+    net.gateway.save_addresses(&[entrance]).unwrap();
     let known = soon(told.recv()).await.unwrap();
     assert_eq!(known, [net.address.clone(), new.clone()]);
     first.abort();
@@ -1855,7 +1857,8 @@ async fn strangers_get_nothing() {
         "{refused}"
     );
 
-    let everywhere = http::serve(net.gateway.clone(), &["0.0.0.0:0".parse().unwrap()]).await;
+    let everywhere =
+        gateway_server::serve(net.gateway.clone(), None, &["0.0.0.0:0".parse().unwrap()]).await;
     assert!(everywhere.is_err(), "never on every network");
 }
 

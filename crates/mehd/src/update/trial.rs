@@ -713,14 +713,14 @@ pub mod tests {
         };
         let with_secrets = "CREATE TABLE secrets (name TEXT); INSERT INTO secrets VALUES ('it')";
         keeps("CREATE TABLE changes (slot TEXT)");
-        crate::moving::forget(&home, true);
+        crate::gateway_transfer::delete_gateway_data(&home, true);
         assert_eq!(left(), (true, false), "it has settings and no secrets");
         keeps(with_secrets);
-        crate::moving::forget(&home, true);
+        crate::gateway_transfer::delete_gateway_data(&home, true);
         assert_eq!(left(), (false, false));
         for keeps_one in ["CREATE TABLE changes (slot TEXT)", with_secrets] {
             keeps(keeps_one);
-            crate::moving::forget(&home, false);
+            crate::gateway_transfer::delete_gateway_data(&home, false);
             assert_eq!(left(), (false, false));
         }
     }

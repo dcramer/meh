@@ -504,7 +504,7 @@ async fn one_the_gateway_stopped_while_it_opened_is_closed_too() {
     let id = ProfileId::made_at(1);
     office.starts(a_sign_in(id, office.atlas.id)).await.unwrap();
     let (_, terminal) = office.is_to_begin().await;
-    drop(office.bench.gateway.stands_still().await.unwrap());
+    drop(office.bench.gateway.pause_work().await.unwrap());
     office.atlas.is_asked(closes(&terminal)).await;
     office.fails(id, STOPPED).await;
 }
@@ -595,7 +595,7 @@ async fn one_the_gateway_stopped_says_so_once_it_goes_on() {
     let id = ProfileId::made_at(1);
     let one = office.is_opened(id).await;
     let gateway = office.bench.gateway.clone();
-    let still = gateway.stands_still().await.unwrap();
+    let still = gateway.pause_work().await.unwrap();
     drop(still);
     office.atlas.is_asked(closes(&one)).await;
     office.fails(id, STOPPED).await;

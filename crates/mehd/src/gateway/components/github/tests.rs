@@ -812,7 +812,7 @@ async fn nobody_waits_for_a_gateway_that_moved() {
     let github = Pretend::starts().await;
     let bench = github.bench();
     is_signed_in(&bench, now_ms() + 8 * HOUR);
-    bench.gateway.hold("desk").unwrap();
+    bench.gateway.freeze("desk").unwrap();
     let refused = get(&bench.gateway, &id(1), Duration::ZERO).await;
     let why = refused.unwrap_err().to_string();
     assert!(why.contains("desk is taking over"), "{why}");
@@ -885,14 +885,14 @@ async fn whats_opened_is_logged_and_answered_though_a_move_begins() {
     desk.github.holds_back("createPullRequest");
     let meanwhile = async {
         desk.github.is_asked("createPullRequest").await;
-        let still = gateway.stands_still().await.unwrap();
-        gateway.hold("desk").unwrap();
+        let still = gateway.pause_work().await.unwrap();
+        gateway.freeze("desk").unwrap();
         desk.github.may_answer.add_permits(1);
         still
     };
     let (opened, still) = tokio::join!(desk.opens(), meanwhile);
     assert_eq!(opened.unwrap().is.number, 7);
-    gateway.carry_on();
+    gateway.unfreeze();
     drop(still);
     assert!(desk.says_it_opened());
 }
@@ -940,7 +940,7 @@ async fn github_is_never_asked_about_the_same_path_at_another_host() {
 async fn the_gateway_before_this_one_changes_nothing_until_its_settled() {
     let desk = Desk::for_a_project_at("acme/api").await;
     let gateway = &desk.bench.gateway;
-    gateway.only(desk.worker.id);
+    gateway.accept_only(desk.worker.id);
     desk.opens().await.unwrap_err();
     let request = GitRequest {
         method: Method::GET,
@@ -967,9 +967,9 @@ async fn a_device_hears_of_a_renamed_repository_also_when_a_move_was_called_off(
         lists(&desk.bench, &desk.worker, vec![thread]);
         desk.github.is_asked("r0: repository").await;
         if moves {
-            let still = gateway.stands_still().await.unwrap();
-            gateway.hold("desk").unwrap();
-            gateway.carry_on();
+            let still = gateway.pause_work().await.unwrap();
+            gateway.freeze("desk").unwrap();
+            gateway.unfreeze();
             drop(still);
         }
         desk.github.may_answer.add_permits(10);
@@ -1106,7 +1106,10 @@ async fn git_is_cut_off_as_soon_as_it_may_not() {
             |desk| desk.bench.is_in_github("robin", 2, now_ms() + 8 * HOUR),
             "changed in meh",
         ),
-        (|desk| desk.bench.gateway.hold("laptop").unwrap(), "laptop"),
+        (
+            |desk| desk.bench.gateway.freeze("laptop").unwrap(),
+            "laptop",
+        ),
     ];
     for (end, why) in ends {
         let desk = Desk::for_a_project_at("acme/api").await;

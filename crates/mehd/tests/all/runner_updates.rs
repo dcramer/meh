@@ -2196,8 +2196,8 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     use meh_link::{keys::DeviceKey, shared::McpServer};
     use mehd::{
         door::Door,
-        gateway::{Gateway, http},
-        link,
+        gateway::Gateway,
+        gateway_server, link,
         outpost::Outpost,
         runner::{engine::Engine, server::runner_socket},
         tools::Tools,
@@ -2372,7 +2372,6 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     let own = DeviceId::made_at(1);
     let key = DeviceKey::load_or_create(&gw_home.0.join("device.key")).unwrap();
     let gateway = Gateway::open(&gw_home.0, own, key, "box").unwrap();
-    gateway.has_worker(worker.clone());
     let outpost = Outpost::new(
         own,
         gw_home.clone(),
@@ -2427,7 +2426,10 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
         secrets: vec![],
     };
     let any_port = ["127.0.0.1:0".parse().unwrap()];
-    let address = http::serve(gateway.clone(), &any_port).await.unwrap()[0].to_string();
+    let address = gateway_server::serve(gateway.clone(), Some(worker.clone()), &any_port)
+        .await
+        .unwrap()[0]
+        .to_string();
     let added = [
         Asks::Project {
             id: project_id,

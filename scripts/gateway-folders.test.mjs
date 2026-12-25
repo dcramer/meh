@@ -89,7 +89,7 @@ test('nothing in the folders uses what is beside them', () => {
       [COMPONENT, 'use crate::gateway as all;'],
       [COMPONENT, 'use crate::gateway::{self as all};'],
       ['base/db.rs', 'use crate::gateway::store::Store;'],
-      ['shared/access.rs', 'use crate::gateway::{base::Board, moving::routes};'],
+      ['shared/access.rs', 'use crate::gateway::{base::Board, transfer::OutgoingTransfer};'],
       ['together/reports.rs', 'use crate::gateway::{Core, links::Link};'],
     ],
     ['gateway-folders-use-nothing-beside-them'],
@@ -100,7 +100,7 @@ test('only what has to do with the whole gateway is beside the folders', () => {
   const files = readdirSync(join(root, GATEWAY)).filter((name) => name.endsWith('.rs'));
   const folders = ['base.rs', 'components.rs', 'shared.rs', 'together.rs'];
   const beside = files.filter((name) => !folders.includes(name)).sort();
-  assert.deepEqual(beside, ['bench.rs', 'http.rs', 'links.rs', 'moving.rs', 'save.rs', 'store.rs']);
+  assert.deepEqual(beside, ['bench.rs', 'http.rs', 'links.rs', 'save.rs', 'store.rs', 'transfer.rs']);
 });
 
 test('a path cannot lead out of a folder unseen', () => {
@@ -111,6 +111,7 @@ test('a path cannot lead out of a folder unseen', () => {
       [DEEPER, 'fn a() { self::super::super::skills::add() }'],
       ['base/board.rs', 'use super::super::links;'],
       ['together/start.rs', 'use super::super::links;'],
+      ['transfer.rs', 'use super::super::worker::Worker;'],
     ],
     ['gateway-paths-say-where-they-lead'],
   );
@@ -118,6 +119,7 @@ test('a path cannot lead out of a folder unseen', () => {
     [
       ['components/agents/store/deep.rs', 'use super::super::super::skills;'],
       ['base/db/deep.rs', 'use super::super::super::links;'],
+      ['transfer/send.rs', 'use super::super::super::worker::Worker;'],
     ],
     ['gateway-paths-say-where-they-lead-from-deeper'],
   );
@@ -128,6 +130,7 @@ test('a path cannot lead out of a folder unseen', () => {
       [COMPONENT, 'fn a() { super::skills::add() }'],
       [COMPONENT, 'fn a() { assert!(super::skills::is_on()) }'],
       ['together.rs', 'use super::lending;'],
+      ['../gateway.rs', 'use super::worker::Worker;'],
     ],
     ['gateway-component-doesnt-look-beside-itself'],
   );
@@ -248,6 +251,8 @@ test('the gateway and a worker use nothing of each other', () => {
       [COMPONENT, 'async fn a() { tokio::select! { _ = crate::outpost::ends() => {} } }'],
       ['shared/api/relay.rs', 'use crate::cli::devices::say;'],
       ['together/threads/sending.rs', 'use crate::worker::WorkerError;'],
+      ['../gateway.rs', 'use crate::worker::Worker;'],
+      ['transfer/send.rs', 'use crate::{now_ms, worker::Worker};'],
     ],
     ['gateway-asks-its-devices'],
   );
@@ -263,6 +268,8 @@ test('the gateway and a worker use nothing of each other', () => {
       ['../worker.rs', 'fn a() { vec![super::gateway::random()] }'],
       ['../doctor.rs', 'use crate::gateway::Gateway;'],
       ['../refuses.rs', 'use crate::gateway::Gateway;'],
+      ['../database_copy.rs', 'use crate::gateway::Gateway;'],
+      ['../operation_lock.rs', 'use crate::{gateway::GatewayError, now_ms};'],
     ],
     ['workers-leave-the-gateway-alone'],
   );
@@ -273,8 +280,12 @@ test('the gateway and a worker use nothing of each other', () => {
       ['../gateway.rs', 'fn a(client: &crate::gateway_client::GatewayClient) {}'],
       ['../git_request.rs', 'use crate::{git_proxy, now_ms};'],
       ['../git_request/push.rs', 'fn a() { assert!(crate::gateway_client::is_on()) }'],
+      ['store.rs', 'use crate::gateway_transfer::request_restart;'],
+      ['http.rs', 'use crate::{gateway_server, ports};'],
+      ['../config.rs', 'use crate::{gateway_transfer, pc};'],
+      ['../update/trial.rs', 'fn a() { crate::gateway_transfer::restart(own) }'],
     ],
-    ['gateway-uses-no-client-of-its-own'],
+    ['gateway-uses-nothing-built-on-it'],
   );
   each(
     [
@@ -282,8 +293,8 @@ test('the gateway and a worker use nothing of each other', () => {
       [COMPONENT, 'fn a(worker: DeviceId) { let store = store::open(worker); }'],
       [COMPONENT, '#[cfg(test)] mod tests { use crate::worker::Worker; }'],
       ['components/agents/tests.rs', 'use crate::proxy::names;'],
-      ['../gateway.rs', 'use crate::worker::Worker;'],
-      ['../moving.rs', 'use crate::{gateway::Gateway, outpost::Outpost};'],
+      ['bench.rs', 'use crate::worker::Worker;'],
+      ['../gateway_transfer.rs', 'use crate::{gateway::Gateway, worker::Worker};'],
       ['../outpost.rs', 'use meh_link::gateway; fn a(gateway: &Link) { gateway.ask() } mod gateway;'],
       ['../worker/tests.rs', 'use crate::gateway::Gateway;'],
     ],

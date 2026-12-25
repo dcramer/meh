@@ -4,11 +4,11 @@ mod bench;
 mod components;
 pub mod http;
 mod links;
-mod moving;
 mod save;
 mod shared;
 mod store;
 mod together;
+mod transfer;
 
 pub use components::programs::agent_file;
 pub use components::{
@@ -17,14 +17,15 @@ pub use components::{
     github, programs, updates,
 };
 pub use links::Orders;
-pub use moving::Arrival;
 pub use shared::streams::hand_on as hand_on_stream;
+pub(crate) use shared::{access::Caller, api::Routes};
 #[cfg(test)]
 pub use store::Store as OpenStore;
 pub use store::{STEPS, StoreError, delete_unfinished_copies, empty_secrets, has_secrets};
 pub use together::for_agents::enclosed;
+pub use transfer::IncomingTransfer;
 
-use crate::{aside::Aside, install::Sources, internet::Internet, now_ms, worker::Worker};
+use crate::{aside::Aside, install::Sources, internet::Internet, now_ms};
 use base::{Board, Keep, Work, log, secrets::Secrets};
 use components::{agents::OpenAi, members};
 use links::Links;
@@ -42,7 +43,7 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use save::{Components, Step, View, While};
 use shared::{
-    access::{Access, Caller, Challenges, Identity, not_suspended},
+    access::{Access, Challenges, Identity, not_suspended},
     devices::{self, Devices},
     github::{GitHub, Places},
     settings::Settings,
@@ -51,7 +52,7 @@ use shared::{
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, MutexGuard, OnceLock},
+    sync::{Arc, MutexGuard},
 };
 use store::Store;
 use tokio::sync::{oneshot, watch};
@@ -140,7 +141,6 @@ struct Inner {
     name: String,
     certificate: GatewayCertificate,
     core: Aside<Core>,
-    worker: OnceLock<Worker>,
     github: GitHub,
     stops_answering: watch::Sender<bool>,
 }
@@ -156,7 +156,7 @@ struct Core {
     devices: Devices,
     secrets: Secrets,
     access: Access,
-    handing: Option<moving::Handing>,
+    outgoing: Option<transfer::OutgoingTransfer>,
     waits_for_start: Option<oneshot::Sender<()>>,
     was_cancelled: bool,
 }
@@ -264,7 +264,7 @@ impl Gateway {
             devices: Devices::default(),
             secrets,
             access: Access::new(identity, Challenges::new()?),
-            handing: None,
+            outgoing: None,
             waits_for_start: None,
             was_cancelled: false,
         };
@@ -276,7 +276,6 @@ impl Gateway {
             name,
             certificate,
             core: Aside::new(core),
-            worker: OnceLock::new(),
             github,
             stops_answering: watch::Sender::new(false),
         });
@@ -357,14 +356,6 @@ impl Gateway {
 
     pub fn folder(&self) -> &Path {
         &self.0.folder
-    }
-
-    pub fn has_worker(&self, worker: Worker) {
-        let _ = self.0.worker.set(worker);
-    }
-
-    pub fn worker(&self) -> Option<&Worker> {
-        self.0.worker.get()
     }
 
     pub fn index(&self) -> Index {

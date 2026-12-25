@@ -2,7 +2,6 @@ pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
     components::{connectors, github, programs, threads::described},
-    moving,
     shared::{
         access,
         api::{
@@ -194,7 +193,7 @@ impl FromRequestParts<Gateway> for UntilRemoved {
     }
 }
 
-pub fn router(gateway: Gateway) -> Router {
+pub(crate) fn router(gateway: Gateway, routes: Routes) -> Router {
     let workers = Router::new()
         .route("/link/orders", get(orders).layer(from_fn(squeezes)))
         .route("/link/reports", post(reports))
@@ -210,7 +209,7 @@ pub fn router(gateway: Gateway) -> Router {
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .route_layer(from_fn_with_state(gateway.clone(), only_workers));
     workers
-        .merge(routes().into_router().route_layer(from_fn(squeezes)))
+        .merge(routes.into_router().route_layer(from_fn(squeezes)))
         .fallback(nothing_here)
         .method_not_allowed_fallback(nothing_here)
         .layer(from_fn_with_state(gateway.clone(), if_theres_room))
@@ -258,12 +257,8 @@ async fn traced(request: Request, next: Next) -> Response {
     response
 }
 
-fn routes() -> Routes {
-    together::requests::routes().and(moving::routes())
-}
-
-pub fn requests() -> Vec<Listed> {
-    routes().all().to_vec()
+pub(crate) fn routes() -> Routes {
+    together::requests::routes()
 }
 
 async fn nothing_here(uri: Uri) -> Response {
@@ -368,7 +363,7 @@ async fn agent(
 }
 
 async fn database(State(gateway): State<Gateway>, Caller(worker): Caller) -> Result<Response> {
-    Ok(gateway.hands_over(worker).await?.into_response())
+    Ok(gateway.take_database(worker).await?.into_response())
 }
 
 async fn orders(
@@ -489,7 +484,11 @@ async fn answers(
     }
 }
 
-pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {
+pub(crate) async fn serve(
+    gateway: Gateway,
+    router: Router,
+    addresses: &[SocketAddr],
+) -> io::Result<Vec<SocketAddr>> {
     if let Some(open) = addresses
         .iter()
         .find(|address| address.ip().is_unspecified())
@@ -514,8 +513,7 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
         )?;
         listening.push(encrypted.address);
         let stops = gateway.0.stops_answering.subscribe();
-        let router = router(gateway.clone());
-        tokio::spawn(answers(encrypted, router, room.clone(), stops));
+        tokio::spawn(answers(encrypted, router.clone(), room.clone(), stops));
     }
     Ok(listening)
 }

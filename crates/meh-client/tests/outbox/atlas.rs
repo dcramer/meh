@@ -21,7 +21,8 @@ use meh_proto::{
 use meh_testing::Timeline;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply},
-    gateway::{Gateway, http},
+    gateway::Gateway,
+    gateway_server,
     home::Home,
     link,
     outpost::Outpost,
@@ -226,7 +227,9 @@ impl Atlas {
             let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
             let gateway = Gateway::open(&dir.join("gateway"), own, key, "atlas").unwrap();
             let any_port = ["127.0.0.1:0".parse().unwrap()];
-            let listening = http::serve(gateway.clone(), &any_port).await.unwrap();
+            let listening = gateway_server::serve(gateway.clone(), None, &any_port)
+                .await
+                .unwrap();
             let direct = listening[0].to_string();
 
             let home = dir.join("worker");

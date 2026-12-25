@@ -2,7 +2,9 @@ mod for_threads;
 mod for_workers;
 
 use super::reporting::Session;
-use crate::{log_error, moving, store::StoreError, tools, words::say, worker::WorkerError};
+use crate::{
+    gateway_transfer, log_error, store::StoreError, tools, words::say, worker::WorkerError,
+};
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
@@ -113,7 +115,14 @@ impl Session {
             What::DescribeConnector(describe) => {
                 answer_now(describe, |its| outpost.describe_connector(its.connector))
             }
-            What::TakeOver(take) => answer(take, |its| moving::take_over(outpost, its)).await,
+            What::TakeOver(take) => {
+                let (home, worker) = (outpost.home(), outpost.worker());
+                let client = outpost.gateway_client();
+                answer(take, |its| {
+                    gateway_transfer::take_over(home, worker, client, its)
+                })
+                .await
+            }
             What::Moved(moved) => answer_now(moved, |_| fine(())),
             What::Pr(pr) => {
                 answer(pr, async |order::Pr { pr, looked_for }| {

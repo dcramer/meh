@@ -6,15 +6,15 @@ use crate::{
     config::{Config, Hosted, Role},
     doctor,
     door::{Door, Owner},
-    gateway::{Elsewhere, Gateway, http, programs, updates},
+    gateway::{Elsewhere, Gateway, programs, updates},
+    gateway_server,
+    gateway_transfer::{self, join, move_out},
     habitat::sandbox::{Grounds, OnDevice, wall},
     harness::on_device,
     home::{Home, home_folder},
     install::{self, Installer},
     internet::Internet,
-    link, load, log_error,
-    moving::{self, moving_out, stepping_in},
-    now_ms,
+    link, load, log_error, now_ms,
     outpost::{Outpost, landlord::Outposts, models::Retries},
     panics::{self, keep},
     pc, ports,
@@ -71,10 +71,10 @@ impl Daemon {
         std::fs::create_dir_all(&home.0)?;
         home.spare().make_room();
         meh_link::reporting::resume(&home.0);
-        stepping_in::finish(&home)?;
+        join::finish(&home)?;
         let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
-        moving_out::put_in_place(&home)?;
-        let mut config = moving::finish(&home, &key).await?;
+        move_out::install_received(&home)?;
+        let mut config = gateway_transfer::finish_interrupted(&home, &key).await?;
         let program = std::env::current_exe()?;
         let door = Door::new(&home.0.join("run"), program.clone());
         let tools = Tools::new();
@@ -164,7 +164,6 @@ impl Daemon {
         };
         let gateway = hosts.then(open).transpose()?;
         if let Some(gateway) = &gateway {
-            gateway.has_worker(outpost.worker().clone());
             updates::has_updates(gateway, outpost.updates().clone());
             if gateway.is_known_to_nobody() {
                 config.hold_a_port(&home)?;
@@ -174,13 +173,15 @@ impl Daemon {
             from: Some(before), ..
         } = &config.role
         {
-            gateway.iter().for_each(|it| it.only(before.paired.gateway));
+            gateway
+                .iter()
+                .for_each(|it| it.accept_only(before.paired.gateway));
         }
         if let (Some(_), Some(gateway)) = (&config.taken, &gateway) {
-            gateway.let_nobody_in();
+            gateway.reject_everyone();
         }
         if let Role::Worker { hosted, .. } = &config.role {
-            moving::forget(&home, hosted.is_some());
+            gateway_transfer::delete_gateway_data(&home, hosted.is_some());
         }
         let listening = Arc::<Mutex<BTreeSet<Entrance>>>::default();
         let owner = owner(
@@ -229,7 +230,7 @@ impl Daemon {
                 }
             });
         }
-        moving_out::call_off(&home, &key);
+        move_out::send_cancellations(&home, &key);
         match (&config.role, &gateway) {
             (
                 Role::Gateway {
@@ -273,10 +274,10 @@ impl Daemon {
                     let (is_kept, still) = (is_kept.clone(), still.clone());
                     async move {
                         if let Some(taken) = taken {
-                            moving_out::settle_in(&hosting, &taken).await;
+                            move_out::confirm(&hosting, &taken).await;
                         }
                         if let Some(before) = before
-                            && !moving::settle_in(&hosting, &its_home, &before).await
+                            && !gateway_transfer::confirm(&hosting, &its_home, &before).await
                         {
                             return;
                         }
@@ -316,7 +317,7 @@ impl Daemon {
                 let opened = hosted.as_ref().map(|_| open()).transpose();
                 let old = log_error("couldn't point to the gateway", opened).flatten();
                 if let (Some(hosted), Some(old)) = (hosted, &old) {
-                    old.point_to(paired.moved());
+                    old.redirect_to(paired.moved());
                     ports::keep(&listen::addresses(&hosted.listen, hosted.port));
                     let (old, home, hosted) = (old.clone(), home.clone(), hosted.clone());
                     keep("pointing to the new gateway", move || {
@@ -523,7 +524,7 @@ impl Linking {
                     ..paired.clone()
                 };
                 if let Some(old) = &self.old {
-                    old.point_to(now.moved());
+                    old.redirect_to(now.moved());
                 }
                 let saved = Config::change(&self.home, |config| {
                     if let Role::Worker { paired, .. } = &mut config.role {
@@ -534,9 +535,10 @@ impl Linking {
             };
             let (outpost, updates) = (self.outpost.clone(), self.updates.clone());
             let moved = link::stay_linked(client, outpost, updates, found).await;
-            *self.paired.lock().unwrap() = moving::follow(&self.home, &paired, &moved);
+            *self.paired.lock().unwrap() =
+                gateway_transfer::follow_new_gateway(&self.home, &paired, &moved);
             if let Some(old) = &self.old {
-                old.point_to(moved);
+                old.redirect_to(moved);
             }
         }
     }
@@ -665,7 +667,9 @@ async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
     while now_ms() < hosted.until_ms {
         for address in listen::addresses(&hosted.listen, hosted.port) {
             if !listening.contains(&address)
-                && http::serve(gateway.clone(), &[address]).await.is_ok()
+                && gateway_server::serve(gateway.clone(), None, &[address])
+                    .await
+                    .is_ok()
             {
                 listening.insert(address);
             }
@@ -678,7 +682,7 @@ async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
         }
     });
     log_error("couldn't stop pointing to the new gateway", saved);
-    moving::forget(&home, false);
+    gateway_transfer::delete_gateway_data(&home, false);
 }
 
 async fn listen_on(
@@ -690,7 +694,8 @@ async fn listen_on(
     let known: Vec<_> = listening.lock().unwrap().iter().map(|it| it.at).collect();
     for entrance in entrances.iter().filter(|it| !known.contains(&it.at)) {
         let address = entrance.at;
-        match http::serve(gateway.clone(), &[address]).await {
+        let worker = here.outpost.worker().clone();
+        match gateway_server::serve(gateway.clone(), Some(worker), &[address]).await {
             Ok(_) => drop(listening.lock().unwrap().insert(*entrance)),
             Err(error) if entrances.len() > 1 && !address.ip().is_loopback() => {
                 tracing::warn!("exception.message" = %error, "network.local.address" = %address.ip(), "couldn't listen on a network");
@@ -701,7 +706,7 @@ async fn listen_on(
             Err(error) => return Err(format!("couldn't listen on {address}: {error}").into()),
         }
     }
-    Ok(gateway.is_at(entrances)?)
+    Ok(gateway.save_addresses(entrances)?)
 }
 
 fn owner(

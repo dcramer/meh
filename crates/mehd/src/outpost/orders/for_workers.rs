@@ -1,5 +1,5 @@
 use crate::{
-    doctor, moving,
+    doctor, gateway_transfer,
     outpost::Outpost,
     runner::{Cloud, Replay},
     words::say,
@@ -95,9 +95,9 @@ impl Outpost {
             WorkerCommand::WhoSignedIn(who) => {
                 answer(who, async |its| self.who_signed_in(its.id).await).await
             }
-            WorkerCommand::CouldHost(could) => {
-                answer_now(could, |_| moving::could_host(self.home(), self.0.own))
-            }
+            WorkerCommand::CouldHost(could) => answer_now(could, |_| {
+                gateway_transfer::reserve_address(self.home(), self.0.own)
+            }),
             WorkerCommand::CanReach(can) => {
                 answer(can, async |its| {
                     fine(meh_link::client::can_reach(&its.addresses).await)

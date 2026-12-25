@@ -670,8 +670,8 @@ async fn moving_waits_for_one_thats_being_renewed_and_keeps_it() {
     meh_testing::until(async || office.renewals(), |all| !all.is_empty()).await;
     let gateway = office.bench.gateway.clone();
     let stands = tokio::spawn(async move {
-        let _still = gateway.stands_still().await?;
-        gateway.hold("desk")
+        let _still = gateway.pause_work().await?;
+        gateway.freeze("desk")
     });
     meh_testing::comes_to_rest().await;
     assert!(!stands.is_finished());

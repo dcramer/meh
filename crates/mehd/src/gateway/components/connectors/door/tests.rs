@@ -296,7 +296,7 @@ async fn what_waits_for_an_answer_is_refused_as_soon_as_it_may_not() {
             let device = runs.worker;
             runs.bench.gateway.set(RemoveDevice { device }).unwrap();
         },
-        |runs| runs.bench.gateway.hold("laptop").unwrap(),
+        |runs| runs.bench.gateway.freeze("laptop").unwrap(),
         |runs| runs.loses_the_thread(),
     ];
     for end in ends {

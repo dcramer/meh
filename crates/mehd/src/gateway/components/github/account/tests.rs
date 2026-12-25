@@ -7,13 +7,12 @@ use crate::gateway::{
         self,
         tests::{HOUR, Pretend, is_signed_in, shows_no_token},
     },
-    http,
     shared::{
         access::Moving,
         sign_ins::{githubs_own_is_its_extensions, keep_unsaved, renew_now},
     },
 };
-use crate::now_ms;
+use crate::{gateway_server, now_ms};
 use axum::{body::Body, http::Request};
 use meh_link::api::{
     Scope, endpoint,
@@ -196,7 +195,7 @@ async fn one_that_isnt_saved_yet_is_saved_before_the_gateway_goes() {
     has_asked(&github, 1).await;
     it_ends(&bench).await;
     allow(&database);
-    drop(bench.gateway.stands_still().await.unwrap());
+    drop(bench.gateway.pause_work().await.unwrap());
     assert_eq!(kept_token(&bench), has("gho-2"));
 }
 
@@ -207,7 +206,7 @@ async fn the_gateway_waits_for_a_renewal_before_it_goes() {
     github.answers_nothing_yet();
     is_signed_in(&bench, now_ms() + HOUR / 4);
     has_asked(&github, 1).await;
-    let goes = async { drop(bench.gateway.stands_still().await.unwrap()) };
+    let goes = async { drop(bench.gateway.pause_work().await.unwrap()) };
     let answers = async { github.may_answer.add_permits(1) };
     tokio::join!(goes, answers);
     assert_eq!(kept_token(&bench), has("gho-2"));
@@ -233,7 +232,7 @@ async fn a_gateway_whose_sender_gave_up_while_this_one_waited_isnt_taken() {
         .header("authorization", format!("Bearer {}", ticket.0))
         .body(Body::from("a database"))
         .unwrap();
-    let mut router = http::router(bench.gateway.clone());
+    let mut router = gateway_server::router(bench.gateway.clone(), None);
     let mut asking = Box::pin(router.call(request));
     let mut nothing_wakes = Context::from_waker(Waker::noop());
     let answer = asking.as_mut().poll(&mut nothing_wakes);
@@ -241,7 +240,7 @@ async fn a_gateway_whose_sender_gave_up_while_this_one_waited_isnt_taken() {
     drop(asking);
     github.may_answer.add_permits(1);
     it_ends(&bench).await;
-    drop(bench.gateway.stands_still().await.unwrap());
+    drop(bench.gateway.pause_work().await.unwrap());
     let core = bench.gateway.core();
     assert!(core.access.expects(&ticket));
     assert!(matches!(core.access.moving(), Moving::No));
@@ -376,7 +375,7 @@ async fn the_gateway_waits_for_one_that_is_renewed_to_end_it() {
     github.answers_nothing_yet();
     let goes = async {
         has_asked(&github, 2).await;
-        let goes = async { drop(bench.gateway.stands_still().await.unwrap()) };
+        let goes = async { drop(bench.gateway.pause_work().await.unwrap()) };
         let answers = async { github.may_answer.add_permits(1) };
         tokio::join!(goes, answers);
     };

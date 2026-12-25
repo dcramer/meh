@@ -67,7 +67,7 @@ async fn how_busy_a_device_was_is_saved_whole_and_there_after_a_restart() {
     assert_eq!(shown.threads, [], "that one runs elsewhere");
     assert_eq!(load_of(&bench.opened_again(), worker.id).await, shown);
 
-    bench.gateway.hold("hermes").unwrap();
+    bench.gateway.freeze("hermes").unwrap();
     let while_it_moves = says(&bench.gateway, worker.id, &its);
     let is_kept_there = matches!(while_it_moves, Err(GatewayError::Moving(_)));
     assert!(is_kept_there, "the gateway after this one gets it");

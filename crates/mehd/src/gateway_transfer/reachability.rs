@@ -1,6 +1,6 @@
 use crate::{
     gateway::{Gateway, GatewayError},
-    moving::refuse,
+    gateway_transfer::refusal,
     words,
 };
 use meh_link::{
@@ -12,7 +12,7 @@ use std::{future::Future, time::Duration};
 
 const ASK: Duration = Duration::from_secs(5);
 
-async fn all<T: Send + 'static>(
+async fn join_all<T: Send + 'static>(
     asked: impl IntoIterator<Item = impl Future<Output = T> + Send + 'static>,
 ) -> Vec<T> {
     let asked: Vec<_> = asked.into_iter().map(tokio::spawn).collect();
@@ -23,16 +23,19 @@ async fn all<T: Send + 'static>(
     answers
 }
 
-pub(super) async fn everybody_reaches(
+pub(super) async fn check_all_devices(
     gateway: &Gateway,
     app: DeviceId,
     own: &str,
     new: &Moved,
 ) -> Result<(), GatewayError> {
-    let (reaches, cut_off) = tokio::join!(can_reach(&new.addresses), cut_off(gateway, app, new));
+    let (reaches, cut_off) = tokio::join!(
+        can_reach(&new.addresses),
+        unreachable_from(gateway, app, new)
+    );
     if !reaches {
         let at = new.addresses.join(" or ");
-        return Err(refuse(format!("{own} can't reach {} at {at}", new.name)));
+        return Err(refusal(format!("{own} can't reach {} at {at}", new.name)));
     }
     if !cut_off.is_empty() {
         let what_helps = match gateway.is_shut_in_wsl(new.gateway) {
@@ -42,7 +45,7 @@ pub(super) async fn everybody_reaches(
             false => "Put them on the same network, or remove what you don't use anymore",
         };
         let cut_off = words::all(&cut_off);
-        return Err(refuse(format!(
+        return Err(refusal(format!(
             "{cut_off} can't reach {}. {what_helps}",
             new.name
         )));
@@ -50,7 +53,7 @@ pub(super) async fn everybody_reaches(
     Ok(())
 }
 
-async fn cut_off(gateway: &Gateway, app: DeviceId, new: &Moved) -> Vec<String> {
+async fn unreachable_from(gateway: &Gateway, app: DeviceId, new: &Moved) -> Vec<String> {
     let mut others = gateway.other_workers();
     others.retain(|(worker, _)| *worker != new.gateway);
     let asked = others.into_iter().map(|(worker, name)| {
@@ -63,7 +66,7 @@ async fn cut_off(gateway: &Gateway, app: DeviceId, new: &Moved) -> Vec<String> {
                     gateway.ask_worker(app, worker, command, ASK).await.ok()
                 }
             });
-            let answers = all(asked).await;
+            let answers = join_all(asked).await;
             if answers.contains(&Some(true)) {
                 return None;
             }
@@ -74,22 +77,22 @@ async fn cut_off(gateway: &Gateway, app: DeviceId, new: &Moved) -> Vec<String> {
             Some(name)
         }
     });
-    all(asked).await.into_iter().flatten().collect()
+    join_all(asked).await.into_iter().flatten().collect()
 }
 
-pub(super) async fn those_that_answer(addresses: &[String]) -> Vec<String> {
+pub(super) async fn reachable(addresses: &[String]) -> Vec<String> {
     let tried = addresses.iter().cloned().map(|address| async move {
         let answers = can_reach(std::slice::from_ref(&address)).await;
         answers.then_some(address)
     });
-    all(tried).await.into_iter().flatten().collect()
+    join_all(tried).await.into_iter().flatten().collect()
 }
 
-pub(super) async fn nearest_first(addresses: Vec<String>) -> Vec<String> {
+pub(super) async fn order_by_reachable(addresses: Vec<String>) -> Vec<String> {
     let tried = addresses.into_iter().map(|address| async move {
         let answers = can_reach(std::slice::from_ref(&address)).await;
         (address, answers)
     });
-    let (near, far): (Vec<_>, Vec<_>) = all(tried).await.into_iter().partition(|it| it.1);
+    let (near, far): (Vec<_>, Vec<_>) = join_all(tried).await.into_iter().partition(|it| it.1);
     near.into_iter().chain(far).map(|(it, _)| it).collect()
 }

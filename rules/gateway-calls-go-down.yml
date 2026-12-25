@@ -83,7 +83,7 @@ severity: error
 message: >-
   From here that leads out of the folder. Start with crate::gateway, so it shows what this uses.
 files:
-  - 'crates/mehd/src/gateway/{base,shared,components,together}.rs'
+  - 'crates/mehd/src/gateway/{base,shared,components,together,http,links,save,store,transfer}.rs'
   - 'crates/mehd/src/gateway/{base,shared,components,together}/**'
 ignores:
   - '**/tests.rs'
@@ -109,7 +109,9 @@ language: rust
 severity: error
 message: >-
   From here that leads out of the folder. Start with crate::gateway, so it shows what this uses.
-files: ['crates/mehd/src/gateway/{base,shared,components,together}/*/**']
+files:
+  - 'crates/mehd/src/gateway/{base,shared,components,together}/*/**'
+  - 'crates/mehd/src/gateway/{store,transfer}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   any: [kind: scoped_identifier, kind: scoped_type_identifier]
@@ -119,8 +121,10 @@ id: gateway-component-doesnt-look-beside-itself
 language: rust
 severity: error
 message: >-
-  Beside a component are the others, which it doesn't use. Start with crate::gateway, so it shows what this uses.
+  Beside a component are the others, which it doesn't use, and beside the gateway is the rest of mehd. Start with crate, so it
+  shows what this uses.
 files:
+  - 'crates/mehd/src/gateway.rs'
   - 'crates/mehd/src/gateway/{base,shared,components,together}.rs'
   - 'crates/mehd/src/gateway/components/*.rs'
 ignores: ['crates/mehd/src/gateway/components/*/**']

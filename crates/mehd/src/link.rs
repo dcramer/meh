@@ -53,7 +53,7 @@ async fn follow_orders(session: Session, mut orders: mpsc::Receiver<Order>) {
 #[derive(Clone)]
 pub struct Here {
     pub gateway: Gateway,
-    outpost: Outpost,
+    pub outpost: Outpost,
     joined: Arc<Mutex<Option<(u64, Orders)>>>,
 }
 

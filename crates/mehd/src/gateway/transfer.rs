@@ -1,10 +1,8 @@
-mod handing;
-mod requests;
+mod send;
 #[cfg(test)]
 mod tests;
 
-pub use handing::{Arrival, Handing};
-pub use requests::routes;
+pub use send::OutgoingTransfer;
 
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
@@ -20,7 +18,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Moved, News,
+        Hidden, Moved, News,
         moving::{Expected, SlowMove},
         order,
         work::Kind,
@@ -34,7 +32,7 @@ use std::{path::Path, sync::MutexGuard, time::Duration};
 use tokio::sync::oneshot;
 
 impl Core {
-    fn stops_waiting(&mut self) -> Option<oneshot::Sender<()>> {
+    fn take_start_wait(&mut self) -> Option<oneshot::Sender<()>> {
         let waited = self.waits_for_start.take();
         if self.index.slow_move.is_some() {
             self.index.show(News::SlowMove { slow_move: None });
@@ -45,8 +43,41 @@ impl Core {
 
 const SIGN_INS: [Kind; 3] = [Kind::SignIns, Kind::FinishedSignIns, Kind::EndingSignIns];
 
+pub struct IncomingTransfer {
+    gateway: Gateway,
+    from: DeviceId,
+    ticket: Hidden,
+}
+
+impl IncomingTransfer {
+    pub fn begin(gateway: &Gateway, from: DeviceId, ticket: Hidden) -> Result<Self> {
+        gateway.core().access.begins_to_arrive(from, &ticket)?;
+        let gateway = gateway.clone();
+        Ok(Self {
+            gateway,
+            from,
+            ticket,
+        })
+    }
+
+    pub fn from(&self) -> DeviceId {
+        self.from
+    }
+
+    pub fn accept(&self) -> Result<()> {
+        let mut core = self.gateway.core();
+        core.access.takes_from(self.from, &self.ticket)
+    }
+}
+
+impl Drop for IncomingTransfer {
+    fn drop(&mut self) {
+        self.gateway.core().access.arrives_no_more(&self.ticket);
+    }
+}
+
 impl Gateway {
-    pub fn may_move(&self, app: DeviceId, to: DeviceId) -> Result<(String, String)> {
+    pub fn check_transfer_to(&self, app: DeviceId, to: DeviceId) -> Result<(String, String)> {
         let mut core = self.core();
         core.view().beyond_doubt(app)?;
         let refuse = |why: String| Err(GatewayError::Worker(why.into()));
@@ -62,7 +93,7 @@ impl Gateway {
                 "{name} doesn't run the same meh as {own}. Update it first"
             ));
         }
-        self.is_not_on_trial(&own)?;
+        self.check_not_on_trial(&own)?;
         let mut threads = core.index.threads.values();
         let running = threads.find(|listed| {
             let here = listed.worker == to || listed.worker == self.0.own;
@@ -77,7 +108,7 @@ impl Gateway {
         Ok((own, name))
     }
 
-    fn is_not_on_trial(&self, own: &str) -> Result<()> {
+    fn check_not_on_trial(&self, own: &str) -> Result<()> {
         if !trial::is_on(&Home(self.0.folder.clone())) {
             return Ok(());
         }
@@ -92,11 +123,11 @@ impl Gateway {
         wsl.is_some_and(|wsl| wsl.is_shut_in)
     }
 
-    pub fn may_move_out(&self, app: DeviceId) -> Result<String> {
+    pub fn check_transfer(&self, app: DeviceId) -> Result<String> {
         let mut core = self.changing()?;
         core.view().beyond_doubt(app)?;
         let own = core.device_name(self.0.own);
-        self.is_not_on_trial(&own)?;
+        self.check_not_on_trial(&own)?;
         let mut threads = core.index.threads.values();
         if threads.any(|listed| listed.worker == self.0.own && listed.status.is_running) {
             return Err(GatewayError::Worker(
@@ -106,7 +137,7 @@ impl Gateway {
         Ok(own)
     }
 
-    pub fn expect(&self, app: DeviceId, from: DeviceId) -> Result<Expected> {
+    pub fn issue_ticket(&self, app: DeviceId, from: DeviceId) -> Result<Expected> {
         let mut core = self.changing()?;
         core.view().beyond_doubt(app)?;
         if trial::is_on(&Home(self.0.folder.clone())) {
@@ -135,15 +166,15 @@ impl Gateway {
         })
     }
 
-    pub fn let_nobody_in(&self) {
+    pub fn reject_everyone(&self) {
         self.core().moves(Moving::Taking);
     }
 
-    pub fn waits_for(&self, from: DeviceId) -> bool {
+    pub fn is_waiting_for(&self, from: DeviceId) -> bool {
         matches!(self.core().access.moving(), Moving::From(it) if *it == from)
     }
 
-    pub fn is_known_in(&self, folder: &Path) -> Result<()> {
+    pub fn check_is_known_in(&self, folder: &Path) -> Result<()> {
         let settings = store::look(&folder.join("gateway.db"))?;
         let this = settings.state().devices.get(&self.0.own);
         match this {
@@ -152,7 +183,7 @@ impl Gateway {
         }
     }
 
-    pub fn all_it_keeps_for(&self, new: &Moved) -> Result<(String, DatabaseCopy)> {
+    pub fn copy_database_for(&self, new: &Moved) -> Result<(String, DatabaseCopy)> {
         let database = DatabaseCopy::empty(&self.0.folder)?;
         let core = self.core();
         let state = core.settings.state();
@@ -183,7 +214,7 @@ impl Gateway {
         Ok((name, database))
     }
 
-    pub fn is_at(&self, entrances: &[Entrance]) -> Result<()> {
+    pub fn save_addresses(&self, entrances: &[Entrance]) -> Result<()> {
         let own = self
             .core()
             .settings
@@ -214,13 +245,13 @@ impl Gateway {
         }
         let is_moving = !matches!(self.core().access.moving(), Moving::No);
         if !is_moving {
-            let cleared = self.is_the_only_one();
+            let cleared = self.clear_other_gateways();
             log_error("couldn't clear another gateway's address", cleared);
         }
         Ok(())
     }
 
-    pub fn is_the_only_one(&self) -> Result<()> {
+    pub fn clear_other_gateways(&self) -> Result<()> {
         let mut core = self.core();
         let own = self.0.own;
         let mut devices = core.settings.state().devices.iter();
@@ -236,7 +267,7 @@ impl Gateway {
         })
     }
 
-    pub fn hold(&self, name: &str) -> Result<()> {
+    pub fn freeze(&self, name: &str) -> Result<()> {
         let to = Moving::To(name.to_owned());
         let mut core = self.changing()?;
         core.was_cancelled = false;
@@ -244,18 +275,18 @@ impl Gateway {
         Ok(())
     }
 
-    pub fn only(&self, before: DeviceId) {
+    pub fn accept_only(&self, before: DeviceId) {
         self.core().moves(Moving::From(before));
     }
 
-    pub fn carry_on(&self) {
+    pub fn unfreeze(&self) {
         let mut core = self.core();
         core.was_cancelled = false;
         core.moves(Moving::No);
         core.view().work(|work| work.wakes().notify_one());
     }
 
-    fn begins_nothing(&self) -> Still {
+    fn hold_work(&self) -> Still {
         self.core().view().work(|work| work.hold_still(&SIGN_INS))
     }
 
@@ -271,23 +302,23 @@ impl Gateway {
     }
 
     pub async fn stops_within(&self, limit: Duration) -> Still {
-        let mut still = self.begins_nothing();
+        let mut still = self.hold_work();
         let finished = tokio::time::timeout(limit, still.waits()).await;
         log_error("sign-ins took too long to finish", finished);
         log_error(
             "couldn't save sign-ins before stopping",
-            self.keeps_unsaved(),
+            self.save_unsaved(),
         );
         still
     }
 
-    pub async fn stands_still(&self) -> Result<Still> {
-        let still = self.begins_nothing().stands().await;
-        self.keeps_unsaved()?;
+    pub async fn pause_work(&self) -> Result<Still> {
+        let still = self.hold_work().stands().await;
+        self.save_unsaved()?;
         Ok(still)
     }
 
-    fn keeps_unsaved(&self) -> Result<()> {
+    fn save_unsaved(&self) -> Result<()> {
         let saved = [agents::keep_unsaved(self), sign_ins::keep_unsaved(self)];
         saved.into_iter().collect()
     }
@@ -304,14 +335,14 @@ impl Gateway {
         self.core().view().work(|work| work.hold(&kinds))
     }
 
-    pub fn waits_for_start(&self) -> oneshot::Receiver<()> {
+    pub fn begin_start_wait(&self) -> oneshot::Receiver<()> {
         let (cancel, cancelled) = oneshot::channel();
         let mut core = self.core();
         (core.waits_for_start, core.was_cancelled) = (Some(cancel), false);
         cancelled
     }
 
-    pub fn start_is_slow(&self, to: DeviceId, name: &str) {
+    pub fn report_slow_start(&self, to: DeviceId, name: &str) {
         let mut core = self.core();
         if core.waits_for_start.is_some() {
             let slow_move = Some(SlowMove {
@@ -323,11 +354,11 @@ impl Gateway {
         }
     }
 
-    pub fn waits_no_more(&self) -> bool {
-        self.core().stops_waiting().is_some()
+    pub fn end_start_wait(&self) -> bool {
+        self.core().take_start_wait().is_some()
     }
 
-    pub fn cancels_move(&self, app: DeviceId) -> Result<()> {
+    pub fn cancel_transfer(&self, app: DeviceId) -> Result<()> {
         let mut core = self.core();
         core.view().beyond_doubt(app)?;
         if core.waits_for_start.is_none() {
@@ -338,29 +369,29 @@ impl Gateway {
         }
         aside(|| Config::clear_transfer_target(&Home(self.0.folder.clone())))?;
         self.audit(&mut core, app, "cancelled moving the gateway", false);
-        if let Some(cancel) = core.stops_waiting() {
+        if let Some(cancel) = core.take_start_wait() {
             core.was_cancelled = true;
             let _ = cancel.send(());
         }
         Ok(())
     }
 
-    pub fn note_move(&self, device: DeviceId, name: &str) {
+    pub fn audit_transfer(&self, device: DeviceId, name: &str) {
         let what = format!("asked for {name} to be the gateway");
         self.audit(&mut self.core(), device, &what, false);
     }
 
-    pub fn all_it_keeps(&self) -> Result<DatabaseCopy> {
+    pub fn copy_database(&self) -> Result<DatabaseCopy> {
         let database = DatabaseCopy::empty(&self.0.folder)?;
         self.core().store.copy(database.path())?;
         Ok(database)
     }
 
-    pub fn step_down(&self, to: Moved) {
+    pub fn mark_transferred(&self, to: Moved) {
         self.core().moves(Moving::Done(Box::new(to)));
     }
 
-    pub fn point_to(&self, to: Moved) {
+    pub fn redirect_to(&self, to: Moved) {
         let to = Box::new(to);
         let core = &mut self.core();
         core.moves(Moving::Done(to.clone()));

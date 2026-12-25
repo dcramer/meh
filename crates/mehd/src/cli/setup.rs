@@ -7,8 +7,9 @@ use super::{
 };
 use crate::{
     config::{self, Config, JoinError, Role},
+    gateway_transfer,
     home::Home,
-    moving, now_ms,
+    now_ms,
     problem::{Problem, Reason, Result},
     service,
 };
@@ -91,7 +92,7 @@ fn belongs_to(gateway: String, answers: bool) -> Problem {
 async fn leave_to_join(home: &Home, config: &mut Config, leave: bool) -> Result<()> {
     if leave && who_it_cuts_off(&config.role, now_ms()).is_none() {
         service::remove(home)?;
-        return Ok(moving::leave_gateway(config, home)?);
+        return Ok(gateway_transfer::leave_gateway(config, home)?);
     }
     leave_if_lost(home, config, leave).await
 }
@@ -115,7 +116,7 @@ async fn leave_if_lost(home: &Home, config: &mut Config, leave: bool) -> Result<
         return Err(belongs_to(name, false));
     }
     service::remove(home)?;
-    Ok(moving::leave_gateway(config, home)?)
+    Ok(gateway_transfer::leave_gateway(config, home)?)
 }
 
 fn lost(gateway: String) -> Problem {

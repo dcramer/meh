@@ -300,7 +300,7 @@ fn going_back_works_after_a_move_settled_on_trial() {
     assert!(trial::is_on(&house.home));
     let kept = house.file(&format!("updates/before-{}/gateway.db", Version::own()));
     assert!(kept.exists());
-    crate::moving::moving_out::settle(&gateway, from, true).unwrap();
+    crate::gateway_transfer::move_out::settle(&gateway, from, true).unwrap();
     let settled = crate::config::Config::load(&house.home).unwrap();
     assert_eq!(settled.taken, None);
     drop(gateway);

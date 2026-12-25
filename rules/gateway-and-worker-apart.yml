@@ -2,12 +2,12 @@ id: gateway-asks-its-devices
 language: rust
 severity: error
 message: >-
-  The gateway's folders use nothing of what a worker or the command line is made of, since the device may be another one.
+  The gateway uses nothing of what a worker or the command line is made of, since the device may be another one.
   Ask it with ask_device. What both sides say goes beside them, such as refuses.rs.
 files:
-  - 'crates/mehd/src/gateway/{base,shared,components,together}.rs'
-  - 'crates/mehd/src/gateway/{base,shared,components,together}/**'
-ignores: ['**/tests.rs', '**/tests/**', 'crates/mehd/src/gateway/together/alike.rs']
+  - 'crates/mehd/src/gateway.rs'
+  - 'crates/mehd/src/gateway/**'
+ignores: ['**/tests.rs', '**/tests/**', 'crates/mehd/src/gateway/bench.rs', 'crates/mehd/src/gateway/together/alike.rs']
 utils:
   a-device-is-made-of-it:
     regex: '^(adapter|cli|commands|daemon|doctor|door|git|habitat|let_in|link|load|outpost|panels|pc|post|programs|proxy|repository|runner|search_path|service|store|terminal|tools|worker)\b'
@@ -41,8 +41,8 @@ message: >-
   A worker may run where no gateway is, so it uses nothing of it. It asks through its link, and reports what it knows. What
   both sides say goes beside them, such as refuses.rs.
 files:
-  - 'crates/mehd/src/{adapter,cli,commands,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,names,open_files,outpost,panels,pc,post,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,terminal,tools,traced,worker}.rs'
-  - 'crates/mehd/src/{adapter,cli,commands,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,names,open_files,outpost,panels,pc,post,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,terminal,tools,traced,worker}/**'
+  - 'crates/mehd/src/{adapter,cli,commands,config,database_copy,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,names,open_files,operation_lock,outpost,panels,pc,post,private,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,terminal,tools,traced,worker}.rs'
+  - 'crates/mehd/src/{adapter,cli,commands,config,database_copy,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,names,open_files,operation_lock,outpost,panels,pc,post,private,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,terminal,tools,traced,worker}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   any:
@@ -67,18 +67,18 @@ rule:
   not:
     inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
 ---
-id: gateway-uses-no-client-of-its-own
+id: gateway-uses-nothing-built-on-it
 language: rust
 severity: error
 message: >-
-  gateway_client and git_proxy use the gateway, so neither it nor what it shares with them may use them. Put what both need
-  in a module beside them, such as git_request.rs.
+  gateway_client, gateway_server, gateway_transfer and git_proxy use the gateway, so neither it nor what it shares with them
+  may use them. Put what both need in a module beside them, such as git_request.rs.
 files:
-  - 'crates/mehd/src/{gateway,git_request,http_response,random_token,service_request}.rs'
-  - 'crates/mehd/src/{gateway,git_request}/**'
+  - 'crates/mehd/src/{config,database_copy,gateway,git_request,http_response,operation_lock,private,random_token,service_request,store,update}.rs'
+  - 'crates/mehd/src/{gateway,git_request,store,update}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   kind: identifier
-  regex: '^(gateway_client|git_proxy)$'
+  regex: '^(gateway_(client|server|transfer)|git_proxy)$'
   not:
     inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }

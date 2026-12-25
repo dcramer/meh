@@ -3,10 +3,10 @@ use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
     daemon::Daemon,
+    gateway_transfer::{self, move_out},
     harness::LiveHarnesses,
     home::is_because_another_runs,
     log::Log,
-    moving::{self, moving_out},
     open_files, ports,
     runner::{
         collector,
@@ -141,7 +141,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 return Err(error.into());
             }
             meh_telemetry::report!(error, "couldn't start");
-            if moving_out::give_up(&home) || moving::give_up(&home).await {
+            if move_out::roll_back(&home) || gateway_transfer::roll_back(&home).await {
                 drop(telemetry);
                 return Err(update::start_over(&own).into());
             }
@@ -170,7 +170,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         _ = terminate.recv() => Next::Stop,
         _ = interrupt.recv() => Next::Stop,
         version = daemon.updated(&own), if updates => Next::Update(version),
-        () = moving::start_again() => Next::Again,
+        () = gateway_transfer::restart_requested() => Next::Again,
         did = daemon.proven(trial.as_ref()) => Next::GoBack(did),
     };
     let next = match next {
@@ -214,7 +214,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         Next::Again => {
             drop(telemetry);
-            Err(moving::start_over(&own).into())
+            Err(gateway_transfer::restart(&own).into())
         }
         Next::Broken => {
             tracing::error!("starting again, because a crash left something locked");
