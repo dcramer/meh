@@ -175,18 +175,14 @@ export function ulid(now = Date.now(), random = crypto.getRandomValues(new Uint8
   return time + [...random].map((byte) => CROCKFORD[byte % 32]).join('');
 }
 
-const isFree = (port) =>
-  new Promise((done) => {
-    const server = createServer().once('error', () => done(false));
-    server.listen(port, '127.0.0.1', () => server.close(() => done(true)));
+const freePort = () =>
+  new Promise((done, failed) => {
+    const server = createServer().once('error', failed);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => done(port));
+    });
   });
-
-export const AWAY_FROM_YOURS = [7480, 7500];
-
-async function freePort() {
-  for (let port = AWAY_FROM_YOURS[0]; port < AWAY_FROM_YOURS[1]; port++) if (await isFree(port)) return port;
-  fail(`ports ${AWAY_FROM_YOURS.join(' to ')} are all taken`);
-}
 
 async function start(mehd, director, ...options) {
   const extensions = options.map((option) => EXTENSIONS[option] ?? fail(`${option} is none of ${Object.keys(EXTENSIONS).join(', ')}`));
