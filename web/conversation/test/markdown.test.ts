@@ -146,6 +146,11 @@ test("links go to the web, to mail or to a file", () => {
   assert.equal(md("[a](file:///C:/work/my%20file.rs:4)"), "<p><a file C:/work/my file.rs:4>a</a></p>");
 });
 
+test("a link to a heading of the text itself is only its words", () => {
+  assert.equal(md("See [the `setup`](#setup), or [x](javascript:x)."), "<p>See the <code>setup</code>, or [x](javascript:x).</p>");
+  assert.equal(md("- [One](#one)\n- [](#two)"), "<ul><li><p>One</p><li><p></p></>");
+});
+
 test("an image is a link, because loading it would tell someone you looked", () => {
   assert.equal(md("![chart](https://x.test/p.png)"), "<p><a https://x.test/p.png>chart</a></p>");
 });

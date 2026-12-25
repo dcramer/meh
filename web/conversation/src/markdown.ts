@@ -435,6 +435,7 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
         const to = target(decoded(link.to));
         const label = inline(link.label, options, depth + 1).flatMap(unlinked);
         if (to) push({ is: "link", to, of: label.length ? label : [{ is: "text", text: link.to }] });
+        else if (link.to.startsWith("#")) label.forEach(push);
         else push({ is: "text", text: source.slice(i, link.end) });
         i = link.end;
         continue;
