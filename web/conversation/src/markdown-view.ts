@@ -1,6 +1,7 @@
 import type { Call } from "./proto.ts";
 import { type IconName, el, grows, icon, iconButton, name, patch, patchInto, setIcon } from "./dom.ts";
 import { type Way, wayOf } from "./direction.ts";
+import { disguised } from "./disguised.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
 import { linesOf } from "./diff.ts";
 import { open as opens } from "./motion.ts";
@@ -197,13 +198,6 @@ function link(to: Target, label: Node[], send: Send): HTMLElement {
   if (elsewhere) return el("span", {}, node, ` (${elsewhere})`);
   const local = whose(to.url, shown);
   return local ? el("span", {}, node, local) : node;
-}
-
-export function disguised(label: string, url: string): string | null {
-  const shown = /^\s*(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?=[/:?#\s]|$)/i.exec(label)?.[1]?.toLowerCase();
-  const { hostname } = new URL(url);
-  const bare = (host: string) => host.replace(/^www\./, "");
-  return shown && hostname && bare(shown) !== bare(hostname) ? hostname : null;
 }
 
 const codes = new WeakMap<Element, string>();
