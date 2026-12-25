@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -53,6 +54,8 @@ import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private const val outOfViewAfter = 1000L
 
 @Composable
 fun PairScreen(gateway: Gateway) {
@@ -245,12 +248,16 @@ private fun Viewfinder(pairing: Boolean, scan: (String) -> Unit) {
         var provider: ProcessCameraProvider? = null
         var disposed = false
         var previous: String? = null
+        var seenAt = 0L
         val reader = QRCodeReader()
         frames.setAnalyzer(executor) { image ->
             val link = image.use { reader.find(it) }
-            if (link != null && link.startsWith("meh://pair/") && '#' in link && link != previous) {
+            if (link != null && link.startsWith("meh://pair/") && '#' in link) {
+                val now = SystemClock.elapsedRealtime()
+                val isNew = link != previous || now - seenAt > outOfViewAfter
                 previous = link
-                context.mainExecutor.execute { if (!disposed) onLink(link) }
+                seenAt = now
+                if (isNew) context.mainExecutor.execute { if (!disposed) onLink(link) }
             }
         }
         ready.addListener({
