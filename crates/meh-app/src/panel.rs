@@ -407,7 +407,7 @@ impl Shell {
             false => width,
         };
         self.marks_whats_chosen(window, cx);
-        let lone = wide && self.kept.sidebar_hidden;
+        let lone = wide && self.is_sidebar_hidden(window);
         let start = if lone {
             zoom::room_for_lights(window, px(10.), cx)
         } else {
@@ -422,7 +422,7 @@ impl Shell {
             .h(px(titlebar::HEADER))
             .pl(start)
             .pr(end)
-            .children(lone.then(|| self.render_sidebar_toggle(cx)))
+            .children(lone.then(|| self.render_sidebar_toggle(window, cx)))
             .child(self.render_strip(across - f32::from(end - px(10.)), cx));
         let back = self.side.leads_back().then(|| {
             let all = self.how_many_pull_requests(cx);

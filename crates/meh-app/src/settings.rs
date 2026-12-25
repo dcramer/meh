@@ -230,7 +230,7 @@ impl Shell {
                         shell.go(At::Settings(page), window, cx)
                     }))
             });
-        let tabs = self.kept.sidebar_hidden.then(|| {
+        let tabs = self.is_sidebar_hidden(window).then(|| {
             div()
                 .flex()
                 .flex_wrap()

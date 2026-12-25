@@ -13,6 +13,7 @@ const WIDEST_SIDEBAR: f32 = 480.;
 const USUAL_SIDEBAR: f32 = 280.;
 const USUAL_PANEL: f32 = 440.;
 const READABLE: f32 = 320.;
+const ROOM_FOR_A_SIDEBAR: f32 = 760.;
 const MOST_OF_THE_WINDOW: f32 = 0.5;
 const MOST_BESIDE_THE_SIDEBAR: f32 = 0.62;
 const INSIDE_THE_SIDEBAR: f32 = 6.;
@@ -42,13 +43,20 @@ pub struct Widths {
 }
 
 impl Widths {
-    fn of(kept: &prefs::Window, window: &Window) -> Self {
+    fn of(kept: &prefs::Window, opened_while_narrow: bool, window: f32) -> Self {
         Self {
-            window: f32::from(window.viewport_size().width),
-            sidebar_hidden: kept.sidebar_hidden,
+            window,
+            sidebar_hidden: match window < ROOM_FOR_A_SIDEBAR {
+                true => !opened_while_narrow,
+                false => kept.sidebar_hidden,
+            },
             sidebar: kept.sidebar_width,
             panel: kept.panel_width,
         }
+    }
+
+    fn is_narrow(self) -> bool {
+        self.window < ROOM_FOR_A_SIDEBAR
     }
 
     pub fn sidebar(self) -> f32 {
@@ -96,7 +104,26 @@ impl Widths {
 
 impl Shell {
     pub fn widths(&self, window: &Window) -> Widths {
-        Widths::of(&self.kept, window)
+        let width = f32::from(window.viewport_size().width);
+        Widths::of(&self.kept, self.opened_while_narrow, width)
+    }
+
+    pub fn is_sidebar_hidden(&self, window: &Window) -> bool {
+        self.widths(window).sidebar_hidden
+    }
+
+    pub fn turn_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.widths(window).is_narrow() {
+            return self.keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
+        }
+        self.opened_while_narrow = self.is_sidebar_hidden(window);
+        cx.notify();
+    }
+
+    pub fn hide_sidebar_when_narrow_again(&mut self, window: &Window) {
+        if !self.widths(window).is_narrow() {
+            self.opened_while_narrow = false;
+        }
     }
 
     pub fn held_edge(&self, cx: &App) -> Option<Edge> {
@@ -176,7 +203,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{Edge, Widths};
+    use super::{Edge, Widths, prefs};
 
     fn window(window: f32) -> Widths {
         Widths {
@@ -226,5 +253,20 @@ mod tests {
             ..window(1000.)
         };
         assert_eq!(hidden.beside_sidebar(), 976.);
+    }
+
+    #[test]
+    fn a_narrow_window_hides_the_sidebar_until_its_opened_there() {
+        for sidebar_hidden in [false, true] {
+            let kept = prefs::Window {
+                sidebar_hidden,
+                ..prefs::Window::default()
+            };
+            for opened in [false, true] {
+                let is_hidden = |window| Widths::of(&kept, opened, window).sidebar_hidden;
+                assert_eq!(is_hidden(759.), !opened);
+                assert_eq!(is_hidden(760.), sidebar_hidden);
+            }
+        }
     }
 }

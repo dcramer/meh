@@ -218,6 +218,7 @@ pub struct Shell {
     pub fields: Fields,
     pub showing: Showing,
     pub kept: prefs::Window,
+    pub opened_while_narrow: bool,
     pub focus: FocusHandle,
     pub list_focus: FocusHandle,
     pub opener: Option<FocusHandle>,
@@ -480,6 +481,7 @@ impl Shell {
                 ..Showing::default()
             },
             kept,
+            opened_while_narrow: false,
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
             opener: None,
@@ -1300,17 +1302,15 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn render_sidebar_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
-        let name = if self.kept.sidebar_hidden {
+    pub fn render_sidebar_toggle(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let name = if self.is_sidebar_hidden(window) {
             "Show the sidebar"
         } else {
             "Hide the sidebar"
         };
         ui::icon_button("sidebar", "panel-left", name, &self.holes, cx)
             .occlude()
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
-            }))
+            .on_click(cx.listener(|shell, _, window, cx| shell.turn_sidebar(window, cx)))
             .into_any_element()
     }
 
@@ -1347,7 +1347,7 @@ impl Shell {
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = look(cx);
-        let hidden = self.kept.sidebar_hidden;
+        let hidden = self.is_sidebar_hidden(window);
         let thread = match self.at {
             At::Thread(thread) if !self.shows_trouble => Some(thread),
             _ => None,
@@ -1409,7 +1409,7 @@ impl Shell {
                     left
                 })
                 .pr(right)
-                .children(hidden.then(|| self.render_sidebar_toggle(cx)))
+                .children(hidden.then(|| self.render_sidebar_toggle(window, cx)))
                 .children(self.at.page().filter(|_| hidden).map(|_| {
                     ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
                         .occlude()
@@ -1838,6 +1838,8 @@ impl Render for Shell {
         for (_, bounds) in self.side.webs(cx) {
             bounds.set(None);
         }
+        self.hide_sidebar_when_narrow_again(window);
+        let hidden = self.is_sidebar_hidden(window);
         let alone = self.is_side_alone(window);
         let is_first_run = self.page_of_setup().is_some_and(Setup::is_first_run);
         let is_in_a_dialog = self.setup.as_ref().is_some_and(Setup::is_dialog);
@@ -1854,10 +1856,8 @@ impl Render for Shell {
                 .on_drag_move(
                     cx.listener(|shell, event, window, cx| shell.drag_edge(event, window, cx)),
                 )
-                .when(self.kept.sidebar_hidden, |row| row.pl(px(GAP)))
-                .when(!self.kept.sidebar_hidden, |row| {
-                    row.child(self.render_sidebar(window, cx))
-                })
+                .when(hidden, |row| row.pl(px(GAP)))
+                .when(!hidden, |row| row.child(self.render_sidebar(window, cx)))
                 .child(
                     div()
                         .flex_1()
@@ -1948,9 +1948,9 @@ impl Render for Shell {
                     shell.go(At::Settings(Page::General), window, cx);
                 }
             }))
-            .on_action(cx.listener(|shell, _: &ToggleSidebar, _, cx| {
-                shell.keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
-            }))
+            .on_action(
+                cx.listener(|shell, _: &ToggleSidebar, window, cx| shell.turn_sidebar(window, cx)),
+            )
             .on_action(
                 cx.listener(|shell, _: &NextWaiting, window, cx| shell.next_waiting(window, cx)),
             )

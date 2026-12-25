@@ -244,7 +244,7 @@ impl Shell {
                     .occlude()
                     .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
             )
-            .child(self.render_sidebar_toggle(cx))
+            .child(self.render_sidebar_toggle(window, cx))
     }
 
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
