@@ -6,6 +6,8 @@ use crate::{
 use meh_proto::event::FileChange;
 use std::{
     collections::HashMap,
+    fs::File,
+    io::{self, BufRead as _, BufReader},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, PoisonError},
 };
@@ -84,13 +86,7 @@ pub fn changes(tree: &Worktree) -> Result<Vec<FileChange>> {
         })
         .collect();
     for path in untracked(tree)? {
-        let text = std::fs::read(tree.path.join(&path)).unwrap_or_default();
-        let lines = if text.contains(&0) {
-            0
-        } else {
-            text.split(|&b| b == b'\n').count()
-        };
-        let added = lines.saturating_sub(usize::from(text.ends_with(b"\n"))) as u32;
+        let added = lines_in(&tree.path.join(&path)).unwrap_or(1);
         changes.push(FileChange {
             path,
             added,
@@ -99,6 +95,24 @@ pub fn changes(tree: &Worktree) -> Result<Vec<FileChange>> {
     }
     changes.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(changes)
+}
+
+fn lines_in(file: &Path) -> io::Result<u32> {
+    let mut file = BufReader::new(File::open(file)?);
+    let (mut ended, mut last) = (0, 0);
+    loop {
+        let read = file.fill_buf()?;
+        let Some(end) = read.last() else {
+            return Ok(ended + u32::from(last != b'\n'));
+        };
+        if read.contains(&0) {
+            return Ok(0);
+        }
+        last = *end;
+        ended += read.iter().filter(|byte| **byte == b'\n').count() as u32;
+        let length = read.len();
+        file.consume(length);
+    }
 }
 
 fn untracked(tree: &Worktree) -> Result<Vec<String>> {
@@ -205,6 +219,21 @@ mod tests {
         assert!(diff(&tree, "README.md").unwrap().contains("+two"));
         assert!(diff(&tree, "né w.txt").unwrap().contains("+a"));
         assert!(has_commits(&tree).unwrap());
+    }
+
+    #[test]
+    fn a_new_file_is_counted_however_big_it_is() {
+        let repo = Repo::new();
+        let tree = repo.thread("Big");
+        let at = |name: &str| tree.path.join(name);
+        let bigger_than_memory = 8 << 40;
+        let model = fs::File::create(at("model")).unwrap();
+        model.set_len(bigger_than_memory).unwrap();
+        fs::write(at("rows"), "a row\n".repeat(50_000)).unwrap();
+        fs::write(at("rows and a bit"), "a row\n".repeat(50_000) + "a").unwrap();
+        let changes = changes(&tree).unwrap();
+        let added: Vec<_> = changes.iter().map(|change| change.added).collect();
+        assert_eq!(added, [0, 50_000, 50_001]);
     }
 
     #[test]
