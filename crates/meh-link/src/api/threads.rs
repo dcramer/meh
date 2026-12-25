@@ -96,6 +96,8 @@ pub struct ThreadsThere {
     pub starts_in_others: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keeps_goals: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub runs_goal_actions: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

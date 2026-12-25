@@ -150,6 +150,7 @@ impl Home {
         info.threads.streams_files = !self.is_older;
         info.threads.knows_edits = !self.is_older;
         info.threads.keeps_goals = !self.is_older;
+        info.threads.runs_goal_actions = !self.is_older;
         info.threads.hears_of_others = !self.is_older;
         info.threads.tells_of_each = !self.is_older;
         info.threads.starts_in_others = !self.is_older;

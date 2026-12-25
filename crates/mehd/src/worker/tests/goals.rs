@@ -645,3 +645,97 @@ async fn stuck_after_a_restart(did_something: bool) -> Option<StuckBy> {
     let stuck = bench.finish().await;
     stuck.stuck().map(|its| its.why)
 }
+
+impl Bench {
+    async fn hears(&self, thread: ThreadId, id: MessageId, content: Vec<Block>) -> Result<()> {
+        let said = Said {
+            id: Some(id),
+            ..Said::new(content, Some(DeviceId::made_at(1)))
+        };
+        self.worker.hear(thread, said).await
+    }
+
+    async fn types(&self, thread: ThreadId, id: MessageId, text: &str) -> Result<()> {
+        self.hears(thread, id, vec![Block::text(text)]).await
+    }
+
+    fn user_messages(&self, thread: ThreadId) -> usize {
+        self.times(thread, |kind| matches!(kind, EventKind::UserMessage { .. }))
+    }
+}
+
+#[tokio::test]
+async fn a_typed_clear_works_mid_turn_and_only_once() {
+    let mut bench = Bench::new();
+    let (thread, _) = bench.with_a_goal("all tests pass").await;
+    let before = bench.user_messages(thread);
+    let [clear, next] = [50, 51].map(MessageId::made_at);
+    bench.types(thread, clear, "/goal clear").await.unwrap();
+    assert_eq!(bench.goal(thread), None);
+    assert_eq!(bench.user_messages(thread), before);
+    bench.types(thread, next, "/goal ship it").await.unwrap();
+    bench.finish().await;
+    bench
+        .until(|kind| matches!(kind, EventKind::GoalSet { .. }))
+        .await;
+    let is_again = "it's the clear from before, whose answer was lost";
+    bench.types(thread, clear, "/goal clear").await.unwrap();
+    assert_eq!(bench.goal(thread).unwrap().text, "ship it", "{is_again}");
+    bench.restart();
+    bench.types(thread, clear, "/goal clear").await.unwrap();
+    assert_eq!(bench.goal(thread).unwrap().text, "ship it", "{is_again}");
+    let rewords = vec![Block::text("/goal clear")];
+    let edit = bench.worker.edit(thread, clear, rewords, None);
+    edit.await.unwrap();
+    assert_eq!(bench.goal(thread).unwrap().text, "ship it", "{is_again}");
+}
+
+#[tokio::test]
+async fn a_typed_resume_gets_a_stuck_goal_going() {
+    let mut bench = Bench::new();
+    let (thread, goal) = bench.with_a_goal("all tests pass").await;
+    let [early, resume] = [50, 51].map(MessageId::made_at);
+    let why = bench
+        .types(thread, early, "/goal resume")
+        .await
+        .unwrap_err();
+    assert_eq!(why.to_string(), "the goal isn't stuck");
+    bench.updates_its_goal(thread, &goal, None).await.unwrap();
+    bench.finish().await;
+    bench.rests(thread).await;
+    bench.types(thread, resume, "/goal resume").await.unwrap();
+    bench.started().await;
+    assert!(bench.last_heard().contains("wants you to go on"));
+    let events = bench.worker.summary(thread).unwrap().seq;
+    bench.types(thread, resume, "/goal resume").await.unwrap();
+    assert_eq!(bench.worker.summary(thread).unwrap().seq, events);
+}
+
+#[tokio::test]
+async fn a_goal_command_that_cant_work_is_refused_and_changes_nothing() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("Fix the race").await;
+    bench.started().await;
+    let id = MessageId::made_at(50);
+    let events = bench.worker.summary(thread).unwrap().seq;
+    let usage = "say what the goal is, such as /goal All tests pass";
+    for (text, expected) in [
+        ("/goal clear", "there's no goal to clear"),
+        ("/goal resume", "there's no goal to resume"),
+        ("/goal", usage),
+    ] {
+        let why = bench.types(thread, id, text).await.unwrap_err();
+        assert_eq!(why.to_string(), expected);
+        let new = NewThread {
+            device: Some(DeviceId::made_at(1)),
+            ..bench.new_thread(text)
+        };
+        let why = bench.worker.create(new).await.unwrap_err();
+        assert_eq!(why.to_string(), expected);
+    }
+    let two = ["/goal clear", "and this"].map(Block::text).into();
+    let why = bench.hears(thread, id, two).await.unwrap_err();
+    let alone = "/goal clear only works as a new message, with nothing else in it";
+    assert_eq!(why.to_string(), alone);
+    assert_eq!(bench.worker.summary(thread).unwrap().seq, events);
+}

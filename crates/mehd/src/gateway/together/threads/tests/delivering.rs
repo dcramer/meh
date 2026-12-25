@@ -1210,3 +1210,21 @@ async fn an_agent_that_never_stops_writing_leaves_room_for_what_a_person_writes(
     queue.removes(1000).await.unwrap();
     queue.holds(None, 3000).unwrap();
 }
+
+#[tokio::test]
+async fn a_held_clear_never_brings_an_archived_thread_back() {
+    let queue = Queue::while_its_off();
+    let laptop = queue.laptop();
+    queue.writes(laptop, 10, "/goal clear", None).await;
+    let thread = queue.home.start.id;
+    let archive = ArchiveThread { thread };
+    let archives = archive_thread(queue.home.gateway.clone(), queue.who(laptop), archive);
+    soon(archives).await.unwrap();
+    let why = queue.sends_again(laptop, 10).await.unwrap_err();
+    assert!(
+        why.to_string().contains("there's no goal to clear"),
+        "{why}"
+    );
+    let index = queue.home.gateway.index();
+    assert!(index.threads[&thread].summary.archived.is_some());
+}

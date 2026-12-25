@@ -649,7 +649,11 @@ fn skills_come_from_the_gateway_for_a_new_thread_and_for_an_open_one() {
         bench.ask(ask.clone());
         let menu = &bench.heard()[0]["ok"];
         assert_eq!(menu["choices"], json!([]), "nobody has said yet");
-        let there = json!({"skills": [{"name": "acme-skills:ship"}], "is_all": true});
+        let there = json!({
+            "skills": [{"name": "acme-skills:ship"}], "is_all": true,
+            "commands": [{"name": "goal", "about": "Keep going", "hint": "<goal>",
+                "suggestions": [{"text": "clear", "about": "Stop"}]}],
+        });
         says.will_say_to(asked, Ok(there));
         while !bench.heard().contains(&json!({"heard": "skills"})) {
             bench.happens();
@@ -660,15 +664,16 @@ fn skills_come_from_the_gateway_for_a_new_thread_and_for_an_open_one() {
             "$acme-skills:ship "
         );
         (ask["text"], ask["cursor"]) = (json!("/go"), json!(3));
-        for (keeps_goals, offered) in [(false, Value::Null), (true, json!("/goal "))] {
-            bench.actor.board.index.beneath(|index| {
-                for worker in index.workers.values_mut() {
-                    worker.threads.keeps_goals = keeps_goals;
-                }
-            });
-            bench.ask(ask.clone());
-            assert_eq!(bench.heard()[0]["ok"]["choices"][0]["written"], offered);
-        }
+        says.holds(asked);
+        bench.ask(ask.clone());
+        let menu = &bench.heard()[0]["ok"];
+        assert_eq!(menu["choices"][0]["written"], "/goal ");
+        (ask["text"], ask["cursor"]) = (json!("/goal "), json!(6));
+        bench.ask(ask.clone());
+        let menu = &bench.heard()[0]["ok"];
+        let usage = json!({"text": "/goal <goal>", "about": "Keep going"});
+        assert_eq!((&menu["usage"], &menu["likely"]), (&usage, &Value::Null));
+        assert_eq!(menu["choices"][0]["written"], "clear");
         (ask["text"], ask["cursor"]) = (json!("ship"), json!(4));
         bench.ask(ask);
         assert_eq!(bench.heard()[0]["ok"], Value::Null);

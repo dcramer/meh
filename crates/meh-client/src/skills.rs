@@ -5,6 +5,6 @@ mod offers;
 mod sources;
 
 pub use chosen::Chosen;
-pub use menu::{Choice, Command, Menu};
+pub use menu::{Choice, Menu, Usage};
 pub use offers::Offers;
 pub use sources::{Source, last_checked, marked, says, source, sources};

@@ -4,8 +4,9 @@ use super::{
 };
 use crate::{
     gateway::{
-        Gateway, GatewayError, Keep, Result, View, While, base::work::Failed,
-        shared::access::Caller,
+        Gateway, GatewayError, Keep, Result, View, While,
+        base::work::Failed,
+        shared::{access::Caller, commands::list_commands},
     },
     mcp_servers::skill_sources::{SkillSourceEntry, list_skill_sources},
     now_ms,
@@ -235,7 +236,12 @@ fn now(view: &mut View, asked: &Asked) -> SkillsThere {
         state.brought.with(asked.of, runs_on, given.clone())
     });
     let key = asked.asks.map(|of| of.key());
+    let (worker, thread) = (
+        asked.runs_on.map(|of| of.worker),
+        asked.runs_on.and_then(|of| of.thread),
+    );
     SkillsThere {
+        commands: list_commands(view.index(), worker, thread),
         off: asked.given.off.clone(),
         skills,
         is_all,

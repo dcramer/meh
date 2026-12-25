@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, status, stepLine, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -292,4 +292,9 @@ test("small sentences", () => {
   assert.equal(switched("opus"), "Switched to Opus.");
   assert.equal(switched("default"), "Switched to Default model.");
   assert.deepEqual([0, 48_900, 252_000, 3_900_000].map(spent), ["0s", "48s", "4m 12s", "1h 05m"]);
+});
+
+test("only what sets a goal is shown as one", () => {
+  for (const text of ["/goal All tests pass", "/goal clear the backlog", "/goal  resumes"]) assert.ok(setsGoal(text), text);
+  for (const text of ["/goal", "/goal clear", "/goal  resume\n", "clear"]) assert.ok(!setsGoal(text), text);
 });

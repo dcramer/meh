@@ -7,7 +7,12 @@ use meh_link::{
     },
     shared::SkillsFrom,
 };
-use meh_proto::skills::Skill;
+use meh_proto::{
+    command::{Command, Suggestion},
+    goal::{COMMAND_NAME, Goal},
+    id::ThreadId,
+    skills::Skill,
+};
 
 pub fn source(repository: &str) -> SkillSource {
     let skill = |name: &str, about: &str, is: SkillIsNow| SourceSkill {
@@ -59,7 +64,25 @@ fn named(source: &SkillSource, skill: &SourceSkill) -> String {
     format!("{}:{}", source.name.replace('/', "-"), skill.name)
 }
 
-pub fn there(index: &Index) -> SkillsThere {
+fn goal(now: Option<&Goal>) -> Command {
+    let suggestion = |text: &str, about: &str| Suggestion {
+        text: text.into(),
+        about: about.into(),
+    };
+    let clear = now.map(|_| suggestion("clear", "Stop working toward this goal"));
+    let is_stuck = now.is_some_and(|goal| goal.stuck.is_some());
+    let resume = is_stuck.then(|| suggestion("resume", "Go on after it got stuck"));
+    Command {
+        name: COMMAND_NAME.into(),
+        about: "Keep going until this is met".into(),
+        hint: "<goal>".into(),
+        suggestions: clear.into_iter().chain(resume).collect(),
+    }
+}
+
+pub fn there(index: &Index, thread: Option<ThreadId>) -> SkillsThere {
+    let listed = thread.and_then(|thread| index.threads.get(&thread));
+    let goal_now = listed.and_then(|listed| listed.summary.goal.as_ref());
     let all = || {
         let sources = index.skill_sources.iter();
         sources.flat_map(|source| source.skills.iter().map(move |skill| (source, skill)))
@@ -67,6 +90,7 @@ pub fn there(index: &Index) -> SkillsThere {
     let on = all().filter(|(_, skill)| skill.is == SkillIsNow::On);
     let off = all().filter(|(_, skill)| skill.is == SkillIsNow::Off);
     SkillsThere {
+        commands: vec![goal(goal_now)],
         skills: on
             .map(|(source, skill)| Skill {
                 name: named(source, skill),

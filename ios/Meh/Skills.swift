@@ -30,11 +30,19 @@ struct SkillToReview: Codable, Sendable {
     }
 }
 
+struct CommandUsage: Codable, Sendable {
+    let text: String
+    let about: String
+}
+
 struct SkillMenu: Codable, Sendable {
     let start: Int
     let end: Int
+    let usage: CommandUsage?
     let choices: [SkillChoice]
     let likely: Int?
+
+    var rows: Int { choices.count + (usage == nil ? 0 : 1) }
 }
 
 enum SkillKey: CaseIterable {
@@ -94,7 +102,7 @@ final class SkillPicker {
     }
 
     var keys: [SkillKey] {
-        guard let menu else { return [] }
+        guard let menu, !menu.choices.isEmpty else { return [] }
         guard let chosen else { return [.up, .down, .leave] }
         return SkillKey.allCases.filter { $0 != .enter || !menu.choices[chosen].isTyped }
     }
@@ -117,7 +125,7 @@ final class SkillPicker {
         let kept = self.typing?.text == typing.text ? chosenByKey : nil
         let place = kept.flatMap { kept in read?.choices.firstIndex { $0.name == kept.name } }
         (self.typing, chosen) = (typing, place ?? read?.likely)
-        menu = left == nil && read?.choices.isEmpty == false ? read : nil
+        menu = left == nil && (read?.rows ?? 0) > 0 ? read : nil
     }
 
     func pick(_ choice: SkillChoice) {
@@ -167,7 +175,7 @@ final class SkillPicker {
     }
 
     func press(_ key: SkillKey) {
-        guard let menu else { return }
+        guard let menu, !menu.choices.isEmpty else { return }
         let count = menu.choices.count
         switch key {
         case .up: chosen = ((chosen ?? count) + count - 1) % count
@@ -205,7 +213,7 @@ private struct SkillList: View {
     private var hasMarks: Bool { menu.choices.contains { $0.review != nil } }
 
     private var height: CGFloat {
-        min(Self.height(of: min(CGFloat(menu.choices.count), Self.mostRows), scale), room)
+        min(Self.height(of: min(CGFloat(menu.rows), Self.mostRows), scale), room)
     }
 
     static func height(of rows: CGFloat, _ scale: TextScale) -> CGFloat {
@@ -216,6 +224,7 @@ private struct SkillList: View {
         ScrollViewReader { list in
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if let usage = menu.usage { UsageRow(usage: usage) }
                     ForEach(Array(menu.choices.enumerated()), id: \.offset) { at, choice in
                         SkillRow(choice: choice, isChosen: at == chosen, hasMarks: hasMarks) { pick(choice) }
                     }
@@ -234,6 +243,30 @@ private struct SkillList: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Skills")
         .named("Skills")
+    }
+}
+
+private struct UsageRow: View {
+    let usage: CommandUsage
+    @Environment(\.look) private var look
+
+    var body: some View {
+        BesideOrBelow(spacing: 8, isApart: false) {
+            Text(usage.text)
+                .font(.control)
+                .foregroundStyle(look.quiet)
+                .layoutPriority(2)
+        } second: {
+            Text(usage.about)
+                .font(.note)
+                .foregroundStyle(look.faint)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 9)
+        .holdsText()
+        .accessibilityElement(children: .combine)
+        .named(usage.text)
     }
 }
 

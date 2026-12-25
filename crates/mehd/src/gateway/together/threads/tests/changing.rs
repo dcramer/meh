@@ -3,7 +3,7 @@ use crate::gateway::{
     Core, Keep, While,
     together::threads::{
         cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
-        mark_unread, pin_thread, rename_thread, resume_goal,
+        mark_unread, pin_thread, rename_thread, resume_goal, start_thread,
     },
 };
 use meh_link::api::{
@@ -369,11 +369,15 @@ async fn a_device_that_keeps_no_goals_never_gets_the_command() {
         };
         edit_message(home.gateway.clone(), home.someone(), asked)
     };
-    for refused in [at_once(says("/goal All tests pass")), at_once(edits())] {
+    for refused in [
+        at_once(says("/goal All tests pass")),
+        at_once(says("/goal clear")),
+        at_once(edits()),
+    ] {
         let Err(GatewayError::Worker(why)) = refused else {
             panic!("{refused:?}");
         };
-        assert_eq!(why.kind, FailureKind::TooOld);
+        assert_eq!(why.kind, FailureKind::Other, "an app never tries it again");
     }
     assert!(
         home.near
@@ -632,4 +636,35 @@ async fn a_device_is_checked_again_once_the_agent_that_sets_it_up_stops() {
     home.far.is_asked(is_checked).await;
     says(&home, main, false);
     assert!(home.near.wasnt_asked(is_checked));
+}
+
+#[tokio::test]
+async fn a_goal_command_that_cant_work_is_refused_before_anything_starts() {
+    let mut home = Home::new();
+    let mut its = home.its();
+    its.archived = Some(Archived::ByHand);
+    home.has(&home.near, &[(home.start.id, its)]);
+    home.works();
+    let asked = SendMessage {
+        thread: home.start.id,
+        id: MessageId::made_at(7),
+        content: vec![Block::text("/goal clear")],
+        seen: None,
+    };
+    let sent = send_message(home.gateway.clone(), home.someone(), asked);
+    let start = StartThread {
+        id: ThreadId::made_at(9),
+        content: vec![Block::text("/goal clear")],
+        may_wait: true,
+        ..home.start.clone()
+    };
+    let started = start_thread(home.gateway.clone(), home.someone(), start);
+    for refused in [at_once(sent).err(), at_once(started).err()] {
+        let why = refused.expect("a refusal").to_string();
+        assert!(why.contains("there's no goal to clear"), "{why}");
+    }
+    let index = home.gateway.index();
+    assert!(index.starting.is_empty() && index.held_messages.is_empty());
+    let is_told = |what: &What| matches!(what, What::Thread(_));
+    assert!(home.near.wasnt_asked(is_told));
 }

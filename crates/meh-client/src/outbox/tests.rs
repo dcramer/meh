@@ -615,6 +615,22 @@ fn what_arrived_isnt_the_outboxs_to_change() {
 }
 
 #[test]
+fn a_command_that_arrived_goes_soon_since_it_may_leave_no_message() {
+    for (text, still_shows) in [("/goal clear", false), ("Go on", true)] {
+        let mut trial = Trial::new();
+        let thread = trial.thread();
+        let id = trial.say(thread, text);
+        trial.only(WRITTEN);
+        trial.outbox.went(id, arrived(), WRITTEN);
+        assert!(trial.row(thread).busy);
+        assert!(trial.next(WRITTEN + 3_000).is_empty());
+        let index = &trial.bench.index;
+        let rows = trial.outbox.rows(thread, index, "atlas", true);
+        assert_eq!(!rows.is_empty(), still_shows, "{text}");
+    }
+}
+
+#[test]
 fn a_change_made_while_it_goes_follows_it_across_a_restart() {
     for reply_was_lost in [false, true] {
         let mut trial = Trial::new();

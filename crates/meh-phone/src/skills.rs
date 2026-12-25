@@ -1,6 +1,6 @@
 use meh_client::{
     board::Board,
-    skills::{Command, Menu, Offers, details::since, source},
+    skills::{Menu, Offers, details::since, source},
 };
 use meh_link::{
     api::{
@@ -10,7 +10,6 @@ use meh_link::{
     },
     shared::SkillsFrom,
 };
-use meh_proto::skills::being_named;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -91,17 +90,15 @@ pub fn read(
     offers: &mut Offers,
     board: &Board,
     of: Option<Whose>,
-    commands: &[Command],
     text: &str,
     cursor: usize,
 ) -> Value {
-    let named = being_named(text, cursor).zip(of);
-    let naming = named
-        .as_ref()
-        .map(|((place, _), of)| (of.clone(), place.start));
+    let place = of.as_ref().and_then(|of| offers.place(of, text, cursor));
+    let named = place.zip(of);
+    let naming = named.as_ref().map(|(place, of)| (of.clone(), place.start));
     offers.follow(board, naming);
-    let menu = named.map(|((place, _), of)| {
-        let menu = offers.menu(&of, commands, text, cursor);
+    let menu = named.map(|(place, of)| {
+        let menu = offers.menu(&of, text, cursor);
         shown(&board.index, place, menu.as_ref())
     });
     menu.unwrap_or_default()
@@ -135,6 +132,9 @@ fn shown(index: &Index, place: Range<usize>, menu: Option<&Menu>) -> Value {
         "start": place.start,
         "end": place.end,
         "choices": choices,
+        "usage": menu.and_then(|menu| menu.usage.as_ref()).map(|usage| {
+            json!({"text": usage.text, "about": usage.about})
+        }),
         "likely": menu.and_then(Menu::likely),
     })
 }
@@ -164,7 +164,6 @@ mod tests {
             ..Skill::default()
         };
         let there = SkillsThere {
-            off: vec![],
             skills: ["ship", "ship-it"].map(skill).into(),
             ..SkillsThere::default()
         };
@@ -174,7 +173,7 @@ mod tests {
 
     fn read_at(text: &str, cursor: usize) -> Value {
         let of = whose();
-        read(&mut offers(&of), &board(), Some(of), &[], text, cursor)
+        read(&mut offers(&of), &board(), Some(of), text, cursor)
     }
 
     fn names(menu: &Value) -> Vec<&str> {
@@ -192,7 +191,7 @@ mod tests {
         });
         assert_eq!(
             menu,
-            json!({"start": 5, "end": 11, "choices": [choice], "likely": 0})
+            json!({"start": 5, "end": 11, "choices": [choice], "usage": null, "likely": 0})
         );
         let menu = read_at("/sh", 3);
         assert_eq!(names(&menu), ["acme-skills:ship", "acme-skills:ship-it"]);
@@ -220,7 +219,7 @@ mod tests {
         index.skill_sources = vec![its];
         let state = &mut index.state;
         state.skills.insert(from.to_string(), Skills::default());
-        let menu = shown(&index, 0..1, offers.menu(&of, &[], "$", 1).as_ref());
+        let menu = shown(&index, 0..1, offers.menu(&of, "$", 1).as_ref());
         let off = &menu["choices"][0];
         assert_eq!(off["written"], "$acme-tickets:triage ");
         assert_eq!(off["review"]["has_changed"], true);
@@ -269,11 +268,11 @@ mod tests {
     #[test]
     fn a_name_nothing_matches_is_still_being_typed() {
         let menu = read_at("/nope", 5);
-        let nothing = json!({"start": 0, "end": 5, "choices": [], "likely": null});
+        let nothing = json!({"start": 0, "end": 5, "choices": [], "usage": null, "likely": null});
         assert_eq!(menu, nothing);
         assert_eq!(read_at("/ship it", 8), Value::Null);
         let (one, another) = (whose(), whose());
-        let elsewhere = read(&mut offers(&one), &board(), Some(another), &[], "/", 1);
+        let elsewhere = read(&mut offers(&one), &board(), Some(another), "/", 1);
         assert_eq!(names(&elsewhere), [""; 0]);
     }
 }

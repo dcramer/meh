@@ -357,7 +357,7 @@ impl Drafts {
     }
 
     pub fn would_set_a_goal(&self, of: &Of, text: &str) -> bool {
-        self.is_goal(of) || goal::in_words(text) != text
+        self.is_goal(of) || goal::is_command(text)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&Of, &Draft)> {

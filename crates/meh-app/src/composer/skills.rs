@@ -3,10 +3,7 @@ use crate::{
     shell::{At, Shell},
 };
 use gpui_kit::*;
-use meh_client::{
-    compose,
-    skills::{Choice, Menu, Offers, details::Which},
-};
+use meh_client::skills::{Choice, Menu, Offers, Usage, details::Which};
 use meh_link::api::{SkillsThere, Whose};
 use meh_proto::skills::{being_named, short};
 use std::{ops::Range, sync::Arc};
@@ -35,25 +32,34 @@ impl Shell {
     fn being_typed(&self, cx: &App) -> Option<Left> {
         let field = self.composer.field.read(cx);
         let text = field.value();
-        let (place, _) = being_named(&text, field.cursor())?;
-        Some((self.whose_skills()?, place.start))
+        let of = self.whose_skills()?;
+        let offers = &self.composer.skills.offers;
+        let place = offers.place(&of, &text, field.cursor())?;
+        Some((of, place.start))
     }
 
     fn skill_menu(&self, cx: &App) -> Option<Menu> {
         let field = self.composer.field.read(cx);
         let offers = &self.composer.skills.offers;
-        let of = self.whose_skills()?;
-        let thread = match of {
-            Whose::Thread { thread } => Some(thread),
-            Whose::New { .. } => None,
-        };
-        let commands = compose::commands(&self.hub.read(cx).index, self.worker(cx), thread);
-        offers.menu(&of, &commands, &field.value(), field.cursor())
+        offers.menu(&self.whose_skills()?, &field.value(), field.cursor())
     }
 
     pub fn why_no_skills(&self, cx: &App) -> Option<String> {
-        let (of, _) = self.being_typed(cx)?;
+        let of = self.whose_skills()?;
+        let field = self.composer.field.read(cx);
+        being_named(&field.value(), field.cursor())?;
         self.composer.skills.offers.why_none(&of)
+    }
+
+    pub fn names_a_command(&self, text: &str) -> bool {
+        let of = self.whose_skills();
+        of.is_some_and(|of| self.composer.skills.offers.names_a_command(&of, text))
+    }
+
+    pub fn command_usage(&self, cx: &App) -> Option<(Usage, Vec<String>)> {
+        let menu = self.skill_menu(cx)?;
+        let column = menu.column();
+        Some((menu.usage?, column))
     }
 
     fn has_a_skill_menu(&self, cx: &App) -> bool {
@@ -64,6 +70,7 @@ impl Shell {
         let Some(menu) = self.skill_menu(cx) else {
             return vec![];
         };
+        let column = menu.column();
         let place = menu.place;
         let some_are_off = menu.choices.iter().any(|choice| choice.off.is_some());
         let line = |choice: Choice| {
@@ -84,6 +91,7 @@ impl Shell {
                 detail: choice.about.clone(),
                 about: choice.about,
                 quiet_start: choice.from.len(),
+                column: column.clone(),
                 tail: tail.or(some_are_off.then_some(Tail::Room)),
                 ..Line::new(choice.name, move |shell, window, cx| match &off {
                     Some(off) => {

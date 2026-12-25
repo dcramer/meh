@@ -23,6 +23,7 @@ use meh_client::find::is_many;
 use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::query::LiveQuery;
+use meh_client::skills::Usage;
 use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
 use meh_link::{
@@ -133,6 +134,41 @@ fn room_for_marks(lines: &[Line]) -> Pixels {
     }
 }
 
+fn as_wide_as(column: &[String]) -> impl Iterator<Item = Div> {
+    column
+        .iter()
+        .map(|text| div().h_0().overflow_hidden().child(text.clone()))
+}
+
+fn render_usage(usage: Usage, column: &[String], cx: &App) -> Div {
+    let look = look(cx);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .min_h(px(30.))
+        .px(px(9.))
+        .text_color(look.quiet)
+        .child(
+            div()
+                .flex_none()
+                .max_w(px(330.))
+                .truncate()
+                .children(as_wide_as(column))
+                .child(usage.text),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(look.beside(false))
+                .text_size(px(12.))
+                .child(usage.about),
+        )
+}
+
 fn titled(line: &Line, cx: &App) -> Div {
     let mark = line.is_experimental.then(|| ui::experimental(cx));
     div()
@@ -160,6 +196,7 @@ pub struct Line {
     pub title: String,
     pub quiet_start: usize,
     pub detail: String,
+    pub column: Vec<String>,
     pub said: Option<Quoted>,
     pub right: String,
     pub age: String,
@@ -1292,7 +1329,10 @@ impl Shell {
         let says_why_not = list.search.as_ref().is_some_and(Search::says_why_not);
         let nothing_found = rows.is_empty() && list.field.is_some() && !says_why_not;
         let is_skills = matches!(list.kind, Kind::Skills);
-        let why_no_skills = is_skills.then(|| self.why_no_skills(cx)).flatten();
+        let usage = is_skills.then(|| self.command_usage(cx)).flatten();
+        let usage = usage.map(|(usage, column)| render_usage(usage, &column, cx));
+        let is_empty = rows.is_empty() && usage.is_none() && is_skills;
+        let why_no_skills = is_empty.then(|| self.why_no_skills(cx)).flatten();
         let why_no_skills = why_no_skills.map(|why| ui::quiet(why, cx).p(px(9.)));
         let most = most.min(room);
         let rows = match list.kind {
@@ -1329,6 +1369,7 @@ impl Shell {
                     false => jump::render_field(field, cx),
                 }))
             })
+            .children(usage)
             .child(rows)
             .when(nothing_found, |popup| {
                 let is_searching = list.search.as_ref().is_some_and(|its| !its.is_done());
@@ -1560,6 +1601,7 @@ impl Shell {
                         .max_w(px(330.))
                         .truncate()
                         .text_color(title)
+                        .children(as_wide_as(&line.column))
                         .child(StyledText::new(line.title.clone()).with_highlights(
                             (line.quiet_start > 0).then(|| {
                                 (

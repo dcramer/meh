@@ -3,7 +3,12 @@ use crate::{
     board::{Happened, Stores},
     link::says::Says,
 };
-use meh_link::api::News;
+use meh_link::api::{Listed, News};
+use meh_proto::{
+    goal::Goal,
+    id::{DeviceId, MessageId, ProfileId, ProjectId},
+};
+use meh_testing::summary;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -79,7 +84,7 @@ impl Bench {
     }
 
     fn offered(&self, of: &Whose) -> Option<String> {
-        let menu = self.offers.menu(of, &[], "/", 1)?;
+        let menu = self.offers.menu(of, "/", 1)?;
         menu.choices.first().map(|choice| choice.written.clone())
     }
 }
@@ -151,4 +156,52 @@ async fn a_question_that_was_cut_off_is_asked_again_once_the_gateway_is_back() {
     assert_eq!(bench.waited(), [false]);
     bench.says("ship", false).await;
     assert_eq!(bench.offered(&one).unwrap(), "/ship ");
+}
+
+#[tokio::test]
+async fn a_pasted_command_asks_what_can_follow_it() {
+    let (mut bench, one) = (Bench::connected(Stores::memory()), thread(1));
+    let place = |bench: &Bench, text: &str| bench.offers.place(&one, text, text.len());
+    assert_eq!(place(&bench, "/goal "), Some(6..6));
+    assert_eq!(place(&bench, "a plain message"), None);
+    bench.offers.follow(&bench.board, Some((one.clone(), 6)));
+    let there = json!({
+        "skills": [], "is_all": true, "commands": [{"name": "goal", "hint": "<goal>"}],
+    });
+    bench.says.will_say_to(ASKED, Ok(there));
+    bench.settles().await;
+    let menu = bench.offers.menu(&one, "/goal ", 6).unwrap();
+    assert_eq!(menu.usage.unwrap().text, "/goal <goal>");
+    assert!(bench.offers.names_a_command(&one, "/goal clear"));
+    assert_eq!(place(&bench, "/etc hosts"), None, "it's no command");
+}
+
+#[test]
+fn a_goal_that_gets_stuck_or_goes_asks_again() {
+    let (id, mut index) = (ThreadId::made_at(1), Index::default());
+    let asked = WantSkills {
+        of: Whose::Thread { thread: id },
+        wait: false,
+    };
+    let summary = summary("Fix the race", ProfileId::made_at(1), 1);
+    let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
+    index.threads.insert(id, listed);
+    let mut goal: Goal = serde_json::from_value(json!({
+        "id": MessageId::made_at(1), "text": "All tests pass", "since_ms": 1, "turns": 1,
+    }))
+    .unwrap();
+    let mut version = |goal: Option<&Goal>| {
+        index.threads.get_mut(&id).unwrap().summary.goal = goal.cloned();
+        asked.version(&index)
+    };
+    let (none, works) = (version(None), version(Some(&goal)));
+    goal.turns = 2;
+    assert!(
+        works == version(Some(&goal)),
+        "another turn changes nothing"
+    );
+    let stuck = json!({"why": "no_progress", "since_ms": 2});
+    goal.stuck = Some(serde_json::from_value(stuck).unwrap());
+    let stuck = version(Some(&goal));
+    assert!(none != works && works != stuck && stuck != none);
 }

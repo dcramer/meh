@@ -434,7 +434,7 @@ impl Shell {
             return;
         };
         let of = Of::Thread(thread);
-        let is_goal = hub.drafts().would_set_a_goal(&of, &text);
+        let is_goal = hub.drafts().would_set_a_goal(&of, &text) || self.names_a_command(&text);
         let asks = listed.summary.question.is_some();
         let is_answer = asks && !is_goal && self.attached(cx).is_empty();
         let project = listed.project;

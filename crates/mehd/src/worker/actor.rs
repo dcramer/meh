@@ -22,7 +22,7 @@ use crate::{
     habitat::LivesIn,
     log_error, now_ms,
     panics::{Panics, panicked},
-    refuses::{ThreadRefuses, may_be_said},
+    refuses::{ThreadRefuses, goal_action, may_be_said},
     runner::{
         AttachedSession, DurableOutput, EphemeralOutput, NotSent, NumberedOutput, RunId, ScriptId,
         SessionOutput,
@@ -573,8 +573,12 @@ impl Actor {
                 seen,
                 traceparent,
             } => {
+                if let Some(action) = goal_action(&content, device.is_some())? {
+                    self.is_in_time(device, seen, false)?;
+                    return self.act_on_goal(id, action);
+                }
                 may_be_said(&content, device.is_some())?;
-                self.is_in_time(device, seen)?;
+                self.is_in_time(device, seen, true)?;
                 self.hear(id, content, device, from, traceparent)?;
             }
             Command::Edit {
@@ -632,7 +636,7 @@ impl Actor {
             Command::Tell { events, item } => self.tell(events, item)?,
             Command::Wait { waits, tool_call } => self.wait_for(waits, tool_call).await?,
             Command::CancelWait(id) => self.cancel_wait(id)?,
-            Command::ChangeGoal(asked) => self.change_goal(&asked)?,
+            Command::ChangeGoal(asked) => self.change_goal(&asked, None)?,
             Command::UpdateGoal {
                 name,
                 end,
@@ -780,11 +784,16 @@ impl Actor {
         Ok(store.with(|store| store.knows(self.thread, id))?)
     }
 
-    fn is_in_time(&self, writer: Option<DeviceId>, seen: Option<HadSeen>) -> Result<()> {
+    fn is_in_time(
+        &self,
+        writer: Option<DeviceId>,
+        seen: Option<HadSeen>,
+        may_answer: bool,
+    ) -> Result<()> {
         let Some((writer, seen)) = writer.zip(seen) else {
             return Ok(());
         };
-        let still_asks = |kind: &EventKind| self.summary.still_asks(kind);
+        let still_asks = |kind: &EventKind| may_answer && self.summary.still_asks(kind);
         let store = &self.shared.store;
         let why = store.with(|store| store.too_late(self.thread, &seen, writer, still_asks))?;
         why.map_or(Ok(()), |why| Err(ThreadRefuses::TooLate(why).into()))
@@ -792,6 +801,10 @@ impl Actor {
 
     fn reword(&mut self, id: MessageId, content: Vec<Block>, edit: Option<EditId>) -> Result<()> {
         let store = &self.shared.store;
+        let known = store.with(|store| store.message(self.thread, id))?;
+        if known == Known::TakenBack && goal_action(&content, true)?.is_some() {
+            return Ok(());
+        }
         let said = store.with(|store| store.said(self.thread, id))?;
         let said = said.ok_or(ThreadRefuses::NoMessage)?;
         let (before, now) = (words(&said), words(&content));

@@ -9,7 +9,8 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    content::Block,
+    command,
+    content::{Block, texts},
     event::{Event, EventKind, Sender},
     gist,
     id::{DeviceId, DraftId, EditId, MessageId, ThreadId},
@@ -33,6 +34,7 @@ pub use errand::{Errand, Outcome};
 const MAY_STILL_START_FOR_MS: u64 = 60 * 60 * 1000;
 const SENT_AT_ONCE_MS: u64 = 10 * 1000;
 const SHOWN_ONCE_ARRIVED_MS: u64 = 10 * 1000;
+const COMMAND_SHOWN_ONCE_ARRIVED_MS: u64 = 2 * 1000;
 const ELSEWHERE_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const TRIES_AFTER_MS: [u64; 5] = [2_000, 5_000, 15_000, 30_000, 60_000];
 
@@ -128,6 +130,11 @@ impl Unsent {
 
     fn goes_at_once(&mut self) {
         (self.now.tries, self.now.next_ms) = (0, 0);
+    }
+
+    fn is_command(&self) -> bool {
+        let text = texts(&self.content).next();
+        text.is_some_and(|text| command::split(text).is_some())
     }
 
     fn is_waiting(&self) -> bool {
@@ -564,8 +571,12 @@ impl Outbox {
         is_held_up: impl Fn(ThreadId, u64) -> bool,
     ) -> Vec<Errand> {
         self.all.retain(|unsent| {
+            let shown_ms = match unsent.is_command() {
+                true => COMMAND_SHOWN_ONCE_ARRIVED_MS,
+                false => SHOWN_ONCE_ARRIVED_MS,
+            };
             let arrived = unsent.now.arrived_ms;
-            arrived.is_none_or(|at| now_ms.saturating_sub(at) < SHOWN_ONCE_ARRIVED_MS)
+            arrived.is_none_or(|at| now_ms.saturating_sub(at) < shown_ms)
         });
         for unsent in &mut self.all {
             let has_started = unsent

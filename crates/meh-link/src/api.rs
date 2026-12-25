@@ -80,6 +80,7 @@ use crate::{
     shared::{McpServer, Profile, State, Where},
 };
 use meh_proto::{
+    command::Command,
     content::Block,
     event::{
         Archived, Event, EventKind, Live, ModelChoice, PullRequest, Sender, SubthreadEnd, TurnEnd,
@@ -271,6 +272,8 @@ pub struct SkillsThere {
     pub skills: Vec<Skill>,
     #[serde(rename = "can_turn_on", skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<OffSkill>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<Command>,
     pub is_all: bool,
     pub is_looking: bool,
 }

@@ -1650,6 +1650,7 @@ fn worker_info(
         },
         threads: ThreadsThere {
             keeps_goals: true,
+            runs_goal_actions: true,
             ..ThreadsThere::default()
         },
         ..WorkerInfo::default()

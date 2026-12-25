@@ -6,7 +6,6 @@ use crate::{
     link_to,
     outbox::{To, Unsent},
     provider_keys,
-    skills::Command,
     words::{self, sentence},
 };
 use meh_link::{
@@ -512,11 +511,6 @@ pub fn prompt(index: &Index, listed: &Listed) -> String {
         Some(Needs::Answer) if summary.secret.is_none() => format!("Answer {agent}"),
         _ => format!("Reply to {agent}"),
     }
-}
-
-pub fn commands(index: &Index, worker: Option<DeviceId>, thread: Option<ThreadId>) -> Vec<Command> {
-    let goal = offers_a_goal(index, worker, thread).then_some(Command::GOAL);
-    goal.into_iter().collect()
 }
 
 pub fn notice(index: &Index, project: ProjectId, start: &Start, now: u64) -> Option<String> {

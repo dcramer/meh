@@ -22,7 +22,7 @@ use crate::{
     media::{Found, Media},
     now_ms,
     one_at_a_time::OneAtATime,
-    refuses::{ThreadRefuses, may_be_said},
+    refuses::{ThreadRefuses, may_start_with},
     repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
@@ -1159,7 +1159,7 @@ impl Worker {
     }
 
     pub async fn create(&self, new: NewThread) -> Result<ThreadId> {
-        may_be_said(&new.content, new.device.is_some())?;
+        may_start_with(&new.content, new.device.is_some())?;
         let only = self.only_start(new.id).await;
         self.create_alone(new, &only).await
     }
@@ -1178,7 +1178,7 @@ impl Worker {
     }
 
     pub async fn create_alone(&self, new: NewThread, _: &OnlyStart) -> Result<ThreadId> {
-        may_be_said(&new.content, new.device.is_some())?;
+        may_start_with(&new.content, new.device.is_some())?;
         let thread = new.id;
         if self.summary(thread).is_ok() {
             let was_told = self

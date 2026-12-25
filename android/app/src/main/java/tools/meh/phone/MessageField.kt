@@ -138,6 +138,7 @@ fun MessageField(
     val cursor = value.selection.takeIf { focused && it.collapsed }?.start
     var menu by remember(words, cursor, project) { mutableStateOf<JSONObject?>(null) }
     val choices = menu?.rows("choices").orEmpty()
+    val usage = menu?.obj("usage")
     var chosen by remember(menu) { mutableIntStateOf(menu?.optInt("likely", -1) ?: -1) }
     var reviewing by remember(draft) { mutableStateOf<Reviewing?>(null) }
 
@@ -242,8 +243,8 @@ fun MessageField(
                 }
             }
         )
-        if (choices.isNotEmpty()) {
-            SkillList(choices, chosen, skillsAbove, { menu = null }, ::pick)
+        if (choices.isNotEmpty() || usage != null) {
+            SkillList(usage, choices, chosen, skillsAbove, { menu = null }, ::pick)
         }
         reviewing?.let { SkillReview(gateway, it.skill, { reviewing = null }) { isOn(it) } }
     }
@@ -251,7 +252,8 @@ fun MessageField(
 
 @Composable
 private fun SkillList(
-    choices: List<JSONObject>, chosen: Int, box: Rect, dismiss: () -> Unit, pick: (JSONObject) -> Unit
+    usage: JSONObject?, choices: List<JSONObject>, chosen: Int, box: Rect, dismiss: () -> Unit,
+    pick: (JSONObject) -> Unit
 ) {
     val look = LocalLook.current
     val density = LocalDensity.current
@@ -269,12 +271,13 @@ private fun SkillList(
     val hasMarks = choices.any { it.obj("review") != null }
     Popup(above, onDismissRequest = dismiss) {
         val rows = rememberLazyListState()
-        LaunchedEffect(chosen) { if (chosen >= 0) rows.scrollToItem(chosen) }
+        LaunchedEffect(chosen) { if (chosen >= 0) rows.scrollToItem(if (usage != null && chosen > 0) chosen + 1 else chosen) }
         LazyColumn(
             Modifier.width(with(density) { box.width.toDp() }.coerceAtMost(520.dp)).heightIn(max = Size.row * 5.5f + 10.dp)
                 .background(look.pop, RoundedCornerShape(Rounded.popup)).padding(5.dp),
             state = rows
         ) {
+            if (usage != null) item { UsageRow(usage) }
             itemsIndexed(choices) { at, skill ->
                 val ground = if (at == chosen) look.raise3 else Color.Transparent
                 Row(
@@ -300,6 +303,22 @@ private fun SkillList(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UsageRow(usage: JSONObject) {
+    val look = LocalLook.current
+    Row(
+        Modifier.fillMaxWidth().height(Size.row).padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(usage.str("text"), color = look.quiet, style = Type.control, maxLines = 1)
+        Text(
+            usage.str("about"), Modifier.weight(1f), color = look.faint,
+            style = Type.note, maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

@@ -1,32 +1,22 @@
 use meh_link::api::{OffSkill, SkillsThere};
 use meh_link::find::score;
 use meh_proto::{
-    goal,
+    command::{self, Command},
     skills::{Skill, being_named, called, short},
 };
 use std::{cmp::Reverse, ops::Range};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Command {
-    written: &'static str,
-    about: &'static str,
-}
-
-impl Command {
-    pub const GOAL: Self = Self {
-        written: goal::COMMAND,
-        about: "Keep going until this is met",
-    };
-
-    fn name(&self) -> &'static str {
-        self.written.trim_start_matches('/')
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Usage {
+    pub text: String,
+    pub about: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Menu {
     pub place: Range<usize>,
     pub typed: String,
+    pub usage: Option<Usage>,
     pub choices: Vec<Choice>,
 }
 
@@ -54,13 +44,71 @@ impl Choice {
     }
 }
 
+fn argument_at(text: &str, cursor: usize) -> Option<(Range<usize>, &str)> {
+    let (name, argument) = command::split(text).filter(|_| cursor == text.len())?;
+    let is_after_a_space = !argument.is_empty() || text.ends_with(char::is_whitespace);
+    is_after_a_space.then(|| (text.len() - argument.len()..text.len(), name))
+}
+
+fn argument_being_typed<'a>(
+    text: &str,
+    cursor: usize,
+    commands: &'a [Command],
+) -> Option<(Range<usize>, &'a Command)> {
+    let (place, name) = argument_at(text, cursor)?;
+    let command = commands.iter().find(|its| its.name == name)?;
+    command.takes_an_argument().then_some((place, command))
+}
+
+pub fn place_being_typed(
+    text: &str,
+    cursor: usize,
+    commands: Option<&[Command]>,
+) -> Option<Range<usize>> {
+    let argument = || match commands {
+        Some(commands) => argument_being_typed(text, cursor, commands).map(|(place, _)| place),
+        None => argument_at(text, cursor).map(|(place, _)| place),
+    };
+    being_named(text, cursor)
+        .map(|(place, _)| place)
+        .or_else(argument)
+}
+
 impl Menu {
-    pub fn read(
-        text: &str,
-        cursor: usize,
-        there: &SkillsThere,
-        commands: &[Command],
-    ) -> Option<Self> {
+    pub fn read(text: &str, cursor: usize, there: &SkillsThere) -> Option<Self> {
+        Self::of_names(text, cursor, there)
+            .or_else(|| Self::of_arguments(text, cursor, &there.commands))
+    }
+
+    fn of_arguments(text: &str, cursor: usize, commands: &[Command]) -> Option<Self> {
+        let (place, command) = argument_being_typed(text, cursor, commands)?;
+        let typed = &text[place.clone()];
+        let from = format!("{}{} ", command::SIGN, command.name);
+        let starts = |text: &str| text.to_lowercase().starts_with(&typed.to_lowercase());
+        let suggested = command.suggestions.iter().filter(|its| starts(&its.text));
+        let choices: Vec<_> = suggested
+            .map(|its| Choice {
+                name: format!("{from}{}", its.text),
+                about: its.about.clone(),
+                from: from.clone(),
+                written: its.text.clone(),
+                is_typed: its.text == typed,
+                off: None,
+            })
+            .collect();
+        let usage = (typed.is_empty() && !command.hint.is_empty()).then(|| Usage {
+            text: format!("{from}{}", command.hint),
+            about: command.about.clone(),
+        });
+        (usage.is_some() || !choices.is_empty()).then(|| Self {
+            place,
+            typed: typed.to_owned(),
+            usage,
+            choices,
+        })
+    }
+
+    fn of_names(text: &str, cursor: usize, there: &SkillsThere) -> Option<Self> {
         let all = &there.skills;
         let (place, typed) = being_named(text, cursor)?;
         let sign = text[place.start..].chars().next()?;
@@ -87,16 +135,16 @@ impl Menu {
             };
             read(&skill, Some(off))
         });
-        let may_command = sign == '/' && text[..place.start].trim().is_empty();
-        let commands = commands.iter().filter(|_| may_command);
+        let may_command = sign == command::SIGN && text[..place.start].trim().is_empty();
+        let commands = there.commands.iter().filter(|_| may_command);
         let commands = commands.filter_map(|command| {
-            let name = command.name();
+            let name = &command.name;
             let choice = Choice {
-                name: name.to_owned(),
-                about: command.about.to_owned(),
+                name: name.clone(),
+                about: command.about.clone(),
                 from: String::new(),
-                written: format!("{}{space}", command.written),
-                is_typed: false,
+                written: format!("{sign}{name}{space}"),
+                is_typed: name == typed && !command.takes_an_argument(),
                 off: None,
             };
             Some((true, score(typed, name, name)?, choice))
@@ -121,8 +169,18 @@ impl Menu {
         (!found.is_empty()).then(|| Self {
             place,
             typed: typed.to_owned(),
+            usage: None,
             choices: found.into_iter().map(|(_, _, choice)| choice).collect(),
         })
+    }
+
+    pub fn column(&self) -> Vec<String> {
+        let names = self.choices.iter().map(|choice| &choice.name);
+        let usage = self.usage.iter().map(|usage| &usage.text);
+        match self.usage {
+            Some(_) => usage.chain(names).cloned().collect(),
+            None => vec![],
+        }
     }
 
     pub fn likely(&self) -> Option<usize> {
@@ -139,14 +197,13 @@ impl Menu {
 mod tests {
     use super::*;
     use meh_link::shared::SkillsFrom;
-    use meh_proto::id::ConnectorId;
+    use meh_proto::{command::Suggestion, id::ConnectorId};
 
     fn there(skills: impl Into<Vec<Skill>>) -> SkillsThere {
         SkillsThere {
-            off: vec![],
             skills: skills.into(),
             is_all: true,
-            is_looking: false,
+            ..SkillsThere::default()
         }
     }
 
@@ -166,7 +223,7 @@ mod tests {
     }
 
     fn written(text: &str) -> Vec<String> {
-        let menu = Menu::read(text, text.len(), &all(), &[]);
+        let menu = Menu::read(text, text.len(), &all());
         let choices = menu.into_iter().flat_map(|menu| menu.choices);
         choices.map(|choice| choice.written).collect()
     }
@@ -199,7 +256,7 @@ mod tests {
             off: vec![off("sentry:debug"), off("sentry:look")],
             ..all()
         };
-        let menu = |text: &str| Menu::read(text, text.len(), &there, &[]).unwrap();
+        let menu = |text: &str| Menu::read(text, text.len(), &there).unwrap();
         let choices = menu("/").choices;
         let written: Vec<_> = choices.iter().map(|its| &*its.written).collect();
         let on = [
@@ -216,34 +273,87 @@ mod tests {
         assert!(!named.choices[0].is_typed, "you say yes to it first");
     }
 
-    #[test]
-    fn a_command_is_offered_first_and_only_where_a_message_begins() {
-        let there = there(["dana:goal", "garden"].map(|name| Skill {
+    fn with_commands() -> SkillsThere {
+        let skill = |name: &str| Skill {
             name: name.to_owned(),
             ..Skill::default()
-        }));
-        let read = |text: &str| Menu::read(text, text.len(), &there, &[Command::GOAL]);
+        };
+        let suggestion = |text: &str| Suggestion {
+            text: text.to_owned(),
+            about: String::new(),
+        };
+        let goal = Command {
+            name: "goal".into(),
+            about: "Keep going".into(),
+            hint: "<goal>".into(),
+            suggestions: ["clear", "resume"].map(suggestion).into(),
+        };
+        let archive = Command {
+            name: "archive".into(),
+            ..Command::default()
+        };
+        SkillsThere {
+            commands: vec![goal, archive],
+            ..there(["dana:goal", "garden"].map(skill))
+        }
+    }
+
+    fn menu_with_commands(text: &str) -> Option<Menu> {
+        Menu::read(text, text.len(), &with_commands())
+    }
+
+    #[test]
+    fn a_command_is_offered_first_and_only_where_a_message_begins() {
         let written = |text: &str| -> Vec<_> {
-            let choices = read(text).into_iter().flat_map(|menu| menu.choices);
+            let choices = menu_with_commands(text)
+                .into_iter()
+                .flat_map(|menu| menu.choices);
             choices.map(|choice| choice.written).collect()
         };
-        assert_eq!(written("/"), ["/goal ", "/garden ", "/dana:goal "]);
+        assert_eq!(written("/g"), ["/goal ", "/garden ", "/dana:goal "]);
         assert_eq!(written("\n /g"), ["/goal ", "/garden ", "/dana:goal "]);
         assert_eq!(written("/goal"), ["/goal ", "/dana:goal "]);
         for text in ["$goal", "use /goal"] {
             assert!(!written(text).contains(&"/goal ".to_owned()), "{text}");
         }
-        assert!(
-            !read("/goal").unwrap().choices[0].is_typed,
-            "it needs words"
-        );
-        let menu = Menu::read("/go all pass", 3, &there, &[Command::GOAL]).unwrap();
+        let menu = Menu::read("/go all pass", 3, &with_commands()).unwrap();
         assert_eq!(menu.choices[0].written, "/goal");
     }
 
     #[test]
+    fn enter_sends_a_whole_command_only_if_nothing_can_follow() {
+        let is_typed = |text: &str| menu_with_commands(text).unwrap().choices[0].is_typed;
+        assert!(is_typed("/archive") && !is_typed("/arch"));
+        assert!(!is_typed("/goal"));
+        assert!(is_typed("/goal clear") && !is_typed("/goal cl"));
+    }
+
+    #[test]
+    fn whats_after_a_command_starts_with_how_to_use_it() {
+        let menu = menu_with_commands("/goal ").unwrap();
+        assert_eq!(menu.usage.as_ref().unwrap().text, "/goal <goal>");
+        let names: Vec<_> = menu.choices.iter().map(|its| &*its.name).collect();
+        assert_eq!(names, ["/goal clear", "/goal resume"]);
+        assert_eq!(menu.choices[0].short(), "clear");
+        assert_eq!(menu.likely(), None, "enter picks none by itself");
+        let menu = menu_with_commands("/goal  cl").unwrap();
+        assert_eq!((menu.place.clone(), menu.likely()), (7..9, Some(0)));
+        assert_eq!((menu.usage, &*menu.choices[0].written), (None, "clear"));
+        for text in [
+            "/goal clear the",
+            "/goal all",
+            "/archive ",
+            "/nope ",
+            "a /goal ",
+        ] {
+            assert_eq!(menu_with_commands(text), None, "{text}");
+        }
+        assert_eq!(Menu::read("/goal cl", 6, &with_commands()), None);
+    }
+
+    #[test]
     fn a_name_in_the_middle_gets_no_second_space() {
-        let menu = Menu::read("use $sh now", 7, &all(), &[]).unwrap();
+        let menu = Menu::read("use $sh now", 7, &all()).unwrap();
         let choice = &menu.choices[0];
         assert_eq!((menu.place, &*choice.written), (4..7, "$acme-skills:ship"));
         assert_eq!((&*choice.from, choice.short()), ("acme-skills:", "ship"));
@@ -252,7 +362,7 @@ mod tests {
     #[test]
     fn a_skill_is_typed_once_its_name_is_all_there() {
         let is_typed = |text: &str, at: usize| {
-            let menu = Menu::read(text, text.len(), &all(), &[]).unwrap();
+            let menu = Menu::read(text, text.len(), &all()).unwrap();
             menu.choices[at].is_typed
         };
         assert!(is_typed("/ship", 0));
@@ -263,7 +373,7 @@ mod tests {
 
     #[test]
     fn a_skill_is_only_likely_when_its_name_starts_with_what_you_typed() {
-        let likely = |text: &str| Menu::read(text, text.len(), &all(), &[]).unwrap().likely();
+        let likely = |text: &str| Menu::read(text, text.len(), &all()).unwrap().likely();
         for text in ["/", "/SH", "use $lo", "use $acme-skills:s"] {
             assert_eq!(likely(text), Some(0), "{text}");
         }
@@ -284,7 +394,7 @@ mod tests {
             is_all: false,
             ..there(given)
         };
-        let menu = Menu::read("/ship", 5, &given, &[]).unwrap();
+        let menu = Menu::read("/ship", 5, &given).unwrap();
         assert_eq!(menu.choices[0].written, "/acme-skills:ship ");
         assert!(menu.choices[0].is_typed);
     }
@@ -297,7 +407,7 @@ mod tests {
             ..Skill::default()
         };
         let all = ["apps/web:deploy", "apps/api:deploy"].map(skill);
-        let menu = Menu::read("$apps/w", 7, &there(all), &[]).unwrap();
+        let menu = Menu::read("$apps/w", 7, &there(all)).unwrap();
         let written: Vec<_> = menu.choices.iter().map(|its| &*its.written).collect();
         assert_eq!(written, ["$apps/web:deploy "]);
     }

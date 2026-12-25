@@ -59,6 +59,7 @@ impl About {
                 follows_several_prs: true,
                 starts_in_others: true,
                 keeps_goals: true,
+                runs_goal_actions: true,
                 tells_of_each: true,
                 ..ThreadsThere::default()
             },

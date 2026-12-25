@@ -2,6 +2,7 @@ pub mod access;
 pub mod account;
 pub mod api;
 pub mod coming;
+pub mod commands;
 pub mod cut_off;
 pub mod devices;
 pub mod finished;

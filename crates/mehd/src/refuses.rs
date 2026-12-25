@@ -1,7 +1,7 @@
 use meh_link::answer::{Failure, FailureKind};
 use meh_proto::{
     content::Block,
-    goal::{self, Goal},
+    goal::{self, Goal, GoalAction, GoalCommand},
 };
 use meh_thread::{StaysOpen, TooLate};
 
@@ -16,6 +16,14 @@ pub enum ThreadRefuses {
         Goal::LONGEST
     )]
     GoalTooLong,
+    #[error("say what the goal is, such as /goal All tests pass")]
+    GoalIsMissing,
+    #[error("there's no goal to {}", .0.word())]
+    NoGoalTo(GoalAction),
+    #[error("the goal isn't stuck")]
+    NotStuck,
+    #[error("/goal {} only works as a new message, with nothing else in it", .0.word())]
+    ActsAlone(GoalAction),
     #[error("this thread has expired, so it can only be read")]
     Expired,
     #[error("that message never came")]
@@ -38,9 +46,32 @@ pub fn may_be_said(content: &[Block], by_a_person: bool) -> Result<(), ThreadRef
     if content.is_empty() {
         return Err(ThreadRefuses::Empty);
     }
-    goal::set_by(content)
-        .filter(|_| by_a_person)
-        .map_or(Ok(()), is_a_goal)
+    match goal::command_in(content).filter(|_| by_a_person) {
+        Some(GoalCommand::Set(goal)) => is_a_goal(goal),
+        Some(GoalCommand::Act(action)) => Err(ThreadRefuses::ActsAlone(action)),
+        Some(GoalCommand::Empty) => Err(ThreadRefuses::GoalIsMissing),
+        None => Ok(()),
+    }
+}
+
+pub fn may_start_with(content: &[Block], by_a_person: bool) -> Result<(), ThreadRefuses> {
+    may_be_said(content, by_a_person).map_err(|why| match why {
+        ThreadRefuses::ActsAlone(action) => ThreadRefuses::NoGoalTo(action),
+        why => why,
+    })
+}
+
+pub fn goal_action(
+    content: &[Block],
+    by_a_person: bool,
+) -> Result<Option<GoalAction>, ThreadRefuses> {
+    match goal::command_in(content).filter(|_| by_a_person) {
+        Some(GoalCommand::Act(action)) if content.len() > 1 => {
+            Err(ThreadRefuses::ActsAlone(action))
+        }
+        Some(GoalCommand::Act(action)) => Ok(Some(action)),
+        _ => Ok(None),
+    }
 }
 
 fn why_too_late(why: TooLate) -> &'static str {
@@ -62,6 +93,10 @@ impl From<ThreadRefuses> for Failure {
             ThreadRefuses::NoQuestion
             | ThreadRefuses::Empty
             | ThreadRefuses::GoalTooLong
+            | ThreadRefuses::GoalIsMissing
+            | ThreadRefuses::NoGoalTo(_)
+            | ThreadRefuses::NotStuck
+            | ThreadRefuses::ActsAlone(_)
             | ThreadRefuses::StaysOpen(_) => FailureKind::Other,
         };
         Self::new(kind, why.to_string())

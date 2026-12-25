@@ -1,4 +1,4 @@
-use super::{Command, Menu};
+use super::{Menu, menu::place_being_typed};
 use crate::{
     board::Board,
     link::BoxFuture,
@@ -11,8 +11,8 @@ use meh_link::{
     },
     client::ClientError,
 };
-use meh_proto::id::ThreadId;
-use std::sync::Arc;
+use meh_proto::{command, id::ThreadId};
+use std::{ops::Range, sync::Arc};
 
 impl Query for WantSkills {
     type Answer = SkillsThere;
@@ -24,7 +24,10 @@ impl Query for WantSkills {
     }
 
     fn version(&self, index: &Index) -> Version {
+        let thread = self.goes_with().and_then(|id| index.threads.get(&id));
+        let goal = thread.and_then(|listed| listed.summary.goal.as_ref());
         Version::newest_of((
+            goal.map(|goal| (goal.id, goal.stuck.is_some())),
             &index.state,
             &index.skill_sources,
             &index.connectors,
@@ -139,17 +142,24 @@ impl Offers {
         self.there = there;
     }
 
-    pub fn menu(
-        &self,
-        of: &Whose,
-        commands: &[Command],
-        text: &str,
-        cursor: usize,
-    ) -> Option<Menu> {
-        let is_its = self.of.as_ref() == Some(of);
-        is_its
-            .then(|| Menu::read(text, cursor, &self.there, commands))
-            .flatten()
+    fn known(&self, of: &Whose) -> Option<&SkillsThere> {
+        let is_its = self.of.as_ref() == Some(of) && *self.there != SkillsThere::default();
+        is_its.then_some(&*self.there)
+    }
+
+    pub fn place(&self, of: &Whose, text: &str, cursor: usize) -> Option<Range<usize>> {
+        let commands = self.known(of).map(|there| &*there.commands);
+        place_being_typed(text, cursor, commands)
+    }
+
+    pub fn names_a_command(&self, of: &Whose, text: &str) -> bool {
+        let named = command::split(text).map(|(name, _)| name);
+        let commands = self.known(of).map_or(&[][..], |there| &there.commands);
+        named.is_some_and(|name| commands.iter().any(|its| its.name == name))
+    }
+
+    pub fn menu(&self, of: &Whose, text: &str, cursor: usize) -> Option<Menu> {
+        Menu::read(text, cursor, self.known(of)?)
     }
 }
 

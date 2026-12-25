@@ -1,7 +1,7 @@
 use super::{Actor, handing::Going};
 use crate::{
     adapter::new_uuid,
-    refuses::is_a_goal,
+    refuses::{ThreadRefuses, is_a_goal},
     store::{
         Change, Local, SavedToolCall,
         inbox::{Body, GOAL, GOAL_TURN, Id, Item, ItemChange, NewItem},
@@ -11,7 +11,8 @@ use crate::{
 use meh_link::api::ThreadCommand;
 use meh_proto::{
     event::{EventKind, TurnEnd},
-    goal::{self, Goal, GoalEnd, StuckBy},
+    goal::{self, Goal, GoalAction, GoalEnd, StuckBy},
+    id::MessageId,
 };
 use meh_thread::{goes_on_for_its_goal, is_after_its_goal};
 
@@ -198,7 +199,25 @@ impl Actor {
         })
     }
 
-    pub(super) fn change_goal(&mut self, asked: &ThreadCommand) -> Result<()> {
+    pub(super) fn act_on_goal(&mut self, by: Option<MessageId>, action: GoalAction) -> Result<()> {
+        self.write_unsaved()?;
+        let goal = self.summary.goal.as_ref();
+        let goal = goal.ok_or(ThreadRefuses::NoGoalTo(action))?;
+        let asked = match action {
+            GoalAction::Clear => ThreadCommand::ClearGoal { goal: goal.id },
+            GoalAction::Resume if goal.stuck.is_none() => {
+                return Err(ThreadRefuses::NotStuck.into());
+            }
+            GoalAction::Resume => ThreadCommand::ResumeGoal { goal: goal.id },
+        };
+        self.change_goal(&asked, by)
+    }
+
+    pub(super) fn change_goal(
+        &mut self,
+        asked: &ThreadCommand,
+        by: Option<MessageId>,
+    ) -> Result<()> {
         self.write_unsaved()?;
         if let ThreadCommand::EditGoal { text, .. } = asked {
             is_a_goal(text)?;
@@ -230,12 +249,17 @@ impl Actor {
             body: Body::Goal { text },
             starts,
         };
+        let put = ItemChange::Put {
+            item,
+            shown_by: Some(0),
+        };
         self.commit(Change {
             events: vec![kind],
-            items: vec![ItemChange::Put {
-                item,
-                shown_by: Some(0),
-            }],
+            items: by
+                .map(ItemChange::TakeBack)
+                .into_iter()
+                .chain([put])
+                .collect(),
             local: Some(local),
             ..Change::default()
         })

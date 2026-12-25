@@ -825,7 +825,11 @@ impl Mock {
                 world.broadcast(Told::News(News::All { index }));
                 reply(&())
             }
-            GetProjectSkills::NAME | GetThreadSkills::NAME => reply(&skills::there(&world.index)),
+            GetProjectSkills::NAME => reply(&skills::there(&world.index, None)),
+            GetThreadSkills::NAME => {
+                let asked: GetThreadSkills = parse(body)?;
+                reply(&skills::there(&world.index, Some(asked.thread)))
+            }
             ReadSkill::NAME => reply(&skills::read(&world.index, &parse(body)?)?),
             SetSkills::NAME => {
                 skills::set(&mut world.index, &parse(body)?);

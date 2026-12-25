@@ -18,7 +18,7 @@ use crate::{
     },
     lifted::lift,
     now_ms,
-    refuses::ThreadRefuses,
+    refuses::{ThreadRefuses, goal_action, may_be_said},
 };
 use meh_link::{
     answer::{Failure, FailureKind, read},
@@ -35,7 +35,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, Sender},
-    goal,
+    goal::{self, GoalCommand},
     id::{DeviceId, MessageId, ThreadId},
     ui::Shown,
 };
@@ -85,20 +85,47 @@ pub fn may_get(index: &Index, device: DeviceId, parcel: Option<&Parcel>) -> Resu
     Err(Failure::new(FailureKind::TooOld, why).into())
 }
 
-pub fn may_get_a_goal(
+pub fn can_run_goal_command(
     index: &Index,
     device: DeviceId,
     content: &[Block],
     sender: Option<&Sender>,
-) -> Result<()> {
-    let info = index.workers.get(&device);
-    let is_a_goal = sender.is_none() && goal::set_by(content).is_some();
-    if !is_a_goal || info.is_none_or(|info| info.threads.keeps_goals) {
+) -> std::result::Result<(), Failure> {
+    let command = goal::command_in(content).filter(|_| sender.is_none());
+    let can = index.workers.get(&device).map(|info| &info.threads);
+    let (is_able, what) = match command {
+        None => return Ok(()),
+        Some(GoalCommand::Empty) => return Err(ThreadRefuses::GoalIsMissing.into()),
+        Some(GoalCommand::Set(_)) => (
+            can.is_none_or(|can| can.keeps_goals),
+            "keep a goal".to_owned(),
+        ),
+        Some(GoalCommand::Act(action)) => (
+            can.is_none_or(|can| can.runs_goal_actions),
+            format!("{} a goal this way", action.word()),
+        ),
+    };
+    if is_able {
         return Ok(());
     }
     let name = index.state.device_name(device);
-    let why = format!("{name} needs an update before it can keep a goal");
-    Err(Failure::new(FailureKind::TooOld, why).into())
+    let why = format!("{name} needs an update before it can {what}");
+    Err(Failure::new(FailureKind::Other, why))
+}
+
+fn can_act_on_goal(
+    index: &Index,
+    thread: ThreadId,
+    content: &[Block],
+    sender: Option<&Sender>,
+) -> std::result::Result<(), Failure> {
+    let action = goal_action(content, sender.is_none())?;
+    let listed = index.threads.get(&thread);
+    let is_archived = listed.is_some_and(|its| its.summary.archived.is_some());
+    match action.filter(|_| is_archived) {
+        Some(action) => Err(ThreadRefuses::NoGoalTo(action).into()),
+        None => Ok(()),
+    }
 }
 
 pub fn long_enough_for(parcel: Option<&Parcel>) -> Duration {
@@ -338,7 +365,8 @@ fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>)
     is_up_to_date(&view.index().state, to)?;
     may_go_on(&view, thread)?;
     may_get(view.index(), to, parcel)?;
-    may_get_a_goal(view.index(), to, &sent.content, sent.from.as_ref())?;
+    can_run_goal_command(view.index(), to, &sent.content, sent.from.as_ref())?;
+    can_act_on_goal(view.index(), thread, &sent.content, sent.from.as_ref())?;
     let is_away = !view.has_said_hello(to);
     if parcel.is_some() && is_away && !is_restarting(&view, to) {
         let name = view.index().state.device_name(to);
@@ -582,7 +610,17 @@ pub async fn leave_edit(gateway: Gateway, caller: Caller, asked: LeaveEdit) -> R
 
 pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) -> Result<()> {
     let (SendPaused { thread, message }, by) = (asked, caller.device());
-    gateway.with(|core| may_go_on(&core.view(), thread))?;
+    gateway.with(|core| {
+        let view = core.view();
+        may_go_on(&view, thread)?;
+        match threads::held(&view, thread, message) {
+            Some(its) => {
+                can_act_on_goal(view.index(), thread, &its.content, its.from.as_ref())?;
+                Ok(())
+            }
+            None => Ok::<_, GatewayError>(()),
+        }
+    })?;
     let change = |step: &mut Step| threads::send_paused(step, thread, message, by);
     if changes_held(&gateway, &caller, &asked, message, true, change)?.is_some() {
         return Ok(());
@@ -594,6 +632,7 @@ pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) ->
 pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) -> Result<()> {
     let (thread, message, by) = (asked.thread, asked.message, caller.device());
     let content = asked.content.clone();
+    may_be_said(&content, true).map_err(Failure::from)?;
     gateway.with(|core| {
         let view = core.view();
         let index = view.index();
@@ -601,7 +640,7 @@ pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) 
         let starts_on = || index.starting.get(&thread).and_then(|its| its.on);
         let device = runs_on.or_else(starts_on);
         device.map_or(Ok(()), |device| {
-            may_get_a_goal(index, device, &content, None)
+            can_run_goal_command(index, device, &content, None).map_err(GatewayError::from)
         })
     })?;
     let change = |step: &mut Step| threads::edit(step, thread, message, content, by);

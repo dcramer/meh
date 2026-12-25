@@ -549,6 +549,9 @@ fn a_draft_thats_a_goal_goes_as_one_also_after_a_crash_and_only_once() {
     sends(&mut drafts, &of, "All tests pass", &[], true);
     assert!(!drafts.is_goal(&of));
     assert!(drafts.would_set_a_goal(&of, "/goal All tests pass"));
+    for text in ["/goal", "/goal clear"] {
+        assert!(drafts.would_set_a_goal(&of, text), "it's never an answer");
+    }
     assert!(!drafts.would_set_a_goal(&of, "All tests pass"));
 }
 

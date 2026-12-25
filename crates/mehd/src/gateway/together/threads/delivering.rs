@@ -1,6 +1,6 @@
 use super::{
     reported::asks_again,
-    sending::{GIVES_UP_AFTER, hears_once, is_restarting, knows_edits},
+    sending::{GIVES_UP_AFTER, can_run_goal_command, hears_once, is_restarting, knows_edits},
     starting::{can_start, starts_it},
 };
 use crate::{
@@ -155,8 +155,11 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
     let is_older = |archived_at_ms| its.at_ms <= archived_at_ms;
     let was_archived_since =
         summary.archived.is_some() && summary.archived_at_ms.is_none_or(is_older);
+    let can_run =
+        |its: &HeldMessage| can_run_goal_command(view.index(), on, &its.content, its.from.as_ref());
     let attached = match threads::attached(&view, &its) {
         _ if its.from.is_some() && was_archived_since => Err(NotSent::Archived),
+        Some(_) if let Err(why) = can_run(&its) => Err(NotSent::Refused(why.words)),
         Some(attached) => Ok(attached),
         None => Err(cant_be_read()),
     };

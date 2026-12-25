@@ -1,10 +1,12 @@
 use crate::{
+    command,
     content::{Block, texts},
     id::MessageId,
 };
 use serde::{Deserialize, Serialize};
 
-pub const COMMAND: &str = "/goal";
+pub const COMMAND_NAME: &str = "goal";
+const COMMAND: &str = "/goal";
 const NAME: usize = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,13 +93,55 @@ impl Stuck {
 }
 
 fn after_the_command(text: &str) -> Option<&str> {
-    let rest = text.trim_start().strip_prefix(COMMAND)?;
-    let is_a_word = rest.is_empty() || rest.starts_with(char::is_whitespace);
-    is_a_word.then(|| rest.trim())
+    let (name, argument) = command::split(text)?;
+    (name == COMMAND_NAME).then(|| argument.trim_end())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoalAction {
+    Clear,
+    Resume,
+}
+
+impl GoalAction {
+    pub const ALL: [Self; 2] = [Self::Clear, Self::Resume];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Resume => "resume",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoalCommand<'a> {
+    Set(&'a str),
+    Act(GoalAction),
+    Empty,
+}
+
+pub fn command_in(content: &[Block]) -> Option<GoalCommand<'_>> {
+    let argument = after_the_command(texts(content).next()?)?;
+    let action = GoalAction::ALL
+        .into_iter()
+        .find(|its| its.word() == argument);
+    Some(match action {
+        Some(action) => GoalCommand::Act(action),
+        None if argument.is_empty() => GoalCommand::Empty,
+        None => GoalCommand::Set(argument),
+    })
+}
+
+pub fn is_command(text: &str) -> bool {
+    after_the_command(text).is_some()
 }
 
 pub fn set_by(content: &[Block]) -> Option<&str> {
-    after_the_command(texts(content).next()?).filter(|goal| !goal.is_empty())
+    match command_in(content)? {
+        GoalCommand::Set(goal) => Some(goal),
+        GoalCommand::Act(_) | GoalCommand::Empty => None,
+    }
 }
 
 pub fn in_words(text: &str) -> &str {
@@ -147,6 +191,25 @@ mod tests {
         ] {
             assert_eq!(set(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn an_action_is_only_the_whole_argument() {
+        let read = |text: &str| format!("{:?}", command_in(&[Block::text(text)]));
+        for (text, expected) in [
+            ("/goal clear", "Some(Act(Clear))"),
+            ("/goal  resume\n", "Some(Act(Resume))"),
+            (
+                "/goal clear the backlog",
+                "Some(Set(\"clear the backlog\"))",
+            ),
+            ("/goal Clear", "Some(Set(\"Clear\"))"),
+            ("/goal", "Some(Empty)"),
+            ("clear", "None"),
+        ] {
+            assert_eq!(read(text), expected, "{text}");
+        }
+        assert_eq!(set_by(&[Block::text("/goal clear")]), None);
     }
 
     #[test]

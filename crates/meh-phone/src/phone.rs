@@ -1698,21 +1698,13 @@ impl Actor {
                 text,
                 cursor,
             } => {
-                let index = &self.board.index;
-                let (of, worker) = match (thread, project) {
-                    (Some(thread), _) => {
-                        let worker = index.threads.get(&thread).map(|listed| listed.worker);
-                        (Some(Whose::Thread { thread }), worker)
-                    }
-                    (None, Some(project)) => {
-                        let start = self.starting.in_project(index, project);
-                        (start.whose_skills(project), start.worker(index, project))
-                    }
-                    (None, None) => (None, None),
+                let new = |project| {
+                    let start = self.starting.in_project(&self.board.index, project);
+                    start.whose_skills(project)
                 };
-                let commands = compose::commands(index, worker, thread);
-                let board = &self.board;
-                let menu = skills::read(&mut self.offers, board, of, &commands, &text, cursor);
+                let thread = thread.map(|thread| Whose::Thread { thread });
+                let of = thread.or_else(|| project.and_then(new));
+                let menu = skills::read(&mut self.offers, &self.board, of, &text, cursor);
                 return self.reply(id, Ok(menu));
             }
             Ask::ReviewSkill { skill } => {
@@ -2381,7 +2373,9 @@ impl Actor {
         let listed = self.board.index.threads.get(&thread);
         let asks = listed.is_some_and(|listed| listed.summary.question.is_some());
         let of = Of::Thread(thread);
-        if files.is_empty() && asks && !self.board.drafts().would_set_a_goal(&of, text) {
+        let is_command = self.board.drafts().would_set_a_goal(&of, text)
+            || self.offers.names_a_command(&Whose::Thread { thread }, text);
+        if files.is_empty() && asks && !is_command {
             let replied = self.page.reply(&self.board, text);
             self.you.is_written_in(thread);
             return self.reply(id, replied.map(|()| json!({"answered": true})));
