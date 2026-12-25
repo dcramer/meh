@@ -10,6 +10,7 @@ export type Send = (call: Call) => void;
 
 const COPIED_MS = 1500;
 const DIGITS_IN_INDENT = 2;
+const AS_WIDE_AS_TWO = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 
 export interface Folds {
   key: string;
@@ -120,11 +121,18 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way): HTMLElement 
           }),
         );
       const table = el("table", {}, el("thead", {}, row("th", block.head)));
+      const columns = block.head.map((_, i) => [block.head, ...block.rows].map((cells) => lettersOf(cells[i]!)));
+      table.style.setProperty("--columns", String(columns.length));
+      table.style.setProperty("--longest-words", String(columns.reduce((all, cells) => all + Math.max(...cells.map(longestWord)), 0)));
+      table.querySelectorAll("th").forEach((th, i) => th.style.setProperty("--letters", String(Math.max(...columns[i]!.map((cell) => cell.replace(AS_WIDE_AS_TWO, "xx").length)))));
       table.append(el("tbody", {}, ...block.rows.map((cells) => row("td", cells))));
       return el("div", { class: "wide" }, table);
     }
   }
 }
+
+const lettersOf = (nodes: Inline[]): string => nodes.map((node) => ("text" in node ? node.text : "of" in node ? lettersOf(node.of) : "\n")).join("");
+const longestWord = (text: string) => Math.max(...text.replace(AS_WIDE_AS_TWO, " xx ").split(/[\s-]/).map((word) => word.length));
 
 const openers = new WeakMap<Element, () => void>();
 

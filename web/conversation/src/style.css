@@ -300,10 +300,13 @@ strong { font-weight: 600; color: var(--text); }
 .md hr { width: 100%; border: 0; height: 1px; background: var(--line); margin: 8px 0; }
 
 .wide { overflow-x: auto; max-width: 100%; overflow-wrap: break-word; }
+.entry:not(.you) .md .wide, .asks .wide { container-type: inline-size; }
 table { border-collapse: collapse; font-size: var(--control); line-height: 20px; font-variant-numeric: tabular-nums; }
 th, td { padding: 5px 20px 5px 0; text-align: left; vertical-align: top; }
 [dir="rtl"] > table :is(th, td) { padding: 5px 0 5px 20px; text-align: right; }
 th { font-weight: 600; color: var(--quiet); }
+.wide > table { --needs: calc(var(--longest-words) * 0.52em + var(--columns) * 20px); }
+.wide th { min-width: clamp(0px, (var(--needs) - 100cqw) * 1000, min(var(--letters) * 0.6em, 14em) + 20px); }
 .number { text-align: right; }
 .more { padding: 6px 0 4px; font-size: 12px; color: var(--quiet); }
 

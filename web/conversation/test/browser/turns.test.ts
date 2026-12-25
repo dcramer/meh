@@ -1754,7 +1754,7 @@ test("a list's indent has room for its longest number", async () => {
 });
 
 test("Arabic goes from right to left around code, and beside English that doesn't", async () => {
-  const { tab } = await host.open("finished", { width: 1000, edit: says("شغّل `cargo test` الآن.\n\nRun `it` نعم.\n\n- أولا `a`\n  ```\n  code\n  ```\n- English `b`\n\n- One\n- نعم `c`") });
+  const { tab } = await host.open("finished", { width: 1000, edit: says("شغّل `cargo test` الآن.\n\nRun `it` نعم.\n\n- أولا `a`\n  ```\n  code\n  ```\n- English `b`\n\nThen `it`.\n\n- One `d`\n- نعم `c`") });
   const [column, ...found] = await tab.run<{ left: number; right: number; code: number; words: number }[]>(`
     const box = (node) => { const { left, right } = node.getBoundingClientRect(); return { left, right }; };
     const md = [...document.querySelectorAll('.agent .md')].at(-1);
@@ -1766,7 +1766,7 @@ test("Arabic goes from right to left around code, and beside English that doesn'
       return { ...box(p), code: code.left, words: range.getBoundingClientRect().left };
     })];
   `);
-  const [arabic, english, inArabic, englishInArabic, inEnglish] = found;
+  const [arabic, english, inArabic, englishInArabic, , , inEnglish] = found;
   assert.equal(arabic!.right, column!.right);
   assert.equal(english!.left, column!.left);
   assert.ok(arabic!.code < arabic!.words && english!.code > english!.words, "code comes after the words before it");
@@ -1775,6 +1775,27 @@ test("Arabic goes from right to left around code, and beside English that doesn'
   assert.equal(inEnglish!.left, column!.left + 22);
   assert.ok(inEnglish!.words < column!.left + 200, "beside its bullet");
   assert.ok(await tab.run<number>("return document.querySelector('.agent .md li .codebox').clientWidth") > 600);
+});
+
+test("a table that has to scroll leaves its columns room, and one that fits doesn't scroll", async () => {
+  const wide = "| File | What it does | Who asked | When | Checked by |\n|---|---|---|---|---|\n| `crates/meh-app/src/conversation/view.rs` | Draws the page | Mia Berg | last week | nobody yet |";
+  const fits = "| Name | What it does |\n|---|---|\n| view | Draws the page, and everything that is in it, from what the gateway says about the thread |";
+  const chinese = "| 名称 | 说明 |\n|---|---|\n| 视图 | 根据网关提供的内容绘制整个页面以及其中的所有元素并保持不动 |";
+  const { tab } = await host.open("finished", { platform: "mobile", width: 390, edit: says([wide, fits, chinese].join("\n\n")) });
+  const tables = () => tab.run<{ scrolls: boolean; lines: number[] }[]>(`
+    return [...document.querySelectorAll('.agent .wide')].map((box) => ({
+      scrolls: box.scrollWidth > box.clientWidth,
+      lines: [...box.querySelectorAll('td')].map((cell) => Math.round((cell.clientHeight - 10) / 20)),
+    }));
+  `);
+  const [scrolling, fitting, inChinese] = await tables();
+  assert.ok(scrolling!.scrolls && !fitting!.scrolls && !inChinese!.scrolls);
+  const range = await tab.run<number>(`const range = document.createRange(); return Math.max(...[...document.querySelector('.agent .wide').querySelectorAll('td + td')].map((cell) => { range.selectNodeContents(cell); return range.getBoundingClientRect().height; }))`);
+  assert.ok(range < 30, `${range} high: a short cell is on one line`);
+  assert.ok(Math.max(...fitting!.lines) > 1);
+  await tab.size(1000, 900);
+  await tab.run(atRest);
+  assert.deepEqual((await tables()).map(({ scrolls }) => scrolls), [false, false, false]);
 });
 
 test("a long message of yours is cut", async () => {
@@ -1807,6 +1828,33 @@ test("a long message of yours is cut between two lines, at every width", async (
     assert.deepEqual(halfIn, [], `${width} wide`);
     assert.ok(shown > 240 && shown <= 289, `${shown} at ${width} wide`);
   }
+});
+
+test("your bubble is as wide as its longest line, whichever way it goes, or as a table in it", async () => {
+  const empty = async (text: string) => {
+    const { tab } = await host.open("finished", { width: 900, edit: ({ events }) => {
+      const event = events.find((one) => one.kind === "user_message") as { content: { text: string }[] };
+      event.content[0]!.text = text;
+    } });
+    return tab.run<number>(`
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('.you .words p'));
+      const parts = [...range.getClientRects()];
+      return document.querySelector('.you .words').clientWidth - Math.max(...parts.map(({ right }) => right)) + Math.min(...parts.map(({ left }) => left));
+    `);
+  };
+  const [english, hebrew] = [await empty("Please run the checks again and tell me what they say. ".repeat(2)), await empty("נא להריץ שוב את הבדיקות ולספר לי מה הן אומרות עכשיו ".repeat(2))];
+  assert.ok(Math.abs(english) < 2 && Math.abs(hebrew) < 2, `${english} and ${hebrew} left over`);
+
+  const { tab } = await host.open("everything", { platform: "mobile", width: 390, edit: ({ events }) => {
+    const asked = events.find((one) => one.kind === "asked") as { question: string };
+    asked.question = "Which one?\n\n| Name | Took |\n|---|---|\n| the first of them | 12 s |";
+    const answered = events.find((one) => one.kind === "answered") as { answer: string };
+    answered.answer = "Yes";
+  } });
+  await tab.run(`[...document.querySelectorAll('.you .asked button')].forEach((more) => more.click()); ${atRest}`);
+  const [box, table] = await tab.run<number[]>("const wide = document.querySelector('.you .wide'); return [wide.clientWidth, wide.scrollWidth]");
+  assert.ok(box! >= table! && box! > 120, `${table} in ${box}`);
 });
 
 test("a right-click on a message copies all of it, and says when it came", async () => {
