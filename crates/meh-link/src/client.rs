@@ -437,7 +437,7 @@ fn template(path: &str) -> String {
         out.push('/');
         match above {
             "skills" => out.push_str("{sum}"),
-            "screens" => out.push_str("{to}"),
+            "screens" | "streams" => out.push_str("{to}"),
             "git" => out.push_str("{owner}"),
             _ if out.ends_with("/git/{owner}/") => out.push_str("{repository}"),
             _ => out.push_str(part),
@@ -1125,10 +1125,11 @@ mod tests {
     }
 
     #[test]
-    fn a_route_never_says_which_repository_it_was() {
+    fn a_route_never_says_which_one_it_was() {
         for (path, route) in [
             ("/link/git/acme/api", "/link/git/{owner}/{repository}"),
             ("/link/skills/6f96dca9", "/link/skills/{sum}"),
+            ("/link/streams/6f96dca9", "/link/streams/{to}"),
             ("/link/orders?as=1", "/link/orders"),
         ] {
             assert_eq!(template(path), route);
