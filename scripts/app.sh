@@ -121,7 +121,6 @@ built=${CARGO_TARGET_DIR:-target}/$([ -n "$release" ] && echo release || echo de
 program=$built/meh-app
 mehd_too=''
 [ "$command" = run ] || mehd_too='-p mehd'
-# shellcheck disable=SC2086
 cargo build --locked $release -p meh-app $mehd_too
 if [ -n "$release" ]; then
   rm -rf "$built/speech"

@@ -39,7 +39,6 @@ case "$(uname -s)" in
       if [ -n "$need" ]; then
         lacks "packages:$need"
         get sudo apt-get update
-        # shellcheck disable=SC2086
         get sudo apt-get install -y --no-install-recommends $need
       else
         ok 'packages'

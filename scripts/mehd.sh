@@ -64,9 +64,7 @@ if [ "$system" != Darwin ]; then
   export SDKROOT
 fi
 . scripts/oldest-macos.sh
-# shellcheck disable=SC2086
 [ -z "$with_xcode" ] || cargo build --locked $release -p mehd $with_xcode
-# shellcheck disable=SC2086
 [ -z "$with_zig" ] || cargo zigbuild --locked $release -p mehd $with_zig
 
 most=$(sed -n 's/^pub const MOST: u64 = \(.*\);$/\1/p' crates/meh-link/src/build.rs)
@@ -77,7 +75,6 @@ names_too=--names-too
 mkdir -p "$to"
 for kind in $kinds; do
   built=${CARGO_TARGET_DIR:-target}/$(target_of "$kind")/$([ -n "$release" ] && echo release || echo debug)/mehd
-  # shellcheck disable=SC2086
   scripts/symbols.sh $names_too "$built" "$to/mehd-$kind"
   case "$kind" in
     darwin-*)

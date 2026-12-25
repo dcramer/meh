@@ -58,7 +58,7 @@ message: No code comments. Say it with names, types and tests, and put why in th
 rule:
   kind: comment
   not:
-    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+    regex: '^#!'
 ---
 id: no-comments-yaml
 language: yaml
