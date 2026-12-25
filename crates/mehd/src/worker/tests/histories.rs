@@ -150,8 +150,11 @@ impl History {
                 (script.reads_late, script.begins_by_itself) = (true, true);
             }
             "mute" => script().cant_say = true,
-            "gasp" => self.fake.dies_reading(true),
-            "swallow" => self.fake.dies_reading(false),
+            "gasp" | "swallow" => {
+                if self.has_agent() {
+                    self.fake.dies_reading(step == "gasp");
+                }
+            }
             "compact" => {
                 if self.has_agent() && self.runs() {
                     self.fake.compacts();

@@ -43,6 +43,8 @@ struct Told {
     apps_before: BTreeSet<String>,
     only_an_old_session_heard: BTreeSet<String>,
     waits: Vec<Wait>,
+    ended: Vec<Wait>,
+    kept_in_mind: BTreeSet<String>,
     holds: Option<Holds>,
     began_by_itself: bool,
 }
@@ -200,12 +202,14 @@ impl Told {
             || self.answers.iter().any(|it| it == word)
             || self.app.as_deref() == Some(word)
             || self.apps_before.contains(word)
+            || self.kept_in_mind.contains(word)
             || self.only_an_old_session_heard.contains(word)
     }
 
     fn forget_what_isnt_in_the_past(&mut self, heard: &[String]) {
         let is_heard = |word: &str| heard.iter().any(|told| words(told).any(|it| it == word));
-        let told = self.others.iter().chain(&self.app);
+        let told = self.others.iter().chain(&self.kept_in_mind);
+        let told = told.chain(&self.app);
         let told: Vec<_> = told.filter(|word| is_heard(word)).cloned().collect();
         self.only_an_old_session_heard.extend(told);
     }
@@ -245,7 +249,9 @@ impl Told {
             ("answers", self.answers.iter().map(String::as_str).collect()),
         ];
         for (what, said) in lists {
-            let may_lack = |word: &&str| self.only_an_old_session_heard.contains(*word);
+            let may_lack = |word: &&str| {
+                self.only_an_old_session_heard.contains(*word) || self.kept_in_mind.contains(*word)
+            };
             let is_at_once = |word: &str| what == "answers" && at_once.contains(&word);
             let its = read.iter().filter(|word| said.contains(word)).copied();
             let its: Vec<_> = its.filter(|word| !may_lack(word)).collect();
@@ -258,6 +264,14 @@ impl Told {
             }
             if is_over && its.len() < said.len() {
                 return Err(format!("of the {what} {said:?} only {its:?} came"));
+            }
+        }
+        let kept = self.kept_in_mind.iter().filter(|word| {
+            self.others.contains(word) && !self.only_an_old_session_heard.contains(*word)
+        });
+        for word in kept {
+            if is_over && !read.contains(&word.as_str()) {
+                return Err(format!("{word} never came"));
             }
         }
         let app = self
@@ -476,18 +490,22 @@ impl Story {
                 }
             }
             "end" => {
-                let Some(wait) = self.told.waits.first().cloned() else {
+                if !self.told.waits.is_empty() {
+                    let mut wait = self.told.waits.remove(0);
+                    wait.text.push('z');
+                    self.told.ended.push(wait);
+                }
+                if self.told.ended.is_empty() {
                     return;
-                };
-                let word = format!("{}z", wait.text);
-                let over = over(&[Wait {
-                    text: word.clone(),
-                    ..wait
-                }]);
-                let ended = worker.know(thread, over).await;
-                if ended.is_ok() {
-                    self.told.waits.remove(0);
-                    self.told.others.push(word);
+                }
+                let told = worker.know(thread, over(&self.told.ended)).await;
+                let words = self.told.ended.iter().map(|wait| wait.text.clone());
+                match told {
+                    Ok(()) => {
+                        self.told.others.extend(words);
+                        self.told.ended.clear();
+                    }
+                    Err(_) => self.told.kept_in_mind.extend(words),
                 }
             }
             "app" => {
@@ -518,6 +536,7 @@ impl Story {
                 ends_it = worker.archive(thread, Archived::ByHand).await.is_ok();
                 if ends_it {
                     self.told.waits.clear();
+                    self.told.ended.clear();
                     self.told.holds.get_or_insert(Holds::ForAnyone);
                 }
             }
@@ -873,18 +892,40 @@ no_story_at_commit! {
     no_story_seed_12 => 12,
 }
 
-#[tokio::test(start_paused = true)]
-async fn no_story_loses_repeats_or_reorders_what_an_agent_is_told_wherever_mehd_stops() {
+fn in_its_own_time<T>(plays: impl Future<Output = T>) -> T {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let runtime = runtime.enable_all().start_paused(true).build().unwrap();
+    runtime.block_on(plays)
+}
+
+fn play_at_once(seeds: &[u64]) {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let share = seeds.len().div_ceil((cores / 4).max(1));
+    std::thread::scope(|scope| {
+        for seeds in seeds.chunks(share) {
+            scope.spawn(move || {
+                seeds
+                    .iter()
+                    .for_each(|seed| in_its_own_time(play_seed(*seed)))
+            });
+        }
+    });
+}
+
+#[test]
+fn no_story_loses_repeats_or_reorders_what_an_agent_is_told_wherever_mehd_stops() {
     let Ok(asked) = std::env::var("STORIES") else {
         return;
     };
-    if asked.starts_with(|c: char| c.is_ascii_alphabetic()) {
-        let played = plays_as_written(&asked).await;
-        return played.unwrap_or_else(|why| panic!("{why}"));
-    }
-    let (first, last) = asked.split_once('-').unwrap_or((&asked, &asked));
-    let (first, last): (u64, u64) = (first.parse().unwrap(), last.parse().unwrap());
-    for seed in first..=last {
-        play_seed(seed).await;
-    }
+    let (first, last) = match asked.as_str() {
+        story if story.starts_with(|c: char| c.is_ascii_alphabetic()) => {
+            let played = in_its_own_time(plays_as_written(story));
+            return played.unwrap_or_else(|why| panic!("{why}"));
+        }
+        seeds => {
+            let (first, last) = seeds.split_once('-').unwrap_or((seeds, seeds));
+            (first.parse().unwrap(), last.parse().unwrap())
+        }
+    };
+    play_at_once(&(first..=last).collect::<Vec<_>>());
 }

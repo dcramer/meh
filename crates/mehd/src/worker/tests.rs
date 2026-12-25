@@ -464,14 +464,19 @@ impl RunnerSession for FakeSession {
         }
         let mut script = self.0.lock().unwrap();
         let had = script.unread.len();
-        if !script.gives_nothing_back {
+        let gives_nothing_back = script.gives_nothing_back || script.say.is_none();
+        if !gives_nothing_back {
             script.unread.retain(|read| read.handover != handover);
         }
         let given = match script.unread.len() < had {
-            _ if script.gives_nothing_back => GivenBack::CantSay,
+            _ if gives_nothing_back => GivenBack::CantSay,
             true => GivenBack::Back,
             false => GivenBack::Read,
         };
+        drop(script);
+        if given == GivenBack::Back {
+            self.durable(DurableOutput::Dropped(handover.to_owned()));
+        }
         Box::pin(async move { Ok(given) })
     }
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome> {
