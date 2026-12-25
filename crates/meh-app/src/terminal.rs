@@ -220,7 +220,7 @@ impl Terminal {
 
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        match clipboard_key(keystroke) {
+        match clipboard_key(keystroke, OS) {
             Some(ClipboardKey::Copy) => {
                 if let Some(text) = self.term.selection_to_string() {
                     #[expect(clippy::disallowed_methods, reason = "the text is still selected")]
@@ -414,13 +414,23 @@ enum ClipboardKey {
     Paste,
 }
 
-fn clipboard_key(keystroke: &Keystroke) -> Option<ClipboardKey> {
-    let is_mac = cfg!(target_os = "macos");
+fn composed<'a>(keystroke: &'a Keystroke, system: &str) -> Option<&'a String> {
+    let Modifiers { control, alt, .. } = keystroke.modifiers;
+    let composes = match system {
+        "macos" => alt,
+        "windows" => alt && control,
+        _ => false,
+    };
+    keystroke.key_char.as_ref().filter(|_| composes)
+}
+
+fn clipboard_key(keystroke: &Keystroke, system: &str) -> Option<ClipboardKey> {
+    let is_mac = system == "macos";
     let held = keystroke.modifiers;
     let with_letter = if is_mac {
         held.platform
     } else {
-        held.control && held.shift
+        held.control && held.shift && composed(keystroke, system).is_none()
     };
     match keystroke.key.as_str() {
         "c" if with_letter => Some(ClipboardKey::Copy),
@@ -495,8 +505,7 @@ fn encode(keystroke: &Keystroke, mode: TermMode, system: &str) -> Option<Vec<u8>
             escaped(text.into_bytes())
         });
     }
-    let is_composed = system == "macos" && alt;
-    if let Some(typed) = keystroke.key_char.as_ref().filter(|_| is_composed) {
+    if let Some(typed) = composed(keystroke, system) {
         return Some(typed.clone().into_bytes());
     }
     if control {
@@ -752,6 +761,22 @@ mod tests {
         assert_eq!(composes("alt-b", "b", "windows"), "\x1bb");
     }
 
+    #[test]
+    fn altgr_types_its_character_on_windows() {
+        assert_eq!(composes("ctrl-alt-q", "@", "windows"), "@");
+        assert_eq!(composes("ctrl-alt-7", "{", "windows"), "{");
+        assert_eq!(composes("ctrl-alt-c", "c", "linux"), "\x1b\x03");
+
+        let mut keystroke = Keystroke::parse("ctrl-alt-shift-c").unwrap();
+        assert_eq!(
+            clipboard_key(&keystroke, "windows"),
+            Some(ClipboardKey::Copy)
+        );
+        keystroke.key_char = Some("Ć".to_owned());
+        assert_eq!(clipboard_key(&keystroke, "windows"), None);
+        assert_eq!(clipboard_key(&keystroke, "linux"), Some(ClipboardKey::Copy));
+    }
+
     fn printed(text: &str) -> Term<Asked> {
         let dims = Dims {
             rows: 4,
@@ -826,7 +851,7 @@ mod tests {
 
     #[test]
     fn it_copies_and_pastes_as_this_system_does() {
-        let is = |key| clipboard_key(&Keystroke::parse(key).unwrap());
+        let is = |key| clipboard_key(&Keystroke::parse(key).unwrap(), OS);
         let (copies, pastes, neither) = if cfg!(target_os = "macos") {
             (vec!["cmd-c"], vec!["cmd-v"], ["ctrl-c", "shift-insert"])
         } else {
