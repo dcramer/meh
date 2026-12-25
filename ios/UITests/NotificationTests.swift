@@ -5,7 +5,7 @@ final class NotificationTests: PhoneTests {
     private let home = Phone.system
 
     override func tearDown() async throws {
-        XCUIDevice.shared.press(.home)
+        pressHome()
     }
 
     func testTappingOneShowsItsThread() {
@@ -141,8 +141,12 @@ final class NotificationTests: PhoneTests {
         return its
     }
 
+    private func pressHome() {
+        if XCUIDevice.shared.hinge == nil { XCUIDevice.shared.press(.home) } else { home.activate() }
+    }
+
     private func goHome(from phone: Phone) {
-        XCUIDevice.shared.press(.home)
+        pressHome()
         Phone.comes("the app never left the screen") { phone.app.state != .runningForeground }
     }
 

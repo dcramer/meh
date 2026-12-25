@@ -49,7 +49,12 @@ final class Phone {
             app.launchArguments += ["-MehPair", invitation]
         }
         app.launch()
-        if paired { see(named(first), first) }
+        guard paired else { return }
+        if XCUIDevice.shared.hinge != nil {
+            Self.comes("never saw \(first), nor a thread it's behind") { self.named(first).exists || self.named("Threads").exists }
+            if !named(first).exists { tap("Threads") }
+        }
+        see(named(first), first)
     }
 
     var device: String { Self.isPad ? "iPad" : "phone" }
