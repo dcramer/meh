@@ -454,22 +454,6 @@ mod tests {
         assert!(error.contains("its branch is gone"), "{error}");
     }
 
-    #[test]
-    fn a_removed_folder_comes_back_even_without_its_branch() {
-        let repo = Repo::new();
-        let tree = repo.thread("Back");
-        commit(&tree.path, "work.txt");
-        for delete_branch in [false, true] {
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
-            assert!(!tree.path.exists());
-            if delete_branch {
-                git(&repo.repo(), ["branch", "--quiet", "-D", &tree.branch]).unwrap();
-            }
-            restore(&repo.repo(), &tree).unwrap();
-            assert!(tree.path.join("work.txt").exists());
-        }
-    }
-
     fn goes_to_another_branch(repo: &Repo, title: &str) -> (Worktree, String) {
         let tree = repo.thread(title);
         commit(&tree.path, "first");

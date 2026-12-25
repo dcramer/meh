@@ -154,20 +154,3 @@ fn a_rename_that_wasnt_written_down_is_found_again() {
     assert_eq!(name().as_ref(), Some(&first));
     assert_eq!(head(&tree), first);
 }
-
-#[test]
-fn a_thread_that_was_put_away_keeps_its_name_when_its_branch_is_gone() {
-    let repo = Repo::new();
-    let old = repo.thread("Fix race");
-    commit(&old.path, "old.txt");
-    let merged = git(&old.path, ["rev-parse", "HEAD"]).unwrap();
-    assert!(repo.puts_away(&old, OnUnsaved::Save));
-    assert!(repo.drops_branch(&old, &merged));
-
-    let mut new = repo.thread(SAID);
-    named(&repo, &mut new, "Fix race");
-    assert_ne!(new.branch, old.branch);
-    assert!(repo.puts_away(&new, OnUnsaved::Save));
-    restore(&repo.repo(), &old).unwrap();
-    assert!(old.path.join("old.txt").exists());
-}

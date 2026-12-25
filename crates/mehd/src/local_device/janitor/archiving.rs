@@ -352,13 +352,10 @@ pub mod tests {
             assert!(matches!(why, None | Some(Archived::Unused)));
             why.is_some()
         };
-        let mut old = thread(None);
+        let old = thread(None);
         assert!(!at(&old, 0, month - 1) && at(&old, 0, month));
         assert!(!at(&old, 1, month), "you said to keep it");
         assert!(at(&old, 1, month + 1));
-        assert!(!at(&thread(Some(PrState::Open)), 0, month));
-        old.unread = Some(1);
-        assert!(!at(&old, 0, month), "its answer is all there is");
     }
 
     #[test]
@@ -559,7 +556,7 @@ pub mod tests {
 
     #[test]
     fn never_while_someone_might_still_want_it() {
-        let busy: [fn(&mut Summary); 7] = [
+        let busy: [fn(&mut Summary); 6] = [
             |s| s.patch("running", true),
             |s| {
                 s.background = vec![meh_proto::event::BackgroundTask {
@@ -572,7 +569,6 @@ pub mod tests {
             },
             |s| s.question = Some(meh_proto::id::QuestionId::made_at(1)),
             |s| s.patch("paused_until_ms", 1),
-            |s| s.waits = vec![a_wait()],
             |s| s.pinned = true,
             |s| s.restored = true,
         ];

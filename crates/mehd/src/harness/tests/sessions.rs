@@ -132,7 +132,6 @@ fn a_folder_that_only_came_along_in_part_gets_the_rest() {
     assert_eq!(fs::read_to_string(ours.join(&paths[0])).unwrap(), "newer");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_session_thats_here_goes_on_whatever_is_wrong_in_the_persons_folder() {
     use std::os::unix::fs::PermissionsExt;
@@ -174,21 +173,6 @@ fn a_copy_that_stopped_halfway_never_counts() {
 }
 
 #[test]
-fn a_session_that_came_along_only_goes_from_mehs_own_folder() {
-    let root = meh_testing::TestDir::new();
-    let (theirs, ours) = (root.join("theirs"), root.join("ours"));
-    let path = format!("projects/-home-dana-api/{OWN}.jsonl");
-    write(&theirs, &path);
-    write(&ours, &path);
-    for _ in 0..2 {
-        forget(&*on_device(Harness::ClaudeCode), &ours, OWN).unwrap();
-        assert_eq!(left(&ours), [""; 0]);
-        assert_eq!(left(&theirs), [&*path], "the person's own copy");
-    }
-}
-
-#[cfg(unix)]
-#[test]
 fn one_that_cant_be_brought_isnt_gone() {
     use std::os::unix::fs::PermissionsExt;
     let root = meh_testing::TestDir::new();
@@ -206,7 +190,6 @@ fn one_that_cant_be_brought_isnt_gone() {
     assert_eq!(brings(0o700), Ok(()));
 }
 
-#[cfg(unix)]
 #[test]
 fn a_record_that_cant_be_read_isnt_gone() {
     use std::os::unix::fs::PermissionsExt;

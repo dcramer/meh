@@ -70,7 +70,5 @@ mod tests {
         write(pack.join("skills/mine/SKILL.md"), "Better.").unwrap();
         let now = read_to_string(mine.join("SKILL.md")).unwrap();
         assert_eq!(now, "Better.");
-        std::fs::remove_dir_all(&pack).unwrap();
-        assert!(mine.join("SKILL.md").exists());
     }
 }

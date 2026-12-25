@@ -138,23 +138,16 @@ pub fn folders(found: &[FoundRepository], user: &Path) -> Vec<CloneFolder> {
 mod tests {
     use super::*;
     use crate::git;
+    use meh_testing::TestDir;
 
-    struct Folder(meh_testing::TestDir);
-
-    impl Folder {
-        fn new() -> Self {
-            Self(meh_testing::TestDir::new())
+    fn repository(folder: &TestDir, name: &str, remote: &str) -> PathBuf {
+        let path = folder.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        for line in [vec!["init", "-q"], vec!["remote", "add", "origin", remote]] {
+            let git = git::command().args(line).current_dir(&path).status();
+            assert!(git.unwrap().success());
         }
-
-        fn repository(&self, name: &str, remote: &str) -> PathBuf {
-            let path = self.0.join(name);
-            std::fs::create_dir_all(&path).unwrap();
-            for line in [vec!["init", "-q"], vec!["remote", "add", "origin", remote]] {
-                let git = git::command().args(line).current_dir(&path).status();
-                assert!(git.unwrap().success());
-            }
-            path
-        }
+        path
     }
 
     #[test]
@@ -192,29 +185,26 @@ mod tests {
 
     #[test]
     fn a_clone_never_lands_on_something_else() {
-        let folder = Folder::new();
+        let folder = TestDir::new();
         let remote = "https://github.com/acme/api";
-        let guard = FolderGuard::for_home(&folder.0);
-        let spot = || spot(&guard, &folder.0, "api", remote).unwrap();
-        assert_eq!(spot(), Spot::Free(folder.0.join("api")));
-        folder.repository("api", "https://github.com/other/api");
-        assert_eq!(spot(), Spot::Free(folder.0.join("api-2")));
-        std::fs::write(folder.0.join("api-2"), "notes").unwrap();
-        assert_eq!(spot(), Spot::Free(folder.0.join("api-3")));
-        #[cfg(unix)]
-        {
-            folder.repository("Documents/there", remote);
-            let there = folder.0.join("Documents/there");
-            std::os::unix::fs::symlink(&there, folder.0.join("api-3")).unwrap();
-            assert_eq!(spot(), Spot::Free(folder.0.join("api-4")));
-            std::fs::remove_file(folder.0.join("api-3")).unwrap();
-            std::fs::create_dir(folder.0.join("api-3")).unwrap();
-            let elsewhere = format!("gitdir: {}", there.join(".git").display());
-            std::fs::write(folder.0.join("api-3/.git"), elsewhere).unwrap();
-            assert_eq!(spot(), Spot::Free(folder.0.join("api-4")));
-            std::fs::remove_dir_all(folder.0.join("api-3")).unwrap();
-        }
-        let linked = folder.repository("elsewhere/api", remote);
+        let guard = FolderGuard::for_home(&folder);
+        let spot = || spot(&guard, &folder, "api", remote).unwrap();
+        assert_eq!(spot(), Spot::Free(folder.join("api")));
+        repository(&folder, "api", "https://github.com/other/api");
+        assert_eq!(spot(), Spot::Free(folder.join("api-2")));
+        std::fs::write(folder.join("api-2"), "notes").unwrap();
+        assert_eq!(spot(), Spot::Free(folder.join("api-3")));
+        repository(&folder, "Documents/there", remote);
+        let there = folder.join("Documents/there");
+        std::os::unix::fs::symlink(&there, folder.join("api-3")).unwrap();
+        assert_eq!(spot(), Spot::Free(folder.join("api-4")));
+        std::fs::remove_file(folder.join("api-3")).unwrap();
+        std::fs::create_dir(folder.join("api-3")).unwrap();
+        let elsewhere = format!("gitdir: {}", there.join(".git").display());
+        std::fs::write(folder.join("api-3/.git"), elsewhere).unwrap();
+        assert_eq!(spot(), Spot::Free(folder.join("api-4")));
+        std::fs::remove_dir_all(folder.join("api-3")).unwrap();
+        let linked = repository(&folder, "elsewhere/api", remote);
         let commit = "-c user.name=T -c user.email=t@example.com commit -q --allow-empty -m one";
         let add = "worktree add -q ../../api-3";
         for line in [commit, add] {
@@ -222,27 +212,27 @@ mod tests {
             git.args(line.split(' ')).current_dir(&linked);
             assert!(git.status().unwrap().success());
         }
-        assert_eq!(spot(), Spot::Here(folder.0.join("api-3")));
-        std::fs::remove_dir_all(folder.0.join("api-3")).unwrap();
-        let own = folder.repository("api-3", "git@github.com:acme/api.git");
+        assert_eq!(spot(), Spot::Here(folder.join("api-3")));
+        std::fs::remove_dir_all(folder.join("api-3")).unwrap();
+        let own = repository(&folder, "api-3", "git@github.com:acme/api.git");
         assert_eq!(spot(), Spot::Here(own));
     }
 
     #[test]
     fn a_folder_is_tried_before_its_used() {
-        let folder = Folder::new();
-        let own = folder.0.join(".meh");
-        let ready = |path: &Path| make_ready(path, &folder.0, &own);
-        let new = folder.0.join("src/work");
+        let folder = TestDir::new();
+        let own = folder.join(".meh");
+        let ready = |path: &Path| make_ready(path, &folder, &own);
+        let new = folder.join("src/work");
         ready(&new).unwrap();
         assert_eq!(std::fs::read_dir(&new).unwrap().count(), 0);
         assert!(ready(&own.join("worktrees")).unwrap_err().contains("own"));
-        let api = folder.repository("api", "https://github.com/acme/api");
+        let api = repository(&folder, "api", "https://github.com/acme/api");
         assert!(ready(&api).unwrap_err().contains("repository itself"));
-        std::fs::write(folder.0.join("notes"), "").unwrap();
-        let why = ready(&folder.0.join("notes")).unwrap_err();
+        std::fs::write(folder.join("notes"), "").unwrap();
+        let why = ready(&folder.join("notes")).unwrap_err();
         assert_eq!(why, "~/notes isn't a folder");
-        let why = ready(&folder.0.join("notes/src")).unwrap_err();
+        let why = ready(&folder.join("notes/src")).unwrap_err();
         assert_eq!(why, "~/notes/src isn't a folder");
         if cfg!(target_os = "linux") {
             let why = ready(Path::new("/proc/src")).unwrap_err();

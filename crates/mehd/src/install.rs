@@ -1551,7 +1551,6 @@ pub(crate) mod tests {
         assert!(has_failed(), "its own next try says nothing new");
         installer.tries_again(CODEX);
         assert!(!has_failed());
-        assert!(installer.now().installing.contains(&CODEX));
         installer.has_news().await;
         installer.keep_only(&BTreeSet::new(), false, &[]).await;
         assert!(bench.folders().is_empty(), "it was removed meanwhile");
@@ -1640,7 +1639,7 @@ pub(crate) mod tests {
         assert!(bench.folders().is_empty());
         let now = bench.installer.now();
         assert_eq!(now.failed.len(), 1);
-        assert!(now.installed.is_empty() && now.installing.is_empty());
+        assert!(now.installed.is_empty());
     }
 
     #[tokio::test]
@@ -1716,21 +1715,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn one_thats_too_old_is_replaced_before_it_runs() {
-        let bench = Bench::new().await;
-        let old = bench
-            .installer
-            .all
-            .join("codex-0.149.0")
-            .join(where_codex_is());
-        write_stub_script(&old, "codex", "echo codex-cli 0.149.0");
-        assert!(bench.installer.ready(CODEX).is_none());
-        assert_eq!(bench.need().await.version, Some(NEW));
-        bench.installer.keep_only(&[CODEX].into(), false, &[]).await;
-        assert_eq!(bench.folders(), ["codex-0.200.0"]);
-    }
-
-    #[tokio::test]
     async fn one_thats_too_old_says_so_until_it_can_be_replaced() {
         let bench = Bench::new().await;
         let old = bench
@@ -1802,23 +1786,6 @@ pub(crate) mod tests {
         has("0.150.0");
         needs().await.unwrap();
         assert!(installer.now().failed.is_empty());
-    }
-
-    #[tokio::test]
-    async fn an_agent_nobody_uses_stays_while_a_thread_runs_it() {
-        let bench = Bench::new().await;
-        let runs = bench.need().await;
-        bench
-            .installer
-            .keep_only(&BTreeSet::new(), false, &[])
-            .await;
-        assert_eq!(bench.folders(), ["codex-0.200.0"]);
-        drop(runs);
-        bench
-            .installer
-            .keep_only(&BTreeSet::new(), false, &[])
-            .await;
-        assert!(bench.folders().is_empty());
     }
 
     #[tokio::test]

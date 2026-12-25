@@ -2038,7 +2038,7 @@ fn remove_first(items: &mut Vec<String>, target: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::{Reply, runs_nothing_in_the_background};
+    use crate::adapter::Reply;
     use meh_proto::{
         content::Block,
         event::{ModelChoice, TurnEnd},
@@ -2096,11 +2096,8 @@ mod tests {
                 }),
             }
         }
-        fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
-            match task {
-                "none" => runs_nothing_in_the_background(),
-                _ => Box::pin(pending()),
-            }
+        fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
+            Box::pin(pending())
         }
         fn answer<'a>(&'a self, _: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent> {
             match answer {

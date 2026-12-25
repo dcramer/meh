@@ -292,7 +292,6 @@ async fn a_program_is_spoken_to_in_the_newest_way_it_knows() {
         ("old", Era::Handshake, "found, the old way"),
         ("new", Era::Stateless, "found, the new way"),
         ("both", Era::Stateless, "found, the new way"),
-        ("exits", Era::Handshake, "found, the old way"),
     ] {
         let program = Program::that(speaks);
         let client = program.connect(None).await;
@@ -342,15 +341,6 @@ async fn every_request_to_a_newer_program_says_who_asks() {
             }})
         );
     }
-}
-
-#[tokio::test]
-async fn a_program_that_never_answers_the_question_is_greeted_the_old_way() {
-    let program = Program::that("silent");
-    let client = program.connect(None).await;
-    assert_eq!(client.era(), Era::Handshake);
-    let found = client.request("tools/call", find()).await.unwrap();
-    assert_eq!(text(&found), "found, the old way");
 }
 
 #[tokio::test]

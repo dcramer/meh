@@ -301,11 +301,8 @@ mod tests {
         }
         let all = named_for("s", kept.join("sessions"), "records").await;
         assert!(all.is_err(), "that would be everyone's");
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&home, kept.join("elsewhere")).unwrap();
-            let through_a_link = kept.join(format!("elsewhere/notes-{ONE}"));
-            assert!(named(through_a_link, "records").await.is_err());
-        }
+        std::os::unix::fs::symlink(&home, kept.join("elsewhere")).unwrap();
+        let through_a_link = kept.join(format!("elsewhere/notes-{ONE}"));
+        assert!(named(through_a_link, "records").await.is_err());
     }
 }

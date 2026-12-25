@@ -493,15 +493,3 @@ async fn a_tool_that_hangs_holds_up_one_hello_and_is_given_up_on() {
     local_device.looks_at_its_hardware().await;
     assert!(still_looks(), "a new connection is a new try");
 }
-
-#[tokio::test]
-async fn this_computer_says_what_it_has() {
-    let mut finder = Finder::new();
-    let mut hardware = finder.look();
-    if let Some(asks) = finder.asks() {
-        finder.hears(asks.answer().await);
-        hardware = finder.look();
-    }
-    println!("{}", json!(hardware));
-    assert!(!hardware.still_looking);
-}

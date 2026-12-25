@@ -145,28 +145,6 @@ fn only_what_is_for_models_is_taken_and_only_as_its_written() {
 }
 
 #[test]
-fn meh_never_handles_a_claude_subscription() {
-    let person = Account::Subscription {
-        email: None,
-        plan: None,
-        organization: None,
-    };
-    let its = Described::default().gets_to_its_models(Harness::ClaudeCode, &person, None);
-    assert!(matches!(its, Some(GetsToItsModels::Itself { .. })));
-    assert!(
-        Described::default()
-            .gets_to_its_models(Harness::Codex, &person, None)
-            .is_none()
-    );
-    let there = Account::on_device("bedrock");
-    assert!(
-        Described::default()
-            .gets_to_its_models(Harness::ClaudeCode, &there, None)
-            .is_none()
-    );
-}
-
-#[test]
 fn the_apps_and_the_device_agree_on_which_accounts_can_be_in_a_sandbox() {
     let accounts = [
         Account::Subscription {

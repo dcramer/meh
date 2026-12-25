@@ -254,20 +254,24 @@ mod tests {
         }
     }
 
+    fn puts_on_github(local_device: &LocalDevice, thread: ThreadId) {
+        let mut state = local_device.state();
+        let project = Project {
+            remote: Some("https://github.com/acme/api.git".into()),
+            ..Project::default()
+        };
+        let id = local_device.worker().project(thread).unwrap();
+        state.projects.insert(id, project);
+        local_device.set_state(state);
+    }
+
     #[tokio::test]
     async fn a_thread_that_waits_for_a_run_again_isnt_told_of_the_same_approval() {
         let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let worker = local_device.worker();
-        let mut state = local_device.state();
-        let project = Project {
-            remote: Some("https://github.com/acme/api.git".into()),
-            ..Project::default()
-        };
-        let id = worker.project(thread).unwrap();
-        state.projects.insert(id, project);
-        local_device.set_state(state);
+        puts_on_github(&local_device, thread);
         let link = "https://github.com/acme/api/actions/runs/7";
         let tools = crate::tools::Tools::new();
         tools.connect(local_device.clone());
@@ -325,14 +329,7 @@ mod tests {
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let worker = local_device.worker();
-        let mut state = local_device.state();
-        let project = Project {
-            remote: Some("https://github.com/acme/api.git".into()),
-            ..Project::default()
-        };
-        let id = worker.project(thread).unwrap();
-        state.projects.insert(id, project);
-        local_device.set_state(state);
+        puts_on_github(&local_device, thread);
         let local = worker.local(thread).unwrap();
         let tree = local.worktree.folder().to_owned();
         let origin = "https://github.com/acme/api.git";

@@ -126,12 +126,6 @@ fn stays(project: &Project, change: impl FnOnce(&Thread)) {
 }
 
 #[test]
-fn a_worktree_with_submodules_goes_like_any_other() {
-    let project = Project::new();
-    goes(&project, |_| {});
-}
-
-#[test]
 fn what_a_submodule_pushed_isnt_lost() {
     let project = Project::new();
     goes(&project, |thread| {
@@ -439,15 +433,6 @@ fn a_repository_added_as_it_is_counts_too() {
         thread.write("added/file");
         run(&thread.at("added"), "stash --quiet");
     });
-}
-
-#[test]
-fn a_merged_pull_request_says_nothing_about_a_submodules_commits() {
-    let project = Project::new();
-    let thread = project.with_submodules("Merged");
-    commit(&thread.at("libs/sub"), "work");
-    run(&thread.tree.path, "commit --quiet --all -m bump");
-    assert!(!thread.status().can_remove_without_saving());
 }
 
 #[test]

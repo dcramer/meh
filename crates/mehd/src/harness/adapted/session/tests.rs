@@ -76,9 +76,7 @@ async fn begins_with(paid: Paid, answer: Result<Value, i64>) -> (Result<Began, N
     };
     let start = start();
     let may_go_on: MayGoOn = Box::new(|| Box::pin(async {}));
-    let (started, adapter) =
-        tokio::join!(Session::start(paid, reader, writer, &start, may_go_on), its);
-    (started, adapter)
+    tokio::join!(Session::start(paid, reader, writer, &start, may_go_on), its)
 }
 
 async fn a_session() -> (Session, mpsc::UnboundedReceiver<Output>, Adapter) {
@@ -179,19 +177,13 @@ async fn a_message_is_heard_or_dropped_once_and_only_if_it_was_given() {
         adapter.answers(&said, json!({})).await;
     });
     sent.unwrap();
-    let heard =
-        |message: &str| json!({"method": "heard", "params": {"message": message, "saved": true}});
-    for said in [heard("another"), heard("h1"), heard("h1")] {
+    for (said, _) in [heard("another"), heard("h1"), heard("h1")] {
         adapter.says(said).await;
     }
     let dropped = json!({"method": "dropped", "params": {"message": "h1"}});
     adapter.says(dropped).await;
     adapter.says(json!({"method": "signed_out"})).await;
-    let only = Output::Heard {
-        handover: "h1".to_owned(),
-        is_saved: true,
-    };
-    assert_eq!(outputs.recv().await, Some(only));
+    assert_eq!(outputs.recv().await, Some(heard("h1").1));
     assert_eq!(outputs.recv().await, Some(Output::SignedOut));
 }
 
