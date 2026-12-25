@@ -210,8 +210,28 @@ test('a model that always thinks still does after one that never does', { skip: 
     await adapter.asks('say', { ...say(message, 'hello'), choice });
     assert.deepEqual(await ended, { how: 'finished' });
   }
-  assert.deepEqual(asked.slice(-2).map(({ said }) => [said.model, said.options.reasoning]), [['acme/plain', undefined], ['acme/thinks', 'low']]);
+  assert.deepEqual(asked.slice(-2).map(({ said }) => [said.model, said.options.reasoning]), [['acme/plain', undefined], ['acme/thinks', 'high']]);
   await adapter.close();
+});
+
+test('without an effort Pi thinks as much as it does by itself, whatever was chosen before', { skip: !program }, async () => {
+  const its = { name: 'One', apis: ['pi_messages'], efforts: ['low', 'medium', 'high'], context: 200_000, sees_images: false };
+  const provider = { id: 'acme', name: 'Acme', word: 'a-word', apis: { pi_messages: address }, models: [{ ...its, id: 'acme/one' }, { ...its, id: 'acme/two' }] };
+  const thinks = async (adapter, choice) => {
+    const ended = adapter.says('turn_ended');
+    await adapter.asks('say', { ...say(`m${asked.length}`, 'hello'), choice });
+    assert.deepEqual(await ended, { how: 'finished' });
+    return asked.at(-1).said.options.reasoning;
+  };
+  const [one, two] = [{ model: 'acme/one', effort: null }, { model: 'acme/two', effort: null }];
+  const { adapter, session } = await begins({ choice: one, provider });
+  const levels = [];
+  for (const choice of [one, { ...one, effort: 'high' }, one, { ...one, effort: 'high' }, two, { ...two, effort: 'high' }]) levels.push(await thinks(adapter, choice));
+  await adapter.close();
+  const { adapter: again } = await begins({ choice: two, provider, session });
+  levels.push(await thinks(again, two));
+  await again.close();
+  assert.deepEqual(levels, ['medium', 'high', 'medium', 'high', 'medium', 'high', 'medium']);
 });
 
 test('what is in the repository is read behind a link too', { skip: !program }, async () => {

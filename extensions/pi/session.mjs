@@ -8,6 +8,7 @@ import { environmentFor, fileOf, sessionsIn, settingsFor } from './settings.mjs'
 import { stepOf } from './steps.mjs';
 
 const ITS_PROJECTS = '.agents/skills';
+const ITS_OWN_EFFORT = 'medium';
 const CAN = { steer: true, steers_at_once: false, names_threads: false, says_when_blocked: false, runs_in_the_background: false };
 
 const inWords = (error) => {
@@ -125,8 +126,9 @@ export class Session {
 
   async #choose({ model, effort }) {
     if (model !== this.#choice.model) await this.#ask('set_model', { provider: 'meh', modelId: model });
-    if (effort && (effort !== this.#choice.effort || model !== this.#choice.model)) await this.#ask('set_thinking_level', { level: effort });
-    this.#choice = { model, effort };
+    const level = effort ?? ITS_OWN_EFFORT;
+    if (level !== this.#choice.level || model !== this.#choice.model) await this.#ask('set_thinking_level', { level });
+    this.#choice = { model, level };
   }
 
   async #give(message, content, begins) {
