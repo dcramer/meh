@@ -115,11 +115,17 @@ export class MessageView implements ItemView {
   showWhole() {
     this.#context.opened.add(`whole ${this.#key}`);
     this.#words.classList.remove("cut");
+    this.#words.style.maxHeight = "";
     this.#more?.remove();
   }
 
   fit() {
     if (this.#whose !== "yours") return;
+    this.#narrow();
+    if (this.#words.classList.contains("cut")) this.#endBetweenLines();
+  }
+
+  #narrow() {
     const what = this.#what;
     what.style.width = "";
     if (this.#rest || what.querySelector(":scope > .card, :scope > .files, .md > :not(p)")) return;
@@ -156,6 +162,20 @@ export class MessageView implements ItemView {
       node.append(el("p", {}, ...drawSaid(short, send), ...(short.length < question.trim().length ? [" ", more] : [])));
     }
     return node;
+  }
+
+  #endBetweenLines() {
+    const words = this.#words;
+    words.style.maxHeight = "";
+    const { top, bottom } = words.getBoundingClientRect();
+    const range = document.createRange();
+    const lines = [...words.querySelectorAll("p, pre")].flatMap((block) => {
+      range.selectNodeContents(block);
+      return [...range.getClientRects()];
+    });
+    const halfIn = Math.min(...lines.filter((line) => line.top < bottom && line.bottom > bottom).map((line) => line.top));
+    const last = Math.max(...lines.filter((line) => line.bottom <= halfIn + 1).map((line) => line.bottom));
+    if (halfIn < Infinity && last > top) words.style.maxHeight = `${(last + halfIn) / 2 - top}px`;
   }
 
   #endBeforeWhatDoesntFit() {

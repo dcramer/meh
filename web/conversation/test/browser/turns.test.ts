@@ -1713,6 +1713,29 @@ test("a long message of yours is cut", async () => {
   assert.ok((await tab.run<number>(height)) > 900);
 });
 
+test("a long message of yours is cut between two lines, at every width", async () => {
+  const paragraphs = Array.from({ length: 9 }, (_, i) => `${i + 1}. ${"Look at how the orders page does \`its search\` before you start. ".repeat(1 + (i % 3))}`);
+  const { tab } = await host.open("finished", { edit: (scene) => {
+    const event = scene.events.find((one) => one.kind === "user_message") as { content: { text: string }[] };
+    event.content[0]!.text = paragraphs.join("\n\n");
+  } });
+  for (const width of [320, 390, 560, 760, 1000]) {
+    await tab.size(width, 900);
+    await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
+    const { shown, halfIn } = await tab.run<{ shown: number; halfIn: string[] }>(`
+      const { top, bottom } = document.querySelector('.you .words').getBoundingClientRect();
+      const range = document.createRange();
+      const halfIn = [...document.querySelectorAll('.you .words p')].flatMap((p) => {
+        range.selectNodeContents(p);
+        return [...range.getClientRects()].filter((line) => line.top < bottom - 1 && line.bottom > bottom + 1).map(() => p.textContent.slice(0, 20));
+      });
+      return { shown: bottom - top, halfIn };
+    `);
+    assert.deepEqual(halfIn, [], `${width} wide`);
+    assert.ok(shown > 240 && shown <= 289, `${shown} at ${width} wide`);
+  }
+});
+
 test("a right-click on a message copies all of it, and says when it came", async () => {
   const { tab } = await host.open("finished", { edit: asksInFortyLines });
   await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
