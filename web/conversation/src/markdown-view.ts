@@ -1,6 +1,7 @@
 import type { Call } from "./proto.ts";
 import { type IconName, el, grows, icon, iconButton, name, patch, patchInto, setIcon } from "./dom.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
+import { linesOf } from "./diff.ts";
 import { open as opens } from "./motion.ts";
 import { whose } from "./computer.ts";
 
@@ -215,10 +216,5 @@ export function copyButton(copy: () => void, label = "Copy"): HTMLButtonElement 
 }
 
 export function diff(text: string): HTMLPreElement {
-  const lines = text.split("\n").map((line) => {
-    const file = /^(?:\+\+\+|---|diff |index )/.test(line);
-    const kind = file || line.startsWith("@@") ? "at" : line[0] === "+" ? "add" : line[0] === "-" ? "del" : "";
-    return el("span", { class: kind }, line || " ");
-  });
-  return el("pre", { class: "code diff" }, ...lines);
+  return el("pre", { class: "code diff" }, ...linesOf(text).map((line) => el("span", { class: line.is }, line.text || " ")));
 }
