@@ -111,13 +111,13 @@ fn how_far(index: &Index, device: DeviceId) -> Shows {
     }
 }
 
-fn shows(stage: &Stage) -> Option<Shows> {
-    match stage {
+fn shows(row: &Underway) -> Option<Shows> {
+    match row.is {
         Stage::Waits => Some(Shows::Waiting),
         Stage::Going => Some(Shows::Restarting),
         Stage::Checking => Some(Shows::Proving),
-        Stage::Done => Some(Shows::Updated),
-        Stage::Failed | Stage::Unknown => None,
+        Stage::Done if row.installs => Some(Shows::Updated),
+        Stage::Done | Stage::Failed | Stage::Unknown => None,
     }
 }
 
@@ -131,7 +131,7 @@ fn device_of(row: &Underway) -> Option<DeviceId> {
 fn agents(index: &Index) -> Vec<Row> {
     let mut all = BTreeMap::<(Harness, bool), Vec<(Shows, &Underway)>>::new();
     for row in &index.underway {
-        if let (Of::Agent { agent, .. }, Some(shows)) = (&row.of, shows(&row.is)) {
+        if let (Of::Agent { agent, .. }, Some(shows)) = (&row.of, shows(row)) {
             all.entry((*agent, row.installs))
                 .or_default()
                 .push((shows, row));
@@ -182,7 +182,7 @@ pub(crate) fn source_name(index: &Index, from: &SkillsFrom) -> String {
 fn all_of(index: &Index) -> Vec<Row> {
     let (mut devices, mut others) = (vec![], vec![]);
     for row in &index.underway {
-        let Some(shows) = shows(&row.is) else {
+        let Some(shows) = shows(row) else {
             continue;
         };
         let version = row.version.clone();
@@ -270,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn each_device_says_how_far_it_is() {
+    fn each_device_says_how_far_it_is_until_its_done() {
         let all = [
             ("atlas", Stage::Going),
             ("forge", Stage::Waits),
@@ -292,7 +292,6 @@ mod tests {
                     Some(Mark::Waiting)
                 ),
                 ("attic, 0.4.4, Updating".to_owned(), Some(Mark::Turning)),
-                ("maximus, 0.4.4, Updated".to_owned(), None),
                 ("This app, 0.4.4, Updating".to_owned(), Some(Mark::Turning)),
             ]
         );
@@ -375,8 +374,8 @@ mod tests {
             });
             index.underway = all.collect();
             let rows = rows(Some(&index), None);
-            assert_eq!(rows.len(), 1);
-            (rows[0].aloud(), mark(&rows))
+            assert!(rows.len() <= 1);
+            rows.first().map(|row| (row.aloud(), mark(&rows)))
         };
         let (turning, waiting) = (Some(Mark::Turning), Some(Mark::Waiting));
         let cases = [
@@ -395,15 +394,11 @@ mod tests {
                 "0.99.0, Waiting to update",
                 waiting,
             ),
-            (
-                [Stage::Done, Stage::Done, Stage::Done],
-                "0.100.0, Updated",
-                None,
-            ),
         ];
         for (stages, said, mark) in cases {
-            assert_eq!(says(stages), (format!("Codex, {said}"), mark));
+            assert_eq!(says(stages), Some((format!("Codex, {said}"), mark)));
         }
+        assert_eq!(says([Stage::Done, Stage::Done, Stage::Done]), None);
     }
 
     #[test]
@@ -414,7 +409,7 @@ mod tests {
                 Of::Extension {
                     extension: "sentry".into(),
                 },
-                Stage::Done,
+                Stage::Going,
             ),
             (
                 Of::Skills {
@@ -432,7 +427,7 @@ mod tests {
         }
         let rows = rows(Some(&index), None);
         let said: Vec<_> = rows.iter().map(Row::aloud).collect();
-        let sentry = format!("{}, Updated", index.state.extension_name("sentry"));
+        let sentry = format!("{}, Updating", index.state.extension_name("sentry"));
         assert_eq!(said, [&*sentry, "acme/skills, Updating"]);
     }
 }
