@@ -1120,17 +1120,23 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
     let summary = || remote.desk.worker().summary(thread).unwrap();
     assert_eq!(summary().pr.unwrap().checks, Checks::Passing);
 
+    let hears = async |checks| {
+        let its = async || summary().pr.unwrap().checks;
+        meh_testing::until(its, |its| *its == checks).await;
+    };
     for is_back in ["once", "twice"] {
         let (client, desk) = (remote.client.clone(), remote.desk.clone());
         let linked = tokio::spawn(link::stay_linked(client, desk, Default::default(), |_| {}));
         let back = |index: &Index| index.workers[&remote.worker].online;
         until(&mut news, &mut index, back).await;
-        let pinned = is_back == "once";
-        let after_what_it_missed = PinThread { thread, pinned };
-        remote.app.ask(after_what_it_missed).await.unwrap();
-        assert_eq!(summary().pinned, pinned);
+        if is_back == "twice" {
+            github.change(482, checked(Some("SUCCESS")));
+            remote.gateway_looks().await;
+            hears(Checks::Passing).await;
+        } else {
+            hears(Checks::Failing).await;
+        }
         remote.idle_after(thread, 0).await;
-        assert_eq!(summary().pr.unwrap().checks, Checks::Failing);
         let log = remote.desk.worker().after(thread, 0, 1000).unwrap();
         let fails = log.iter().filter(|event| {
             matches!(&event.kind, EventKind::PrChanged { pr, .. } if pr.checks == Checks::Failing)
