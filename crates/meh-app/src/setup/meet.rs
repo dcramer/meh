@@ -3,7 +3,6 @@ use crate::{
     setup::{
         Moved, Pick, Setup, Step, Whose,
         first_run::{answer, chevron, group, own_name},
-        like_ssh::Place,
         standing_here,
     },
     shell::Shell,
@@ -155,19 +154,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn set_up_this_one(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_fresh(cx);
-        let systems = self.setup.as_ref().and_then(|setup| setup.systems.as_ref());
-        let only = match systems.map(Vec::as_slice) {
-            _ if !wsl::is_here() => Some(Pick::Here),
-            Some([only]) => Some(Pick::Wsl(only.name.clone())),
-            _ => None,
-        };
-        if let Some(only) = only {
-            self.set_up_first(Place::On(only), window, cx);
-        }
-    }
-
     pub fn reach_ones_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reach_another(Whose::Own, window, cx);
     }
@@ -196,6 +182,16 @@ impl Shell {
                 )
         });
         group(rows.collect()).into_any_element()
+    }
+
+    pub fn render_already_uses_meh(&self, setup: &Setup, cx: &mut Context<Self>) -> AnyElement {
+        let title = match &setup.gateways_nearby()[..] {
+            [only] => format!("Connect to {}", only.name),
+            _ => "I already use meh".to_owned(),
+        };
+        let connect = ui::button("already", title, Weight::Plain, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.connect_to_ones_own(window, cx)));
+        div().flex().child(connect).into_any_element()
     }
 
     pub fn render_meet(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -232,28 +228,7 @@ impl Shell {
                 self.nearby_rows(nearby, cx),
                 div().flex().child(fresh.hangs_left()).into_any_element(),
             ],
-            (Asks::IfThereIsOne, _) => {
-                let yes = match &nearby[..] {
-                    [only] => format!("Yes, connect to {}", only.name),
-                    _ => "Yes, connect to it".to_owned(),
-                };
-                let row = |id: &'static str, title: String| {
-                    answer(id, title, "", false, cx).child(chevron(cx))
-                };
-                let yes = row("yes", yes).on_click(
-                    cx.listener(|shell, _, window, cx| shell.connect_to_ones_own(window, cx)),
-                );
-                let this = row("this", format!("No, set up this {}", own_name())).on_click(
-                    cx.listener(|shell, _, window, cx| shell.set_up_this_one(window, cx)),
-                );
-                let server = row("server", "No, set up a server".to_owned()).on_click(cx.listener(
-                    |shell, _, window, cx| shell.set_up_first(Place::Server, window, cx),
-                ));
-                vec![
-                    heading("Already use meh?").into_any_element(),
-                    group(vec![yes, this, server]).into_any_element(),
-                ]
-            }
+            (Asks::IfThereIsOne, _) => return self.render_where_agents_run(cx),
         };
         content.extend(self.render_shares(setup, cx));
         content

@@ -10,7 +10,7 @@ const ON_SCREEN = 'export $(systemctl --user show-environment | grep -E "^(DISPL
 
 export class Linux extends Home {
   constructor({ releases, offered, client, memory, ...given }) {
-    super({ ...given, project: '/home/someone/calc', itself: 'device', guests: new Guests(`meh-verify-${process.pid}-${given.name}`, releases, offered, { memory }) });
+    super({ ...given, project: '/home/someone/calc', itself: 'computer', guests: new Guests(`meh-verify-${process.pid}-${given.name}`, releases, offered, { memory }) });
     Object.assign(this, { client, opensWith: 'gtk-launch meh' });
   }
 

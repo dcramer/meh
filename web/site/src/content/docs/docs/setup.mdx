@@ -7,12 +7,12 @@ plate: sunrise
 Install the desktop app. When it opens, it checks your network for an existing meh gateway. If it finds one, it offers to connect
 (`Connect to atlas?` or `Already use one of these?`).
 
-Otherwise it asks **Already use meh?** with three options:
+Otherwise it asks **Where should your agents run?** with three options:
 
-- **Yes, connect to it:** pair with a gateway you already have.
-- **No, set up this Mac or PC:** make this computer your [gateway](/docs/gateway/) and run agents here (on Windows, inside WSL).
+- **This Mac, PC or computer:** make this computer your [gateway](/docs/gateway/) and run agents here (on Windows, inside WSL).
   Threads stop when this computer sleeps.
-- **No, set up a server:** put `mehd` on another computer that stays on, so threads keep running when your laptop sleeps.
+- **A server:** put `mehd` on another computer that stays on, so threads keep running when your laptop sleeps.
+- **I already use meh:** pair with a gateway you already have.
 
 You can [move your gateway](/docs/moving/#moving-it) to another device later. Next,
 [pick a project](/docs/projects/#adding-one) and sign in to an agent, which creates a [profile](/docs/profiles/).
@@ -28,7 +28,7 @@ only the desktop app there.
 
 ## On another device
 
-Choose **No, set up a server** and enter the SSH target you'd pass to `ssh`, such as `atlas` or `you@192.168.1.24`. The app
+Choose **A server** and enter the SSH target you'd pass to `ssh`, such as `atlas` or `you@192.168.1.24`. The app
 installs `mehd` into `~/.local/bin` on that machine (it requires `git`, and Windows SSH hosts aren't supported). Without SSH,
 choose **Use a command**, run it on the server, and paste the link it prints back into the app.
 

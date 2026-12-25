@@ -346,7 +346,7 @@ export async function setsUpByItself(home, release) {
   const { check } = home;
   await check('The app sets this computer up with the mehd it carries', async () => {
     isSo(!home.isThere('desk', '~/.local/bin/mehd'), 'there was a mehd before');
-    home.screen('desk', 'click:Continue', `click:No, set up this ${home.itself}`, `wait:Set up this ${home.itself}`);
+    home.screen('desk', 'click:Continue', `click:This ${home.itself}`, `wait:Set up this ${home.itself}`);
     home.answersTheSystem('desk');
     await home.picture('desk', '2-where', `Set up this ${home.itself}`);
     await home.setsUp('desk');

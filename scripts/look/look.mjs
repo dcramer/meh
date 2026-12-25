@@ -527,7 +527,7 @@ async function stop() {
 }
 
 const add = (name) => ['click:Jump to anything', 'type:Add a project', 'key:enter', `click:${name}`, 'wait:Message'];
-const setup = ['click:Continue', 'click:No, set up this', 'click:Set up this', 'click:calc', 'click:Continue', 'wait:Message', 'gone:Getting your agents ready'];
+const setsUp = (wsl) => ['click:Continue', wsl?.length > 1 ? `click:${wsl[0]}, in WSL` : `click:This ${wsl ? 'PC' : 'computer'}`, 'click:Set up this', 'click:calc', 'click:Continue', 'wait:Message', 'gone:Getting your agents ready'];
 
 async function start([app, mehd, ...options]) {
   const wanted = { agents: ['claude', 'codex'], theme: 'meh_dark', projects: [], ssh: [], signedIn: [], size: [1280, 860] };
@@ -579,8 +579,7 @@ async function start([app, mehd, ...options]) {
     if (child.exitCode === null && child.pid && Date.now() < end) continue;
     fail(read(join(base, 'look.log')).trim() || "it didn't start");
   }
-  const steps = setup.flatMap((step) => (wanted.wsl?.length > 1 && step === 'click:No, set up this' ? [step, `click:${wanted.wsl[0]}, in WSL`] : step));
-  await tell(ready ? [...steps, ...wanted.projects.flatMap(add)] : []);
+  await tell(ready ? [...setsUp(wanted.wsl), ...wanted.projects.flatMap(add)] : []);
   console.log('meh is open. mise look see lists what can be clicked');
 }
 

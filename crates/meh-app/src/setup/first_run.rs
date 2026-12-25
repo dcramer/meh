@@ -46,7 +46,7 @@ pub fn own_name() -> &'static str {
     } else if wsl::is_here() {
         "PC"
     } else {
-        "device"
+        "computer"
     }
 }
 
@@ -248,7 +248,7 @@ impl Shell {
         ]
     }
 
-    fn render_where_agents_run(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_where_agents_run(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(setup) = &self.setup else {
             return vec![];
         };
@@ -304,12 +304,12 @@ impl Shell {
         }
         let waiting = setup.waiting;
         let is_leaving = setup.leaving.is_some();
-        let title = match is_leaving {
-            true => "Another device",
-            false => "A server",
+        let (title, detail) = match is_leaving {
+            true => ("Another device", ""),
+            false => ("A server", "You need SSH access to it"),
         };
         rows.push(
-            answer("elsewhere", title, "", waiting, cx)
+            answer("elsewhere", title, detail, waiting, cx)
                 .when(waiting, |row| row.opacity(0.5))
                 .child(chevron(cx))
                 .on_click(cx.listener(move |shell, _, window, cx| match is_leaving {
@@ -329,6 +329,11 @@ impl Shell {
                 ),
             };
             content.insert(1, text(what, cx).into_any_element());
+        }
+        if matches!(setup.step, Step::Meet) {
+            content.push(self.render_already_uses_meh(setup, cx));
+            content.extend(self.render_shares(setup, cx));
+            return content;
         }
         content.extend(self.render_shares(setup, cx));
         let back = ui::button("stay", "Back", Weight::Plain, cx)
@@ -378,7 +383,11 @@ impl Shell {
     fn place(&self, setup: &Setup, pick: Pick, at: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let look = look(cx);
         let is_picked = setup.picked.as_ref() == Some(&pick);
-        let name = place_name(&pick);
+        let is_only = wsl::is_here() && setup.systems.as_ref().is_some_and(|all| all.len() == 1);
+        let name = match is_only {
+            true => format!("This {}", own_name()),
+            false => place_name(&pick),
+        };
         let has_a_gateway = setup.standing_of(&pick) == Some(&Standing::Gateway);
         let (title, detail) = match setup.belongs_to(&pick) {
             Some(gateway) => (
@@ -386,8 +395,8 @@ impl Shell {
                 format!("Leaves {}. Threads here stay here.", gateway.name),
             ),
             None if has_a_gateway => (name, "Has meh already. This app connects to it.".into()),
-            None if wsl::is_here() => (name, "Threads stop when this PC sleeps".into()),
-            None => (name, "Threads stop when it sleeps".into()),
+            None if wsl::is_here() && !is_only => (name, "They stop when this PC sleeps".into()),
+            None => (name, "They stop when it sleeps".into()),
         };
         let id = ("where", at);
         match &setup.trouble {
