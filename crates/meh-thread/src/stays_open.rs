@@ -58,29 +58,18 @@ mod tests {
     use super::*;
     use meh_proto::{
         event::{
-            Archived, Awaited, BackgroundTask, Event, EventKind, ModelChoice, TurnEnd, Usage, Wait,
-            WakeUp,
+            Archived, Awaited, BackgroundTask, Event, EventKind, TurnEnd, Usage, Wait, WakeUp,
         },
         id::{MessageId, ProfileId, QuestionId, WaitId},
     };
 
     fn after(events: Vec<EventKind>) -> Summary {
-        let created = EventKind::Created {
-            title: "Child".into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            parent: None,
-            is_sandboxed: false,
-        };
         let event = |(seq, kind)| Event {
             seq,
             at_ms: seq,
             kind,
         };
-        let mut summary = Summary::start(&event((1, created))).unwrap();
+        let mut summary = meh_testing::summary("Child", ProfileId::made_at(1), 1);
         for event in (2..).zip(events).map(event) {
             summary.apply(&event).unwrap();
         }

@@ -40,16 +40,14 @@ use meh_link::{
         tools::ConnectorTools,
     },
     keys::DeviceKey,
-    listen::encrypt,
     pairing::{Code, DeviceKind, Introduction, Joining},
     shared::{
         Connector, McpServer, Profile, State,
         setting::{CantSet, Setting},
     },
-    tls::{GatewayCertificate, internet},
+    tls::internet,
 };
 use meh_proto::{
-    event::{Event, EventKind, ModelChoice},
     extension::Package,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
@@ -61,13 +59,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     pin::pin,
-    sync::{Arc, LazyLock},
+    sync::LazyLock,
     task::{Context, Poll, Waker},
 };
-use tokio::{
-    net::TcpListener,
-    sync::{broadcast::Receiver, mpsc},
-};
+use tokio::sync::{broadcast::Receiver, mpsc};
 
 pub(super) struct Bench {
     _folder: meh_testing::Folder,
@@ -539,15 +534,34 @@ pub(super) struct Laptop {
 
 impl Laptop {
     pub(super) fn joins(gateway: &Gateway) -> Self {
-        let (id, key) = (DeviceId::made_at(9), DeviceKey::generate());
-        let device = Introduction {
-            id,
-            key: key.public(),
-            name: "laptop".into(),
-            kind: DeviceKind::App,
-        };
-        gateway.set(Adds::Device { device }).unwrap();
+        let id = joins(gateway, 9, "laptop", DeviceKind::App);
         Self { id }
+    }
+}
+
+pub(super) fn joins(gateway: &Gateway, at: u64, name: &str, kind: DeviceKind) -> DeviceId {
+    let id = DeviceId::made_at(at);
+    let device = Introduction {
+        id,
+        key: DeviceKey::generate().public(),
+        name: name.into(),
+        kind,
+    };
+    gateway.set(Adds::Device { device }).unwrap();
+    id
+}
+
+pub(super) fn hello(
+    info: WorkerInfo,
+    threads: impl Into<BTreeMap<ThreadId, (ProjectId, Summary)>>,
+) -> Report {
+    Report::Hello {
+        info,
+        threads: threads.into(),
+        projects: BTreeMap::new(),
+        profiles: Default::default(),
+        there: BTreeMap::new(),
+        parts: 0,
     }
 }
 
@@ -589,14 +603,7 @@ pub(super) struct Worker {
 
 impl Worker {
     pub(super) fn joins(gateway: &Gateway, at: u64) -> Self {
-        let id = DeviceId::made_at(at);
-        let device = Introduction {
-            id,
-            key: DeviceKey::generate().public(),
-            name: format!("gpu-{at}"),
-            kind: DeviceKind::Computer,
-        };
-        gateway.set(Adds::Device { device }).unwrap();
+        let id = joins(gateway, at, &format!("gpu-{at}"), DeviceKind::Computer);
         let (link, orders) = gateway.link(id);
         Self { id, link, orders }
     }
@@ -651,11 +658,6 @@ where
     F: Fn(String, Request) -> Answers + Clone + Send + Sync + 'static,
     Answers: Future<Output = Response> + Send,
 {
-    let certificate = GatewayCertificate::generate().unwrap();
-    let config = Arc::new(certificate.server_config().unwrap());
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let listener = encrypt(listener, config.into(), None).unwrap();
-    let at = listener.address;
     let router = Router::new().fallback(async move |request: Request| {
         let host = request.uri().host().map(str::to_owned);
         let named = request.headers().get("host");
@@ -663,7 +665,7 @@ where
         let to = host.or(named).unwrap() + request.uri().path();
         answers(to, request).await
     });
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let at = Internet::serves_over_tls(router).await;
     Internet::pretend(at, internet().tls_danger_accept_invalid_certs(true))
 }
 
@@ -710,33 +712,12 @@ pub(super) fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
     gateway.set(Adds::Device { device }).unwrap();
     let summary = summary(ProfileId::made_at(1));
     let (link, _) = gateway.link(worker);
-    let has_a_thread = Report::Hello {
-        info: WorkerInfo::default(),
-        threads: [(thread, (ProjectId::made_at(1), summary))].into(),
-        projects: BTreeMap::new(),
-        profiles: Default::default(),
-        there: Default::default(),
-        parts: 0,
-    };
+    let its = [(thread, (ProjectId::made_at(1), summary))];
+    let has_a_thread = hello(WorkerInfo::default(), its);
     gateway.report(worker, link, vec![has_a_thread]).unwrap();
     (worker, link, thread)
 }
 
 pub(super) fn summary(profile: ProfileId) -> Summary {
-    let created = EventKind::Created {
-        title: "Fix it".into(),
-        profile,
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        parent: None,
-        is_sandboxed: false,
-    };
-    let first = Event {
-        seq: 1,
-        at_ms: 0,
-        kind: created,
-    };
-    Summary::start(&first).unwrap()
+    meh_testing::summary("Fix it", profile, 0)
 }

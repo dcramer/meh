@@ -402,14 +402,7 @@ async fn only_an_app_is_offered_to_let_a_program_run() {
     assert_eq!(question.extensions[0].runs.as_deref(), Some("node a.mjs"));
     assert!(tried.keep.is_some());
 
-    let script = DeviceId::made_at(7);
-    let device = Introduction {
-        id: script,
-        key: DeviceKey::generate().public(),
-        name: "script".into(),
-        kind: DeviceKind::Script,
-    };
-    desk.gateway.set(Adds::Device { device }).unwrap();
+    let script = joins(&desk.gateway, 7, "script", DeviceKind::Script);
     let by = desk.gateway.lets_in(script, &[Scope::Read]).unwrap();
     let (thread, only) = (desk.thread, None);
     let panels = get_panels(desk.gateway.clone(), by, GetPanels { thread, only });

@@ -137,7 +137,7 @@ mod tests {
     use crate::gateway::{
         Gateway,
         base::secrets::SecretId,
-        bench::{Adds, Bench, Worker, summary},
+        bench::{Adds, Bench, Worker, joins, summary},
     };
     use meh_link::{
         api::{
@@ -145,8 +145,7 @@ mod tests {
             mcp::Links,
             settings::{Change, Grouped},
         },
-        keys::DeviceKey,
-        pairing::{DeviceKind, Introduction},
+        pairing::DeviceKind,
     };
     use meh_proto::{
         extension::{API, Kept, SINCE_AGENTS, SINCE_PI_MESSAGES},
@@ -165,17 +164,7 @@ mod tests {
     fn a_device_isnt_lent_a_key_for_saying_it_has_the_account() {
         let bench = Bench::new();
         let gateway = &bench.gateway;
-        let [app, worker] = [2, 3].map(DeviceId::made_at);
-        let key = DeviceKey::generate();
-        for (id, kind) in [(app, DeviceKind::App), (worker, DeviceKind::Computer)] {
-            let device = Introduction {
-                id,
-                key: key.public(),
-                name: format!("{kind:?}"),
-                kind,
-            };
-            gateway.set(Adds::Device { device }).unwrap();
-        }
+        let worker = joins(gateway, 2, "atlas", DeviceKind::Computer);
         let harness = Harness::Codex;
         let person = Account::Subscription {
             email: Some("dana@acme.dev".into()),

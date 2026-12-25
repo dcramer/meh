@@ -597,20 +597,7 @@ pub(crate) mod tests {
             let mut index = Index::default();
             for (id, name) in [(first, "linux-01"), (second, "linux-02")] {
                 let key = meh_link::keys::DeviceKey::generate().public();
-                let device = Device {
-                    name: name.into(),
-                    kind: DeviceKind::Computer,
-                    key,
-                    gateway: None,
-                    tags: Default::default(),
-                    group: None,
-                    no_threads: false,
-                    most_turns: None,
-                    habitat: None,
-                    concerns: Default::default(),
-                    suspended: None,
-                    may: None,
-                };
+                let device = Device::new(name.into(), DeviceKind::Computer, key);
                 index.state.devices.insert(id, device);
                 let info = WorkerInfo {
                     online: true,

@@ -4,7 +4,7 @@ use crate::gateway::{
     bench::{Bench, Laptop, Worker},
 };
 use meh_link::api::{
-    Report, What, WorkerCommand,
+    What, WorkerCommand,
     profiles::RemoveProfile,
     settings::{Change, Grouped},
 };
@@ -139,9 +139,8 @@ async fn a_key_is_tried_and_then_its_there_with_its_profile() {
     let adding = office.adds(id, None, office.a_key(&format!(" {KEY}\n")));
     let order = office.atlas.is_asked(tries_a_key).await;
     assert!(office.profiles().is_empty(), "it isn't tried yet");
-    let result = Err(Failure::from("that key doesn't work"));
-    let no = Report::Answer { order, result };
-    office.atlas.reports(&office.bench.gateway, no);
+    let no = "that key doesn't work".into();
+    office.atlas.refuses(&office.bench.gateway, order, no);
     let refused = why(meh_testing::soon(adding).await.unwrap());
     assert!(refused.contains("that key doesn't work"), "{refused}");
     assert!(office.profiles().is_empty());

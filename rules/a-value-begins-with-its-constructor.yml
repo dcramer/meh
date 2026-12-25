@@ -1,0 +1,38 @@
+id: a-value-begins-with-its-constructor
+language: rust
+severity: error
+message: >-
+  A value written out field by field has to be changed in every test when it gets a new field. Use Device::new from
+  meh-link, name only what differs, and end with ..Device::new(name, kind, key). For a thread's first event use
+  meh_testing::created, and for its summary meh_testing::summary. Set what differs on what they return.
+ignores:
+  - 'crates/meh-proto/**'
+  - 'crates/meh-testing/src/pretend.rs'
+rule:
+  kind: struct_expression
+  any:
+    - all:
+        - has: { field: name, regex: '(^|::)Device$' }
+        - has: { field: body, has: { kind: field_initializer, regex: '^habitat: None$' } }
+        - has: { field: body, has: { kind: field_initializer, regex: '^suspended: None$' } }
+    - all:
+        - has: { field: name, regex: '(^|::)Created$' }
+        - has: { field: body, has: { kind: field_initializer, regex: '^is_sandboxed: false$' } }
+        - has: { stopBy: end, kind: field_initializer, regex: '^model: "' }
+---
+id: a-tests-hello-in-one-place
+language: rust
+severity: error
+message: >-
+  A device's hello that only has its info and threads is hello(info, threads) from gateway/bench.rs. Write out
+  Report::Hello only to fill the other fields.
+files: ['crates/mehd/src/gateway/**']
+ignores: ['crates/mehd/src/gateway/bench.rs']
+rule:
+  kind: struct_expression
+  all:
+    - has: { field: name, regex: '(^|::)Report::Hello$' }
+    - has: { field: body, has: { kind: field_initializer, regex: '^parts: 0$' } }
+    - has: { field: body, has: { kind: field_initializer, regex: '^projects: (Default::default\(\)|BTreeMap::new\(\)|\[\]\.into\(\))$' } }
+    - has: { field: body, has: { kind: field_initializer, regex: '^profiles: (Default::default\(\)|BTreeMap::new\(\)|\[\]\.into\(\))$' } }
+    - has: { field: body, has: { kind: field_initializer, regex: '^there: (Default::default\(\)|BTreeMap::new\(\)|\[\]\.into\(\))$' } }

@@ -69,7 +69,7 @@ pub fn expired_long_ago(summary: &Summary, stays_ms: Option<u64>, now_ms: u64) -
 mod tests {
     use super::*;
     use meh_proto::{
-        event::{Archived, Event, EventKind, ModelChoice},
+        event::{Archived, Event, EventKind},
         id::{DeviceId, MessageId, ProfileId},
     };
 
@@ -80,22 +80,7 @@ mod tests {
     };
 
     fn after(kinds: impl IntoIterator<Item = (u64, EventKind)>) -> Summary {
-        let created = EventKind::Created {
-            title: "t".into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            parent: None,
-            is_sandboxed: false,
-        };
-        let mut summary = Summary::start(&Event {
-            seq: 1,
-            at_ms: 0,
-            kind: created,
-        })
-        .unwrap();
+        let mut summary = meh_testing::summary("t", ProfileId::made_at(1), 0);
         for (seq, (at_ms, kind)) in (2..).zip(kinds) {
             summary.apply(&Event { seq, at_ms, kind }).unwrap();
         }

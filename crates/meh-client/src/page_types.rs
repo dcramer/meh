@@ -21,8 +21,8 @@ use meh_link::api::ScreenRef;
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{
-        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState,
-        PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
+        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, PrState, PrStatus,
+        PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
         samples::{self, every_kind, every_live, id},
     },
     made::Made,
@@ -421,16 +421,7 @@ fn told() -> Vec<Vec<Event>> {
     let question = id(1);
     let turns = [
         vec![
-            EventKind::Created {
-                title: "Fix the login page".into(),
-                profile: id(1),
-                choice: ModelChoice {
-                    model: "opus".into(),
-                    effort: None,
-                },
-                parent: None,
-                is_sandboxed: false,
-            },
+            meh_testing::created("Fix the login page", id(1)),
             asks(1, "Fix the login page"),
             EventKind::TurnStarted,
             says(2, "Looking at it."),

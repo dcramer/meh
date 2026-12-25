@@ -1,7 +1,7 @@
 mod looked_for;
 
 use super::*;
-use crate::gateway::bench::{Adds, Bench, Worker, on_the_internet, project, summary};
+use crate::gateway::bench::{Adds, Bench, Worker, hello, on_the_internet, project, summary};
 use crate::gateway::components::extensions::App;
 use crate::{gateway::shared::github::whose, git_request::GitRequest, internet::Internet};
 use axum::{
@@ -494,16 +494,8 @@ fn lists(bench: &Bench, worker: &Worker, all: Vec<(ThreadId, Summary)>) {
 fn lists_as(bench: &Bench, worker: &Worker, info: WorkerInfo, all: Vec<(ThreadId, Summary)>) {
     let api = ProjectId::made_at(1);
     let threads = all.into_iter();
-    let threads = threads.map(|(id, summary)| (id, (api, summary)));
-    let hello = Report::Hello {
-        info,
-        threads: threads.collect(),
-        projects: BTreeMap::new(),
-        profiles: Default::default(),
-        there: Default::default(),
-        parts: 0,
-    };
-    worker.reports(&bench.gateway, hello);
+    let threads: BTreeMap<_, _> = threads.map(|(id, its)| (id, (api, its))).collect();
+    worker.reports(&bench.gateway, hello(info, threads));
 }
 
 fn is_told_of(what: &What, title: &str) -> bool {

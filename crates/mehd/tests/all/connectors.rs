@@ -1,5 +1,6 @@
 use crate::asks::{Asks, change, sets_key};
 use crate::place::{Place, until_heard};
+use crate::runner_updates::pid_is_alive;
 use axum::{Json, Router, routing::post};
 use meh_link::{api::threads::CallInlineApp, client::Client, shared::McpServer};
 use meh_proto::{
@@ -13,7 +14,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Stdio},
     sync::{Arc, Mutex},
 };
 
@@ -391,8 +392,7 @@ async fn what_a_command_started_ends_with_its_thread_and_with_mehd() {
     let port = place.folder.join("heard-by-notes.port");
     let is_there = || {
         let pid = std::fs::read_to_string(&port).unwrap();
-        let found = Command::new("kill").args(["-0", pid.trim()]).output();
-        found.unwrap().status.success()
+        pid_is_alive(pid.trim().parse().unwrap())
     };
     assert_eq!(Agent::start(&place).tools().len(), 4);
     let mut agent = Agent::start(&place);

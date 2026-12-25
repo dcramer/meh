@@ -71,19 +71,11 @@ impl Kept {
 }
 
 fn device() -> Device {
+    let key = DeviceKey::generate().public();
     Device {
-        name: "gpu-01".into(),
-        kind: DeviceKind::Computer,
-        key: DeviceKey::generate().public(),
-        gateway: None,
         tags: ["gpu".to_owned()].into(),
-        group: None,
-        no_threads: false,
         most_turns: Some(3),
-        habitat: None,
-        concerns: BTreeMap::new(),
-        suspended: None,
-        may: None,
+        ..Device::new("gpu-01".into(), DeviceKind::Computer, key)
     }
 }
 

@@ -11,7 +11,7 @@ use crate::gateway::{
         secrets::SecretId,
         work::{Failed, Next, Then},
     },
-    bench::{Bench, Worker, at_once, project, summary},
+    bench::{Bench, Worker, at_once, hello, project, summary},
     together::for_agents::turns_ended,
 };
 use axum::{
@@ -22,7 +22,7 @@ use axum::{
 };
 use meh_link::{
     api::{
-        Hidden, Report, Scope, What, WorkerInfo, ask,
+        Hidden, Scope, What, WorkerInfo, ask,
         exports::{RemoveExport, SetExport, TryExport},
         usage::{Ended, TurnUsed},
     },
@@ -110,15 +110,8 @@ impl Office {
             ..
         } = a_turn();
         gateway.set(project(shop, "shop")).unwrap();
-        let hello = Report::Hello {
-            info: WorkerInfo::default(),
-            threads: [(thread, (shop, summary(ProfileId::made_at(1))))].into(),
-            projects: [].into(),
-            profiles: [].into(),
-            there: Default::default(),
-            parts: 0,
-        };
-        worker.reports(gateway, hello);
+        let its = [(thread, (shop, summary(ProfileId::made_at(1))))];
+        worker.reports(gateway, hello(WorkerInfo::default(), its));
         let id = MessageId::made_at(1);
         let content = |text: &str| vec![Block::text(text)];
         let kinds = [

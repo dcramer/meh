@@ -5,10 +5,7 @@ use axum::{
     extract::Request,
     http::{HeaderMap, Response, header::LOCATION},
 };
-use meh_link::{
-    listen::encrypt,
-    tls::{self, GatewayCertificate},
-};
+use meh_link::tls;
 use reqwest::ClientBuilder;
 use std::{
     collections::BTreeMap,
@@ -83,15 +80,9 @@ impl Site {
     }
 
     async fn serve(&self) -> SocketAddr {
-        let certificate = GatewayCertificate::generate().unwrap();
-        let config = Arc::new(certificate.server_config().unwrap());
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listener = encrypt(listener, config.into(), None).unwrap();
-        let (at, site) = (listener.address, self.clone());
-        let router = Router::new()
-            .fallback(move |request: Request| std::future::ready(site.answer(&request)));
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        at
+        let site = self.clone();
+        let answers = move |request: Request| std::future::ready(site.answer(&request));
+        Internet::serves_over_tls(Router::new().fallback(answers)).await
     }
 }
 

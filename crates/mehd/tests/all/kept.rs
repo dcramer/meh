@@ -134,20 +134,7 @@ pub fn knows(gateway: &Path, device: Introduction) {
     if is_older > 0 {
         return put_device(&db, &device);
     }
-    let its = Device {
-        name: device.name,
-        kind: device.kind,
-        key: device.key,
-        gateway: None,
-        tags: Default::default(),
-        group: None,
-        no_threads: false,
-        most_turns: None,
-        habitat: None,
-        concerns: Default::default(),
-        suspended: None,
-        may: None,
-    };
+    let its = Device::new(device.name, device.kind, device.key);
     let row = params![device.id.to_string(), serde_json::to_string(&its).unwrap()];
     db.execute("INSERT INTO settings VALUES ('device', ?1, ?2)", row)
         .unwrap();

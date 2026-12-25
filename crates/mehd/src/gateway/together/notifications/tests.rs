@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     gateway::{
-        bench::{Adds, Bench, Laptop, allow_writes, at_once, code, pairs, with_a_thread},
+        bench::{Bench, Laptop, allow_writes, at_once, code, joins, pairs, with_a_thread},
         components::{members::knock, notifications::say_what_rings},
         shared::{devices::raise, flags::Raised},
     },
@@ -84,15 +84,8 @@ impl Home {
     }
 
     fn opens_another(&self, kind: DeviceKind) -> DeviceId {
-        let device = Introduction {
-            id: DeviceId::made_at(10),
-            key: DeviceKey::generate().public(),
-            name: "another".into(),
-            kind,
-        };
-        let id = device.id;
         let gateway = &self.bench.gateway;
-        gateway.set(Adds::Device { device }).unwrap();
+        let id = joins(gateway, 10, "another", kind);
         gateway.core().view().devices_mut().opens(id);
         id
     }
@@ -464,7 +457,6 @@ fn an_offline_phone_with_a_push_pass_is_picked_unless_the_relay_is_off() {
 #[test]
 fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
     use meh_proto::{
-        event::ModelChoice,
         id::ProfileId,
         thread::{Summary, WaitsForYou},
     };
@@ -473,21 +465,8 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
     let gateway = &home.bench.gateway;
     let (worker, link) = home.worker;
     let child = ThreadId::made_at(20);
-    let mut summary = Summary::start(&Event {
-        seq: 1,
-        at_ms: now_ms(),
-        kind: EventKind::Created {
-            title: "Child".into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            parent: Some(home.thread),
-            is_sandboxed: false,
-        },
-    })
-    .unwrap();
+    let mut summary = meh_testing::summary("Child", ProfileId::made_at(1), now_ms());
+    summary.parent = Some(home.thread);
     let report = |summary: &Summary| {
         gateway
             .report(

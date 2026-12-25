@@ -2,7 +2,7 @@ use super::super::{State, requests::replace_device};
 use crate::gateway::{
     Gateway, Keep, Result, While,
     base::kept::KeptKind,
-    bench::{Bench, Laptop, Worker, at_once, summary},
+    bench::{Bench, Laptop, Worker, at_once, hello, summary},
     components::{agents, projects},
     shared::access::Caller,
     together::threads::delete_thread,
@@ -59,20 +59,12 @@ pub fn has(machine: &str, threads: &[ThreadId]) -> Report {
         true => asks(1_000),
         false => summary(ProfileId::made_at(1)),
     };
-    Report::Hello {
-        there: Default::default(),
-        info: WorkerInfo {
-            machine: Some(machine.into()),
-            ..WorkerInfo::default()
-        },
-        threads: threads
-            .iter()
-            .map(|id| (*id, (*API, is_asked(id))))
-            .collect(),
-        projects: BTreeMap::new(),
-        profiles: Default::default(),
-        parts: 0,
-    }
+    let info = WorkerInfo {
+        machine: Some(machine.into()),
+        ..WorkerInfo::default()
+    };
+    let its = threads.iter().map(|id| (*id, (*API, is_asked(id))));
+    hello(info, its.collect::<BTreeMap<_, _>>())
 }
 
 impl Home {

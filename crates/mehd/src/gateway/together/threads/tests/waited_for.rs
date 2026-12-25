@@ -1,9 +1,8 @@
 use super::*;
-use crate::gateway::{Keep, While, bench::Adds};
+use crate::gateway::{Keep, While};
 use meh_link::{
     api::members::{RemoveDevice, ReplaceDevice},
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
+    pairing::DeviceKind,
 };
 use meh_proto::{
     event::{Awaited, Wait},
@@ -200,14 +199,7 @@ async fn it_hears_again_after_each_link_and_each_start_of_the_gateway() {
 #[tokio::test]
 async fn one_that_nobody_knows_is_deleted_only_once_every_device_was_heard() {
     let mut its = Waiting::on(Home::new());
-    let new = DeviceId::made_at(9);
-    let device = Introduction {
-        id: new,
-        key: DeviceKey::generate().public(),
-        name: "new".into(),
-        kind: DeviceKind::Computer,
-    };
-    its.home.gateway.set(Adds::Device { device }).unwrap();
+    let new = joins(&its.home.gateway, 9, "new", DeviceKind::Computer);
     its.begins(1, &[CHILD]);
     assert_eq!(its.heard(), [], "the new one may have it");
     its.home.gateway.set(RemoveDevice { device: new }).unwrap();

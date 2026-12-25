@@ -9,7 +9,7 @@ async fn a_site() -> SocketAddr {
         assert!(!headers.contains_key(PROXY_AUTHORIZATION));
         format!("this is {named}")
     };
-    serves_over_tls(Router::new().fallback(says_who_was_asked)).await
+    Internet::serves_over_tls(Router::new().fallback(says_who_was_asked)).await
 }
 
 async fn listens() -> (TcpListener, SocketAddr) {

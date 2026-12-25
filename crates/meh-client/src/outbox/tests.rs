@@ -82,20 +82,8 @@ impl Trial {
         let info = self.bench.index.workers.get_mut(&gateway).unwrap();
         (info.projects.has, info.agents.profiles) = ([project].into(), [profile].into());
         let state = &mut self.bench.index.state;
-        let device = Device {
-            name: "atlas".into(),
-            kind: DeviceKind::Computer,
-            key: DeviceKey::generate().public(),
-            gateway: None,
-            tags: BTreeSet::new(),
-            group: None,
-            no_threads: false,
-            most_turns: None,
-            habitat: None,
-            suspended: None,
-            may: None,
-            concerns: Default::default(),
-        };
+        let key = DeviceKey::generate().public();
+        let device = Device::new("atlas".into(), DeviceKind::Computer, key);
         state.devices.insert(gateway, device);
         let shared = Profile {
             name: "Claude".into(),

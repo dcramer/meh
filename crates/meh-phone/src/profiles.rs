@@ -326,7 +326,6 @@ mod tests {
     use super::*;
     use meh_link::{api::WorkerInfo, habitat::Sandboxes, keys::DeviceKey, shared::Device};
     use meh_proto::{extension::Kept, quota::Reading};
-    use std::collections::BTreeSet;
 
     #[test]
     fn profile_lists_devices_with_sign_in_state() {
@@ -347,23 +346,9 @@ mod tests {
         );
         let (workstation, laptop) = (DeviceId::made_at(1), DeviceId::made_at(2));
         for (id, name) in [(workstation, "workstation"), (laptop, "MacBookPro")] {
-            index.state.devices.insert(
-                id,
-                Device {
-                    name: name.into(),
-                    kind: DeviceKind::Computer,
-                    key: DeviceKey::generate().public(),
-                    gateway: None,
-                    tags: BTreeSet::new(),
-                    group: None,
-                    no_threads: false,
-                    most_turns: None,
-                    habitat: None,
-                    concerns: Default::default(),
-                    suspended: None,
-                    may: None,
-                },
-            );
+            let key = DeviceKey::generate().public();
+            let device = Device::new(name.into(), DeviceKind::Computer, key);
+            index.state.devices.insert(id, device);
         }
         let mut ws = WorkerInfo {
             online: true,
@@ -469,23 +454,9 @@ mod tests {
             },
         );
         let worker = DeviceId::made_at(1);
-        index.state.devices.insert(
-            worker,
-            Device {
-                name: "workstation".into(),
-                kind: DeviceKind::Computer,
-                key: DeviceKey::generate().public(),
-                gateway: None,
-                tags: BTreeSet::new(),
-                group: None,
-                no_threads: false,
-                most_turns: None,
-                habitat: None,
-                concerns: Default::default(),
-                suspended: None,
-                may: None,
-            },
-        );
+        let key = DeviceKey::generate().public();
+        let device = Device::new("workstation".into(), DeviceKind::Computer, key);
+        index.state.devices.insert(worker, device);
         let mut info = WorkerInfo {
             online: true,
             ..Default::default()

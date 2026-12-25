@@ -1,4 +1,5 @@
 use super::{skills::SKILLS, *};
+use crate::service::is_running;
 use axum::{
     Json, Router,
     extract::State,
@@ -61,10 +62,7 @@ impl Program {
 
     fn is_there(&self) -> bool {
         let pid = std::fs::read_to_string(self.folder.join("heard.port")).unwrap();
-        let found = std::process::Command::new("kill")
-            .args(["-0", pid.trim()])
-            .output();
-        found.unwrap().status.success()
+        is_running(pid.trim())
     }
 
     async fn connect_after(&self, waits: impl Future<Output = ()>) -> Client {

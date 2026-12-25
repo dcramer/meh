@@ -1,8 +1,8 @@
 use super::*;
-use crate::gateway::bench::{Bench, Laptop, Worker};
+use crate::gateway::bench::{Bench, Laptop, Worker, hello};
 use meh_link::{
     api::{
-        Report, Scope, StartThread, What, WorkerCommand, WorkerInfo,
+        Scope, StartThread, What, WorkerCommand, WorkerInfo,
         extensions::{Check, ExtensionThere},
     },
     shared::{Profile, Project},
@@ -100,15 +100,7 @@ impl Home {
             info.agents.profiles = has_a_profile.then_some(profile).into_iter().collect();
             info.agents.installed = vec![Harness::Codex.name().into()];
             info.projects.has = [project].into();
-            let hello = Report::Hello {
-                info,
-                threads: Default::default(),
-                projects: Default::default(),
-                profiles: Default::default(),
-                there: Default::default(),
-                parts: 0,
-            };
-            worker.reports(&gateway, hello);
+            worker.reports(&gateway, hello(info, []));
         }
         Self {
             _bench: bench,

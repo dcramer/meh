@@ -37,9 +37,8 @@ impl Home {
     }
 
     fn is_too_late_for(&self, order: u64) {
-        let result = Err(Failure::new(FailureKind::Taken, "it's taken"));
-        let report = Report::Answer { order, result };
-        self.near.reports(&self.gateway, report);
+        let why = Failure::new(FailureKind::Taken, "it's taken");
+        self.near.refuses(&self.gateway, order, why);
     }
 
     fn edits(&self, words: &str) -> impl Future<Output = Result<()>> + Send + use<> {
@@ -258,15 +257,8 @@ async fn a_device_that_restarts_gets_what_waits_once_its_back() {
     assert!(home.near.wasnt_asked(message(next)), "it's about to go");
     home.is_off();
     home.near.comes_back(&home.gateway);
-    let hello = Report::Hello {
-        info: is_up,
-        threads: [(home.start.id, (home.start.project, home.its()))].into(),
-        projects: Default::default(),
-        profiles: Default::default(),
-        there: Default::default(),
-        parts: 0,
-    };
-    home.near.reports(&home.gateway, hello);
+    let its = [(home.start.id, (home.start.project, home.its()))];
+    home.near.reports(&home.gateway, hello(is_up, its));
     home.near.is_asked(message(next)).await;
 }
 

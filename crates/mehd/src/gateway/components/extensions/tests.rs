@@ -11,13 +11,13 @@ use crate::gateway::{
     bench::{
         Bench, Laptop, Worker,
         acme::{self, Acme},
-        project,
+        hello, project,
     },
     shared::{access::Caller, sign_ins},
 };
 use meh_link::{
     api::{
-        News, Report, Scope, What, WorkerInfo,
+        News, Scope, What, WorkerInfo,
         extensions::{
             AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions, InPieces,
             OfferedExtension, RunsOn, WriteToAccount, Written, Yours,
@@ -879,16 +879,12 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
         }
     };
     worker.is_asked(hears(true, true)).await;
-    let says_hello = |tags: &[&str]| Report::Hello {
-        info: WorkerInfo {
+    let says_hello = |tags: &[&str]| {
+        let info = WorkerInfo {
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
             ..WorkerInfo::default()
-        },
-        threads: [].into(),
-        projects: [].into(),
-        profiles: [].into(),
-        there: [].into(),
-        parts: 0,
+        };
+        hello(info, [])
     };
     worker.reports(gateway, says_hello(&[]));
     let runs_on = |runs_on| {

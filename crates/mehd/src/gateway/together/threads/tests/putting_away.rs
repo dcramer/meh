@@ -118,9 +118,8 @@ impl Home {
     }
 
     fn refuses(&self, order: u64) {
-        let result = Err(Failure::from("its disk is full"));
-        self.near
-            .reports(&self.gateway, Report::Answer { order, result });
+        let why = "its disk is full".into();
+        self.near.refuses(&self.gateway, order, why);
     }
 
     async fn tries_again(&self, of: Kind) {
@@ -745,12 +744,8 @@ async fn a_thread_expires_as_it_was_seen_or_says_why_not() {
     let expires = tokio::spawn(home.expires(20));
     let asks = is_told(ThreadCommand::Expire { archived_at_ms: 20 });
     let order = home.near.is_asked(asks).await;
-    let again = || Err(Failure::from("it was archived again"));
-    let refused = Report::Answer {
-        order,
-        result: again(),
-    };
-    home.near.reports(&home.gateway, refused);
+    let why = "it was archived again".into();
+    home.near.refuses(&home.gateway, order, why);
     let why = soon(expires).await.unwrap().unwrap().why;
     assert_eq!(why[&thread], "it was archived again");
 

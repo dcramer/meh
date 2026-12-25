@@ -868,20 +868,7 @@ mod tests {
     fn add_computer(bench: &mut Bench, name: &str, info: WorkerInfo) -> DeviceId {
         let id = DeviceId::made_at(100 + bench.index.workers.len() as u64);
         let key = DeviceKey::generate().public();
-        let device = Device {
-            name: name.into(),
-            kind: DeviceKind::Computer,
-            key,
-            gateway: None,
-            tags: Default::default(),
-            group: None,
-            no_threads: false,
-            most_turns: None,
-            habitat: None,
-            concerns: Default::default(),
-            suspended: None,
-            may: None,
-        };
+        let device = Device::new(name.into(), DeviceKind::Computer, key);
         bench.index.state.devices.insert(id, device);
         bench.index.workers.insert(id, info);
         id

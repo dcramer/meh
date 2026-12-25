@@ -16,8 +16,8 @@ async fn sign_in_to_agent(gateway: Gateway, caller: Caller, asked: SignInToAgent
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Bench, Laptop, Worker};
-    use meh_link::api::{Report, Scope, What, WorkerCommand, WorkerInfo, mcp::Links};
+    use crate::gateway::bench::{Bench, Laptop, Worker, hello};
+    use meh_link::api::{Scope, What, WorkerCommand, WorkerInfo, mcp::Links};
     use meh_proto::{
         extension::{API, Kept, ONE_SHAPE, Package},
         id::ProfileId,
@@ -55,15 +55,7 @@ mod tests {
                 ..Links::OURS
             };
             atlas.comes_back_as(gateway, links);
-            let hello = Report::Hello {
-                info: WorkerInfo::default(),
-                threads: [].into(),
-                projects: [].into(),
-                profiles: [].into(),
-                there: [].into(),
-                parts: 0,
-            };
-            atlas.reports(gateway, hello);
+            atlas.reports(gateway, hello(WorkerInfo::default(), []));
             let caller = gateway.lets_in(laptop.id, &[Scope::Admin]).unwrap();
             let asked = SignInToAgent {
                 profile: ProfileId::made_at(at),

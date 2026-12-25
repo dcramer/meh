@@ -50,7 +50,7 @@ impl Company {
             let says = its.says.lock().unwrap().take();
             says.unwrap_or_else(|| "hello".into_response())
         };
-        let at = serves_over_tls(Router::new().fallback(answers)).await;
+        let at = Internet::serves_over_tls(Router::new().fallback(answers)).await;
         opens(lodger, leads_to(at), Kept::default()).await
     }
 

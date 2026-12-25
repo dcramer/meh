@@ -1,29 +1,13 @@
 use super::*;
-use crate::gateway::{bench::Adds, components::members::requests::turn_scope};
-use meh_link::{
-    api::members::TurnScope,
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
-};
-
-fn joins(gateway: &Gateway, at: u64, kind: DeviceKind) -> DeviceId {
-    let device = Introduction {
-        id: DeviceId::made_at(at),
-        key: DeviceKey::generate().public(),
-        name: format!("{kind:?}").to_lowercase(),
-        kind,
-    };
-    let id = device.id;
-    gateway.set(Adds::Device { device }).unwrap();
-    id
-}
+use crate::gateway::{bench::joins, components::members::requests::turn_scope};
+use meh_link::{api::members::TurnScope, pairing::DeviceKind};
 
 #[tokio::test]
 async fn an_app_turns_off_what_a_client_may_do_and_the_log_says_so() {
     let its = Members::new();
     let gateway = its.gateway();
-    let phone = joins(&gateway, 20, DeviceKind::Phone);
-    let script = joins(&gateway, 21, DeviceKind::Script);
+    let phone = joins(&gateway, 20, "phone", DeviceKind::Phone);
+    let script = joins(&gateway, 21, "script", DeviceKind::Script);
     let turns = |device, scope, on| {
         let asked = TurnScope { device, scope, on };
         turn_scope(gateway.clone(), its.caller(its.laptop), asked)
@@ -69,7 +53,7 @@ async fn an_app_turns_off_what_a_client_may_do_and_the_log_says_so() {
 #[test]
 fn a_name_that_only_a_newer_gateway_knows_stays() {
     let its = Members::new();
-    let phone = joins(&its.gateway(), 20, DeviceKind::Phone);
+    let phone = joins(&its.gateway(), 20, "phone", DeviceKind::Phone);
     let edits = its.bench.edits(|state| {
         let phone = state.devices.get_mut(&phone).unwrap();
         phone.turn(Scope::Manage, false);

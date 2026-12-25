@@ -12,7 +12,7 @@ use crate::gateway::{
     bench::{
         Adds, Bench, Laptop, Worker,
         acme::{Acme, package},
-        project, summary,
+        joins, project, summary,
     },
     shared::access::Caller,
 };
@@ -25,8 +25,7 @@ use meh_link::{
             WaitForViews, What as Shows,
         },
     },
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
+    pairing::DeviceKind,
 };
 use meh_proto::{
     event::{Event, EventKind},
@@ -154,14 +153,7 @@ impl Desk {
             mut orders,
         } = Worker::joins(&gateway, 2);
         let laptop = Laptop::joins(&gateway);
-        let phone = DeviceId::made_at(8);
-        let device = Introduction {
-            id: phone,
-            key: DeviceKey::generate().public(),
-            name: "phone".into(),
-            kind: DeviceKind::Phone,
-        };
-        gateway.set(Adds::Device { device }).unwrap();
+        let phone = joins(&gateway, 8, "phone", DeviceKind::Phone);
         let its = ProjectId::made_at(1);
         gateway.set(project(its, "api")).unwrap();
         let remote = Some("github.com/acme/api".to_owned());

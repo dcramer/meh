@@ -1,12 +1,12 @@
 use super::requests::{REPORTS_WITHIN, get_debug_report, get_load};
 use crate::gateway::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Laptop, Worker},
+    bench::{Bench, Laptop, Worker, hello},
     together::reports::has_measured,
 };
 use meh_link::{
     api::{
-        Report, Scope, What,
+        Scope, What, WorkerInfo,
         ask::Measured,
         devices::{GetDebugReport, GetLoad},
         for_worker::WorkerCommand,
@@ -98,15 +98,7 @@ async fn a_debug_report_names_who_is_off_and_who_is_slow_and_has_the_rest() {
     let gateway = bench.gateway.clone();
     let [mut fine, mut slow, off] = [2, 3, 4].map(|at| Worker::joins(&gateway, at));
     for worker in [&fine, &slow, &off] {
-        let hello = Report::Hello {
-            info: Default::default(),
-            threads: Default::default(),
-            projects: Default::default(),
-            profiles: Default::default(),
-            there: Default::default(),
-            parts: 0,
-        };
-        worker.reports(&gateway, hello);
+        worker.reports(&gateway, hello(WorkerInfo::default(), []));
     }
     gateway.unlink(off.id, off.link);
     let caller = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();

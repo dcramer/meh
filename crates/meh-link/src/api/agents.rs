@@ -302,12 +302,8 @@ mod tests {
     }
 
     fn device(name: &str) -> Device {
-        serde_json::from_value(serde_json::json!({
-            "name": name,
-            "key": DeviceKey::generate().public(),
-            "kind": DeviceKind::Computer,
-        }))
-        .unwrap()
+        let key = DeviceKey::generate().public();
+        Device::new(name.into(), DeviceKind::Computer, key)
     }
 
     impl Desk {

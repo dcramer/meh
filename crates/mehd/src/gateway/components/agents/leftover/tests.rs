@@ -2,7 +2,7 @@ use super::super::{adding, is_set_up_again, signing_in};
 use super::*;
 use crate::gateway::{
     Gateway, Keep,
-    bench::{Adds, Bench, Laptop},
+    bench::{Adds, Bench, Laptop, joins},
     save::While,
     shared::access::Caller,
 };
@@ -15,8 +15,7 @@ use meh_link::{
         profiles::{AddProfile, GetAccounts, ProfileSource, RemoveProfile, SignInToAgent},
         settings::Change,
     },
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
+    pairing::DeviceKind,
 };
 use meh_proto::profile::Account;
 use tokio::{sync::mpsc, task::JoinHandle};
@@ -24,15 +23,7 @@ use tokio::{sync::mpsc, task::JoinHandle};
 const CODEX: Harness = Harness::Codex;
 
 fn join(gateway: &Gateway, at: u64) -> DeviceId {
-    let id = DeviceId::made_at(at);
-    let device = Introduction {
-        id,
-        key: DeviceKey::generate().public(),
-        name: format!("gpu-{at}"),
-        kind: DeviceKind::Computer,
-    };
-    gateway.set(Adds::Device { device }).unwrap();
-    id
+    joins(gateway, at, &format!("gpu-{at}"), DeviceKind::Computer)
 }
 
 fn add(gateway: &Gateway, at: u64) -> ProfileId {

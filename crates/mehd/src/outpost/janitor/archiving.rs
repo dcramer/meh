@@ -204,7 +204,7 @@ pub mod tests {
     use super::*;
     use meh_link::api::Listed;
     use meh_proto::{
-        event::{Awaited, Checks, Event, EventKind, ModelChoice, PrStatus, PullRequest, Wait},
+        event::{Awaited, Checks, PrStatus, PullRequest, Wait},
         id::{DeviceId, ProfileId, ProjectId, WaitId},
     };
     use meh_testing::Pretend as _;
@@ -221,24 +221,7 @@ pub mod tests {
     }
 
     pub fn thread(pr: Option<PrState>) -> Summary {
-        let choice = ModelChoice {
-            model: "m".into(),
-            effort: None,
-        };
-        let (title, profile) = ("t".into(), ProfileId::made_at(1));
-        let kind = EventKind::Created {
-            title,
-            profile,
-            choice,
-            parent: None,
-            is_sandboxed: false,
-        };
-        let mut summary = Summary::start(&Event {
-            seq: 1,
-            at_ms: 0,
-            kind,
-        })
-        .unwrap();
+        let mut summary = meh_testing::summary("t", ProfileId::made_at(1), 0);
         summary.pr = pr.map(|state| PullRequest {
             node: String::new(),
             title: String::new(),

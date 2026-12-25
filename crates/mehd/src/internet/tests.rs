@@ -1,6 +1,7 @@
 use super::*;
-use meh_link::{address::is_usual, names::LookUp};
-use std::{process::Stdio, sync::Arc};
+use axum::Router;
+use meh_link::{address::is_usual, listen::encrypt, names::LookUp, tls::GatewayCertificate};
+use std::{net::Ipv4Addr, process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     net::TcpListener,
@@ -18,6 +19,16 @@ impl Internet {
             Box::pin(async move { Ok(found) })
         });
         Self::with(builder, Leads::By(Names::of(look_up, |_| false, pretend)))
+    }
+
+    pub async fn serves_over_tls(router: Router) -> SocketAddr {
+        let certificate = GatewayCertificate::generate().unwrap();
+        let config = Arc::new(certificate.server_config().unwrap());
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let listener = encrypt(listener, config.into(), None).unwrap();
+        let at = listener.address;
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        at
     }
 }
 

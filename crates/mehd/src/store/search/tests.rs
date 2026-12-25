@@ -7,7 +7,7 @@ use crate::{
     store::{Local, STEPS, Store},
 };
 use meh_proto::{
-    event::{Checks, FileChange, ModelChoice, PrState, PrStatus, PullRequest, Sender, StepKind},
+    event::{Checks, FileChange, PrState, PrStatus, PullRequest, Sender, StepKind},
     id::{DeviceId, ProfileId, ProjectId, QuestionId},
 };
 
@@ -28,16 +28,7 @@ impl Bench {
 
     fn thread_in(&mut self, project: ProjectId, number: u64) -> ThreadId {
         let thread = ThreadId::made_at(number);
-        let created = EventKind::Created {
-            title: "New thread".into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "opus".into(),
-                effort: None,
-            },
-            parent: None,
-            is_sandboxed: false,
-        };
+        let created = meh_testing::created("New thread", ProfileId::made_at(1));
         let local = Local::default();
         self.store
             .create(thread, project, 1, vec![created], &local)

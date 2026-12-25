@@ -12,7 +12,7 @@ pub use alike::alike;
 pub use disk::{Disk, on_a_disk_that_stalls};
 pub use folder::{Folder, Within};
 pub use needs::{Need, needs};
-pub use pretend::Pretend;
+pub use pretend::{Pretend, created, summary};
 #[cfg(unix)]
 pub use programs::pretend;
 pub use programs::{answer_of, lasting_program};

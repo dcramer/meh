@@ -110,15 +110,7 @@ impl Queue {
     fn near_comes_back_with(&mut self, info: WorkerInfo) {
         let near = &mut self.home.near;
         near.comes_back(&self.home.gateway);
-        let hello = Report::Hello {
-            info,
-            threads: Default::default(),
-            projects: Default::default(),
-            profiles: Default::default(),
-            there: Default::default(),
-            parts: 0,
-        };
-        near.reports(&self.home.gateway, hello);
+        near.reports(&self.home.gateway, hello(info, []));
     }
 
     fn far_is_back(&mut self) {
@@ -386,18 +378,11 @@ async fn what_was_asked_of_a_device_is_known_after_the_gateway_restarts() {
 async fn it_waits_for_a_device_that_is_signed_in_while_another_is_there() {
     let mut queue = Queue::waits_to_start().await;
     queue.home.far.comes_back(&queue.home.gateway);
-    let hello = Report::Hello {
-        there: Default::default(),
-        info: WorkerInfo {
-            online: true,
-            ..WorkerInfo::default()
-        },
-        threads: Default::default(),
-        projects: Default::default(),
-        profiles: Default::default(),
-        parts: 0,
+    let info = WorkerInfo {
+        online: true,
+        ..WorkerInfo::default()
     };
-    queue.home.far.reports(&queue.home.gateway, hello);
+    queue.home.far.reports(&queue.home.gateway, hello(info, []));
     meh_testing::comes_to_rest().await;
     assert_eq!(queue.why_not(), [None]);
     assert!(queue.home.far.wasnt_asked(is_a_start));

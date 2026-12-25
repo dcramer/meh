@@ -217,7 +217,7 @@ impl Inside {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{listen::encrypt, tls, tls::GatewayCertificate};
+    use meh_link::tls;
     use reqwest::Client;
     use std::sync::Mutex;
 
@@ -231,13 +231,7 @@ mod tests {
             hears.lock().unwrap().push((uri.to_string(), headers));
             async { format!("your key is {REAL}") }
         };
-        let config = GatewayCertificate::generate().unwrap();
-        let config = Arc::new(config.server_config().unwrap());
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let listener = encrypt(listener, config.into(), None).unwrap();
-        let at = listener.address;
-        let router = Router::new().fallback(answers);
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let at = Internet::serves_over_tls(Router::new().fallback(answers)).await;
         let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
         (Internet::pretend(at, trusting), heard)
     }

@@ -31,24 +31,10 @@ pub fn of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::{
-        event::{Event, EventKind, ModelChoice},
-        id::ProfileId,
-    };
+    use meh_proto::id::ProfileId;
 
     fn summary() -> Summary {
-        let kind = EventKind::Created {
-            title: "Fix race".into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            parent: None,
-            is_sandboxed: false,
-        };
-        let (seq, at_ms) = (1, 0);
-        Summary::start(&Event { seq, at_ms, kind }).unwrap()
+        meh_testing::summary("Fix race", ProfileId::made_at(1), 0)
     }
 
     #[test]

@@ -1099,12 +1099,7 @@ mod tests {
     };
     use meh_proto::extension::{API, Fix, Kept, Package};
     use meh_proto::profile::Harness;
-    use meh_proto::{
-        event::{Event, EventKind, ModelChoice},
-        id::ThreadId,
-        profile::Model,
-        thread::Summary,
-    };
+    use meh_proto::{event::ModelChoice, id::ThreadId, profile::Model, thread::Summary};
     use meh_testing::Pretend as _;
     use serde_json::json;
 
@@ -1137,20 +1132,9 @@ mod tests {
             let id = DeviceId::made_at(self.next);
             let key = DeviceKey::generate().public();
             let tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
-            let (kind, name) = (DeviceKind::Computer, name.to_owned());
             let device = Device {
-                name,
-                kind,
-                key,
-                gateway: None,
                 tags,
-                group: None,
-                no_threads: false,
-                most_turns: None,
-                habitat: None,
-                concerns: Default::default(),
-                suspended: None,
-                may: None,
+                ..Device::new(name.into(), DeviceKind::Computer, key)
             };
             self.index.state.devices.insert(id, device);
             let info = WorkerInfo {
@@ -1220,23 +1204,7 @@ mod tests {
 
         fn thread(&mut self, worker: DeviceId, profile: ProfileId, change: fn(&mut Summary)) {
             self.next += 1;
-            let choice = ModelChoice {
-                model: "m".into(),
-                effort: None,
-            };
-            let created = EventKind::Created {
-                title: "t".into(),
-                profile,
-                choice,
-                parent: None,
-                is_sandboxed: false,
-            };
-            let mut summary = Summary::start(&Event {
-                seq: 1,
-                at_ms: 1,
-                kind: created,
-            })
-            .unwrap();
+            let mut summary = meh_testing::summary("t", profile, 1);
             change(&mut summary);
             let listed = Listed::new(worker, self.project, summary);
             self.index

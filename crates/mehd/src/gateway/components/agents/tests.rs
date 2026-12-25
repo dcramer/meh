@@ -493,8 +493,7 @@ async fn another_device_is_asked_when_one_cant_say() {
     let mut fleet = Fleet::new(&["1.0.0", "1.0.0"]);
     fleet.works();
     let order = fleet.is_asked(0).await;
-    let result = Err("npm is away".into());
-    fleet.workers[0].reports(&fleet.bench.gateway, Report::Answer { order, result });
+    fleet.workers[0].refuses(&fleet.bench.gateway, order, "npm is away".into());
     let order = fleet.is_asked(1).await;
     fleet.says(1, order, "big");
     until(

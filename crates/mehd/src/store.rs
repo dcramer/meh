@@ -1268,22 +1268,12 @@ pub mod tests {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use meh_proto::{
         content::Looks,
-        event::ModelChoice,
         id::{MessageId, ProfileId, QuestionId},
         thread::Mark,
     };
 
     fn created() -> EventKind {
-        EventKind::Created {
-            title: "New thread".into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "opus".into(),
-                effort: None,
-            },
-            parent: None,
-            is_sandboxed: false,
-        }
+        meh_testing::created("New thread", ProfileId::made_at(1))
     }
 
     pub fn with_thread(store: &mut Store) -> (ThreadId, ProjectId) {

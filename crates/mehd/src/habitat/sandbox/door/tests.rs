@@ -5,7 +5,6 @@ mod outside;
 use super::*;
 use crate::{harness::on_device, open_files::lets_a_mac_open_enough, processes::Environment};
 use axum::{Router, http::header::HOST};
-use meh_link::{listen::encrypt, tls::GatewayCertificate};
 use meh_proto::profile::{Account, Harness};
 use meh_testing::{soon, until};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -120,16 +119,6 @@ async fn opens(lodger: Lodger, internet: Internet, kept: Kept) -> Opened {
         internet,
     );
     Opened { door, port, kept }
-}
-
-async fn serves_over_tls(router: Router) -> SocketAddr {
-    let certificate = GatewayCertificate::generate().unwrap();
-    let config = Arc::new(certificate.server_config().unwrap());
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let listener = encrypt(listener, config.into(), None).unwrap();
-    let at = listener.address;
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    at
 }
 
 fn trusting() -> reqwest::ClientBuilder {

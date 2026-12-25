@@ -1,6 +1,6 @@
 use super::*;
 use crate::gateway::{
-    bench::{Bench, Worker, allow, summary},
+    bench::{self, Bench, Worker, allow, summary},
     together::devices::COMES_BACK_WITHIN,
 };
 use meh_link::{
@@ -34,14 +34,8 @@ fn codex(of: &str) -> Profile {
 
 fn hello(info: WorkerInfo, threads: &[ThreadId]) -> Report {
     let its = || (ProjectId::made_at(1), summary(ProfileId::made_at(1)));
-    Report::Hello {
-        info,
-        threads: threads.iter().map(|id| (*id, its())).collect(),
-        projects: BTreeMap::new(),
-        profiles: Default::default(),
-        there: Default::default(),
-        parts: 0,
-    }
+    let threads: BTreeMap<_, _> = threads.iter().map(|id| (*id, its())).collect();
+    bench::hello(info, threads)
 }
 
 struct Held {

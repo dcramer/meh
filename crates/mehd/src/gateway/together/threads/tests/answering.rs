@@ -354,9 +354,8 @@ async fn a_question_opens_again_also_on_the_device_that_took_its_thread_over() {
         let order = queue.home.far.is_asked(is_answer).await;
         assert_eq!(queue.home.listed().worker, far);
         assert_eq!(queue.open(), None);
-        let result = Err(Failure::new(FailureKind::Other, "no"));
-        let refused = Report::Answer { order, result };
-        queue.home.far.reports(&queue.home.gateway, refused);
+        let why = Failure::new(FailureKind::Other, "no");
+        queue.home.far.refuses(&queue.home.gateway, order, why);
         meh_testing::comes_to_rest().await;
         assert_eq!(queue.open(), Some(asked()), "{is_replaced}");
         assert_eq!(queue.home.listed().summary.seq, 6);

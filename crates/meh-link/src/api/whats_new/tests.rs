@@ -1,26 +1,14 @@
 use super::*;
 use meh_proto::{
     content::{Block, Data, Looks},
-    event::{Event, EventKind, ModelChoice},
+    event::{Event, EventKind},
     id::{DeviceId, ProfileId, ProjectId},
-    thread::Summary,
 };
 
 const DOCS: &str = "https://acme.dev/docs";
 
 fn listed() -> Listed {
-    let kind = EventKind::Created {
-        title: "Fix it".into(),
-        profile: ProfileId::made_at(1),
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        parent: None,
-        is_sandboxed: false,
-    };
-    let (seq, at_ms) = (1, 0);
-    let summary = Summary::start(&Event { seq, at_ms, kind }).unwrap();
+    let summary = meh_testing::summary("Fix it", ProfileId::made_at(1), 0);
     Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary)
 }
 

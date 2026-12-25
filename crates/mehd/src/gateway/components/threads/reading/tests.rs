@@ -1,6 +1,6 @@
 use super::*;
-use crate::gateway::bench::{Bench, Laptop, Worker, summary};
-use meh_link::api::{Report, Scope, WorkerInfo};
+use crate::gateway::bench::{Bench, Laptop, Worker, hello, summary};
+use meh_link::api::{Scope, WorkerInfo};
 use meh_proto::{
     event::Archived,
     id::{ProfileId, ProjectId},
@@ -34,17 +34,7 @@ async fn an_old_thread_isnt_on_the_list_but_can_be_found_and_asked_for() {
         (below, is_old("Review the fix", Some(old))),
         (new, (project, called("Ship it"))),
     ];
-    worker.reports(
-        gateway,
-        Report::Hello {
-            info: WorkerInfo::default(),
-            threads: all.into(),
-            projects: Default::default(),
-            profiles: Default::default(),
-            there: Default::default(),
-            parts: 0,
-        },
-    );
+    worker.reports(gateway, hello(WorkerInfo::default(), all));
     let caller = || gateway.lets_in(app, &[Scope::Read]).unwrap();
     let list = gateway.with(|core| core.view().for_apps());
     assert_eq!(list.threads.keys().collect::<Vec<_>>(), [&new]);

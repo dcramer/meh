@@ -1,6 +1,6 @@
 use super::*;
 use crate::gateway::{
-    bench::Adds,
+    bench::joins,
     components::extensions::requests::{get_extension, get_extensions},
 };
 use meh_link::{
@@ -8,8 +8,7 @@ use meh_link::{
         GetExtension, GetExtensions,
         shown::{Another, Button, Extensions, Line, Page},
     },
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
+    pairing::DeviceKind,
 };
 
 impl Office {
@@ -46,15 +45,8 @@ impl Office {
     }
 
     fn joins_as(&self, at: u64, kind: DeviceKind) -> Caller {
-        let id = DeviceId::made_at(at);
-        let device = Introduction {
-            id,
-            key: DeviceKey::generate().public(),
-            name: format!("{kind:?}"),
-            kind,
-        };
         let gateway = &self.bench.gateway;
-        gateway.set(Adds::Device { device }).unwrap();
+        let id = joins(gateway, at, &format!("{kind:?}"), kind);
         gateway.lets_in(id, &[Scope::Read]).unwrap()
     }
 }

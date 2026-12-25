@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    gateway::bench::{Adds, Bench, with_a_thread},
+    gateway::bench::{self, Bench, with_a_thread},
     gateway_server,
 };
 use axum::{body::Body, body::to_bytes, http::Request as Asked};
@@ -11,8 +11,7 @@ use meh_link::{
         threads::{KeepThread, StopTask, StopThread},
         usage::{GetUsage, UsageKept},
     },
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
+    pairing::DeviceKind,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde_json::{Value, json};
@@ -30,14 +29,7 @@ const TOKEN: &str = "its-token";
 const MOST: usize = 16 * 1024;
 
 fn joins(bench: &Bench, kind: DeviceKind) -> DeviceId {
-    let id = DeviceId::made_at(1);
-    let device = Introduction {
-        id,
-        key: DeviceKey::generate().public(),
-        name: "one".into(),
-        kind,
-    };
-    bench.gateway.set(Adds::Device { device }).unwrap();
+    let id = bench::joins(&bench.gateway, 1, "one", kind);
     let mut core = bench.gateway.core();
     core.access.gives(id, TOKEN.into());
     id

@@ -22,20 +22,7 @@ struct Settings(State);
 impl Settings {
     fn joins(&mut self, kind: DeviceKind) -> DeviceId {
         let id = DeviceId::made_at(1);
-        let device = Device {
-            name: "one".into(),
-            kind,
-            key: DeviceKey::generate().public(),
-            gateway: None,
-            tags: BTreeSet::new(),
-            group: None,
-            no_threads: false,
-            most_turns: None,
-            habitat: None,
-            concerns: Default::default(),
-            suspended: None,
-            may: None,
-        };
+        let device = Device::new("one".into(), kind, DeviceKey::generate().public());
         self.0.devices.insert(id, device);
         id
     }

@@ -21,7 +21,7 @@ use super::{
 };
 use crate::gateway::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Laptop, Worker, allow_writes, at_once, summary},
+    bench::{Bench, Laptop, Worker, allow_writes, at_once, hello, joins, summary},
     components::threads,
     shared::{
         access::Caller,
@@ -52,7 +52,7 @@ use meh_proto::{
 use meh_testing::soon;
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use std::sync::LazyLock;
+use std::{collections::BTreeMap, sync::LazyLock};
 use tokio::{sync::watch, task::JoinHandle};
 
 struct Home {
@@ -158,15 +158,7 @@ impl Home {
         if has_checkout {
             info.projects.has.insert(self.start.project);
         }
-        let hello = Report::Hello {
-            info,
-            threads: Default::default(),
-            projects: Default::default(),
-            profiles: Default::default(),
-            there: Default::default(),
-            parts: 0,
-        };
-        worker.reports(&self.gateway, hello);
+        worker.reports(&self.gateway, hello(info, []));
     }
 
     fn starts(&self) -> JoinHandle<Result<DeviceId>> {
@@ -243,17 +235,9 @@ impl Home {
         let its = threads.iter().cloned();
         let index = self.gateway.index();
         let info = index.workers.get(&on.id);
-        let hello = Report::Hello {
-            info: info.cloned().unwrap_or_default(),
-            threads: its
-                .map(|(id, its)| (id, (self.start.project, its)))
-                .collect(),
-            projects: Default::default(),
-            profiles: Default::default(),
-            there: Default::default(),
-            parts: 0,
-        };
-        on.reports(&self.gateway, hello);
+        let info = info.cloned().unwrap_or_default();
+        let its = its.map(|(id, its)| (id, (self.start.project, its)));
+        on.reports(&self.gateway, hello(info, its.collect::<BTreeMap<_, _>>()));
     }
 
     fn comes_back_with(&mut self, threads: &[(ThreadId, Summary)]) {
@@ -417,9 +401,8 @@ async fn an_edit_gets_through_a_link_that_drops_and_only_to_a_device_that_knows_
     home.near.is_asked(edits()).await;
     home.link_drops();
     let order = home.near.is_asked(edits()).await;
-    let result = Err(Failure::new(FailureKind::Taken, "the agent has it"));
-    home.near
-        .reports(&home.gateway, Report::Answer { order, result });
+    let why = Failure::new(FailureKind::Taken, "the agent has it");
+    home.near.refuses(&home.gateway, order, why);
     assert_eq!(kind(soon(sending).await.unwrap()), FailureKind::Taken);
 
     home.is_not_updated();
@@ -434,9 +417,8 @@ async fn a_start_its_device_refused_may_go_to_another() {
     let its = home.start.id;
     let starting = home.starts();
     let order = home.near.is_asked(start_of(its)).await;
-    let result = Err(Failure::from("it couldn't be cloned"));
-    home.near
-        .reports(&home.gateway, Report::Answer { order, result });
+    let why = "it couldn't be cloned".into();
+    home.near.refuses(&home.gateway, order, why);
     assert_eq!(kind(soon(starting).await.unwrap()), FailureKind::Other);
 
     home.restarts();
@@ -456,9 +438,8 @@ async fn one_refusal_doesnt_free_a_start_that_was_asked_for_twice() {
     let one = home.near.is_asked(start_of(its)).await;
     let second = home.starts();
     let other = home.near.is_asked(start_of(its)).await;
-    let result = Err(Failure::from("it couldn't be cloned"));
-    home.near
-        .reports(&home.gateway, Report::Answer { order: one, result });
+    let why = "it couldn't be cloned".into();
+    home.near.refuses(&home.gateway, one, why);
     soon(first).await.unwrap().unwrap_err();
 
     home.says_hello(&home.near, false);
@@ -508,9 +489,8 @@ async fn what_a_device_says_was_deleted_isnt_started_elsewhere() {
     let its = home.start.id;
     let starting = home.starts();
     let order = home.near.is_asked(start_of(its)).await;
-    let result = Err(Failure::new(FailureKind::Gone, "this thread was deleted"));
-    home.near
-        .reports(&home.gateway, Report::Answer { order, result });
+    let why = Failure::new(FailureKind::Gone, "this thread was deleted");
+    home.near.refuses(&home.gateway, order, why);
     soon(starting).await.unwrap().unwrap_err();
     assert_eq!(kind(soon(home.starts()).await.unwrap()), FailureKind::Gone);
 }
@@ -662,15 +642,9 @@ async fn an_open_thread_goes_on_where_another_device_has_it() {
     home.lists();
     let thread = home.start.id;
     let its = (home.start.project, summary(home.start.profile));
-    let hello = Report::Hello {
-        info: home.gateway.index().workers[&home.far.id].clone(),
-        threads: [(thread, its)].into(),
-        projects: Default::default(),
-        profiles: Default::default(),
-        there: Default::default(),
-        parts: 0,
-    };
-    home.far.reports(&home.gateway, hello);
+    let info = home.gateway.index().workers[&home.far.id].clone();
+    let has_it = hello(info, [(thread, its)]);
+    home.far.reports(&home.gateway, has_it);
     let asked = FollowThread {
         thread,
         after: 0,
@@ -925,15 +899,8 @@ async fn a_message_to_an_offline_worker_is_held_by_the_gateway_and_delivered_whe
     };
     info.threads.hears_once = true;
     info.threads.knows_edits = true;
-    let hello = Report::Hello {
-        info,
-        threads: [(thread, (home.start.project, summary(home.start.profile)))].into(),
-        projects: Default::default(),
-        profiles: Default::default(),
-        there: Default::default(),
-        parts: 0,
-    };
-    home.near.reports(&home.gateway, hello);
+    let its = [(thread, (home.start.project, home.its()))];
+    home.near.reports(&home.gateway, hello(info, its));
 
     let mut news = home.gateway.with(|core| core.index.hear());
     let delivered = home
@@ -1010,25 +977,13 @@ async fn a_held_message_refused_by_the_worker_is_marked_not_sent_and_holds_the_n
         ..WorkerInfo::default()
     };
     info.threads.hears_once = true;
-    let hello = Report::Hello {
-        info,
-        threads: [(thread, (home.start.project, summary(home.start.profile)))].into(),
-        projects: Default::default(),
-        profiles: Default::default(),
-        there: Default::default(),
-        parts: 0,
-    };
-    home.near.reports(&home.gateway, hello);
+    let its = [(thread, (home.start.project, home.its()))];
+    home.near.reports(&home.gateway, hello(info, its));
 
     let mut news = home.gateway.with(|core| core.index.hear());
     let order = home.near.is_asked(message(first)).await;
-    home.near.reports(
-        &home.gateway,
-        Report::Answer {
-            order,
-            result: Err(Failure::new(FailureKind::MovedOn, "moved on")),
-        },
-    );
+    let why = Failure::new(FailureKind::MovedOn, "moved on");
+    home.near.refuses(&home.gateway, order, why);
 
     soon(async {
         while !home
@@ -1104,14 +1059,8 @@ async fn a_trail_left_while_the_gateway_was_away_is_asked_for_once_its_back() {
     let hello = |seq| {
         let mut summary = summary(home.start.profile);
         summary.seq = seq;
-        Report::Hello {
-            info: WorkerInfo::default(),
-            threads: [(thread, (home.start.project, summary))].into(),
-            projects: Default::default(),
-            profiles: Default::default(),
-            there: Default::default(),
-            parts: 0,
-        }
+        let its = [(thread, (home.start.project, summary))];
+        hello(WorkerInfo::default(), its)
     };
     home.near.reports(&home.gateway, hello(9));
     let asks = |what: &What| matches!(what, What::Trail(_));

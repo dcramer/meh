@@ -5,26 +5,14 @@ use crate::{
     migrate::migrate,
     store::{STEPS, Store},
 };
-use meh_proto::{
-    event::{EventKind, ModelChoice},
-    id::{ProfileId, ProjectId},
-};
+use meh_proto::id::{ProfileId, ProjectId};
 use std::collections::BTreeSet;
 
 const WHOLE: usize = 14;
 
 fn add(store: &mut Store, n: u64, port: Option<u16>) -> (ThreadId, Option<u16>) {
     let thread = ThreadId::made_at(n);
-    let created = EventKind::Created {
-        title: "One".into(),
-        profile: ProfileId::made_at(1),
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        parent: None,
-        is_sandboxed: false,
-    };
+    let created = meh_testing::created("One", ProfileId::made_at(1));
     let local = Local {
         worktree: Worktree::default(),
         port,

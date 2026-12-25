@@ -6,10 +6,8 @@ use crate::{
     shared::{Device, setting::Setting},
 };
 use meh_proto::{
-    event::{Event, EventKind, ModelChoice},
     extension::{Kept, Package},
     id::{ProfileId, ProjectId},
-    thread::Summary,
 };
 use serde_json::json;
 
@@ -297,18 +295,8 @@ fn whoever_sets_up_a_device_is_shown_until_its_ready() {
     };
     let [older, newer, below] = [1, 2, 3].map(ThreadId::made_at);
     let listed = |thread, is| {
-        let kind = EventKind::Created {
-            title: "Set it up".into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            parent: (thread == below).then_some(newer),
-            is_sandboxed: false,
-        };
-        let (seq, at_ms) = (1, 1);
-        let mut summary = Summary::start(&Event { seq, at_ms, kind }).unwrap();
+        let mut summary = meh_testing::summary("Set it up", ProfileId::made_at(1), 1);
+        summary.parent = (thread == below).then_some(newer);
         if thread != below {
             summary.notes = sets_up.notes();
         }

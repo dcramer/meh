@@ -134,26 +134,11 @@ pub mod tests {
 
     use crate::problem::Exit;
     use meh_proto::{
-        event::{Archived, Checks, Event, EventKind, ModelChoice, PrState, PrStatus, PullRequest},
+        event::{Archived, Checks, PrState, PrStatus, PullRequest},
         id::{DeviceId, ProfileId, ProjectId},
     };
 
     pub fn thread(ms: u64, branch: Option<&str>, title: &str) -> Named {
-        let created = EventKind::Created {
-            title: title.into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            parent: None,
-            is_sandboxed: false,
-        };
-        let event = Event {
-            seq: 1,
-            at_ms: ms,
-            kind: created,
-        };
         Named {
             id: ThreadId::made_at(ms),
             branch: branch.map(str::to_owned),
@@ -162,7 +147,7 @@ pub mod tests {
             listed: Listed::new(
                 DeviceId::made_at(1),
                 ProjectId::made_at(1),
-                Summary::start(&event).unwrap(),
+                meh_testing::summary(title, ProfileId::made_at(1), ms),
             ),
         }
     }

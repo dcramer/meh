@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crate::{
-    gateway::{Elsewhere, Keep, While, bench::Adds},
+    gateway::{Elsewhere, Keep, While, bench::joins},
     install::tests::Npm,
     internet::Internet,
 };
@@ -13,7 +13,7 @@ use meh_link::{
     },
     build::Running,
     keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
+    pairing::DeviceKind,
 };
 use meh_proto::system::System;
 use serde_json::{Value, json};
@@ -155,14 +155,12 @@ impl Bench {
             },
             ..WorkerInfo::default()
         };
-        let id = DeviceId::made_at(id);
-        let device = Introduction {
+        let id = joins(
+            &self.gateway,
             id,
-            key: DeviceKey::generate().public(),
-            name: format!("gpu-{id}"),
-            kind: DeviceKind::Computer,
-        };
-        self.gateway.set(Adds::Device { device }).unwrap();
+            &format!("gpu-{id}"),
+            DeviceKind::Computer,
+        );
         self.gateway
             .core()
             .index

@@ -64,7 +64,7 @@ pub fn is_finished(summary: &Summary) -> bool {
 mod tests {
     use super::*;
     use meh_proto::{
-        event::{Archived, Awaited, Event, EventKind, ModelChoice, Wait},
+        event::{Archived, Awaited, Wait},
         id::{ProfileId, QuestionId, WaitId},
         thread::WaitsForYou,
     };
@@ -74,23 +74,7 @@ mod tests {
     const DAY: u64 = 24 * HOUR;
 
     fn finished_at(last_active_ms: u64) -> Summary {
-        let kind = EventKind::Created {
-            title: "t".into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            parent: None,
-            is_sandboxed: false,
-        };
-        let at_ms = last_active_ms;
-        Summary::start(&Event {
-            seq: 1,
-            at_ms,
-            kind,
-        })
-        .unwrap()
+        meh_testing::summary("t", ProfileId::made_at(1), last_active_ms)
     }
 
     fn archived_at(at_ms: u64) -> Summary {

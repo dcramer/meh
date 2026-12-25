@@ -21,6 +21,7 @@ use crate::runner::{
     Session as RunnerSession, SessionOutput, SignInSpec, StartResult, StartScript, StartSession,
     StartedSession, Uses, pretend, scripts,
 };
+use crate::service::is_running;
 use crate::store::Change;
 use meh_link::api::Line;
 use meh_proto::{
@@ -755,7 +756,6 @@ impl Worker {
         starts: bool,
     ) -> Result<()> {
         let body = Body::PullRequest(PrNews {
-            pr: None,
             news,
             ..PrNews::default()
         });
@@ -3921,8 +3921,7 @@ async fn a_setup_script_can_leave_something_running() {
         .folder()
         .to_owned();
     let left = std::fs::read_to_string(folder.join("left")).unwrap();
-    let signal = Process::new("kill").args(["-0", left.trim()]).status();
-    assert!(signal.unwrap().success(), "it's still running");
+    assert!(is_running(left.trim()), "it's still running");
     bench.worker.delete(thread).await.unwrap();
 }
 

@@ -521,9 +521,8 @@ async fn the_late_end_of_a_terminal_isnt_the_next_ones() {
     office.atlas.comes_back(&gateway);
     let reads = does(&one, |its| matches!(its, TerminalAction::Read));
     let order = office.atlas.is_asked(reads).await;
-    let result = Err(Failure::from("that terminal has closed"));
-    let closed = Report::Answer { order, result };
-    office.atlas.reports(&gateway, closed);
+    let why = "that terminal has closed".into();
+    office.atlas.refuses(&gateway, order, why);
     let order = office.atlas.is_asked(asks_who).await;
     office.says(&one, 0, "");
     office.answers(order, &None::<FoundAccount>);
@@ -617,11 +616,8 @@ async fn only_so_many_are_open_and_only_so_many_stay_listed() {
     assert!(refused.contains("too many sign-ins"), "{refused}");
     let has_ended = async |office: &mut Office, id| {
         let order = office.atlas.is_asked(begins).await;
-        let result = Err(Failure::from("no room"));
         let gateway = &office.bench.gateway;
-        office
-            .atlas
-            .reports(gateway, Report::Answer { order, result });
+        office.atlas.refuses(gateway, order, "no room".into());
         office.fails(id, "no room").await;
     };
     for id in open {

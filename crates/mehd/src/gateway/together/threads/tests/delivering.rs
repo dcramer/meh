@@ -4,7 +4,6 @@ use super::{
 };
 use crate::gateway::{
     Keep, Step, While,
-    bench::Adds,
     components::threads::{Written, get_blob},
     together::{
         for_agents,
@@ -20,8 +19,7 @@ use meh_link::{
         threads::{ArchiveThread, GetBlob, SendPaused},
     },
     icons::sum_of,
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
+    pairing::DeviceKind,
 };
 use meh_proto::{
     content::{Data, Looks},
@@ -112,18 +110,6 @@ fn rewords(at: u64, words: &str) -> ThreadCommand {
 
 fn takes_back(at: u64) -> ThreadCommand {
     ThreadCommand::Remove { message: id(at) }
-}
-
-fn joins(gateway: &Gateway, at: u64, name: &str, kind: DeviceKind) -> DeviceId {
-    let its = DeviceId::made_at(at);
-    let device = Introduction {
-        id: its,
-        key: DeviceKey::generate().public(),
-        name: name.into(),
-        kind,
-    };
-    gateway.set(Adds::Device { device }).unwrap();
-    its
 }
 
 impl Queue {
@@ -316,9 +302,8 @@ impl Queue {
     }
 
     pub(super) async fn refuses(&self, order: u64, kind: FailureKind) {
-        let result = Err(Failure::new(kind, "no"));
-        let report = Report::Answer { order, result };
-        self.home.near.reports(&self.home.gateway, report);
+        let why = Failure::new(kind, "no");
+        self.home.near.refuses(&self.home.gateway, order, why);
         meh_testing::comes_to_rest().await;
     }
 

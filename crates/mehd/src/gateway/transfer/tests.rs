@@ -10,7 +10,7 @@ use crate::{
 use axum::{body::Body, extract::Request};
 use meh_link::{
     api::{
-        Endpoint as _, ErrorCode, Report, What, WorkerCommand,
+        Endpoint as _, ErrorCode, What, WorkerCommand,
         devices::FollowNews,
         endpoint,
         moving::{CheckGateway, SendGateway},
@@ -151,8 +151,8 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     gpu.answers(gateway, order, &there);
     let order = gpu.is_asked(|what| matches!(what, What::TakeOver(_))).await;
     assert!(!worker.hold_turns(), "no turn begins during a transfer");
-    let result = Err("couldn't keep the gateway's data".into());
-    gpu.reports(gateway, Report::Answer { order, result });
+    let why = "couldn't keep the gateway's data".into();
+    gpu.refuses(gateway, order, why);
     let refused = meh_testing::soon(moving).await.unwrap().unwrap_err();
     assert_eq!(refused.to_string(), "couldn't keep the gateway's data");
     assert_eq!(Config::load(&home).unwrap(), config);
@@ -321,8 +321,8 @@ async fn it_answers_what_it_was_asked_before_it_stops() {
     told.wait_for(|stops| *stops).await.unwrap();
     drop(told);
     assert!(!stops.is_finished());
-    let result = Err("it has no room".into());
-    gpu.reports(gateway, Report::Answer { order, result });
+    let why = "it has no room".into();
+    gpu.refuses(gateway, order, why);
     let answer = meh_testing::soon(asked).await.unwrap().unwrap_err();
     let is_its_own = matches!(
         &answer,

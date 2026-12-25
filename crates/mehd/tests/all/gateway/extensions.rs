@@ -1,4 +1,5 @@
 use super::*;
+use crate::runner_updates::pid_is_alive;
 use meh_link::{
     api::{
         Button, Frame, Input, Open, Picture, Said, Shows,
@@ -330,11 +331,7 @@ async fn who_looks_away_from_a_screen_finds_little_that_is_old() {
 }
 
 fn is_running(process: &str) -> bool {
-    let asked = std::process::Command::new("kill")
-        .args(["-0", process])
-        .stderr(std::process::Stdio::null())
-        .status();
-    asked.unwrap().success()
+    pid_is_alive(process.parse().unwrap())
 }
 
 #[tokio::test(flavor = "multi_thread")]

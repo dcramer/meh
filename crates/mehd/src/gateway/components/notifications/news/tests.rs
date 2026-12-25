@@ -1,11 +1,8 @@
 use super::*;
 use meh_proto::{
-    event::{
-        Checks, CutOff, Event, EventKind, ModelChoice, PrState, PrStatus, PullRequest, TurnEnd,
-        Usage,
-    },
+    event::{Checks, CutOff, Event, EventKind, PrState, PrStatus, PullRequest, TurnEnd, Usage},
     id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId},
-    thread::{Summary, WaitsForYou},
+    thread::WaitsForYou,
 };
 
 const MINUTE: u64 = MINUTE_MS;
@@ -20,28 +17,12 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
-        let choice = ModelChoice {
-            model: "m".into(),
-            effort: None,
-        };
-        let kind = EventKind::Created {
-            title: "Fix it".into(),
-            profile: ProfileId::made_at(1),
-            choice,
-            parent: None,
-            is_sandboxed: false,
-        };
-        let created = Event {
-            seq: 1,
-            at_ms: 0,
-            kind,
-        };
         Self {
             thread: ThreadId::made_at(1),
             listed: Listed::new(
                 DeviceId::made_at(1),
                 ProjectId::made_at(1),
-                Summary::start(&created).unwrap(),
+                meh_testing::summary("Fix it", ProfileId::made_at(1), 0),
             ),
             row: None,
             read: vec![],

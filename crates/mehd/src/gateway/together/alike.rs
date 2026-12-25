@@ -14,8 +14,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{
-        Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice, PrState,
-        PrStatus, PullRequest, Wait,
+        Archived, Awaited, BackgroundTask, Checks, CutOff, PrState, PrStatus, PullRequest, Wait,
     },
     id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     thread::{Needs, Summary, WaitsForYou},
@@ -75,18 +74,9 @@ fn has_pr(it: &mut Summary, state: PrState, checks: Checks) {
 }
 
 fn thread(parent: Option<ThreadId>) -> Summary {
-    let kind = EventKind::Created {
-        title: "t".into(),
-        profile: ProfileId::made_at(1),
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        parent,
-        is_sandboxed: false,
-    };
-    let (seq, at_ms) = (1, 0);
-    Summary::start(&Event { seq, at_ms, kind }).unwrap()
+    let mut summary = meh_testing::summary("t", ProfileId::made_at(1), 0);
+    summary.parent = parent;
+    summary
 }
 
 #[derive(Clone, Copy)]

@@ -403,12 +403,7 @@ pub fn pid_is_alive(pid: u32) -> bool {
 }
 
 pub fn runs(pid: u32) -> bool {
-    let pid = pid.to_string();
-    let asked = Command::new("ps")
-        .args(["-o", "stat=", "-p", &pid])
-        .output();
-    let state = asked.unwrap().stdout;
-    !state.is_empty() && !state.starts_with(b"Z")
+    mehd::service::is_running(&pid.to_string())
 }
 
 pub fn parent_pid(pid: u32) -> u32 {
@@ -1549,16 +1544,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
     let t_old = ThreadId::made_at(crate::place::now_ms());
     {
         let mut store = Store::open(&home.0.join("threads.db")).unwrap();
-        let created = EventKind::Created {
-            title: "Old thread".into(),
-            profile: catalog.claude_profile,
-            choice: ModelChoice {
-                model: "default".into(),
-                effort: None,
-            },
-            parent: None,
-            is_sandboxed: false,
-        };
+        let created = meh_testing::created("Old thread", catalog.claude_profile);
         let now = crate::place::now_ms();
         let mut local = mehd::store::Local {
             repo: repo.clone(),
@@ -2060,16 +2046,7 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
                 thread,
                 ProjectId::made_at(1),
                 now,
-                vec![EventKind::Created {
-                    title: "Calls".into(),
-                    profile: catalog.claude_profile,
-                    choice: ModelChoice {
-                        model: "default".into(),
-                        effort: None,
-                    },
-                    parent: None,
-                    is_sandboxed: false,
-                }],
+                vec![meh_testing::created("Calls", catalog.claude_profile)],
                 &local,
             )
             .unwrap();

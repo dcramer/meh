@@ -579,8 +579,8 @@ pub(crate) mod tests {
     use meh_proto::pr::drawn::Tone;
     use meh_proto::{
         event::{
-            Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice,
-            PrState, PrStatus, PullRequest, Wait, WakeUp,
+            Archived, Awaited, BackgroundTask, Checks, CutOff, PrState, PrStatus, PullRequest,
+            Wait, WakeUp,
         },
         extension::{Kept, Package},
         id::{DeviceId, ProfileId, QuestionId, WaitId},
@@ -591,22 +591,7 @@ pub(crate) mod tests {
     use serde_json::json;
 
     pub fn summary(title: &str) -> Summary {
-        let created = EventKind::Created {
-            title: title.into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "opus".into(),
-                effort: None,
-            },
-            parent: None,
-            is_sandboxed: false,
-        };
-        let created = Event {
-            seq: 1,
-            at_ms: 0,
-            kind: created,
-        };
-        Summary::start(&created).unwrap()
+        meh_testing::summary(title, ProfileId::made_at(1), 0)
     }
 
     pub struct Bench {

@@ -1,4 +1,8 @@
-use meh_proto::thread::Summary;
+use meh_proto::{
+    event::{Event, EventKind, ModelChoice},
+    id::ProfileId,
+    thread::Summary,
+};
 use serde::Serialize;
 
 const FIELDS: [&str; 9] = [
@@ -12,6 +16,29 @@ const FIELDS: [&str; 9] = [
     "due",
     "held",
 ];
+
+pub fn created(title: &str, profile: ProfileId) -> EventKind {
+    EventKind::Created {
+        title: title.into(),
+        profile,
+        choice: ModelChoice {
+            model: "opus".into(),
+            effort: None,
+        },
+        parent: None,
+        is_sandboxed: false,
+    }
+}
+
+pub fn summary(title: &str, profile: ProfileId, at_ms: u64) -> Summary {
+    let kind = created(title, profile);
+    Summary::start(&Event {
+        seq: 1,
+        at_ms,
+        kind,
+    })
+    .expect("a thread that has begun")
+}
 
 pub trait Pretend {
     fn pretend(&mut self, field: &str, value: impl Serialize);

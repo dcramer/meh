@@ -73,20 +73,8 @@ mod tests {
         let mut bench = Bench::new();
         let mac = DeviceId::made_at(2);
         for (id, name) in [(bench.worker, "desk"), (mac, "mac-mini")] {
-            let device = Device {
-                name: name.into(),
-                kind: DeviceKind::Computer,
-                key: DeviceKey::generate().public(),
-                gateway: None,
-                tags: Default::default(),
-                group: None,
-                no_threads: false,
-                most_turns: None,
-                habitat: None,
-                concerns: Default::default(),
-                suspended: None,
-                may: None,
-            };
+            let key = DeviceKey::generate().public();
+            let device = Device::new(name.into(), DeviceKind::Computer, key);
             bench.index.state.devices.insert(id, device);
         }
         let parent = bench.thread("Release", |_| {});

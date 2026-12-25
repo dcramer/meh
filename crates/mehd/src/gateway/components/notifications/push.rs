@@ -462,7 +462,7 @@ mod tests {
     use super::*;
     use crate::gateway::{
         base::work::{End, Work},
-        bench::{Adds, Bench, with_a_thread},
+        bench::{Bench, joins, with_a_thread},
         components::notifications::{due, register_push, who_rings},
     };
     use axum::{Json, Router, http::StatusCode, routing::post};
@@ -472,7 +472,7 @@ mod tests {
             notifications::{PushRegistration, RegisterPush},
             settings::Change,
         },
-        pairing::{DeviceKind, Introduction},
+        pairing::DeviceKind,
         push::PushKeyPair,
     };
     use meh_proto::extension::{ExtensionId, Kept, Package};
@@ -518,14 +518,7 @@ mod tests {
     impl Asking {
         async fn on(bench: &Bench) -> Self {
             let (worker, link, thread) = with_a_thread(bench);
-            let phone = DeviceId::made_at(44);
-            let intro = Introduction {
-                id: phone,
-                key: DeviceKey::generate().public(),
-                name: "iPhone".into(),
-                kind: DeviceKind::Phone,
-            };
-            bench.gateway.set(Adds::Device { device: intro }).unwrap();
+            let phone = joins(&bench.gateway, 44, "iPhone", DeviceKind::Phone);
 
             let phone_keys = PushKeyPair::generate();
             let token = "a".repeat(64);

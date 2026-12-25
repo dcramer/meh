@@ -1,7 +1,7 @@
 use super::*;
 use crate::gateway::{
     GatewayError,
-    bench::{Bench, Worker, summary},
+    bench::{Bench, Worker, hello, summary},
 };
 use meh_link::api::{What, WorkerInfo, order::Trail};
 use meh_proto::id::{ProfileId, ProjectId, ThreadId};
@@ -20,19 +20,12 @@ impl Office {
         let worker = Worker::joins(&bench.gateway, 2);
         let (project, its) = (ProjectId::made_at(1), summary(ProfileId::made_at(1)));
         let thread = ThreadId::made_at(1);
-        let hello = Report::Hello {
-            parts: 0,
-            info: WorkerInfo {
-                online: true,
-                machine: Some("tower".into()),
-                ..WorkerInfo::default()
-            },
-            threads: [(thread, (project, its))].into(),
-            projects: Default::default(),
-            profiles: Default::default(),
-            there: Default::default(),
+        let info = WorkerInfo {
+            online: true,
+            machine: Some("tower".into()),
+            ..WorkerInfo::default()
         };
-        worker.reports(&bench.gateway, hello);
+        worker.reports(&bench.gateway, hello(info, [(thread, (project, its))]));
         Self {
             bench,
             worker,
@@ -99,15 +92,7 @@ async fn whoever_asked_a_device_hears_that_its_answer_cant_be_read() {
 fn a_hello_that_cant_be_read_changes_nothing_of_the_device_or_its_threads() {
     let office = Office::new();
     let before = office.bench.gateway.index();
-    let mut hello = serde_json::to_value(Report::Hello {
-        parts: 0,
-        info: WorkerInfo::default(),
-        threads: Default::default(),
-        projects: Default::default(),
-        profiles: Default::default(),
-        there: Default::default(),
-    })
-    .unwrap();
+    let mut hello = serde_json::to_value(hello(WorkerInfo::default(), [])).unwrap();
     hello["threads"] = json!({office.thread.to_string(): "an older shape"});
     assert!(office.says(office.worker.link, vec![hello]));
     assert_eq!(office.bench.gateway.index(), before);
@@ -116,15 +101,7 @@ fn a_hello_that_cant_be_read_changes_nothing_of_the_device_or_its_threads() {
 #[test]
 fn a_profile_only_a_later_device_knows_costs_the_rest_of_its_hello_nothing() {
     let office = Office::new();
-    let mut hello = serde_json::to_value(Report::Hello {
-        parts: 0,
-        info: WorkerInfo::default(),
-        threads: Default::default(),
-        projects: Default::default(),
-        profiles: Default::default(),
-        there: Default::default(),
-    })
-    .unwrap();
+    let mut hello = serde_json::to_value(hello(WorkerInfo::default(), [])).unwrap();
     hello["profiles"] = json!({
         ProfileId::made_at(2).to_string(): {"name": "a", "harness": "from_later", "account": {"type": "api_key"}},
         ProfileId::made_at(3).to_string(): {"name": "b", "harness": "codex", "account": {"type": "from_later"}},

@@ -120,11 +120,7 @@ fn unheard(news: &str, is_a_review: bool, is_a_result: bool) -> Unheard {
         id: "pr:1".into(),
         ends_a_wait: false,
         is: News::ItsPullRequest(vec![PrNews {
-            pr: None,
             news: news.into(),
-            fails: false,
-            conflicts: false,
-            was_dropped: false,
             is_a_review,
             is_a_result,
             ..PrNews::default()

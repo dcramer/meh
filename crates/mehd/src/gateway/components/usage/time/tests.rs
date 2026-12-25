@@ -1,9 +1,9 @@
 use super::*;
 use meh_link::api::Listed;
 use meh_proto::{
-    event::{Event, EventKind, ModelChoice},
+    event::{Event, EventKind},
     id::{DeviceId, ProfileId, ProjectId, QuestionId},
-    thread::{Rest, Summary},
+    thread::Rest,
 };
 use std::sync::LazyLock;
 
@@ -35,22 +35,13 @@ type Said<'a> = &'a [(u64, EventKind)];
 
 fn threads(all: &[(ThreadId, Option<ThreadId>, Said)]) -> Threads {
     let listed = all.iter().map(|(thread, parent, events)| {
-        let created = EventKind::Created {
-            title: "It".into(),
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "opus".into(),
-                effort: None,
-            },
-            parent: *parent,
-            is_sandboxed: false,
-        };
         let event = |seq, at, kind| Event {
             seq,
             at_ms: at * S,
             kind,
         };
-        let mut summary = Summary::start(&event(1, 0, created)).unwrap();
+        let mut summary = meh_testing::summary("It", ProfileId::made_at(1), 0);
+        summary.parent = *parent;
         for (seq, (at, kind)) in (2..).zip(events.iter().cloned()) {
             summary.apply(&event(seq, at, kind)).unwrap();
         }

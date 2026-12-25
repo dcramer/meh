@@ -4,20 +4,20 @@ use super::{
 };
 use crate::gateway::{
     Gateway, GatewayError, Result,
-    bench::{Adds, Bench, Worker, at_once},
+    bench::{Adds, Bench, Worker, at_once, hello},
     components::agents::have_some_leftover,
     shared::access::Caller,
 };
 use meh_link::{
     api::{
-        News, Order, Report, Scope, WorkerInfo,
+        News, Order, Scope, WorkerInfo,
         members::{Leave, RemoveDevice, SuspendDevice},
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
 };
 use meh_proto::id::DeviceId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use tokio::sync::mpsc;
 
 type Asks = fn(&Home) -> Result<()>;
@@ -214,15 +214,8 @@ fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> mpsc::Receiver<Order>
         machine: Some("one-machine".into()),
         ..WorkerInfo::default()
     };
-    let hello = Report::Hello {
-        info,
-        threads: BTreeMap::new(),
-        projects: BTreeMap::new(),
-        profiles: Default::default(),
-        there: Default::default(),
-        parts: 0,
-    };
-    bench.gateway.report(worker, link, vec![hello]).unwrap();
+    let says = vec![hello(info, [])];
+    bench.gateway.report(worker, link, says).unwrap();
     orders
 }
 

@@ -59,20 +59,8 @@ mod tests {
     use meh_testing::Pretend as _;
 
     fn device() -> Device {
-        Device {
-            name: "linux-02".into(),
-            kind: DeviceKind::Computer,
-            key: DeviceKey::generate().public(),
-            gateway: None,
-            tags: Default::default(),
-            group: None,
-            no_threads: false,
-            most_turns: None,
-            habitat: None,
-            concerns: Default::default(),
-            suspended: None,
-            may: None,
-        }
+        let key = DeviceKey::generate().public();
+        Device::new("linux-02".into(), DeviceKind::Computer, key)
     }
 
     #[test]

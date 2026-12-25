@@ -102,18 +102,11 @@ async fn an_older_device_says_it_all_in_one_and_its_threads_get_it() {
     assert_eq!(home.listed().there, now);
     assert_eq!(shown().in_one, Default::default());
 
-    let hello = |info: &WorkerInfo| {
-        let hello = Report::Hello {
-            info: info.clone(),
-            threads: [(thread, (home.start.project, home.its()))].into(),
-            projects: Default::default(),
-            profiles: Default::default(),
-            there: Default::default(),
-            parts: 0,
-        };
-        home.near.reports(&home.gateway, hello);
+    let comes_back = |info: &WorkerInfo| {
+        let its = [(thread, (home.start.project, home.its()))];
+        home.near.reports(&home.gateway, hello(info.clone(), its));
     };
-    hello(&info);
+    comes_back(&info);
     assert_eq!(home.listed().there, now);
     assert_eq!(shown().in_one, Default::default());
     let saved = home.bench.opened_again().index();
