@@ -222,7 +222,7 @@ impl Shell {
     }
 
     pub(super) fn pick_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        let is_here = self.side.tabs.at.as_ref() == Some(key);
+        let is_here = self.is_side_open() && self.side.tabs.at.as_ref() == Some(key);
         let is_at_its_start = self.side.looking.is_null() || self.side.own_pull_request().is_some();
         if is_here && is_at_its_start {
             return;
