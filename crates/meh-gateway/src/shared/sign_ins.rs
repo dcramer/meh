@@ -93,8 +93,7 @@ pub struct State {
 #[derive(Clone, Debug, PartialEq)]
 struct Begun {
     attempt: Attempt,
-    installation: Option<String>,
-    sign_outs: u64,
+    began: Began,
     until_ms: u64,
 }
 
@@ -104,6 +103,7 @@ struct Finished {
     until_ms: u64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 struct Began {
     installation: Option<String>,
     sign_outs: u64,
@@ -588,7 +588,7 @@ pub async fn start(gateway: Gateway, caller: Caller, asked: StartSignIn) -> Resu
     let (url, attempt) = services.begin(place, network, asked.redirect).await?;
     has_learned_network(&gateway, whose, attempt.server(), attempt.network());
     let url = match has_one {
-        true => service::asking_which_account(&url),
+        true => service::asking_which_account(url),
         false => url,
     };
     gateway.with(|core| {
@@ -600,13 +600,15 @@ pub async fn start(gateway: Gateway, caller: Caller, asked: StartSignIn) -> Resu
         }
         let begun = Begun {
             attempt,
-            installation,
-            sign_outs,
+            began: Began {
+                installation,
+                sign_outs,
+            },
             until_ms: now + STAYS_OPEN.as_millis() as u64,
         };
         mine.begun.retain(|_, its| its.until_ms > now);
         mine.begun.insert((whose, caller.device()), begun);
-        Ok(SignInStarted { url })
+        Ok(SignInStarted { url: url.into() })
     })
 }
 
@@ -670,16 +672,7 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
     } = it;
     let services = gateway.with(|core| core.view().mine::<State>().services.clone());
     let _one_at_a_time = services.gets_one(whose).await;
-    let Begun {
-        attempt,
-        installation,
-        sign_outs,
-        ..
-    } = begun;
-    let began = Began {
-        installation,
-        sign_outs,
-    };
+    let Begun { attempt, began, .. } = begun;
     let shared = services.gets_a_shared_one(attempt.shared_at()).await;
     let session = match services.finish(whose, attempt, &back).await {
         Ok(session) => session,

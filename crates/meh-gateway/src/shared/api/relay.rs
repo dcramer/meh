@@ -60,12 +60,6 @@ impl Says<()> for Option<PutAway> {
     fn says(self) {}
 }
 
-impl Says<PutAway> for Option<PutAway> {
-    fn says(self) -> PutAway {
-        self.unwrap_or_default()
-    }
-}
-
 impl Says<()> for Option<ExtensionThere> {
     fn says(self) {}
 }

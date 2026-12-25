@@ -1,12 +1,8 @@
 use crate::{GatewayError, Result};
 use meh_link::{servers::AUTHORIZATION, shared::McpServer};
+use reqwest::header::HeaderName;
 
 const LONGEST_NAME_OF_A_KEY: usize = 200;
-
-fn can_be_a_header(name: &str) -> bool {
-    let is_fine = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
-    name.chars().all(is_fine)
-}
 
 fn can_be_a_variable(name: &str) -> bool {
     !name.contains('=') && !name.chars().any(|c| c.is_control() || c.is_whitespace())
@@ -36,7 +32,7 @@ pub fn with_key(
             secrets, sign_in, ..
         } => {
             let name = typed.map_or(AUTHORIZATION, str::trim);
-            if !is_short(name) || !can_be_a_header(name) {
+            if !is_short(name) || HeaderName::try_from(name).is_err() {
                 return refused("that can't be the name of a header");
             }
             *sign_in = false;

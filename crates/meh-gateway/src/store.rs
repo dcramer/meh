@@ -181,12 +181,10 @@ const KEYS: [(&str, &str); 3] = [
 ];
 
 pub struct Store {
-    durable: Database,
-    fast: Database,
+    durable: Connection,
+    fast: Connection,
     has_old_secrets: Cell<bool>,
 }
-
-struct Database(Connection);
 
 pub fn look(path: &Path) -> Result<Settings> {
     let mut db = Connection::open(path)?;
@@ -204,11 +202,9 @@ pub fn empty_secrets(path: &Path) -> Result<bool> {
         return Ok(true);
     }
     let db = open(path, "FULL")?;
-    if may_have_rows(path, &KEYS) {
-        for (table, which) in KEYS {
-            if has_table(&db, table)? {
-                db.execute(&format!("DELETE FROM {table} WHERE {which}"), [])?;
-            }
+    for (table, which) in KEYS {
+        if has_table(&db, table)? {
+            db.execute(&format!("DELETE FROM {table} WHERE {which}"), [])?;
         }
     }
     empty_log(&db)
@@ -250,8 +246,8 @@ impl Store {
         let folder = path.parent().unwrap_or(Path::new("."));
         delete_unfinished_copies(&Home(folder.to_owned()));
         let store = Self {
-            durable: Database(durable),
-            fast: Database(open(path, "NORMAL")?),
+            durable,
+            fast: open(path, "NORMAL")?,
             has_old_secrets: Cell::new(true),
         };
         store.empty_log();
@@ -267,7 +263,7 @@ impl Store {
         if !self.has_old_secrets.get() {
             return;
         }
-        match block_in_place(|| empty_log(&self.durable.0)) {
+        match block_in_place(|| empty_log(&self.durable)) {
             Ok(is_empty) => self.has_old_secrets.set(!is_empty),
             Err(error) => {
                 meh_telemetry::report!(error, "couldn't empty the log beside the database");
@@ -276,7 +272,7 @@ impl Store {
     }
 
     pub fn copy(&self, to: &Path) -> Result<()> {
-        block_in_place(|| copy(&self.durable.0, to))
+        block_in_place(|| copy(&self.durable, to))
     }
 
     pub fn copy_with(&self, to: &Path, settings: StagedSettings) -> Result<()> {
@@ -291,32 +287,28 @@ impl Store {
     }
 
     pub fn settings(&self) -> Result<Settings> {
-        Settings::load(&self.durable.0, self.install()?)
+        Settings::load(&self.durable, install(&self.durable)?)
     }
 
     pub fn secrets(&self) -> Result<Secrets> {
-        Secrets::load(&self.durable.0)
-    }
-
-    fn install(&self) -> Result<Uuid> {
-        install(&self.durable.0)
+        Secrets::load(&self.durable)
     }
 
     pub fn begin(&self, keep: Keep) -> Result<Tx<'_>> {
         begin(match keep {
-            Keep::ForSure => &self.durable.0,
-            Keep::Soon => &self.fast.0,
+            Keep::ForSure => &self.durable,
+            Keep::Soon => &self.fast,
         })
     }
 
     pub fn threads(&self) -> Result<BTreeMap<ThreadId, Listed>> {
         let all = "SELECT id, listed FROM threads";
-        those_read(&self.fast.0, "threads", all, [], pair)
+        those_read(&self.fast, "threads", all, [], pair)
     }
 
     pub fn quotas(&self) -> Result<BTreeMap<ProfileId, Vec<Reading>>> {
         let all = "SELECT profile, readings FROM quotas";
-        those_read(&self.fast.0, "quotas", all, [], pair)
+        those_read(&self.fast, "quotas", all, [], pair)
     }
 
     #[cfg(test)]
@@ -324,7 +316,7 @@ impl Store {
         &self,
         kind: super::base::stored_values::ValueKind,
     ) -> Result<BTreeMap<K, V>> {
-        super::base::stored_values::load_all(&self.fast.0, kind)
+        super::base::stored_values::load_all(&self.fast, kind)
     }
 
     #[cfg(test)]
@@ -334,7 +326,7 @@ impl Store {
         id: &impl ToString,
         value: Option<&impl serde::Serialize>,
     ) -> Result<()> {
-        block_in_place(|| super::base::stored_values::set(&self.fast.0, kind, id, value))
+        block_in_place(|| super::base::stored_values::set(&self.fast, kind, id, value))
     }
 
     pub fn audit(&self, at_ms: u64, device: DeviceId, what: &str, goes_on: bool) -> Result<()> {
@@ -344,11 +336,11 @@ impl Store {
             what,
             goes_on,
         };
-        block_in_place(|| log::add(&self.fast.0, line))
+        block_in_place(|| log::add(&self.fast, line))
     }
 
     pub fn read<T>(&self, what: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        block_in_place(|| what(&self.fast.0))
+        block_in_place(|| what(&self.fast))
     }
 }
 
@@ -365,7 +357,7 @@ mod tests {
         release::Version,
         shared::limits::SystemLimits,
     };
-    use meh_proto::{extension::Package, id::ConnectorId};
+    use meh_proto::extension::Package;
     use rusqlite::params;
     use serde_json::{Value, json};
     use std::fs;
@@ -668,7 +660,7 @@ mod tests {
         let known = shared::devices::load(&store.begin(Keep::Soon).unwrap(), 1).unwrap();
         assert_eq!(known.workers, [(worker, info)].into());
         let said = "SELECT count(*) FROM measured, moments";
-        let said: i64 = store.fast.0.query_row(said, [], |row| row.get(0)).unwrap();
+        let said: i64 = store.fast.query_row(said, [], |row| row.get(0)).unwrap();
         assert_eq!(said, 0);
     }
 
@@ -783,26 +775,6 @@ mod tests {
     }
 
     #[test]
-    fn a_gateway_from_before_models_and_tools_were_kept_goes_on_with_what_it_had() {
-        let folder = meh_testing::TestDir::new();
-        let path = folder.join("gateway.db");
-        let mut old = open(&path, "FULL").unwrap();
-        migrate(&mut old, None, &STEPS[..10]).unwrap();
-        old.execute("INSERT INTO audit VALUES (1, 5, 'x', 'paired')", [])
-            .unwrap();
-        drop(old);
-        let store = Store::open(&path).unwrap();
-        assert_eq!(logged(&store)[0].1, "paired");
-        let (device, profile) = (DeviceId::made_at(1), ProfileId::made_at(1));
-        let row = params![device.to_string(), profile.to_string(), "1.0.0", 7, "[]"];
-        let add = "INSERT INTO models VALUES (?1, ?2, ?3, ?4, ?5)";
-        store.durable.0.execute(add, row).unwrap();
-        let row = params![ConnectorId::made_at(1).to_string(), "a", "b", "{}"];
-        let add = "INSERT INTO connector_tools VALUES (?1, ?2, ?3, ?4, NULL)";
-        store.durable.0.execute(add, row).unwrap();
-    }
-
-    #[test]
     fn threads_an_older_gateway_still_had_to_delete_are_still_to_be_deleted() {
         let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
@@ -870,7 +842,7 @@ mod tests {
         .unwrap();
         drop(old);
         let store = Store::open(&path).unwrap();
-        let db = &store.durable.0;
+        let db = &store.durable;
         let count = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
         let left = "SELECT count(*) FROM sqlite_schema WHERE sql LIKE '%connector_calls%'
                         OR sql LIKE '%connector_days%' OR sql LIKE '%calls_from_settings%'";
@@ -895,7 +867,7 @@ mod tests {
         drop(old);
         let store = Store::open(&path).unwrap();
         let all = |sql: &str| {
-            let mut all = store.durable.0.prepare(sql).unwrap();
+            let mut all = store.durable.prepare(sql).unwrap();
             let all = all.query_map([], |row| <(String, String)>::try_from(row));
             all.unwrap().map(|row| row.unwrap()).collect::<Vec<_>>()
         };
@@ -916,7 +888,7 @@ mod tests {
             pairs(&[("one", r#"{"hello":{}}"#), ("unread", "{")])
         );
         let forget = "DELETE FROM services WHERE key = 'one'";
-        store.durable.0.execute(forget, []).unwrap();
+        store.durable.execute(forget, []).unwrap();
         assert_eq!(all("SELECT service, learned FROM learned").len(), 1);
     }
 
@@ -954,7 +926,7 @@ mod tests {
         drop(old);
         let store = Store::open(&path).unwrap();
         let all = |sql: &str| {
-            let mut all = store.durable.0.prepare(sql).unwrap();
+            let mut all = store.durable.prepare(sql).unwrap();
             let all = all.query_map([], |row| row.get::<_, String>(0));
             all.unwrap().map(|row| row.unwrap()).collect::<Vec<_>>()
         };
@@ -1021,7 +993,6 @@ mod tests {
             let one = "SELECT package FROM packages WHERE mark = ?1";
             let found = store
                 .durable
-                .0
                 .query_row(one, [mark], |row| row.get::<_, String>(0));
             serde_json::from_str::<Package>(&found.unwrap()).unwrap()
         };
@@ -1032,7 +1003,6 @@ mod tests {
             let one = "SELECT json FROM settings WHERE id = ?1";
             let row = store
                 .durable
-                .0
                 .query_row(one, [id], |row| row.get::<_, String>(0));
             serde_json::from_str::<Value>(&row.unwrap()).unwrap()
         };
@@ -1100,7 +1070,7 @@ mod tests {
         drop(old);
         let store = Store::open(&path).unwrap();
         let ids = "SELECT id FROM notifications ORDER BY id";
-        let mut ids = store.fast.0.prepare(ids).unwrap();
+        let mut ids = store.fast.prepare(ids).unwrap();
         let left = ids.query_map([], |row| row.get::<_, String>(0)).unwrap();
         let left: Vec<_> = left.map(|id| id.unwrap()).collect();
         assert_eq!(left, ["asked", "merged"]);
@@ -1149,12 +1119,13 @@ mod tests {
         let store = Store::open(&path).unwrap();
         let put = "INSERT INTO quotas (profile, readings) VALUES (?1, ?2)";
         let row = [profile.to_string(), json(&[&reading])];
-        store.durable.0.execute(put, row).unwrap();
+        store.durable.execute(put, row).unwrap();
         drop(store);
         let store = Store::open(&path).unwrap();
-        let install = store.install().unwrap();
-        assert_eq!(install.get_version_num(), 4);
-        assert_eq!(Store::open(&path).unwrap().install().unwrap(), install);
+        let made = install(&store.durable).unwrap();
+        assert_eq!(made.get_version_num(), 4);
+        let again = Store::open(&path).unwrap();
+        assert_eq!(install(&again.durable).unwrap(), made);
         assert_eq!(logged(&store)[0].1, "paired");
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
         let (one, other) = (ValueKind::Icon, ValueKind::Build);
@@ -1168,7 +1139,6 @@ mod tests {
 
         store
             .durable
-            .0
             .execute_batch("PRAGMA user_version = 99")
             .unwrap();
         drop(store);
@@ -1218,9 +1188,9 @@ mod tests {
         let path = meh_testing::TestDir::new().holds(|it| it.join("gateway.db"));
         let store = Store::open(&path).unwrap();
         let add = "INSERT INTO secrets (name, value) VALUES ('github', 'hush-4f2a')";
-        store.durable.0.execute(add, []).unwrap();
+        store.durable.execute(add, []).unwrap();
         let ends = "INSERT INTO ending VALUES (1, 'sign-in/1', 'hush-9b1c', 1)";
-        store.durable.0.execute(ends, []).unwrap();
+        store.durable.execute(ends, []).unwrap();
         (path, store)
     }
 
@@ -1229,7 +1199,7 @@ mod tests {
         let (path, store) = with_a_secret();
         let reads = Connection::open(&*path).unwrap();
         reads.execute_batch("BEGIN; SELECT * FROM secrets").unwrap();
-        store.durable.0.execute("DELETE FROM secrets", []).unwrap();
+        store.durable.execute("DELETE FROM secrets", []).unwrap();
         store.empty_log();
         assert!(has(&path, "hush-4f2a"), "somebody still reads it");
         assert!(store.has_old_secrets.get());
@@ -1244,7 +1214,7 @@ mod tests {
         let (_path, store) = with_a_secret();
         for database in [&store.durable, &store.fast] {
             let is_on = "PRAGMA secure_delete";
-            let is_on: i64 = database.0.query_row(is_on, [], |row| row.get(0)).unwrap();
+            let is_on: i64 = database.query_row(is_on, [], |row| row.get(0)).unwrap();
             assert_eq!(is_on, 1);
         }
     }

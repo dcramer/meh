@@ -20,9 +20,7 @@ pub async fn once_it_may_not(
             if let Err(why) = gateway.with(|core| may(&core.view())) {
                 return why;
             }
-            if who_may.changed().await.is_err() {
-                return CHANGED.to_owned();
-            }
+            let _ = who_may.changed().await;
         }
     };
     let is_out = async {

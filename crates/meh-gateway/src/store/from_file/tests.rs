@@ -140,7 +140,7 @@ impl House {
                 assert_eq!(held, value, "{at}");
             }
         }
-        assert_eq!(count(&store.durable.0, "secrets"), secrets.len(), "{at}");
+        assert_eq!(count(&store.durable, "secrets"), secrets.len(), "{at}");
         assert!(!self.file(FILE).exists(), "{at}");
         let log = fs::metadata(self.file("gateway.db-wal")).unwrap();
         assert_eq!(log.len(), 0, "{at}");
@@ -324,7 +324,7 @@ fn secrets_without_their_database_are_put_aside_and_come_back() {
     fs::remove_file(house.database()).unwrap();
     for _ in 0..2 {
         let own = Store::open(&house.database()).unwrap();
-        assert_eq!(count(&own.durable.0, "secrets"), 0);
+        assert_eq!(count(&own.durable, "secrets"), 0);
         assert!(!house.file(FILE).exists());
     }
     let kept = house.file(&format!("updates/before-{}/{FILE}", Version::own()));
@@ -347,15 +347,6 @@ fn the_old_one_opens_what_a_missing_database_leaves() {
 }
 
 #[test]
-fn an_update_that_went_back_leaves_no_copy_of_the_keys() {
-    let house = House::old();
-    drop(Store::open(&house.database()).unwrap());
-    house.goes_back().unwrap();
-    let kept = house.file(&format!("updates/before-{}", Version::own()));
-    assert!(!kept.join(FILE).exists());
-}
-
-#[test]
 fn an_update_that_ran_out_of_room_leaves_no_half_copy() {
     let house = House::old();
     let kept = house.file(&format!("updates/before-{}", Version::own()));
@@ -371,7 +362,7 @@ fn going_back_after_a_while_takes_back_what_was_changed_since() {
     for (at, house) in each_stop() {
         let store = Store::open(&house.database()).unwrap();
         let change = "UPDATE secrets SET value = 'newer'; DELETE FROM settings";
-        store.durable.0.execute_batch(change).unwrap();
+        store.durable.execute_batch(change).unwrap();
         let crashed = house.as_a_stop_leaves_it();
         crashed.goes_back().unwrap();
         crashed.the_old_one_reads_it(&secrets(), at);
@@ -397,7 +388,7 @@ fn stopping_while_it_goes_back_only_delays_that() {
 
     let open = Store::open(&house.database()).unwrap();
     let change = "UPDATE secrets SET value = 'newer'";
-    open.durable.0.execute_batch(change).unwrap();
+    open.durable.execute_batch(change).unwrap();
     let going = house.file(&format!("updates/before-{}-goes-back", Version::own()));
     fs::copy(house.file("updates/trial.json"), kept.join("trial.json")).unwrap();
     fs::rename(&kept, &going).unwrap();

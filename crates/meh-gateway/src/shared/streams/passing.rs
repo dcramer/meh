@@ -1,7 +1,6 @@
 use super::{State, comes};
 use crate::{Gateway, Result, shared::access::Caller};
-use axum::body::{Body, BodyDataStream, Bytes};
-use futures_core::Stream;
+use axum::body::Body;
 use meh_daemon_common::http_stream::{ActivityTracker, StreamRewriter, cancel_on, rewrite_stream};
 use meh_link::{
     api::{
@@ -11,12 +10,7 @@ use meh_link::{
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::DeviceId;
-use std::{
-    pin::Pin,
-    sync::Arc,
-    task::{Context, Poll},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     time::timeout,
@@ -62,19 +56,6 @@ impl Room {
     }
 }
 
-struct Holds {
-    rest: BodyDataStream,
-    _room: OwnedSemaphorePermit,
-}
-
-impl Stream for Holds {
-    type Item = std::result::Result<Bytes, axum::Error>;
-
-    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Pin::new(&mut self.rest).poll_next(context)
-    }
-}
-
 pub async fn passes(
     gateway: &Gateway,
     by: Option<&Caller>,
@@ -86,13 +67,14 @@ pub async fn passes(
     let room = room.takes(&file).await?;
     let sends = |to| gateway_rpc::SendFile { file, had, to };
     let (about, body) = comes(gateway, by, device, sends).await?;
-    let holds = Holds {
-        rest: body.into_data_stream(),
-        _room: room,
-    };
     let activity = ActivityTracker::new();
-    let body = rewrite_stream(holds, StreamRewriter::default(), activity.clone());
+    let body = rewrite_stream(
+        body.into_data_stream(),
+        StreamRewriter::default(),
+        activity.clone(),
+    );
     let stalls = async move {
+        let _room = room;
         activity.wait_idle(STALLS_FOR).await;
         "nothing of it moved any more".to_owned()
     };

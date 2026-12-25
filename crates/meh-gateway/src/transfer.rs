@@ -145,10 +145,7 @@ impl Gateway {
     pub fn issue_ticket(&self, app: DeviceId, from: DeviceId) -> Result<Expected> {
         let mut core = self.changing()?;
         core.view().beyond_doubt(app)?;
-        if rollback::is_on_trial(&Home(self.0.folder.clone())) {
-            let why = "it was just updated. Try again in a few minutes";
-            return Err(GatewayError::Worker(why.into()));
-        }
+        self.check_not_on_trial("it")?;
         let own = core.settings.state().devices.get(&self.0.own);
         let to = own.and_then(|own| {
             let gateway = own.gateway.as_ref()?;
@@ -274,9 +271,7 @@ impl Gateway {
 
     pub fn freeze(&self, name: &str) -> Result<()> {
         let to = Moving::To(name.to_owned());
-        let mut core = self.changing()?;
-        core.was_cancelled = false;
-        core.moves(to);
+        self.changing()?.moves(to);
         Ok(())
     }
 
@@ -344,8 +339,7 @@ impl Gateway {
 
     pub fn begin_start_wait(&self) -> oneshot::Receiver<()> {
         let (cancel, cancelled) = oneshot::channel();
-        let mut core = self.core();
-        (core.waits_for_start, core.was_cancelled) = (Some(cancel), false);
+        self.core().waits_for_start = Some(cancel);
         cancelled
     }
 
