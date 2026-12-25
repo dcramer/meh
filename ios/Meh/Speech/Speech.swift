@@ -106,6 +106,7 @@ final class Speech {
     @ObservationIgnored private var microphone: Microphone?
     @ObservationIgnored private var following: (any Following)?
     @ObservationIgnored private var apple: AppleModel?
+    @ObservationIgnored private var isWarmingUp = false
     @ObservationIgnored private var getsApple: Task<Void, Never>?
     @ObservationIgnored private var wantsApple = false
     @ObservationIgnored private var neural: NeuralModel?
@@ -121,6 +122,7 @@ final class Speech {
     private static let aTap: TimeInterval = 0.7
     private static let longest = Duration.seconds(5 * 60)
     private static let lastWord = Duration.milliseconds(200)
+    private static let warmsUpFor = Duration.seconds(3)
 
     func start(phone: OpaquePointer?, gateway: Gateway) {
         guard let phone else { return }
@@ -194,12 +196,20 @@ final class Speech {
     }
 
     private func warmUp() {
-        guard used == .apple, let apple else { return }
+        guard used == .apple, let apple, talk == nil, !isWarmingUp else { return }
+        isWarmingUp = true
         Task {
             let began = ContinuousClock.now
             await apple.warmUp()
             Timings.loaded(.apple, in: .now - began)
+            isWarmingUp = false
         }
+    }
+
+    private func warmedUp() async {
+        let latest = ContinuousClock.now + Self.warmsUpFor
+        while isWarmingUp, .now < latest { try? await Task.sleep(for: .milliseconds(50)) }
+        isWarmingUp = false
     }
 
     private func keepNeural(wanted: Bool) {
@@ -419,6 +429,7 @@ final class Speech {
         }
         following = talk
         Task {
+            await warmedUp()
             do {
                 let text = try await talk.follow { soFar in tell(["so_far": soFar]) }
                 if talk.heardOnlySilence {

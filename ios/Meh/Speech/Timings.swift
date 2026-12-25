@@ -18,5 +18,9 @@ enum Timings {
             "\(engine.rawValue, privacy: .public) couldn't be loaded: \(error.localizedDescription, privacy: .public)")
     }
 
+    static func startsOver(_ engine: Speech.Engine, because why: String) {
+        log.error("\(engine.rawValue, privacy: .public) starts over: \(why, privacy: .public)")
+    }
+
     private static func ms(_ time: Duration) -> Int { Int(time / .milliseconds(1)) }
 }
