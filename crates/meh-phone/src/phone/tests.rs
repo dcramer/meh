@@ -404,7 +404,7 @@ fn nothing_of_a_gateway_is_left_once_the_phone_leaves_it() {
     let leaves: [fn(&mut Bench, Done); 4] = [
         |bench, paired| bench.actor.finished(paired),
         |bench, _| bench.actor.finished(Done::Forgot(None)),
-        |bench, _| bench.actor.enter_mock(None, None, true),
+        |bench, _| bench.actor.enter_mock(None, "typical", true),
         |bench, _| bench.actor.exit_mock(None),
     ];
     for (at, leave) in leaves.into_iter().enumerate() {
@@ -629,11 +629,11 @@ fn times_are_in_the_zone_the_phone_is_in() {
     assert_eq!(clock(), "3:16 PM");
     let greeting = say(Moment::NewThread, afternoon_in_california);
     assert!(Moment::NewThread.lines(15).contains(&greeting));
-    bench.ask(json!({"ask": "zone", "name": "Asia/Kathmandu"}));
+    bench.ask(json!({"ask": "zone", "name": "Asia/Kathmandu", "is_24_hour": false}));
     assert_eq!(clock(), "5:01 AM");
     bench.ask(json!({"ask": "zone", "name": "Asia/Kathmandu", "is_24_hour": true}));
     assert_eq!(clock(), "05:01");
-    bench.ask(json!({"ask": "zone", "name": "Nowhere/Land"}));
+    bench.ask(json!({"ask": "zone", "name": "Nowhere/Land", "is_24_hour": true}));
     assert_eq!(clock(), "05:01", "a zone it doesn't know changes nothing");
 }
 
@@ -1410,8 +1410,8 @@ fn a_file_shows_or_comes_to_the_phone_to_be_saved() {
 
     assert_eq!(asks(6, "save_file", "banner.jpg")["ok"], Value::Null);
     let save = trial.hear("save");
-    assert_eq!(save["name"], "banner.jpg");
     let path = save["path"].as_str().expect("a path");
+    assert!(path.ends_with("banner.jpg"), "{path}");
     assert!(Path::new(path).starts_with(&*trial.home));
     assert!(std::fs::metadata(path).expect("it's there").len() > 0);
 
@@ -1457,8 +1457,8 @@ fn a_block_you_save_waits_for_the_lock() {
     assert_eq!(saves(&bench), [] as [Value; 0]);
     bench.ask(json!({"ask": "unlock"}));
     let save = &saves(&bench)[0];
-    assert_eq!(save["name"], "shot.png");
     let path = save["path"].as_str().expect("a path");
+    assert!(path.ends_with("shot.png"), "{path}");
     assert_eq!(std::fs::read(path).expect("it's there"), b"hi");
 }
 
@@ -1747,7 +1747,7 @@ fn whats_known_shows_while_connecting_and_goes_with_the_gateway() {
 #[test]
 fn a_thread_whose_device_is_off_says_so_or_shows_what_it_has() {
     assert_eq!(waits(Waiting::Offline, false), "offline");
-    assert_eq!(waits(Waiting::Offline, true), "away", "what was read stays");
+    assert_eq!(waits(Waiting::Offline, true), "no", "what was read stays");
     assert_eq!(waits(Waiting::Loading, false), "loading");
     assert_eq!(waits(Waiting::Loading, true), "no");
     assert_eq!(waits(Waiting::Crashed, false), "crashed");

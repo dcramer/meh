@@ -310,9 +310,8 @@ fn page(
 fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
     match waiting {
         Waiting::Loading if !is_shown => "loading",
-        Waiting::No | Waiting::Loading => "no",
-        Waiting::Offline if is_shown => "away",
-        Waiting::Offline => "offline",
+        Waiting::Offline if !is_shown => "offline",
+        Waiting::No | Waiting::Loading | Waiting::Offline => "no",
         Waiting::Gone => "gone",
         Waiting::Crashed => "crashed",
     }
@@ -1072,7 +1071,7 @@ impl Actor {
                 let chosen = chosen.map_err(|error| format!("Couldn't keep that: {error}"));
                 return self.reply(id, chosen.map(|()| Value::Null));
             }
-            Ask::Mock { scenario, instant } => return self.enter_mock(id, scenario, instant),
+            Ask::Mock { scenario, instant } => return self.enter_mock(id, &scenario, instant),
             Ask::Pair {
                 link,
                 code,
@@ -1183,15 +1182,12 @@ impl Actor {
                 self.board.send_what_waits();
             }
             Ask::Zone { name, is_24_hour } => {
-                if let Some(on) = is_24_hour {
-                    formatting::use_24_hour(on);
-                    self.dirty = true;
-                }
+                formatting::use_24_hour(is_24_hour);
+                self.dirty = true;
                 match TimeZone::get(&name) {
                     Ok(zone) => formatting::use_zone(zone),
                     Err(error) => return self.reply(id, Err(error.to_string())),
                 }
-                self.dirty = true;
             }
             Ask::Covered { on } => {
                 self.you.covers(on);

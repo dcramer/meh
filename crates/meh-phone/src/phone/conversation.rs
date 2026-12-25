@@ -386,7 +386,7 @@ impl Actor {
         if files.is_empty() && asks && !is_command {
             let replied = self.page.reply(&self.board, text);
             self.you.is_written_in(thread);
-            return self.reply(id, replied.map(|()| json!({"answered": true})));
+            return self.reply(id, replied.map(|()| Value::Null));
         }
         self.you.is_written_in(thread);
         let written = match self.board.drafts().written(&of, text, files) {
@@ -398,7 +398,7 @@ impl Actor {
         }
         self.tell_each(writing::taken(&self.board, &of, text));
         self.flush();
-        self.reply(id, Ok(json!({"answered": false})));
+        self.reply(id, Ok(Value::Null));
     }
 
     pub(super) fn start(

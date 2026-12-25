@@ -50,9 +50,7 @@ pub enum Ask {
     },
     CancelPair,
     Mock {
-        #[serde(default)]
-        scenario: Option<String>,
-        #[serde(default)]
+        scenario: String,
         instant: bool,
     },
     Forget,
@@ -85,8 +83,7 @@ pub enum Ask {
     OlderHistory,
     Zone {
         name: String,
-        #[serde(default)]
-        is_24_hour: Option<bool>,
+        is_24_hour: bool,
     },
     Covered {
         on: bool,

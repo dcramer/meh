@@ -43,8 +43,7 @@ impl Drop for Saving {
 }
 
 fn save(path: &Path) -> Value {
-    let name = path.file_name().map(|name| name.to_string_lossy());
-    json!({"heard": "save", "name": name, "path": path})
+    json!({"heard": "save", "path": path})
 }
 
 impl Savings {

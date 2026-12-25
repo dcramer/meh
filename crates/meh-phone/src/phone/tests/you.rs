@@ -158,7 +158,7 @@ fn leaving_the_demo_brings_back_when_you_left() {
     bench.ask(json!({"ask": "in_back"}));
     let left = bench.actor.you.last().left();
     assert!(left.is_some());
-    bench.actor.enter_mock(None, None, true);
+    bench.actor.enter_mock(None, "typical", true);
     assert_eq!(bench.actor.you.last().left(), None);
     bench.actor.exit_mock(None);
     assert_eq!(bench.actor.you.last().left(), left);

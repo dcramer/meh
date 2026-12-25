@@ -134,13 +134,9 @@ impl Actor {
         }
     }
 
-    pub(super) fn enter_mock(&mut self, id: Option<u64>, scenario: Option<String>, instant: bool) {
-        let scenario = match scenario.as_deref() {
-            Some(name) => match name.parse::<Scenario>() {
-                Ok(scenario) => scenario,
-                Err(_) => return self.reply(id, Err(format!("Unknown mock scenario: {name}"))),
-            },
-            None => Scenario::Typical,
+    pub(super) fn enter_mock(&mut self, id: Option<u64>, scenario: &str, instant: bool) {
+        let Ok(scenario) = scenario.parse::<Scenario>() else {
+            return self.reply(id, Err(format!("Unknown mock scenario: {scenario}")));
         };
         let pacing = if instant {
             Pacing::Instant
@@ -257,11 +253,11 @@ impl Actor {
                     self.board.swap_stores(stores);
                     self.copies.moves_to(self.board.local());
                 }
-                self.connect(paired.clone());
+                self.connect(paired);
                 self.tell_drafts();
                 self.tell_standing();
                 self.hand_over_saved();
-                self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
+                self.reply(id, Ok(Value::Null));
             }
             Err(error) => {
                 if attempt == self.pairing_attempt {
