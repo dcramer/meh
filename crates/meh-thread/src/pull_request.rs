@@ -1,6 +1,6 @@
 use crate::{Hold, facts::Seen};
 use meh_proto::{
-    event::{Awaited, Checks, EventKind, PrState, PullRequest},
+    event::{Awaited, EventKind, PrState, PullRequest},
     id::WaitId,
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrDetail, PrId, RESOLVE},
     thread::{Doing, Later, Summary},
@@ -73,7 +73,7 @@ impl PrNews {
         let mut besides_reviews = pr.clone();
         besides_reviews.reviews.clone_from(&known.reviews);
         besides_reviews.comments.clone_from(&known.comments);
-        let has_results = has_ended_without_failures(pr) && pr.has_new_results_since(known);
+        let has_results = pr.has_ended_without_failures() && pr.has_new_results_since(known);
         (!news.is_empty()).then(|| Self {
             is_a_review: news != besides_reviews.news(Some(known)).join(" "),
             is_a_result: has_results || (known.is_open() && !pr.is_open()),
@@ -115,14 +115,6 @@ impl PrNews {
                 ..Self::of(pr, format!("#{} has no checks.", pr.number))
             },
         }
-    }
-}
-
-pub(crate) fn has_ended_without_failures(pr: &PrDetail) -> bool {
-    match pr.checks_state() {
-        Checks::Passing => true,
-        Checks::Failing => pr.failed_checks().is_empty() && !pr.some_still_run(),
-        Checks::Pending | Checks::None => false,
     }
 }
 

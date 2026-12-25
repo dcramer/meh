@@ -506,6 +506,10 @@ impl PrDetail {
         self.is_open() && !self.failed_checks().is_empty()
     }
 
+    pub fn has_ended_without_failures(&self) -> bool {
+        self.checks_state() == Checks::Passing || self.was_only_cancelled()
+    }
+
     fn was_only_cancelled(&self) -> bool {
         let is_red = self.checks_state() == Checks::Failing;
         is_red && self.failed_checks().is_empty() && !self.some_still_run()

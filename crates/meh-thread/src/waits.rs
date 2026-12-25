@@ -1,7 +1,4 @@
-use crate::{
-    Approval, Fact, PrNews, SeenPr, approval::needs_another,
-    pull_request::has_ended_without_failures,
-};
+use crate::{Approval, Fact, PrNews, SeenPr, approval::needs_another};
 use meh_proto::{
     event::{Awaited, Checks, EventKind, Wait, WaitEnd},
     id::{ThreadId, WaitId},
@@ -276,7 +273,7 @@ pub(crate) fn over_for_its<'a>(
     let cannot_run = has_none && pr.has_conflicts();
     let is_new_trouble = seen.at_ms.is_some() && !is_settled;
     let has_failed = pr.has_failed() && is_settled;
-    let has_results = is_current && (has_failed || has_ended_without_failures(pr));
+    let has_results = is_current && (has_failed || pr.has_ended_without_failures());
     let is_over = |wait: &&Wait| {
         let looked = seen
             .looked

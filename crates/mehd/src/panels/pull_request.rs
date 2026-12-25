@@ -437,7 +437,7 @@ fn headline(pr: &PrDetail) -> String {
             failed => format!("{} failed", plural(failed.len(), "check")),
         },
         PrStatus::MergesItself if pr.merging.needs_review => "Merges once it's approved".into(),
-        PrStatus::MergesItself if is_checked(pr) => "Merges when checks pass".into(),
+        PrStatus::MergesItself if pr.some_still_run() => "Merges when checks pass".into(),
         PrStatus::Queued => match pr.merging.queued.as_ref().map_or(0, |it| it.position) {
             0 => status.words().into(),
             position => format!("{} in the merge queue", nth(position)),
@@ -446,11 +446,6 @@ fn headline(pr: &PrDetail) -> String {
         PrStatus::Behind => format!("Behind {}", pr.goes_into()),
         _ => status.words().into(),
     }
-}
-
-fn is_checked(pr: &PrDetail) -> bool {
-    let mut checks = pr.checks.iter();
-    checks.any(|check| check.state == CheckState::Running)
 }
 
 fn nth(position: u64) -> String {
