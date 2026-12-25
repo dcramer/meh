@@ -508,28 +508,17 @@ impl Shell {
 impl Reaching {
     fn now_does(&mut self, doing: Doing) {
         let (past, now) = match doing {
-            Doing::Connecting => (None, "Signing in"),
-            Doing::Sending(_) => (Some("Signed in".to_owned()), "Copying meh over"),
-            Doing::SettingUp { was_sent } => (
-                Some(
-                    if was_sent {
-                        "Copied meh over"
-                    } else {
-                        "Signed in"
-                    }
-                    .to_owned(),
-                ),
-                "Setting it up",
-            ),
+            Doing::Sending(_) => ("Signed in", "Copying meh over"),
+            Doing::SettingUp { was_sent: true } => ("Copied meh over", "Setting it up"),
+            Doing::SettingUp { was_sent: false } => ("Signed in", "Setting it up"),
         };
         if let Doing::Sending(what) = &doing {
             self.sent = Some(what.clone());
         }
-        self.past
-            .extend(past.map(|past| match (&self.sent, past.as_str()) {
-                (Some(what), "Copied meh over") => format!("Copied meh over, for {what}"),
-                _ => past,
-            }));
+        self.past.push(match (&self.sent, past) {
+            (Some(what), "Copied meh over") => format!("Copied meh over, for {what}"),
+            _ => past.to_owned(),
+        });
         self.words = now;
     }
 }

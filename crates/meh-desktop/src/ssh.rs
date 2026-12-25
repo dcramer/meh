@@ -50,7 +50,6 @@ pub enum Goal {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Doing {
-    Connecting,
     Sending(String),
     SettingUp { was_sent: bool },
 }
@@ -189,7 +188,6 @@ impl Ssh {
         brings: &Brings,
         tell: &UnboundedSender<News>,
     ) -> Result<Reached, SshError> {
-        let _ = tell.send(News::Doing(Doing::Connecting));
         let listener = TcpListener::bind("127.0.0.1:0").await;
         let listener = listener.map_err(|error| SshError::Run(error.to_string()))?;
         let port = listener.local_addr().map_or(0, |address| address.port());
