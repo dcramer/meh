@@ -91,12 +91,39 @@ fn another_groups_repository_isnt_believed_under_any_name() {
         "https://github.com/acme/after",
         "https://github.com/acme/OLD",
         "git@github.com:acme/new",
+        "https://github.com:443/acme/api",
+        "https://github.com./acme/api.GIT",
+        "ssh://git@github.com:22/acme/old",
+        "git@github.com:/acme/old.git",
     ] {
         office.says(id, said);
         assert_eq!(office.remote(id), None, "{said}");
     }
-    office.says(id, "https://github.com/acme/web");
-    assert!(office.remote(id).is_some(), "nobody has that one");
+    let elsewhere = "https://git.acme.dev:8443/acme/api.git";
+    let on_each_device = ["/srv/api", "http://127.0.0.1:3000/acme/api"];
+    for (at_ms, remote) in (5..).zip([elsewhere].into_iter().chain(on_each_device)) {
+        office.has(ProjectId::made_at(at_ms), at(Some(remote), Some("Home")));
+    }
+    for said in [
+        elsewhere,
+        "git@git.acme.dev:Acme/API",
+        "ssh://git@git.acme.dev:22/acme/api",
+        "https://git.acme.dev/acme/api",
+        "https://git.acme.dev.:443/acme/api.GIT",
+    ] {
+        office.says(id, said);
+        assert_eq!(office.remote(id), None, "{said}");
+    }
+    let nobodys = [
+        "https://github.com/acme/web",
+        "https://git.acme.dev/acme/web",
+    ];
+    for (at_ms, said) in (8..).zip(on_each_device.into_iter().chain(nobodys)) {
+        let id = ProjectId::made_at(at_ms);
+        office.has(id, at(None, Some("Work")));
+        office.says(id, said);
+        assert_eq!(office.remote(id).as_deref(), Some(said));
+    }
 }
 
 #[test]
