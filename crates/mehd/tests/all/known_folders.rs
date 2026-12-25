@@ -13,6 +13,7 @@ use meh_link::{
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use meh_testing::TestDir;
+use mehd::git::git;
 use std::{
     fs::{File, FileTimes},
     os::unix::fs::symlink,
@@ -77,13 +78,8 @@ fn remote(name: &str) -> String {
 
 fn repository(folder: &Path, name: &str) {
     std::fs::create_dir_all(folder).unwrap();
-    for line in [
-        vec!["init", "-q"],
-        vec!["remote", "add", "origin", &remote(name)],
-    ] {
-        let git = mehd::git::command().args(line).current_dir(folder).status();
-        assert!(git.unwrap().success());
-    }
+    git(folder, ["init", "-q"]).unwrap();
+    git(folder, ["remote", "add", "origin", &remote(name)]).unwrap();
 }
 
 struct Mac {

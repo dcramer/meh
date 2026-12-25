@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use image::{ImageFormat, RgbImage};
+use image::ImageFormat;
 use meh_link::api::{
     file_transfer::{BundledFile, FileBundle},
     files::{About, GetFile, Had, UNKNOWN_KIND},
@@ -21,8 +21,9 @@ use meh_proto::{
     folder::{Found, Look},
     id::{BlobId, ParcelId},
 };
+use meh_testing::media::{file, noise};
 use mehd::worker::{Cleanup, OnUnsaved};
-use std::{fs, io::Cursor, path::Path, time::SystemTime};
+use std::{fs, path::Path, time::SystemTime};
 
 const TASK: &str = "Look at the build";
 const SOME_CHUNKS: usize = 600 * 1024;
@@ -402,17 +403,6 @@ async fn all_of(remote: &Remote, asked: &impl Endpoint<Answer = Passed>) -> (Abo
     (coming.about, all)
 }
 
-fn a_photo(width: u32, height: u32) -> Vec<u8> {
-    let mut at = 7_u32;
-    let photo = RgbImage::from_fn(width, height, |_, _| {
-        at = at.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        image::Rgb([at >> 24, at >> 16, at >> 8].map(|part| part as u8))
-    });
-    let mut bytes = Cursor::new(vec![]);
-    photo.write_to(&mut bytes, ImageFormat::Png).unwrap();
-    bytes.into_inner()
-}
-
 fn version(thread: ThreadId, blob: BlobId, version: Version) -> GetVersion {
     GetVersion {
         thread,
@@ -427,7 +417,7 @@ fn version(thread: ThreadId, blob: BlobId, version: Version) -> GetVersion {
 async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
     let remote = remote().await;
     remote.ready().await;
-    let photo = a_photo(1200, 900);
+    let photo = file(&noise(1200, 900).to_rgb8().into(), ImageFormat::Png);
     let sent = Block::Image {
         mime: "image/png".into(),
         data: Data::Base64(STANDARD.encode(&photo)),
@@ -803,7 +793,7 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
     let home_note = user_home.join("home_report.md");
     let tilde_note = "~/home_report.md";
 
-    let png = a_photo(8, 8);
+    let png = file(&noise(8, 8).to_rgb8().into(), ImageFormat::Png);
     fs::create_dir_all(&spilled_dir).unwrap();
     fs::write(&design, "# Design\n").unwrap();
     fs::write(&edited_only, "from step").unwrap();

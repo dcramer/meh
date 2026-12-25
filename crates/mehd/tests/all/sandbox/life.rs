@@ -2,7 +2,7 @@ use super::{Nobody, grounds, needs_a_sandbox};
 use meh_daemon_common::{home::Home, internet::Internet};
 use meh_proto::{id::ThreadId, profile::Harness};
 use mehd::{
-    git::command,
+    git::git,
     habitat::{
         ExportError, ExportLimits, Habitat, LivesIn, NewTree, OnUnsaved, Repo, Repos, Worktree,
         sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, layout::SandboxLayout},
@@ -14,14 +14,14 @@ use mehd::{
 use std::{
     fs,
     os::unix::fs::symlink,
-    path::{Path, PathBuf},
-    sync::{Arc, OnceLock, RwLock},
+    path::PathBuf,
+    sync::{Arc, RwLock},
 };
 
 struct OneProject {
     repo: PathBuf,
     turn: RwLock<()>,
-    lives: OnceLock<(Worktree, LivesIn)>,
+    lives: (Worktree, LivesIn),
 }
 
 impl Repos for OneProject {
@@ -33,18 +33,8 @@ impl Repos for OneProject {
 
 impl Lodgers for OneProject {
     fn lives_in(&self, _: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String> {
-        Ok(self.lives.get().cloned())
+        Ok(Some(self.lives.clone()))
     }
-}
-
-fn git(at: &Path, args: &[&str]) -> String {
-    let own = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com"];
-    let mut its = command();
-    let done = its.args(own).args(args).current_dir(at).output();
-    let done = done.unwrap();
-    let why = String::from_utf8_lossy(&done.stderr);
-    assert!(done.status.success(), "git {args:?}: {why}");
-    String::from_utf8(done.stdout).unwrap().trim().to_owned()
 }
 
 struct Life {
@@ -61,20 +51,20 @@ fn a_life() -> Life {
     let folder = meh_testing::TestDir::new();
     let (home, repo) = (Home(folder.to_path_buf()), folder.join("repo"));
     fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "--quiet", "-b", "main"]);
+    git(&repo, ["init", "--quiet", "-b", "main"]).unwrap();
     fs::write(repo.join("readme"), "hello\n").unwrap();
     let left_out = ".env\n.agents/skills/local/\n";
     fs::write(repo.join(".gitignore"), left_out).unwrap();
     fs::write(repo.join(".worktreeinclude"), left_out).unwrap();
-    git(&repo, &["add", "."]);
-    git(&repo, &["commit", "--quiet", "-m", "First"]);
-    git(&repo, &["remote", "add", "origin", ON_GITHUB]);
-    git(&repo, &["config", "http.proxy", NOBODY_ANSWERS]);
-    git(&repo, &["config", "user.name", "Ada"]);
-    git(&repo, &["config", "user.email", "ada@example.com"]);
+    git(&repo, ["config", "user.name", "Ada"]).unwrap();
+    git(&repo, ["config", "user.email", "ada@example.com"]).unwrap();
+    git(&repo, ["add", "."]).unwrap();
+    git(&repo, ["commit", "--quiet", "-m", "First"]).unwrap();
+    git(&repo, ["remote", "add", "origin", ON_GITHUB]).unwrap();
+    git(&repo, ["config", "http.proxy", NOBODY_ANSWERS]).unwrap();
     let store = home.stores().join("acme/api.git");
     let known = ["clone", "--quiet", "--bare", ".", store.to_str().unwrap()];
-    git(&repo, &known);
+    git(&repo, known).unwrap();
     fs::write(repo.join(".env"), "PORT=1\n").unwrap();
     let local = repo.join(".agents/skills/local");
     fs::create_dir_all(&local).unwrap();
@@ -98,7 +88,7 @@ fn a_life() -> Life {
     let project = Arc::new(OneProject {
         repo: repo.clone(),
         turn: RwLock::default(),
-        lives: OnceLock::from((tree.clone(), LivesIn::Sandbox(instance.clone()))),
+        lives: (tree.clone(), LivesIn::Sandbox(instance.clone())),
     });
     let grounds = grounds(home.clone(), Internet::nowhere());
     let on_host = Runners::new(home.clone(), grounds.program.clone(), Arc::new(Nobody));
@@ -142,7 +132,7 @@ impl Life {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sandboxed_thread_works_closes_idle_and_restores() {
     needs_a_sandbox().await;
-    let its = a_life();
+    let mut its = a_life();
     let habitat: &dyn Habitat = &its.sandbox;
     assert!(habitat.is_untouched().await.unwrap());
     assert!(habitat.opened().is_err());
@@ -150,9 +140,7 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
     let named = named.unwrap().unwrap();
     let id = &its.sandbox.tree.branch[.."meh/".len() + 7];
     assert_eq!(named, format!("{id}-mend-the-race"));
-    let mut sandbox = its.sandbox.clone();
-    sandbox.tree.branch = named.clone();
-    let its = Life { sandbox, ..its };
+    its.sandbox.tree.branch = named.clone();
     let habitat: &dyn Habitat = &its.sandbox;
 
     habitat.copy_included_files().await.unwrap();
@@ -163,9 +151,12 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
     fs::write(its.at().join("fix"), "fixed\n").unwrap();
     habitat.commit_all("Fix it").await.unwrap();
     let head = habitat.thread_branch_tip_or_saved_head().await.unwrap();
-    assert_eq!(git(&its.repo, &["show", &format!("{head}:fix")]), "fixed");
     assert_eq!(
-        git(&its.repo, &["log", "-1", "--format=%s", &named]),
+        git(&its.repo, ["show", &format!("{head}:fix")]).unwrap(),
+        "fixed"
+    );
+    assert_eq!(
+        git(&its.repo, ["log", "-1", "--format=%s", &named]).unwrap(),
         "Fix it"
     );
 
@@ -210,10 +201,10 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
     habitat.commit_all("Ship").await.unwrap();
     assert_eq!(its.lists_skills().await, ["local", "ship"]);
     let head = habitat.thread_branch_tip_or_saved_head().await.unwrap();
-    git(&its.repo, &["branch", "meh/other", &head]);
+    git(&its.repo, ["branch", "meh/other", &head]).unwrap();
     habitat.import_branch("meh/other".to_owned()).await.unwrap();
-    assert_eq!(git(&its.at(), &["rev-parse", "meh/other"]), {
-        git(&its.repo, &["rev-parse", &head])
+    assert_eq!(git(&its.at(), ["rev-parse", "meh/other"]).unwrap(), {
+        git(&its.repo, ["rev-parse", &head]).unwrap()
     });
 
     let runtime = its.multi_runtime.runtime();
@@ -228,7 +219,7 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
         "asking didn't wake it"
     );
     fs::write(its.repo.join(".worktreeinclude"), "").unwrap();
-    git(&its.repo, &["commit", "--quiet", "-am", "Copy nothing"]);
+    git(&its.repo, ["commit", "--quiet", "-am", "Copy nothing"]).unwrap();
     assert_eq!(its.lists_skills().await, ["local", "ship"]);
     assert!(
         runtime.running_sandboxes().is_empty(),
@@ -266,7 +257,7 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
     fs::write(its.at().join("last"), "word\n").unwrap();
     habitat.commit_all("Last word").await.unwrap();
     habitat.discard(true).await.unwrap();
-    let left = git(&its.repo, &["log", "-1", "--format=%s", &named]);
+    let left = git(&its.repo, ["log", "-1", "--format=%s", &named]).unwrap();
     assert_eq!(left, "Last word", "its commits outlive it");
     assert!(!its.at().exists());
     assert_eq!(fs::read_dir(its._folder.join("rooms")).unwrap().count(), 0);
