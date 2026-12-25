@@ -81,7 +81,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let workerState: String
     let isThere: Bool
     let online: Bool
-    let agent: String?
+    let prompt: String
     let profile: String
     let profileName: String?
     let profileIcon: String?
@@ -92,12 +92,10 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let pinned: Bool
     let archived: Bool
     let expired: Bool
-    let question: Bool
     let stoppable: Bool
     let offersGoal: Bool
     let marks: Marks?
     let asksToArchive: Question?
-    let goesOutAtMs: UInt64?
     let pr: PullRequests?
     let parent: String?
     let parentTitle: String?

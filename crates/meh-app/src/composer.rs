@@ -39,7 +39,6 @@ use meh_proto::{
     event::ModelChoice,
     extension::Notes,
     id::{DeviceId, FileId, ProfileId, ProjectId, QuestionId, ThreadId},
-    thread::Needs,
 };
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
@@ -317,30 +316,18 @@ impl Shell {
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
-        let agent = self
-            .profile(cx)
-            .and_then(|id| index.state.profiles.get(&id))
-            .map(|profile| profile.harness.short_name());
         let listed = match self.at {
             At::Thread(thread) => index.threads.get(&thread),
             _ => None,
         };
-        let goes_out = listed.and_then(|listed| listed.status.your_message_goes_out_ms);
-        let has_choices = self.has_choice(1, cx);
-        let words = match (listed, agent) {
-            (None, _) => "What should we work on?".to_owned(),
-            _ if let Some(until) = goes_out => {
-                format!("Reply. It'll go out at {}", words::clock(until))
-            }
-            (Some(_), _) if has_choices => "Or answer in your own words".to_owned(),
-            (Some(listed), Some(agent))
-                if listed.status.needs == Some(Needs::Answer)
-                    && listed.summary.secret.is_none() =>
+        let words = match listed {
+            None => "What should we work on?".to_owned(),
+            Some(its)
+                if its.status.your_message_goes_out_ms.is_none() && self.has_choice(1, cx) =>
             {
-                format!("Answer {agent}")
+                "Or answer in your own words".to_owned()
             }
-            (_, Some(agent)) => format!("Reply to {agent}"),
-            _ => "Reply".to_owned(),
+            Some(its) => compose::prompt(index, its),
         };
         let words = self.talks_here().map_or(words, str::to_owned);
         if self.composer.placeholder != words {

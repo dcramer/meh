@@ -6,11 +6,11 @@ use crate::{
     link_to,
     outbox::{To, Unsent},
     provider_keys,
-    words::sentence,
+    words::{self, sentence},
 };
 use meh_link::{
     api::{
-        Index, Whose, WorkerInfo,
+        Index, Listed, Whose, WorkerInfo,
         agents::{self, Presence},
         profiles::Room,
     },
@@ -22,6 +22,7 @@ use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
+    thread::Needs,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -495,6 +496,21 @@ pub fn offers_a_goal(index: &Index, worker: Option<DeviceId>, thread: Option<Thr
     let listed = thread.and_then(|thread| index.threads.get(&thread));
     let has_one = listed.is_some_and(|listed| listed.summary.goal.is_some());
     info.is_some_and(|info| info.threads.keeps_goals) && !has_one
+}
+
+pub fn prompt(index: &Index, listed: &Listed) -> String {
+    let (summary, status) = (&listed.summary, &listed.status);
+    if let Some(until) = status.your_message_goes_out_ms {
+        return format!("Reply. It'll go out at {}", words::clock(until));
+    }
+    let Some(profile) = index.state.profiles.get(&summary.profile) else {
+        return "Reply".to_owned();
+    };
+    let agent = profile.harness.short_name();
+    match status.needs {
+        Some(Needs::Answer) if summary.secret.is_none() => format!("Answer {agent}"),
+        _ => format!("Reply to {agent}"),
+    }
 }
 
 pub fn notice(index: &Index, project: ProjectId, start: &Start, now: u64) -> Option<String> {

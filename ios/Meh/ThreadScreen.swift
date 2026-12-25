@@ -127,20 +127,9 @@ struct ThreadScreen: View {
         }
     }
 
-    private var placeholder: String {
-        guard let info else { return "Reply" }
-        let agent = info.agent ?? "the agent"
-        if let until = info.goesOutAtMs {
-            let at = Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .omitted, time: .shortened)
-            return "Reply. It'll go out at \(at)"
-        }
-        if info.question { return "Answer \(agent)" }
-        return "Reply to \(agent)"
-    }
-
     private var composer: some View {
         Composer(
-            draft: thread, prompt: placeholder, most: 6, skills: skills, canSend: !sending,
+            draft: thread, prompt: info?.prompt ?? "Reply", most: 6, skills: skills, canSend: !sending,
             stop: info?.stoppable == true && !sending
                 ? .init(hasQueue: gateway.hasQueue, isOff: justSent || stopping, act: stop) : nil,
             send: send)

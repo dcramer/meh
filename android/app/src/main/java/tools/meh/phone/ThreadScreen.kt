@@ -1,6 +1,5 @@
 package tools.meh.phone
 
-import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -83,16 +81,7 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
 @Composable
 private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColumn) {
     val info = gateway.info(thread)
-    val agent = info?.str("agent").orEmpty().ifEmpty { "the agent" }
-    val prompt = when {
-        info == null -> "Reply"
-        !info.isNull("goes_out_at_ms") -> {
-            val time = DateFormat.getTimeFormat(gateway.context).format(Date(info.getLong("goes_out_at_ms")))
-            "Reply. It'll go out at $time"
-        }
-        info.bool("question") -> "Answer $agent"
-        else -> "Reply to $agent"
-    }
+    val prompt = info?.str("prompt") ?: "Reply"
     val stoppable = info?.bool("stoppable") == true
     var sending by remember { mutableStateOf(false) }
     var justSent by remember { mutableStateOf(false) }

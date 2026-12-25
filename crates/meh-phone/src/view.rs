@@ -258,7 +258,7 @@ pub fn build(
                     "worker_state": devices::in_a_word(device.is),
                     "is_there": device.is_there(),
                     "online": device.is_online(),
-                    "agent": profile.map(|it| it.harness.short_name()),
+                    "prompt": compose::prompt(index, listed),
                     "profile": listed_as,
                     "profile_name": profile.map(|it| it.name.clone()),
                     "profile_icon": profile.map(|it| meh_client::harness::agent_icon(it.harness)),
@@ -269,12 +269,10 @@ pub fn build(
                     "pinned": summary.pinned,
                     "archived": summary.archived.is_some(),
                     "expired": summary.has_expired(),
-                    "question": summary.question.is_some(),
                     "stoppable": listed.status.can_stop,
                     "offers_goal": compose::offers_a_goal(index, Some(listed.worker), Some(*id)),
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
-                    "goes_out_at_ms": listed.status.your_message_goes_out_ms,
                     "pr": Together::of(summary),
                     "parent": summary.parent,
                     "parent_title": meh_client::parent(index, *id).map(|(_, title)| title),
@@ -557,15 +555,19 @@ mod tests {
                 true,
                 &Last::default(),
             );
-            view["threads"][id.to_string()]["goes_out_at_ms"].clone()
+            view["threads"][id.to_string()]["prompt"].clone()
         };
-        assert_eq!(goes_out(|_| {}), json!(9));
-        assert_eq!(goes_out(|s| s.pretend("auto_resume", false)), json!(null));
-        assert_eq!(goes_out(|s| s.pretend("tries_again", true)), json!(null));
+        let waits = format!("Reply. It'll go out at {}", meh_client::words::clock(9));
+        assert_eq!(goes_out(|_| {}), json!(waits));
+        assert_eq!(
+            goes_out(|s| s.pretend("auto_resume", false)),
+            json!("Reply")
+        );
+        assert_eq!(goes_out(|s| s.pretend("tries_again", true)), json!("Reply"));
         let cut_off = |s: &mut meh_proto::thread::Summary| {
             s.pretend("cut_off", meh_proto::event::CutOff::Meh);
         };
-        assert_eq!(goes_out(cut_off), json!(null));
+        assert_eq!(goes_out(cut_off), json!("Reply"));
     }
 
     #[test]
