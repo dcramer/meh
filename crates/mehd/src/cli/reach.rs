@@ -283,8 +283,7 @@ impl Reach {
     }
 
     pub fn device_name(&self, id: DeviceId) -> String {
-        let device = self.index.state.devices.get(&id);
-        device.map_or_else(|| "?".to_owned(), |device| device.name.clone())
+        self.index.state.device_name(id)
     }
 
     pub fn device(&self, wanted: &str) -> Result<DeviceId> {

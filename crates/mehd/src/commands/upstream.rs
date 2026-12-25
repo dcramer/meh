@@ -10,8 +10,9 @@ use hyper_util::{
     },
     rt::TokioIo,
 };
+use meh_daemon_common::formatting::root_cause_message;
 use reqwest::{NoProxy, Proxy, redirect::Policy};
-use std::{error::Error, time::Duration};
+use std::time::Duration;
 use tokio::{net::TcpStream, time::timeout};
 use tower_service::Service;
 
@@ -22,19 +23,10 @@ pub struct Upstream {
     http: reqwest::Client,
 }
 
-fn root_cause_message(error: &dyn Error) -> String {
-    let mut current = error;
-    while let Some(source) = current.source() {
-        current = source;
-    }
-    current.to_string()
-}
-
 impl Upstream {
     pub fn new(around: &Around) -> Result<Self, String> {
         let text = |value: &Option<String>| value.clone().unwrap_or_default();
         let proxy_matcher = Matcher::builder()
-            .http(text(&around.http))
             .https(text(&around.https))
             .no(text(&around.no));
         let mut http = meh_link::tls::internet()

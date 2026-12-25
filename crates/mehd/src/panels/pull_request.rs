@@ -442,8 +442,8 @@ fn archives(after_ms: Option<u64>) -> Option<String> {
     let after = after_ms?;
     let after = match after / HOUR {
         0 => "shortly".to_owned(),
-        hours if hours % 24 == 0 => pluralize(hours as usize / 24, "day"),
-        hours => pluralize(hours as usize, "hour"),
+        hours if hours % 24 == 0 => pluralize(hours / 24, "day"),
+        hours => pluralize(hours, "hour"),
     };
     Some(format!("Archives {after} after"))
 }
@@ -455,7 +455,7 @@ fn headline(pr: &PrDetail) -> String {
         PrStatus::ChecksFail => match pr.failed_checks().as_slice() {
             [] => "Checks were cancelled".into(),
             [name] => format!("{name} failed"),
-            failed => format!("{} failed", pluralize(failed.len(), "check")),
+            failed => format!("{} failed", pluralize(failed.len() as u64, "check")),
         },
         PrStatus::MergesItself if pr.merging.needs_review => "Merges once it's approved".into(),
         PrStatus::MergesItself if pr.some_still_run() => "Merges when checks pass".into(),

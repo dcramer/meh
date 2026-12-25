@@ -12,7 +12,7 @@ mod setup;
 mod standing;
 mod updates;
 
-pub use commands::{Cli, Command, Listen, Run, Service};
+pub use commands::{Cli, Command, Listen, Run};
 pub use reach::with_itself;
 pub use setup::join;
 
@@ -54,8 +54,8 @@ pub fn begin(args: Vec<OsString>) -> Begin {
             Err(error) => out.not_run(&error),
         }
     } else {
-        match Service::try_parse_from(&args) {
-            Ok(service) => return Begin::Service(service.run),
+        match Run::try_parse_from(&args) {
+            Ok(run) => return Begin::Service(run),
             Err(error) if is_command(&args[1], &error) => Err(no_commands()),
             Err(error) => out.not_run(&error),
         }

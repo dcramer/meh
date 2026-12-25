@@ -19,7 +19,6 @@ pub fn proxies() -> impl Iterator<Item = &'static str> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskToRun {
     pub name: String,
-    #[serde(default)]
     pub around: Around,
 }
 
@@ -32,7 +31,6 @@ pub struct Run {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Around {
     pub http: Option<String>,
     pub https: Option<String>,

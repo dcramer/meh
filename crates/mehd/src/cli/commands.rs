@@ -1,5 +1,5 @@
 use super::manual;
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use meh_link::{pairing::Code, release::VERSION};
 use std::{net::IpAddr, str::FromStr};
 
@@ -54,14 +54,8 @@ pub struct Cli {
     pub json: bool,
 }
 
-#[derive(Parser)]
+#[derive(Parser, Default)]
 #[command(name = "mehd", version = VERSION, override_help = manual::SERVICE)]
-pub struct Service {
-    #[command(flatten)]
-    pub run: Run,
-}
-
-#[derive(Args, Default)]
 pub struct Run {
     #[arg(help = "Run as a gateway", long)]
     pub gateway: bool,
@@ -269,14 +263,11 @@ mod tests {
     #[derive(Serialize)]
     struct ExitDoc {
         code: u8,
-        name: String,
+        name: ExitCode,
     }
 
     fn flag_doc(arg: &clap::Arg) -> Option<FlagDoc> {
         let long = arg.get_long()?;
-        if matches!(long, "help" | "version") || arg.is_hide_set() {
-            return None;
-        }
         let takes_value = arg.get_action().takes_values();
         let value_name = takes_value.then(|| {
             arg.get_value_names()
@@ -302,24 +293,15 @@ mod tests {
     }
 
     fn collect(prefix: &str, cmd: &clap::Command, out: &mut Vec<CommandDoc>) {
-        let visible_subs: Vec<_> = cmd
-            .get_subcommands()
-            .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
-            .collect();
-        if !visible_subs.is_empty() {
-            for sub in visible_subs {
-                let name = if prefix.is_empty() {
-                    sub.get_name().to_owned()
-                } else {
-                    format!("{prefix} {}", sub.get_name())
-                };
-                collect(&name, sub, out);
+        if cmd.has_subcommands() {
+            for sub in cmd.get_subcommands() {
+                collect(&format!("{prefix} {}", sub.get_name()), sub, out);
             }
             return;
         }
         let args = cmd
             .get_arguments()
-            .filter(|arg| arg.is_positional() && !arg.is_hide_set())
+            .filter(|arg| arg.is_positional())
             .map(|arg| ArgDoc {
                 name: arg
                     .get_value_names()
@@ -344,23 +326,11 @@ mod tests {
         });
     }
 
-    fn exit_name(exit: ExitCode) -> &'static str {
-        match exit {
-            ExitCode::Failed => "failed",
-            ExitCode::Usage => "usage",
-            ExitCode::Refused => "refused",
-            ExitCode::Unreachable => "unreachable",
-            ExitCode::TimedOut => "timed_out",
-            ExitCode::NotStarted => "not_started",
-            ExitCode::NotSetUp => "not_set_up",
-        }
-    }
-
     #[test]
     fn cli_docs_metadata_matches_commands() {
         let root = Cli::command();
         let mut commands = Vec::new();
-        for sub in root.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+        for sub in root.get_subcommands() {
             collect(sub.get_name(), sub, &mut commands);
         }
         let exits = [
@@ -375,7 +345,7 @@ mod tests {
         .into_iter()
         .map(|exit| ExitDoc {
             code: exit as u8,
-            name: exit_name(exit).to_owned(),
+            name: exit,
         })
         .collect();
         let docs = CliDocs { commands, exits };

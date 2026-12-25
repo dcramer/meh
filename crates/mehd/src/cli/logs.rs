@@ -71,10 +71,10 @@ async fn done_there(reach: &Reach, most: u32) -> Result<Vec<Did>> {
 pub async fn audit(limit: u32, out: Out) -> Result<()> {
     let reach = reach::connect().await?;
     let all = done_there(&reach, limit).await?;
-    let devices = &reach.index.state.devices;
+    let state = &reach.index.state;
     let name = |id: &str| {
-        let device = id.parse().ok().and_then(|id| devices.get(&id));
-        device.map_or_else(|| id.to_owned(), |device| device.name.clone())
+        let device = id.parse().map(|id| state.device_name(id));
+        device.unwrap_or_else(|_| id.to_owned())
     };
     let newest_last = || all.iter().rev();
     let rows = newest_last().map(|it| {

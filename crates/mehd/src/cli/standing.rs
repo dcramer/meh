@@ -137,7 +137,6 @@ fn say_what_runs(status: &Value, out: Out) {
         });
     }
     let running = status["running"].as_u64().unwrap_or_default();
-    let running = usize::try_from(running).unwrap_or_default();
     out.say(if running == 0 {
         "No threads are running here.".to_owned()
     } else {

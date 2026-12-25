@@ -5,6 +5,7 @@ use super::{
     values,
 };
 use crate::{
+    formatting::root_cause_message,
     rpc,
     secrets::{Hears, heard},
 };
@@ -302,12 +303,7 @@ impl Web {
             if error.is_connect() {
                 return Refusal::not_connected(host, &error).into();
             }
-            let error = error.without_url();
-            let mut why: &dyn std::error::Error = &error;
-            while let Some(deeper) = why.source() {
-                why = deeper;
-            }
-            Trouble::no_answer(down(why.to_string()))
+            Trouble::no_answer(down(root_cause_message(&error.without_url())))
         })?;
         match response.status().as_u16() {
             200..300 => {

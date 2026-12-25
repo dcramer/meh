@@ -199,6 +199,10 @@ async fn elsewhere(reach: &Reach, id: DeviceId, out: Out) -> Result<()> {
     out.data(&json!({"device": id, "report": report}));
     match problems {
         0 => Ok(()),
-        count => Err(format!("{} on {name}", formatting::pluralize(count, "problem")).into()),
+        count => Err(format!(
+            "{} on {name}",
+            formatting::pluralize(count as u64, "problem")
+        )
+        .into()),
     }
 }

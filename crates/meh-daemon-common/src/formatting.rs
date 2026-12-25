@@ -1,10 +1,18 @@
 use crate::cli_error::{CliError, ExitCode};
 use meh_link::{api::Asks, shared::Where};
 use meh_proto::formatting::local;
-pub use meh_proto::formatting::{all as join_list, when as relative_time};
+pub use meh_proto::formatting::{all as join_list, count as pluralize, when as relative_time};
 
 pub fn error_string(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+pub fn root_cause_message(error: &dyn std::error::Error) -> String {
+    let mut current = error;
+    while let Some(source) = current.source() {
+        current = source;
+    }
+    current.to_string()
 }
 
 pub fn truncate(text: &str, max_bytes: usize) -> String {
@@ -30,11 +38,6 @@ pub fn format_question(asks: &Asks) -> String {
 
 pub fn format_timestamp(ms: u64) -> String {
     local(ms).strftime("%Y-%m-%d %H:%M:%S").to_string()
-}
-
-pub fn pluralize(count: usize, noun: &str) -> String {
-    let ending = if count == 1 { "" } else { "s" };
-    format!("{count} {noun}{ending}")
 }
 
 pub fn format_offline_device(
