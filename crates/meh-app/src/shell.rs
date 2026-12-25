@@ -1835,6 +1835,7 @@ impl Render for Shell {
         }
         let alone = self.is_side_alone(window);
         let is_first_run = self.page_of_setup().is_some_and(Setup::is_first_run);
+        let is_in_a_dialog = self.setup.as_ref().is_some_and(Setup::is_dialog);
         let sky = self.sky_in_the_corner(window, cx);
         let body = if self.is_covered() {
             self.render_setup(window, cx)
@@ -1911,7 +1912,7 @@ impl Render for Shell {
         div()
             .id("shell")
             .key_context("Shell")
-            .track_focus(&self.focus)
+            .when(!is_in_a_dialog, |shell| shell.track_focus(&self.focus))
             .relative()
             .size_full()
             .flex()

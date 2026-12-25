@@ -5,7 +5,7 @@ use crate::{
     shell::Shell,
     ui::{self, Ring as _, Weight},
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{component::FocusTrapElement as _, prelude::FluentBuilder as _, *};
 use meh_client::acts::InWords as _;
 use meh_client::skills::details::{File, SHEET, Which, as_markdown, folders, is_a_page, leads_to};
 use meh_link::api::{
@@ -257,9 +257,8 @@ impl Shell {
                 .child(ui::busy("Reading", cx)),
         };
         let box_ = ui::popup(cx)
-            .id("over")
+            .focus_trap("over", &self.list_focus)
             .key_context("List")
-            .track_focus(&self.list_focus)
             .role(Role::Dialog)
             .w(WIDTH.min(seen.width - BESIDE))
             .h(TALL.min(seen.height - ABOVE - BELOW))

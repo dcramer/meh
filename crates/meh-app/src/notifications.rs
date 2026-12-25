@@ -12,7 +12,10 @@ use crate::{
     ui::{self, Lit as _, Ring as _, heading},
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{component::scroll::ScrollableElement as _, *};
+use gpui_kit::{
+    component::{FocusTrapElement as _, scroll::ScrollableElement as _},
+    *,
+};
 use meh_client::{
     notifications::{self, Day, History, Line, Proof},
     todos::Row as Todo,
@@ -335,9 +338,9 @@ impl Shell {
         let box_ = ui::popup(cx)
             .id("notifications")
             .key_context("List")
-            .track_focus(&self.list_focus)
             .role(Role::Dialog)
             .named("Inbox")
+            .focus_trap("notifications", &self.list_focus)
             .w(WIDTH)
             .child(
                 div()

@@ -12,7 +12,10 @@ use crate::{
     skill_dialog::SkillDialog,
     ui::{self, Weight, sentence},
 };
-use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::{
+    FocusTrapElement as _,
+    scroll::{Scrollbar, ScrollbarMode},
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::acts::{Act, NotDone};
@@ -1270,7 +1273,7 @@ impl Shell {
             } else {
                 "List Menu"
             })
-            .track_focus(&self.list_focus)
+            .focus_trap("list", &self.list_focus)
             .w(width.min(size.width - px(24.)))
             .children(glance.map(|glance| {
                 div()
@@ -1652,9 +1655,8 @@ impl Shell {
         };
         let details_height = (window.viewport_size().height - around).clamp(px(140.), px(460.));
         let box_ = ui::popup(cx)
-            .id("over")
+            .focus_trap("over", &self.list_focus)
             .key_context("List")
-            .track_focus(&self.list_focus)
             .role(Role::Dialog)
             .w(width)
             .p(px(18.))

@@ -7,7 +7,7 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Weight, sentence},
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{component::FocusTrapElement as _, prelude::FluentBuilder as _, *};
 use meh_client::{connectors, query::Fresh};
 use meh_link::{
     api::{
@@ -471,10 +471,9 @@ impl Shell {
                 .child(scroll_bar(scroll)),
         );
         let box_ = ui::popup(cx)
-            .id("extension-dialog")
+            .focus_trap("extension-dialog", &dialog.focus)
             .role(Role::Dialog)
             .aria_label(title.clone())
-            .track_focus(&dialog.focus)
             .w(width)
             .h(height)
             .p(inset)

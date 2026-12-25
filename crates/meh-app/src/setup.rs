@@ -26,7 +26,7 @@ use crate::{
     titlebar,
     ui::{self, Weight, busy, failed, mono, sentence, trouble_line, working},
 };
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{FocusTrapElement as _, scroll::ScrollableElement as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     component::input::{InputEvent, InputState},
@@ -1280,7 +1280,7 @@ impl Shell {
         let keeps_its_size = matches!(&setup.step, Step::Profile(it) if it.is_new());
         let most = size.height - top - px(24.);
         let dialog = ui::popup(cx)
-            .id("setup-dialog")
+            .focus_trap("setup-dialog", &self.focus)
             .role(Role::Dialog)
             .aria_label(title.clone())
             .w(TO_ADD_A_PROFILE.width.min(size.width - px(40.)))
