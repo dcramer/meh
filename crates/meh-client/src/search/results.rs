@@ -320,10 +320,7 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
 pub(super) fn name(index: &Index, place: Place) -> String {
     let state = &index.state;
     match place {
-        Place::Thread(id) => {
-            let listed = index.threads.get(&id);
-            listed.map_or_else(String::new, |its| its.summary.title.clone())
-        }
+        Place::Thread(_) => String::new(),
         Place::Project(id) => format!("New thread in {}", project_name(index, id)),
         Place::ProjectSettings(id) => format!("{} settings", project_name(index, id)),
         Place::NewThread => "New thread".into(),

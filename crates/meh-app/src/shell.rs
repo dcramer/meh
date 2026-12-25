@@ -1896,7 +1896,7 @@ impl Shell {
             .bg(look.pick)
             .text_size(ui::CONTROL)
             .text_color(look.quiet)
-            .child(div().min_w_0().truncate().child(note.text().to_owned()));
+            .child(div().min_w_0().truncate().child(note.text.clone()));
         for (at, (label, told)) in note.choices().into_iter().enumerate() {
             row = row.child(ui::button(("note", at), label, Weight::Quiet, cx).on_click(
                 cx.listener(move |shell, _, window, cx| match &told {

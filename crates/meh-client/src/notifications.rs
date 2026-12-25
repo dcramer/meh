@@ -437,10 +437,8 @@ impl History {
             };
             return is_empty.then(|| words.to_owned());
         }
-        match self.older() {
-            Some(older) => self.pages.without_drawing(&older).why_not(),
-            None => self.pages.without_drawing(&self.newest()).why_not(),
-        }
+        let asked = self.older().unwrap_or_else(|| self.newest());
+        self.pages.without_drawing(&asked).why_not()
     }
 
     fn starts_with(&mut self, newest: Arc<NotificationPage>) {
@@ -1109,7 +1107,6 @@ mod tests {
 
         bench.index.notifications.cleared_ms = NOW - HOUR;
         history.learn(&bench.index.notifications, NOW);
-        history.cleared_ms = Some(NOW - HOUR);
         assert_eq!(history.days(&bench.index, NOW), []);
     }
 

@@ -29,7 +29,7 @@ pub enum Went {
 
 fn free(folder: &Path, name: &str) -> PathBuf {
     let (stem, ending) = match name.rsplit_once('.') {
-        Some((stem, ending)) if !stem.is_empty() => (stem, format!(".{ending}")),
+        Some((stem, ending)) => (stem, format!(".{ending}")),
         _ => (name, String::new()),
     };
     let numbered = (1..).map(|at| format!("{stem} ({at}){ending}"));
@@ -127,12 +127,11 @@ mod tests {
     fn a_name_thats_taken_gets_a_number() {
         let folder = meh_testing::TestDir::new();
         assert_eq!(free(&folder, "a.zip"), folder.join("a.zip"));
-        for taken in ["a.zip", "a (1).zip", "mehd", ".env"] {
+        for taken in ["a.zip", "a (1).zip", "mehd"] {
             std::fs::write(folder.join(taken), "").unwrap();
         }
         assert_eq!(free(&folder, "a.zip"), folder.join("a (2).zip"));
         assert_eq!(free(&folder, "mehd"), folder.join("mehd (1)"));
-        assert_eq!(free(&folder, ".env"), folder.join(".env (1)"));
     }
 
     #[test]

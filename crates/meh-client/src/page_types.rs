@@ -36,9 +36,8 @@ use meh_proto::{
     compact_events::outline,
     content::{Block, Data, Looks},
     event::{
-        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, LiveStatusEffect,
-        PrState, PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait,
-        WakeUp,
+        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, LiveStatusEffect, PrState,
+        PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
         samples::{self, every_kind, every_live, id},
     },
     pr::{
@@ -975,13 +974,7 @@ fn views() -> String {
 fn types() -> String {
     Types::new()
         .with::<EventKind>()
-        .with::<Event>()
-        .with::<Live>()
-        .with::<OnPage>()
-        .with::<OutOfReach>()
         .with::<PrCardView>()
-        .with::<subthreads::Now>()
-        .with::<Tone>()
         .with::<WebviewCall>()
         .with::<WebviewMessage<'static>>()
         .with::<FrameCommand<'static>>()

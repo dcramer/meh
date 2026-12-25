@@ -377,17 +377,10 @@ fn asks_to_expire(limit: LimitChange, threads: Option<usize>) -> Option<Asks> {
         _ => format!("Limit archived threads to {}?", said(limit)),
     };
     let counted = threads.map(|threads| formatting::count(threads as u64, "thread"));
-    let (which, button) = match (counted, limit) {
-        (Some(counted), _) => (counted.clone(), format!("Expire {counted}")),
-        (None, LimitChange::ArchivedDays(_)) => {
-            let which = "threads archived longer ago".to_owned();
-            (which, "Expire them".to_owned())
-        }
-        (None, _) => {
-            let which = "the least recently used ones".to_owned();
-            (which, "Expire them".to_owned())
-        }
-    };
+    let which = counted.as_deref().unwrap_or(match limit {
+        LimitChange::ArchivedDays(_) => "threads archived longer ago",
+        _ => "the least recently used ones",
+    });
     let (them, their) = match threads {
         Some(1) => ("it", "Its"),
         _ => ("them", "Their"),
@@ -398,7 +391,7 @@ fn asks_to_expire(limit: LimitChange, threads: Option<usize>) -> Option<Asks> {
         text: format!(
             "{which} You can still read {them}, but not continue {them}. {their} attachments, output and uncommitted changes are deleted for good."
         ),
-        button,
+        button: format!("Expire {}", counted.as_deref().unwrap_or("them")),
     })
 }
 

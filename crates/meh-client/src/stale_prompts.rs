@@ -6,15 +6,12 @@ use meh_link::api::{
 use meh_proto::id::ThreadId;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Note {
-    Stale { text: String, thread: ThreadId },
+pub struct Note {
+    pub text: String,
+    thread: ThreadId,
 }
 
 pub fn current(index: &Index) -> Option<Note> {
-    stale(index)
-}
-
-fn stale(index: &Index) -> Option<Note> {
     let mut threads = index.threads.iter();
     let is_stale = |listed: &Listed| listed.there.is_stale && listed.summary.archived.is_none();
     let (thread, listed) = threads.find(|(_, listed)| is_stale(listed))?;
@@ -23,23 +20,16 @@ fn stale(index: &Index) -> Option<Note> {
         "“{}” has changes but no pull request, and hasn't moved in a week.",
         listed.summary.title
     );
-    Some(Note::Stale { text, thread })
+    Some(Note { text, thread })
 }
 
 impl Note {
     pub fn choices(&self) -> Vec<(&'static str, ToThread)> {
-        match *self {
-            Self::Stale { thread, .. } => vec![
-                ("Keep it", KeepThread { thread }.into()),
-                ("Archive it", ArchiveThread { thread }.into()),
-            ],
-        }
-    }
-
-    pub fn text(&self) -> &str {
-        match self {
-            Self::Stale { text, .. } => text,
-        }
+        let thread = self.thread;
+        vec![
+            ("Keep it", KeepThread { thread }.into()),
+            ("Archive it", ArchiveThread { thread }.into()),
+        ]
     }
 }
 
@@ -56,7 +46,7 @@ mod tests {
         let listed = bench.index.threads.get_mut(&thread).unwrap();
         listed.there.is_stale = true;
         let note = current(&bench.index).unwrap();
-        assert!(note.text().starts_with("“Try a new parser” has changes"));
+        assert!(note.text.starts_with("“Try a new parser” has changes"));
         assert_eq!(note.choices()[0], ("Keep it", KeepThread { thread }.into()));
         let is_archived = |bench: &mut Bench, why| {
             bench

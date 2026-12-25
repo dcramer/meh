@@ -128,7 +128,7 @@ pub fn shared_connectors(index: &Index, project: ProjectId) -> Shared {
         })
     });
     let extensions = extensions(index, project);
-    let extensions = extensions.map(|id| from_extension(index, id, String::new()));
+    let extensions = extensions.map(|id| from_extension(index, id));
     shared(index, project, connectors.chain(extensions).collect())
 }
 
@@ -195,12 +195,12 @@ fn extensions(index: &Index, project: ProjectId) -> impl Iterator<Item = Extensi
     })
 }
 
-fn from_extension(index: &Index, id: ExtensionId, about: String) -> From {
+fn from_extension(index: &Index, id: ExtensionId) -> From {
     From {
         leads_to: LeadsTo::Whose(id.into()),
         icon: Icon::Extension(icon_of(&index.state, id.as_str())),
         name: index.state.extension_name(id.as_str()),
-        about,
+        about: String::new(),
         is_for_every: index
             .state
             .used_in(id.into())

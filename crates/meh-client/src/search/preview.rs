@@ -41,12 +41,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
     let state = &index.state;
     let about = match place {
         Place::Thread(id) => of_thread(index, id, looking, now),
-        Place::Project(id) => Preview {
-            near_is: "Latest threads",
-            near: latest(index, |its| its.project == id, now),
-            ..Preview::default()
-        },
-        Place::Extension(id, ..) => Preview {
+        Place::Project(id) | Place::Extension(id, ..) => Preview {
             near_is: "Latest threads",
             near: latest(index, |its| its.project == id, now),
             ..Preview::default()

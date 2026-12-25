@@ -121,20 +121,13 @@ fn shows(row: &UpdateProgress) -> Option<Shows> {
     }
 }
 
-fn device_of(row: &UpdateProgress) -> Option<DeviceId> {
-    match row.of {
-        UpdateTarget::Agent { on, .. } => Some(on),
-        _ => None,
-    }
-}
-
 fn agents(index: &Index) -> Vec<Row> {
-    let mut all = BTreeMap::<(Harness, bool), Vec<(Shows, &UpdateProgress)>>::new();
+    let mut all = BTreeMap::<(Harness, bool), Vec<(Shows, DeviceId, &UpdateProgress)>>::new();
     for row in &index.underway {
-        if let (UpdateTarget::Agent { agent, .. }, Some(shows)) = (&row.of, shows(row)) {
+        if let (UpdateTarget::Agent { agent, on }, Some(shows)) = (&row.of, shows(row)) {
             all.entry((*agent, row.installs))
                 .or_default()
-                .push((shows, row));
+                .push((shows, *on, row));
         }
     }
     let rows = all.into_iter().filter_map(|((agent, installs), on)| {
@@ -143,10 +136,10 @@ fn agents(index: &Index) -> Vec<Row> {
             Shows::Waiting | Shows::Ready => 1,
             _ => 0,
         };
-        let shows = on.iter().map(|(shows, _)| *shows).min_by_key(rank)?;
-        let there = on.iter().filter(|(its, _)| *its == shows);
+        let shows = on.iter().map(|(shows, ..)| *shows).min_by_key(rank)?;
+        let there = on.iter().filter(|(its, ..)| *its == shows);
         if installs {
-            let there: Vec<_> = there.filter_map(|(_, row)| device_of(row)).collect();
+            let there: Vec<_> = there.map(|(_, device, _)| *device).collect();
             let does = match shows {
                 Shows::Updated => "Installed",
                 _ => "Installing",
@@ -160,7 +153,7 @@ fn agents(index: &Index) -> Vec<Row> {
                 on: Some(todos::which(index, &there)),
             });
         }
-        let versions = there.filter_map(|(_, row)| row.version.as_ref());
+        let versions = there.filter_map(|(.., row)| row.version.as_ref());
         let newest = versions.max_by_key(|version| version.parse::<Version>().ok());
         Some(Row {
             what: What::Agent(agent),

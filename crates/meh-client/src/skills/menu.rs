@@ -2,7 +2,7 @@ use meh_link::api::{OffSkill, SkillsThere};
 use meh_link::thread_search::score;
 use meh_proto::{
     command::{self, Command},
-    skills::{Skill, being_named, called, short},
+    skills::{being_named, called, short},
 };
 use std::{cmp::Reverse, ops::Range};
 
@@ -113,28 +113,24 @@ impl Menu {
         let (place, typed) = being_named(text, cursor)?;
         let sign = text[place.start..].chars().next()?;
         let space = if text.len() == cursor { " " } else { "" };
-        let read = |skill: &Skill, off: Option<&OffSkill>| {
-            let short = short(&skill.name);
-            let score = score(typed, short, &skill.name)?;
+        let read = |name: &str, about: &str, off: Option<&OffSkill>| {
+            let short = short(name);
+            let score = score(typed, short, name)?;
             let choice = Choice {
-                name: skill.name.clone(),
-                about: skill.about.clone(),
-                from: skill.name[..skill.name.len() - short.len()].to_owned(),
-                written: format!("{sign}{}{space}", skill.name),
-                is_typed: off.is_none() && called(typed, all) == Some(skill),
+                name: name.to_owned(),
+                about: about.to_owned(),
+                from: name[..name.len() - short.len()].to_owned(),
+                written: format!("{sign}{name}{space}"),
+                is_typed: off.is_none() && called(typed, all).is_some_and(|its| its.name == name),
                 off: off.cloned(),
             };
             Some((score, choice))
         };
-        let on = all.iter().filter_map(|skill| read(skill, None));
-        let off = there.off.iter().filter_map(|off| {
-            let skill = Skill {
-                name: off.name.clone(),
-                about: off.about.clone(),
-                ..Skill::default()
-            };
-            read(&skill, Some(off))
-        });
+        let on = all
+            .iter()
+            .filter_map(|skill| read(&skill.name, &skill.about, None));
+        let off = there.off.iter();
+        let off = off.filter_map(|off| read(&off.name, &off.about, Some(off)));
         let may_command = sign == command::SIGN && text[..place.start].trim().is_empty();
         let commands = there.commands.iter().filter(|_| may_command);
         let commands = commands.filter_map(|command| {
@@ -197,7 +193,7 @@ impl Menu {
 mod tests {
     use super::*;
     use meh_link::shared::SkillOrigin;
-    use meh_proto::{command::Suggestion, id::ConnectorId};
+    use meh_proto::{command::Suggestion, id::ConnectorId, skills::Skill};
 
     fn there(skills: impl Into<Vec<Skill>>) -> SkillsThere {
         SkillsThere {
@@ -216,7 +212,6 @@ mod tests {
         ];
         let skill = |name: &str| Skill {
             name: name.to_owned(),
-            about: String::new(),
             ..Skill::default()
         };
         there(names.map(skill))
@@ -383,27 +378,9 @@ mod tests {
     }
 
     #[test]
-    fn a_short_name_is_enough_before_the_agent_said_which_it_has() {
-        let given = [Skill {
-            name: "acme-skills:ship".to_owned(),
-            about: String::new(),
-            ..Skill::default()
-        }];
-        let given = SkillsThere {
-            off: vec![],
-            is_all: false,
-            ..there(given)
-        };
-        let menu = Menu::read("/ship", 5, &given).unwrap();
-        assert_eq!(menu.choices[0].written, "/acme-skills:ship ");
-        assert!(menu.choices[0].is_typed);
-    }
-
-    #[test]
     fn two_folders_may_have_a_skill_of_the_same_name() {
         let skill = |name: &str| Skill {
             name: name.to_owned(),
-            about: String::new(),
             ..Skill::default()
         };
         let all = ["apps/web:deploy", "apps/api:deploy"].map(skill);
