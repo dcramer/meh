@@ -1,5 +1,6 @@
 import AVFAudio
 import Speech
+import Synchronization
 
 struct AppleModel: Sendable {
     let locale: Locale
@@ -86,43 +87,73 @@ struct AppleModel: Sendable {
 
 @available(iOS 26.0, *)
 final class AppleTalk: Listening {
-    private let transcriber: SpeechTranscriber
-    private let analyzer: SpeechAnalyzer
-    private let inputs: AsyncStream<AnalyzerInput>
+    private static let patience = Duration.seconds(3)
+
+    private let model: AppleModel
     private let intake: Intake<AnalyzerInput>
 
     var heardOnlySilence: Bool { intake.heardOnlySilence }
 
     init(_ model: AppleModel, level: @escaping @Sendable (Double) -> Void) {
-        (transcriber, analyzer) = model.analyzer()
-        let (inputs, feed) = AsyncStream<AnalyzerInput>.makeStream()
-        self.inputs = inputs
-        intake = Intake(format: model.format, feed: feed, level: level) { AnalyzerInput(buffer: $0) }
+        self.model = model
+        intake = Intake(format: model.format, level: level) { AnalyzerInput(buffer: $0) }
     }
 
     func pickUp(_ buffer: AVAudioPCMBuffer) { intake.pickUp(buffer) }
 
     func follow(soFar: @escaping @Sendable (String) -> Void) async throws -> String {
-        try await withThrowingTaskGroup(of: String?.self) { both in
-            both.addTask { try await self.read(soFar) }
-            both.addTask {
-                _ = try await self.analyzer.analyzeSequence(self.inputs)
+        do {
+            let text = try await write(isFirst: true, soFar)
+            guard text.isEmpty, intake.loudFor > .zero else { return text }
+            Timings.startsOver(.apple, because: "it wrote nothing")
+        } catch is CancellationError {
+        } catch {
+            Timings.startsOver(.apple, because: error.localizedDescription)
+        }
+        return try await write(isFirst: false, soFar)
+    }
+
+    private func write(isFirst: Bool, _ soFar: @escaping @Sendable (String) -> Void) async throws -> String {
+        let (transcriber, analyzer) = model.analyzer()
+        try await analyzer.prepareToAnalyze(in: model.format)
+        let hasWritten = Mutex(false)
+        return try await withThrowingTaskGroup(of: String?.self) { all in
+            all.addTask {
+                try await Self.read(transcriber) { text in
+                    if !text.isEmpty { hasWritten.withLock { $0 = true } }
+                    soFar(text)
+                }
+            }
+            all.addTask {
+                _ = try await analyzer.analyzeSequence(self.intake.pieces())
                 guard self.intake.heardWords else {
-                    await self.analyzer.cancelAndFinishNow()
+                    await analyzer.cancelAndFinishNow()
                     return ""
                 }
-                try await self.analyzer.finalizeAndFinishThroughEndOfInput()
+                try await analyzer.finalizeAndFinishThroughEndOfInput()
                 return nil
             }
-            defer { both.cancelAll() }
-            while let text = try await both.next() {
+            if isFirst {
+                all.addTask {
+                    try await Task.sleep(for: Self.patience)
+                    while self.intake.loudFor < Self.patience { try await Task.sleep(for: .milliseconds(250)) }
+                    guard !hasWritten.withLock({ $0 }) else { return nil }
+                    Timings.startsOver(.apple, because: "no words after \(Self.patience) of speech")
+                    await analyzer.cancelAndFinishNow()
+                    return nil
+                }
+            }
+            defer { all.cancelAll() }
+            while let text = try await all.next() {
                 if let text { return text }
             }
             return ""
         }
     }
 
-    private func read(_ soFar: @Sendable (String) -> Void) async throws -> String {
+    private static func read(
+        _ transcriber: SpeechTranscriber, _ soFar: @Sendable (String) -> Void
+    ) async throws -> String {
         var done = ""
         for try await result in transcriber.results {
             let text = String(result.text.characters)

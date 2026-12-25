@@ -117,16 +117,13 @@ actor NeuralModel {
 
 final class NeuralTalk: Listening {
     private let model: NeuralModel
-    private let samples: AsyncStream<[Float]>
     private let intake: Intake<[Float]>
 
     var heardOnlySilence: Bool { intake.heardOnlySilence }
 
     init(_ model: NeuralModel, level: @escaping @Sendable (Double) -> Void) {
         self.model = model
-        let (samples, feed) = AsyncStream<[Float]>.makeStream()
-        self.samples = samples
-        intake = Intake(format: NeuralModel.format, feed: feed, level: level) { buffer in
+        intake = Intake(format: NeuralModel.format, level: level) { buffer in
             guard let channel = buffer.floatChannelData?[0] else { return [] }
             return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
         }
@@ -135,7 +132,7 @@ final class NeuralTalk: Listening {
     func pickUp(_ buffer: AVAudioPCMBuffer) { intake.pickUp(buffer) }
 
     func follow(soFar: @escaping @Sendable (String) -> Void) async throws -> String {
-        let text = try await model.follow(samples, soFar: soFar)
+        let text = try await model.follow(intake.pieces(), soFar: soFar)
         return intake.heardWords ? text : ""
     }
 
