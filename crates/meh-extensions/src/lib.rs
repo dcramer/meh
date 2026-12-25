@@ -1,9 +1,11 @@
 mod config;
+mod kit;
 mod known;
 mod strip;
 mod together;
 mod wall;
 
+pub use kit::{Kit, Part, Ran, Sample, report::checks};
 use meh_proto::{
     event::PullRequest,
     extension::{
@@ -18,11 +20,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     future::Future,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use strip::MAIN;
 use together::together;
-use wall::{Now, Wall};
+pub use wall::LONGEST_OF_ALL;
+use wall::{Budget, Now, Ready, Wall};
 
 const MOST_ASKED: usize = 1024;
 const MOST_REQUESTS: u32 = 20;
@@ -122,17 +126,23 @@ impl Ask {
         matches!(self, Self::Say(Say::Send { .. } | Say::Start { .. }))
     }
 
-    fn is_allowed(&self, is: &Ours) -> bool {
+    fn lacks(&self, is: &Ours) -> Option<&'static str> {
         let scopes = &is.scopes;
-        match self {
-            Self::Look(look) => scopes.looks(look),
-            Self::List(_) => scopes.threads,
-            Self::Say(Say::Send { .. } | Say::Start { .. }) => scopes.say,
-            Self::Say(Say::Keep { .. } | Say::Choose { .. }) => true,
-            Self::Account(OfAccount::Get { .. }) => is.account.is_some(),
-            Self::Account(OfAccount::SendThreadsTo { .. }) => is.exports_threads(),
-            Self::Account(OfAccount::Post { .. }) => is.settings_write(),
-        }
+        let (has_it, named) = match self {
+            Self::Look(look @ (Look::Changes | Look::Diff { .. })) => {
+                (scopes.looks(look), "scopes.changes")
+            }
+            Self::Look(look) => (scopes.looks(look), "scopes.read"),
+            Self::List(_) => (scopes.threads, "scopes.threads"),
+            Self::Say(Say::Send { .. } | Say::Start { .. }) => (scopes.say, "scopes.say"),
+            Self::Say(Say::Keep { .. } | Say::Choose { .. }) => return None,
+            Self::Account(OfAccount::Get { .. }) => (is.account.is_some(), "account"),
+            Self::Account(OfAccount::SendThreadsTo { .. }) => {
+                (is.exports_threads(), "settings.exports")
+            }
+            Self::Account(OfAccount::Post { .. }) => (is.settings_write(), "settings.writes"),
+        };
+        (!has_it).then_some(named)
     }
 
     fn is_for(&self, call: &Call) -> bool {
@@ -230,6 +240,19 @@ enum Call {
 impl Call {
     fn is_clicked(&self) -> bool {
         matches!(self, Self::Click { .. })
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Action {
+    pub does: String,
+    #[serde(default)]
+    pub about: Option<Value>,
+}
+
+impl Action {
+    pub fn of(its: Value) -> Result<Self, String> {
+        serde_json::from_value(its).map_err(|_| "that button does nothing".to_owned())
     }
 }
 
@@ -334,6 +357,7 @@ pub struct Extension {
     pub is_experimental: bool,
     pub is_tried: bool,
     code: String,
+    ready: Option<Ready>,
     wall: Behind,
     settings_wall: Behind,
     page_of_account_wall: Behind,
@@ -357,7 +381,8 @@ impl Extension {
             brings: package.brings(),
             is_experimental: is_experimental(&package.manifest),
             is_tried: false,
-            code: strip::without_types(&package.code)?,
+            code: strip::without_types(&package.code, MAIN)?,
+            ready: None,
             wall: Behind::default(),
             settings_wall: Behind::default(),
             page_of_account_wall: Behind::default(),
@@ -418,7 +443,10 @@ impl Extension {
     }
 
     pub fn has_each_part(&self) -> Result<(), String> {
-        let parts = self.is.drawn_parts();
+        self.has_parts(&self.is.drawn_parts())
+    }
+
+    fn has_parts(&self, parts: &[&str]) -> Result<(), String> {
         if parts.is_empty() {
             return Ok(());
         }
@@ -432,7 +460,20 @@ impl Extension {
     }
 
     fn wall(&self) -> Result<Wall, String> {
-        Wall::around(&self.code, self.is.is_in_the_old_shape())
+        match &self.ready {
+            Some(ready) => ready.starts(),
+            None => self.loads(None),
+        }
+    }
+
+    fn loads(&self, budget: Option<Arc<Budget>>) -> Result<Wall, String> {
+        Wall::around(&self.code, self.is.is_in_the_old_shape(), budget)
+    }
+
+    fn forgets(&self) {
+        for behind in [&self.wall, &self.settings_wall, &self.page_of_account_wall] {
+            behind.lock().unwrap().take();
+        }
     }
 
     pub fn has_tab(&self) -> bool {
@@ -455,7 +496,7 @@ impl Extension {
             return Ok(None);
         }
         let of = Of::Thread(self.its(thread));
-        self.run(of, &Call::Glance, host).await
+        shown(&self.run(of, &Call::Glance, host).await?)
     }
 
     pub async fn panel<F>(
@@ -478,7 +519,8 @@ impl Extension {
             });
         }
         let of = Of::Thread(self.its(thread));
-        self.draw(of, &Call::Panel { at }, host).await
+        let drew = self.draw(of, &Call::Panel { at }, host).await;
+        Ok(drew?.drawn)
     }
 
     pub async fn click<F>(
@@ -494,7 +536,8 @@ impl Extension {
             return Err("it has no panel".to_owned());
         }
         let of = Of::Thread(self.its(thread));
-        self.run(of, &Call::Click { does, about }, host).await
+        let ran = self.run(of, &Call::Click { does, about }, host).await;
+        ran.map(drop)
     }
 
     pub async fn page<F>(
@@ -506,11 +549,9 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
-        if self.is.page_of_a_project().is_none() {
-            return Err("it has no page of a project".to_owned());
-        }
         let of = Of::Project(project);
-        only_shows(self.draw(of, &Call::Page { at }, host).await?)
+        let drew = self.draw(of, &Call::Page { at }, host).await;
+        Ok(drew?.drawn)
     }
 
     pub async fn page_of_account<F>(
@@ -522,15 +563,9 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
-        if self.is_tried || self.is.page_of_its_account().is_none() {
-            return Err("it has no page of an account".to_owned());
-        }
         let of = Of::Account(its);
-        let drawn = only_shows(self.draw(of, &Call::PageOfAccount { at }, host).await?)?;
-        match drawn.view.has_a_graph() {
-            true => Err("a page of an account can't have a graph".to_owned()),
-            false => Ok(drawn),
-        }
+        let drew = self.draw(of, &Call::PageOfAccount { at }, host).await;
+        Ok(drew?.drawn)
     }
 
     pub async fn settings<F>(
@@ -542,9 +577,9 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
-        self.has_settings()?;
         let of = Of::Account(its);
-        Ok(self.draw(of, &Call::Settings { at }, host).await?.view)
+        let drew = self.draw(of, &Call::Settings { at }, host).await;
+        Ok(drew?.drawn.view)
     }
 
     pub async fn click_in_settings<F>(
@@ -559,7 +594,7 @@ impl Extension {
     {
         self.has_settings()?;
         let call = Call::ClickInSettings { does, about };
-        self.run(Of::Account(its), &call, host).await
+        self.run(Of::Account(its), &call, host).await.map(drop)
     }
 
     fn has_settings(&self) -> Result<(), String> {
@@ -579,37 +614,69 @@ impl Extension {
         }
     }
 
+    fn has_it(&self, call: &Call) -> Result<(), String> {
+        let why = match call {
+            Call::Page { .. } if self.is.page_of_a_project().is_none() => {
+                "it has no page of a project"
+            }
+            Call::PageOfAccount { .. }
+                if self.is_tried || self.is.page_of_its_account().is_none() =>
+            {
+                "it has no page of an account"
+            }
+            Call::Settings { .. } => return self.has_settings(),
+            Call::Panel { .. } if self.is.panel.is_none() => "it has no panel",
+            _ => return Ok(()),
+        };
+        Err(why.to_owned())
+    }
+
     async fn draw<F>(
         &self,
         of: Of<'_>,
         call: &Call,
         host: impl Fn(Ask) -> F,
-    ) -> Result<Drawn, String>
+    ) -> Result<Drew, String>
     where
         F: Future<Output = Result<Value, String>>,
     {
-        let drawn: Drawn = self.run(of, call, host).await?;
+        self.has_it(call)?;
+        let said = self.run(of, call, host).await?;
+        let drawn: Drawn = shown(&said)?;
+        self.may_be_drawn(call, &drawn)?;
+        Ok(Drew { said, drawn })
+    }
+
+    fn may_be_drawn(&self, call: &Call, drawn: &Drawn) -> Result<(), String> {
+        let is_panel = matches!(call, Call::Panel { .. });
+        let is_new = drawn.around.search.is_some() || !drawn.around.trail.is_empty();
+        let files = drawn.view.files();
         if drawn.view.is_only_for_meh() {
             return Err("an extension can't open a page or a terminal".to_owned());
         }
         if let Some(why) = drawn.view.mistake() {
             return Err(why.to_owned());
         }
-        let files = drawn.view.files();
-        if !files.is_empty() && !matches!(call, Call::Panel { .. }) {
+        if !files.is_empty() && !is_panel {
             return Err("only a panel can have ui.file, or code that saves".to_owned());
         }
         self.is.may_show(&files)?;
-        let Around { search, trail, .. } = &drawn.around;
-        let is_new = search.is_some() || !trail.is_empty();
-        if is_new && !matches!(call, Call::Panel { .. }) {
-            return Err("only a panel can have ui.search, or a trail".to_owned());
+        if is_new && !is_panel {
+            return Err("only a panel can have ui.search, or a trail. To find rows that are there, give ui.rows a find".to_owned());
         }
-        if let Some(why) = search.as_ref().and_then(Search::mistake) {
+        let search = drawn.around.search.as_ref();
+        if let Some(why) = search.and_then(Search::mistake) {
             return Err(why.to_owned());
         }
         self.is.may_draw(&drawn.around)?;
-        Ok(drawn)
+        let is_page = matches!(call, Call::Page { .. } | Call::PageOfAccount { .. });
+        if is_page && drawn.view.has_actions() {
+            return Err("a page can't have buttons with an action, only a panel can".to_owned());
+        }
+        if matches!(call, Call::PageOfAccount { .. }) && drawn.view.has_a_graph() {
+            return Err("a page of an account can't have a graph".to_owned());
+        }
+        Ok(())
     }
 
     fn its<'a>(&self, thread: &'a Thread) -> Its<'a> {
@@ -620,12 +687,12 @@ impl Extension {
         }
     }
 
-    async fn run<T: DeserializeOwned, F>(
+    async fn run<F>(
         &self,
         of: Of<'_>,
         call: &Call,
         host: impl Fn(Ask) -> F,
-    ) -> Result<T, String>
+    ) -> Result<String, String>
     where
         F: Future<Output = Result<Value, String>>,
     {
@@ -647,8 +714,7 @@ impl Extension {
             let asks = match now {
                 Now::Said(words) => {
                     keep(wall);
-                    return serde_json::from_str(&words)
-                        .map_err(|error| format!("meh can't show what it returned: {error}"));
+                    return Ok(words);
                 }
                 Now::Failed(why) => {
                     keep(wall);
@@ -664,15 +730,7 @@ impl Extension {
                 return Err("It asked for too much, so meh stopped it.".to_owned());
             }
             let answers = self.answers(call, &asks, &mut so_far, &host).await;
-            let mut more = vec![];
-            let mut ended = None;
-            for (ask, answer) in asks.iter().zip(answers) {
-                match wall.answer(ask.id, answer)? {
-                    Now::Asks(asks) => more.extend(asks),
-                    done => ended = Some(done),
-                }
-            }
-            now = ended.unwrap_or(Now::Asks(more));
+            now = wall.answers(asks.iter().map(|ask| ask.id).zip(answers))?;
         }
     }
 
@@ -728,9 +786,9 @@ impl Extension {
 
     fn may_ask(&self, call: &Call, words: &str, so_far: &mut SoFar) -> Result<Ask, String> {
         let ask: Ask = serde_json::from_str(words).map_err(|_| "this meh can't do that")?;
-        if !ask.is_allowed(&self.is) {
+        if let Some(named) = ask.lacks(&self.is) {
             return Err(format!(
-                "{} didn't say in plugin.json that it does that",
+                "{} didn't say in plugin.json that it does that: {named}",
                 self.id
             ));
         }
@@ -751,11 +809,13 @@ impl Extension {
     }
 }
 
-fn only_shows(drawn: Drawn) -> Result<Drawn, String> {
-    match drawn.view.has_actions() {
-        true => Err("a page can't have buttons with an action, only a panel can".to_owned()),
-        false => Ok(drawn),
-    }
+struct Drew {
+    said: String,
+    drawn: Drawn,
+}
+
+fn shown<T: DeserializeOwned>(said: &str) -> Result<T, String> {
+    serde_json::from_str(said).map_err(|error| format!("meh can't show what it returned: {error}"))
 }
 
 #[cfg(test)]
@@ -764,7 +824,5 @@ mod api;
 mod contract;
 #[cfg(all(test, has_the_older_engine))]
 mod older;
-#[cfg(test)]
-mod pretend;
 #[cfg(test)]
 mod tests;

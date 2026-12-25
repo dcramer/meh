@@ -106,7 +106,7 @@ pub struct FilledIn<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Said {
+pub(super) struct Said {
     #[serde(default)]
     npm: Option<String>,
     #[serde(default)]

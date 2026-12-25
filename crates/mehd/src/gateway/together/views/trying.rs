@@ -16,25 +16,28 @@ use crate::gateway::{
     },
 };
 use crate::log_error;
-use meh_extensions::{Extension, Glance};
+use meh_extensions::{Extension, Glance, LONGEST_OF_ALL, checks};
 use meh_link::api::{
     extensions::shown::Another,
     threads::StopTrial,
     views::{BeingTried, KeepTried, LookAtPanel, Saw, TriedTab, mark_of},
 };
 use meh_proto::{
-    extension::{self, InFolder, Kept, Package, own_id},
-    folder::Watched,
+    extension::{self, InFolder, Kept, Package, Reported, TEST, own_id, shortened},
+    folder::{Found as InIt, Look, Watched},
     id::ThreadId,
     ui::{Tab, View as Drawn},
 };
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::{sync::Semaphore, time::timeout};
 
 type Said<T> = std::result::Result<T, String>;
 
 const REHEARSED_WITHIN: Duration = Duration::from_secs(20);
+const MOST_BEFORE_IT: u32 = 3;
+const MOST_DRAWN: usize = 6000;
+static ONE_AT_A_TIME: Semaphore = Semaphore::const_new(1);
 const CHANGED: &str = "it changed while you looked. Look again";
 
 pub struct Found {
@@ -186,14 +189,62 @@ pub struct Rehearsed {
     pub tab: Tab,
     pub is: BeingTried,
     pub drew: Said<String>,
+    pub report: Vec<Reported>,
     pub watched: Vec<Watched>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Until {
+    AMistake,
+    TheEnd,
+}
+
+struct Beside {
+    has_a_panel: bool,
+    glance: Option<Glance>,
+    panel: Said<Drawn>,
+    page: Option<Said<Drawn>>,
+}
+
+impl Beside {
+    fn drew(&self) -> Said<String> {
+        let (line, panel) = (&self.glance, self.panel.as_ref().map_err(Clone::clone)?);
+        let page = self.page.as_ref().map(|page| {
+            page.as_ref().map_err(|why| match self.has_a_panel {
+                true => format!("page: {why}"),
+                false => why.clone(),
+            })
+        });
+        let drew = match (self.has_a_panel, page.transpose()?) {
+            (true, Some(page)) => json!({"overview": line, "panel": panel, "page": page}),
+            (false, Some(page)) => json!({ "page": page }),
+            (_, None) => json!({"overview": line, "panel": panel}),
+        };
+        Ok(drew.to_string())
+    }
+
+    fn report(&self) -> Vec<Reported> {
+        let says = |drew: Value| shortened(&drew.to_string(), MOST_DRAWN);
+        let panel = self.panel.as_ref();
+        let panel = panel.map(|its| says(json!({"overview": self.glance, "panel": its})));
+        let panel = self
+            .has_a_panel
+            .then_some(("Its panel, in this thread", panel));
+        let page = self.page.as_ref().map(|page| {
+            let page = page.as_ref().map(|its| says(json!(its)));
+            ("Its page, for this project", page)
+        });
+        let all = panel.into_iter().chain(page);
+        all.map(|(what, drew)| Reported::found(what, drew.map_err(Clone::clone)))
+            .collect()
+    }
 }
 
 async fn runs_all(
     (gateway, caller): (&Gateway, &Caller),
-    its: &Found,
+    (its, until): (&Found, Until),
     watched: &mut Vec<Watched>,
-) -> Result<Said<(Option<Glance>, String)>> {
+) -> Result<Said<Beside>> {
     let package = its.newest.clone();
     let package = match package {
         Ok(package) => package,
@@ -221,59 +272,65 @@ async fn runs_all(
     let beside = runs(Of::Thread(its.thread))?;
     let Ran { said, trail } = beside.glances().await?;
     watched.extend(trail.watched);
-    let glance = match said {
-        Ok(glance) => glance,
-        Err(why) => return Ok(Err(format!("glance: {why}"))),
+    let (glance, panel) = match said {
+        Err(why) => (None, Err(format!("glance: {why}"))),
+        Ok(glance) => {
+            let Ran { said, trail } = beside.draws(Of::Thread(its.thread), None).await?;
+            watched.extend(trail.watched);
+            (glance, said.map(|drawn| drawn.view))
+        }
     };
-    let Ran { said, trail } = beside.draws(Of::Thread(its.thread), None).await?;
-    watched.extend(trail.watched);
-    let panel = match said {
-        Ok(drawn) => drawn.view,
-        Err(why) => return Ok(Err(why)),
-    };
-    let page = match it.is.page_of_a_project() {
+    let goes_on = panel.is_ok() || until == Until::TheEnd;
+    let page = match it.is.page_of_a_project().filter(|_| goes_on) {
         None => None,
         Some(_) => {
             let of = Of::Project(project);
-            match runs(of)?.draws(of, None).await?.said {
-                Ok(drawn) => Some(drawn.view),
-                Err(why) if it.is.panel.is_some() => return Ok(Err(format!("page: {why}"))),
-                Err(why) => return Ok(Err(why)),
-            }
+            let said = runs(of)?.draws(of, None).await?.said;
+            Some(said.map(|drawn| drawn.view))
         }
     };
-    let line = glance.as_ref();
-    let drew = match (&it.is.panel, page) {
-        (Some(_), Some(page)) => json!({"overview": line, "panel": panel, "page": page}),
-        (None, Some(page)) => json!({ "page": page }),
-        (_, None) => json!({"overview": line, "panel": panel}),
-    };
-    Ok(Ok((glance, drew.to_string())))
+    Ok(Ok(Beside {
+        has_a_panel: it.is.panel.is_some(),
+        glance,
+        panel,
+        page,
+    }))
 }
 
 pub async fn rehearse(gateway: &Gateway, caller: &Caller, its: &Found) -> Result<Rehearsed> {
+    runs_beside(gateway, caller, (its, Until::AMistake)).await
+}
+
+async fn runs_beside(
+    gateway: &Gateway,
+    caller: &Caller,
+    (its, until): (&Found, Until),
+) -> Result<Rehearsed> {
     let mut watched = its.files.clone();
-    let runs = runs_all((gateway, caller), its, &mut watched);
+    let runs = runs_all((gateway, caller), (its, until), &mut watched);
     let ran = match timeout(REHEARSED_WITHIN, runs).await {
         Ok(Err(error)) if is_lost(&error) => return Err(error),
         Ok(Err(error)) => Err(error.to_string()),
         Ok(Ok(ran)) => ran,
         Err(_) => Err("It took too long, so meh stopped it.".to_owned()),
     };
+    let report = match &ran {
+        Ok(beside) => beside.report(),
+        Err(why) => vec![Reported::found("It didn't run", Err(why.clone()))],
+    };
+    let drew = ran.as_ref().map_err(Clone::clone).and_then(Beside::drew);
     let newest = gateway.with(|core| its.given(&core.view(), its.newest.clone(), None));
     if let Ok((newest, _)) = newest {
-        turned_out(gateway, &newest, ran.is_ok());
+        turned_out(gateway, &newest, drew.is_ok());
     }
-    let shown = its.newest.as_ref().ok().filter(|_| ran.is_ok());
+    let shown = its.newest.as_ref().ok().filter(|_| drew.is_ok());
     let shown = shown.or(its.trial.good.as_ref());
     let shown = shown.or(its.newest.as_ref().ok());
     let it = shown.and_then(|package| Extension::tried(package).ok());
     let extension = its.trial.extension.clone();
     let named = it.as_ref().map(|it| it.is.tab().clone());
-    let (glance, drew) = match ran {
-        Ok((glance, drew)) => (glance, Ok(drew)),
-        Err(why) => (None, Err(why)),
-    };
+    let glance = ran.ok().filter(|_| drew.is_ok());
+    let glance = glance.and_then(|its| its.glance);
     let tab = Tab {
         id: extension.clone(),
         name: named.as_ref().map_or_else(
@@ -313,6 +370,7 @@ pub async fn rehearse(gateway: &Gateway, caller: &Caller, its: &Found) -> Result
         tab,
         is,
         drew,
+        report,
         watched,
     })
 }
@@ -324,9 +382,18 @@ pub async fn tries_extension(
     folder: String,
 ) -> Result<extension::Tried> {
     let its = Found::reads((&gateway, &caller), (thread, folder)).await?;
+    let test = reads_its_tests((&gateway, &caller), (thread, &its.trial.folder)).await?;
+    let package = its.newest.clone().ok();
     let turn = turns(&gateway).for_a_look(&its.trial.extension).await;
-    let work = move || async move { rehearse(&gateway, &caller, &its).await };
-    let Rehearsed { drew, watched, .. } = in_turn(turn, work).await?;
+    let work = move || async move { runs_beside(&gateway, &caller, (&its, Until::TheEnd)).await };
+    let (beside, alone) = tokio::join!(in_turn(turn, work), runs_alone(package, test));
+    let Rehearsed {
+        drew,
+        watched,
+        mut report,
+        ..
+    } = beside?;
+    report.extend(alone);
     let (drew, problem) = match drew {
         Ok(drew) => (Some(drew), None),
         Err(why) => (None, Some(why)),
@@ -335,7 +402,43 @@ pub async fn tries_extension(
         read: watched,
         problem,
         drew,
+        report,
+        has_checks: true,
     })
+}
+
+async fn reads_its_tests(
+    (gateway, caller): (&Gateway, &Caller),
+    (thread, folder): (ThreadId, &str),
+) -> Result<Said<Option<String>>> {
+    let path = format!("{folder}/{TEST}");
+    let seen = asks_folder(gateway, caller, thread, Look::Read { path });
+    let Ok(seen) = timeout(LONGEST, seen).await else {
+        return Ok(Err(format!("reading {TEST} took too long")));
+    };
+    Ok(match seen?.found {
+        InIt::Answer(its) => match its["text"].as_str() {
+            Some(text) => Ok(Some(text.to_owned())),
+            None => Err(format!("{TEST} isn't text, or it's too big")),
+        },
+        InIt::Failed(_) | InIt::Gone => Ok(None),
+    })
+}
+
+async fn runs_alone(package: Option<Package>, test: Said<Option<String>>) -> Vec<Reported> {
+    let Some(package) = package else {
+        return vec![];
+    };
+    let busy = |why: &str| vec![Reported::found("Its tests", Err(why.to_owned()))];
+    let Ok(Ok(turn)) = timeout(*LONGEST_OF_ALL * MOST_BEFORE_IT, ONE_AT_A_TIME.acquire()).await
+    else {
+        return busy("The gateway was busy with others. Try again.");
+    };
+    let ran = meh_telemetry::blocking(move || {
+        let _turn = turn;
+        checks(&package, test)
+    });
+    ran.await.unwrap_or_else(|why| busy(&why.to_string()))
 }
 
 pub async fn reads_panel(

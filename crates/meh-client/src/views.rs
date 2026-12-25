@@ -2,7 +2,6 @@ mod clicks;
 mod leads;
 mod looks;
 pub mod numbers;
-mod pick;
 #[cfg(test)]
 mod tests;
 
@@ -14,7 +13,7 @@ use meh_proto::{id::ThreadId, ui::MEHS_PANELS};
 
 pub use clicks::{ClickIn, Clicks};
 pub use leads::{Leads, To, leads_to};
-pub use pick::{Line, Pick, Then};
+pub use meh_proto::ui::pick::{Line, Pick, Then};
 
 pub const FILE: &str = "file";
 pub const CHANGE: &str = "change";

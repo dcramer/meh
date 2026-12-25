@@ -1,5 +1,6 @@
 declare module "meh" {
   export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+  type Plain = null | boolean | number | string | readonly Plain[] | { readonly [key: string]: Plain | undefined };
 
   export type PullRequest = { number: number; url: string; state: "draft" | "open" | "merged" | "closed" };
   export type Change = { path: string; added: number; removed: number };
@@ -29,9 +30,9 @@ declare module "meh" {
 
   export interface ClickedThread extends PanelThread {
     send(text: string): Promise<void>;
-    start(it: { title: string; text: string; save?: Json }): Promise<void>;
-    save(what: Json | undefined): Promise<void>;
-    save_for_project(what: Json | undefined): Promise<void>;
+    start(it: { title: string; text: string; save?: Plain }): Promise<void>;
+    save(what: Plain | undefined): Promise<void>;
+    save_for_project(what: Plain | undefined): Promise<void>;
   }
 
   export type State = "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
@@ -44,9 +45,11 @@ declare module "meh" {
   }
 
   export type View = { readonly view: string };
+  type Around = View & ({ readonly up: Plain } | { readonly search: Search });
   export type Button = { readonly label: string };
+  type AskingButton = Button & { readonly ask: Asks | undefined };
   export type Icon = "folder" | "file" | "passed" | "failed" | "running" | "skipped" | "person";
-  export type Row<At = Json> = {
+  export type Row<At = Plain> = {
     title: string;
     icon?: Icon;
     mono?: boolean;
@@ -56,15 +59,15 @@ declare module "meh" {
     indent?: number;
     trend?: Point[];
     says?: string;
-    buttons?: Button[];
+    buttons?: (Button & { readonly ask?: undefined })[];
   } & ({ open?: At; thread?: undefined } | { thread: string; open?: undefined });
   export type Point = { value: number | null; says: string };
   export type Share = { label: string; value: number; says: string };
-  export type Box<At = Json> = { below?: string } & (
+  export type Box<At = Plain> = { below?: string } & (
     | { thread: string; detail?: string }
     | { id?: string; title: string; detail?: string; open?: At }
   );
-  export type Choice<T extends Json = Json> = { label: string; value: T };
+  export type Choice<T extends Plain = Json> = { label: string; value: T };
   export type Asks = { label: string; initial?: string };
   export type Typed<T extends Json = Json> = { text: string; about?: T };
   export type Refused = Error & { status?: number; json?: Json };
@@ -92,7 +95,7 @@ declare module "meh" {
 
   export type Destination = { url: string; pointer: string; label: string; value: Json };
   export interface ClickedAccount extends AccountKnows {
-    post<T = Json>(url: string, body: Json): Promise<T>;
+    post<T = Json>(url: string, body: Plain): Promise<T>;
     send_threads_to(it: Destination | undefined): Promise<void>;
   }
 
@@ -114,14 +117,16 @@ declare module "meh" {
 
   export function visible(markdown: string | null | undefined): string;
 
-  export type Step = { label: string; open?: Json };
-  export type Search = { label: string; typed?: string; open?: { [key: string]: Json } };
+  export type Step = { label: string; open?: Plain };
+  export type Search = { label: string; typed?: string; open?: { readonly [key: string]: Plain | undefined } };
 
   type Some<T> = T | false | "" | null | undefined;
+  type Inside = View & { readonly up?: undefined; readonly search?: undefined };
+  type Columns<Head extends readonly string[]> = number extends Head["length"] ? Head : Head["length"] extends 2 | 3 | 4 | 5 ? Head : "a table has 2 to 5 columns";
   export const ui: {
-    under(up: Json, view: View, more?: { trail?: Step[] }): View;
-    search(it: Search, view: View): View;
-    column(...children: Some<View>[]): View;
+    under(up: Plain, view: View, more?: { trail?: Step[] }): Around;
+    search(it: Search, view: View): Around;
+    column(...children: Some<Inside>[]): View;
     heading(text: string): View;
     text(text: string): View;
     quiet(text: string): View;
@@ -134,11 +139,86 @@ declare module "meh" {
     file(path: string): View;
     meter(label: string, percent: number): View;
     shares(shares: Share[]): View;
-    table(head: string[], rows: string[][]): View;
+    table<const Head extends readonly string[]>(head: Columns<Head>, rows: string[][]): View;
     nothing(title: string, text?: string): View;
-    pick(label: string, choices: Choice[], more?: { chosen?: Json; does?: string; none?: string; create?: Choice; detail?: string }): View;
+    pick(label: string, choices: Choice<Plain>[], more?: { chosen?: Plain; does?: string; none?: string; create?: Choice<Plain>; detail?: string }): View;
     buttons(...buttons: Some<Button>[]): View;
-    button(label: string, does: string, more?: { about?: Json; primary?: boolean; confirm?: string; ask?: Asks }): Button;
+    button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: undefined }): Button;
+    button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: Asks }): AskingButton;
     link(label: string, url: string): Button;
+  };
+}
+
+declare module "meh/test" {
+  import type { Change, Choice, Destination, Glance, Json, Listed, PullRequest } from "meh";
+
+  export type PretendThread = {
+    id?: string;
+    title?: string;
+    project?: string;
+    is_chat?: boolean;
+    pull_request?: PullRequest;
+    github?: { repository: string };
+    saved?: Json;
+    saved_for_project?: Json;
+    branch?: string | null;
+    changes?: Change[];
+    diffs?: Record<string, string>;
+    files?: Record<string, string | { too_big: true } | { not_text: true } | null>;
+    subthreads?: Listed[];
+  };
+  export type PretendProject = { id?: string; name?: string; threads?: Listed[] };
+  export type Answer = { status?: number; json?: unknown };
+  export type PretendAccount = {
+    signed_in?: boolean;
+    user_id?: string;
+    sends_to?: Choice;
+    answers?: Record<string, Answer> | ((url: string, asked: { method: "GET" | "POST"; body?: Json }) => Answer | undefined);
+  };
+
+  type OfThread = { thread: PretendThread };
+  type OfProject = { project: PretendProject };
+  type OfAccount = { account: PretendAccount };
+
+  export type Effects = {
+    sent: string[];
+    started: { title: string; text: string; save?: Json }[];
+    saved: Json[];
+    saved_for_project: Json[];
+    posted: { url: string; body: Json }[];
+    sends_threads_to: (Destination | null)[];
+  };
+
+  export interface Tried {
+    readonly text: string;
+    readonly data: { readonly view: string; readonly [field: string]: any };
+    readonly effects: Effects;
+    readonly requests: string[];
+    row(title: string, which?: number): Tried;
+    open(title: string): Promise<Tried>;
+    back(): Promise<Tried>;
+    pick(label: string, choice: string): Promise<Tried>;
+    search(words: string): Promise<Tried>;
+    click(label: string, more?: { typed?: string }): Promise<Tried>;
+  }
+
+  export const tries: {
+    panel(given: OfThread): Promise<Tried>;
+    page(given: OfProject | OfAccount): Promise<Tried>;
+    settings(given: OfAccount): Promise<Tried>;
+    glance(given: OfThread): Promise<Glance | undefined>;
+  };
+
+  export type Samples = { panel?: OfThread; page?: OfProject | OfAccount; settings?: OfAccount };
+
+  export function test(name: string, run: () => Promise<void> | void): void;
+
+  type Message = string | Error;
+  export const assert: {
+    ok(value: unknown, message?: Message): asserts value;
+    equal<T>(actual: unknown, expected: T, message?: Message): asserts actual is T;
+    deepEqual<T>(actual: unknown, expected: T, message?: Message): asserts actual is T;
+    match(text: string, wanted: RegExp, message?: Message): void;
+    rejects(run: Promise<unknown> | (() => Promise<unknown>), wanted?: RegExp | Function | object | Error | string, message?: Message): Promise<void>;
   };
 }

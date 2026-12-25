@@ -1,151 +1,16 @@
+import { registerHooks } from 'node:module';
+
+const MEH = new URL('../../crates/meh-extensions/engine/src/meh.js', import.meta.url).href;
+const NO_TESTS = 'data:text/javascript,export const [assert, tries, test] = [{}, {}, () => {}];';
+const THERE = { meh: MEH, 'meh/test': NO_TESTS };
+registerHooks({ resolve: (name, about, next) => (THERE[name] ? { url: THERE[name], format: 'module', shortCircuit: true } : next(name, about)) });
+const { explores: answers } = await import('../../extensions/sentry/test/main.ts');
+
 const DAY = 86_400_000;
 const GOES_BACK = 90;
 const KEPT_WHOLE = 30;
 const ME = '1';
 const COLLEAGUE = '2';
-
-const BUILT_IN = { 'span.duration': 'number', 'gen_ai.usage.input_tokens': 'number', 'gen_ai.usage.output_tokens': 'number' };
-const MOST_FIELDS = 20;
-const MOST_GROUPS = 10;
-const MOST_ROWS = 100;
-
-class Refuses extends Error {}
-
-const refuse = (why) => {
-  throw new Refuses(why);
-};
-
-function attribute(name) {
-  const [, tag, kind] = name.match(/^tags\[([^,\]]+),(number|string)\]$/) ?? [];
-  if (tag) return { name: tag, kind };
-  if (!/^[\w.]+$/.test(name)) refuse(`${name} isn't an attribute`);
-  return { name, kind: BUILT_IN[name] ?? 'string' };
-}
-
-const read = ({ name, kind }) => (span) => (typeof span[name] === kind ? span[name] : undefined);
-
-function lexed(query) {
-  const words = [];
-  const each = /\s*(?:(\(|\)|OR(?=\s))|(!?)has:((?:tags\[[^\]]+\]|[\w.])+)|(!?)((?:tags\[[^\]]+\]|[\w.])+):(\[[^\]]*\]|"(?:\\.|[^"\\])*"|[^\s()]+))/y;
-  while (query.slice(each.lastIndex).trim()) {
-    const from = each.lastIndex;
-    const found = each.exec(query) ?? refuse(`Invalid query near ${query.slice(from)}`);
-    const [, mark, hasnt, had, isnt, key, value] = found;
-    if (mark) words.push(mark);
-    else if (had) words.push({ is: (one) => one !== undefined, of: attribute(had), not: hasnt });
-    else words.push({ is: matches(value), of: attribute(key), not: isnt });
-  }
-  return words;
-}
-
-const bare = (value) => value.replace(/^"([\s\S]*)"$/, '$1').replace(/\\(.)/g, '$1');
-
-function matches(value) {
-  const all = value.startsWith('[') ? value.slice(1, -1).split(',').map((one) => bare(one.trim())) : [bare(value)];
-  return (one) => one !== undefined && all.includes(String(one));
-}
-
-function filter(query) {
-  const words = lexed(query);
-  const some = () => {
-    const parts = [every()];
-    while (words[0] === 'OR') {
-      words.shift();
-      parts.push(every());
-    }
-    return (span) => parts.some((part) => part(span));
-  };
-  const every = () => {
-    const parts = [];
-    while (words.length && words[0] !== ')' && words[0] !== 'OR') {
-      const word = words.shift();
-      if (word === '(') {
-        parts.push(some());
-        if (words.shift() !== ')') refuse('Invalid query: a parenthesis is open');
-      } else {
-        const value = read(word.of);
-        parts.push((span) => Boolean(word.not) !== word.is(value(span)));
-      }
-    }
-    return (span) => parts.every((part) => part(span));
-  };
-  const all = some();
-  return words.length ? refuse('Invalid query: a parenthesis too many') : all;
-}
-
-const sum = (all) => all.reduce((one, other) => one + other, 0);
-
-const middle = (all) => {
-  const sorted = [...all].sort((a, b) => a - b);
-  return sorted[Math.floor((sorted.length - 1) / 2)];
-};
-
-function measured(field) {
-  if (field === 'count()') return (spans) => spans.length;
-  const [, how, what] = field.match(/^(p50|sum|count_unique)\((.+)\)$/) ?? refuse(`${field} isn't a function`);
-  const its = attribute(what);
-  if (how !== 'count_unique' && its.kind !== 'number') refuse(`${what} is invalid for parameter 1 in ${how}. It's a string type field`);
-  const values = (spans) => spans.map(read(its)).filter((value) => value !== undefined);
-  const does = { p50: middle, sum, count_unique: (all) => new Set(all).size }[how];
-  return (spans) => (values(spans).length ? does(values(spans)) : how === 'p50' ? null : 0);
-}
-
-const isAFunction = (field) => field.endsWith(')');
-
-function grouped(spans, names) {
-  const reads = names.map((name) => read(attribute(name)));
-  const groups = new Map();
-  for (const span of spans) {
-    const of = reads.map((its) => its(span) ?? null);
-    const key = JSON.stringify(of);
-    if (!groups.has(key)) groups.set(key, { of, spans: [] });
-    groups.get(key).spans.push(span);
-  }
-  return [...groups.values()];
-}
-
-function sorted(groups, sort, names) {
-  const [, down, by] = sort.match(/^(-?)(.+)$/);
-  const at = names.indexOf(by);
-  const value = at < 0 ? measured(by) : undefined;
-  const ranked = groups.map((group) => [value ? value(group.spans) : group.of[at], group]);
-  return ranked.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0) * (down ? -1 : 1)).map(([, group]) => group);
-}
-
-function rows(spans, params) {
-  const fields = params.getAll('field');
-  const [per, sort] = [Number(params.get('per_page') ?? 50), params.get('sort')];
-  if (!fields.length || fields.length > MOST_FIELDS) refuse('A table has 1 to 20 fields');
-  if (!(per > 0 && per <= MOST_ROWS)) refuse('Invalid per_page value. Must be between 1 and 100.');
-  if (sort && !fields.includes(sort.replace(/^-/, ''))) refuse('orderby must also be in the selected columns or groupby');
-  const names = fields.filter((field) => !isAFunction(field));
-  const groups = grouped(spans, names);
-  if (!names.length && !groups.length) groups.push({ of: [], spans: [] });
-  const data = (sort ? sorted(groups, sort, names) : groups).slice(0, per).map(({ of, spans }) => Object.fromEntries(fields.map((field) => [field, isAFunction(field) ? measured(field)(spans) : of[names.indexOf(field)]])));
-  return { data, meta: { fields: Object.fromEntries(fields.map((field) => [field, isAFunction(field) ? 'number' : 'string'])), dataset: 'spans', dataScanned: 'full' } };
-}
-
-function lines(spans, params, from, to, dataScanned) {
-  const [axes, names, sort, top] = [params.getAll('yAxis'), params.getAll('groupBy'), params.get('sort'), Number(params.get('topEvents'))];
-  if (params.get('interval') !== '1d') refuse('This only knows days');
-  if (!names.length || !sort || !(top > 0 && top <= MOST_GROUPS)) refuse('topEvents needs groupBy, sort, and 1 to 10 of them');
-  const days = [];
-  for (let day = Math.floor(from / DAY) * DAY; day < to; day += DAY) days.push(day);
-  const most = sorted(grouped(spans, names), sort, names).slice(0, top);
-  const timeSeries = most.flatMap(({ of, spans }, order) => {
-    const byDay = Map.groupBy(spans, (span) => Math.floor(span.at / DAY) * DAY);
-    return axes.map((yAxis) => ({
-      yAxis,
-      groupBy: names.map((key, at) => ({ key, value: of[at] })),
-      meta: { valueType: yAxis.includes('duration') ? 'duration' : 'number', valueUnit: yAxis.includes('duration') ? 'millisecond' : null, interval: DAY, isOther: false, order, dataScanned },
-      values: days.map((timestamp) => {
-        const its = byDay.get(timestamp) ?? [];
-        return { timestamp, value: measured(yAxis)(its) ?? 0, incomplete: timestamp + DAY > Date.now(), sampleCount: its.length, sampleRate: its.length ? 1 : null, confidence: its.length ? 'high' : null };
-      }),
-    }));
-  });
-  return { timeSeries, meta: { dataset: 'spans', start: from, end: to } };
-}
 
 function randomly(seed) {
   let at = seed;
@@ -260,25 +125,6 @@ const spansOf = (slug) => {
   return known.get(slug);
 };
 
-const TAKES = {
-  events: ['dataset', 'project', 'query', 'start', 'end', 'field', 'sort', 'per_page'],
-  'events-timeseries': ['dataset', 'project', 'query', 'start', 'end', 'yAxis', 'groupBy', 'topEvents', 'excludeOther', 'interval', 'sort'],
-};
-
 export function explores(what, { slug }, params) {
-  if (FAILS[slug]) return FAILS[slug];
-  try {
-    const odd = [...params.keys()].find((name) => !TAKES[what].includes(name));
-    if (odd) refuse(`This doesn't know ${odd}`);
-    if (params.get('dataset') !== 'spans') refuse('This only knows spans');
-    const [from, to] = ['start', 'end'].map((name) => Date.parse(`${params.get(name)}Z`));
-    if (!(from < to)) refuse('start must be before end');
-    const fits = filter(params.get('query') ?? '');
-    const spans = spansOf(slug).filter((span) => span.at >= from && span.at < to && fits(span));
-    const body = what === 'events' ? rows(spans, params) : lines(spans, params, from, to, isPartly(slug, params.get('query')) ? 'partial' : 'full');
-    return { status: 200, body };
-  } catch (error) {
-    if (error instanceof Refuses) return { status: 400, body: { detail: error.message } };
-    throw error;
-  }
+  return FAILS[slug] ?? answers(what, spansOf(slug), params, isPartly(slug, params.get('query') ?? ''));
 }

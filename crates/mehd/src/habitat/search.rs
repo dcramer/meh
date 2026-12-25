@@ -1,18 +1,18 @@
 use crate::{git::git_within, words::say};
+use meh_proto::folder::Words;
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::VecDeque,
     fs,
     path::Path,
     time::{Duration, Instant},
 };
 
-const MOST_FOUND: usize = 50;
 const MOST_LOOKED_THROUGH: usize = 200_000;
 const LISTS_WITHIN: Duration = Duration::from_secs(10);
 
 pub(super) fn in_worktree(root: &Path, words: &str) -> Result<Vec<String>, String> {
     let words = Words::of(words);
-    if words.0.is_empty() {
+    if words.is_empty() {
         return Ok(vec![]);
     }
     let ask = [
@@ -30,7 +30,7 @@ pub(super) fn in_worktree(root: &Path, words: &str) -> Result<Vec<String>, Strin
 
 pub(super) fn in_folder(root: &Path, words: &str) -> Vec<String> {
     let words = Words::of(words);
-    if words.0.is_empty() {
+    if words.is_empty() {
         return vec![];
     }
     let all = files_in(root, Instant::now() + LISTS_WITHIN);
@@ -67,36 +67,8 @@ fn files_in(root: &Path, until: Instant) -> Vec<String> {
     files
 }
 
-struct Words(Vec<String>);
-
-impl Words {
-    fn of(typed: &str) -> Self {
-        let words = typed.split_whitespace().map(str::to_lowercase);
-        Self(words.collect())
-    }
-
-    fn fit(&self, path: &str) -> Option<(u8, usize, usize)> {
-        let path = path.to_lowercase();
-        if !self.0.iter().all(|word| path.contains(word)) {
-            return None;
-        }
-        let last = |path: &str| path.rsplit('/').next().unwrap_or_default().to_owned();
-        let (name, word) = (last(&path), last(self.0.last()?));
-        let how = match name.find(&word) {
-            Some(0) => 0,
-            Some(_) => 1,
-            None => 2,
-        };
-        Some((how, name.len(), path.len()))
-    }
-}
-
 fn best<'a>(root: &Path, all: impl Iterator<Item = &'a str>, words: &Words) -> Vec<String> {
-    let fit = all.filter_map(|path| Some((words.fit(path)?, path)));
-    let fit: BTreeSet<_> = fit.collect();
-    let there = fit.into_iter().map(|(_, path)| path);
-    let there = there.filter(|path| root.join(path).is_file());
-    there.take(MOST_FOUND).map(str::to_owned).collect()
+    words.best(all, |path| root.join(path).is_file())
 }
 
 #[cfg(test)]
@@ -170,10 +142,12 @@ mod tests {
 
     #[test]
     fn it_finds_no_more_than_it_can_show_and_never_leaves_the_folder() {
-        let files: Vec<_> = (0..MOST_FOUND + 5).map(|n| format!("{n}.rs")).collect();
+        let files: Vec<_> = (0..Words::MOST_FOUND + 5)
+            .map(|n| format!("{n}.rs"))
+            .collect();
         let files: Vec<_> = files.iter().map(String::as_str).collect();
         let folder = holds(&files);
-        assert_eq!(in_folder(&folder, "rs").len(), MOST_FOUND);
+        assert_eq!(in_folder(&folder, "rs").len(), Words::MOST_FOUND);
         let away = holds(&["secret.txt"]);
         std::os::unix::fs::symlink(&*away, folder.join("link")).unwrap();
         assert_eq!(in_folder(&folder, "secret"), [""; 0]);

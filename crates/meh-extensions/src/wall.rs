@@ -1,10 +1,22 @@
-use crate::{config::config_for, strip::at_line};
+use crate::{
+    config::config_for,
+    strip::{MAIN, at_line},
+};
+use meh_proto::extension::TEST;
 use serde::Serialize;
 use serde_json::Value;
-use std::sync::LazyLock;
+use std::{
+    env::consts::OS,
+    sync::{
+        Arc, LazyLock, Mutex,
+        mpsc::{self, RecvTimeoutError, Sender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 use wasmtime::{
     Caller, Engine, Extern, Instance, InstancePre, Linker, Memory, Module, Store, StoreLimits,
-    StoreLimitsBuilder, TypedFunc,
+    StoreLimitsBuilder, Trap, TypedFunc, UpdateDeadline,
 };
 
 const READY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/engine.cwasm"));
@@ -13,13 +25,82 @@ const MOST_SAID: usize = 4 << 20;
 const MOST_ASKED: usize = 256;
 pub const MOST_WORK: u64 = 1_000_000_000;
 
+const TOO_LONG: &str = "It took too long, so meh stopped it.";
+
 type Trouble = wasmtime::Error;
 
-static LOADED: LazyLock<InstancePre<Inside>> = LazyLock::new(|| loaded(READY));
+pub struct Budget {
+    work: Mutex<u64>,
+    at_once: u64,
+    until: Instant,
+    _alarm: Sender<()>,
+}
 
-fn loaded(ready: &[u8]) -> InstancePre<Inside> {
-    let engine =
-        Engine::new(&config_for(std::env::consts::OS)).expect("the engine's settings are fixed");
+const UNTIL_THE_ALARM: u64 = 1;
+const NEVER: u64 = u64::MAX / 2;
+const RINGS_AGAIN_AFTER: Duration = Duration::from_secs(1);
+
+fn alarm(engine: Engine, within: Duration) -> Sender<()> {
+    let (alarm, is_over) = mpsc::channel();
+    thread::spawn(move || {
+        let mut next = within;
+        while is_over.recv_timeout(next) == Err(RecvTimeoutError::Timeout) {
+            engine.increment_epoch();
+            next = RINGS_AGAIN_AFTER;
+        }
+    });
+    alarm
+}
+
+impl Budget {
+    pub fn new(work: u64, within: Duration) -> Self {
+        Self::on(LOADED.module().engine(), work, within)
+    }
+
+    fn on(engine: &Engine, work: u64, within: Duration) -> Self {
+        Self {
+            work: Mutex::new(work),
+            at_once: MOST_WORK,
+            until: Instant::now() + within,
+            _alarm: alarm(engine.clone(), within),
+        }
+    }
+
+    #[cfg(test)]
+    fn only_its_time(engine: &Engine, within: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            at_once: u64::MAX,
+            ..Self::on(engine, u64::MAX, within)
+        })
+    }
+
+    fn is_late(&self) -> bool {
+        Instant::now() >= self.until
+    }
+
+    fn left(&self) -> Result<u64, String> {
+        let work = *self.work.lock().unwrap();
+        match work > 0 && !self.is_late() {
+            true => Ok(work),
+            false => Err(TOO_LONG.to_owned()),
+        }
+    }
+
+    pub fn is_spent(&self) -> bool {
+        self.left().is_err()
+    }
+
+    fn spends(&self, work: u64) {
+        let mut left = self.work.lock().unwrap();
+        *left = left.saturating_sub(work);
+    }
+}
+
+pub static LONGEST_OF_ALL: LazyLock<Duration> = LazyLock::new(|| config_for(OS).1);
+static LOADED: LazyLock<InstancePre<Inside>> = LazyLock::new(|| loaded(READY, OS));
+
+fn loaded(ready: &[u8], os: &str) -> InstancePre<Inside> {
+    let engine = Engine::new(&config_for(os).0).expect("the engine's settings are fixed");
     let module = unsafe { Module::deserialize(&engine, ready) };
     let module = module.expect("the engine was compiled for this program");
     link(&engine)
@@ -45,6 +126,31 @@ pub struct Wall {
     room: TypedFunc<u32, u32>,
     call: TypedFunc<(u32, u32), ()>,
     answer: TypedFunc<(u32, u32, u32, u32), ()>,
+    budget: Option<Arc<Budget>>,
+    is_a_test: bool,
+}
+
+pub struct Ready {
+    memory: Vec<u8>,
+    budget: Option<Arc<Budget>>,
+    is_a_test: bool,
+}
+
+impl Ready {
+    pub fn starts(&self) -> Result<Wall, String> {
+        const PAGE: usize = 64 * 1024;
+        let (mut wall, _) = Wall::empty(&LOADED)?;
+        let has = wall.memory.data_size(&wall.store);
+        let more = self.memory.len().saturating_sub(has) / PAGE;
+        let grown = wall.memory.grow(&mut wall.store, more as u64);
+        grown.map_err(|error| error.to_string())?;
+        wall.memory.data_mut(&mut wall.store)[..self.memory.len()].copy_from_slice(&self.memory);
+        Ok(Wall {
+            budget: self.budget.clone(),
+            is_a_test: self.is_a_test,
+            ..wall
+        })
+    }
 }
 
 pub enum Now {
@@ -54,27 +160,79 @@ pub enum Now {
 }
 
 impl Wall {
-    pub fn around(code: &str, is_older: bool) -> Result<Self, String> {
-        Self::within(&LOADED, code, |it, store, (at, length)| {
+    pub fn around(code: &str, is_older: bool, budget: Option<Arc<Budget>>) -> Result<Self, String> {
+        Self::within(&LOADED, [code], budget, |it, store, [(at, length)]| {
             it.get_typed_func(&mut *store, "load")?
                 .call(store, (at, length, u32::from(is_older)))
+        })
+    }
+
+    pub fn around_a_test(test: &str, main: &str, budget: Arc<Budget>) -> Result<Self, String> {
+        let codes = [test, main];
+        let wall = Self::within(&LOADED, codes, Some(budget), |it, store, [test, main]| {
+            it.get_typed_func(&mut *store, "load_test")?
+                .call(store, (test.0, test.1, main.0, main.1))
+        });
+        Ok(Self {
+            is_a_test: true,
+            ..wall?
+        })
+    }
+
+    #[cfg(test)]
+    pub fn with_only_its_time(code: &str, within: Duration) -> Result<Self, String> {
+        let budget = Budget::only_its_time(LOADED.module().engine(), within);
+        Self::around(code, false, Some(budget))
+    }
+
+    #[cfg(all(test, has_the_older_engine))]
+    pub fn in_the_interpreter(code: &str, within: Duration) -> Result<Self, String> {
+        static ITS: LazyLock<InstancePre<Inside>> = LazyLock::new(|| {
+            loaded(
+                include_bytes!(concat!(env!("OUT_DIR"), "/pulley.cwasm")),
+                "macos",
+            )
+        });
+        let budget = Budget::only_its_time(ITS.module().engine(), within);
+        Self::within(&ITS, [code], Some(budget), |it, store, [(at, length)]| {
+            it.get_typed_func(&mut *store, "load")?
+                .call(store, (at, length, 0_u32))
         })
     }
 
     #[cfg(all(test, has_the_older_engine))]
     pub fn of_0_2_0(code: &str) -> Result<Self, String> {
         static OLDER: LazyLock<InstancePre<Inside>> =
-            LazyLock::new(|| loaded(include_bytes!(concat!(env!("OUT_DIR"), "/older.cwasm"))));
-        Self::within(&OLDER, code, |it, store, code| {
+            LazyLock::new(|| loaded(include_bytes!(concat!(env!("OUT_DIR"), "/older.cwasm")), OS));
+        Self::within(&OLDER, [code], None, |it, store, [code]| {
             it.get_typed_func(&mut *store, "load")?.call(store, code)
         })
     }
 
-    fn within(
+    fn within<const N: usize>(
         engine: &InstancePre<Inside>,
-        code: &str,
-        load: impl FnOnce(&Instance, &mut Store<Inside>, (u32, u32)) -> Result<(), Trouble>,
+        codes: [&str; N],
+        budget: Option<Arc<Budget>>,
+        load: impl FnOnce(&Instance, &mut Store<Inside>, [(u32, u32); N]) -> Result<(), Trouble>,
     ) -> Result<Self, String> {
+        let (mut wall, it) = Self::empty(engine)?;
+        if let Some(budget) = &budget {
+            let fuel = wall.store.set_fuel(budget.at_once);
+            fuel.map_err(|error| error.to_string())?;
+        }
+        wall.budget = budget;
+        let mut there = [(0, 0); N];
+        for (there, code) in there.iter_mut().zip(codes) {
+            *there = wall.put(code)?;
+        }
+        wall.work(|store| load(&it, store, there))?;
+        match wall.store.data_mut().ended.take() {
+            Some(Err(why)) => Err(in_a_line(&why)),
+            _ => Ok(wall),
+        }
+    }
+
+    fn empty(engine: &InstancePre<Inside>) -> Result<(Self, Instance), String> {
         let limits = StoreLimitsBuilder::new().memory_size(MOST_MEMORY).build();
         let inside = Inside {
             limits,
@@ -83,14 +241,8 @@ impl Wall {
         };
         let mut store = Store::new(engine.module().engine(), inside);
         store.limiter(|inside| &mut inside.limits);
-        let built = Self::build(engine, store);
-        let (mut wall, it) = built.map_err(|error| error.to_string())?;
-        let code = wall.put(code)?;
-        wall.work(|store| load(&it, store, code))?;
-        match wall.store.data_mut().ended.take() {
-            Some(Err(why)) => Err(in_a_line(&why)),
-            _ => Ok(wall),
-        }
+        store.set_epoch_deadline(NEVER);
+        Self::build(engine, store).map_err(|error| error.to_string())
     }
 
     fn build(
@@ -107,9 +259,19 @@ impl Wall {
             room: it.get_typed_func(&mut store, "room")?,
             call: it.get_typed_func(&mut store, "call")?,
             answer: it.get_typed_func(&mut store, "answer")?,
+            budget: None,
+            is_a_test: false,
             store,
         };
         Ok((wall, it))
+    }
+
+    pub fn ready(&self) -> Ready {
+        Ready {
+            memory: self.memory.data(&self.store).to_vec(),
+            budget: self.budget.clone(),
+            is_a_test: self.is_a_test,
+        }
     }
 
     pub fn call(&mut self, call: &impl Serialize) -> Result<Now, String> {
@@ -121,6 +283,21 @@ impl Wall {
         let call = self.call.clone();
         self.work(|store| call.call(store, words))?;
         self.now()
+    }
+
+    pub fn answers(
+        &mut self,
+        all: impl IntoIterator<Item = (u32, Result<Value, String>)>,
+    ) -> Result<Now, String> {
+        let mut more = vec![];
+        let mut ended = None;
+        for (id, answer) in all {
+            match self.answer(id, answer)? {
+                Now::Asks(asks) => more.extend(asks),
+                done => ended = Some(done),
+            }
+        }
+        Ok(ended.unwrap_or(Now::Asks(more)))
     }
 
     pub fn answer(&mut self, id: u32, answer: Result<Value, String>) -> Result<Now, String> {
@@ -157,22 +334,65 @@ impl Wall {
         &mut self,
         run: impl FnOnce(&mut Store<Inside>) -> Result<T, Trouble>,
     ) -> Result<T, String> {
-        run(&mut self.store).map_err(|error| match error.downcast_ref() {
-            Some(wasmtime::Trap::OutOfFuel) => "It took too long, so meh stopped it.".to_owned(),
+        let had = match &self.budget {
+            Some(budget) if self.is_a_test => budget.at_once,
+            _ => self.store.get_fuel().unwrap_or_default(),
+        };
+        let left = match &self.budget {
+            Some(budget) => {
+                self.store.set_epoch_deadline(UNTIL_THE_ALARM);
+                let its = budget.clone();
+                self.store.epoch_deadline_callback(move |_| {
+                    Ok(match its.is_late() {
+                        true => UpdateDeadline::Interrupt,
+                        false => UpdateDeadline::Continue(UNTIL_THE_ALARM),
+                    })
+                });
+                had.min(budget.left()?)
+            }
+            None => had,
+        };
+        let fuel = |store: &mut Store<Inside>, fuel| {
+            store.set_fuel(fuel).map_err(|error| error.to_string())
+        };
+        fuel(&mut self.store, left)?;
+        let ran = run(&mut self.store);
+        let used = left - self.store.get_fuel().unwrap_or_default();
+        fuel(&mut self.store, had - used)?;
+        if let Some(budget) = &self.budget {
+            budget.spends(used);
+        }
+        ran.map_err(|error| match error.downcast_ref() {
+            Some(Trap::OutOfFuel | Trap::Interrupt) => TOO_LONG.to_owned(),
             Some(_) => "It broke, so meh stopped it. It may have run out of memory.".to_owned(),
             None => error.to_string(),
         })
     }
 }
 
+fn line_in<'a>(frame: &'a str, file: &str) -> Option<&'a str> {
+    let (before, after) = frame.split_once(MAIN)?;
+    if before.ends_with("test/") != (file == TEST) {
+        return None;
+    }
+    let after = after.strip_prefix(':')?;
+    let digits = after.find(|it: char| !it.is_ascii_digit());
+    Some(&after[..digits.unwrap_or(after.len())])
+}
+
 fn in_a_line(why: &str) -> String {
     let (words, stack) = why.split_once("\n    at ").unwrap_or((why, ""));
-    let words = words.trim();
-    let line = stack.split_once("main.ts:").map(|(_, after)| {
-        let digits = after.find(|it: char| !it.is_ascii_digit());
-        &after[..digits.unwrap_or(after.len())]
-    });
-    line.map_or_else(|| words.to_owned(), |line| at_line(words, line))
+    let frames = || stack.lines();
+    let test = frames().position(|frame| line_in(frame, TEST).is_some());
+    let before = frames().take(test.unwrap_or(usize::MAX));
+    let mut before = before.filter_map(|frame| line_in(frame, MAIN));
+    let main = before.next();
+    let test = test.and_then(|at| line_in(frames().nth(at)?, TEST));
+    let words = main.map_or_else(
+        || words.trim().to_owned(),
+        |line| at_line(words, MAIN, line),
+    );
+    test.map_or(words.clone(), |line| at_line(&words, TEST, line))
 }
 
 fn memory(caller: &mut Caller<'_, Inside>) -> Result<Memory, Trouble> {

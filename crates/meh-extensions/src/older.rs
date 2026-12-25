@@ -303,6 +303,13 @@ async fn a_start_from_an_older_device_can_move_to_the_new_shape() {
     };
     let it = Extension::read(&moved).unwrap();
     assert_eq!(panel(&it, Value::Null).await.unwrap(), "before");
+    let test = "import { assert, test, tries } from \"meh/test\";
+import its from \"../tools.meh/main.ts\";
+test(\"it's imported\", async () => {
+  assert.ok(its);
+  assert.equal((await tries.panel({ thread: { saved: \"now\" } })).text, \"now\");
+});";
+    crate::kit::ours::passes("an older one", &moved, test);
 }
 
 #[tokio::test]

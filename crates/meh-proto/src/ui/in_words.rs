@@ -1,5 +1,6 @@
 use super::{
-    Button, CheckRow, Gate, GraphBox, Icon, PrGroup, PullRequestView, Row, Said, Standing, View,
+    Around, Button, CheckRow, Gate, GraphBox, Icon, PrGroup, PullRequestView, Row, Said, Standing,
+    View,
 };
 use crate::event::PullRequest;
 
@@ -85,6 +86,18 @@ impl View {
     }
 }
 
+impl Around {
+    pub fn in_words(&self) -> String {
+        let steps = self.trail.iter().map(|step| step.label.as_str());
+        let search = self.search.as_ref().map(|its| match its.typed.is_empty() {
+            true => format!("[{}]", its.label),
+            false => format!("[{}: {}]", its.label, its.typed),
+        });
+        let trail = steps.collect::<Vec<_>>().join(" > ");
+        lines([trail, search.unwrap_or_default()])
+    }
+}
+
 fn lines(all: impl IntoIterator<Item = String>) -> String {
     let all: Vec<_> = all.into_iter().filter(|it| !it.is_empty()).collect();
     all.join("\n")
@@ -160,15 +173,23 @@ fn row(row: &Row) -> String {
 fn in_a_graph(it: &GraphBox, all: &[GraphBox]) -> String {
     let above = it.below.as_ref().map(|below| {
         let its = all.iter().find(|its| its.id().as_ref() == Some(below));
-        format!("below {}", its.map_or(below.as_str(), |its| &its.title))
+        let title = its.map(|its| its.title.as_str());
+        format!(
+            "below {}",
+            title.filter(|its| !its.is_empty()).unwrap_or(below)
+        )
     });
     let thread = it.thread.map(|id| format!("thread {id}"));
+    let (title, thread) = match it.title.is_empty() {
+        true => (thread.unwrap_or_default(), None),
+        false => (it.title.clone(), thread),
+    };
     let about = [
         it.detail.clone(),
         above.unwrap_or_default(),
         thread.unwrap_or_default(),
     ];
-    format!("- {}", beside(&it.title, &about))
+    format!("- {}", beside(&title, &about))
 }
 
 fn stands(standing: Standing) -> String {
@@ -259,6 +280,13 @@ mod tests {
             {"id": "b", "below": "a", "title": "Build", "detail": "running"},
         ]});
         assert_eq!(words(graph), "- Plan\n- Build (running, below Plan)");
+        let [one, other] = [1, 2].map(|at| format!("0000000001000000000000000{at}"));
+        let threads = json!({"view": "graph", "boxes": [
+            {"thread": one, "detail": "Needs you"},
+            {"thread": other, "below": one},
+        ]});
+        let says = format!("- thread {one} (Needs you)\n- thread {other} (below {one})");
+        assert_eq!(words(threads), says);
     }
 
     #[test]

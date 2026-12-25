@@ -15,6 +15,7 @@ struct Heard(Arc<Mutex<Option<String>>>);
 struct Listener {
     heard: Heard,
     map: Lrc<SourceMap>,
+    file: &'static str,
 }
 
 impl Emitter for Listener {
@@ -24,21 +25,36 @@ impl Emitter for Listener {
             .span
             .primary_span()
             .map(|span| self.map.lookup_char_pos(span.lo()).line);
-        let words = line.map_or_else(|| words.clone(), |line| at_line(&words, line));
+        let words = line.map_or_else(|| words.clone(), |line| at_line(&words, self.file, line));
         self.heard.0.lock().unwrap().get_or_insert(words);
     }
 }
 
-pub fn at_line(words: &str, line: impl Display) -> String {
-    format!("{} (main.ts:{line})", words.trim_end_matches('.'))
+pub const MAIN: &str = "main.ts";
+
+pub fn at_line(words: &str, file: &str, line: impl Display) -> String {
+    let words = words.trim().trim_end_matches('.');
+    let has_one = |its: &&str| {
+        its.rsplit_once(" (main.ts:")
+            .is_some_and(|(_, line)| is_number(line))
+    };
+    match words.strip_suffix(')').filter(has_one) {
+        Some(words) => format!("{words}, {file}:{line})"),
+        None => format!("{words} ({file}:{line})"),
+    }
 }
 
-pub fn without_types(code: &str) -> Result<String, String> {
+fn is_number(line: &str) -> bool {
+    line.bytes().all(|it| it.is_ascii_digit())
+}
+
+pub fn without_types(code: &str, file: &'static str) -> Result<String, String> {
     let map = Lrc::<SourceMap>::default();
     let heard = Heard::default();
     let listener = Listener {
         heard: heard.clone(),
         map: map.clone(),
+        file,
     };
     let handler = Handler::with_emitter(true, false, Box::new(listener));
     let options = Options {
@@ -57,11 +73,12 @@ pub fn without_types(code: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::extension::TEST;
 
     #[test]
     fn taking_types_out_moves_nothing() {
         let code = "import { type Thread } from \"meh\";\nconst a = (b: string) => b as unknown;\n";
-        let plain = without_types(code).unwrap();
+        let plain = without_types(code, MAIN).unwrap();
         assert_eq!(plain.lines().count(), code.lines().count());
         assert_eq!(plain.find("=> b"), code.find("=> b"));
         assert!(
@@ -72,7 +89,9 @@ mod tests {
 
     #[test]
     fn a_mistake_says_its_line() {
-        let wrong = without_types("const a = 1;\nconst b = ;\n").unwrap_err();
-        assert!(wrong.ends_with(" (main.ts:2)"), "{wrong}");
+        for file in [MAIN, TEST] {
+            let wrong = without_types("const a = 1;\nconst b = ;\n", file).unwrap_err();
+            assert!(wrong.ends_with(&format!(" ({file}:2)")), "{wrong}");
+        }
     }
 }

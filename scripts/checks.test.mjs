@@ -113,9 +113,9 @@ test('an extension is packed again when it changes, and tested when it or what i
   assert.deepEqual(tested('extensions/codex/plugin.json'), ['meh-bundle', 'meh-proto']);
   assert.deepEqual(tested('extensions/github/icon.svg'), ['meh-app', 'meh-bundle']);
   assert.deepEqual(extensionsToTest(['extensions/browser/test/server.test.mjs', 'extensions/graph/plugin.json'], false), ['browser']);
-  assert.deepEqual(extensionsToTest(['crates/meh-extensions/engine/src/meh.js'], false), ['sentry']);
-  assert.deepEqual(extensionsToTest(['scripts/look/sentrys_spans.mjs'], false), ['sentry'], 'also what those read');
-  assert.deepEqual(extensionsToTest(['agents/claude.mjs'], true), ['pi']);
+  assert.deepEqual(tested('extensions/files/test/main.ts'), ['meh-extensions', 'meh-phone'], 'its views are tested where they are drawn');
+  assert.ok(!extensionsToTest(['extensions/files/test/main.ts'], false).includes('files'));
+  assert.deepEqual(extensionsToTest(['agents/claude.mjs'], true), ['pi'], 'also when what they read changes');
   assert.ok(extensionsToTest(undefined, false).includes('blender'));
 });
 
@@ -123,7 +123,7 @@ const filesIn = (folder) => readdirSync(join(root, folder), { recursive: true, w
 
 test('meh reads its extensions only from the bundle, as it would read anybody else\'s', () => {
   const said = (file) => readFileSync(join(root, file), 'utf8');
-  const reads = filesIn('crates').filter((file) => file.endsWith('.rs') && /(\.\.|crates)\/extensions\//.test(said(file)));
+  const reads = filesIn('crates').filter((file) => file.endsWith('.rs') && /(\.\.|crates)\/extensions\/(?![^/"]+\/test\/)/.test(said(file)));
   const BUILT_IN = 'crates/meh-proto/src/profile/built_in.rs';
   const LOGOS = 'crates/meh-app/src/logos.rs';
   assert.deepEqual(reads.sort(), [LOGOS, 'crates/meh-bundle/src/lib.rs', BUILT_IN]);

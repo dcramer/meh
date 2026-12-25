@@ -1,4 +1,4 @@
-use super::{Commands, Service, spelling::account_once_saved};
+use super::{Commands, Service, spelling::account_once_saved, with_its_place};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,7 +44,7 @@ impl Who {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Said {
+pub(super) struct Said {
     authorize: String,
     token: String,
     client: String,
@@ -120,13 +120,16 @@ pub(super) struct WithCommands {
 }
 
 impl TryFrom<Map<String, Value>> for WithCommands {
-    type Error = serde_json::Error;
+    type Error = String;
 
-    fn try_from(mut said: Map<String, Value>) -> Result<Self, serde_json::Error> {
-        let commands = said.remove("commands").map(serde_json::from_value);
+    fn try_from(mut said: Map<String, Value>) -> Result<Self, String> {
+        let commands = said.remove("commands").map(|its| {
+            let why = |why: String| format!("commands: {}", why.replacen("commands: ", "", 1));
+            with_its_place(its).map_err(why)
+        });
         Ok(Self {
             commands: commands.transpose()?.unwrap_or_default(),
-            account: serde_json::from_value(said.into())?,
+            account: with_its_place(said.into())?,
         })
     }
 }

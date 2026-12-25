@@ -14,7 +14,7 @@ use meh_link::api::{
     views::{BeingTried, ClickInPanel, Did, Inside, KeepTried, Panels},
 };
 use meh_proto::{
-    extension::{CODE, MANIFEST},
+    extension::{self, CODE, MANIFEST, Reported, TEST},
     id::ClickId,
 };
 
@@ -420,4 +420,120 @@ async fn only_an_app_is_offered_to_let_a_program_run() {
     let tried = desk.is_tried().await;
     assert!(tried.is.is_some_and(|its| its.runs_a_program()));
     assert!(tried.lets_run.is_none() && tried.keep.is_none(), "it broke");
+}
+
+#[tokio::test]
+async fn an_agent_hears_of_each_part_and_only_then_its_tests_run() {
+    let desk = Desk::with(shows("Kept"));
+    let ours = json!({
+        "page": {"name": "All", "icon": "box"},
+        "scopes": {"say": true, "changes": true},
+    });
+    let with_a_page = |render: &str| {
+        let its = toy(&ours, render);
+        let code = its.code.replacen(
+            "extension({",
+            "extension({ page: { render: (project) => ui.text(project.name) },",
+            1,
+        );
+        Package::new(&*its.manifest, code)
+    };
+    let sends = "render: () => ui.buttons(ui.button(\"Go\", \"goes\")),
+        actions: { goes: (thread) => thread.send(\"Go on\") }";
+    let test = "import { assert, test, tries } from \"meh/test\";
+        test(\"it sends\", async () => {
+          const { effects } = await (await tries.panel({ thread: {} })).click(\"Go\");
+          assert.equal(effects.sent[0], \"Stop\");
+        });";
+    desk.has(&format!("{FOLDER}/{TEST}"), test);
+    desk.tries(&with_a_page(sends));
+    let gateway = &desk.gateway;
+    let tries = async || {
+        let by = gateway.lets_in(desk.worker.0, &[Scope::Work]).unwrap();
+        let tried = tries_extension(gateway.clone(), by, desk.thread, FOLDER.to_owned());
+        meh_testing::soon(tried).await.unwrap()
+    };
+    let found = |report: &[Reported]| -> Vec<_> {
+        let all = report.iter();
+        all.map(|its| (its.what.clone(), its.is_fine)).collect()
+    };
+    let named = |what: &str, is_fine: bool| (what.to_owned(), is_fine);
+    let (panel, page) = ("Its panel, in this thread", "Its page, for this project");
+    let (odd, its_tests) = ("Odd situations", "Its tests");
+
+    let is = desk.is_tried().await;
+    assert!(is.problem.is_none() && is.keep.is_some());
+    let has_read = |file: &str| {
+        let path = format!("{FOLDER}/{file}");
+        let looked = &desk.there.lock().unwrap().looked;
+        looked.contains(&Look::Read { path })
+    };
+    assert!(has_read(CODE) && !has_read(TEST), "listing runs no test");
+
+    let tried = tries().await;
+    assert!(has_read(TEST) && tried.problem.is_none());
+    let all = [
+        named(panel, true),
+        named(page, true),
+        named(odd, true),
+        named(its_tests, false),
+    ];
+    assert_eq!(found(&tried.report), all);
+    let says = &tried.report[3].says;
+    assert!(
+        says.contains("got \"Go on\", not \"Stop\" (test/main.ts:4)"),
+        "{says}"
+    );
+    assert!(
+        desk.there.lock().unwrap().acted.is_empty(),
+        "it only pretends"
+    );
+    let is = desk.is_tried().await;
+    assert!(
+        is.problem.is_none() && is.keep.is_some(),
+        "a test decides nothing"
+    );
+    let watches = |look: &Look| matches!(look, Look::Read { path } if path.ends_with(TEST));
+    assert!(!tried.read.iter().any(|its| watches(&its.look)));
+
+    desk.writes(&with_a_page("render() { throw new Error(\"No luck\"); }"));
+    let tried = tries().await;
+    assert!(tried.problem.unwrap().contains("No luck"));
+    let all = [
+        named(panel, false),
+        named(page, true),
+        named(odd, false),
+        named(its_tests, false),
+    ];
+    assert_eq!(found(&tried.report), all);
+    desk.writes(&Package::new("{", ""));
+    let tried = tries().await;
+    assert_eq!(found(&tried.report), [named("It didn't run", false)]);
+}
+
+#[test]
+fn a_report_is_read_by_and_from_a_device_or_gateway_without_one() {
+    #[derive(serde::Deserialize)]
+    struct Older {
+        read: Vec<Watched>,
+        #[serde(default)]
+        problem: Option<String>,
+        #[serde(default)]
+        drew: Option<String>,
+    }
+    let older = json!({"read": [], "drew": "{}"});
+    let its: extension::Tried = serde_json::from_value(older).unwrap();
+    assert!(its.report.is_empty() && !its.has_checks);
+
+    let newer = extension::Tried {
+        report: vec![Reported::found(
+            "Its tests",
+            Err("1 of 2 failed".to_owned()),
+        )],
+        has_checks: true,
+        ..its
+    };
+    let read: Older = serde_json::from_value(json!(newer)).unwrap();
+    assert_eq!((read.read, read.problem), (newer.read, None));
+    assert_eq!(read.drew, newer.drew);
 }

@@ -439,6 +439,15 @@
           },
           "https://acme.dev/api/teams/ops/projects": {
             "json": []
+          },
+          "https://acme.dev/api/projects/1/keys": {
+            "json": [
+              {
+                "dsn": {
+                  "public": "https://key@acme.dev/1"
+                }
+              }
+            ]
           }
         }
       }
@@ -538,6 +547,15 @@
               "id": "9",
               "name": "threads"
             }
+          },
+          "https://acme.dev/api/projects/9/keys": {
+            "json": [
+              {
+                "dsn": {
+                  "public": "https://key@acme.dev/1"
+                }
+              }
+            ]
           }
         }
       }

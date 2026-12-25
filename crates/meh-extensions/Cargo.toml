@@ -26,6 +26,7 @@ wasmtime = { version = "51", default-features = false, features = ["runtime", "s
 wasmtime = { version = "51", default-features = false, features = ["all-arch", "cranelift", "parallel-compilation", "runtime", "std", "pulley"] }
 
 [dev-dependencies]
+wasmtime = { version = "51", default-features = false, features = ["runtime", "std", "pulley"] }
 meh-bundle.workspace = true
 meh-testing.workspace = true
 tokio.workspace = true

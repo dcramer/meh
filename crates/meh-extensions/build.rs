@@ -13,20 +13,21 @@ fn main() {
     }
     let target = env::var("TARGET").unwrap();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
-    let mut config = config::config_for(&os);
-    if os != "macos" {
-        config.target(&target).unwrap();
-    }
-    let engine = Engine::new(&config).unwrap();
     let to = env::var_os("OUT_DIR").unwrap();
-    let make = |from: &str, name: &str| {
+    let make = |from: &str, name: &str, os: &str| {
+        let (mut config, _) = config::config_for(os);
+        if os != "macos" {
+            config.target(&target).unwrap();
+        }
+        let engine = Engine::new(&config).unwrap();
         let ready = engine.precompile_module(&fs::read(from).unwrap()).unwrap();
         fs::write(Path::new(&to).join(name), ready).unwrap();
     };
-    make("engine.wasm", "engine.cwasm");
+    make("engine.wasm", "engine.cwasm", &os);
     println!("cargo:rustc-check-cfg=cfg(has_the_older_engine)");
     if env::var("PROFILE").unwrap() == "debug" {
         println!("cargo:rustc-cfg=has_the_older_engine");
-        make(FOR_TESTS, "older.cwasm");
+        make(FOR_TESTS, "older.cwasm", &os);
+        make("engine.wasm", "pulley.cwasm", "macos");
     }
 }

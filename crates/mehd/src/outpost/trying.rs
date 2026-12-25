@@ -11,7 +11,10 @@ use crate::{
 use meh_link::{api::ask, pairing::DeviceKind};
 use meh_proto::{
     event::EventKind,
-    extension::{API, CODE, InFolder, MANIFEST, Package, Server, TYPES, is_name, own_id},
+    extension::{
+        API, CODE, InFolder, MANIFEST, Package, Reported, Server, TYPES, Tried, is_name, own_id,
+        shortened,
+    },
     id::{DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
@@ -25,6 +28,7 @@ use std::{
 use tokio::sync::Notify;
 
 const LONGEST: usize = 6000;
+const LONGEST_REPORT: usize = 40_000;
 const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 pub const AGREED: &str = "tried";
 const STARTER: &str = include_str!("../../../meh-extensions/starter/main.ts");
@@ -52,6 +56,8 @@ catch that, and say what's missing with ui.nothing.
 - Call extension_try again after each change, to see what it drew or what's wrong.
 - When they like it, they click Keep it beside this thread. Then this \
 folder isn't needed. Don't commit it unless they ask you to.";
+const NOT_CHECKED: &str =
+    "Its tests, samples and odd situations didn't run: they need the gateway's meh updated.";
 const HAS_THE_OLD_SHAPE: &str = "\
 It has the shape from before `\"api\": 11`, which goes on working, but `meh.d.ts` has the new one: either keep to \
 the names it uses now, or move all of plugin.json and main.ts to the new shape at once.\n";
@@ -120,11 +126,33 @@ impl Trials {
     }
 }
 
-fn shortened(words: &str) -> String {
-    match words.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", &words[..end]),
-        None => words.to_owned(),
+fn in_words(report: &[Reported]) -> String {
+    let wrong = report.iter().filter(|its| !its.is_fine);
+    let wrong: Vec<_> = wrong.map(|its| &*its.what).collect();
+    let first = match &wrong[..] {
+        [] => "It works.".to_owned(),
+        wrong => format!("Not all of it works. Look at: {}.", wrong.join("; ")),
+    };
+    let each = report
+        .iter()
+        .map(|its| format!("## {}\n{}", its.what, its.says));
+    let all: Vec<_> = [first].into_iter().chain(each).collect();
+    shortened(&all.join("\n\n"), LONGEST_REPORT)
+}
+
+fn what_it_hears(tried: Tried) -> problem::Result<String> {
+    let report = (!tried.report.is_empty()).then(|| in_words(&tried.report));
+    if let Some(problem) = tried.problem {
+        let why = report.unwrap_or_else(|| shortened(&problem, LONGEST));
+        return Err(Problem::from(why));
     }
+    if let Some(report) = report {
+        return Ok(report);
+    }
+    let drew = shortened(&tried.drew.unwrap_or_default(), LONGEST);
+    let not_checked = (!tried.has_checks).then(|| format!("\n{NOT_CHECKED}"));
+    let not_checked = not_checked.unwrap_or_default();
+    Ok(format!("It works. It drew: {drew}{not_checked}"))
 }
 
 impl Outpost {
@@ -181,11 +209,7 @@ impl Outpost {
             let why = not_from_the_gateway(why).words;
             Problem::from(format!("it hasn't run: {why}"))
         })?;
-        if let Some(problem) = tried.problem {
-            return Err(Problem::from(shortened(&problem)));
-        }
-        let drew = shortened(&tried.drew.unwrap_or_default());
-        Ok(format!("It works. It drew: {drew}"))
+        what_it_hears(tried)
     }
 
     pub async fn stop_trying(&self, thread: ThreadId) -> Result<(), WorkerError> {
@@ -442,5 +466,37 @@ mod tests {
             let why = make(&tree, folder, "coverage", None).unwrap_err();
             assert!(why.starts_with("that's outside"), "{folder}: {why}");
         }
+    }
+
+    #[test]
+    fn a_report_says_first_what_to_look_at() {
+        let found = |what: &str, says| Reported::found(what, says);
+        let drew = found("Its panel, in this thread", Ok("{}".to_owned()));
+        let passed = found("Its tests", Ok("All 2 passed.".to_owned()));
+        let all = in_words(&[drew.clone(), passed]);
+        assert_eq!(
+            all,
+            "It works.\n\n## Its panel, in this thread\n{}\n\n## Its tests\nAll 2 passed."
+        );
+        let failed = found("Its tests", Err("1 of 2 failed".to_owned()));
+        let all = in_words(&[drew, failed]);
+        assert!(all.starts_with("Not all of it works. Look at: Its tests.\n\n## Its panel"));
+    }
+
+    #[test]
+    fn an_older_gateway_says_what_it_drew_and_what_it_left_out() {
+        let hears = |tried: Value| what_it_hears(serde_json::from_value(tried).unwrap());
+        let drew = r#"{"panel":{"text":"Kept"}}"#;
+        let older = hears(json!({"read": [], "drew": drew})).unwrap();
+        assert_eq!(older, format!("It works. It drew: {drew}\n{NOT_CHECKED}"));
+        let nothing_to_draw = hears(json!({"read": [], "drew": "{}", "has_checks": true}));
+        assert_eq!(nothing_to_draw.unwrap(), "It works. It drew: {}");
+        let failed = hears(json!({"read": [], "problem": "main.ts:3 No luck"}));
+        assert_eq!(failed.unwrap_err().text, "main.ts:3 No luck");
+        let report = json!([{"what": "Its tests", "is_fine": false, "says": "1 of 2 failed"}]);
+        let newer = json!({"read": [], "drew": drew, "report": report, "has_checks": true});
+        let newer = hears(newer).unwrap();
+        assert!(newer.contains("Look at: Its tests") && newer.contains("1 of 2 failed"));
+        assert!(!newer.contains(NOT_CHECKED), "{newer}");
     }
 }

@@ -26,6 +26,7 @@ const ALSO_READ_BY = [
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|starter\/)/, crates: ['mehd'] },
   { files: /^extensions\/[^/]+\/(?!test\/|native\/)/, crates: ['meh-bundle'] },
+  { files: /^extensions\/[^/]+\/test\/main\.ts$/, crates: ['meh-extensions', 'meh-phone'] },
   { files: /^extensions\/(claude|codex|antigravity)\/plugin\.json$/, crates: ['meh-proto'] },
   { files: /^extensions\/(claude|codex|antigravity|github)\/icon\.svg$/, crates: [APP] },
   { files: /^docs\/adapters\.md$/, crates: ['mehd'] },
@@ -74,7 +75,7 @@ export const touchesAHarness = (changes) => !changes || changes.some((file) => T
 
 export const testsOf = (extension) => {
   const folder = resolve(root, 'extensions', extension, 'test');
-  return existsSync(folder) ? readdirSync(folder).map((name) => resolve(folder, name)) : [];
+  return existsSync(folder) ? readdirSync(folder).filter((name) => name !== 'main.ts').map((name) => resolve(folder, name)) : [];
 };
 function readBy(file, found = new Set()) {
   for (const [, path] of readFileSync(file, 'utf8').matchAll(/['"](\.{1,2}\/[^'"\s]+)['"]/g)) {

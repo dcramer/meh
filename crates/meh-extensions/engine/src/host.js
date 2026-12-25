@@ -1,20 +1,9 @@
 (() => {
-  const { __ask: ask, __done: done, __failed: failed, __is_older: isOlder } = globalThis;
-  for (const name of ["__ask", "__done", "__failed", "__is_older"]) delete globalThis[name];
-  const waiting = new Map();
-  let last = 0;
+  const { __asks: asks, __is_older: isOlder } = globalThis;
+  for (const name of ["__asks", "__is_older"]) delete globalThis[name];
   let it;
 
-  const wants = (name, about) => {
-    last += 1;
-    const asked = Promise.withResolvers();
-    waiting.set(last, asked);
-    ask(last, JSON.stringify({ look: name, ...about }));
-    return asked.promise;
-  };
-
-  const words = (error) =>
-    error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
+  const wants = (name, about) => asks.wants({ look: name, ...about });
 
   const looksOf = {
     subthreads: () => wants("subthreads"),
@@ -155,20 +144,5 @@
     return draws("panel")(thread, at ?? undefined);
   };
 
-  globalThis.__call = (asked) => {
-    const ran = run(JSON.parse(asked)).then(async (answer) => {
-      while (waiting.size) await Promise.allSettled([...waiting.values()].map(({ promise }) => promise));
-      return answer;
-    });
-    ran.then(
-      (answer) => done(JSON.stringify(answer ?? null)),
-      (error) => failed(words(error)),
-    );
-  };
-  globalThis.__answer = (id, isGood, words) => {
-    const asked = waiting.get(id);
-    waiting.delete(id);
-    if (isGood) asked?.resolve(JSON.parse(words));
-    else asked?.reject(new Error(words));
-  };
+  asks.calls(run);
 })();

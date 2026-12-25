@@ -1,4 +1,5 @@
 mod in_words;
+pub mod pick;
 mod pull_request;
 
 pub use self::pull_request::{CheckRow, Gate, PrGroup, PrRow, PullRequestView, Said, Standing};

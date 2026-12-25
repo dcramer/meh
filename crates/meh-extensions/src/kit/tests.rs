@@ -1,0 +1,658 @@
+use super::*;
+use meh_proto::extension::API;
+use std::time::Duration;
+
+fn toy(ours: Value, main: &str) -> Package {
+    let mut its = json!({"api": API, "scopes": {"read": true, "changes": true, "say": true, "threads": true}});
+    let more = ours.as_object().unwrap().clone();
+    its.as_object_mut().unwrap().extend(more);
+    let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": its}});
+    let code = format!("import {{ extension, ui }} from \"meh\";\n{main}");
+    Package::new(manifest.to_string(), code)
+}
+
+fn named() -> Value {
+    json!({"name": "Toy", "icon": "box"})
+}
+
+fn a_panel(draws: &str) -> Package {
+    let main = format!(
+        "export const twice = (it: number) => it * 2;\nexport default extension({{ panel: {{ {draws} }} }});"
+    );
+    toy(json!({"panel": named()}), &main)
+}
+
+fn runs(package: &Package, test: &str) -> Vec<Ran> {
+    let test = format!("import {{ assert, test, tries }} from \"meh/test\";\n{test}");
+    Kit::of(package, &test).unwrap().tests().unwrap()
+}
+
+fn once(package: &Package, body: &str) -> Result<(), String> {
+    let mut all = runs(
+        package,
+        &format!("test(\"it\", async () => {{\n{body}\n}});"),
+    );
+    all.pop().unwrap().failed.map_or(Ok(()), Err)
+}
+
+const DRAWS: &str = "render: async (thread) => ui.rows((await thread.changes()).map(({ path }) => ({ title: path })))";
+
+#[test]
+fn a_test_draws_with_what_it_pretends_and_says_where_it_went_wrong() {
+    let it = a_panel(DRAWS);
+    let test = "import { twice } from \"../tools.meh/main.ts\";
+const thread = { changes: [{ path: \"cart.ts\", added: 3, removed: 2 }] };
+test(\"it's drawn\", async () => {
+  const panel = await tries.panel({ thread });
+  assert.match(panel.text, /cart\\.ts/);
+  assert.deepEqual(panel.data, { view: \"rows\", rows: [{ title: \"cart.ts\" }] });
+});
+test(\"a function\", () => assert.equal(twice(2), 5));
+test(\"a drawing\", async () => {
+  const { data } = await tries.panel({ thread });
+  assert.deepEqual(data, { view: \"rows\", rows: [{ title: \"b.ts\" }] }, \"its rows\");
+});";
+    let said: Vec<_> = runs(&it, test).into_iter().map(|ran| ran.failed).collect();
+    let wrong = |words: &str| Some(words.to_owned());
+    assert_eq!(
+        said,
+        [
+            None,
+            wrong("got 4, not 5 (test/main.ts:9)"),
+            wrong("its rows: got \"cart.ts\", not \"b.ts\", at .rows[0].title (test/main.ts:12)"),
+        ]
+    );
+}
+
+#[test]
+fn a_mistake_in_main_says_both_lines() {
+    let it = a_panel("render: (thread) => {\n(thread as any).gone();\nreturn ui.text(\"\"); }");
+    let why = once(&it, "\nawait tries.panel({ thread: {} });").unwrap_err();
+    assert!(why.ends_with("(main.ts:4, test/main.ts:4)"), "{why}");
+}
+
+#[test]
+fn what_isnt_pretended_fails_the_test_also_if_the_code_catches_it() {
+    let it = a_panel(
+        "render: (thread) => thread.changes().then(() => ui.text(\"\"), () => ui.text(\"Fine\"))",
+    );
+    let lacks =
+        "it asks for thread.changes(), and what's pretended has no changes (test/main.ts:3)";
+    for body in [
+        "await tries.panel({ thread: {} });",
+        "await assert.rejects(tries.panel({ thread: {} }));",
+        "await tries.panel({ thread: {} }).catch(() => {});",
+    ] {
+        assert_eq!(once(&it, body), Err(lacks.to_owned()), "{body}");
+    }
+    let odd = once(&it, "await tries.panel({ thread: { change: [] } } as any);").unwrap_err();
+    assert!(odd.contains("unknown field `change`"), "{odd}");
+    let odd = once(&it, "await tries.panel({ project: {} } as any);");
+    assert_eq!(
+        odd,
+        Err("tries.panel needs a thread (test/main.ts:3)".to_owned())
+    );
+}
+
+#[test]
+fn a_test_waits_for_what_it_tries() {
+    let it = a_panel(DRAWS);
+    let why = once(&it, "tries.panel({ thread: { changes: [] } });").unwrap_err();
+    assert!(why.contains("put await before each"), "{why}");
+    for body in [
+        "assert.rejects(Promise.resolve(1));",
+        "assert.rejects(tries.panel({ thread: { changes: [] } }));",
+        "const it = await tries.panel({ thread: { changes: [] } }); it.open(\"cart.ts\");",
+    ] {
+        let why = once(&it, body).unwrap_err();
+        assert!(why.contains("put await before each"), "{body}: {why}");
+    }
+    let why = once(&it, "await new Promise(() => {});").unwrap_err();
+    assert_eq!(why, "It never finished.");
+}
+
+#[test]
+fn a_test_reaches_nothing() {
+    let it = a_panel(DRAWS);
+    let gone = "assert.deepEqual([typeof fetch, typeof require, typeof process, typeof (globalThis as any).__ask], Array(4).fill(\"undefined\"));";
+    assert_eq!(once(&it, gone), Ok(()));
+    for from in ["node:fs", "../plugin.json", "../../other/tools.meh/main.ts"] {
+        let test = format!("import it from \"{from}\";\nit;");
+        let why = Kit::of(&it, &test).err().unwrap();
+        assert!(why.contains(from), "{why}");
+    }
+    let main = Package {
+        code: "import \"meh/test\";".into(),
+        ..it
+    };
+    assert!(
+        Kit::of(&main, "").is_err(),
+        "nor does an extension reach its tests"
+    );
+}
+
+#[test]
+fn it_steps_through_what_was_drawn() {
+    let it = a_panel(
+        "async render(thread, at: any) {
+  if (at?.typed) return ui.search({ label: \"Find\", typed: at.typed }, ui.text(`Found ${at.typed}`));
+  if (at?.file) return ui.under(null, ui.text(`In ${at.file}`), { trail: [{ label: \"Start\", open: null }] });
+  const rows = [\"a\", \"a\", \"b\"].map((title, id) => ({ title, open: title === \"b\" ? { file: \"b\" } : undefined, buttons: [ui.button(\"Delete\", \"deletes\", { about: id })] }));
+  return ui.search({ label: \"Find\" }, ui.column(
+    ui.pick(\"Days\", [{ label: \"A week\", value: { file: \"7\" } }]),
+    ui.pick(\"Keep\", [{ label: \"A week\", value: 7 }], { does: \"keeps\", none: \"Off\", chosen: thread.saved as any }),
+    ui.rows(rows),
+    ui.buttons(ui.button(\"Rename\", \"renames\", { about: 1, ask: { label: \"Name\" } }), ui.link(\"More\", \"https://acme.dev\")),
+  ));
+},
+actions: {
+  deletes: (thread, id) => thread.send(`Delete ${id}`),
+  keeps: (thread, its: any) => thread.save(its?.value),
+  renames: (thread, its: any) => thread.start({ title: its.text, text: `${its.about}` }),
+  empties: (thread) => thread.send(\" \"),
+}",
+    );
+    let body = "const start = await tries.panel({ thread: {} });
+assert.equal((await start.open(\"b\")).text, \"Start\\nIn b\");
+await assert.rejects((await start.open(\"b\")).back(), /the way back here is its trail: open\\(\"Start\"\\)/);
+await assert.rejects(start.back(), /there's no way back here/);
+assert.match(start.text, /^\\[Find\\]\\nDays: /);
+assert.equal((await (await start.open(\"b\")).open(\"Start\")).text, start.text);
+assert.equal((await start.pick(\"Days\", \"A week\")).text, \"Start\\nIn 7\");
+assert.equal((await start.search(\" x \")).text, \"[Find: x]\\nFound x\");
+const kept = await start.pick(\"Keep\", \"A week\");
+assert.deepEqual(kept.effects.saved, [7]);
+assert.match(kept.text, /Keep: A week/);
+const off = await kept.pick(\"Keep\", \"Off\");
+assert.deepEqual(off.effects.saved, [null]);
+assert.match(off.text, /Keep: Off/);
+assert.deepEqual((await start.row(\"a\", 1).click(\"Delete\")).effects.sent, [\"Delete 1\"]);
+assert.equal(start.row(\"b\").text, \"- b\\n  [Delete]\");
+const [started] = (await start.click(\"Rename\", { typed: \" new \" })).effects.started;
+assert.deepEqual(started, { title: \"new\", text: \"1\" });
+await assert.rejects(start.click(\"Delete\"), /3 buttons are called \"Delete\"/);
+await assert.rejects(start.click(\"Rename\"), /asks for \"Name\"/);
+await assert.rejects(start.click(\"More\"), /a link to https:\\/\\/acme.dev/);
+await assert.rejects(start.click(\"Gone\"), /no button called \"Gone\", only/);
+await assert.rejects(start.open(\"a\"), /2 rows are called \"a\"/);
+await assert.rejects(async () => start.row(\"a\"), /2 rows are called \"a\": say which/);
+await assert.rejects(start.row(\"a\", 0).open(\"a\"), /opens nothing/);";
+    assert_eq!(once(&it, body), Ok(()));
+}
+
+fn an_account() -> Value {
+    json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t", "client": "c", "hosts": {"acme.dev": "Bearer"}})
+}
+
+fn with_an_account() -> Package {
+    let page = json!({"name": "Toy", "icon": "box", "of": "account"});
+    let ours = json!({"account": an_account(), "page": page, "settings": {"writes": true, "exports": "sentry"}, "scopes": {}});
+    let main = "const get = async (its: any, path: string) => its.get(`https://acme.dev/${path}`);
+export default extension({
+  page: { async render(its: any) {
+    const first = await get(its, \"list\");
+    const all = await Promise.all(first.map((name: string) => get(its, name)));
+    return ui.text(all.join());
+  } },
+  settings: {
+    render: async (its: any) => its.account.signed_in
+      ? ui.column(ui.text(`${its.sends_to?.label ?? \"Nowhere\"}`), ui.buttons(ui.button(\"Make\", \"makes\", { ask: { label: \"Name\", initial: \"one\" } })))
+      : ui.text(\"Sign in\"),
+    actions: { async makes({ post, send_threads_to }: any, { text }: any) {
+      const { id } = await post(\"https://acme.dev/new\", { name: text });
+      await send_threads_to({ url: \"https://acme.dev/keys\", pointer: \"/0\", label: text, value: id });
+    } },
+  },
+} as any);";
+    toy(ours, main)
+}
+
+#[test]
+fn a_service_answers_from_a_list_or_a_function_and_only_at_its_hosts() {
+    let it = with_an_account();
+    let body = "const list = { \"https://acme.dev/list\": { json: [\"a\", \"b\"] }, \"https://acme.dev/a\": { json: 1 }, \"https://acme.dev/b\": { json: 2 } };
+const asked: string[] = [];
+const answers = (url: string, { method, body, ...more }: any) => { assert.deepEqual([method, body, more], [\"GET\", undefined, {}]); asked.push(url); return list[url as keyof typeof list]; };
+for (const either of [list, answers]) {
+  const page = await tries.page({ account: { answers: either } });
+  assert.equal(page.text, \"1,2\");
+  assert.deepEqual(page.requests, Object.keys(list));
+}
+assert.deepEqual(asked, Object.keys(list));
+const refuses = () => ({ status: 403, json: \"never seen\" });
+await assert.rejects(tries.page({ account: { answers: refuses } }), /acme\\.dev answered 403/);";
+    assert_eq!(once(&it, body), Ok(()));
+    let missing = once(
+        &it,
+        "await tries.page({ account: { answers: () => undefined } });",
+    );
+    assert!(
+        missing
+            .unwrap_err()
+            .contains("get(\"https://acme.dev/list\")")
+    );
+
+    let settings = "const keys = { json: [\"https://key@o1.acme.dev/7\"] };
+const start = await tries.settings({ account: { answers: { \"https://acme.dev/new\": { status: 201, json: { id: 7 } }, \"https://acme.dev/keys\": keys } } });
+assert.match(start.text, /Nowhere/);
+const made = await start.click(\"Make\");
+assert.deepEqual(made.effects.posted, [{ url: \"https://acme.dev/new\", body: { name: \"one\" } }]);
+assert.equal(made.effects.sends_threads_to[0]!.value, 7);
+assert.match(made.text, /one/);
+assert.equal((await tries.settings({ account: { signed_in: false } })).text, \"Sign in\");
+const refuses = await tries.settings({ account: { answers: () => ({ status: 409 }) } });
+await assert.rejects(refuses.click(\"Make\", { typed: \"two\" }), { status: undefined, message: /answered 409/ });";
+    assert_eq!(once(&it, settings), Ok(()));
+    let apart = "const asked: unknown[] = [];
+const answers = (url: string, { method, body }: any) => { asked.push([method, url, body]); return method === \"POST\" ? { json: { id: 7 } } : { json: [\"https://key@acme.dev/7\"] }; };
+await (await tries.settings({ account: { answers } })).click(\"Make\");
+assert.deepEqual(asked, [[\"POST\", \"https://acme.dev/new\", { name: \"one\" }], [\"GET\", \"https://acme.dev/keys\", undefined]]);
+let times = 0;
+const each = await tries.page({ account: { answers: (url: string) => ({ json: url.endsWith(\"list\") ? [\"a\", \"a\"] : ++times }) } });
+assert.equal(each.text, \"1,2\");
+const both = { \"https://acme.dev/new\": { status: 409 }, \"POST https://acme.dev/new\": { json: { id: 8 } }, \"https://acme.dev/keys\": { json: [\"https://key@acme.dev/7\"] } };
+const made = await (await tries.settings({ account: { answers: both } })).click(\"Make\");
+assert.equal(made.effects.sends_threads_to[0]!.value, 8);";
+    assert_eq!(once(&it, apart), Ok(()));
+}
+
+#[test]
+fn what_the_gateway_refuses_is_refused_when_pretended_too() {
+    let it = with_an_account();
+    let making = |keys: &str| {
+        let body = format!(
+            "const answers: any = {{ \"https://acme.dev/new\": {{ json: {{ id: 7 }} }}, {keys} }};
+await (await tries.settings({{ account: {{ answers }} }})).click(\"Make\");"
+        );
+        once(&it, &body).unwrap_err()
+    };
+    for (keys, why) in [
+        (
+            "",
+            "it asks for \"https://acme.dev/keys\", to send threads there",
+        ),
+        (
+            "\"https://acme.dev/keys\": { status: 403 }",
+            "acme.dev answered 403",
+        ),
+        (
+            "\"https://acme.dev/keys\": { json: [] }",
+            "acme.dev has no public DSN for one",
+        ),
+        (
+            "\"https://acme.dev/keys\": { json: [\"https://key@acme.org/7\"] }",
+            "its DSN is at acme.org, which isn't one of the hosts",
+        ),
+    ] {
+        let said = making(keys);
+        assert!(said.starts_with(why), "{keys}: {said}");
+    }
+    let too_large =
+        "const answers = { \"https://acme.dev/list\": { json: \"a\".repeat(2 * 1024 * 1024) } };
+await tries.page({ account: { answers } });";
+    let said = once(&it, too_large).unwrap_err();
+    assert!(
+        said.starts_with("acme.dev answered with more than 2 MB"),
+        "{said}"
+    );
+    let odd = with_an_account();
+    let odd = Package {
+        code: odd
+            .code
+            .replace("https://acme.dev/${path}", "${path}")
+            .into(),
+        ..odd
+    };
+    for (url, why) in [
+        ("acme", "acme isn't an address"),
+        (
+            "https://me@acme.dev/list",
+            "acme.dev isn't one of the hosts",
+        ),
+        (
+            "https://acme.dev:444/list",
+            "acme.dev isn't one of the hosts",
+        ),
+    ] {
+        let main = Package {
+            code: odd.code.replace("\"list\"", &format!("{url:?}")).into(),
+            ..odd.clone()
+        };
+        let said = once(&main, "await tries.page({ account: {} });").unwrap_err();
+        assert!(said.starts_with(why), "{url}: {said}");
+    }
+    let keeps = a_panel(
+        "render: () => ui.buttons(ui.button(\"Keep\", \"keeps\")),
+actions: { async keeps(thread) { await thread.save_for_project(1); await thread.save_for_project(\"a\".repeat(1025)); } }",
+    );
+    let body = "await (await tries.panel({ thread: {} })).click(\"Keep\");";
+    let said = once(&keeps, body).unwrap_err();
+    assert!(
+        said.starts_with("that's more than an extension can keep for a project"),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_id_can_be_any_word_and_each_save_is_there() {
+    let it = a_panel(
+        "async render(thread, at: any) {
+  const below = await thread.subthreads();
+  if (at) return ui.text(`${at.id} of ${thread.id}`);
+  const boxes = below.map(({ id, parent }) => ({ thread: id, below: parent }));
+  const rows = below.map((it) => ({ title: it.title, open: { id: it.id }, detail: (thread.saved as any)?.last === it.id ? \"last\" : \"\" }));
+  return ui.column(ui.graph(boxes), ui.rows(rows), ui.buttons(ui.button(\"Keep\", \"keeps\")));
+},
+actions: { async keeps(thread) { for (const { id } of await thread.subthreads()) await thread.save({ last: id }); } }",
+    );
+    let body = "const subthreads = [{ id: \"one\", title: \"One\", parent: \"me\", state: \"quiet\" as const }, { id: \"two\", title: \"Two\", parent: \"one\", state: \"quiet\" as const }];
+const start = await tries.panel({ thread: { id: \"me\", subthreads, saved: { last: \"one\" } } });
+assert.deepEqual(start.data.children[0].boxes, [{ thread: \"one\", below: \"me\" }, { thread: \"two\", below: \"one\" }]);
+assert.match(start.text, /thread two \\(below one\\)/);
+assert.match(start.row(\"One\").text, /last/);
+assert.equal((await start.open(\"Two\")).text, \"[Back]\\ntwo of me\");
+assert.equal((await (await start.open(\"Two\")).back()).text, start.text);
+const kept = await start.click(\"Keep\");
+assert.deepEqual(kept.effects.saved, [{ last: \"one\" }, { last: \"two\" }]);
+assert.match(kept.row(\"Two\").text, /last/);";
+    assert_eq!(once(&it, body), Ok(()));
+}
+
+#[test]
+fn a_worktree_without_files_and_a_folder_that_isnt_there_are_as_on_a_device() {
+    let it = a_panel(
+        "render: async (thread) => ui.text(JSON.stringify([await thread.list(), await thread.list(\"src\").catch((it) => it.message.split(\"\\n\")[0]), await thread.search(\"a\")]))",
+    );
+    let body = "const { text } = await tries.panel({ thread: { files: {} } });
+assert.equal(text, JSON.stringify([[], \"src isn't there\", []]));";
+    assert_eq!(once(&it, body), Ok(()));
+}
+
+#[test]
+fn two_boxes_with_one_title_say_what_to_do() {
+    let it =
+        a_panel("render: () => ui.graph([{ title: \"a\", open: 1 }, { title: \"a\", open: 2 }])");
+    let why = once(
+        &it,
+        "await (await tries.panel({ thread: {} })).open(\"a\");",
+    )
+    .unwrap_err();
+    let says = "2 rows are called \"a\", so give each box a title of its own";
+    assert!(why.starts_with(says), "{why}");
+}
+
+#[test]
+fn asserting_means_what_it_does_in_node() {
+    let it = a_panel(DRAWS);
+    let cases = include_str!("asserts.mjs");
+    let test = format!(
+        "{cases}
+for (const [name, run] of Object.entries(fine)) test(name, () => run(assert));
+for (const [name, run] of Object.entries(wrong)) test(`wrong: ${{name}}`, () => run(assert));"
+    );
+    let odd = runs(&it, &test).into_iter();
+    let odd = odd.filter(|ran| ran.failed.is_some() != ran.name.starts_with("wrong: "));
+    assert_eq!(odd.collect::<Vec<_>>(), []);
+    let body = "const fails = (run: () => void, says?: RegExp) => assert.rejects(async () => run(), says);
+await fails(() => assert.equal(\"1\", 1), /got \"1\", not 1/);
+await fails(() => assert.ok(\"\", \"none\"), /none: got \"\"/);
+await fails(() => assert.deepEqual({ a: undefined }, {}), /at \\.a/);
+await assert.rejects(assert.rejects(Promise.resolve(1)), /it worked/);
+await assert.rejects(assert.rejects(Promise.reject(new Error(\"odd\")), RangeError), /failed with Error: odd/);
+await assert.rejects(assert.rejects(Promise.reject(new Error(\"odd\")), {}), /fits any error/);
+await assert.rejects(async () => assert.ok(false, new RangeError(\"mine\")), RangeError);";
+    assert_eq!(once(&it, body), Ok(()));
+}
+
+#[test]
+fn an_endless_loop_ends_at_its_time_also_in_the_interpreter_of_a_mac() {
+    let within = Duration::from_millis(300);
+    let too_long = Some("It took too long, so meh stopped it.".to_owned());
+    let endless = Wall::with_only_its_time("for (;;);", within);
+    assert_eq!(endless.err(), too_long);
+    #[cfg(has_the_older_engine)]
+    assert_eq!(
+        Wall::in_the_interpreter("for (;;);", within).err(),
+        too_long
+    );
+}
+
+#[test]
+fn a_test_that_never_ends_or_eats_memory_is_stopped_and_the_rest_still_run() {
+    let test = "test(\"endless\", () => { for (;;); });
+test(\"too much\", () => { const all = []; for (;;) all.push(new Array(9999).fill(1)); });
+test(\"the panel\", async () => { await tries.panel({ thread: { title: \"loops\" } }); });
+test(\"fine\", () => {});";
+    let it = a_panel(
+        "render: (thread) => { while (thread.title === \"loops\"); return ui.text(\"\"); }",
+    );
+    let said: Vec<_> = runs(&it, test).into_iter().map(|ran| ran.failed).collect();
+    let too_long = "It took too long, so meh stopped it.";
+    assert_eq!(said[0].as_deref(), Some(too_long));
+    assert!(said[1].as_ref().unwrap().contains("memory"), "{said:?}");
+    let in_the_panel = "It took too long, so meh stopped it (test/main.ts:4)";
+    assert_eq!(said[2].as_deref(), Some(in_the_panel));
+    assert_eq!(said[3], None);
+}
+
+#[test]
+fn only_the_interpreter_of_a_mac_gets_a_longer_clock() {
+    let longest = |os| crate::config::config_for(os).1.as_secs();
+    assert_eq!(["linux", "windows", "macos"].map(longest), [10, 10, 30]);
+}
+
+#[test]
+fn all_tests_share_one_budget() {
+    let it = a_panel(DRAWS);
+    let test = "import { test } from \"meh/test\";
+test(\"never ends\", () => { for (;;); });
+test(\"is fine\", () => {});";
+    let kit = Kit::within(Budget::new(MOST_WORK, *LONGEST_OF_ALL), &it, Some(test)).unwrap();
+    let all = kit.tests().unwrap().into_iter().map(|ran| ran.failed);
+    let all: Vec<_> = all.map(Option::unwrap).collect();
+    assert!(all[0].starts_with("It took too long"), "{all:?}");
+    assert!(all[1].starts_with("It wasn't run"), "{all:?}");
+    let late = Kit::within(Budget::new(MOST_WORK, Duration::ZERO), &it, Some(test));
+    assert_eq!(late.err().unwrap(), "It took too long, so meh stopped it.");
+}
+
+fn reported(package: &Package, test: Option<&str>) -> Vec<(String, bool, String)> {
+    let all = report::checks(package, Ok(test.map(str::to_owned)));
+    let all = all.into_iter();
+    all.map(|its| (its.what, its.is_fine, its.says)).collect()
+}
+
+fn fine(what: &str, says: &str) -> (String, bool, String) {
+    (what.to_owned(), true, says.to_owned())
+}
+
+fn wrong(what: &str, says: &str) -> (String, bool, String) {
+    (what.to_owned(), false, says.to_owned())
+}
+
+fn of_a_service(settings: &str) -> Package {
+    let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+        "client": "1", "hosts": {"acme.dev": "Bearer"}});
+    let ours = json!({"name": "Toy", "panel": {}, "settings": {}, "account": account});
+    let main = format!(
+        "export default extension({{
+  panel: {{ {DRAWS} }},
+  settings: {{ async render(its) {{
+{settings}
+  }} }},
+}});"
+    );
+    toy(ours, &main)
+}
+
+#[test]
+fn a_report_has_each_part_and_no_mistake_hides_another() {
+    let careful = of_a_service(
+        "if (!its.account.signed_in) return ui.quiet(\"Sign in\");
+    const all: any = await its.get(\"https://acme.dev/all\").catch(() => []);
+    return ui.text(`${all.length} projects`);",
+    );
+    let test = "import { assert, test, tries } from \"meh/test\";
+const account = { answers: { \"https://acme.dev/all\": { json: [1, 2] } } };
+export const samples = { panel: { thread: { changes: [] } }, settings: { account } };
+test(\"it counts\", async () => assert.equal((await tries.settings({ account })).text, \"2 projects\"));";
+    assert_eq!(
+        reported(&careful, Some(test)),
+        [
+            fine("Its panel, with its sample", ""),
+            fine("Its settings, with its sample", "2 projects"),
+            fine("Odd situations", "Fine in all 7."),
+            fine("Its tests", "It passed."),
+        ]
+    );
+    let careless = of_a_service(
+        "const all: any = await its.get(\"https://acme.dev/all\");
+    return ui.text(`${all.map((it: any) => it).length} projects`);",
+    );
+    let test = test.replace("\"2 projects\"", "\"3 projects\"");
+    let says = "3 of 7 failed
+- settings signed out: sign in first
+- settings when the service refuses: acme.dev answered 403
+- settings when the service answers {}: not a function (main.ts:6)";
+    assert_eq!(
+        reported(&careless, Some(&test)),
+        [
+            fine("Its panel, with its sample", ""),
+            fine("Its settings, with its sample", "2 projects"),
+            wrong("Odd situations", says),
+            wrong(
+                "Its tests",
+                "1 of 1 failed\n- it counts: got \"2 projects\", not \"3 projects\" (test/main.ts:4)"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_report_without_tests_or_samples_says_so() {
+    let it = of_a_service("return ui.text(its.account.signed_in ? \"In\" : \"Out\");");
+    let why = "It isn't beside this thread, so draw it here: give it a sample in test/main.ts, as samples.settings.";
+    let lacks = wrong("Its settings, with its sample", why);
+    let is_fine = fine("Odd situations", "Fine in all 7.");
+    let none = fine("Its tests", "There are none. Write them in test/main.ts.");
+    let all = [lacks.clone(), is_fine.clone(), none];
+    assert_eq!(reported(&it, None), all);
+    let broken = "import { test } from \"meh/test\";\nconst a = ;";
+    let all = [
+        lacks,
+        is_fine,
+        wrong("Its tests", "Expression expected (test/main.ts:2)"),
+    ];
+    assert_eq!(reported(&it, Some(broken)), all);
+}
+
+#[test]
+fn a_mistake_in_a_sample_says_which_one() {
+    for (sample, why) in [
+        ("{ thread: { titel: \"Cart\" } }", "unknown field `titel`"),
+        ("{ thread: {}, tread: {} }", "unknown field `tread`"),
+        (
+            "{ thread: {}, project: {} }",
+            "only one of thread, project and account",
+        ),
+        ("{ project: {} }", "needs a thread"),
+    ] {
+        let test = format!("export const samples = {{ panel: {sample} }};");
+        let said = reported(&a_panel(DRAWS), Some(&test));
+        let (_, is_fine, says) = &said[0];
+        let is_said = says.starts_with("samples.panel in test/main.ts: ") && says.contains(why);
+        assert!(!is_fine && is_said, "{says}");
+        assert_eq!(
+            said[1],
+            fine("Odd situations", "Fine in all 4."),
+            "it's said once"
+        );
+    }
+}
+
+#[test]
+fn a_part_that_is_missing_or_a_glance_that_throws_hides_nothing_else() {
+    let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+        "client": "1", "hosts": {"acme.dev": "Bearer"}});
+    let ours =
+        json!({"name": "Toy", "panel": {}, "settings": {}, "account": account, "scopes": {}});
+    let main = "export default extension({ panel: {
+  glance: () => { throw new Error(\"no glance\"); },
+  render: (thread) => { if (thread.is_chat) throw new Error(\"no chat\"); return ui.text(\"Fine\"); },
+} });";
+    let test = "import { assert, test, tries } from \"meh/test\";
+test(\"it draws\", async () => assert.equal((await tries.panel({ thread: {} })).text, \"Good\"));";
+    let said = reported(&toy(ours, main), Some(test));
+    let says: Vec<_> = said
+        .iter()
+        .map(|(what, is_fine, says)| (&**what, *is_fine, &**says))
+        .collect();
+    assert_eq!(says.len(), 3, "{says:?}");
+    assert!(
+        !says[0].1 && says[0].0.contains("settings") && says[0].2.contains("settings"),
+        "{says:?}"
+    );
+    let odd = "1 of 1 failed\n- panel in a chat, without a repository, a pull request or changes: glance: no glance (main.ts:3); panel: no chat (main.ts:4)";
+    assert_eq!(says[1], ("Odd situations", false, odd));
+    assert!(says[2].2.contains("got \"Fine\", not \"Good\""), "{says:?}");
+}
+
+#[test]
+fn a_file_that_isnt_as_usual_is_tried_only_if_it_reads_any() {
+    let reads = "render: async (thread) => { const its = await thread.read(\"a.json\"); return ui.text(JSON.parse((its as any).text).a); }";
+    let said = |it: &Package| reported(it, None).remove(0);
+    let why = "4 of 4 failed
+- panel in a chat, without a repository, a pull request or changes: a.json isn't there
+- panel when no file is there: a.json isn't there
+- panel when each file is too big: unexpected token: 'undefined' (main.ts:3)
+";
+    let (_, is_fine, says) = said(&a_panel(reads));
+    assert!(!is_fine && says.starts_with(why), "{says}");
+    let main = format!("export default extension({{ panel: {{ {DRAWS} }} }});");
+    let it = toy(
+        json!({"panel": named(), "scopes": {"changes": true}}),
+        &main,
+    );
+    assert_eq!(said(&it), fine("Odd situations", "Fine in the only one."));
+}
+
+#[test]
+fn a_kit_that_cant_load_says_why_instead_of_nothing() {
+    let of = |it: &Package, budget: Budget| {
+        let all = report::reports(it, (None, None), Arc::new(budget));
+        let all = all.into_iter();
+        all.map(|its| (its.what, its.is_fine, its.says))
+            .collect::<Vec<_>>()
+    };
+    let time = Duration::from_secs(60);
+    for budget in [
+        Budget::new(1000, time),
+        Budget::new(ALL_WORK, Duration::ZERO),
+    ] {
+        let said = of(&a_panel(DRAWS), budget);
+        let [(what, false, says)] = &said[..] else {
+            panic!("{said:?}")
+        };
+        assert!(what == "Its tests" && says.contains("too long"), "{says}");
+    }
+    let main = "throw new Error(\"no\");\nexport default extension({});";
+    let broken = toy(json!({"panel": named()}), main);
+    assert_eq!(
+        of(&broken, Budget::new(ALL_WORK, time)),
+        [],
+        "the trial beside it says so"
+    );
+}
+
+#[test]
+fn samples_that_arent_any_leave_the_tests_running() {
+    let test = "import { assert, test } from \"meh/test\";
+export const samples = 5;
+test(\"one\", () => assert.equal(1, 1));";
+    let said = reported(&a_panel(DRAWS), Some(test));
+    let why = "samples has to be an object (test/main.ts)";
+    assert_eq!(said[0], wrong("Samples", why));
+    assert_eq!(said[1], fine("Odd situations", "Fine in all 4."));
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(said[2].0 == "Its tests" && said[2].1, "{said:?}");
+}

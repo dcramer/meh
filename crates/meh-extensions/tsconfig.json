@@ -11,6 +11,7 @@
     "noUnusedParameters": true,
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
     "noEmit": true
   },
   "include": ["meh.d.ts", "../../extensions/**/*.ts", "starter/*.ts", "examples/**/*.ts", "api/*/examples/**/*.ts"]

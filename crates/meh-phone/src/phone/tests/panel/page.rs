@@ -1,13 +1,11 @@
 use super::*;
+use meh_extensions::{Kit, Part};
 use meh_link::{api::ErrorCode, shared::Project};
 use meh_proto::ui::{Choice, Point};
-use serde_json::Map;
-use std::process::Command;
+use std::{fs, path::Path};
 
 const LOOK_AT_PAGE: &str = "LookAtPage";
 const SENTRY: &str = "sentry";
-const PRETEND_IDS: &str = "01b2c3d4-0000-7000-8000-";
-const REAL_IDS: &str = "01B2C3D4007000";
 
 fn page_of(extension: &str, inside: Inside, from: &str) -> Place {
     Place {
@@ -110,17 +108,28 @@ impl Shown {
     }
 }
 
-fn sentrys() -> Map<String, Value> {
-    let script = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/phone/tests/panel/sentrys_page.mjs"
-    );
-    let ran = Command::new("node").arg(script).output();
-    let ran = ran.expect("node is one of the tools");
-    let errors = String::from_utf8_lossy(&ran.stderr);
-    let said = String::from_utf8_lossy(&ran.stdout).replace(PRETEND_IDS, REAL_IDS);
-    let said = serde_json::from_str(&said);
-    said.unwrap_or_else(|_| panic!("the page wasn't drawn: {errors}"))
+fn sentrys() -> BTreeMap<&'static str, Value> {
+    let test = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/sentry/test/main.ts");
+    let test = fs::read_to_string(test).expect("its test has the samples");
+    let kit = Kit::of(&meh_bundle::package(SENTRY), &test).expect("it can be drawn");
+    let there = json!({});
+    let states = [
+        ("all", &there, json!([])),
+        ("project", &there, json!([["open", "calc"]])),
+        ("sample", &there, json!([["pick", "Time", "Last 3 months"]])),
+        (
+            "change",
+            &there,
+            json!([["open", "claude-opus-5-5 got slower"]]),
+        ),
+        ("nowhere", &json!({"sends_to": null}), json!([])),
+        ("nobody", &json!({"user_id": null}), json!([])),
+    ];
+    let draws = |(name, but, steps)| {
+        let drawn = kit.sample(Part::Page, but, &steps);
+        (name, drawn.expect(name).data)
+    };
+    states.map(draws).into()
 }
 
 fn parts<'a>(said: &'a Value, kind: &str) -> Vec<&'a Value> {
@@ -140,14 +149,14 @@ fn sentrys_page_is_there_with_all_it_says() {
     let mut said = BTreeMap::new();
     for (name, drawn) in &all {
         let mut its = page();
-        let mut looked = json!({"from": "a", "as_of": "", "view": drawn["view"]});
+        let mut looked = json!({"from": "a", "as_of": "", "view": drawn});
         for around in ["up", "trail", "search"] {
-            if let Some(there) = drawn["view"].get(around) {
+            if let Some(there) = drawn.get(around) {
                 looked[around] = there.clone();
             }
         }
         its.says.will_say_to(LOOK_AT_PAGE, Ok(looked));
-        its.looks_in_page(1, json!({"at": drawn["at"].to_string()}));
+        its.looks_in_page(1, json!({}));
         let now = its.until(|said| is_look(said) && !said["view"].is_null());
         assert_eq!(its.asked(LOOK_AT_PAGE).len(), 1, "{name}");
         assert_eq!(
@@ -155,7 +164,7 @@ fn sentrys_page_is_there_with_all_it_says() {
             (&json!("Over time"), &json!("sentry"))
         );
         assert!(!now.to_string().contains("\"unknown\""), "{name}: {now}");
-        said.insert(name.as_str(), now);
+        said.insert(*name, now);
     }
 
     let all = &said["all"];

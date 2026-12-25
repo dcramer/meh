@@ -1,4 +1,4 @@
-use meh_proto::ui::{Choice, View};
+use super::{Choice, View};
 use serde_json::{Value, json};
 
 #[derive(Clone)]

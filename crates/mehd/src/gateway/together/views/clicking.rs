@@ -16,6 +16,7 @@ use crate::{
     },
     now_ms,
 };
+use meh_extensions::Action;
 use meh_link::answer::FailureKind;
 use meh_link::api::{
     threads::UsePanel,
@@ -24,7 +25,7 @@ use meh_link::api::{
     },
 };
 use meh_proto::{extension::ExtensionId, id::ClickId};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     future::Future,
@@ -35,17 +36,8 @@ use tracing::Instrument as _;
 const LONGEST_NAME: usize = 64;
 const NOBODY_KNOWS: &str = "meh stopped before it knew whether that worked";
 
-#[derive(Deserialize)]
-struct Action {
-    does: String,
-    #[serde(default)]
-    about: Option<Value>,
-}
-
 fn action(its: Value) -> std::result::Result<Action, Did> {
-    serde_json::from_value(its).map_err(|_| Did::Refused {
-        why: "that button does nothing".to_owned(),
-    })
+    Action::of(its).map_err(|why| Did::Refused { why })
 }
 
 fn receipt_of(caller: &Caller, asked: &impl Serialize) -> Receipt {

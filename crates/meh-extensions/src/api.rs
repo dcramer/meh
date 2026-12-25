@@ -1,10 +1,13 @@
 use crate::{
     Drawn, Extension,
-    pretend::{Effects, Host, Pretend},
+    kit::{
+        ours::passes,
+        pretend::{Effects, Host, Pretend},
+    },
 };
-use meh_proto::extension::{API, CODE, MANIFEST, Package, SERVERS, Server};
+use meh_proto::extension::{API, CODE, MANIFEST, Package, SERVERS, Server, TEST};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -24,18 +27,23 @@ struct Once {
     gives: Value,
 }
 
-fn frozen() -> PathBuf {
+pub fn frozen() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("api")
 }
 
-fn within(folder: &Path) -> Vec<PathBuf> {
+pub fn within(folder: &Path) -> Vec<PathBuf> {
     let all = fs::read_dir(folder).unwrap();
     let mut all: Vec<_> = all.map(|its| its.unwrap().path()).collect();
     all.sort();
     all
 }
 
-fn package(folder: &Path) -> Package {
+pub fn examples(number: &Path) -> Vec<PathBuf> {
+    let all = number.join("examples");
+    if all.is_dir() { within(&all) } else { vec![] }
+}
+
+pub fn package(folder: &Path) -> Package {
     let read = |file: &str| fs::read_to_string(folder.join(file)).unwrap();
     let code = folder.join(CODE).exists().then(|| read(CODE));
     let mut package = Package::new(read(MANIFEST), code.unwrap_or_default());
@@ -70,12 +78,12 @@ fn does(its: Result<(), String>, effects: Effects) -> Value {
 
 async fn gives(it: &Extension, once: &Once) -> Value {
     let given: Pretend = serde_json::from_value(once.given.clone()).unwrap();
-    let host = Host::of(&given);
+    let host = Host::of(it, given, false);
     let asks = |ask| host.answer(ask);
     let (at, does_it) = (once.at.clone(), once.at.as_str().unwrap_or_default());
     let does_it = does_it.to_owned();
     let about = once.about.clone();
-    match (&*once.call, &given) {
+    match (&*once.call, host.given()) {
         ("glance", Pretend::Thread(its)) => {
             let its = its.known_to(&it.id).unwrap();
             let glance = it.glance(&its, asks).await;
@@ -99,35 +107,53 @@ async fn gives(it: &Extension, once: &Once) -> Value {
         ("clicks", Pretend::Thread(its)) => {
             let thread = its.known_to(&it.id).unwrap();
             let ran = it.click(&thread, (does_it, about), asks).await;
-            does(ran, host.ends().0)
+            does(ran, host.effects())
         }
         ("clicks", Pretend::Account(its)) => {
             let about = Some(about).filter(|about| !about.is_null());
             let its = its.known();
             let ran = it.click_in_settings(&its, does_it, about, asks).await;
-            does(ran, host.ends().0)
+            does(ran, host.effects())
         }
         (other, _) => panic!("{other}"),
     }
 }
 
-fn is_same(call: &str, now: &Value, then: &Value) -> bool {
-    let drawn = |its: &Value| serde_json::from_value::<Drawn>(its.clone()).ok();
-    let did = |its: &Value| serde_json::from_value::<Effects>(its.clone()).ok();
-    match call {
-        "draws" | "settings" if then.is_object() => now.is_object() && drawn(now) == drawn(then),
-        "clicks" if then.is_object() => now.is_object() && did(now) == did(then),
-        _ => now == then,
+fn is_still_in(then: &Value, now: &Value) -> bool {
+    match (then, now) {
+        (Value::Object(then), Value::Object(now)) => then
+            .iter()
+            .all(|(name, its)| now.get(name).is_some_and(|now| is_still_in(its, now))),
+        (Value::Array(then), Value::Array(now)) => {
+            let mut both = then.iter().zip(now);
+            then.len() == now.len() && both.all(|(then, now)| is_still_in(then, now))
+        }
+        _ => then == now,
+    }
+}
+
+#[test]
+fn what_a_drawing_no_longer_has_is_noticed_and_what_is_new_is_fine() {
+    let then = json!({"view": "rows", "rows": [{"title": "a", "detail": "b"}]});
+    let is_fine = |now: Value| is_still_in(&then, &now);
+    assert!(is_fine(then.clone()));
+    assert!(is_fine(
+        json!({"view": "rows", "rows": [{"title": "a", "detail": "b", "color": "red"}], "up": 1})
+    ));
+    for now in [
+        json!({"view": "rows", "rows": [{"title": "a"}]}),
+        json!({"view": "rows", "rows": [{"title": "a", "detail": "c"}]}),
+        json!({"view": "rows", "rows": []}),
+        json!("it broke"),
+    ] {
+        assert!(!is_fine(now.clone()), "{now}");
     }
 }
 
 #[tokio::test]
 async fn each_example_of_an_older_interface_still_draws_and_does_the_same() {
-    let writes = std::env::var_os("MEH_WRITE_TYPES").is_some();
-    for example in within(&frozen())
-        .iter()
-        .flat_map(|its| within(&its.join("examples")))
-    {
+    let writes = std::env::var_os("MEH_KEEP_DRAWS").is_some();
+    for example in within(&frozen()).iter().flat_map(|number| examples(number)) {
         let package = package(&example);
         package.can_be_yours().unwrap();
         let it = Extension::own(&package).unwrap();
@@ -145,7 +171,7 @@ async fn each_example_of_an_older_interface_still_draws_and_does_the_same() {
                 once.gives = now;
                 continue;
             }
-            let is_same = is_same(&once.call, &now, &once.gives);
+            let is_same = is_still_in(&once.gives, &now);
             assert!(is_same, "{file:?}, {at}: {now:#}\nand not {:#}", once.gives);
         }
         if is_new {
@@ -156,7 +182,25 @@ async fn each_example_of_an_older_interface_still_draws_and_does_the_same() {
 }
 
 #[test]
+fn each_example_of_an_older_interface_still_passes_its_own_tests() {
+    let all: Vec<_> = within(&frozen())
+        .iter()
+        .flat_map(|number| examples(number))
+        .collect();
+    let tested = all.iter().filter_map(|its| {
+        let test = fs::read_to_string(its.join(TEST)).ok()?;
+        passes(&its.display().to_string(), &package(its), &test);
+        Some(())
+    });
+    assert!(tested.count() > 0, "no example has tests");
+}
+
+#[test]
 fn what_an_extension_can_use_now_is_kept_for_later() {
     let its = frozen().join(API.to_string());
-    assert!(its.is_dir(), "copy the types and examples to {its:?}");
+    assert!(
+        its.is_dir(),
+        "add it, with examples of what's new to {its:?}. \
+         MEH_KEEP_DRAWS=1 mise test each_example_of_an_older writes what they draw"
+    );
 }

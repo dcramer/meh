@@ -92,4 +92,32 @@ pub struct Tried {
     pub problem: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drew: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub report: Vec<Reported>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_checks: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reported {
+    pub what: String,
+    pub is_fine: bool,
+    pub says: String,
+}
+
+impl Reported {
+    pub fn found(what: &str, says: Result<String, String>) -> Self {
+        Self {
+            what: what.to_owned(),
+            is_fine: says.is_ok(),
+            says: says.unwrap_or_else(|why| why),
+        }
+    }
+}
+
+pub fn shortened(words: &str, longest: usize) -> String {
+    match words.char_indices().nth(longest) {
+        Some((end, _)) => format!("{}…", &words[..end]),
+        None => words.to_owned(),
+    }
 }

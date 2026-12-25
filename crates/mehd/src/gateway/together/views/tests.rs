@@ -53,6 +53,7 @@ type Meanwhile = (fn(&Look) -> bool, Box<dyn FnOnce() + Send>);
 struct There {
     files: BTreeMap<String, String>,
     acted: Vec<Value>,
+    looked: Vec<Look>,
     is_gone: bool,
     is_cut_off: bool,
     watching: usize,
@@ -114,6 +115,7 @@ fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
     match asked {
         ForThread::LookInFolder(for_thread::LookInFolder { look }) => {
             let mut its = there.lock().unwrap();
+            its.looked.push(look.clone());
             let does = its.while_it_looks_at.take_if(|(is_it, _)| is_it(&look));
             drop(its);
             does.into_iter().for_each(|(_, does)| does());

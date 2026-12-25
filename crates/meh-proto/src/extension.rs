@@ -1,5 +1,5 @@
 use crate::ui::Around;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -35,7 +35,7 @@ pub use brings::{Brings, Tools};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::{display, is_experimental};
-pub use folder::{InFolder, Tried};
+pub use folder::{InFolder, Reported, Tried, shortened};
 pub use github::{AtGitHub, version_of};
 pub use id::{
     ExtensionId, NotAnExtension, is_from_an_extension, is_name, is_own, name_of, own_id, ready_tag,
@@ -62,6 +62,7 @@ pub use spelling::{ONE_SHAPE, as_written};
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
+pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
 pub const API: u32 = 16;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
@@ -158,7 +159,7 @@ impl TryFrom<Spelled> for Ours {
 
     fn try_from(Spelled { ours, mistake }: Spelled) -> Result<Self, String> {
         let is_newer = ours["api"].as_u64() > Some(API.into());
-        let said = serde_json::from_value(ours);
+        let said = with_its_place(ours);
         let Said {
             api,
             name,
@@ -423,6 +424,17 @@ impl Ours {
 
 fn needs_api(what: &str, since: u32) -> String {
     format!("{MANIFEST}: {what} need \"api\": {since}")
+}
+
+fn with_its_place<T: DeserializeOwned>(its: Value) -> Result<T, String> {
+    serde_path_to_error::deserialize(its).map_err(|error| {
+        let (place, why) = (error.path().to_string(), error.inner().to_string());
+        let last = place.rsplit('.').next().unwrap_or_default();
+        match last.is_empty() || why.starts_with(&format!("{last}:")) {
+            true => why,
+            false => format!("{place}: {why}"),
+        }
+    })
 }
 
 pub fn ours_in(manifest: &str) -> Result<Ours, String> {
