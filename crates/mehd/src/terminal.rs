@@ -115,6 +115,7 @@ impl Terminals {
             self.open.clone(),
             self.succeeded.clone(),
         );
+        let is_a_command = !start.command.is_empty();
         std::thread::spawn(move || {
             let mut buffer = [0; 16 * 1024];
             loop {
@@ -133,7 +134,8 @@ impl Terminals {
                     }
                 }
             }
-            if child.wait().is_ok_and(|status| status.success()) {
+            let has_worked = child.wait().is_ok_and(|status| status.success());
+            if is_a_command && has_worked {
                 succeeded.lock().unwrap().insert(name.clone());
             }
             all.lock().unwrap().remove(&name);
@@ -278,6 +280,23 @@ mod tests {
         assert!(terminals.write("t", vec![]).is_err());
         assert!(terminals.take_success("t"));
         assert!(!terminals.take_success("t"), "only once");
+    }
+
+    #[test]
+    fn a_shell_that_was_left_leaves_nothing_behind() {
+        let (heard, hear) = mpsc::channel();
+        let terminals = Terminals::new(move |_, _, bytes| {
+            heard.send(bytes.is_empty()).unwrap();
+        });
+        let start = Start {
+            command: &[],
+            folder: Path::new("/"),
+            environment: &Environment::from([("SHELL".to_owned(), "/bin/sh".to_owned())]),
+        };
+        terminals.start("t", &start).unwrap();
+        terminals.write("t", b"exit 0\n".to_vec()).unwrap();
+        while !meh_testing::next_from(&hear) {}
+        assert!(terminals.is_empty());
     }
 
     #[test]
