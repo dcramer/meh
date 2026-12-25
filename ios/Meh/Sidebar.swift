@@ -667,17 +667,15 @@ private struct FoundRow: View {
                 } else {
                     StateMark(state: found.state, working: found.working)
                 }
-                Text(found.title)
-                    .font(.threadTitle)
-                    .foregroundStyle(found.isArchived ? look.quiet : look.text)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if !found.detail.isEmpty {
-                    Beside(words: found.detail)
-                        .frame(maxWidth: scale.holds(96), alignment: .trailing)
-                        .fixedSize(horizontal: true, vertical: false)
+                BesideOrBelow(spacing: 8, isApart: false) {
+                    Text(found.title)
+                        .font(.threadTitle)
+                        .foregroundStyle(found.isArchived ? look.quiet : look.text)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } second: {
+                    if !found.detail.isEmpty || !found.age.isEmpty { about }
                 }
-                if !found.age.isEmpty { Beside(words: found.age).frame(minWidth: scale.holds(28), alignment: .trailing) }
             }
             .padding(.horizontal, 7)
             .holdsText(Size.thread)
@@ -687,5 +685,20 @@ private struct FoundRow: View {
         .disabled(found.place == nil)
         .accessibilityLabel(found.said)
         .named(found.title)
+    }
+
+    private var about: some View {
+        HStack(spacing: 8) {
+            if !found.detail.isEmpty {
+                Beside(words: found.detail)
+                    .frame(maxWidth: scale.isLarge ? nil : 96, alignment: .trailing)
+                    .fixedSize(horizontal: !scale.isLarge, vertical: false)
+            }
+            if !found.age.isEmpty {
+                Beside(words: found.age)
+                    .frame(minWidth: scale.isLarge ? nil : 28, alignment: .trailing)
+                    .layoutPriority(1)
+            }
+        }
     }
 }
