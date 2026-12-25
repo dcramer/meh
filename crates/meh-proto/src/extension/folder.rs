@@ -1,4 +1,4 @@
-use super::{CODE, MANIFEST, Package, SERVERS, Server, ours_in};
+use super::{CODE, InHtml, MANIFEST, Package, SERVERS, Server, VIEW, VIEW_CODE, ours_in};
 use crate::folder::{Found, Look, Seen, Watched};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
@@ -7,10 +7,15 @@ fn needs_code(manifest: &str) -> bool {
     ours_in(manifest).is_ok_and(|ours| ours.needs_code())
 }
 
+fn may_have_html(manifest: &str) -> bool {
+    ours_in(manifest).is_ok_and(|ours| ours.may_have_html().is_ok())
+}
+
 pub struct InFolder {
     pub read: Vec<Watched>,
     pub files: BTreeMap<String, Arc<str>>,
     main: Result<(Arc<str>, Arc<str>), String>,
+    view: Result<Option<InHtml>, String>,
 }
 
 struct Looking<'a, F> {
@@ -62,6 +67,13 @@ impl InFolder {
             }
             files.insert(SERVERS.to_owned(), servers);
         }
+        let view = match &manifest {
+            Ok(manifest) if may_have_html(manifest) => {
+                let (html, code) = (looking.text(VIEW).await?, looking.text(VIEW_CODE).await?);
+                InHtml::of(html.ok(), code.ok())
+            }
+            _ => Ok(None),
+        };
         let main = manifest.and_then(|manifest| {
             let code = match code {
                 Err(_) if !needs_code(&manifest) => Arc::default(),
@@ -73,6 +85,7 @@ impl InFolder {
             read: looking.read,
             files,
             main,
+            view,
         })
     }
 
@@ -80,6 +93,7 @@ impl InFolder {
         let (manifest, code) = self.main?;
         Ok(Package {
             files: self.files,
+            view: self.view?,
             ..Package::new(manifest, code)
         })
     }

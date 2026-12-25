@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "progress",
+  "description": "How far the threads that this one started are",
+  "extensions": {
+    "tools.meh": {
+      "api": 17,
+      "scopes": { "threads": true, "work": true, "say": true },
+      "panel": { "name": "Progress", "icon": "list-checks" }
+    }
+  }
+}

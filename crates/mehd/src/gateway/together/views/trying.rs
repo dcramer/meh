@@ -1,7 +1,7 @@
 use super::{
     given::{Given, Of, Tried, may_see_trials, where_a_trial_shows, who_tries},
     host::{Clicks, asks_folder, is_lost},
-    looking::{LONGEST, Ran, Runs, in_turn, line, look_at_panel, turns},
+    looking::{LONGEST, Ran, Runs, in_turn, line, reads_a_panel, turns},
 };
 use crate::gateway::{
     Gateway, Keep, Result, View,
@@ -206,6 +206,13 @@ struct Beside {
     page: Option<Said<Drawn>>,
 }
 
+fn to_an_agent(view: &Drawn) -> Value {
+    match view {
+        Drawn::Html(its) => json!({"view": "html", "text": its.text}),
+        view => json!(view),
+    }
+}
+
 impl Beside {
     fn drew(&self) -> Said<String> {
         let (line, panel) = (&self.glance, self.panel.as_ref().map_err(Clone::clone)?);
@@ -216,9 +223,11 @@ impl Beside {
             })
         });
         let drew = match (self.has_a_panel, page.transpose()?) {
-            (true, Some(page)) => json!({"overview": line, "panel": panel, "page": page}),
-            (false, Some(page)) => json!({ "page": page }),
-            (_, None) => json!({"overview": line, "panel": panel}),
+            (true, Some(page)) => {
+                json!({"overview": line, "panel": to_an_agent(panel), "page": to_an_agent(page)})
+            }
+            (false, Some(page)) => json!({ "page": to_an_agent(page) }),
+            (_, None) => json!({"overview": line, "panel": to_an_agent(panel)}),
         };
         Ok(drew.to_string())
     }
@@ -226,12 +235,13 @@ impl Beside {
     fn report(&self) -> Vec<Reported> {
         let says = |drew: Value| shortened(&drew.to_string(), MOST_DRAWN);
         let panel = self.panel.as_ref();
-        let panel = panel.map(|its| says(json!({"overview": self.glance, "panel": its})));
+        let panel =
+            panel.map(|its| says(json!({"overview": self.glance, "panel": to_an_agent(its)})));
         let panel = self
             .has_a_panel
             .then_some(("Its panel, in this thread", panel));
         let page = self.page.as_ref().map(|page| {
-            let page = page.as_ref().map(|its| says(json!(its)));
+            let page = page.as_ref().map(|its| says(to_an_agent(its)));
             ("Its page, for this project", page)
         });
         let all = panel.into_iter().chain(page);
@@ -448,8 +458,13 @@ pub async fn reads_panel(
     panel: String,
 ) -> Result<String> {
     let at = Some(Value::Null);
-    let asked = LookAtPanel { thread, panel, at };
-    match look_at_panel(gateway, caller, asked).await?.is {
+    let asked = LookAtPanel {
+        thread,
+        panel,
+        at,
+        has: None,
+    };
+    match reads_a_panel(gateway, caller, asked).await?.is {
         Saw::View(view) => Ok(Drawn::in_words(&view)),
         Saw::Failed(why) => Err(refused(why)),
     }

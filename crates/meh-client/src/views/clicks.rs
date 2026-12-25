@@ -1,3 +1,4 @@
+use super::pages::Had;
 use crate::{
     acts::{Act, Didnt, Goes, Repeats},
     board::Problem,
@@ -50,6 +51,7 @@ impl ClickIn for ClickInPanel {
             thread: self.thread,
             panel: self.panel.clone(),
             at: self.at.clone(),
+            has: None,
         }
     }
 
@@ -89,12 +91,15 @@ pub struct Clicks<C> {
 
 impl Clicks<ClickInPanel> {
     pub fn in_panel(seen: LookAtPanel, from: String, action: Value) -> Self {
-        let LookAtPanel { thread, panel, at } = seen;
+        let LookAtPanel {
+            thread, panel, at, ..
+        } = seen;
         Self {
             asked: ClickInPanel {
                 thread,
                 panel,
                 click: ClickId::made_at(now_ms()),
+                has: Had::from(&from).hash(),
                 from,
                 action,
                 at,
@@ -155,7 +160,9 @@ impl<C: ClickIn> Act for Clicks<C> {
     fn shows(&self, answer: &Clicked, index: &Index, queries: &Queries) {
         if let Some(now) = &answer.now {
             let was = Who::Is(self.asked.from().to_owned());
-            queries.shows_now(&self.asked.looks_at(), now.clone(), was, index);
+            let mut now = now.clone();
+            Had::from(self.asked.from()).fills_in(&mut now);
+            queries.shows_now(&self.asked.looks_at(), now, was, index);
         }
     }
 

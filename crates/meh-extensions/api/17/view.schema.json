@@ -1,0 +1,903 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "What an extension draws",
+  "definitions": {
+    "View": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "column"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/View"
+                  },
+                  {
+                    "properties": {
+                      "up": false,
+                      "trail": false,
+                      "search": false,
+                      "data": false
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "view",
+            "children"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "heading"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "quiet"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "markdown"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "facts"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "items": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "view",
+            "rows"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "rows"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Row"
+              }
+            },
+            "find": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "view",
+            "rows"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "graph"
+            },
+            "boxes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/GraphBox"
+              }
+            }
+          },
+          "required": [
+            "view",
+            "boxes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "diff"
+            },
+            "path": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "path",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "code"
+            },
+            "path": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "line": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "saves": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "view",
+            "path",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "file"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "buttons"
+            },
+            "buttons": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Button"
+              }
+            }
+          },
+          "required": [
+            "view",
+            "buttons"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "pick"
+            },
+            "label": {
+              "type": "string"
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Choice"
+              }
+            },
+            "chosen": true,
+            "does": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "none": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "create": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Choice"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "view",
+            "label",
+            "choices"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "meter"
+            },
+            "label": {
+              "type": "string"
+            },
+            "percent": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "view",
+            "label",
+            "percent"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "shares"
+            },
+            "shares": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Share"
+              }
+            }
+          },
+          "required": [
+            "view",
+            "shares"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "table"
+            },
+            "head": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "required": [
+            "view",
+            "head",
+            "rows"
+          ],
+          "anyOf": [
+            {
+              "properties": {
+                "head": {
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "rows": {
+                  "items": {
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "head": {
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "rows": {
+                  "items": {
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "head": {
+                  "minItems": 4,
+                  "maxItems": 4
+                },
+                "rows": {
+                  "items": {
+                    "minItems": 4,
+                    "maxItems": 4
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "head": {
+                  "minItems": 5,
+                  "maxItems": 5
+                },
+                "rows": {
+                  "items": {
+                    "minItems": 5,
+                    "maxItems": 5
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "nothing"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "default": ""
+            }
+          },
+          "required": [
+            "view",
+            "title"
+          ]
+        },
+        {
+          "required": [
+            "view"
+          ],
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "html"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/Html"
+            }
+          ]
+        }
+      ]
+    },
+    "Row": {
+      "type": "object",
+      "properties": {
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Icon"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "mono": {
+          "type": "boolean",
+          "default": false
+        },
+        "detail": {
+          "type": "string",
+          "default": ""
+        },
+        "counts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          ]
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "indent": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 0
+        },
+        "open": {
+          "default": null
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trend": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Point"
+          }
+        },
+        "says": {
+          "type": "string"
+        },
+        "buttons": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/Button"
+              },
+              {
+                "properties": {
+                  "ask": {
+                    "type": "null"
+                  }
+                }
+              }
+            ]
+          },
+          "default": []
+        }
+      },
+      "not": {
+        "allOf": [
+          {
+            "required": [
+              "thread"
+            ],
+            "properties": {
+              "thread": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "required": [
+              "open"
+            ],
+            "properties": {
+              "open": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "additionalProperties": false
+    },
+    "Icon": {
+      "type": "string",
+      "enum": [
+        "folder",
+        "file",
+        "passed",
+        "failed",
+        "running",
+        "skipped",
+        "person"
+      ]
+    },
+    "Point": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "says": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "says"
+      ],
+      "additionalProperties": false
+    },
+    "Button": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "primary": {
+          "type": "boolean",
+          "default": false
+        },
+        "confirm": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ask": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Asks"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "does"
+          ],
+          "properties": {
+            "does": {
+              "type": "string"
+            },
+            "about": true
+          }
+        },
+        "link": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "action"
+          ]
+        },
+        {
+          "required": [
+            "link"
+          ]
+        }
+      ],
+      "additionalProperties": false
+    },
+    "Asks": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "initial": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "GraphBox": {
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "below": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "detail": {
+          "type": "string",
+          "default": ""
+        },
+        "open": true
+      },
+      "anyOf": [
+        {
+          "required": [
+            "thread"
+          ],
+          "properties": {
+            "thread": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "required": [
+            "title"
+          ]
+        }
+      ],
+      "additionalProperties": false
+    },
+    "Choice": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": true
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "Share": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number",
+          "format": "double"
+        },
+        "says": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value",
+        "says"
+      ],
+      "additionalProperties": false
+    },
+    "WorkOf": {
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": "string"
+        },
+        "below": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "thread"
+      ],
+      "additionalProperties": false
+    },
+    "Html": {
+      "type": "object",
+      "properties": {
+        "data": true,
+        "threads": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/WorkOf"
+          }
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "Around": {
+      "type": "object",
+      "properties": {
+        "up": true,
+        "trail": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Step"
+          }
+        },
+        "search": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Search"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Step": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "open": true
+      },
+      "required": [
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "Search": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "typed": {
+          "type": "string",
+          "default": ""
+        },
+        "open": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "$ref": "#/definitions/View"
+    },
+    {
+      "$ref": "#/definitions/Around"
+    }
+  ]
+}

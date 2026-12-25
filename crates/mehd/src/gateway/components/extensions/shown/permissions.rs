@@ -133,6 +133,7 @@ enum Permission {
     ReadSome(Vec<String>),
     Changes,
     Threads,
+    Work,
     Say,
 }
 
@@ -154,6 +155,7 @@ impl Permission {
             changes,
             threads,
             say,
+            work,
         } = scopes;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
@@ -197,6 +199,7 @@ impl Permission {
         all.extend(reads);
         all.extend(changes.then_some(Self::Changes));
         all.extend(threads.then_some(Self::Threads));
+        all.extend(work.then_some(Self::Work));
         all.extend(say.then_some(Self::Say));
         all
     }
@@ -263,6 +266,10 @@ impl Permission {
             }
             Self::Changes => line("diff", "See what a thread changed"),
             Self::Threads => line("network", "See the threads in a project"),
+            Self::Work => line(
+                "bot",
+                "Show what threads did: what was asked, their steps and answers",
+            ),
             Self::Say => line("message-square", "Send messages and start threads"),
         }
     }
@@ -496,6 +503,7 @@ mod tests {
             changes: true,
             threads: true,
             say: true,
+            work: false,
         };
         assert_eq!(
             said(&scopes, runs("node server.mjs")),

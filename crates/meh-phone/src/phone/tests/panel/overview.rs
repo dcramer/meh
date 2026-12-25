@@ -140,14 +140,9 @@ impl Shown {
 }
 
 #[test]
-fn the_panels_a_phone_can_show_are_there_at_once_and_say_more_later() {
+fn the_panels_are_there_at_once_and_say_more_later() {
     let mut its = listing();
-    let graph = Place {
-        name: "Graph".to_owned(),
-        draws: vec!["graph".to_owned()],
-        ..place("own:graph", &[])
-    };
-    its.has(Some(vec![place(TOY, &[CHANGE]), graph]));
+    its.has(Some(vec![place(TOY, &[CHANGE])]));
     for name in [PANELS, THINGS, SCREENS] {
         assert_eq!(its.asked(name), [] as [Value; 0], "{name}, while it's shut");
     }

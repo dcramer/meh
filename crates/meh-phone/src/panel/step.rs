@@ -74,13 +74,17 @@ impl Look {
 
     fn new(board: &Board, on: &Where, at: Option<Value>) -> Self {
         match on.clone() {
-            Where::Panel { thread, panel } => {
-                Self::Panel(board.shows(LookAtPanel { thread, panel, at }))
-            }
+            Where::Panel { thread, panel } => Self::Panel(board.shows(LookAtPanel {
+                thread,
+                panel,
+                at,
+                has: None,
+            })),
             Where::Page { page, project } => Self::Page(board.shows(LookAtPage {
                 extension: page,
                 of: project.map_or(PageOf::Account, |project| PageOf::Project { project }),
                 at,
+                has: None,
             })),
         }
     }

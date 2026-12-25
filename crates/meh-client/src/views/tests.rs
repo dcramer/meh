@@ -47,7 +47,6 @@ fn place_of(extension: &str, inside: Inside, from: &str) -> Place {
         picture: None,
         from: from.to_owned(),
         opens: vec![],
-        draws: vec![],
     }
 }
 
@@ -57,6 +56,7 @@ fn looked(title: &str, from: &str) -> Looked {
         around: Around::default(),
         from: from.to_owned(),
         as_of: format!("{title} by {from}"),
+        page: None,
     }
 }
 
@@ -148,6 +148,7 @@ impl Bench {
             thread: self.thread,
             panel: "own:toy".into(),
             at,
+            has: None,
         }
     }
 
@@ -167,6 +168,7 @@ impl Bench {
                 from: "a".into(),
                 action: json!({"does": "merge"}),
                 at: None,
+                has: None,
             },
             said: None,
         }
@@ -399,6 +401,7 @@ async fn one_wait_has_whats_on_the_screen_and_marks_whats_different_old() {
             project: bench.project,
         },
         at: None,
+        has: None,
     };
     let page = bench.board.shows(page);
     let settings = LookAtSettings {
@@ -454,6 +457,7 @@ async fn whats_in_an_account_is_read_when_its_opened_and_not_waited_for() {
         extension: "own:toy".into(),
         of: PageOf::Account,
         at: None,
+        has: None,
     };
     let page = bench.board.shows(page);
     bench.says("LookAtPage", looked("Page", "a"));

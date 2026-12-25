@@ -1,4 +1,4 @@
-use super::store;
+use super::{State, store};
 use crate::gateway::{
     Gateway, GatewayError, Keep, Result, Step, While,
     shared::{access::Caller, api::asks_about},
@@ -96,17 +96,22 @@ pub async fn read_turn(gateway: Gateway, caller: Caller, asked: ReadTurn) -> Res
     Ok(turn.ok_or_else(gone)?)
 }
 
-pub fn keeps_trail(step: &Step, thread: ThreadId, trail: &Trail) -> Result<()> {
-    Ok(store::put_trail(step.tx(), thread, trail)?)
+pub fn keeps_trail(step: &mut Step, thread: ThreadId, trail: &Trail) -> Result<()> {
+    store::put_trail(step.tx(), thread, trail)?;
+    let seq = trail.seq;
+    step.change(move |state: &mut State| state.trails.has(thread, seq));
+    Ok(())
 }
 
-pub fn drop_old_trails(step: &Step) -> Result<bool> {
+pub fn drop_old_trails(step: &mut Step) -> Result<bool> {
     let all = store::with_a_trail(step.tx())?.into_iter();
     let old = all.filter(|thread| !step.is_listed(*thread));
     let old: Vec<_> = old.take(TRAILS_DROPPED_AT_ONCE).collect();
     for thread in &old {
         store::drop_trail(step.tx(), *thread)?;
     }
+    let gone = old.clone();
+    step.change(move |state: &mut State| state.trails.are_gone(&gone));
     Ok(old.len() == TRAILS_DROPPED_AT_ONCE)
 }
 
@@ -126,7 +131,7 @@ pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> R
             kept.ok_or(error)
         }
         Ok(now) => {
-            if kept.is_none() {
+            if kept.is_none_or(|kept| kept.seq < now.seq) {
                 let kept = gateway.with(|core| match core.view().is_listed(thread) {
                     true => core.save(While::ItsTheGateway, Keep::Soon, |step| {
                         keeps_trail(step, thread, &now)

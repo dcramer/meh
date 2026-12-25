@@ -1,4 +1,4 @@
-use super::{Around, View};
+use super::{Around, Html, View};
 use crate::schema::{also, written};
 use serde_json::{Value, json};
 
@@ -36,6 +36,10 @@ pub fn schema() -> Value {
             json!({"anyOf": [is_there("thread", json!({"type": "string"})), {"required": ["title"]}]}),
         ),
         (
+            "Html/properties/text",
+            json!({"maxLength": Html::LONGEST_TEXT}),
+        ),
+        (
             "Search/properties/open",
             json!({"type": ["object", "null"]}),
         ),
@@ -44,7 +48,7 @@ pub fn schema() -> Value {
     }
     let definitions = all["definitions"].as_object_mut();
     for (name, its) in definitions.into_iter().flatten() {
-        if its["type"] == "object" && name != "Around" {
+        if its["type"] == "object" && !["Around", "Html"].contains(&&**name) {
             also(its, "", json!({"additionalProperties": false}));
         }
     }
@@ -53,8 +57,7 @@ pub fn schema() -> Value {
         .and_then(Value::as_array_mut);
     for its in kinds.into_iter().flatten() {
         if its["properties"]["view"]["const"] == "column" {
-            let nothing_around =
-                json!({"properties": {"up": false, "trail": false, "search": false}});
+            let nothing_around = json!({"properties": {"up": false, "trail": false, "search": false, "data": false}});
             let child = json!({"allOf": [{"$ref": "#/definitions/View"}, nothing_around]});
             also(its, "/properties/children", json!({"items": child}));
         }

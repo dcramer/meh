@@ -51,6 +51,7 @@ pub struct RestsOn {
     pub now: Now,
     pub watched: Vec<Watched>,
     pub tried_as: Option<Arc<str>>,
+    pub threads: Option<Arc<[ThreadId]>>,
 }
 
 pub struct Watch {

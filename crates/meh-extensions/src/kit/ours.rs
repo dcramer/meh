@@ -46,14 +46,17 @@ fn each_of_our_other_extensions_passes_its_own_tests() {
 #[test]
 fn each_example_passes_its_own_tests() {
     let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-    let (its, all) = (here("examples"), fs::read_dir(all).unwrap());
-    let all = all.map(|its| its.unwrap().file_name().into_string().unwrap());
-    let all: Vec<_> = all.filter(|name| its(name, TEST).is_some()).collect();
-    assert!(!all.is_empty(), "no example has tests");
-    for name in &all {
-        let its = |file| its(name, file).unwrap();
-        let package = Package::new(its("plugin.json"), its(CODE));
-        passes(name, &package, &its(TEST));
+    let its = here("examples");
+    let names = fs::read_dir(&all).unwrap();
+    let names = names.map(|its| its.unwrap().file_name().into_string().unwrap());
+    let names: Vec<_> = names.filter(|name| its(name, TEST).is_some()).collect();
+    assert!(!names.is_empty(), "no example has tests");
+    for name in &names {
+        passes(
+            name,
+            &crate::api::package(&all.join(name)),
+            &its(name, TEST).unwrap(),
+        );
     }
 }
 

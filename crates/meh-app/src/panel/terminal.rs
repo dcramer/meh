@@ -76,6 +76,7 @@ impl Shell {
             around: Around::default(),
             from: String::new(),
             as_of: String::new(),
+            page: None,
         }));
         self.tell_whats_open(window, cx);
     }

@@ -1,4 +1,5 @@
 mod clicking;
+mod html;
 mod settings;
 mod trying;
 mod waiting;
@@ -34,6 +35,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     profile::{Account, Harness},
+    thread::Trail,
     ui::{Shown, TERMINAL_PANEL, Tab, View},
 };
 use serde_json::{Value, json};
@@ -52,6 +54,7 @@ type Meanwhile = (fn(&Look) -> bool, Box<dyn FnOnce() + Send>);
 #[derive(Default)]
 struct There {
     files: BTreeMap<String, String>,
+    trails: BTreeMap<ThreadId, Trail>,
     acted: Vec<Value>,
     looked: Vec<Look>,
     is_gone: bool,
@@ -190,6 +193,12 @@ impl Desk {
                 id: order, what, ..
             }) = orders.recv().await
             {
+                if let What::Trail(order::Trail { thread }) = what {
+                    let trail = known.lock().unwrap().trails.get(&thread).cloned();
+                    let result = Ok(json!(trail.unwrap_or_default()));
+                    let _ = its.report(id, link, vec![Report::Answer { order, result }]);
+                    continue;
+                }
                 if let What::Thread(order::Thread { command, .. }) = what {
                     if let ForThread::WatchFolder(for_thread::WatchFolder { watched }) = command {
                         let (its, known) = (its.clone(), known.clone());
@@ -251,6 +260,7 @@ impl Desk {
             thread: self.thread,
             panel: panel.to_owned(),
             at: Some(at),
+            has: None,
         };
         meh_testing::soon(look_at_panel(self.gateway.clone(), caller, asked)).await
     }
@@ -287,6 +297,7 @@ impl Desk {
             thread: self.thread,
             panel: panel.to_owned(),
             at: Some(Value::Null),
+            has: None,
         };
         OnScreen {
             what: Shows::Panel(asked),
@@ -521,6 +532,7 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
             extension: extension.as_str().to_owned(),
             of: PageOf::Account,
             at: None,
+            has: None,
         };
         meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked)).await
     };

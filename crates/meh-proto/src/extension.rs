@@ -48,7 +48,7 @@ pub use notes::{Notes, fits, fits_a_project, has_room, may_note};
 pub use npm::{AtNpm, NpmPackage};
 pub use offered::{OfferedModel, version_in};
 pub use options::{Choice, Options};
-pub use package::Package;
+pub use package::{InHtml, Package};
 pub use page::{Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
@@ -65,11 +65,14 @@ pub use spelling::{ONE_SHAPE, as_written};
 
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
+pub const VIEW: &str = "tools.meh/view.html";
+pub const VIEW_CODE: &str = "tools.meh/view.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
+pub const WORK_TYPES: &str = "tools.meh/work.d.ts";
 pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 16;
+pub const API: u32 = 17;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -92,6 +95,7 @@ pub const SINCE_NPM: u32 = 13;
 const SINCE_COMMANDS_AT_NPM: u32 = 14;
 const SINCE_COMMANDS_AT_GITHUB: u32 = 15;
 const SINCE_OPTIONS: u32 = 16;
+const SINCE_HTML: u32 = 17;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -304,6 +308,13 @@ impl Ours {
         self.scopes.may_show(files)
     }
 
+    pub fn may_have_html(&self) -> Result<(), String> {
+        match self.api < SINCE_HTML {
+            true => Err(needs_api("ui.html and view.html", SINCE_HTML)),
+            false => Ok(()),
+        }
+    }
+
     pub fn may_draw(&self, around: &Around) -> Result<(), String> {
         let is_new = around.search.is_some() || !around.trail.is_empty();
         match is_new && self.api < ONE_SHAPE {
@@ -337,6 +348,7 @@ impl Ours {
             ),
             (self.settings_write(), "settings_writes", SINCE_WRITES),
             (!self.options.is_empty(), "options", SINCE_OPTIONS),
+            (self.scopes.work, "scopes.work", SINCE_HTML),
             (
                 self.page_of_its_account().is_some(),
                 "a page of an account",

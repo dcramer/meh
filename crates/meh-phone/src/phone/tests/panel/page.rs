@@ -540,7 +540,6 @@ fn a_search_finds_every_page_by_either_name() {
     let project = ProjectId::made_at(1);
     let graph = Place {
         name: "Graph".to_owned(),
-        draws: vec!["graph".to_owned()],
         ..page_of("graph", Inside::Project, "a")
     };
     let toys = Place {

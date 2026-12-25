@@ -81,6 +81,7 @@ impl View {
                 let button = button.as_ref().map(in_brackets).unwrap_or_default();
                 lines([title.clone(), text.clone(), button])
             }
+            Self::Html(its) => its.text.clone(),
             Self::Unknown => "Something this version of meh doesn't know".to_owned(),
         }
     }

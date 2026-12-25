@@ -250,6 +250,7 @@ pub async fn click_in_panel(
         thread: asked.thread,
         panel: asked.panel.clone(),
         at: asked.at.clone(),
+        has: asked.has.clone(),
     };
     let (click, its) = (asked.click, receipt_of(&caller, &asked));
     let does = (gateway.clone(), caller.clone(), asked, its.clone());

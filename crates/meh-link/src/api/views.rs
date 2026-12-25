@@ -13,7 +13,7 @@ use meh_proto::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 const LONG: usize = 1024 * 1024;
 const PANELS_IN_ORDER: [&str; 5] = [
@@ -69,8 +69,6 @@ pub struct Place {
     pub from: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub draws: Vec<String>,
 }
 
 impl State {
@@ -115,10 +113,6 @@ impl State {
                 from: self.answers_in(id, kept, inside),
                 opens: match (inside, &ours.panel) {
                     (Inside::Thread, Some(panel)) => panel.opens.iter().cloned().collect(),
-                    _ => vec![],
-                },
-                draws: match (inside, &ours.panel) {
-                    (Inside::Thread, Some(panel)) => panel.draws.clone(),
                     _ => vec![],
                 },
             })
@@ -237,6 +231,8 @@ pub struct LookAtPanel {
         skip_serializing_if = "Option::is_none"
     )]
     pub at: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has: Option<String>,
 }
 
 endpoint!(
@@ -262,6 +258,8 @@ pub struct LookAtPage {
         skip_serializing_if = "Option::is_none"
     )]
     pub at: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has: Option<String>,
 }
 
 endpoint!(
@@ -295,7 +293,57 @@ pub struct Looked {
     pub around: Around,
     pub from: String,
     pub as_of: String,
+    #[serde(
+        default,
+        deserialize_with = "meh_proto::readable::if_known",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub page: Option<Box<InHtml>>,
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InHtml {
+    pub api: u32,
+    pub hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<PageFiles>,
+    pub data: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageFiles {
+    pub html: Arc<str>,
+    pub code: Arc<str>,
+}
+
+impl PageFiles {
+    pub fn hash(&self, api: u32) -> String {
+        let all = Sha256::new().chain_update(json!([api, self.html, self.code]).to_string());
+        hex(all)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "in", rename_all = "snake_case")]
+pub enum PageWithThreads {
+    Thread { thread: ThreadId },
+    Project { project: ProjectId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookAtThread {
+    pub extension: String,
+    pub thread: ThreadId,
+    pub on: PageWithThreads,
+    pub from: String,
+}
+
+endpoint!(
+    LookAtThread: POST "/v2/extensions/{extension}/page/threads/{thread}/look" (extension, thread),
+    Read => Value
+);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -317,6 +365,8 @@ pub struct ClickInPanel {
         skip_serializing_if = "Option::is_none"
     )]
     pub at: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has: Option<String>,
 }
 
 endpoint!(
@@ -365,16 +415,21 @@ pub struct Clicked {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "did", rename_all = "snake_case")]
 pub enum Did {
     Done {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
         thread: Option<ThreadId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         says: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         but: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "typescript", ts(optional, as = "Option<bool>"))]
         nothing: bool,
     },
     Refused {
@@ -480,16 +535,31 @@ mod tests {
     }
 
     #[test]
-    fn a_place_says_what_its_panel_cant_do_without() {
+    fn a_place_never_says_what_an_older_app_would_hide_it_for() {
         let toy = json!({
             "api": 11, "page": {"name": "Toy"},
             "panel": {"name": "Toy", "icon": "box", "draws": ["graph"]},
         });
         let all = state(&[("own:toy", toy)]).views(&BTreeMap::new());
-        let draws: Vec<_> = all.iter().map(|it| (it.inside, it.draws.len())).collect();
-        assert_eq!(draws, [(Inside::Thread, 1), (Inside::Project, 0)]);
-        assert_eq!(json!(all[0])["draws"], json!(["graph"]));
-        assert_eq!(json!(all[1]).get("draws"), None);
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|it| json!(it).get("draws").is_none()));
+        let older: Place = serde_json::from_value(json!({
+            "extension": "graph", "in": "thread", "name": "Graph", "from": "a", "draws": ["graph"],
+        }))
+        .unwrap();
+        assert_eq!(older.extension, "graph");
+    }
+
+    #[test]
+    fn a_page_from_a_newer_meh_leaves_the_view_that_says_so() {
+        let looked =
+            json!({"view": {"view": "nothing", "title": "Update"}, "from": "a", "as_of": "b"});
+        let mut newer = looked.clone();
+        newer["page"] = json!({"wasm": "AGFzbQ"});
+        for says in [looked, newer] {
+            let read: Looked = serde_json::from_value(says).unwrap();
+            assert!(read.page.is_none() && matches!(read.is, Saw::View(_)));
+        }
     }
 
     #[test]
@@ -562,6 +632,7 @@ mod tests {
                 },
                 from: "a".into(),
                 as_of: "b".into(),
+                page: None,
             });
             for did in [
                 Did::DONE,

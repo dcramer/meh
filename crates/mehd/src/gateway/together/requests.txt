@@ -67,6 +67,7 @@ PUT    /v2/extensions/{extension}/destination admin    SendThreadsTo
 PUT    /v2/extensions/{extension}/option admin    TurnOption
 POST   /v2/extensions/{extension}/page/look read     LookAtPage 1 MB
 PUT    /v2/extensions/{extension}/page/pinned operate  PinPage
+POST   /v2/extensions/{extension}/page/threads/{thread}/look read     LookAtThread
 POST   /v2/extensions/{extension}/settings/click admin    ClickInSettings 1 MB
 POST   /v2/extensions/{extension}/settings/look admin    LookAtSettings 1 MB
 POST   /v2/extensions/{extension}/setup admin    SetUpExtension

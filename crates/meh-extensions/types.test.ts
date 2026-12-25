@@ -1,4 +1,4 @@
-import { extension, ui, type Account, type Asks, type Box, type Button, type ClickedThread, type Extension, type Page, type Project, type Row } from "meh";
+import { extension, ui, type Account, type Asks, type Box, type Button, type ClickedThread, type Extension, type Meh, type Page, type Project, type Row } from "meh";
 
 const asks = ui.button("Rename", "renames", { ask: { label: "Name" } });
 const plain: Button = ui.button("Send", "sends", { about: 1 });
@@ -41,6 +41,31 @@ export function mayAsk(ask?: Asks) {
   return ui.buttons(button);
 }
 
+type Data = { only: "running" | "all" };
+const page = ui.html<Data>({ data: { only: "all" }, threads: [{ thread: "a" }, { thread: "b", below: "a" }], text: "Two threads" });
+ui.under({ step: 1 }, page, { trail: [{ label: "All", open: null }] });
+// @ts-expect-error
+ui.html<Data>({ data: { only: "some" } });
+// @ts-expect-error
+ui.column(page);
+// @ts-expect-error
+ui.search({ label: "Find" }, page);
+
+export async function inThePage(meh: Meh<Data>) {
+  meh.draws(({ data, threads, theme }) => meh.keep(theme === "dark" && data.only === "all" ? { at: threads?.items[0]?.thread } : undefined));
+  await meh.open({ at: { only: "running" }, replace: true });
+  await meh.open({ thread: "a" });
+  await meh.open({ link: "https://acme.dev" });
+  // @ts-expect-error
+  await meh.open({ thread: "a", link: "https://acme.dev" });
+  // @ts-expect-error
+  await meh.open({ thread: "a", replace: true });
+  const did = await meh.act("send", { about: 1, confirm: "Send it?" });
+  if (did.did === "refused" || did.did === "may_have_worked") return did.why;
+  const { parts } = await meh.details("a");
+  return parts.map(({ title, steps }) => `${title}: ${steps.length}`);
+}
+
 interface At { file?: string }
 const at: At = { file: "cart.ts" };
 const only: string | undefined = ["high"][0];
@@ -57,3 +82,11 @@ export const drawn = <T>(boxes: Box<T>[]) => ui.graph(boxes);
 ui.button("Go", "goes", { about: () => 1 });
 
 export const saves = (thread: ClickedThread) => thread.save({ files: ["a", "b"] as const, only });
+
+// @ts-expect-error
+export type Hidden = import("meh").Plain;
+// @ts-expect-error
+export type AlsoHidden = import("meh").PartIs;
+// @ts-expect-error
+export type HiddenInATest = import("meh/test").PretendWork;
+export type There = [import("meh").Worked, import("meh").State, import("meh/test").PretendThread];

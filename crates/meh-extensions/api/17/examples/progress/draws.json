@@ -1,0 +1,110 @@
+[
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Cart page",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Docs",
+            "parent": "00000000010000000000000001",
+            "state": "quiet"
+          }
+        ]
+      }
+    },
+    "gives": {
+      "view": "html",
+      "data": {
+        "only": "all"
+      },
+      "threads": [
+        {
+          "thread": "00000000020000000000000002"
+        },
+        {
+          "thread": "00000000030000000000000003"
+        }
+      ],
+      "text": "Cart page: working\nDocs: quiet"
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Cart page",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Docs",
+            "parent": "00000000010000000000000001",
+            "state": "quiet"
+          }
+        ]
+      }
+    },
+    "at": {
+      "only": "working"
+    },
+    "gives": {
+      "view": "html",
+      "data": {
+        "only": "working"
+      },
+      "threads": [
+        {
+          "thread": "00000000020000000000000002"
+        }
+      ],
+      "text": "Cart page: working"
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Cart page",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Docs",
+            "parent": "00000000010000000000000001",
+            "state": "quiet"
+          }
+        ]
+      }
+    },
+    "at": "asks",
+    "about": "Cart page",
+    "gives": {
+      "sent": [
+        "Ask the subthread \"Cart page\" how far it is, and what's left."
+      ],
+      "started": [],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": []
+    }
+  }
+]

@@ -22,7 +22,8 @@
                     "properties": {
                       "up": false,
                       "trail": false,
-                      "search": false
+                      "search": false,
+                      "data": false
                     }
                   }
                 ]
@@ -455,6 +456,23 @@
             "view",
             "title"
           ]
+        },
+        {
+          "required": [
+            "view"
+          ],
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "const": "html"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/Html"
+            }
+          ]
         }
       ]
     },
@@ -775,6 +793,46 @@
         "says"
       ],
       "additionalProperties": false
+    },
+    "WorkOf": {
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": "string"
+        },
+        "below": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "thread"
+      ],
+      "additionalProperties": false
+    },
+    "Html": {
+      "type": "object",
+      "properties": {
+        "data": true,
+        "threads": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/WorkOf"
+          }
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      },
+      "required": [
+        "data"
+      ]
     },
     "Around": {
       "type": "object",

@@ -33,6 +33,7 @@ pub enum Kind {
     ExpiringThreads,
     TurnedOff,
     Push,
+    Trails,
     Unknown,
 }
 
@@ -68,6 +69,7 @@ impl Kind {
             Self::ExpiringThreads => "expiring_threads",
             Self::TurnedOff => "turned_off",
             Self::Push => "push",
+            Self::Trails => "trails",
             Self::Unknown => "",
         }
     }

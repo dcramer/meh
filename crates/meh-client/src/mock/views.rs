@@ -70,6 +70,7 @@ fn looked(view: View, around: Around, from: String) -> Looked {
         around,
         from,
         as_of: String::new(),
+        page: None,
     }
 }
 
@@ -141,6 +142,7 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel) -> Looked {
         around,
         from: its.map(|its| its.from.clone()).unwrap_or_default(),
         as_of: String::new(),
+        page: None,
     }
 }
 

@@ -5,7 +5,9 @@ use crate::{
         pretend::{Effects, Host, Pretend},
     },
 };
-use meh_proto::extension::{API, CODE, MANIFEST, Package, SERVERS, Server, TEST};
+use meh_proto::extension::{
+    API, CODE, InHtml, MANIFEST, Package, SERVERS, Server, TEST, VIEW, VIEW_CODE,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -47,6 +49,8 @@ pub fn package(folder: &Path) -> Package {
     let read = |file: &str| fs::read_to_string(folder.join(file)).unwrap();
     let code = folder.join(CODE).exists().then(|| read(CODE));
     let mut package = Package::new(read(MANIFEST), code.unwrap_or_default());
+    let view = |file: &str| folder.join(file).exists().then(|| read(file).into());
+    package.view = InHtml::of(view(VIEW), view(VIEW_CODE)).unwrap();
     if folder.join(SERVERS).exists() {
         let servers = read(SERVERS);
         let program = Server::read(&servers).unwrap().program();

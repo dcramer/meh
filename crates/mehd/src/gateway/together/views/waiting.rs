@@ -1,7 +1,10 @@
 use super::{given::now, looking::is_mehs_own};
 use crate::gateway::{
     Gateway, Result,
-    components::views::{self, RestsOn, Watch},
+    components::{
+        threads,
+        views::{self, RestsOn, Watch},
+    },
     shared::{
         access::Caller,
         account::refused,
@@ -19,7 +22,10 @@ use meh_proto::{folder::Watched, id::ThreadId};
 use std::{future::pending, sync::Arc, time::Duration};
 use tokio::{
     select,
-    sync::broadcast::{Receiver, error::RecvError},
+    sync::{
+        broadcast::{Receiver, error::RecvError},
+        watch,
+    },
     task::JoinSet,
     time::{Instant, sleep, sleep_until},
 };
@@ -89,7 +95,7 @@ async fn watches(gateway: Gateway, thread: ThreadId, watched: Vec<Watched>) {
     }
 }
 
-fn watch(gateway: &Gateway, what: &What, was: &RestsOn) -> Option<Arc<Watch>> {
+fn watches_its_files(gateway: &Gateway, what: &What, was: &RestsOn) -> Option<Arc<Watch>> {
     let thread = thread_of(what).filter(|_| !was.watched.is_empty())?;
     Some(gateway.with(|core| {
         let mut view = core.view();
@@ -109,6 +115,12 @@ async fn hears(news: &mut Receiver<Heard>) {
     }
     sleep(SETTLES_FOR).await;
     *news = news.resubscribe();
+}
+
+async fn one_comes(trails: &mut watch::Receiver<()>, wanted: bool) {
+    if !wanted || trails.changed().await.is_err() {
+        pending::<()>().await;
+    }
 }
 
 async fn one_ends(all: &[Waits]) {
@@ -136,11 +148,12 @@ pub async fn wait_for_views(
     }
     let start = Instant::now();
     let mut news = gateway.with(|core| core.view().hear());
+    let mut trails = gateway.with(|core| core.view().mine::<threads::State>().trails.come());
     let all = asked.views.into_iter().map(|on_screen| {
         let was = gateway.with(|core| views::rests_on(&core.view(), &on_screen.as_of));
         let files = was
             .as_ref()
-            .and_then(|was| watch(&gateway, &on_screen.what, was));
+            .and_then(|was| watches_its_files(&gateway, &on_screen.what, was));
         Waits {
             what: on_screen.what,
             was,
@@ -148,6 +161,8 @@ pub async fn wait_for_views(
         }
     });
     let all: Vec<_> = all.collect();
+    let shows_threads = |its: &Waits| its.was.as_ref().is_some_and(|was| was.threads.is_some());
+    let shows_threads = all.iter().any(shows_threads);
     loop {
         let is_over = start.elapsed() >= ANSWERS_WITHIN;
         let has_worked = start.elapsed() >= WHILE_IT_WORKS;
@@ -170,6 +185,7 @@ pub async fn wait_for_views(
             () = sleep_until(start + next) => {}
             () = hears(&mut news) => {}
             () = one_ends(&all) => {}
+            () = one_comes(&mut trails, shows_threads) => {}
         }
     }
 }

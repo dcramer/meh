@@ -1,6 +1,6 @@
 use super::{
-    Kept, MANIFEST, Ours, Program, SERVERS, SINCE_ACCOUNTS, Server, Service, is_name, needs_api,
-    ours_in, program::is_file,
+    Kept, MANIFEST, Ours, Program, SERVERS, SINCE_ACCOUNTS, Server, Service, VIEW, VIEW_CODE,
+    is_name, needs_api, ours_in, program::is_file,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -17,7 +17,31 @@ pub struct Package {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub files: BTreeMap<String, Arc<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<InHtml>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InHtml {
+    pub html: Arc<str>,
+    pub code: Arc<str>,
+}
+
+impl InHtml {
+    pub fn of(html: Option<Arc<str>>, code: Option<Arc<str>>) -> Result<Option<Self>, String> {
+        let lacks = |file: &str, other: &str| Err(format!("{other} needs {file} beside it"));
+        match (html, code) {
+            (Some(html), Some(code)) => Ok(Some(Self { html, code })),
+            (None, None) => Ok(None),
+            (Some(_), None) => lacks(VIEW_CODE, VIEW),
+            (None, Some(_)) => lacks(VIEW, VIEW_CODE),
+        }
+    }
+
+    pub fn files(&self) -> [(&'static str, &Arc<str>); 2] {
+        [(VIEW, &self.html), (VIEW_CODE, &self.code)]
+    }
 }
 
 fn is_in(path: &str, file_or_folder: &str) -> bool {
@@ -33,6 +57,7 @@ impl Package {
             manifest: manifest.into(),
             code: code.into(),
             files: BTreeMap::new(),
+            view: None,
             release: None,
         }
     }
@@ -68,6 +93,9 @@ impl Package {
         let has_service = self.service()?.is_some();
         if has_service && ours.api < SINCE_ACCOUNTS {
             return Err(needs_api("servers at an address", SINCE_ACCOUNTS));
+        }
+        if self.view.is_some() {
+            ours.may_have_html()?;
         }
         Ok(ours)
     }
@@ -112,13 +140,16 @@ impl Package {
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
-        (&self.manifest, &self.code, &self.files) == (&other.manifest, &other.code, &other.files)
+        (&self.manifest, &self.code, &self.files, &self.view)
+            == (&other.manifest, &other.code, &other.files, &other.view)
     }
 
     pub fn fits(&self) -> bool {
         let files = self.files.iter();
         let files: usize = files.map(|(path, text)| path.len() + text.len()).sum();
-        self.manifest.len() + self.code.len() + files <= Self::LARGEST
+        let view = self.view.as_ref();
+        let view = view.map_or(0, |its| its.html.len() + its.code.len());
+        self.manifest.len() + self.code.len() + files + view <= Self::LARGEST
     }
 
     fn has(&self, file_or_folder: &str) -> bool {
@@ -167,7 +198,7 @@ impl Package {
             all.update((text.len() as u64).to_le_bytes());
             all.update(text);
         };
-        if self.files.is_empty() {
+        if self.files.is_empty() && self.view.is_none() {
             part(&self.manifest);
             all.update(&*self.code);
         } else {
@@ -179,6 +210,9 @@ impl Package {
                 part(path);
                 part(text);
             });
+            if let Some(InHtml { html, code }) = &self.view {
+                [VIEW, html, code].into_iter().for_each(part);
+            }
         }
         all.finalize().iter().fold(String::new(), |mut mark, byte| {
             let _ = write!(mark, "{byte:02x}");
@@ -219,6 +253,48 @@ mod tests {
         ];
         let different: std::collections::BTreeSet<_> = all.iter().collect();
         assert_eq!(different.len(), all.len());
+    }
+
+    #[test]
+    fn a_view_counts_like_any_other_file_and_isnt_one_that_a_program_has() {
+        let view = |html: &str, code: &str| {
+            let view = InHtml::of(Some(html.into()), Some(code.into())).unwrap();
+            let manifest = json!({"extensions": {"tools.meh": {"api": 17, "name": "Toy"}}});
+            Package {
+                view,
+                ..Package::new(manifest.to_string(), "")
+            }
+        };
+        let its = view("<p>", "1");
+        assert_eq!((its.is_all_known(), its.unpacked()), (Ok(()), Ok(vec![])));
+        let mut as_files = its.clone();
+        let files = its.view.as_ref().unwrap().files();
+        let files = files.map(|(path, text)| (path.to_owned(), text.clone()));
+        (as_files.view, as_files.files) = (None, files.into());
+        let without = view("", "");
+        let all = [
+            &its,
+            &view("<p>", "2"),
+            &view("<p", ">1"),
+            &as_files,
+            &without,
+        ];
+        let marks: BTreeSet<_> = all.iter().map(|its| its.mark()).collect();
+        assert_eq!(marks.len(), all.len());
+        assert!(!its.is_same(&without));
+        assert!(!view(&"x".repeat(Package::LARGEST), "").fits());
+
+        let mut older = its;
+        let ours = json!({"extensions": {"tools.meh": {"api": 16, "name": "Toy"}}});
+        older.manifest = ours.to_string().into();
+        let why = older.is_all_known().unwrap_err();
+        assert!(why.contains("\"api\": 17"), "{why}");
+        for (html, code, lacks) in [
+            (Some("".into()), None, VIEW_CODE),
+            (None, Some("".into()), VIEW),
+        ] {
+            assert!(InHtml::of(html, code).unwrap_err().contains(lacks));
+        }
     }
 
     #[test]

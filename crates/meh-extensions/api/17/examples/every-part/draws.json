@@ -1,0 +1,2053 @@
+[
+  {
+    "call": "glance",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "gives": {
+      "says": "Changed",
+      "more": "2 files",
+      "counts": [
+        303,
+        2
+      ],
+      "badge": 2,
+      "failed": true
+    }
+  },
+  {
+    "call": "glance",
+    "given": {
+      "thread": {
+        "changes": []
+      }
+    },
+    "gives": null
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "gives": {
+      "view": "rows",
+      "rows": [
+        {
+          "icon": null,
+          "title": "Words",
+          "mono": false,
+          "detail": "",
+          "counts": null,
+          "body": null,
+          "indent": 0,
+          "open": {
+            "at": "words"
+          },
+          "buttons": []
+        },
+        {
+          "icon": null,
+          "title": "Lists",
+          "mono": false,
+          "detail": "",
+          "counts": null,
+          "body": null,
+          "indent": 0,
+          "open": {
+            "at": "lists"
+          },
+          "buttons": []
+        },
+        {
+          "icon": null,
+          "title": "What it knows",
+          "mono": false,
+          "detail": "",
+          "counts": null,
+          "body": null,
+          "indent": 0,
+          "open": {
+            "at": "knows"
+          },
+          "buttons": []
+        },
+        {
+          "icon": null,
+          "title": "HTML",
+          "mono": false,
+          "detail": "",
+          "counts": null,
+          "body": null,
+          "indent": 0,
+          "open": {
+            "at": "html"
+          },
+          "buttons": []
+        },
+        {
+          "icon": null,
+          "title": "src/cart.ts",
+          "mono": false,
+          "detail": "",
+          "counts": null,
+          "body": null,
+          "indent": 0,
+          "open": {
+            "diff": "src/cart.ts"
+          },
+          "buttons": []
+        },
+        {
+          "icon": null,
+          "title": "src/api.ts",
+          "mono": false,
+          "detail": "",
+          "counts": null,
+          "body": null,
+          "indent": 0,
+          "open": {
+            "diff": "src/api.ts"
+          },
+          "buttons": []
+        }
+      ]
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "changes": []
+      }
+    },
+    "gives": {
+      "view": "nothing",
+      "title": "Nothing changed",
+      "text": "It shows what a thread did."
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": {
+      "at": "words"
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "heading",
+          "text": "Words"
+        },
+        {
+          "view": "text",
+          "text": "Plain words"
+        },
+        {
+          "view": "markdown",
+          "text": "**Bold**  words"
+        },
+        {
+          "view": "text",
+          "text": "Only what's shown"
+        },
+        {
+          "view": "facts",
+          "rows": [
+            [
+              "Branch",
+              "main"
+            ],
+            [
+              "Tests",
+              "12"
+            ]
+          ]
+        },
+        {
+          "view": "pick",
+          "label": "Days",
+          "choices": [
+            {
+              "label": "A week",
+              "value": 7
+            },
+            {
+              "label": "A month",
+              "value": 30
+            }
+          ],
+          "chosen": 7
+        },
+        {
+          "view": "pick",
+          "label": "Keep for",
+          "choices": [
+            {
+              "label": "A week",
+              "value": 7
+            },
+            {
+              "label": "A month",
+              "value": 30
+            }
+          ],
+          "does": "picks",
+          "none": "Off",
+          "create": {
+            "label": "New one",
+            "value": 0
+          },
+          "detail": "For how long"
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "Send it",
+              "action": {
+                "does": "sends",
+                "about": "cart.ts"
+              },
+              "primary": true,
+              "confirm": "Send it now?"
+            },
+            {
+              "label": "Rename it",
+              "action": {
+                "does": "renames",
+                "about": "cart.ts"
+              },
+              "primary": false,
+              "ask": {
+                "label": "Name",
+                "initial": "cart"
+              }
+            },
+            {
+              "label": "Read more",
+              "link": "https://acme.dev/more",
+              "primary": false
+            }
+          ]
+        }
+      ],
+      "trail": [
+        {
+          "label": "Start",
+          "open": null
+        },
+        {
+          "label": "Words"
+        }
+      ],
+      "search": {
+        "label": "Find a word",
+        "typed": "",
+        "open": {
+          "at": "words"
+        }
+      }
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": {
+      "at": "words",
+      "typed": "cart"
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "heading",
+          "text": "Words"
+        },
+        {
+          "view": "text",
+          "text": "Plain words"
+        },
+        {
+          "view": "quiet",
+          "text": "Looking for cart"
+        },
+        {
+          "view": "markdown",
+          "text": "**Bold**  words"
+        },
+        {
+          "view": "text",
+          "text": "Only what's shown"
+        },
+        {
+          "view": "facts",
+          "rows": [
+            [
+              "Branch",
+              "main"
+            ],
+            [
+              "Tests",
+              "12"
+            ]
+          ]
+        },
+        {
+          "view": "pick",
+          "label": "Days",
+          "choices": [
+            {
+              "label": "A week",
+              "value": 7
+            },
+            {
+              "label": "A month",
+              "value": 30
+            }
+          ],
+          "chosen": 7
+        },
+        {
+          "view": "pick",
+          "label": "Keep for",
+          "choices": [
+            {
+              "label": "A week",
+              "value": 7
+            },
+            {
+              "label": "A month",
+              "value": 30
+            }
+          ],
+          "does": "picks",
+          "none": "Off",
+          "create": {
+            "label": "New one",
+            "value": 0
+          },
+          "detail": "For how long"
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "Send it",
+              "action": {
+                "does": "sends",
+                "about": "cart.ts"
+              },
+              "primary": true,
+              "confirm": "Send it now?"
+            },
+            {
+              "label": "Rename it",
+              "action": {
+                "does": "renames",
+                "about": "cart.ts"
+              },
+              "primary": false,
+              "ask": {
+                "label": "Name",
+                "initial": "cart"
+              }
+            },
+            {
+              "label": "Read more",
+              "link": "https://acme.dev/more",
+              "primary": false
+            }
+          ]
+        }
+      ],
+      "trail": [
+        {
+          "label": "Start",
+          "open": null
+        },
+        {
+          "label": "Words"
+        }
+      ],
+      "search": {
+        "label": "Find a word",
+        "typed": "cart",
+        "open": {
+          "at": "words"
+        }
+      }
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": {
+      "at": "lists"
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "rows",
+          "rows": [
+            {
+              "icon": "folder",
+              "title": "folder",
+              "mono": false,
+              "detail": "",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "buttons": []
+            },
+            {
+              "icon": "file",
+              "title": "file",
+              "mono": false,
+              "detail": "",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "buttons": []
+            },
+            {
+              "icon": "passed",
+              "title": "passed",
+              "mono": false,
+              "detail": "",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "buttons": []
+            },
+            {
+              "icon": "failed",
+              "title": "failed",
+              "mono": false,
+              "detail": "",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "buttons": []
+            },
+            {
+              "icon": "running",
+              "title": "running",
+              "mono": false,
+              "detail": "",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "buttons": []
+            },
+            {
+              "icon": "skipped",
+              "title": "skipped",
+              "mono": false,
+              "detail": "",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "buttons": []
+            },
+            {
+              "icon": "person",
+              "title": "person",
+              "mono": false,
+              "detail": "",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "buttons": []
+            },
+            {
+              "icon": null,
+              "title": "cart.ts",
+              "mono": true,
+              "detail": "edited",
+              "counts": [
+                3,
+                1
+              ],
+              "body": "Two of its lines are long",
+              "indent": 1,
+              "open": {
+                "file": "src/cart.ts",
+                "line": 2
+              },
+              "trend": [
+                {
+                  "value": 1.5,
+                  "says": "1.5 s"
+                },
+                {
+                  "value": null,
+                  "says": "Nothing"
+                }
+              ],
+              "says": "$12",
+              "buttons": [
+                {
+                  "label": "Send it",
+                  "action": {
+                    "does": "sends",
+                    "about": "cart.ts"
+                  },
+                  "primary": false
+                }
+              ]
+            },
+            {
+              "icon": null,
+              "title": "A thread elsewhere",
+              "mono": false,
+              "detail": "",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "thread": "t_1",
+              "buttons": []
+            }
+          ],
+          "find": "Filter"
+        },
+        {
+          "view": "meter",
+          "label": "Covered",
+          "percent": 81.4
+        },
+        {
+          "view": "shares",
+          "shares": [
+            {
+              "label": "Commands",
+              "value": 3.0,
+              "says": "3 h"
+            },
+            {
+              "label": "Thinking",
+              "value": 1.5,
+              "says": "1.5 h"
+            }
+          ]
+        },
+        {
+          "view": "table",
+          "head": [
+            "Page",
+            "Time"
+          ],
+          "rows": [
+            [
+              "/",
+              "1.2 s"
+            ],
+            [
+              "/cart",
+              "0.4 s"
+            ]
+          ]
+        },
+        {
+          "view": "graph",
+          "boxes": [
+            {
+              "id": "docs",
+              "title": "Docs",
+              "detail": "3 pages",
+              "open": {
+                "at": "words"
+              }
+            },
+            {
+              "id": "api",
+              "below": "docs",
+              "title": "API",
+              "detail": ""
+            },
+            {
+              "thread": "00000000010000000000000001",
+              "below": "docs",
+              "title": "",
+              "detail": "On its own"
+            }
+          ]
+        }
+      ],
+      "up": {
+        "at": "words"
+      }
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {}
+    },
+    "at": {
+      "at": "nothing"
+    },
+    "gives": {
+      "view": "nothing",
+      "title": "Nothing here",
+      "text": ""
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": {
+      "at": "knows"
+    },
+    "gives": {
+      "view": "facts",
+      "rows": [
+        [
+          "ID",
+          "00000000010000000000000001"
+        ],
+        [
+          "Title",
+          "Make the cart faster"
+        ],
+        [
+          "Project",
+          "shop"
+        ],
+        [
+          "Chat",
+          "false"
+        ],
+        [
+          "Pull request",
+          "#7 open https://github.com/acme/shop/pull/7"
+        ],
+        [
+          "GitHub",
+          "acme/shop"
+        ],
+        [
+          "Saved",
+          "{\"cart.ts\":\"basket\"}"
+        ],
+        [
+          "For the project",
+          "[1,2]"
+        ],
+        [
+          "Branch",
+          "faster-cart"
+        ],
+        [
+          "In src",
+          "api/, cart.ts"
+        ],
+        [
+          "Is a file",
+          "true"
+        ],
+        [
+          "Found",
+          "src/cart.ts"
+        ],
+        [
+          "Below",
+          "Write tests: Working, true, Fix them: Needs you, false"
+        ],
+        [
+          "Big",
+          "It's too big"
+        ],
+        [
+          "Picture",
+          "It isn't text"
+        ],
+        [
+          "Gone",
+          "It isn't there"
+        ]
+      ]
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": {
+      "file": "src/cart.ts",
+      "line": 1
+    },
+    "gives": {
+      "view": "code",
+      "path": "src/cart.ts",
+      "text": "const a = 1;\n",
+      "line": 1,
+      "saves": true
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": {
+      "file": "logo.png"
+    },
+    "gives": {
+      "view": "file",
+      "path": "logo.png"
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": {
+      "diff": "src/cart.ts"
+    },
+    "gives": {
+      "view": "diff",
+      "path": "src/cart.ts",
+      "text": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": {
+      "file": "gone.ts"
+    },
+    "gives": "gone.ts isn't there"
+  },
+  {
+    "call": "draws",
+    "given": {
+      "project": {
+        "name": "shop",
+        "threads": [
+          {
+            "id": "00000000010000000000000001",
+            "title": "Make the cart faster",
+            "state": "unread"
+          },
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          },
+          {
+            "id": "00000000040000000000000000",
+            "title": "failed",
+            "state": "failed"
+          },
+          {
+            "id": "00000000040000000000000001",
+            "title": "later",
+            "state": "later"
+          },
+          {
+            "id": "00000000040000000000000002",
+            "title": "quiet",
+            "state": "quiet"
+          }
+        ]
+      }
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "rows",
+          "rows": [
+            {
+              "icon": null,
+              "title": "Make the cart faster",
+              "mono": false,
+              "detail": "Unread",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": {
+                "title": "Make the cart faster"
+              },
+              "buttons": []
+            },
+            {
+              "icon": null,
+              "title": "Write tests",
+              "mono": false,
+              "detail": "Working",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": {
+                "title": "Write tests"
+              },
+              "buttons": []
+            },
+            {
+              "icon": null,
+              "title": "Fix them",
+              "mono": false,
+              "detail": "Needs you",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": {
+                "title": "Fix them"
+              },
+              "buttons": []
+            },
+            {
+              "icon": null,
+              "title": "failed",
+              "mono": false,
+              "detail": "Failed",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": {
+                "title": "failed"
+              },
+              "buttons": []
+            },
+            {
+              "icon": null,
+              "title": "later",
+              "mono": false,
+              "detail": "Later",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": {
+                "title": "later"
+              },
+              "buttons": []
+            },
+            {
+              "icon": null,
+              "title": "quiet",
+              "mono": false,
+              "detail": "Quiet",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": {
+                "title": "quiet"
+              },
+              "buttons": []
+            }
+          ]
+        },
+        {
+          "view": "graph",
+          "boxes": [
+            {
+              "thread": "00000000010000000000000001",
+              "title": "",
+              "detail": ""
+            },
+            {
+              "thread": "00000000020000000000000002",
+              "below": "00000000010000000000000001",
+              "title": "",
+              "detail": ""
+            },
+            {
+              "thread": "00000000030000000000000003",
+              "below": "00000000020000000000000002",
+              "title": "",
+              "detail": ""
+            },
+            {
+              "thread": "00000000040000000000000000",
+              "title": "",
+              "detail": ""
+            },
+            {
+              "thread": "00000000040000000000000001",
+              "title": "",
+              "detail": ""
+            },
+            {
+              "thread": "00000000040000000000000002",
+              "title": "",
+              "detail": ""
+            }
+          ]
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "Read more",
+              "link": "https://acme.dev/more",
+              "primary": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "project": {
+        "name": "shop",
+        "threads": [
+          {
+            "id": "00000000010000000000000001",
+            "title": "Make the cart faster",
+            "state": "unread"
+          },
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          },
+          {
+            "id": "00000000040000000000000000",
+            "title": "failed",
+            "state": "failed"
+          },
+          {
+            "id": "00000000040000000000000001",
+            "title": "later",
+            "state": "later"
+          },
+          {
+            "id": "00000000040000000000000002",
+            "title": "quiet",
+            "state": "quiet"
+          }
+        ]
+      }
+    },
+    "at": {
+      "title": "unread"
+    },
+    "gives": {
+      "view": "text",
+      "text": "shop string: {\"title\":\"unread\"}"
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": "sends",
+    "about": "cart.ts",
+    "gives": {
+      "sent": [
+        "Look at cart.ts"
+      ],
+      "started": [],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": []
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": "renames",
+    "about": {
+      "text": "basket",
+      "about": "cart.ts"
+    },
+    "gives": {
+      "sent": [],
+      "started": [],
+      "saved": [
+        {
+          "cart.ts": "basket"
+        }
+      ],
+      "saved_for_project": [
+        {
+          "last": "basket"
+        }
+      ],
+      "posted": [],
+      "sends_threads_to": []
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": "picks",
+    "about": {
+      "label": "A week",
+      "value": 7
+    },
+    "gives": {
+      "sent": [],
+      "started": [
+        {
+          "title": "A week",
+          "text": "Keep it for 7 days",
+          "save": 7
+        }
+      ],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": []
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": "picks",
+    "gives": {
+      "sent": [],
+      "started": [],
+      "saved": [
+        null
+      ],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": []
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": "fails",
+    "gives": "There's nothing to do"
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "id": "00000000010000000000000001",
+        "title": "Make the cart faster",
+        "project": "shop",
+        "pull_request": {
+          "number": 7,
+          "url": "https://github.com/acme/shop/pull/7",
+          "state": "open"
+        },
+        "github": {
+          "repository": "acme/shop"
+        },
+        "saved": {
+          "cart.ts": "basket"
+        },
+        "saved_for_project": [
+          1,
+          2
+        ],
+        "branch": "faster-cart",
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+        },
+        "files": {
+          "src/cart.ts": "const a = 1;\n",
+          "src/api/index.ts": "",
+          "big.log": {
+            "too_big": true
+          },
+          "logo.png": {
+            "not_text": true
+          },
+          "gone.ts": null
+        },
+        "subthreads": [
+          {
+            "id": "00000000020000000000000002",
+            "title": "Write tests",
+            "parent": "00000000010000000000000001",
+            "state": "working"
+          },
+          {
+            "id": "00000000030000000000000003",
+            "title": "Fix them",
+            "parent": "00000000020000000000000002",
+            "state": "needs_you"
+          }
+        ]
+      }
+    },
+    "at": {
+      "at": "html"
+    },
+    "gives": {
+      "view": "html",
+      "data": {
+        "title": "Make the cart faster"
+      },
+      "threads": [
+        {
+          "thread": "00000000010000000000000001"
+        },
+        {
+          "thread": "00000000020000000000000002",
+          "below": "00000000010000000000000001"
+        },
+        {
+          "thread": "00000000030000000000000003",
+          "below": "00000000020000000000000002"
+        }
+      ],
+      "text": "Make the cart faster, with its subthreads"
+    }
+  }
+]

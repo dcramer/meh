@@ -35,7 +35,7 @@ export async function serve({ port = 0 } = {}) {
   const page = await readFile(here("../dist/conversation.html"), "utf8");
   const [beforeShown, viewer] = await Promise.all([bundleShown(), readFile(here("../dist/model.html"), "utf8")]);
   const guide = await readFile(here("../../site/src/content/docs/docs/extensions/building.mdx"), "utf8");
-  const fromTheGuide = guide.split("```html\n")[1]!.split("```")[0]!;
+  const fromTheGuide = guide.split("```html\n").find((it) => it.startsWith("<!doctype html>"))!.split("```")[0]!;
   const host = await esbuild.build({ entryPoints: [here("host.ts")], bundle: true, write: false, format: "esm" });
   const bench = await esbuild.build({ entryPoints: [here("bench.ts")], bundle: true, write: false, format: "esm" });
   let told: (measured: string) => void;

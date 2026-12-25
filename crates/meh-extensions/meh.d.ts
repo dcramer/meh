@@ -121,11 +121,13 @@ declare module "meh" {
   export type Search = { label: string; typed?: string; open?: { readonly [key: string]: Plain | undefined } };
 
   type Some<T> = T | false | "" | null | undefined;
-  type Inside = View & { readonly up?: undefined; readonly search?: undefined };
+  type Inside = View & { readonly up?: undefined; readonly search?: undefined; readonly data?: undefined };
+  type InHtml = View & { readonly data: Plain };
+  export type WorkOf = { thread: string; below?: string };
   type Columns<Head extends readonly string[]> = number extends Head["length"] ? Head : Head["length"] extends 2 | 3 | 4 | 5 ? Head : "a table has 2 to 5 columns";
   export const ui: {
     under(up: Plain, view: View, more?: { trail?: Step[] }): Around;
-    search(it: Search, view: View): Around;
+    search(it: Search, view: View & { readonly data?: undefined }): Around;
     column(...children: Some<Inside>[]): View;
     heading(text: string): View;
     text(text: string): View;
@@ -134,6 +136,7 @@ declare module "meh" {
     facts(facts: Record<string, string>): View;
     rows<At>(rows: Row<At>[], more?: { find?: string }): View;
     graph<At>(boxes: Box<At>[]): View;
+    html<Data extends Plain>(it: { data: Data; threads?: WorkOf[]; text?: string }): InHtml;
     diff(path: string, text: string): View;
     code(path: string, text: string, more?: { line?: number; saves?: boolean }): View;
     file(path: string): View;
@@ -147,10 +150,29 @@ declare module "meh" {
     button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: Asks }): AskingButton;
     link(label: string, url: string): Button;
   };
+
+  export type Shown<Data = Json> = { readonly at?: Json; readonly data: Data; readonly theme: "dark" | "light"; readonly threads?: Worked };
+  type Opens =
+    | { at: Plain; replace?: boolean; thread?: undefined; link?: undefined }
+    | { thread: string; at?: undefined; replace?: undefined; link?: undefined }
+    | { link: string; at?: undefined; replace?: undefined; thread?: undefined };
+  export interface Meh<Data = Json> {
+    draws(fn: (now: Shown<Data>) => void): void;
+    open(it: Opens): Promise<void>;
+    act(does: string, more?: { about?: Plain; confirm?: string }): Promise<Did>;
+    details(thread: string): Promise<Details>;
+    keep(value: Plain | undefined): void;
+    readonly kept: Json | undefined;
+  }
+  export type Color = "--meh-background" | "--meh-raised" | "--meh-raised-more" | "--meh-line" | "--meh-text" | "--meh-quiet" | "--meh-focus" | "--meh-needs-you" | "--meh-failed" | "--meh-news" | "--meh-added" | "--meh-removed" | "--meh-red" | "--meh-green" | "--meh-yellow" | "--meh-blue" | "--meh-magenta" | "--meh-cyan";
+  export type Font = "--meh-font" | "--meh-mono";
+  export {};
 }
 
 declare module "meh/test" {
-  import type { Change, Choice, Destination, Glance, Json, Listed, PullRequest } from "meh";
+  import type { Change, Choice, Destination, Details, Glance, Json, Listed, PullRequest, Work } from "meh";
+
+  type PretendWork = Partial<Work> & { thread: string; details?: Partial<Details> };
 
   export type PretendThread = {
     id?: string;
@@ -166,8 +188,9 @@ declare module "meh/test" {
     diffs?: Record<string, string>;
     files?: Record<string, string | { too_big: true } | { not_text: true } | null>;
     subthreads?: Listed[];
+    work?: PretendWork[];
   };
-  export type PretendProject = { id?: string; name?: string; threads?: Listed[] };
+  export type PretendProject = { id?: string; name?: string; threads?: Listed[]; work?: PretendWork[] };
   export type Answer = { status?: number; json?: unknown };
   export type PretendAccount = {
     signed_in?: boolean;
@@ -209,7 +232,8 @@ declare module "meh/test" {
     glance(given: OfThread): Promise<Glance | undefined>;
   };
 
-  export type Samples = { panel?: OfThread; page?: OfProject | OfAccount; settings?: OfAccount };
+  type Sample<Of> = Of & { taps?: string[] };
+  export type Samples = { panel?: Sample<OfThread>; page?: Sample<OfProject | OfAccount>; settings?: OfAccount };
 
   export function test(name: string, run: () => Promise<void> | void): void;
 
@@ -221,4 +245,5 @@ declare module "meh/test" {
     match(text: string, wanted: RegExp, message?: Message): void;
     rejects(run: Promise<unknown> | (() => Promise<unknown>), wanted?: RegExp | Function | object | Error | string, message?: Message): Promise<void>;
   };
+  export {};
 }

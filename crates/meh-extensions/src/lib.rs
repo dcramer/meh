@@ -6,15 +6,17 @@ mod together;
 mod wall;
 
 pub use kit::{Kit, Part, Ran, Sample, report::checks};
+use meh_link::api::views::PageFiles;
 use meh_proto::{
     event::PullRequest,
     extension::{
-        self, API, Brings, Notes, Ours, Package, Program, Service, is_experimental, ours_in,
+        self, API, Brings, InHtml, Notes, Ours, Package, Program, Service, VIEW, VIEW_CODE,
+        is_experimental, ours_in,
     },
     folder::Look,
     id::{ProjectId, ThreadId},
     thread::State,
-    ui::{Around, Search, View},
+    ui::{Around, Html, Search, View},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -23,7 +25,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use strip::MAIN;
+use strip::{MAIN, PAGE};
 use together::together;
 pub use wall::LONGEST_OF_ALL;
 use wall::{Budget, Now, Ready, Wall};
@@ -357,6 +359,7 @@ pub struct Extension {
     pub is_experimental: bool,
     pub is_tried: bool,
     code: String,
+    html: Option<InHtml>,
     ready: Option<Ready>,
     wall: Behind,
     settings_wall: Behind,
@@ -382,6 +385,7 @@ impl Extension {
             is_experimental: is_experimental(&package.manifest),
             is_tried: false,
             code: strip::without_types(&package.code, MAIN)?,
+            html: package.view.clone(),
             ready: None,
             wall: Behind::default(),
             settings_wall: Behind::default(),
@@ -436,10 +440,22 @@ impl Extension {
 
     pub fn tried(package: &Package) -> Result<Self, String> {
         package.can_be_yours()?;
+        let it = Self::own(package)?;
+        it.page_files()?;
         Ok(Self {
             is_tried: true,
-            ..Self::own(package)?
+            ..it
         })
+    }
+
+    pub fn page_files(&self) -> Result<Option<PageFiles>, String> {
+        let Some(InHtml { html, code }) = &self.html else {
+            return Ok(None);
+        };
+        Ok(Some(PageFiles {
+            html: html.clone(),
+            code: strip::without_types(code, PAGE)?.into(),
+        }))
     }
 
     pub fn has_each_part(&self) -> Result<(), String> {
@@ -673,10 +689,43 @@ impl Extension {
         if is_page && drawn.view.has_actions() {
             return Err("a page can't have buttons with an action, only a panel can".to_owned());
         }
+        if let Some(its) = drawn.view.html() {
+            self.may_have_html(call, its, &drawn.around)?;
+        }
         if matches!(call, Call::PageOfAccount { .. }) && drawn.view.has_a_graph() {
             return Err("a page of an account can't have a graph".to_owned());
         }
         Ok(())
+    }
+
+    fn may_have_html(&self, call: &Call, its: &Html, around: &Around) -> Result<(), String> {
+        self.is.may_have_html()?;
+        if self.html.is_none() {
+            return Err(format!("ui.html needs {VIEW} and {VIEW_CODE}"));
+        }
+        if around.search.is_some() {
+            return Err("a page with ui.html draws its own search".to_owned());
+        }
+        let has_threads = its.threads.is_some();
+        match call {
+            Call::Settings { .. } => {
+                return Err("ui.html is for a panel or a page, not for settings".to_owned());
+            }
+            Call::PageOfAccount { .. } if has_threads => {
+                return Err("a page of an account can't have threads".to_owned());
+            }
+            Call::PageOfAccount { .. } => return Ok(()),
+            _ => {}
+        }
+        if has_threads && !self.is.scopes.work {
+            return Err("threads in ui.html need \"work\": true in scopes".to_owned());
+        }
+        match its.text.trim().is_empty() {
+            true => {
+                Err("ui.html needs text here: it's all that an agent reads of the page".to_owned())
+            }
+            false => Ok(()),
+        }
     }
 
     fn its<'a>(&self, thread: &'a Thread) -> Its<'a> {

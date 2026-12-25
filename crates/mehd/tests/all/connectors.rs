@@ -645,8 +645,13 @@ async fn the_guides_program_shows_its_card() {
     let place = Place::with_a_thread_and_server(|place| {
         let folder = place.folder.join("board");
         std::fs::create_dir(&folder).unwrap();
-        for (name, language) in [("server.mjs", "js"), ("view.html", "html")] {
-            let (_, code) = guide.split_once(&format!("```{language}\n")).unwrap();
+        for (name, begins) in [
+            ("server.mjs", "```js\n"),
+            ("view.html", "```html\n<!doctype html>"),
+        ] {
+            let (_, code) = guide[guide.find(begins).unwrap()..]
+                .split_once('\n')
+                .unwrap();
             let (code, _) = code.split_once("```").unwrap();
             std::fs::write(folder.join(name), code).unwrap();
         }

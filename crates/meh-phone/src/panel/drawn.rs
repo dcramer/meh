@@ -19,19 +19,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MOST_UNFOLDED: usize = 64;
 const FIND_A_FILE: &str = "Filter files";
 
-const DRAWS: [&str; 17] = [
-    "column", "heading", "text", "quiet", "markdown", "facts", "rows", "diff", "code", "file",
-    "buttons", "bars", "meter", "nothing", "pick", "shares", "table",
-];
-
-fn draws(kind: &str) -> bool {
-    DRAWS.contains(&kind)
-}
-
-pub fn can_show(place: &Place) -> bool {
-    place.draws.iter().all(|kind| draws(kind))
-}
-
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Sum {
     pub says: String,
@@ -290,11 +277,13 @@ fn drawn(view: &View, around: &Around) -> Value {
                 .map(|(its, long)| json!({"label": its.label, "says": its.says, "share": long}));
             json!({"view": "shares", "shares": shares.collect::<Vec<_>>()})
         }
-        its => {
-            let said = json!(its);
-            let is_drawn = said["view"].as_str().is_some_and(draws);
-            if is_drawn { said } else { json!(View::Unknown) }
-        }
+        View::Graph { .. }
+        | View::Html(_)
+        | View::Page { .. }
+        | View::PullRequest(_)
+        | View::PullRequests { .. }
+        | View::Terminal { .. } => json!(View::Unknown),
+        its => json!(its),
     }
 }
 
@@ -525,7 +514,6 @@ mod tests {
             picture: None,
             from: String::new(),
             opens: opens.iter().map(|&what| what.to_owned()).collect(),
-            draws: vec![],
         }
     }
 
@@ -548,33 +536,6 @@ mod tests {
             named("b.rs", None)
         );
         assert_eq!(title(&toy(&[]), None, Some(&diff)), named("Toy", None));
-    }
-
-    #[test]
-    fn a_panel_that_needs_what_a_phone_doesnt_draw_isnt_for_it() {
-        let place = |kinds: &[&str]| Place {
-            draws: kinds.iter().map(|&kind| kind.to_owned()).collect(),
-            ..toy(&[])
-        };
-        assert!(DRAWS.iter().all(|kind| View::has_a_kind(kind)));
-        assert!(can_show(&place(&[])) && can_show(&place(&DRAWS)));
-        for odd in ["graph", "terminal", "a kind from later"] {
-            assert!(!can_show(&place(&["rows", odd])), "{odd}");
-        }
-        let terminal = view(json!({"view": "terminal", "terminal": "1"}));
-        assert_eq!(whole(&terminal), json!({"view": "unknown"}));
-        let missing = DRAWS.into_iter().filter(|kind| {
-            let its = json!({
-                "view": kind, "children": [], "text": "", "rows": [], "path": "a.png", "buttons": [],
-                "label": "", "values": [], "first": "", "last": "", "percent": 1.0, "title": "", "choices": [], "shares": [], "head": [],
-            });
-            whole(&view(its))["view"] == "unknown"
-        });
-        assert_eq!(
-            missing.collect::<Vec<_>>(),
-            [""; 0],
-            "what's listed is drawn"
-        );
     }
 
     #[test]

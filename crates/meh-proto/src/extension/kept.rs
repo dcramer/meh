@@ -1,7 +1,8 @@
 use super::{
-    API, Account, Agent, Api, Commands, Options, Ours, Package, Provider, Runs,
-    SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_NAMED_PROVIDERS,
-    SINCE_NPM, SINCE_OPTIONS, SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service, ours_in,
+    API, Account, Agent, Api, Commands, InHtml, Options, Ours, Package, Provider, Runs,
+    SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_HTML,
+    SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service,
+    ours_in,
     spelling::{
         Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
         its_provider_says,
@@ -37,6 +38,8 @@ pub struct Kept {
     code: Option<Arc<str>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files: BTreeMap<String, Arc<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view: Option<InHtml>,
 }
 
 fn with_its_agents_name<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<str>, D::Error> {
@@ -73,6 +76,9 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
     }
     if api < SINCE_WRITES {
         leaves_out("settings", "writes");
+    }
+    if api < SINCE_HTML {
+        leaves_out("scopes", "work");
     }
     if api < SINCE_NAMED_PROVIDERS {
         leaves_out("provider", "name");
@@ -146,6 +152,7 @@ impl Kept {
             program,
             code: None,
             files: BTreeMap::new(),
+            view: None,
         }
     }
 
@@ -292,6 +299,7 @@ impl Kept {
         let mut kept = Self {
             manifest,
             code,
+            view: self.view.clone().filter(|_| api >= SINCE_HTML),
             ..self.clone()
         };
         let package = kept.package()?;
@@ -308,6 +316,7 @@ impl Kept {
         Self {
             code: Some(package.code.clone()),
             files: package.files.clone(),
+            view: package.view.clone(),
             ..self
         }
     }
@@ -325,6 +334,7 @@ impl Kept {
             manifest: self.manifest.clone(),
             code: self.code.clone()?,
             files: self.files.clone(),
+            view: self.view.clone(),
             release: self.release.clone(),
         })
     }

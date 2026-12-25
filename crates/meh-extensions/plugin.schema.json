@@ -9,7 +9,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 16,
-          "maximum": 16
+          "maximum": 17
         },
         "name": {
           "type": [
@@ -273,6 +273,10 @@
           "default": false
         },
         "say": {
+          "type": "boolean",
+          "default": false
+        },
+        "work": {
           "type": "boolean",
           "default": false
         }

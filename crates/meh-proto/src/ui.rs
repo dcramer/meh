@@ -133,9 +133,42 @@ pub enum View {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         button: Option<Button>,
     },
+    Html(Box<Html>),
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Html {
+    pub data: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Vec<WorkOf>>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorkOf {
+    pub thread: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below: Option<String>,
+}
+
+impl Html {
+    pub const LARGEST_DATA: usize = 300 * 1024;
+    pub const LONGEST_TEXT: usize = 20_000;
+
+    fn mistake(&self) -> Option<&'static str> {
+        let data = serde_json::to_vec(&self.data);
+        let is_too_big = data.is_ok_and(|its| its.len() > Self::LARGEST_DATA);
+        let is_too_long = self.text.chars().count() > Self::LONGEST_TEXT;
+        is_too_big
+            .then_some("data of ui.html can be 300 KB at most")
+            .or(is_too_long.then_some("text of ui.html can have 20,000 characters at most"))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -356,8 +389,11 @@ impl View {
         const ASKS: &str = "a button can only ask for text in ui.buttons";
         const OPENS_TWO: &str = "a row has either thread or open, not both";
         const COLUMNS: &str = "ui.table takes 2 to 5 columns, with as many in each row";
+        const IS_WHOLE: &str = "ui.html fills the view, so it can't be in a column";
         let asks = |button: &Button| button.ask.is_some();
         match self {
+            Self::Column { children } if children.iter().any(Self::is_html) => Some(IS_WHOLE),
+            Self::Html(its) => its.mistake(),
             Self::Column { children } => children.iter().find_map(Self::mistake),
             Self::Rows { rows, .. } => {
                 let opens_two = |row: &Row| row.thread.is_some() && row.open.is_some();
@@ -431,6 +467,17 @@ impl View {
             Self::Column { children } => children.iter().flat_map(Self::threads).collect(),
             Self::Graph { boxes } => boxes.iter().filter_map(|it| it.thread).collect(),
             _ => vec![],
+        }
+    }
+
+    fn is_html(&self) -> bool {
+        matches!(self, Self::Html(_))
+    }
+
+    pub fn html(&self) -> Option<&Html> {
+        match self {
+            Self::Html(its) => Some(its),
+            _ => None,
         }
     }
 

@@ -12,8 +12,8 @@ use meh_link::{api::ask, pairing::DeviceKind};
 use meh_proto::{
     event::EventKind,
     extension::{
-        API, CODE, InFolder, MANIFEST, Package, Reported, SCHEMA, Server, TEST, TYPES, Tried,
-        is_name, own_id, shortened,
+        API, CODE, InFolder, InHtml, MANIFEST, Package, Reported, SCHEMA, Server, TEST, TYPES,
+        Tried, WORK_TYPES, is_name, own_id, shortened,
     },
     id::{DeviceId, ThreadId},
     words::capital,
@@ -36,8 +36,12 @@ pub const AGREED: &str = "tried";
 const STARTER: &str = include_str!("../../../meh-extensions/starter/tools.meh/main.ts");
 const ITS_TESTS: &str = include_str!("../../../meh-extensions/starter/test/main.ts");
 const ALL_TYPES: &str = include_str!("../../../meh-extensions/meh.d.ts");
-const TO_CHECK_WITH: [(&str, &str); 3] = [
+const TO_CHECK_WITH: [(&str, &str); 4] = [
     (TYPES, ALL_TYPES),
+    (
+        WORK_TYPES,
+        include_str!("../../../meh-extensions/work.d.ts"),
+    ),
     (
         SCHEMA,
         include_str!("../../../meh-extensions/plugin.schema.json"),
@@ -410,6 +414,8 @@ fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result
             files.push((CODE, kept.code.to_string()));
             let more = kept.files.iter();
             files.extend(more.map(|(path, text)| (&**path, text.to_string())));
+            let view = kept.view.iter().flat_map(InHtml::files);
+            files.extend(view.map(|(path, text)| (path, text.to_string())));
             files.push((MANIFEST, kept.manifest.to_string()));
             Made::FromKept
         }
@@ -470,7 +476,7 @@ mod tests {
             assert_eq!(at(file).unwrap(), text, "{file}");
         }
         let named = manifest["$schema"].as_str().unwrap();
-        assert_eq!(at(named).unwrap(), TO_CHECK_WITH[1].1);
+        assert_eq!(at(named).unwrap(), TO_CHECK_WITH[2].1);
         fs::write(tree.join("ui/test-coverage").join(CODE), "mine").unwrap();
         assert_eq!(make(), Ok(Made::Already));
         assert_eq!(at(CODE).unwrap(), "mine");

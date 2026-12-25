@@ -201,6 +201,7 @@ impl OnScreen {
             thread: *thread,
             panel: panel.clone(),
             at: read(at),
+            has: None,
         })
     }
 
@@ -530,6 +531,7 @@ impl Click {
             thread: self.thread,
             panel: self.panel,
             at: read(&self.at),
+            has: None,
         };
         Ok(Clicks::in_panel(seen, self.from, action))
     }

@@ -42,6 +42,7 @@ pub mod usage;
 pub mod views;
 pub mod whats_new;
 pub mod work;
+pub mod worked;
 
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
 pub use ask::Ask;

@@ -87,6 +87,7 @@ impl Shell {
             extension: its.extension.clone(),
             of: PageOf::Project { project },
             at: Some(left.looking.clone()).filter(|at| !at.is_null()),
+            has: None,
         };
         let is_the_same =
             |look: &LookAtPage| (&look.extension, look.of) == (&next.extension, next.of);

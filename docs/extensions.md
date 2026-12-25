@@ -15,6 +15,11 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 - **Its code is TypeScript in QuickJS in WebAssembly.** `scripts/engine.sh` builds `engine.wasm` again
   after a change to `engine/`. An extension is only text and has no build step.
 - **It draws with a `View`,** in meh's own parts and colours. A part this meh doesn't know says to update meh.
+- **Or with HTML of its own,** which each app shows in the same closed frame. Only that page's script runs in an app, never `main.ts`. Nothing leaves it
+  without a tap, and what threads did is added by the gateway after `main.ts` is done, so neither that nor an agent gets it.
+- **A page only gets the values that its `api` has.** A new `state`, `kind`, `status` or `for` in `meh-link/src/api/worked.rs` comes with a new `api`, and
+  the gateway turns it into the closest older one for pages from before, all in `gateway/together/views/worked.rs`. A test in
+  `meh-client/src/page_types.rs` has the list for 17.
 - **It only watches.** What sends, starts or keeps something works only after a click, so two open apps never act twice, and an
   agent that reads a panel does nothing with it. No timers. When every app is closed, only an agent's read or `extension_try` runs it.
 - **A hook goes in when something real needs it,** and none needs a handler: what an extension read is looked at again,

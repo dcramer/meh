@@ -8,7 +8,8 @@ import test from 'node:test';
 const home = resolve(import.meta.dirname, '../crates/meh-extensions');
 const tsc = resolve(home, '../../web/conversation/node_modules/.bin/tsc');
 const TYPES = 'meh.d.ts';
-const now = readFileSync(join(home, TYPES), 'utf8');
+const ALL_TYPES = [TYPES, 'work.d.ts'];
+const now = ALL_TYPES.map((file) => readFileSync(join(home, file), 'utf8')).join('\n');
 
 const WRITTEN = ['Samples'];
 const NOBODY_READS = [/^( +export function extension.*\)): .*;$/gm, '$1: void;'];
@@ -33,16 +34,15 @@ function strictly(text) {
 function modules(text, version) {
   const names = [...text.matchAll(/^declare module "(.*)" \{$/gm)].map(([, name]) => name);
   const named = strictly(text).replace(...NOBODY_READS).replaceAll(/(module|from) "(meh(?:\/\w+)?)"/g, `$1 "${version}/$2"`);
-  return { names, text: named };
+  return { names: [...new Set(names)], text: named };
 }
 
 const TAKES_NO_TYPES = /^ {2}export (?:type|interface) (\w+)/gm;
 
 function compares(then, version, older) {
   return then.names.flatMap((name, at) => {
-    const from = then.text.indexOf(`declare module "${older}/${name}" {`);
-    const until = then.text.indexOf('\n}\n', from);
-    const types = [...then.text.slice(from, until).matchAll(TAKES_NO_TYPES)].map(([, its]) => its);
+    const blocks = then.text.split(`declare module "${older}/${name}" {`).slice(1);
+    const types = blocks.flatMap((its) => [...its.slice(0, its.indexOf('\n}\n')).matchAll(TAKES_NO_TYPES)].map(([, its]) => its));
     return [
       `import * as then${at} from "${older}/${name}";`,
       `import * as now${at} from "${version}/${name}";`,
@@ -83,7 +83,7 @@ test('what an extension could use before still fits', (t) => {
 
 test('each line that is taken from the types is noticed', (t) => {
   const lines = now.split('\n');
-  const members = lines.flatMap((line, at) => (/^ {4}(readonly )?\w+(\??:|[?<(]).*;$/.test(line) || /^ {2}export .*;$/.test(line) ? [at] : []));
+  const members = lines.flatMap((line, at) => (/^ {4}(readonly )?\w+(\??:|[?<(]).*;$/.test(line) || /^ {2}export \w.*;$/.test(line) ? [at] : []));
   assert.ok(members.length > 100, `${members.length}`);
   const without = members.map((at) => lines.toSpliced(at, 1).join('\n'));
   const all = losses(t, { now }, without);
@@ -102,7 +102,7 @@ test('a type that asks for more or gives less is noticed', (t) => {
     ['    heading(text: string): View;', '    heading(text: string, level: number): View;'],
     ['    meter(label: string, percent: number): View;', '    meter(label: string, percent: 1 | 2): View;'],
     [' | "later"', ''],
-    ['export type Samples = { panel?: OfThread;', 'export type Samples = { panel: OfThread;'],
+    ['export type Samples = { panel?: Sample<OfThread>;', 'export type Samples = { panel: Sample<OfThread>;'],
   ];
   for (const [from] of changes) assert.ok(now.includes(from), from);
   const all = losses(t, { now }, changes.map(([from, to]) => now.replace(from, to)));
@@ -123,7 +123,7 @@ test('what a new extension starts from has all that its own tsconfig.json needs'
   const its = mkdtempSync(join(tmpdir(), 'meh-starter-'));
   t.after(() => rmSync(its, { recursive: true }));
   cpSync(join(home, 'starter'), its, { recursive: true });
-  copyFileSync(join(home, TYPES), join(its, 'tools.meh', TYPES));
+  for (const file of ALL_TYPES) copyFileSync(join(home, file), join(its, 'tools.meh', file));
   const { stdout, status } = spawnSync(tsc, ['-p', its], { encoding: 'utf8' });
   assert.deepEqual([stdout, status], ['', 0]);
 });

@@ -31,6 +31,7 @@ impl Emitter for Listener {
 }
 
 pub const MAIN: &str = "main.ts";
+pub const PAGE: &str = "view.ts";
 
 pub fn at_line(words: &str, file: &str, line: impl Display) -> String {
     let words = words.trim().trim_end_matches('.');

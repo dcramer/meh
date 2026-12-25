@@ -52,6 +52,7 @@ impl Desk {
             from: state.who_answers(TOY, Inside::Thread).unwrap(),
             action: json!({"does": does}),
             at: None,
+            has: None,
         }
     }
 

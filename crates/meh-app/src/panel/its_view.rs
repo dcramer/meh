@@ -65,6 +65,7 @@ fn page(extension: ExtensionId, at: Option<Value>) -> LookAtPage {
         extension: extension.to_string(),
         of: PageOf::Account,
         at,
+        has: None,
     }
 }
 
@@ -793,6 +794,7 @@ mod tests {
             },
             from: "a".to_owned(),
             as_of: String::new(),
+            page: None,
         })
     }
 

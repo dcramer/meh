@@ -195,6 +195,7 @@ impl Shell {
             thread: self.side.thread.filter(|_| can)?,
             at: place_in(&panel, &self.side.looking),
             panel,
+            has: None,
         })
     }
 
@@ -292,6 +293,7 @@ pub(super) mod tests {
             },
             from: "a".to_owned(),
             as_of: "1".to_owned(),
+            page: None,
         })
     }
 

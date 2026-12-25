@@ -242,6 +242,14 @@ pub fn trail(db: &Connection, thread: ThreadId) -> Stored<Option<Trail>> {
     Ok(kept.into_iter().next())
 }
 
+pub fn unread_trail(db: &Connection, thread: ThreadId) -> Stored<Option<String>> {
+    let its = "SELECT trail FROM trails WHERE thread = ?1";
+    let mut its = db.prepare_cached(its)?;
+    Ok(its
+        .query_row([thread.to_string()], |row| row.get(0))
+        .optional()?)
+}
+
 pub fn with_a_trail(db: &Connection) -> Stored<Vec<ThreadId>> {
     let all = "SELECT thread FROM trails";
     those_read(db, "trails", all, [], |(thread,): (String,)| id(&thread))

@@ -20,7 +20,7 @@ use meh_proto::{
 
 use std::slice::from_ref;
 
-const FOLDER: &str = "panels/toy";
+pub(super) const FOLDER: &str = "panels/toy";
 
 impl Desk {
     fn writes(&self, package: &Package) {
@@ -54,6 +54,7 @@ impl Desk {
             from: seen.from.clone(),
             action: json!({"does": "keeps"}),
             at: None,
+            has: None,
         };
         let by = self.gateway.lets_in(device, &[Scope::Operate]).unwrap();
         let clicked = click_in_panel(self.gateway.clone(), by, asked);

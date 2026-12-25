@@ -64,6 +64,9 @@ impl Pretend {
     pub fn sample(part: Part, mut given: Value) -> Result<(Self, Names), String> {
         let named = |why| format!("samples.{} in {TEST}: {why}", part.name());
         let names = Names::of(&mut given);
+        let taps = given.as_object_mut().and_then(|its| its.remove("taps"));
+        let taps = serde_json::from_value::<Option<Vec<String>>>(taps.unwrap_or_default());
+        taps.map_err(|why| named(format!("taps: {why}")))?;
         let given = Self::read(part, given).map_err(named)?;
         Ok((given, names))
     }
@@ -94,6 +97,16 @@ pub struct PretendThread {
     pub diffs: BTreeMap<String, String>,
     pub files: Option<BTreeMap<String, ItsFile>>,
     pub subthreads: Option<Vec<ThreadInList>>,
+    pub work: Vec<PretendWork>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PretendWork {
+    pub thread: ThreadId,
+    #[serde(default)]
+    pub details: Map<String, Value>,
+    #[serde(flatten)]
+    pub work: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -124,6 +137,7 @@ pub struct PretendProject {
     pub id: Option<ProjectId>,
     pub name: Option<String>,
     pub threads: Option<Vec<ThreadInList>>,
+    pub work: Vec<PretendWork>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

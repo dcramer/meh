@@ -291,6 +291,7 @@ pub fn fails(index: &Index) -> Looked {
         around: Around::default(),
         from: super::from(index, super::OVER_TIME),
         as_of: String::new(),
+        page: None,
     }
 }
 

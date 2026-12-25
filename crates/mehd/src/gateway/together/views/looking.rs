@@ -1,6 +1,7 @@
 use super::{
     given::{About, Given, Of, is_mehs, now_of_mehs, tabs},
     host::{Clicks, Host, Trail, is_lost},
+    html::{self, Files, SeenBy, Shown, for_an_older_app},
     trying::{Found, Rehearsed, rehearse, turned_out},
 };
 use crate::gateway::{
@@ -185,6 +186,7 @@ async fn looks(
     id: String,
     of: Of,
     at: Option<Value>,
+    seen_by: SeenBy,
 ) -> Result<Looked> {
     let versions = versions(&gateway, &caller, &id, of).await?;
     let mut failed = None;
@@ -194,6 +196,7 @@ async fn looks(
             asked.clone(),
             (given.clone(), of),
             at.clone(),
+            &seen_by,
         );
         let looked = looked.await?;
         turned_out(&gateway, &given, matches!(looked.is, Saw::View(_)));
@@ -210,6 +213,7 @@ async fn looks_at(
     asked: impl Serialize + Send + 'static,
     (given, of): (Given, Of),
     at: Option<Value>,
+    seen_by: &SeenBy,
 ) -> Result<Looked> {
     let its = (gateway.clone(), given.clone());
     let work = move || async move {
@@ -218,24 +222,52 @@ async fn looks_at(
             Some(its) => (its.files.clone(), Some(its.manifest.clone())),
             None => (vec![], None),
         };
-        let Ran { said, mut trail } = match Runs::loads(its.0, caller, its.1, Clicks::None)? {
-            Ok(runs) => runs.draws(of, at).await?,
-            Err(why) => Ran {
-                said: Err(why),
-                trail: Trail::default(),
-            },
-        };
+        let (Ran { said, mut trail }, files_of_page) =
+            match Runs::loads(its.0, caller, its.1, Clicks::None)? {
+                Ok(runs) => (runs.draws(of, at).await?, Files::of(&runs.it)),
+                Err(why) => {
+                    let trail = Trail::default();
+                    let said = Err(why);
+                    (Ran { said, trail }, Ok(None))
+                }
+            };
         trail.watched.extend(files);
         let as_of = mark_of(&(asked, &given, &trail.watched, trail.read));
         let rests_on = RestsOn {
             now: Now { given, seq: None },
             watched: trail.watched,
             tried_as,
+            threads: None,
         };
+        let said = said.and_then(|drawn| Ok((drawn, files_of_page?)));
         Ok((said, rests_on, as_of))
     };
     let turn = turns(&gateway).for_a_look(&given.id).await;
-    let (said, rests_on, as_of) = in_turn(turn, work).await?;
+    let (said, mut rests_on, mut as_of) = in_turn(turn, work).await?;
+    let mut page = None;
+    let said = match (said, seen_by) {
+        (Ok((drawn, files)), SeenBy::AnApp { has }) => match (drawn, files) {
+            (
+                Drawn {
+                    view: View::Html(its),
+                    around,
+                },
+                Some(files),
+            ) => {
+                let shown = html::shows(&gateway, (&given, of), (*its, files), has.clone());
+                let Shown { page: its, threads } = shown.await?;
+                page = Some(Box::new(its));
+                if let Some((threads, now)) = threads {
+                    as_of = mark_of(&(as_of, now));
+                    (rests_on.threads, rests_on.now.seq) = (Some(threads), Some(now));
+                }
+                let view = for_an_older_app();
+                Ok(Drawn { view, around })
+            }
+            (drawn, _) => Ok(drawn),
+        },
+        (said, _) => said.map(|(drawn, _)| drawn),
+    };
     gateway.with(|core| {
         let mut view = core.view();
         if !given.is_still(&view, of) {
@@ -253,6 +285,7 @@ async fn looks_at(
         around,
         from: given.from,
         as_of,
+        page,
     })
 }
 
@@ -274,7 +307,9 @@ pub fn is_mehs_own(gateway: &Gateway, caller: &Caller, panel: &str) -> Result<bo
 async fn looks_at_mehs(
     gateway: &Gateway,
     caller: &Caller,
-    LookAtPanel { thread, panel, at }: LookAtPanel,
+    LookAtPanel {
+        thread, panel, at, ..
+    }: LookAtPanel,
 ) -> Result<Looked> {
     if panel == TERMINAL_PANEL {
         return Err(refused("looking at a terminal would start one"));
@@ -303,20 +338,48 @@ async fn looks_at_mehs(
         is: Saw::View(Box::new(view)),
         around: Around::default(),
         from: String::new(),
+        page: None,
     })
 }
 
-pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
-    let LookAtPanel { thread, panel, at } = asked.clone();
+async fn sees_panel(
+    gateway: Gateway,
+    caller: Caller,
+    mut asked: LookAtPanel,
+    seen_by: SeenBy,
+) -> Result<Looked> {
+    asked.has = None;
+    let LookAtPanel {
+        thread, panel, at, ..
+    } = asked.clone();
     if is_mehs_own(&gateway, &caller, &panel)? {
         return looks_at_mehs(&gateway, &caller, asked).await;
     }
-    looks(gateway, caller, asked, panel, Of::Thread(thread), at).await
+    let of = Of::Thread(thread);
+    looks(gateway, caller, asked, panel, of, at, seen_by).await
 }
 
-pub async fn look_at_page(gateway: Gateway, caller: Caller, asked: LookAtPage) -> Result<Looked> {
-    let LookAtPage { extension, of, at } = asked.clone();
-    looks(gateway, caller, asked, extension, of.into(), at).await
+pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
+    let has = asked.has.clone();
+    sees_panel(gateway, caller, asked, SeenBy::AnApp { has }).await
+}
+
+pub async fn reads_a_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
+    sees_panel(gateway, caller, asked, SeenBy::AnAgent).await
+}
+
+pub async fn look_at_page(
+    gateway: Gateway,
+    caller: Caller,
+    mut asked: LookAtPage,
+) -> Result<Looked> {
+    let seen_by = SeenBy::AnApp {
+        has: asked.has.take(),
+    };
+    let LookAtPage {
+        extension, of, at, ..
+    } = asked.clone();
+    looks(gateway, caller, asked, extension, of.into(), at, seen_by).await
 }
 
 pub async fn look_at_settings(
@@ -325,7 +388,8 @@ pub async fn look_at_settings(
     asked: LookAtSettings,
 ) -> Result<Looked> {
     let (id, at) = (asked.extension.as_str().to_owned(), asked.at.clone());
-    looks(gateway, caller, asked, id, Of::Settings, at).await
+    let seen_by = SeenBy::AnApp { has: None };
+    looks(gateway, caller, asked, id, Of::Settings, at, seen_by).await
 }
 
 pub fn line(it: Said) -> Glance {
@@ -417,7 +481,7 @@ fn its_tabs(now: Now, watched: Vec<Watched>) -> RestsOn {
     RestsOn {
         now,
         watched,
-        tried_as: None,
+        ..RestsOn::default()
     }
 }
 

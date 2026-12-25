@@ -534,6 +534,7 @@ fn what_it_asks_for_has_to_be_something_there_is() {
     assert!(why.contains("unknown field `ask`"), "{why}");
 }
 
+const ONLY_FOR_OLDER_ONES: &str = "`ui.graph(";
 const SPEC: &str = include_str!("../../../web/site/src/content/docs/docs/extensions/building.mdx");
 
 fn first_in_spec(language: &str) -> &'static str {
@@ -569,6 +570,23 @@ test(\"it works\", async () => {
 }
 
 #[test]
+fn the_example_with_html_in_the_spec_is_the_one_that_runs() {
+    let its = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/progress");
+    for file in [
+        extension::MANIFEST,
+        CODE,
+        extension::VIEW,
+        extension::VIEW_CODE,
+    ] {
+        let text = fs::read_to_string(its.join(file)).unwrap();
+        assert!(
+            SPEC.contains(&format!("\n{text}```")),
+            "{file} is different"
+        );
+    }
+}
+
+#[test]
 fn the_spec_has_all_that_an_extension_can_use() {
     let types = include_str!("../meh.d.ts");
     let of = [
@@ -596,7 +614,8 @@ fn the_spec_has_all_that_an_extension_can_use() {
     let settings = settings.iter().map(|name| format!("`its.{name}"));
     let thread = thread.chain(project).chain(settings);
     let ui = ui.iter().map(|name| format!("`ui.{name}("));
-    let missing: Vec<_> = thread.chain(ui).filter(|it| !SPEC.contains(it)).collect();
+    let missing = thread.chain(ui).filter(|it| !SPEC.contains(it));
+    let missing: Vec<_> = missing.filter(|it| it != ONLY_FOR_OLDER_ONES).collect();
     assert!(missing.is_empty(), "{missing:?}");
     let row = members(types, "export type Row<At = Plain> = {\n");
     let missing: Vec<_> = row
@@ -645,22 +664,8 @@ fn the_specs_server_is_the_one_our_browser_brings() {
 #[test]
 fn all_that_meh_ships_and_every_example_can_be_kept() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-    let examples = fs::read_dir(examples).unwrap().map(|folder| {
-        let folder = folder.unwrap().path();
-        let read = |file| fs::read_to_string(folder.join(file)).unwrap();
-        let mut package = Package::new(read(extension::MANIFEST), read(CODE));
-        if folder.join(extension::SERVERS).exists() {
-            let servers = read(extension::SERVERS);
-            let its = extension::Server::read(&servers).unwrap();
-            let program = its.program();
-            let files = program.iter().flat_map(|its| its.files());
-            let files = files.map(|file| (file.to_owned(), read(file).into()));
-            package.files = files.collect();
-            let servers = (extension::SERVERS.to_owned(), servers.into());
-            package.files.extend([servers]);
-        }
-        package
-    });
+    let examples = fs::read_dir(examples).unwrap();
+    let examples = examples.map(|folder| crate::api::package(&folder.unwrap().path()));
     let all = meh_bundle::names().map(meh_bundle::package).chain(examples);
     let kept = all.map(|package| Extension::own(&package).unwrap().id);
     let mut kept: Vec<_> = kept.collect();
@@ -684,6 +689,7 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
             "own:opencode-go",
             "own:openrouter",
             "own:pi",
+            "own:progress",
             "own:sentry",
             "own:vercel",
         ]

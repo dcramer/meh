@@ -14,6 +14,7 @@ mod screens;
 mod starts;
 mod store;
 mod terminals;
+mod trails;
 mod waited_for;
 mod waiting_starts;
 
@@ -57,6 +58,7 @@ pub use store::{
     has_its_own_folder, held_answers, held_messages, keeps_held_files_apart, kept_starting,
 };
 pub use terminals::has_output;
+pub use trails::{Trails, asks_for_newer, trails_of};
 pub use waited_for::{are_being_listed, has_heard_from_all, tells_of_others};
 pub use waiting_starts::{
     all_starting, begun_on, has_begun, holds_start, is_starting, next_to_start, start_goes,
@@ -88,6 +90,7 @@ pub struct State {
     told_of_others: Told,
     pub clock: SteadyClock,
     pub media: Arc<Media>,
+    pub trails: Trails,
 }
 
 pub fn load(tx: &Tx) -> Result<State> {

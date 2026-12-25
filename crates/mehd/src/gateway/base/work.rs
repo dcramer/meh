@@ -34,7 +34,8 @@ fn most(of: Kind) -> Option<usize> {
         | Kind::ProviderModels
         | Kind::ProviderCredit
         | Kind::ProviderLimits
-        | Kind::Push => Some(4),
+        | Kind::Push
+        | Kind::Trails => Some(4),
         Kind::Icons => Some(6),
         Kind::SkillPacks | Kind::ExtensionUpdates | Kind::Models | Kind::Unknown => Some(2),
         Kind::AgentSkills

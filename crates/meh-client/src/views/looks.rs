@@ -1,4 +1,4 @@
-use super::{is_being_tried, is_still_there, needs_a_newer_gateway};
+use super::{is_being_tried, is_still_there, needs_a_newer_gateway, pages::Had};
 use crate::{
     link::BoxFuture,
     query::{Gets, Query, Reads, Version, Who},
@@ -45,7 +45,8 @@ fn answered_by(looked: &Looked) -> Option<String> {
 
 macro_rules! looks {
     ($($request:ident: |$it:ident, $index:ident| $who:expr
-        $(, with $thread:expr)? $(, typed as $typed:expr)? $(, waits as $what:expr)?;)*) => {
+        $(, with $thread:expr)? $(, typed as $typed:expr)? $(, waits as $what:expr)?
+        $(, says $has:ident)?;)*) => {
         $(
             impl Query for $request {
                 type Answer = Looked;
@@ -82,8 +83,15 @@ macro_rules! looks {
                     })
                 })?
 
-                fn ask(&self, _: &Index, gets: Gets<Looked>) -> BoxFuture<Result<Looked>> {
-                    let asked = self.clone();
+                fn ask(&self, index: &Index, gets: Gets<Looked>) -> BoxFuture<Result<Looked>> {
+                    let had = match self.who_answers(index) {
+                        Who::Is(from) => Had::from(&from),
+                        _ => Had::default(),
+                    };
+                    let asked = Self {
+                        $($has: had.hash(),)?
+                        ..self.clone()
+                    };
                     let is_typed = false $(|| {
                         let $it = self;
                         $typed
@@ -93,7 +101,9 @@ macro_rules! looks {
                         if rests {
                             tokio::time::sleep(TYPING_RESTS).await;
                         }
-                        gets.ask(asked).await
+                        let mut looked = gets.ask(asked).await?;
+                        had.fills_in(&mut looked);
+                        Ok(looked)
                     })
                 }
             }
@@ -106,14 +116,15 @@ looks! {
         true => Who::CantSay,
         false => who(index, &it.panel, Inside::Thread),
     },
-        with it.thread, typed as is_typed(it.at.as_ref()), waits as Some(What::Panel(it.clone()));
+        with it.thread, typed as is_typed(it.at.as_ref()), waits as Some(What::Panel(it.clone())),
+        says has;
     LookAtPage: |it, index| who(index, &it.extension, match it.of {
         PageOf::Project { .. } => Inside::Project,
         PageOf::Account => Inside::Account,
     }), waits as match it.of {
         PageOf::Project { .. } => Some(What::Page(it.clone())),
         PageOf::Account => None,
-    };
+    }, says has;
     LookAtSettings: |it, index| who(index, it.extension.as_str(), Inside::Settings);
 }
 

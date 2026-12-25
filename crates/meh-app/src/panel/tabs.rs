@@ -507,7 +507,6 @@ mod tests {
             picture: None,
             from: "a".to_owned(),
             opens: vec![],
-            draws: vec![],
         });
         index.views = Some(places.collect());
         index

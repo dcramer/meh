@@ -1,4 +1,4 @@
-use super::host::SignedIn;
+use super::{host::SignedIn, html::revision_of};
 use crate::gateway::{
     Result, View,
     components::{
@@ -11,7 +11,7 @@ use meh_extensions::{Account, Extension, InAccount, Project, SendsTo, Thread, Th
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        Listed, Scope,
+        Index, Listed, Scope,
         extensions::GetAccountUser,
         threads_below, threads_in,
         views::{GetPanels, Inside, PageOf, What, mark_of},
@@ -184,17 +184,14 @@ impl Given {
             Of::Thread(thread) => {
                 where_it_runs(view, thread)?;
                 let its = Thread::known(thread, &index.threads[&thread], state);
-                let project = index.threads[&thread].project;
-                let mut below = threads_below(&index.threads, thread);
-                below.retain(|id| index.threads[id].project == project);
-                (About::Thread(Box::new(its)), below)
+                (About::Thread(Box::new(its)), threads_of(index, of))
             }
             Of::Project(project) => {
                 let its = state.projects.get(&project);
                 let its = its.ok_or_else(|| isnt_there(id))?;
                 let name = its.name.clone();
                 let its = Project { id: project, name };
-                (About::Project(its), threads_in(index, project))
+                (About::Project(its), threads_of(index, of))
             }
             Of::Account | Of::Settings => (About::Account(in_account(view, id, of)?), vec![]),
         };
@@ -229,6 +226,19 @@ impl Given {
             About::Account(its) => json!(its),
         };
         mark_of(&(&self.who, about, &self.listed))
+    }
+}
+
+pub fn threads_of(index: &Index, of: Of) -> Vec<ThreadId> {
+    match of {
+        Of::Thread(thread) => {
+            let its = |id: &ThreadId| index.threads.get(id).map(|its| its.project);
+            let mut below = threads_below(&index.threads, thread);
+            below.retain(|id| its(id) == its(&thread));
+            below
+        }
+        Of::Project(project) => threads_in(index, project),
+        Of::Account | Of::Settings => vec![],
     }
 }
 
@@ -325,7 +335,9 @@ pub fn now(view: &View, caller: &Caller, what: &What, was: &RestsOn) -> Result<N
         }
         None => Given::now(view, id, of)?.mark(),
     };
-    Ok(Now { given, seq: None })
+    let threads = was.threads.as_ref();
+    let seq = threads.map(|threads| revision_of(view, threads));
+    Ok(Now { given, seq })
 }
 
 fn named(id: &str) -> Result<ExtensionId> {

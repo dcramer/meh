@@ -1,6 +1,5 @@
 use super::Named;
-use crate::ui::View;
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 
 const OPENS: [&str; 2] = ["file", "change"];
 
@@ -14,7 +13,6 @@ const OPENS: [&str; 2] = ["file", "change"];
 pub struct Panel {
     pub named: Named,
     pub opens: Option<String>,
-    pub draws: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -30,7 +28,7 @@ struct Said {
     opens: Option<String>,
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(default)]
-    draws: Vec<String>,
+    draws: IgnoredAny,
 }
 
 impl From<Said> for Panel {
@@ -39,27 +37,17 @@ impl From<Said> for Panel {
             name,
             icon,
             opens,
-            draws,
+            draws: IgnoredAny,
         } = said;
         let named = Named { name, icon };
-        Self {
-            named,
-            opens,
-            draws,
-        }
+        Self { named, opens }
     }
 }
 
 impl Panel {
     pub(super) fn is_all_known(&self) -> Result<(), String> {
-        if let Some(odd) = self.opens.as_ref().filter(|its| !OPENS.contains(&&***its)) {
-            return Err(format!("panel: opens is file or change, and not {odd}"));
-        }
-        match self.draws.iter().find(|kind| !View::has_a_kind(kind)) {
-            Some(odd) => Err(format!(
-                "panel: draws has {odd}, which isn't something a panel can return. \
-                 Name it as ui does, such as graph or table"
-            )),
+        match self.opens.as_ref().filter(|its| !OPENS.contains(&&***its)) {
+            Some(odd) => Err(format!("panel: opens is file or change, and not {odd}")),
             None => Ok(()),
         }
     }
@@ -71,22 +59,22 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
-    fn a_panel_says_what_it_cant_do_without_to_any_api_and_never_a_typo() {
+    fn what_a_panel_said_it_cant_do_without_is_read_and_does_nothing() {
         let draws = |api: u32, kinds: Value| {
             let panel = json!({"name": "Toy", "icon": "box", "draws": kinds});
             let manifest = json!({"extensions": {"tools.meh": {"api": api, "panel": panel}}});
             Package::new(manifest.to_string(), "")
         };
         for api in 1..=API {
-            let graph = draws(api, json!(["graph", "pull_request"]));
+            let graph = draws(api, json!(["graph", "a kind from nowhere"]));
             assert_eq!(graph.is_all_known(), Ok(()));
             let panel = ours_in(&graph.manifest).unwrap().panel.unwrap();
-            assert_eq!(panel.draws, ["graph", "pull_request"]);
+            assert_eq!(panel.named.name, "Toy");
         }
-        for typo in ["grahp", "Graph", "unknown", ""] {
-            let why = draws(API, json!([typo])).is_all_known().unwrap_err();
-            assert!(why.contains("draws has"), "{typo}: {why}");
-        }
+    }
+
+    #[test]
+    fn a_panel_opens_files_or_changes_and_nothing_else() {
         for (opens, is_known) in [
             ("file", true),
             ("change", true),

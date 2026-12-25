@@ -186,7 +186,9 @@ impl Shell {
                 div().into_any_element()
             }
             View::File { path } => self.render_file(path, cx),
-            View::Unknown => ui::quiet("Update meh to see this.", cx).into_any_element(),
+            View::Html(_) | View::Unknown => {
+                ui::quiet("Update meh to see this.", cx).into_any_element()
+            }
         }
     }
 

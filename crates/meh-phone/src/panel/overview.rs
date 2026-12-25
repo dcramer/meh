@@ -1,4 +1,3 @@
-use super::drawn;
 use meh_client::{
     board::Board,
     now_ms,
@@ -287,7 +286,7 @@ impl Overview {
         let tabs = said.answer().map_or(&[][..], |panels| &panels.tabs);
         let is_heard = !matches!(said, Shows::NotYet { .. } | Shows::Before { .. });
         let mut has_said = false;
-        let there = places(index, Inside::Thread).filter(|its| drawn::can_show(its));
+        let there = places(index, Inside::Thread);
         let rows = there.map(|its| {
             let tab = tabs.iter().find(|tab| tab.id == its.extension);
             let glance = tab.and_then(|tab| tab.glance.clone());

@@ -409,6 +409,7 @@ async fn every_part_opens_from_one_list_and_only_in_its_scenario() {
             thread,
             panel: "own:every-part".to_owned(),
             at,
+            has: None,
         };
         let looked = link.ask(its(None)).await.unwrap();
         let Saw::View(view) = looked.is else {

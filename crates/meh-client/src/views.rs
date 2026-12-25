@@ -2,6 +2,7 @@ mod clicks;
 mod leads;
 mod looks;
 pub mod numbers;
+mod pages;
 #[cfg(test)]
 mod tests;
 

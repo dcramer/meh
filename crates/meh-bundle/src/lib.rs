@@ -1,4 +1,4 @@
-use meh_proto::extension::{CODE, Kept, Package};
+use meh_proto::extension::{CODE, InHtml, Kept, Package, VIEW, VIEW_CODE};
 use std::collections::BTreeMap;
 
 const ITS_ICON: &str = "icon.svg";
@@ -62,6 +62,9 @@ pub fn package(name: &str) -> Package {
         .map(|(at, text)| ((*at).into(), (*text).into()))
         .collect();
     package.code = package.files.remove(CODE).unwrap_or_default();
+    let view = [VIEW, VIEW_CODE].map(|file| package.files.remove(file));
+    let [html, code] = view;
+    package.view = InHtml::of(html, code).unwrap_or_else(|why| panic!("{name}: {why}"));
     package
 }
 

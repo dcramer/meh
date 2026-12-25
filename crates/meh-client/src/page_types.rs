@@ -17,12 +17,16 @@ use crate::{
     tells::{Answering, AppReply, Comes, Host, Platform, Tells},
     workflow::WorkflowProgress,
 };
-use meh_link::api::ScreenRef;
+use meh_link::api::{
+    ScreenRef, views,
+    worked::{Details, PartIs, WaitsFor, Worked},
+};
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{
-        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, PrState, PrStatus,
-        PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
+        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live,
+        PlanStatus, PrState, PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd,
+        Usage, Wait, WakeUp,
         samples::{self, every_kind, every_live, id},
     },
     made::Made,
@@ -31,7 +35,7 @@ use meh_proto::{
         PrCard, Size,
         drawn::{Drawn, Tone, icon, samples::every as every_pull_request, tone},
     },
-    thread::State,
+    thread::{Needs, Spent, State},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -48,6 +52,20 @@ const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
 const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
 const CORNERS_FOR_THE_PAGE: &str = "../../web/conversation/src/corners.css";
 const CORNERS_FOR_SWIFT: &str = "../../ios/Meh/Rounded.swift";
+const FOR_AN_EXTENSION: &str = "../meh-extensions/work.d.ts";
+const EXPORTED: [&str; 11] = [
+    "Details",
+    "Did",
+    "HelperDetails",
+    "PartDetails",
+    "PlanItem",
+    "Question",
+    "Work",
+    "Worked",
+    "WorkedHelper",
+    "WorkedPart",
+    "WorkedStep",
+];
 const WIDTH: usize = 100;
 
 struct Types {
@@ -893,6 +911,83 @@ fn is_up_to_date(file: &str, content: &str) {
 #[test]
 fn the_page_has_these_types() {
     is_up_to_date(TYPES, &types());
+}
+
+fn for_an_extension() -> String {
+    let all = Types::new().with::<Worked>().with::<Details>();
+    let mut all = all.with::<views::Did>();
+    let its_names = [("SubthreadState", "State"), ("FileChange", "Change")];
+    for (name, _) in its_names {
+        all.bodies.remove(name).unwrap();
+    }
+    let its_own = its_names
+        .iter()
+        .fold(all.written(), |text, (name, its)| text.replace(name, its));
+    let lines = its_own.lines().filter(|line| !line.is_empty()).map(|line| {
+        let its = line.strip_prefix("export type ");
+        let its = its.filter(|its| {
+            !EXPORTED
+                .iter()
+                .any(|name| its.starts_with(&format!("{name} ")))
+        });
+        its.map_or_else(|| format!("  {line}\n"), |its| format!("  type {its}\n"))
+    });
+    let lines = lines.collect::<String>();
+    format!("declare module \"meh\" {{\n{lines}  export {{}};\n}}\n")
+}
+
+#[test]
+fn api_17_has_these_values_and_a_page_with_it_never_gets_others() {
+    let config = Config::new();
+    let values = [
+        ("state", State::inline(&config)),
+        ("needs", Needs::inline(&config)),
+        ("state of a part", PartIs::inline(&config)),
+        ("kind", StepKind::inline(&config)),
+        ("is", Spent::inline(&config)),
+        ("status of a plan", PlanStatus::inline(&config)),
+        ("state of a pull request", PrState::inline(&config)),
+        ("status", PrStatus::inline(&config)),
+        ("for", names_of(&WaitsFor::inline(&config), "for")),
+        ("did", names_of(&views::Did::inline(&config), "did")),
+    ];
+    let values = values.map(|(name, all)| (name, all.replace(['"', '|'], "")));
+    let values =
+        values.map(|(name, all)| (name, all.split_whitespace().collect::<Vec<_>>().join(" ")));
+    let expected = [
+        ("state", "needs_you failed unread working later quiet"),
+        ("needs", "answer sign_in message"),
+        ("state of a part", "going done failed"),
+        ("kind", "read edit run search other"),
+        ("is", "working asking"),
+        ("status of a plan", "pending doing done"),
+        ("state of a pull request", "draft open merged closed"),
+        (
+            "status",
+            "conflicts checks_fail changes_requested dropped draft checks_run in_review blocked open \
+             merges_itself queued ready behind merged closed",
+        ),
+        ("for", "threads checks review place limit cut_off other"),
+        ("did", "done refused changed may_have_worked"),
+    ];
+    let values: Vec<_> = values.iter().map(|(name, all)| (*name, &**all)).collect();
+    assert_eq!(
+        values, expected,
+        "a page gets only the values its api has: have the gateway turn a new one into the closest of these"
+    );
+}
+
+fn names_of(union: &str, tag: &str) -> String {
+    let kinds = split(union, " | ").into_iter().map(|kind| {
+        let its = kind.split_once(&format!("\"{tag}\": ")).unwrap().1;
+        its.split([',', ' ']).next().unwrap()
+    });
+    kinds.collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn an_extension_has_these_types_of_what_threads_did() {
+    is_up_to_date(FOR_AN_EXTENSION, &for_an_extension());
 }
 
 #[test]

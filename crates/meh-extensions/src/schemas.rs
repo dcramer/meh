@@ -134,7 +134,7 @@ fn whole() -> Value {
         "api": API,
         "name": "Acme",
         "icon": "box",
-        "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true},
+        "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true, "work": true},
         "panel": {"name": "Checks", "icon": "box", "opens": "change"},
         "page": {"name": "Errors", "icon": "bug", "of": "account"},
         "settings": {"writes": true},
@@ -355,6 +355,7 @@ fn examples_draw() -> (Extension, Vec<Value>) {
         (Part::Panel, &as_is, json!([["open", "Lists"]])),
         (Part::Panel, &as_is, json!([["open", "What it knows"]])),
         (Part::Panel, &as_is, json!([["open", "src/cart.ts"]])),
+        (Part::Panel, &as_is, json!([["open", "HTML"]])),
         (Part::Panel, &as_is, lists.clone()),
         (Part::Panel, &big, lists),
         (Part::Panel, &gone, json!([])),
@@ -431,6 +432,11 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_views() {
         json!({"view": "shares", "shares": [{"label": "Commands", "value": 3}]}),
         json!({"view": "code", "path": "a.ts", "text": "", "line": -1}),
         json!({"view": "nothing", "text": "It has no title"}),
+        json!({"view": "html", "text": "It has no data"}),
+        json!({"view": "html", "data": 1, "text": "a".repeat(20_001)}),
+        json!({"view": "html", "data": 1, "text": "a", "threads": [{"below": "a"}]}),
+        json!({"view": "html", "data": 1, "text": "a", "threads": ["a"]}),
+        json!({"view": "column", "children": [{"view": "html", "data": 1, "text": "a"}]}),
         changed(&pick, "/choices", Value::Null),
         changed(&pick, "/choices/0/value", Value::Null),
         changed(&pick, "/create", json!({"label": "New one"})),
@@ -549,13 +555,22 @@ fn a_mistake_in_a_manifest_says_its_place() {
     assert!(why.contains("line 3 column 1"), "{why}");
 }
 
+fn without_html(mut schema: Value) -> Value {
+    let definitions = schema["definitions"].as_object_mut().unwrap();
+    let its_own = ["Html", "WorkOf"].map(|name| definitions.remove(name));
+    assert!(its_own.iter().all(Option::is_some));
+    let kinds = definitions["View"]["oneOf"].as_array_mut().unwrap();
+    kinds.retain(|its| its["properties"]["view"]["const"] != "html");
+    schema
+}
+
 #[test]
 fn one_set_has_every_part_usual_long_empty_and_failed() {
     let set = fs::read_to_string(folder().join("parts.json")).unwrap();
     let set: Vec<Value> = serde_json::from_str(&set).unwrap();
     let names: BTreeSet<_> = set.iter().map(|page| page["page"].as_str()).collect();
     assert_eq!(names.len(), set.len(), "two pages have one name");
-    let schema = now(VIEW);
+    let schema = without_html(now(VIEW));
     let checks = checks(&schema);
     let (mut drawn, mut there) = (vec![], BTreeSet::new());
     for its in set.iter().flat_map(|page| page["has"].as_array().unwrap()) {
