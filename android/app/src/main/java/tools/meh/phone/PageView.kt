@@ -53,15 +53,15 @@ fun PageView(gateway: Gateway, of: String = "", name: String = "Conversation") {
         var crashed by remember { mutableStateOf(false) }
         if (!crashed) AndroidView(
             modifier = Modifier.fillMaxSize(),
-            factory = { context -> Conversation(context, gateway, of, name, { focus.clearFocus() }) { crashed = true } },
+            factory = { context -> WebPage(context, gateway, of, name, { focus.clearFocus() }) { crashed = true } },
             update = { it.setBackgroundColor(look.ink.toArgb()) },
             onRelease = { it.release() }
         )
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
-private class Conversation(
+@SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
+class WebPage(
     context: Context,
     val gateway: Gateway,
     val of: String,
@@ -69,8 +69,11 @@ private class Conversation(
     val touched: () -> Unit,
     crashed: () -> Unit
 ) : WebView(context) {
-    private val run: (String) -> Unit = { evaluateJavascript(it, null) }
+    private val run: (String) -> Unit = { js ->
+        evaluateJavascript(js) { if (of == HTML && "\"passes\"" in js) hasDrawn() }
+    }
     private var released = false
+    private var isSeen = true
 
     init {
         contentDescription = name
@@ -119,11 +122,30 @@ private class Conversation(
     }
 
     private fun isReady(on: Boolean) {
-        if (of.isEmpty()) gateway.loaded = on else gateway.panelReady = on
+        when (of) {
+            "" -> gateway.loaded = on
+            HTML -> gateway.panelReady = false
+            else -> gateway.panelReady = on
+        }
+    }
+
+    private fun hasDrawn() = postVisualStateCallback(0, object : VisualStateCallback() {
+        override fun onComplete(request: Long) {
+            gateway.panelReady = true
+        }
+    })
+
+    fun isSeen(now: Boolean) {
+        if (isSeen == now) return
+        isSeen = now
+        if (now) onResume() else onPause()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) touched()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            touched()
+            if (of == HTML) parent?.requestDisallowInterceptTouchEvent(true)
+        }
         return super.onTouchEvent(event)
     }
 
@@ -186,8 +208,9 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
         val path = url.path.orEmpty()
         if (request.isForMainFrame) {
             if (url.toString() != address || request.method != "GET") return missing()
-            return response("text/html", gateway.context.assets.open("conversation.html"))
+            return response("text/html", gateway.context.assets.open(if (of == HTML) "frame.html" else "conversation.html"))
         }
+        if (of == HTML && url.scheme != "meh-app") return missing()
         if (url.scheme == "https") {
             val host = url.host ?: return missing()
             if (':' in host || host.all { it.isDigit() || it == '.' }) return missing()

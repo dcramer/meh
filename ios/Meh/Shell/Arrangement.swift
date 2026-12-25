@@ -7,8 +7,8 @@ enum Arrangement: Equatable {
     case sideButtonsClosed(on: HorizontalEdge)
     case sideButtonsOpen(on: HorizontalEdge, crease: ClosedRange<CGFloat>?)
 
-    init(width: CGFloat, buttonsOn side: HorizontalEdge?, crease: Crease?) {
-        let isWide = width >= Layout.sidebar.lowerBound + Layout.readable
+    init(width: CGFloat, isShort: Bool, buttonsOn side: HorizontalEdge?, crease: Crease?) {
+        let isWide = width >= Layout.sidebar.lowerBound + Layout.readable && !isShort
         self =
             switch (side, isWide, crease) {
             case (nil, false, _): .drawer

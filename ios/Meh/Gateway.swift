@@ -440,6 +440,7 @@ final class Gateway {
     let lock = Lock()
     let awake = Awake()
     let looks = Looks()
+    let html = InHtml()
 
     @ObservationIgnored weak var livePicture: LivePicture?
     @ObservationIgnored let pages = NSMapTable<NSString, PageHost>.strongToWeakObjects()
@@ -460,6 +461,7 @@ final class Gateway {
     @ObservationIgnored private var lastPathKey: String?
 
     static let newThread = "new"
+    static let nowhere: NWEndpoint.Port = 9
 
     init(home: URL) {
         let speech = Speech()
@@ -471,6 +473,7 @@ final class Gateway {
         phone = meh_phone_start(home.path, hear, see, context)
         lock.start(gateway: self)
         looks.start(gateway: self)
+        html.start(gateway: self)
         sayZone()
         if let scenario = Self.scenario {
             let instant = UserDefaults.standard.bool(forKey: "MehMockInstant")
@@ -741,7 +744,7 @@ final class Gateway {
     }
 
     var fence: NWEndpoint.Port {
-        phone.flatMap { NWEndpoint.Port(rawValue: meh_phone_fence($0)) } ?? 9
+        phone.flatMap { NWEndpoint.Port(rawValue: meh_phone_fence($0)) } ?? Self.nowhere
     }
 
     private func raiseFence() {
@@ -832,6 +835,9 @@ final class Gateway {
         case "look": looks.hear(look: data)
         case "looks_are_old": looks.hear(old: said)
         case "clicking": looks.hear(clicking: said)
+        case "opens_in_html": html.hear(opens: said)
+        case "goes_from_html": html.hear(goes: said)
+        case "html_asks": html.hear(asks: said)
         case "alert":
             guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }
             alerted?(
@@ -930,6 +936,7 @@ final class Gateway {
         signInSheet = nil
         panelOpen = nil
         looks.leavesItsGateway()
+        html.leavesItsGateway()
     }
 
     private static let decoder: JSONDecoder = {

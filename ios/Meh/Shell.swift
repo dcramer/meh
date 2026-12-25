@@ -101,6 +101,7 @@ struct Shell: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.textScale) private var scale
+    @Environment(\.verticalSizeClass) private var high
 
     var body: some View {
         BarSide { edge in
@@ -110,7 +111,7 @@ struct Shell: View {
                 let layout = Layout(
                     size: space.size, reserved: reserved, isTyping: all.bottom > reserved.bottom + 1,
                     arrangement: Arrangement(
-                        width: space.size.width, buttonsOn: edge, crease: Platform.crease(in: space)))
+                        width: space.size.width, isShort: high == .compact, buttonsOn: edge, crease: Platform.crease(in: space)))
                 let isAway = !seen(in: layout).contains(.place)
                 let isCovered = gateway.showsUsage != nil || card.showsAll || isAway
                 Group {
@@ -143,6 +144,8 @@ struct Shell: View {
                 .onChange(of: isCovered, initial: true) { _, covered in
                     gateway.tell(["ask": "covered", "on": covered])
                 }
+                .onChange(of: isFullOfHtml(in: layout), initial: true) { _, isFull in Platform.turns = isFull }
+                .onDisappear { Platform.turns = false }
                 .onChange(of: card.showsAll && isAway) { _, isHidden in
                     if isHidden { bringThread(in: layout) }
                 }
@@ -237,6 +240,15 @@ struct Shell: View {
         layout.seen(of: trail, listHidden: listHidden, panelWide: panelWide)
     }
 
+    private func isFullOfHtml(in layout: Layout) -> Bool {
+        guard !layout.arrangement.isWide, gateway.showsUsage == nil else { return false }
+        switch trail.last {
+        case .threads: return false
+        case .place: return trail.place.thread == nil && gateway.looks.isHtml(trail.page)
+        case .panel: return gateway.looks.isHtml(trail.panel?.looking)
+        }
+    }
+
     private func showMessage(in layout: Layout) {
         let isBeside = layout.seen(of: trail, listHidden: listHidden, panelWide: false).contains(.place)
         if isBeside { panelWide = false } else { trail.back() }
@@ -262,6 +274,7 @@ struct Shell: View {
                 showMessage: { showMessage(in: layout) }
             ) { trail.back() }
             .environment(\.hasKeyboard, keyboard.isShown)
+            .environment(\.isCovered, gateway.showsUsage != nil || !seen(in: layout).contains(.panel))
         }
     }
 
@@ -380,6 +393,8 @@ private struct Staying: View {
 struct EdgeStrip: View {
     private static let far = Layout.sidebar.lowerBound / 3
 
+    var height: CGFloat?
+
     func goesBack(_ back: @escaping () -> Void) -> some View {
         gesture(
             DragGesture(minimumDistance: 12).onEnded { moved in
@@ -389,8 +404,9 @@ struct EdgeStrip: View {
 
     var body: some View {
         Color.clear
-            .frame(width: Layout.margin)
+            .frame(width: Layout.margin, height: height)
             .contentShape(Rectangle())
+            .frame(maxHeight: .infinity, alignment: .top)
             .accessibilityHidden(true)
     }
 }

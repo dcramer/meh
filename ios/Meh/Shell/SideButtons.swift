@@ -108,6 +108,7 @@ struct SideButtons: View {
     private func group<Slots: View>(@ViewBuilder _ slots: () -> Slots) -> some View {
         VStack(spacing: 0) { slots() }
             .background(ground, in: Self.shape)
+            .accessibilityElement(children: .contain)
     }
 
     private func button(

@@ -1,5 +1,5 @@
 use crate::{
-    ask::{Ask, Asked, Does, WhileLocked},
+    ask::{Ask, Asked, Does, PageOf, WhileLocked},
     folded::{self, Folded},
     handed::{AllHanded, Handed},
     keys::{self, Keys},
@@ -14,6 +14,7 @@ use crate::{
     paired,
     panel::{
         self, Click, Panel,
+        html::InHtml,
         large::{Large, Opens as OpensThing},
         overview::{Around as AroundList, is_only_for_a_computer},
     },
@@ -43,12 +44,13 @@ use meh_client::{
     blocks::{self, Clip},
     board::{Board, Changed, FilledIn, Happened, Notice, Problem, Stores},
     compose,
-    conversation::{Around, Came, Conversation, Own, View, Waiting, Wants},
+    conversation::{Around, Came, Conversation, Framed, Own, View, Waiting, Wants},
     copies::Copies,
     door::Door,
     drafts::{self, Brings, Of, Written},
     fence::{Fence, Gates},
     files::{self, Linked, Opened},
+    in_html::{Call, Wants as InHtmlWants},
     link::{Following, Link, Network, Told, forget_this_app, needs_a_newer_mehd},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
@@ -65,7 +67,7 @@ use meh_client::{
     tabs::Key,
     tells::{Host, Platform},
     to_thread::ToThread,
-    views::{CHANGE, FILE, needs_a_newer_gateway, what_opens},
+    views::{CHANGE, Clicks, FILE, Told as ItsAnswer, needs_a_newer_gateway, what_opens},
     words::sentence,
 };
 use meh_link::{
@@ -82,7 +84,7 @@ use meh_link::{
             ThreadsFound, UseScreen,
         },
         updates::{CheckAgent, UpdateAgent},
-        views::{Clicked, Did},
+        views::{ClickInPanel, Clicked, Did},
     },
     client::{ClientError, Paired},
     habitat::{HabitatKind, Wanted},
@@ -147,6 +149,8 @@ enum Done {
     CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
     Opened(ThreadId, Result<Opened, String>),
     Clicked(ThreadId, Option<Ended<Clicked>>),
+    ClickedInHtml(Call, ThreadId, ItsAnswer, Option<Ended<Clicked>>),
+    DetailsInHtml(Call, Result<Value, String>),
     PictureFailed(ThreadId, String),
     KeptBlock(Result<PathBuf, String>),
     Went(u64, Went),
@@ -257,9 +261,9 @@ impl Phone {
 
 const ABOVE_THE_COMPOSER: f32 = 8.;
 
-struct ToApp {
-    ear: Ear,
-    of: Option<At>,
+pub struct ToApp {
+    pub ear: Ear,
+    pub of: Option<PageOf>,
 }
 
 impl View for ToApp {
@@ -338,6 +342,7 @@ struct Actor {
     load: DeviceLoad,
     keys: Keys,
     panel: Panel,
+    html: InHtml,
     offers: Offers,
     standing: Standing,
     last_heard_ms: Option<u64>,
@@ -386,6 +391,10 @@ async fn next<T>(following: Option<&mut Following<T>>) -> Option<T> {
     }
 }
 
+fn frame(page: Framed) -> Value {
+    json!({"policy": page.policy, "bytes": STANDARD.encode(page.html)})
+}
+
 fn answer_to(id: Option<u64>, answer: Result<Value, String>) -> Value {
     match answer {
         Ok(value) => json!({"heard": "reply", "id": id, "ok": value}),
@@ -414,6 +423,7 @@ impl Actor {
         let (board, happened) = Board::new(stores);
         let fence = Fence::raise();
         let (page, came) = conversation(ear.clone(), copies.clone(), fence.gates());
+        let html = ear.clone();
         let (done, finished) = unbounded_channel();
         let actor = Self {
             words: YourWords::default(),
@@ -440,6 +450,10 @@ impl Actor {
             load: DeviceLoad::default(),
             keys: Keys::default(),
             panel: Panel::default(),
+            html: InHtml::new(ToApp {
+                ear: html,
+                of: Some(PageOf::Html),
+            }),
             offers: Offers::default(),
             standing: Standing::Unpaired,
             last_heard_ms: None,
@@ -806,6 +820,7 @@ impl Actor {
             self.tell_screens();
         }
         self.panel.follows(&self.board, self.is_looked_at());
+        self.html_follows();
         self.tell_lock();
         let can_dismiss = self.page.has_something_open();
         if self.can_dismiss != can_dismiss {
@@ -952,7 +967,7 @@ impl Actor {
             .flatten();
         let to = ToApp {
             ear: self.ear.clone(),
-            of: Some(thing),
+            of: Some(PageOf::Thing(thing)),
         };
         let gates = {
             let fence = self.fence.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1318,6 +1333,13 @@ impl Actor {
             Done::Opened(thread, Ok(opened)) => self.opened(thread, opened),
             Done::Opened(_, Err(why)) => self.reply(None, Err(why)),
             Done::Clicked(thread, ended) => self.clicked(thread, ended),
+            Done::ClickedInHtml(call, thread, told, ended) => {
+                let is_told = self.html.did(call, &told, ended.as_ref());
+                self.clicked(thread, ended.filter(|its| !is_told || its.is_ok()));
+            }
+            Done::DetailsInHtml(call, details) => {
+                self.html.answers(call, details);
+            }
             Done::PictureFailed(thread, path) => self.panel.picture_failed(thread, path),
             Done::Waited => self.dirty = true,
             Done::KeptBlock(Ok(path)) => {
@@ -1513,7 +1535,8 @@ impl Actor {
             }
             Ask::PageSaid { said, of } => {
                 return match of {
-                    Some(thing) => self.panels_page_said(thing, said),
+                    Some(PageOf::Thing(thing)) => self.panels_page_said(thing, said),
+                    Some(PageOf::Html) => self.html_said(&said),
                     None => self.page_said(said),
                 };
             }
@@ -1860,6 +1883,11 @@ impl Actor {
                 self.sees(thread, &Key::Page(url));
             }
             Ask::Click(click) => return self.clicks(id, click),
+            Ask::ConfirmInHtml { number, yes } => {
+                if let Some((call, clicks)) = self.html.is_answered(number, yes) {
+                    self.clicks_in_html(call, clicks);
+                }
+            }
             Ask::Picture { thread, path } => return self.picture(id, Linked { thread, path }),
             Ask::SaveFile { thread, path } => {
                 let started = self.saves(Linked { thread, path });
@@ -1958,6 +1986,74 @@ impl Actor {
         });
     }
 
+    fn html_follows(&mut self) {
+        if let Some((at, why)) = self.panel.couldnt_open() {
+            self.html.couldnt_open(at.as_ref(), &sentence(&why));
+        }
+        let its = self.panel.in_html();
+        let gone = self.html.follows(its, &self.board, &self.look);
+        self.tell_each(gone);
+    }
+
+    fn html_said(&mut self, said: &Value) {
+        let Some(wants) = self.html.heard(said) else {
+            return;
+        };
+        match wants {
+            InHtmlWants::Open { at, replace } => {
+                self.panel.opens_in_html(&self.board, at, replace);
+                self.dirty = true;
+            }
+            InHtmlWants::Thread(thread) => self.goes_from_html(thread),
+            InHtmlWants::Link(url) => match meh_client::read_link(&url) {
+                Some(thread) => self.goes_from_html(thread),
+                None => self.open_link(&url),
+            },
+            InHtmlWants::Act {
+                call,
+                action,
+                confirm,
+                ..
+            } => {
+                let Some(clicks) = self.panel.acts_in_html(action) else {
+                    return;
+                };
+                match confirm {
+                    Some(words) => {
+                        let asks = self.html.asks(call, &words, clicks);
+                        self.tell(asks);
+                    }
+                    None => self.clicks_in_html(call, clicks),
+                }
+            }
+            InHtmlWants::Details { call, asks } => {
+                let Some(link) = &self.board.link else {
+                    return;
+                };
+                let (details, done) = (link.ask(asks), self.done.clone());
+                self.runtime.spawn(async move {
+                    let details = details.await.map_err(|error| paired::words(&error));
+                    let _ = done.send(Done::DetailsInHtml(call, details));
+                });
+            }
+            InHtmlWants::Key { .. } | InHtmlWants::Released(_) | InHtmlWants::Pressed => {
+                self.you.uses();
+            }
+        }
+    }
+
+    fn goes_from_html(&self, thread: ThreadId) {
+        self.tell(json!({"heard": "goes_from_html", "thread": thread}));
+    }
+
+    fn clicks_in_html(&mut self, call: Call, clicks: Clicks<ClickInPanel>) {
+        let (thread, told) = (clicks.asked.thread, clicks.told());
+        self.does_then(clicks, move |ended| {
+            Done::ClickedInHtml(call, thread, told, ended)
+        });
+        self.tell_panel();
+    }
+
     fn page_of(&self, of: Option<At>) -> Option<&Conversation<ToApp>> {
         let Some(thing) = of else {
             return Some(&self.page);
@@ -1966,22 +2062,30 @@ impl Actor {
         large.map(|large| &large.page)
     }
 
-    fn frame(&self, id: Option<u64>, of: Option<At>, path: &str) {
+    fn frame(&self, id: Option<u64>, of: Option<PageOf>, path: &str) {
+        let of = match of {
+            None => None,
+            Some(PageOf::Thing(thing)) => Some(thing),
+            Some(PageOf::Html) => {
+                return self.reply(id, Ok(frame(self.html.serves().frame(path))));
+            }
+        };
         let Some(page) = self.page_of(of) else {
             return self.reply(id, Err(ISNT_THERE.into()));
         };
         let ear = self.ear.clone();
         page.serves().frame(path, move |found| {
-            let page = found.map(|page| {
-                let bytes = STANDARD.encode(page.html);
-                json!({"policy": page.policy, "bytes": bytes})
-            });
-            ear(answer_to(id, page).to_string());
+            ear(answer_to(id, found.map(frame)).to_string());
         });
     }
 
-    fn serves(&self, id: Option<u64>, of: Option<At>, path: &str) {
-        let Some(page) = self.page_of(of) else {
+    fn serves(&self, id: Option<u64>, of: Option<PageOf>, path: &str) {
+        let page = match of {
+            None => self.page_of(None),
+            Some(PageOf::Thing(thing)) => self.page_of(Some(thing)),
+            Some(PageOf::Html) => None,
+        };
+        let Some(page) = page else {
             return self.reply(id, Err(ISNT_THERE.into()));
         };
         let (ear, handed, runtime) = (

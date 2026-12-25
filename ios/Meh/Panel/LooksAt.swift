@@ -49,6 +49,10 @@ struct LooksAt<Above: View>: View {
     @State private var menu = PickMenu()
     @State private var question: PanelQuestion?
     @Environment(Gateway.self) private var gateway
+    @Environment(\.isCovered) private var isCovered
+    @Environment(\.scenePhase) private var phase
+
+    private var isOnTop: Bool { looking?.now.number == number && !isCovered }
 
     private var drawn: Drawn? {
         guard let step = looking?.step(number) else { return last }
@@ -60,14 +64,15 @@ struct LooksAt<Above: View>: View {
         ZStack {
             if let drawn {
                 let on = onPanel(drawn)
+                let isHtml = drawn.look?.html == true
                 VStack(spacing: 0) {
                     above(drawn.step, drawn.look, on)
                     content(drawn, on)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .opacity(drawn.look?.isOld == true ? 0.5 : 1)
                         .follows(drawn.look?.isOld == true, Motion.quick)
-                        .padding(.horizontal, max(inset - Layout.margin, 0))
-                        .frame(maxWidth: inset > 0 ? Layout.form : nil)
+                        .padding(.horizontal, isHtml ? 0 : max(inset - Layout.margin, 0))
+                        .frame(maxWidth: inset > 0 && !isHtml ? Layout.form : nil)
                 }
             }
         }
@@ -75,8 +80,25 @@ struct LooksAt<Above: View>: View {
         .accessibilityHidden(menu.pick != nil)
         .overlay { OpenPick(menu: menu) }
         .modifier(AsksPanelQuestion(question: $question))
+        .modifier(AsksInHtml(isOnTop: isOnTop))
+        .onChange(of: gateway.html.leads) { _, leads in
+            if let leads { goes(leads.to) }
+        }
         .onChange(of: drawn, initial: true) { last = $1 }
         .onDisappear(perform: menu.close)
+    }
+
+    private func goes(_ to: InHtml.Leads.To) {
+        switch to {
+        case .thread(let thread):
+            if isOnTop { open(thread) }
+        case .step(let from, let at, let replaces):
+            guard from == number, let step = looking?.now, step.number == number else { return }
+            withoutMoving {
+                if replaces { looking?.picks(at, from: step) } else { looking?.push(at, from: step) }
+                if let next = looking?.now { gateway.looks.stays(from: number, to: next.number) }
+            }
+        }
     }
 
     private func onPanel(_ drawn: Drawn) -> OnPanel {
@@ -97,7 +119,9 @@ struct LooksAt<Above: View>: View {
 
     @ViewBuilder
     private func content(_ drawn: Drawn, _ on: OnPanel) -> some View {
-        if let look = drawn.look, let trouble = look.trouble {
+        if drawn.look?.html == true {
+            HtmlPage(html: gateway.html, isSeen: isOnTop && phase.isInFront)
+        } else if let look = drawn.look, let trouble = look.trouble {
             VStack(alignment: .leading, spacing: 0) {
                 if let view = look.view { PanelNodeView(on: on, node: view).padding([.horizontal, .top], Layout.margin) }
                 PanelFailure(words: trouble, again: again).padding(Layout.margin)

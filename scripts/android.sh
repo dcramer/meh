@@ -19,9 +19,10 @@ mise android lint                   check the debug app
 mise android shot <screen> <look>   build it, render a screen to target/android-shots and quit.
                                     Use pair, sidebar, jump, reachability, thread, new, settings, themes, usage, limits,
                                     profiles, profile, devices, device, notifications, speech, about, credits, licenses,
-                                    live, overview, things, thing, changes, files, requests, page, page-step, page-pick,
-                                    page-thread, lock, locked, parts, milestone2 or all. parts draws every part an
-                                    extension has, usual, long, empty and failed, and fails if its words aren't there.
+                                    live, overview, things, thing, changes, files, requests, graph, graph-page, hours,
+                                    page, page-step, page-pick, page-thread, lock, locked, parts, milestone2 or all.
+                                    parts draws every part an extension has, usual, long, empty and failed, and fails
+                                    if its words aren't there.
                                     The look is dark, light or both
   --mock <scenario>                 typical (default), empty, offline, suspended, error, crowd, long, sign-ins or parts
   --thread words                    the thread whose title has these words
@@ -98,6 +99,14 @@ capture() {
       shown=panel
       set -- "$@" --es MehShotPanel own:slow-requests
       ;;
+    graph)
+      shown=panel
+      set -- "$@" --es MehShotPanel graph
+      ;;
+    graph-page | hours)
+      shown=page
+      set -- "$@" --es MehShotPanel "${screen%-page}"
+      ;;
     page) set -- "$@" --es MehShotPanel sentry ;;
     page-step | page-pick | page-thread)
       shown=page
@@ -163,7 +172,7 @@ case "$command" in
   shot)
     [ $# -ge 2 ] || fail 'shot takes a screen and a look'
     core="pair sidebar thread new"
-    more="settings themes usage limits devices device profiles profile notifications speech about credits licenses live overview things thing changes files requests page page-step page-pick page-thread lock locked"
+    more="settings themes usage limits devices device profiles profile notifications speech about credits licenses live overview things thing changes files requests graph graph-page hours page page-step page-pick page-thread lock locked"
     case "$1" in
       all) screens="$core $more" ;;
       milestone2) screens=$more ;;
@@ -186,7 +195,7 @@ case "$command" in
     scenario=typical
     case "$screens" in
       reachability) scenario=offline ;;
-      parts) scenario=parts ;;
+      parts | hours) scenario=parts ;;
     esac
     count=$#
     while [ "$count" -gt 0 ]; do

@@ -6102,6 +6102,7 @@ dependencies = [
  "meh-client",
  "meh-extensions",
  "meh-link",
+ "meh-pages",
  "meh-proto",
  "meh-screens",
  "meh-speech",

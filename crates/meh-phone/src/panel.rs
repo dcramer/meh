@@ -1,9 +1,11 @@
 pub mod drawn;
+pub mod html;
 pub mod large;
 pub mod overview;
 mod step;
 
 use drawn::{Around as Drawing, MOST_UNFOLDED, Pictures, read, text_of};
+use html::Its;
 use meh_client::{
     board::Board,
     files::in_view::the_one_that_saves,
@@ -71,6 +73,7 @@ pub struct Panel {
     found: Option<LiveQuery<LookAtPanel>>,
     is_held: bool,
     is_old: bool,
+    opening: Option<Opening>,
     told: Option<Told>,
     told_unfolded: BTreeMap<String, Told>,
     told_clicking: Option<bool>,
@@ -78,6 +81,13 @@ pub struct Panel {
     pub overview: Overview,
     failed: BTreeSet<String>,
     tried: BTreeMap<String, u32>,
+}
+
+struct Opening {
+    at: Option<Value>,
+    replace: bool,
+    step: Step,
+    is_told: bool,
 }
 
 struct Turns(Arc<Semaphore>);
@@ -257,6 +267,11 @@ impl OnScreen {
                 "search": told.search.as_ref().map(|its| json!({"label": its.label, "typed": told.typed})),
             }),
         );
+        if looked.is_some_and(|looked| looked.page.is_some()) {
+            said["html"] = json!(told.trouble.is_none());
+            said["is_old"] = json!(false);
+            return said;
+        }
         let (Some(looked), Some(before)) = (looked, before) else {
             return said;
         };
@@ -303,8 +318,13 @@ impl Panel {
             self.looks_away();
         }
         let had = self.on.as_ref();
-        if had.is_none_or(|had| had.step != now.step) {
-            self.step = Step::default();
+        let is_there = had.is_some_and(|had| (had.step, &had.at) == (now.step, &now.at));
+        let opened = self.opening.take_if(|_| !is_there);
+        let opened = opened.filter(|its| its.is_told && its.at == read(&now.at));
+        match opened {
+            Some(opened) => self.step = opened.step,
+            None if had.is_some_and(|had| had.step == now.step) => {}
+            None => self.step = Step::default(),
         }
         if had.is_none_or(|had| (had.step, &had.at) != (now.step, &now.at)) {
             (self.found, self.told) = (None, None);
@@ -323,6 +343,63 @@ impl Panel {
             overview: std::mem::take(&mut self.overview),
             ..Self::default()
         };
+    }
+
+    pub fn opens_in_html(&mut self, board: &Board, at: Value, replace: bool) {
+        let Some(on) = self.on.as_ref().filter(|_| self.is_held) else {
+            return;
+        };
+        let at = Some(at).filter(|at| !at.is_null());
+        let mut step = Step::default();
+        step.looks(board, &on.on, at.clone());
+        self.opening = Some(Opening {
+            at,
+            replace,
+            step,
+            is_told: false,
+        });
+    }
+
+    pub fn in_html(&mut self) -> Its {
+        let Some(on) = self.on.as_ref().filter(|_| !self.is_old) else {
+            return Its::Nothing;
+        };
+        let (on, at) = (on.on.clone(), read(&on.at));
+        if !self.is_held {
+            return Its::Stays(on);
+        }
+        match self.step.now() {
+            Now::Here(looked) if looked.page.is_some() => Its::Here { on, at, looked },
+            Now::Picked { .. } | Now::NotYet { .. } => Its::Stays(on),
+            Now::Here(_) | Now::Failed { .. } => Its::Nothing,
+        }
+    }
+
+    pub fn couldnt_open(&mut self) -> Option<(Option<Value>, String)> {
+        let opening = self.opening.as_mut().filter(|its| !its.is_told)?;
+        let Now::Failed { why, .. } = opening.step.now() else {
+            return None;
+        };
+        let opening = self.opening.take()?;
+        Some((opening.at, why))
+    }
+
+    fn has_opened(&mut self) -> Option<Value> {
+        let on = self.on.as_ref()?;
+        let opening = self.opening.as_mut().filter(|its| !its.is_told)?;
+        let Now::Here(_) = opening.step.now() else {
+            return None;
+        };
+        opening.is_told = true;
+        let at = opening.at.as_ref().map(text_of).unwrap_or_default();
+        let opens = json!({"step": on.step, "at": at, "replace": opening.replace});
+        Some(on.tells("opens_in_html", opens))
+    }
+
+    pub fn acts_in_html(&self, action: Value) -> Option<Clicks<ClickInPanel>> {
+        let on = self.on.as_ref()?;
+        let from = self.step.looked()?.from.clone();
+        Some(Clicks::in_panel(on.asks_for(&on.at)?, from, action))
     }
 
     pub fn lists(&self) -> Option<ThreadId> {
@@ -484,6 +561,7 @@ impl Panel {
             (self.told, self.told_unfolded, self.is_old) = (None, BTreeMap::new(), true);
             return news;
         }
+        news.extend(self.has_opened());
         let page = match why_none {
             Some(why) => Some(Told::cant(why)),
             None => self.told_on(index),

@@ -5,6 +5,7 @@ struct PageStack<Thread: View>: View {
     @ViewBuilder let thread: (String) -> Thread
     @State private var pages = UUID()
     @Environment(Gateway.self) private var gateway
+    @Environment(\.isCovered) private var isCovered
 
     private var onScreen: Looks.OnScreen? {
         guard case .page = trail.place else { return nil }
@@ -33,6 +34,7 @@ struct PageStack<Thread: View>: View {
     private func screen(_ number: Int, back: (() -> Void)? = nil) -> some View {
         PageScreen(looking: $trail.page, number: number, again: again, back: back) { trail.openFromPage($0) }
             .id(number)
+            .environment(\.isCovered, isCovered || trail.hasPageBehind)
     }
 
     private func again() {

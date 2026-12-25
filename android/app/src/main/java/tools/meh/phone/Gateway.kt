@@ -136,6 +136,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private var overview by mutableStateOf<JSONObject?>(null)
     private var things by mutableStateOf<JSONObject?>(null)
     private var thing by mutableStateOf<JSONObject?>(null)
+    val html = InHtml(this)
     var old by mutableStateOf<JSONObject?>(null)
     var clicking by mutableStateOf<Where?>(null)
         private set
@@ -314,6 +315,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     }
 
     fun look(step: Step) = steps[step.number]
+
+    fun stays(from: Step, to: Step) {
+        steps[from.number]?.let { steps[to.number] = it }
+    }
 
     fun unfolded(at: String) = unfolded[at]
 
@@ -531,6 +536,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "looks_are_old" -> if (looking == Where.of(event)) old = event
             "clicking" -> clicking = Where.of(event).takeIf { event.bool("on") }
+            "opens_in_html", "goes_from_html", "html_asks" -> html.hears(event)
             "answered" -> answered[thread] = true
             "trouble" -> trouble = event.str("text")
             "drafts" -> {

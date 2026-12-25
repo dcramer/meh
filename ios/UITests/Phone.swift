@@ -358,7 +358,7 @@ final class Phone {
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -far, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
-    func shoot(_ name: String, of other: XCUIApplication? = nil) {
+    func shoot(_ name: String, of other: XCUIScreenshotProviding? = nil) {
         Self.taken += 1
         let shot = (other ?? app).screenshot()
         let attachment = XCTAttachment(screenshot: shot)

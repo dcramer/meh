@@ -219,7 +219,9 @@ private fun Drawer(
                 Sidebar(gateway, acts, trail)
             }
         } else {
-            Spacer(Modifier.fillMaxHeight().width(16.dp).then(drag))
+            val isHtml = trail.page?.takeIf { trail.place is Place.Page }?.let { gateway.look(it.now) }?.bool("html") == true
+            val strip = if (isHtml) Modifier.safeDrawingPadding().height(Size.bar) else Modifier.fillMaxHeight()
+            Spacer(strip.width(16.dp).then(drag))
         }
         if (trail.panel != null) {
             Sheet(trail::closePanel, large = true, handle = false, hasPages = true) {

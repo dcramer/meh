@@ -175,6 +175,10 @@ impl Step {
         self.good = None;
     }
 
+    pub fn looked(&self) -> Option<&Arc<Looked>> {
+        self.good.as_ref().map(|good| &good.looked)
+    }
+
     pub fn asks_again(&self) {
         self.look.iter().for_each(Look::asks_again);
     }

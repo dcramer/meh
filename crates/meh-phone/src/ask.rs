@@ -7,16 +7,24 @@ use crate::{
     skills,
     usage::ShownBy,
 };
-use meh_client::{look::Theme, said};
+use meh_client::{in_html, look::Theme, said};
 use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, FileId, KeyId, ProfileId, ProjectId, QuestionId, ThreadId},
     thing::At,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageOf {
+    Html,
+    #[serde(untagged)]
+    Thing(At),
+}
 
 #[derive(Debug, Deserialize)]
 pub struct Asked {
@@ -102,7 +110,7 @@ pub enum Ask {
     PageSaid {
         said: Value,
         #[serde(default)]
-        of: Option<At>,
+        of: Option<PageOf>,
     },
     PageCrashed {
         #[serde(default)]
@@ -153,12 +161,16 @@ pub enum Ask {
     Served {
         path: String,
         #[serde(default)]
-        of: Option<At>,
+        of: Option<PageOf>,
     },
     Frame {
         path: String,
         #[serde(default)]
-        of: Option<At>,
+        of: Option<PageOf>,
+    },
+    ConfirmInHtml {
+        number: u64,
+        yes: bool,
     },
     Jump {
         typed: String,
@@ -379,6 +391,10 @@ impl Ask {
             | Self::CloseThing
             | Self::StopSaving { .. }
             | Self::Unwatch { .. } => WhileLocked::Works,
+            Self::PageSaid {
+                said,
+                of: Some(PageOf::Html),
+            } if in_html::acts(said) => WhileLocked::IsRefused,
             Self::PageSaid { said, .. } if said::decides(said) => WhileLocked::IsRefused,
             Self::PageSaid { .. }
             | Self::PageCrashed { .. }
@@ -425,6 +441,7 @@ impl Ask {
             | Self::ReadNotifications { .. }
             | Self::PutOff { .. }
             | Self::Click(_)
+            | Self::ConfirmInHtml { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage
             | Self::Dismiss

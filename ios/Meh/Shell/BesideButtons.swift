@@ -58,7 +58,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
     }
 
     private var backStrip: some View {
-        EdgeStrip()
+        EdgeStrip(height: gateway.looks.isHtml(trail.page) ? Size.bar : nil)
             .goesBack { act(.back) }
             .allowsHitTesting(trail.last == .panel ? !panelIsDeep : !isPushed)
     }

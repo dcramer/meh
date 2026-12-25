@@ -34,11 +34,11 @@ struct Drawer<Main: View, Panel: View>: View {
             Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
                 .frame(width: width)
                 .background(look.rail.ignoresSafeArea())
-                .offset(x: shown - width)
+                .offset(x: shown - width - layout.reserved.leading * (1 - shown / max(width, 1)))
                 .environment(\.isOutOfSight, shown == 0)
                 .accessibilityHidden(shown == 0)
                 .gesture(dismissPan)
-            EdgeStrip()
+            EdgeStrip(height: gateway.looks.isHtml(trail.page) ? Size.bar : nil)
                 .gesture(openDrag)
                 .allowsHitTesting(!trail.isAtThreads && !isPushed)
         }

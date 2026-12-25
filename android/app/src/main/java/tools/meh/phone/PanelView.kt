@@ -86,8 +86,8 @@ private fun PanelPages(
 }
 
 @Composable
-private fun Modifier.comesIn(): Modifier {
-    val isStill = LocalStill.current
+private fun Modifier.comesIn(isThere: Boolean = false): Modifier {
+    val isStill = LocalStill.current || isThere
     val shown = remember { Animatable(if (isStill) 1f else 0.2f) }
     LaunchedEffect(Unit) { shown.animateTo(1f, tween(Motion.quick, easing = Motion.curve)) }
     return graphicsLayer { alpha = shown.value }
@@ -128,7 +128,8 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
         val margin = ReadingColumn.within(maxWidth).margin
         val column = Modifier.widthIn(max = 640.dp).padding(horizontal = margin - ReadingColumn.narrow.margin)
         LooksAt(
-            gateway, looking, pages, trail::looksInPage, trail::leave, back, trail::opensFromPage, column
+            gateway, looking, pages, trail::looksInPage, trail::leave, back, trail::opensFromPage, column,
+            isSeen = !LocalCovered.current
         ) { shown, on, _ ->
             val name = shown?.str("title").orEmpty()
             SettingsBar(name, back, shown?.str("subtitle").orEmpty(), showSidebar)
@@ -143,7 +144,7 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
 @Composable
 private fun LooksAt(
     gateway: Gateway, looking: Looking, pages: SaveableStateHolder, change: ((Looking) -> Looking) -> Unit,
-    leave: () -> Unit, back: (() -> Unit)?, open: (String) -> Unit, inside: Modifier = Modifier,
+    leave: () -> Unit, back: (() -> Unit)?, open: (String) -> Unit, inside: Modifier = Modifier, isSeen: Boolean = true,
     above: @Composable ColumnScope.(JSONObject?, OnPanel, (String) -> Unit) -> Unit
 ) {
     val focus = LocalFocusManager.current
@@ -163,6 +164,7 @@ private fun LooksAt(
     val goesOn = goesOnTo.isNotEmpty() && goesOnTo == step.asked
     LaunchedEffect(goesOn) { if (goesOn) change { it.goesOnTo(goesOnTo) } }
     question?.let { QuestionDialog(gateway, it) { question = null } }
+    AsksInHtml(gateway)
 
     pages.SaveableStateProvider(step.number) {
         fun looks(again: Boolean = false) = gateway.looksAt(looking, again)
@@ -173,9 +175,12 @@ private fun LooksAt(
         }
         fun goes(next: (Looking) -> Looking) =
             change { if (it.now.number == step.number && it.now.at == step.at) next(it) else it }
+        val isHtml = shown?.bool("html") == true
         fun push(next: String) {
             focus.clearFocus()
-            if (back != null && looking.isBehind(next)) back() else goes { it.pushes(next) }
+            if (back != null && looking.isBehind(next)) back() else goes {
+                it.pushes(next).also { its -> if (isHtml) gateway.stays(step, its.now) }
+            }
         }
         val waits = shown != null && (shown.bool("waits") || shown.str("at") != step.at)
         val trouble = shown?.str("trouble").orEmpty()
@@ -187,18 +192,31 @@ private fun LooksAt(
             push = ::push,
             open = open
         )
+        LaunchedEffect(gateway.html.opens) {
+            val opens = gateway.html.opens?.takeIf { it.getInt("step") == step.number } ?: return@LaunchedEffect
+            gateway.html.opens = null
+            val at = Step.plain(opens.str("at"))
+            if (opens.bool("replace")) goes { it.picks(at) } else push(at)
+        }
+        LaunchedEffect(gateway.html.goes) {
+            val thread = gateway.html.goes ?: return@LaunchedEffect
+            gateway.html.goes = null
+            open(thread)
+        }
+        val wasHtml = remember { isHtml }
         val drawn = remember { arrayOf(step.at) }
         if (shown != null && !waits) drawn[0] = shown.str("at")
         WithPicks(menu) {
-            Column(Modifier.fillMaxSize().comesIn(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxSize().comesIn(isThere = wasHtml), horizontalAlignment = Alignment.CenterHorizontally) {
                 above(shown, on, ::push)
                 val view = shown?.obj("view")
                 val opacity by animateFloatAsState(
                     if (shown?.bool("is_old") == true) 0.5f else 1f,
                     tween(if (LocalStill.current) 0 else Motion.quick, easing = Motion.curve)
                 )
-                Box(inside.fillMaxWidth().graphicsLayer { alpha = opacity }) {
+                Box((if (isHtml) Modifier else inside).fillMaxWidth().graphicsLayer { alpha = opacity }) {
                     when {
+                        isHtml -> HtmlPage(gateway, isSeen)
                         trouble.isNotEmpty() -> {
                             Column {
                                 if (view != null) Box(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {

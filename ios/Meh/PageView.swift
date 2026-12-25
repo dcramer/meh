@@ -9,6 +9,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     private(set) var webView: WKWebView!
     private let gateway: Gateway
     private let of: String
+    private var isHtml: Bool { of == InHtml.name }
     private var stopped: Set<ObjectIdentifier> = []
     private(set) var loaded = false
     private var scale: CGFloat = 1
@@ -59,12 +60,13 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         webView.scrollView.bouncesZoom = false
         webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         webView.allowsLinkPreview = false
-        webView.accessibilityIdentifier = of.isEmpty ? "Conversation" : "Shown"
+        webView.accessibilityIdentifier = of.isEmpty ? "Conversation" : isHtml ? "Page" : "Shown"
         #if DEBUG
             webView.isInspectable = true
         #endif
         gateway.pages.setObject(self, forKey: of as NSString)
         if of.isEmpty { isTheConversation() }
+        if isHtml { keepsItsDrags() }
         Task {
             await letOnlyNamesOut()
             load()
@@ -88,8 +90,18 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         gateway.pageAsked = { [weak self] ask in self?.does(ask) }
     }
 
+    private func keepsItsDrags() {
+        let drag = UIPanGestureRecognizer()
+        drag.cancelsTouchesInView = false
+        drag.delegate = self
+        webView.addGestureRecognizer(drag)
+    }
+
     func run(_ js: String) {
-        webView?.evaluateJavaScript(js, completionHandler: nil)
+        let draws = isHtml && js.contains("\"passes\"")
+        webView?.evaluateJavaScript(js) { [weak self] _, _ in
+            if draws, let self { gateway.looks.drawn = of }
+        }
     }
 
     func close() {
@@ -113,7 +125,8 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     }
 
     func staysBehindTheFence() {
-        var fence = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: gateway.fence))
+        let port = isHtml ? Gateway.nowhere : gateway.fence
+        var fence = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: port))
         fence.allowFailover = false
         store.proxyConfigurations = [fence]
     }
@@ -130,7 +143,16 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     }
 
     func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+        !isHtml || isInside(other)
+    }
+
+    func gestureRecognizer(_ one: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        isHtml && !isInside(other)
+    }
+
+    private func isInside(_ gesture: UIGestureRecognizer) -> Bool {
+        guard let webView, let its = gesture.view else { return false }
+        return its.isDescendant(of: webView)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -181,7 +203,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         if raw.contains("\"ready\"") {
             loaded = true
             if scale != 1 { scalesPage() }
-            if !of.isEmpty { gateway.looks.drawn = of }
+            if !of.isEmpty { gateway.looks.drawn = isHtml ? nil : of }
         }
         gateway.passOn(pageSaid: raw, of: of)
     }
@@ -195,10 +217,10 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
                 (found["policy"] as? String).map { ("text/html; charset=utf-8", $0) }
             }
         } else if path == "/" || path.isEmpty {
-            let page = Bundle.main.url(forResource: "conversation", withExtension: "html")
+            let page = Bundle.main.url(forResource: isHtml ? "frame" : "conversation", withExtension: "html")
             let body = page.flatMap { try? Data(contentsOf: $0) } ?? Data("No page.".utf8)
             respond(task, status: 200, mime: "text/html; charset=utf-8", body: body, policy: nil)
-        } else if ["/preview/", "/light/", "/blob/"].contains(where: path.hasPrefix) {
+        } else if !isHtml, ["/preview/", "/light/", "/blob/"].contains(where: path.hasPrefix) {
             answer(task, asking: ["ask": "served", "path": path, "of": whose]) { found in
                 (found["mime"] as? String).map { ($0, "default-src 'none'; sandbox") }
             }

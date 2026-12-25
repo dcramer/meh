@@ -90,6 +90,7 @@ struct PanelLook: Decodable, Equatable, Sendable {
     let isLoading: Bool
     let waits: Bool
     let isOld: Bool
+    let html: Bool?
     let picks: [PanelPick]?
     let view: PanelNode?
     let sum: Sum?
@@ -155,7 +156,7 @@ final class Looks {
         case .look(let asked):
             let now = asked.looking.now
             return ([look(now.number)] + now.onScreen.map(unfolded(at:))).allSatisfy {
-                $0.map { $0.view != nil || $0.trouble != nil } ?? false
+                $0.map { $0.view != nil || $0.trouble != nil || ($0.html == true && drawn == InHtml.name) } ?? false
             }
         case .thing(let thread, let at): return drawn == at || thing(at, in: thread)?.trouble != nil
         case .screen, nil: return false
@@ -177,6 +178,14 @@ final class Looks {
     }
 
     func look(_ step: Int) -> PanelLook? { steps[step] }
+
+    func isHtml(_ looking: Looking?) -> Bool {
+        looking.flatMap { look($0.now.number) }?.html == true
+    }
+
+    func stays(from: Int, to: Int) {
+        if steps[to] == nil { steps[to] = steps[from] }
+    }
 
     func unfolded(at: String) -> PanelLook? { files[at] }
 

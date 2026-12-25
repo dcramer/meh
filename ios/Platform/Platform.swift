@@ -10,6 +10,20 @@ enum Crease: Equatable {
 enum Platform {
     static let phoneSize = CGSize(width: 402, height: 874)
 
+    static var turns = false {
+        didSet {
+            guard turns != oldValue else { return }
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+            }
+        }
+    }
+
+    static var orientations: UIInterfaceOrientationMask {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return .all }
+        return turns ? .allButUpsideDown : .portrait
+    }
+
     static var isMac: Bool {
         #if targetEnvironment(macCatalyst)
             true
