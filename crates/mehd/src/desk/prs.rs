@@ -52,6 +52,11 @@ fn key(thread: ThreadId, pr: &PrDetail) -> (ThreadId, String) {
     (thread, pr.lasting_name().to_owned())
 }
 
+pub(super) fn open_from<'a>(its: &'a [PrDetail], branch: &str) -> Option<&'a PrDetail> {
+    let mut its = its.iter();
+    its.find(|pr| pr.is_open() && pr.branch == branch)
+}
+
 impl Desk {
     pub fn known_prs(&self, thread: ThreadId) -> Vec<PrDetail> {
         let its = self.worker().pull_requests(thread).unwrap_or_default();
@@ -79,8 +84,8 @@ impl Desk {
     }
 
     pub(super) fn open_pr_from(&self, thread: ThreadId, branch: &str) -> Option<PrDetail> {
-        let mut its = self.known_prs(thread).into_iter();
-        its.find(|pr| pr.is_open() && pr.branch == branch)
+        let its = self.known_prs(thread);
+        open_from(&its, branch).cloned()
     }
 
     pub fn repository_of(&self, thread: ThreadId) -> Option<String> {

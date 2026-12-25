@@ -1,4 +1,4 @@
-use super::Desk;
+use super::{Desk, prs::open_from};
 use crate::{
     log_error, repository,
     store::ends_a_turn,
@@ -113,10 +113,7 @@ impl Desk {
         }
         let turn = worker.last_turn_ended_at(thread)?;
         let known = self.known_prs(thread);
-        let has_open = |branch: &str| {
-            let mut its = known.iter();
-            its.any(|pr| pr.is_open() && pr.branch == branch)
-        };
+        let has_open = |branch: &str| open_from(&known, branch).is_some();
         let pushed = (!has_open(own))
             .then(|| repository::pushed(&local.repo, own))
             .flatten();
