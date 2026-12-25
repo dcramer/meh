@@ -178,7 +178,6 @@ private fun StartingAt(name: String, choices: JSONObject?, choosing: Choosing) {
             Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             for (one in under) Row(
-                Modifier.weight(1f, fill = false),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
