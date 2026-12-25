@@ -8,6 +8,7 @@ import { whose } from "./computer.ts";
 export type Send = (call: Call) => void;
 
 const COPIED_MS = 1500;
+const DIGITS_IN_INDENT = 2;
 
 export interface Folds {
   key: string;
@@ -79,7 +80,11 @@ function drawBlock(block: Md, send: Send, folds: Folds): HTMLElement {
       return el("hr");
     case "list": {
       const list = block.start === null ? el("ul") : el("ol");
-      if (list instanceof HTMLOListElement && block.start !== null) list.start = block.start;
+      if (list instanceof HTMLOListElement && block.start !== null) {
+        list.start = block.start;
+        const digits = String(block.start + block.items.length - 1).length;
+        if (digits > DIGITS_IN_INDENT) list.style.paddingInlineStart = `calc(var(--indent) + ${digits - DIGITS_IN_INDENT}ch)`;
+      }
       for (const [i, item] of block.items.entries()) {
         const li = el("li", {}, ...drawBlocks(item.of, send, within(folds, i)));
         if (item.done !== null) {

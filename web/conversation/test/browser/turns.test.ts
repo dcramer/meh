@@ -1735,6 +1735,24 @@ test("no block touches the one above it, and what's in a list item is closer to 
   }
 });
 
+const says = (text: string) => (scene: Scene) => {
+  const event = scene.events.findLast((one) => one.kind === "agent_message") as { content: { text: string }[] };
+  event.content[0]!.text = text;
+};
+
+test("a list's indent has room for its longest number", async () => {
+  const { tab } = await host.open("finished", { edit: says("98. a\n99. b\n\nThen\n\n99. a\n100. b\n\nThen\n\n1998. a\n      1. b") });
+  const [two, three, four, inside, digit] = await tab.run<number[]>(`
+    const lists = [...document.querySelectorAll('.agent .md ol')];
+    const probe = lists[0].appendChild(document.createElement('li'));
+    probe.style.width = '1ch';
+    return [...lists.map((list) => parseFloat(getComputedStyle(list).paddingLeft)), probe.getBoundingClientRect().width];
+  `);
+  assert.equal(two, 22);
+  assert.ok(Math.abs(three! - two! - digit!) < 0.5 && Math.abs(four! - two! - 2 * digit!) < 0.5, `${three}, ${four} with ${digit} for a digit`);
+  assert.equal(inside, 22);
+});
+
 test("a long message of yours is cut", async () => {
   const { tab } = await host.open("finished", { edit: asksInFortyLines });
   await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
