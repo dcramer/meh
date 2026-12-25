@@ -86,6 +86,7 @@ const themes = Object.entries(THEMES).map(([name, by]) => ({ name: `${name} them
 
 const BUNDLED = [
   { name: 'ggml', license: 'MIT', by: 'The ggml authors' },
+  { name: 'SCOWL', license: 'SCOWL', by: 'Kevin Atkinson' },
   { name: 'SQLite', license: 'blessing', by: 'D. Richard Hipp and team' },
 ].map((it) => ({ ...it, version: '', kind: 'bundled', installed_by_meh: false }));
 
