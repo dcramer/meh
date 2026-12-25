@@ -270,10 +270,7 @@ impl Permission {
             Self::Changes => line("diff", "See what a thread changed"),
             Self::Threads => line("network", "See the threads in a project"),
             Self::Html => line("code-xml", "Show its own HTML pages"),
-            Self::ThreadActivity => line(
-                "bot",
-                "Show what threads did: what was asked, their steps and answers",
-            ),
+            Self::ThreadActivity => line("bot", "See what threads did"),
             Self::Say => line("message-square", "Send messages and start threads"),
         }
     }
