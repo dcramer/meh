@@ -26,7 +26,7 @@ export interface Options {
 
 const DEEPEST = 12;
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`]*)$/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
 const RULE = /^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(?:(\s+)(.*))?$/;
@@ -59,7 +59,8 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
     const fence = FENCE.exec(line);
     if (fence) {
       const end = fenceEnd(lines, i, fence[1]!);
-      const text = lines.slice(i + 1, end);
+      const margin = new RegExp(`^ {0,${indentOf(line)}}`);
+      const text = lines.slice(i + 1, end).map((l) => l.replace(margin, ""));
       i = end + 1;
       out.push({ raw: raw(from), line: from, is: "code", lang: fence[2]!.trim().split(/\s/)[0]!, text: text.join("\n") });
       continue;
@@ -155,18 +156,32 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
       if (!item || item[1]!.length > outer + 1 || item[1]!.length < outer || /\d/.test(item[2]!) !== ordered) break;
       if (RULE.test(lines[i]!)) break;
       const indent = item[1]!.length + item[2]!.length + Math.min(item[3]?.length ?? 1, 4);
-      const inner = [item[4] ?? ""];
+      const nearest = Math.min(indent, outer + 2);
+      const inner: string[] = [];
+      let margin = indent;
+      let close: RegExp | null = null;
+      const take = (line: string) => {
+        const inside = line.slice(Math.min(indentOf(line), margin));
+        inner.push(inside);
+        const mark = close ? undefined : FENCE.exec(inside)?.[1];
+        if (mark) [close, margin] = [closing(mark), Math.min(indentOf(line), indent)];
+        else if (close?.test(inside)) [close, margin] = [null, indent];
+      };
+      const text = item[4] ?? "";
+      const task = /^\[([ xX])\]\s+/.exec(text);
+      take(" ".repeat(indent) + text.slice(task?.[0].length ?? 0));
       i++;
       while (i < lines.length) {
         const next = lines[i]!;
         if (!next.trim()) {
-          const after = lines.slice(i + 1, i + 3).find((l) => l.trim());
-          if (after === undefined || indentOf(after) < Math.min(indent, outer + 2)) break;
-          inner.push("");
-        } else if (indentOf(next) >= indent) {
-          inner.push(next.slice(indent));
-        } else if (indentOf(next) >= outer + 2) {
-          inner.push(next.trimStart());
+          let after = i + 1;
+          while (after < lines.length && !lines[after]!.trim()) after++;
+          if (after === lines.length || indentOf(lines[after]!) < (after - i > 2 ? margin : nearest)) break;
+          while (i < after) take(lines[i++]!);
+          continue;
+        }
+        if (indentOf(next) >= nearest) {
+          take(next);
         } else if (!ITEM.test(next) && !startsBlock(lines, i) && lines[i - 1]!.trim()) {
           inner.push(next.trimStart());
         } else {
@@ -174,8 +189,6 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
         }
         i++;
       }
-      const task = /^\[([ xX])\]\s+/.exec(inner[0]!);
-      if (task) inner[0] = inner[0]!.slice(task[0].length);
       items.push({ done: task ? task[1] !== " " : null, of: blocks(inner, options, depth + 1) });
       let next = i;
       while (next < lines.length && !lines[next]!.trim()) next++;
@@ -233,8 +246,10 @@ function cellsFor(line: string, columns: number): string[] {
   return whole.length === columns ? whole : row;
 }
 
+const closing = (mark: string) => new RegExp(`^ {0,3}${mark[0]}{${mark.length},}\\s*$`);
+
 function fenceEnd(lines: string[], from: number, mark: string): number {
-  const close = new RegExp(`^ {0,3}${mark[0]}{${mark.length},}\\s*$`);
+  const close = closing(mark);
   let end = from + 1;
   while (end < lines.length && !close.test(lines[end]!)) end++;
   return end;

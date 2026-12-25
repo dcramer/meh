@@ -49,6 +49,36 @@ test("code keeps every character, and an unfinished fence is still code", () => 
   assert.equal(md("````\n```\n````"), "<pre >```</pre>");
 });
 
+test("code keeps its own indentation, however far in its fence is", () => {
+  const python = "<pre py>if a:\n    b()</pre>";
+  assert.equal(md("  ```py\n  if a:\n      b()\n  ```"), python);
+  assert.equal(md("- a\n    ```py\n    if a:\n        b()\n    ```\n- c"), `<ul><li><p>a</p>${python}<li><p>c</p></>`);
+  assert.equal(md("1. a\n  ```py\n  if a:\n      b()\n  ```\n2. c"), `<1><li><p>a</p>${python}<li><p>c</p></>`);
+  assert.equal(md("10. a\n   ```py\n   if a:\n       b()\n   ```"), `<10><li><p>a</p>${python}</>`);
+  assert.equal(md("- a\n  - b\n      ```py\n      if a:\n          b()\n      ```"), `<ul><li><p>a</p><ul><li><p>b</p>${python}</></>`);
+  assert.equal(md("> - a\n>     ~~~py\n>     if a:\n>         b()\n>     ~~~"), `<quote><ul><li><p>a</p>${python}</></quote>`);
+  assert.equal(md("  ```make\n  a:\n  \tb\n\tc\n d\n  ```"), "<pre make>a:\n\tb\n\tc\nd</pre>");
+});
+
+test("code that's indented less than its item changes nothing after it", () => {
+  assert.equal(md("1. a\n  ```\n  b\n  ```\n      ```\n      c\n      ```"), "<1><li><p>a</p><pre >b</pre><pre >c</pre></>");
+  assert.equal(md("1. a\n  ```\n  b\n  ```\n      ## c"), "<1><li><p>a</p><pre >b</pre><h2>c</h></>");
+  assert.equal(md("1. a\n  ```\n  b\n  ```\n\n   - c\n  - d"), "<1><li><p>a</p><pre >b</pre><ul><li><p>c</p><li><p>d</p></></>");
+  assert.equal(md("1. [ ] ```\n  a\n  ```\n      ```\n      b\n      ```"), "<1><li o><pre >a</pre><pre >b</pre></>");
+  assert.equal(md("1. a\n   ````\n   b\n  ```\n   c\n   ````"), "<1><li><p>a</p><pre >b\n```\nc</pre></>");
+});
+
+test("a list item keeps all of its code, whatever is in it", () => {
+  assert.equal(md("- a\n  ```\n  b\n\n\n\n  c\n  ```\n\nd"), "<ul><li><p>a</p><pre >b\n\n\n\nc</pre></><p>d</p>");
+  assert.equal(md("- ```\n  a\n\n\n\n  b\n  ```\n- c"), "<ul><li><pre >a\n\n\n\nb</pre><li><p>c</p></>");
+  assert.equal(md("- [ ] ```\n  a\n\n\n\n  b\n  ```"), "<ul><li o><pre >a\n\n\n\nb</pre></>");
+  assert.equal(md("- a\n  - ```\n    b\n\n\n\n    c\n    ```"), "<ul><li><p>a</p><ul><li><pre >b\n\n\n\nc</pre></></>");
+  assert.equal(md("- a\n  ```\n  b\n      ```\n\n\n\n  c\n  ```\n- d"), "<ul><li><p>a</p><pre >b\n    ```\n\n\n\nc</pre><li><p>d</p></>");
+  assert.equal(md("- a\n  ```\n  b\n- c\n\nd"), "<ul><li><p>a</p><pre >b</pre><li><p>c</p></><p>d</p>", "one that never ends");
+  assert.equal(md("1. a\n  ```\n  b\n\n\n\n  c\n  ```"), "<1><li><p>a</p><pre >b\n\n\n\nc</pre></>");
+  assert.equal(md("1. a\n\n\n\n   b\n\n\n\n  c"), "<1><li><p>a</p><p>b</p></><p>c</p>", "after a gap, only what's as far in as the item's text");
+});
+
 test("quotes, rules and tables", () => {
   assert.equal(md("> a\n> - b\n\n---"), "<quote><p>a</p><ul><li><p>b</p></></quote><hr>");
   assert.equal(md("| a | b |\n|---|:-:|\n| `x` | y \\| z |\n| only |"), "<table>a|b/<code>x</code>|y | z/only|</table>");
@@ -166,7 +196,7 @@ test("text made to be slow isn't", () => {
     "(".repeat(n), `[a](${"(".repeat(n)}`, "https://x.test/" + ")".repeat(2000), "\\".repeat(n), "<https://".repeat(n), "1. a\n\n".repeat(n / 4),
     `[a](${"a(".repeat(2000)}`, "- a\n" + "\n".repeat(n) + "b",
     "<details>\n".repeat(n), "<details><summary>".repeat(n), "<details>a</details>\n".repeat(n), "<details ".repeat(n), "<b>".repeat(n), "<b>".repeat(n) + "</b>".repeat(n),
-    "<!--".repeat(n), "<!--\n".repeat(n), "<!-- a -->\n".repeat(n), "&lt".repeat(n), "&lt;".repeat(n), "> [!note]\n".repeat(n), `|a|\n|-|\n|${"`a ``b |".repeat(n / 4)}`,
+    "<!--".repeat(n), "<!--\n".repeat(n), "<!-- a -->\n".repeat(n), "&lt".repeat(n), "&lt;".repeat(n), "> [!note]\n".repeat(n), `- \`\`\`${" ".repeat(n)}\``, "- ```\n" + "\n".repeat(n) + "  a", `|a|\n|-|\n|${"`a ``b |".repeat(n / 4)}`,
   ];
   for (const source of slow) {
     const took = Math.min(...[1, 2].map(() => {
