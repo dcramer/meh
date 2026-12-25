@@ -76,6 +76,19 @@ test("mehd is installed, then set up", async () => {
   assert.deepEqual(await readdir(join(home, ".local/bin")), ["meh", "mehd"]);
 });
 
+test("a mehd that can't run here leaves the one that can", async () => {
+  await has("0.0.1");
+  const built = join(release, "../built");
+  await writeProgram(join(built, MEHD), 'echo "meh now needs a newer one" >&2; exit 1');
+  await rm(release, { recursive: true });
+  execFileSync(join(SCRIPTS, "release.sh"), [key, release, ...[MEHD, APP].map((name) => join(built, name))]);
+  const { ok, said } = await install("--gateway");
+  assert.ok(!ok, said);
+  assert.match(said, /mehd doesn't run here: meh now needs a newer one/);
+  assert.deepEqual(await readdir(join(home, ".local/bin")), ["mehd"]);
+  assert.match(await readFile(join(home, ".local/bin/mehd"), "utf8"), /mehd 0\.0\.1/);
+});
+
 const has = async (version) => {
   const bin = join(home, ".local/bin");
   await mkdir(bin, { recursive: true });

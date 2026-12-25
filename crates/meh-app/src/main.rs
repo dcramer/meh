@@ -301,6 +301,10 @@ fn let_another_come_to_the_front() {
 }
 
 fn main() {
+    if let Some(why) = meh_link::release::cant_run_here() {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
     if let Some(answered) = meh_desktop::ssh::answer_ssh() {
         std::process::exit(i32::from(!answered));
     }

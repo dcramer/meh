@@ -62,8 +62,8 @@ if [ "$system" != Darwin ]; then
     mv "$framework/$name.tbd.$$" "$framework/$name.tbd"
   done
   export SDKROOT
-  . scripts/oldest-macos.sh
 fi
+. scripts/oldest-macos.sh
 # shellcheck disable=SC2086
 [ -z "$with_xcode" ] || cargo build --locked $release -p mehd $with_xcode
 # shellcheck disable=SC2086

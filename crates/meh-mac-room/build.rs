@@ -6,7 +6,7 @@ use std::{
 
 const FAT: u32 = 0xcafe_babe;
 const PAGE: usize = 1 << 14;
-const OLDEST_SYSTEM: &str = "12.0";
+const OLDEST_SYSTEM: &str = "14.0";
 const ZIG: &str = "CARGO_ZIGBUILD_ZIG_PATH";
 
 struct Chip {

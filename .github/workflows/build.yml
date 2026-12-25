@@ -168,6 +168,7 @@ jobs:
           MEH_VERSION=$(scripts/version.sh)
           export MEH_VERSION
           . scripts/built-in.sh
+          . scripts/oldest-macos.sh
           rustup target add "$TARGET"
           cargo build --locked --release -p mehd --target "$TARGET"
           mkdir out

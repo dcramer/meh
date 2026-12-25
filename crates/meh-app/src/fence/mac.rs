@@ -10,7 +10,7 @@ use objc2_web_kit::{
 };
 use std::{
     cell::Cell,
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::{CString, c_char},
     ptr::null_mut,
 };
 
@@ -22,40 +22,33 @@ const WAYS_OUT: [&str; 5] = [
     "WebTransportEnabled",
 ];
 
-const ANY_LIBRARY: *mut c_void = -2_isize as *mut c_void;
-
-type Connects = unsafe extern "C" fn(*mut NSObject, *mut NSObject) -> *mut NSObject;
-type FailsOver = unsafe extern "C" fn(*mut NSObject, bool);
-
 #[link(name = "Network", kind = "framework")]
 unsafe extern "C" {
     fn nw_endpoint_create_host(host: *const c_char, port: *const c_char) -> *mut NSObject;
-    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn nw_proxy_config_create_http_connect(at: *mut NSObject, tls: *mut NSObject) -> *mut NSObject;
+    fn nw_proxy_config_set_failover_allowed(proxy: *mut NSObject, allowed: bool);
 }
 
 pub async fn closed(port: u16) -> anyhow::Result<Retained<WKWebViewConfiguration>> {
     let rules = rules().await?;
     let main = main_thread()?;
     let store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(main) };
-    if store.respondsToSelector(sel!(setProxyConfigurations:)) {
-        let proxy = proxy(port).context("a page's proxy can't be made")?;
-        let proxies = NSArray::from_retained_slice(&[proxy]);
-        let _: () = unsafe { msg_send![&store, setProxyConfigurations: &*proxies] };
-    }
+    let proxies = NSArray::from_retained_slice(&[proxy(port)?]);
+    let _: () = unsafe { msg_send![&store, setProxyConfigurations: &*proxies] };
     let made = unsafe { WKWebViewConfiguration::new(main) };
     unsafe {
         made.setWebsiteDataStore(&store);
         made.userContentController().addContentRuleList(&rules);
-        close_ways_out(&made.preferences());
+        close_ways_out(&made.preferences())?;
     }
     Ok(made)
 }
 
-fn close_ways_out(preferences: &WKPreferences) {
+fn close_ways_out(preferences: &WKPreferences) -> anyhow::Result<()> {
     let its = WKPreferences::class();
     let takes_them = preferences.respondsToSelector(sel!(_setEnabled:forFeature:));
     if !takes_them || !its.metaclass().responds_to(sel!(_features)) {
-        return;
+        anyhow::bail!("WebKit's switches are gone");
     }
     let features: Retained<NSArray<NSObject>> = unsafe { msg_send![its, _features] };
     for feature in features {
@@ -65,6 +58,7 @@ fn close_ways_out(preferences: &WKPreferences) {
                 unsafe { msg_send![preferences, _setEnabled: false, forFeature: &*feature] };
         }
     }
+    Ok(())
 }
 
 fn main_thread() -> anyhow::Result<MainThreadMarker> {
@@ -96,23 +90,17 @@ async fn rules() -> anyhow::Result<Retained<WKContentRuleList>> {
     made.map_err(|error| anyhow::anyhow!("a page's rules: {}", error.unwrap_or_default()))
 }
 
-fn proxy(port: u16) -> Option<Retained<NSObject>> {
-    let connects = named(c"nw_proxy_config_create_http_connect")?;
-    let fails_over = named(c"nw_proxy_config_set_failover_allowed")?;
-    let port = CString::new(port.to_string()).ok()?;
-    unsafe {
-        let connects = std::mem::transmute::<*mut c_void, Connects>(connects);
-        let fails_over = std::mem::transmute::<*mut c_void, FailsOver>(fails_over);
+fn proxy(port: u16) -> anyhow::Result<Retained<NSObject>> {
+    let port = CString::new(port.to_string())?;
+    let made = unsafe {
         let at = nw_endpoint_create_host(c"127.0.0.1".as_ptr(), port.as_ptr());
-        let at = Retained::from_raw(at)?;
-        let proxy = connects(Retained::as_ptr(&at).cast_mut(), null_mut());
-        let proxy = Retained::from_raw(proxy)?;
-        fails_over(Retained::as_ptr(&proxy).cast_mut(), false);
-        Some(proxy)
-    }
-}
-
-fn named(name: &CStr) -> Option<*mut c_void> {
-    let found = unsafe { dlsym(ANY_LIBRARY, name.as_ptr()) };
-    (!found.is_null()).then_some(found)
+        Retained::from_raw(at).and_then(|at| {
+            let its =
+                nw_proxy_config_create_http_connect(Retained::as_ptr(&at).cast_mut(), null_mut());
+            let its = Retained::from_raw(its)?;
+            nw_proxy_config_set_failover_allowed(Retained::as_ptr(&its).cast_mut(), false);
+            Some(its)
+        })
+    };
+    made.context("a page's proxy can't be made")
 }

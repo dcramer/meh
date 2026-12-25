@@ -158,6 +158,10 @@ main() {
   else
     chmod 755 "$folder/download"
     cp "$folder/download" "$BIN/mehd.new"
+    if ! said=$("$BIN/mehd.new" --version 2>&1); then
+      rm -f "$BIN/mehd.new"
+      fail "mehd doesn't run here: $said"
+    fi
     mv -f "$BIN/mehd.new" "$BIN/mehd"
     rm -f "${MEH_HOME:-$HOME/.meh}/takes-own-builds"
   fi

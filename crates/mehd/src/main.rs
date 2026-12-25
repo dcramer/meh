@@ -1,4 +1,4 @@
-use meh_link::release::Version;
+use meh_link::release::{Version, cant_run_here};
 use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
@@ -24,6 +24,10 @@ use tokio::signal::unix::{SignalKind, signal};
 const BEFORE_STARTING_AGAIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
+    if let Some(why) = cant_run_here() {
+        eprintln!("{why}");
+        return ExitCode::FAILURE;
+    }
     open_files::lets_a_mac_open_enough();
     let begin = cli::begin(std::env::args_os().collect());
     let asked = match begin {
