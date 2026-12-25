@@ -62,7 +62,8 @@ final class NotificationService: UNNotificationServiceExtension {
             content.userInfo = info
             let delivery = Delivery(content: content, finish: contentHandler)
             UNUserNotificationCenter.current().getNotificationCategories { existing in
-                let category = PushCategories.question(identifier: categoryID, choices: choices, opensToAnswer: false)
+                let category = PushCategories.question(
+                    identifier: categoryID, choices: choices, opensToAnswer: PushStore.lockMayBeOn)
                 var merged = existing.filter { $0.identifier != categoryID }
                 merged.insert(category)
                 UNUserNotificationCenter.current().setNotificationCategories(merged)

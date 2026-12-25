@@ -5,6 +5,7 @@ enum PushStore {
     private static let service = "tools.meh.phone.push"
     private static let secretAccount = "push-secret"
     private static let gatewayAccount = "gateway-key"
+    private static let lockOffAccount = "lock-off"
 
     private static var accessGroup: String? {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "MehKeychainGroup") as? String,
@@ -41,6 +42,13 @@ enum PushStore {
 
     static func clearGatewayKey() {
         delete(account: gatewayAccount)
+    }
+
+    static var lockMayBeOn: Bool { read(account: lockOffAccount) == nil }
+
+    static func saveLock(isOn: Bool) {
+        if isOn { return delete(account: lockOffAccount) }
+        if lockMayBeOn { write(Data([1]), account: lockOffAccount) }
     }
 
     private static func baseQuery(account: String, useGroup: Bool) -> [String: Any] {

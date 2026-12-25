@@ -39,6 +39,7 @@ final class Lock {
         isUnasked = said["is_unasked"] as? Bool ?? false
         if isLocked, !wasLocked { checksBySelf = true }
         isKnown = true
+        PushStore.saveLock(isOn: isOn)
         settle()
     }
 
