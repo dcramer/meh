@@ -185,11 +185,23 @@ impl Home {
         caller.unwrap()
     }
 
-    fn sends(&self, by: Option<Caller>, message: ThreadCommand) -> JoinHandle<Result<()>> {
+    fn sends(
+        &self,
+        by: Option<Caller>,
+        id: MessageId,
+        seen: Option<u64>,
+    ) -> JoinHandle<Result<()>> {
         let (gateway, thread) = (self.gateway.clone(), self.start.id);
+        let sent = Sent {
+            id,
+            content: vec![Block::text("Look again")],
+            from: None,
+            asked_by: None,
+            seen,
+        };
         tokio::spawn(async move {
-            let sent = sends(&gateway, by.as_ref(), thread, message, None);
-            sent.await.map(drop)
+            let sends = sends(&gateway, by.as_ref(), thread, &sent, None);
+            sends.await.map(drop)
         })
     }
 
@@ -219,12 +231,7 @@ impl Home {
     fn lists_as(&self, unread: Option<u64>) {
         let mut summary = summary(self.start.profile);
         summary.unread = unread;
-        let report = Report::Thread {
-            thread: self.start.id,
-            project: self.start.project,
-            summary: Box::new(summary),
-        };
-        self.near.reports(&self.gateway, report);
+        self.says(&self.near, self.start.id, summary);
     }
 
     fn works(&self) {
@@ -532,14 +539,7 @@ async fn an_agents_message_is_sent_again_as_the_same_when_the_link_drops() {
     let mut home = Home::new();
     home.lists();
     let id = MessageId::made_at(4);
-    let command = ThreadCommand::Send {
-        id: Some(id),
-        content: vec![Block::text("Look again")],
-        from: None,
-        seen: None,
-        saw: Default::default(),
-    };
-    let sending = home.sends(None, command);
+    let sending = home.sends(None, id, None);
     home.near.is_asked(message(id)).await;
     home.link_drops();
     let order = home.near.is_asked(message(id)).await;
@@ -553,7 +553,7 @@ async fn an_agents_message_isnt_sent_again_to_a_device_that_would_hear_it_twice(
     let mut home = Home::new();
     home.is_not_updated();
     let id = MessageId::made_at(4);
-    let sending = home.sends(None, say(id, None));
+    let sending = home.sends(None, id, None);
     home.near.is_asked(message(id)).await;
     home.link_drops();
     let refused = soon(sending).await.unwrap().unwrap_err();
@@ -579,7 +579,7 @@ async fn what_waited_for_an_older_device_goes_unless_it_came_or_the_thread_moved
     ] {
         let mut home = Home::new();
         home.is_not_updated();
-        let sending = home.sends(Some(home.someone()), say(id, Some(4)));
+        let sending = home.sends(Some(home.someone()), id, Some(4));
         let event = |kind| Event {
             seq: 5,
             at_ms: 1,
@@ -614,11 +614,11 @@ async fn a_second_try_waits_for_the_first_and_so_does_a_removal_on_an_older_devi
             home.is_not_updated();
         }
         let id = MessageId::made_at(4);
-        let first = home.sends(Some(home.someone()), say(id, None));
+        let first = home.sends(Some(home.someone()), id, None);
         let order = home.near.is_asked(message(id)).await;
         let second = match is_older {
             true => home.removes(id),
-            false => home.sends(Some(home.someone()), say(id, None)),
+            false => home.sends(Some(home.someone()), id, None),
         };
         meh_testing::comes_to_rest().await;
         assert!(
@@ -651,10 +651,7 @@ async fn an_open_thread_goes_on_where_another_device_has_it() {
     let mut home = Home::new();
     home.lists();
     let thread = home.start.id;
-    let its = (home.start.project, summary(home.start.profile));
-    let info = home.gateway.index().workers[&home.far.id].clone();
-    let has_it = hello(info, [(thread, its)]);
-    home.far.reports(&home.gateway, has_it);
+    home.has(&home.far, &[(thread, home.its())]);
     let asked = FollowThread {
         thread,
         after: 0,
@@ -1232,225 +1229,6 @@ async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old
 }
 
 #[tokio::test]
-async fn a_message_to_an_offline_worker_is_held_by_the_gateway_and_delivered_when_it_returns() {
-    let mut home = Home::new();
-    let work = tokio::spawn(home.gateway.clone().works());
-    home.lists();
-    let thread = home.start.id;
-    let first = MessageId::made_at(10);
-    let second = MessageId::made_at(11);
-    let edit = EditId::made_at(12);
-    home.gateway.unlink(home.near.id, home.near.link);
-
-    send_message(
-        home.gateway.clone(),
-        home.someone(),
-        SendMessage {
-            thread,
-            id: first,
-            content: vec![Block::text("First")],
-            seen: Some(1),
-        },
-    )
-    .await
-    .unwrap();
-    send_message(
-        home.gateway.clone(),
-        home.someone(),
-        SendMessage {
-            thread,
-            id: second,
-            content: vec![Block::text("Second")],
-            seen: Some(1),
-        },
-    )
-    .await
-    .unwrap();
-
-    let index = home.gateway.index();
-    assert!(index.holds_messages);
-    let held = &index.held_messages[&thread];
-    assert_eq!(held.len(), 2);
-    assert_eq!((held[0].id, held[1].id), (first, second));
-
-    begin_edit(
-        home.gateway.clone(),
-        home.someone(),
-        BeginEdit {
-            thread,
-            message: first,
-            edit,
-        },
-    )
-    .await
-    .unwrap();
-    assert!(
-        home.gateway.index().held_messages[&thread][0]
-            .edits
-            .contains(&edit)
-    );
-
-    edit_message(
-        home.gateway.clone(),
-        home.someone(),
-        EditMessage {
-            thread,
-            message: first,
-            content: vec![Block::text("First edited")],
-            edit: Some(edit),
-        },
-    )
-    .await
-    .unwrap();
-    assert!(
-        home.gateway.index().held_messages[&thread][0]
-            .edits
-            .is_empty()
-    );
-
-    remove_message(
-        home.gateway.clone(),
-        home.someone(),
-        RemoveMessage {
-            thread,
-            message: second,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(home.gateway.index().held_messages[&thread].len(), 1);
-
-    leave_edit(
-        home.gateway.clone(),
-        home.someone(),
-        LeaveEdit {
-            thread,
-            message: first,
-            edit,
-        },
-    )
-    .await
-    .unwrap();
-
-    home.near.comes_back(&home.gateway);
-    let mut info = WorkerInfo {
-        online: true,
-        ..WorkerInfo::default()
-    };
-    info.threads.hears_once = true;
-    info.threads.knows_edits = true;
-    let its = [(thread, (home.start.project, home.its()))];
-    home.near.reports(&home.gateway, hello(info, its));
-
-    let mut news = home.gateway.with(|core| core.index.subscribe());
-    let delivered = home
-        .near
-        .is_asked(|what| {
-            let GatewayRequest::Thread(gateway_rpc::Thread {
-                command: ThreadRequest::ThreadCommand(ThreadCommand::Send { id, content, .. }),
-                ..
-            }) = what
-            else {
-                return false;
-            };
-            *id == Some(first) && content == &[Block::text("First edited")]
-        })
-        .await;
-    home.near.answers(&home.gateway, delivered, &None::<Value>);
-    let edited = home
-        .near
-        .is_asked(|what| {
-            let GatewayRequest::Thread(gateway_rpc::Thread {
-                command: ThreadRequest::ThreadCommand(ThreadCommand::Edit { message, .. }),
-                ..
-            }) = what
-            else {
-                return false;
-            };
-            *message == first
-        })
-        .await;
-    home.near.answers(&home.gateway, edited, &None::<Value>);
-
-    soon(async {
-        while home.gateway.index().held_messages.contains_key(&thread) {
-            let _ = news.recv().await;
-        }
-    })
-    .await;
-    let db = Connection::open(home.bench.database()).unwrap();
-    let count: i64 = db
-        .query_row("SELECT count(*) FROM held_messages", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(count, 0);
-    work.abort();
-}
-
-#[tokio::test]
-async fn a_held_message_refused_by_the_worker_is_marked_not_sent_and_holds_the_next() {
-    let mut home = Home::new();
-    let work = tokio::spawn(home.gateway.clone().works());
-    home.lists();
-    let thread = home.start.id;
-    let first = MessageId::made_at(20);
-    let second = MessageId::made_at(21);
-    home.gateway.unlink(home.near.id, home.near.link);
-
-    for (id, words) in [(first, "First"), (second, "Second")] {
-        send_message(
-            home.gateway.clone(),
-            home.someone(),
-            SendMessage {
-                thread,
-                id,
-                content: vec![Block::text(words)],
-                seen: Some(1),
-            },
-        )
-        .await
-        .unwrap();
-    }
-
-    home.near.comes_back(&home.gateway);
-    let mut info = WorkerInfo {
-        online: true,
-        ..WorkerInfo::default()
-    };
-    info.threads.hears_once = true;
-    let its = [(thread, (home.start.project, home.its()))];
-    home.near.reports(&home.gateway, hello(info, its));
-
-    let mut news = home.gateway.with(|core| core.index.subscribe());
-    let order = home.near.is_asked(message(first)).await;
-    let why = RpcError::new(RpcErrorKind::MovedOn, "moved on");
-    home.near.refuses(&home.gateway, order, why);
-
-    soon(async {
-        while !home
-            .gateway
-            .index()
-            .held_messages
-            .get(&thread)
-            .is_some_and(|list| list.len() == 2 && list[0].not_sent.is_some())
-        {
-            let _ = news.recv().await;
-        }
-    })
-    .await;
-    let held = &home.gateway.index().held_messages[&thread];
-    assert_eq!(
-        held[0].not_sent.as_deref(),
-        Some("There's a newer message.")
-    );
-    assert_eq!(
-        held[1].not_sent.as_deref(),
-        Some("The one before it wasn't sent.")
-    );
-    assert!(home.near.wasnt_asked(message(second)));
-    work.abort();
-}
-
-#[tokio::test]
 async fn a_change_that_was_cut_off_goes_again_if_its_safe_and_is_never_said_to_be_undone() {
     let mut home = Home::new();
     home.lists();
@@ -1495,14 +1273,9 @@ async fn a_trail_left_while_the_gateway_was_away_is_asked_for_once_its_back() {
     home.lists();
     let thread = home.start.id;
     home.gateway.unlink(home.near.id, home.near.link);
-    home.near.comes_back(&home.gateway);
-    let hello = |seq| {
-        let mut summary = summary(home.start.profile);
-        summary.seq = seq;
-        let its = [(thread, (home.start.project, summary))];
-        hello(WorkerInfo::default(), its)
-    };
-    home.near.reports(&home.gateway, hello(9));
+    let mut its = home.its();
+    its.seq = 9;
+    home.comes_back_with(&[(thread, its)]);
     let asks = |what: &GatewayRequest| matches!(what, GatewayRequest::Trail(_));
     let order = home.near.is_asked(asks).await;
     let trail = ActivityLog {

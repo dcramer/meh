@@ -87,7 +87,7 @@ fn starts_like(
         sender: None,
         title: Some(title),
         notes,
-        message: Some(MessageId::made_at(now_ms())),
+        message: None,
         may_wait: true,
         habitat: Some(habitat),
         prompt_source: None,
@@ -109,10 +109,9 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
                 return Err(refused(TOO_MUCH));
             }
             let notes = (!keep.is_null()).then(|| (by.to_owned(), keep));
-            let start = starts_like(view, thread, title, notes.into_iter().collect())?;
-            let message = start
-                .message
-                .unwrap_or_else(|| MessageId::made_at(now_ms()));
+            let mut start = starts_like(view, thread, title, notes.into_iter().collect())?;
+            let its = &mut start.message;
+            let message = *its.get_or_insert_with(|| MessageId::made_at(now_ms()));
             let starting = Starting {
                 start,
                 at_ms: now_ms(),

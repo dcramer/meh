@@ -1,6 +1,7 @@
 use super::{given::now, looking::is_mehs_own};
 use crate::{
     Gateway, Result,
+    base::subscriptions::ClientUpdate,
     components::{
         threads,
         views::{self, RestsOn, Watch},
@@ -35,8 +36,6 @@ const WATCHED_WITHIN: Duration = Duration::from_secs(40);
 const SETTLES_FOR: Duration = Duration::from_millis(250);
 const WHILE_IT_WORKS: Duration = Duration::from_secs(2);
 const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(2);
-
-type Heard = (Option<meh_proto::id::DeviceId>, News);
 
 struct Waits {
     what: What,
@@ -105,7 +104,7 @@ fn watches_its_files(gateway: &Gateway, what: &What, was: &RestsOn) -> Option<Ar
     }))
 }
 
-async fn hears(news: &mut Receiver<Heard>) {
+async fn hears(news: &mut Receiver<ClientUpdate>) {
     loop {
         match news.recv().await {
             Ok((_, News::Load { .. })) => {}

@@ -158,10 +158,7 @@ fn as_asked(gateway: &Gateway, mut news: News, asked: FollowNews) -> News {
         News::State { state, views, .. } => (&mut **state, views),
         _ => return news,
     };
-    match asked.asks_for_facts {
-        true => state.only_facts(),
-        false => gateway.with(|core| as_known(&core.view(), state, asked)),
-    }
+    gateway.with(|core| as_known(&core.view(), state, asked));
     filter_views(views, asked.knows_extensions);
     news
 }
@@ -183,11 +180,12 @@ async fn tells(
         match heard {
             Ok((to, _)) if to.is_some_and(|to| to != client) => {}
             Ok((_, News::PagesUnread { .. })) if asked.knows_extensions < SINCE_PAGES => {}
-            Ok((_, news))
-                if listener
-                    .hears(&as_asked(gateway, news.clone(), asked))
-                    .await => {}
-            Ok(_) | Err(RecvError::Closed) => return false,
+            Ok((_, news)) => {
+                if !listener.hears(&as_asked(gateway, news, asked)).await {
+                    return false;
+                }
+            }
+            Err(RecvError::Closed) => return false,
             Err(RecvError::Lagged(_)) => return true,
         }
     }

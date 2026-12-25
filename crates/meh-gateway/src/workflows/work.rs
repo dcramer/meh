@@ -60,8 +60,7 @@ fn run(gateway: Gateway, view: &mut View, begun: Begun) {
             follow::github(&mut view);
             match key.of {
                 JobKind::SignIns => lending::lend(&mut view),
-                JobKind::Builds => updates::changed(&mut view),
-                JobKind::Skills => updates::changed(&mut view),
+                JobKind::Builds | JobKind::Skills => updates::changed(&mut view),
                 JobKind::SkillPacks => skills::shows(&mut view),
                 JobKind::ExtensionRepositories => permissions::follow(&mut view),
                 JobKind::PullRequests => follow_their_pull_requests(core),

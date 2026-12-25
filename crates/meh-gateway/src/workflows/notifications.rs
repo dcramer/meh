@@ -15,7 +15,7 @@ use meh_link::api::{
     todos::What,
     worker_rpc,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::id::{DeviceId, ThreadId};
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -44,14 +44,25 @@ pub async fn list_notifications(
     })
 }
 
-fn read_these(step: &mut Step, ids: &[String]) -> Result<Vec<Unheard>> {
+type Read = (Vec<Unheard>, Vec<ThreadId>);
+
+fn read_these(step: &mut Step, ids: &[String]) -> Result<Read> {
     let index = step.index();
-    let upto = notifications::threads_of(step, ids).into_iter().map(|id| {
-        let unread = index.threads.get(&id).and_then(|its| its.summary.unread);
-        (id, unread.unwrap_or_default())
+    let threads = notifications::threads_of(step, ids);
+    let upto = threads.iter().map(|id| {
+        let unread = index.threads.get(id).and_then(|its| its.summary.unread);
+        (*id, unread.unwrap_or_default())
     });
     let upto: Vec<_> = upto.collect();
-    read(step, &upto)
+    Ok((read(step, &upto)?, threads))
+}
+
+fn follow_the_read(core: &mut Core, (unheard, threads): Read) {
+    let mut view = core.view();
+    hear(&mut view, unheard);
+    for thread in threads {
+        notifications::enqueue_push_clear(&mut view, thread);
+    }
 }
 
 pub async fn read_notifications(
@@ -60,19 +71,13 @@ pub async fn read_notifications(
     asked: ReadNotifications,
 ) -> Result<()> {
     gateway.with(|core| {
-        let (unheard, cleared) = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+        let read = core.save(While::ItsTheGateway, Keep::Soon, |step| {
             if step.beyond_doubt(&caller).is_ok() {
                 notifications::read_flags(step, &asked.ids, asked.upto_ms)?;
             }
-            let cleared = notifications::threads_of(step, &asked.ids);
-            let unheard = read_these(step, &asked.ids)?;
-            Ok((unheard, cleared))
+            read_these(step, &asked.ids)
         })?;
-        let mut view = core.view();
-        hear(&mut view, unheard);
-        for thread in cleared {
-            notifications::enqueue_push_clear(&mut view, thread);
-        }
+        follow_the_read(core, read);
         Ok(())
     })
 }
@@ -83,17 +88,12 @@ pub async fn clear_notifications(
     asked: ClearNotifications,
 ) -> Result<()> {
     gateway.with(|core| {
-        let (unheard, cleared) = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            let cleared = notifications::threads_of(step, &asked.ids);
-            let unheard = read_these(step, &asked.ids)?;
+        let read = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            let read = read_these(step, &asked.ids)?;
             notifications::clear(step)?;
-            Ok((unheard, cleared))
+            Ok(read)
         })?;
-        let mut view = core.view();
-        hear(&mut view, unheard);
-        for thread in cleared {
-            notifications::enqueue_push_clear(&mut view, thread);
-        }
+        follow_the_read(core, read);
         Ok(())
     })
 }

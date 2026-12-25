@@ -12,7 +12,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::ProjectId,
-    skills::{Sought, Which, pack_name},
+    skills::{Sought, Which, pack_name, short},
 };
 
 const LONGEST_ADDRESS: usize = 2000;
@@ -130,7 +130,7 @@ impl There {
             (Which::Name(name), None) => {
                 let its = self.skills.iter();
                 let its = its.filter(|its| !its.lacks_its_account);
-                let its = its.filter(|its| its.name.rsplit(':').next() == Some(name));
+                let its = its.filter(|its| short(&its.name) == name);
                 Found::Is(one_of(its.filter(|its| its.is == SkillIsNow::Off)))
             }
         }
@@ -161,9 +161,7 @@ impl There {
             false => those_with(source, &self.skills, |its| &its.source).collect(),
         };
         let its = its.into_iter();
-        let its: Vec<_> = its
-            .filter(|its| its.name.rsplit(':').next() == Some(name))
-            .collect();
+        let its: Vec<_> = its.filter(|its| short(&its.name) == name).collect();
         match its[..] {
             [only] => only.found(),
             [] => Found::Is(signed_out.map_or(SkillIs::NotThere, Connector::wants_a_sign_in)),

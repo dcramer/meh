@@ -283,7 +283,7 @@ pub(super) async fn sends(
     gateway: &Gateway,
     by: Option<&Caller>,
     thread: ThreadId,
-    command: ThreadCommand,
+    sent: &Sent,
     parcel: Option<FileBundle>,
 ) -> Result<Option<PutAway>> {
     let (device, hears_it_once) = gateway.with(|core| {
@@ -291,25 +291,18 @@ pub(super) async fn sends(
         let device = where_it_runs(&view, thread)?;
         Result::Ok((device, hears_once(&view, device)))
     })?;
-    let (message, seen) = match &command {
-        ThreadCommand::Send {
-            id: Some(id), seen, ..
-        } => (*id, *seen),
-        _ => return Err(RpcError::from("a message needs an ID").into()),
-    };
-    let _alone = waits_its_turn(gateway, message).await;
-    let is_settled = match by.zip(seen).filter(|_| !hears_it_once) {
-        Some((writer, seen)) => is_settled_already(gateway, writer, thread, message, seen).await,
+    let _alone = waits_its_turn(gateway, sent.id).await;
+    let is_settled = match by.zip(sent.seen).filter(|_| !hears_it_once) {
+        Some((writer, seen)) => is_settled_already(gateway, writer, thread, sent.id, seen).await,
         None => Ok(false),
     };
     if matches!(is_settled, Ok(true)) {
         return Ok(None);
     }
-    let command = command.into();
     let within = long_enough_for(parcel.as_ref());
     let what = gateway_rpc::Thread {
         thread,
-        command,
+        command: sent.command().into(),
         parcel,
     }
     .into();
@@ -452,7 +445,7 @@ pub async fn send_or_queue(
         Err(answer) => return Ok(answer),
     };
     if !goes.has_to_wait {
-        let error = match sends(gateway, by, thread, sent.command(), parcel).await {
+        let error = match sends(gateway, by, thread, &sent, parcel).await {
             Err(error) if can_queue && error.is_off() => error,
             answer => {
                 if by.is_some() && answer.is_ok() {

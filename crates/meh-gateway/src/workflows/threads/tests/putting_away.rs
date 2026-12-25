@@ -516,7 +516,7 @@ async fn an_agents_message_doesnt_undo_archiving() {
     home.lists();
     home.is_off();
     home.archives().await.unwrap();
-    let sent = soon(home.sends(None, say(MessageId::made_at(4), None))).await;
+    let sent = soon(home.sends(None, MessageId::made_at(4), None)).await;
     sent.unwrap().unwrap_err();
     assert_eq!(home.archived(home.start.id), Some(Archived::ByHand));
 }

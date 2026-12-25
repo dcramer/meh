@@ -16,6 +16,7 @@ use meh_link::{
     rpc::{RpcError, read},
 };
 use meh_proto::id::{DeviceId, ThreadId};
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, task::JoinSet};
 
@@ -62,17 +63,12 @@ async fn expires(
     let what = ThreadCommand::Expire { archived_at_ms };
     let what = gateway_rpc::Thread::new(thread, what).into();
     let told = tells(gateway, caller, device, what, EXPIRES_WITHIN).await?;
-    let its = read::<ThreadCommand>(told)?;
-    let expired_at_ms = its.and_then(|its| its.expired_at_ms);
-    has_expired(gateway, thread, device, expired_at_ms)
+    has_expired(gateway, thread, device, told)
 }
 
-fn has_expired(
-    gateway: &Gateway,
-    thread: ThreadId,
-    device: DeviceId,
-    expired_at_ms: Option<u64>,
-) -> Result<()> {
+fn has_expired(gateway: &Gateway, thread: ThreadId, device: DeviceId, told: Value) -> Result<()> {
+    let its = read::<ThreadCommand>(told)?;
+    let expired_at_ms = its.and_then(|its| its.expired_at_ms);
     gateway.with(|core| {
         let listed = core.view().index().threads.get(&thread).cloned();
         match listed.filter(|its| its.worker == device && !its.summary.has_expired()) {

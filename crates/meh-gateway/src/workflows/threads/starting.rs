@@ -110,14 +110,7 @@ fn places(
             (device, habitat_on(device))
         }
         None => {
-            let picked = placement::pick_in_or_wait_for_a_sign_in(
-                index,
-                placing,
-                start.profile,
-                Some(&start.choice.model),
-                &start.on,
-            );
-            let device = picked.map_err(RpcError::from)?;
+            let device = picks(&view, &start).map_err(RpcError::from)?;
             let habitat = habitat_on(device);
             may_get(index, device, parcel.as_ref())?;
             can_run_goal_command(index, device, &start.content, start.sender.as_ref())?;

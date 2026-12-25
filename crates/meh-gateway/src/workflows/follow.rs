@@ -68,11 +68,10 @@ pub fn who_they_were(view: &mut View) {
     let workers = index.workers.iter();
     let changed = workers.filter_map(|(worker, info)| {
         let was = was_before(index, *worker, info);
-        let info = Box::new(WorkerInfo {
-            was,
-            ..info.clone()
-        });
-        (info.was != index.workers[worker].was).then_some((*worker, info))
+        (info.was != was).then(|| {
+            let info = info.clone();
+            (*worker, Box::new(WorkerInfo { was, ..info }))
+        })
     });
     for (worker, info) in changed.collect::<Vec<_>>() {
         view.show(News::Worker { worker, info });

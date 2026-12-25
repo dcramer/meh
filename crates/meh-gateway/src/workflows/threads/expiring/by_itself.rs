@@ -14,7 +14,7 @@ use meh_link::{
         gateway_rpc,
         threads::{CountExpiring, Expiring},
     },
-    rpc::{RpcErrorKind, read},
+    rpc::RpcErrorKind,
     shared::limits::Expiry,
     storage_usage::ThreadStorage,
 };
@@ -148,12 +148,7 @@ async fn expires(gateway: &Gateway, its: RetentionCandidate, on: DeviceId) -> Re
     let (thread, archived_at_ms) = (its.thread, its.archived_at_ms);
     let what = gateway_rpc::Thread::new(thread, ThreadCommand::Expire { archived_at_ms });
     match gateway.reaches(None, on, what.into(), EXPIRES_WITHIN).await {
-        Reached::Answered(Ok(told)) => {
-            let its = read::<ThreadCommand>(told)?;
-            let expired_at_ms = its.and_then(|its| its.expired_at_ms);
-            has_expired(gateway, thread, on, expired_at_ms)?;
-            Ok(true)
-        }
+        Reached::Answered(Ok(told)) => has_expired(gateway, thread, on, told).map(|()| true),
         Reached::Answered(Err(GatewayError::Worker(error))) => {
             tracing::info!(%thread, "exception.message" = %error, "a thread doesn't expire yet");
             Ok(!matches!(
