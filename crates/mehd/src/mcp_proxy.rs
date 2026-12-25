@@ -10,16 +10,18 @@ use crate::{
     store::SavedToolCall,
 };
 use checks::Checks;
+pub use checks::copy_of_a_skill;
 use meh_daemon_common::{
+    formatting::error_string,
     mcp::{
         self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words,
         skills::{Found, GET, LookUps, are_served},
     },
     mcp_servers::{ServerCapabilities, ServerConfig, ServerLifetime, ServerSource},
+    packs::sum_of,
 };
 use meh_link::{
-    api::{ConnectorUse, gateway_rpc},
-    rpc::RpcError,
+    api::ConnectorUse,
     servers::{CONNECTORS, CONNECTORS_BEFORE},
     shared::McpServer,
     text_sanitize,
@@ -32,7 +34,6 @@ use meh_proto::{
 use result_card::{DisplayError, ResultDisplay};
 use serde_json::{Value, json};
 use server_connection::ServerConnection;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
@@ -223,8 +224,7 @@ impl ServerSetup {
             &self.secrets,
         ))
         .unwrap_or_default();
-        let digest = Sha256::digest(bytes);
-        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+        sum_of(&bytes)
     }
 
     fn run_context(&self) -> Run {
@@ -590,15 +590,6 @@ impl McpProxy {
         self.checks.check(local_device, setup).await
     }
 
-    pub async fn fetch_skill_archive(
-        &self,
-        local_device: &LocalDevice,
-        setup: &ServerSetup,
-        asked: &gateway_rpc::CopyOfSkill,
-    ) -> Result<String, RpcError> {
-        checks::copy_of_a_skill(local_device, setup, asked).await
-    }
-
     fn spawn_tracked<T: Send + 'static>(
         &self,
         thread: ThreadId,
@@ -887,12 +878,11 @@ impl McpProxy {
         call: ToolCall<'_>,
         params: Value,
     ) -> Answer {
-        let target = call.target.clone();
         let answer = self
             .execute_tool_call(local_device, thread, call, params)
             .await;
         let refused = answer.as_ref().err();
-        self.report_auth_error(local_device, thread, &target, refused)
+        self.report_auth_error(local_device, thread, call.target, refused)
             .await;
         answer
     }
@@ -911,7 +901,7 @@ impl McpProxy {
             tool_arguments::prepare_tool_arguments(local_device, thread, tool_ref, request.params)
                 .await?;
         let params = server_connection::Request {
-            params: prepared.params.clone(),
+            params: prepared.params,
             ..request
         };
         self.send_to_server(
@@ -1035,10 +1025,9 @@ impl McpProxy {
     ) -> Result<Value, String> {
         mcp::check(&params)?;
         let worker = local_device.worker();
-        let to_string = |error: crate::worker::WorkerError| error.to_string();
         let event = worker
             .after(thread, seq.saturating_sub(1), 1)
-            .map_err(to_string)?
+            .map_err(error_string)?
             .pop();
         let block = event
             .filter(|event| event.seq == seq)
@@ -1061,7 +1050,7 @@ impl McpProxy {
         };
         if worker
             .summary(thread)
-            .map_err(to_string)?
+            .map_err(error_string)?
             .archived
             .is_some()
         {
@@ -1090,7 +1079,7 @@ impl McpProxy {
                 worker
                     .send(thread, vec![Block::text(text)], device)
                     .await
-                    .map_err(to_string)?;
+                    .map_err(error_string)?;
                 Ok(json!({}))
             }
             "ui/update-model-context" => {
@@ -1105,7 +1094,7 @@ impl McpProxy {
                 worker
                     .set_context(thread, source, target.name.clone(), text)
                     .await
-                    .map_err(to_string)?;
+                    .map_err(error_string)?;
                 Ok(json!({}))
             }
             _ => Err(format!("meh doesn't support {method}")),
@@ -1121,7 +1110,7 @@ struct ToolCall<'a> {
     rewrite_result: Option<&'a (dyn Fn(&mut Value) + Sync)>,
 }
 
-async fn save_tool_result(
+pub async fn save_tool_result(
     local_device: &LocalDevice,
     thread: ThreadId,
     id: Option<&str>,
@@ -1302,14 +1291,13 @@ impl Server {
             Some(true) if local_device.connectors().worked(&self.config) => {
                 local_device.tell_connectors()
             }
-            Some(false) => return answer.map_err(|why| self.record_failure(local_device, why)),
+            Some(false) => {
+                return answer
+                    .map_err(|why| record_server_failure(local_device, &self.config, why));
+            }
             _ => {}
         }
         answer
-    }
-
-    fn record_failure(&self, local_device: &LocalDevice, why: Refusal) -> Refusal {
-        record_server_failure(local_device, &self.config, why)
     }
 
     async fn discover(
@@ -1357,7 +1345,8 @@ impl Server {
         .await;
         let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));
         let listed = listed.unwrap_or_else(too_long);
-        let mut listed = listed.map_err(|why| self.record_failure(local_device, why))?;
+        let mut listed =
+            listed.map_err(|why| record_server_failure(local_device, &self.config, why))?;
         let hello = self.connection.hello().expect("local server has hello");
         let addresses = self.skill_addresses(local_device, extra_skill_uri);
         if !are_served(hello) {

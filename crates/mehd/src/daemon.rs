@@ -28,7 +28,7 @@ use meh_daemon_common::{
     internet::Internet,
     ports,
     update::{
-        Updater, pass_on_each,
+        pass_on_each,
         rollback::{self, Trial},
     },
 };
@@ -66,8 +66,6 @@ const ASK_THE_SHELL_AGAIN: Duration = Duration::from_secs(60);
 pub struct Daemon {
     pub local_device: LocalDevice,
     pub gateway: Option<Gateway>,
-    home: Home,
-    updates: Updater,
     runners: Arc<MultiRuntime>,
 }
 
@@ -337,8 +335,6 @@ impl Daemon {
                     paired: Arc::new(Mutex::new((**paired).clone())),
                     key: key.clone(),
                     local_device: local_device.clone(),
-                    updates: updates.clone(),
-                    home: home.clone(),
                     old,
                 };
                 keep("staying linked to the gateway", move || {
@@ -436,8 +432,6 @@ impl Daemon {
         Ok(Self {
             local_device,
             gateway,
-            home,
-            updates,
             runners,
         })
     }
@@ -445,8 +439,9 @@ impl Daemon {
     pub async fn updated(&self, own: &Path) -> Version {
         let report = |next| self.local_device.set_info(|info| info.update.next = next);
         let version = self
-            .updates
-            .install_when_ready(&self.home, own, report)
+            .local_device
+            .updates()
+            .install_when_ready(self.local_device.home(), own, report)
             .await;
         self.local_device
             .set_info(|info| info.update.is_restarting = true);
@@ -454,16 +449,15 @@ impl Daemon {
     }
 
     pub async fn proven(&self, trial: Option<&Trial>) -> String {
-        self.local_device
-            .set_info(|info| info.update.is_proving = trial.is_some());
+        let updates = self.local_device.updates();
         let passed = async {
-            self.updates.proven().await;
+            updates.proven().await;
             self.local_device
                 .set_info(|info| info.update.is_proving = false);
             std::future::pending().await
         };
         tokio::select! {
-            did = self.updates.prove(trial, &self.home) => did,
+            did = updates.prove(trial, self.local_device.home()) => did,
             did = passed => did,
         }
     }
@@ -534,8 +528,6 @@ struct Linking {
     paired: Arc<Mutex<Paired>>,
     key: DeviceKey,
     local_device: LocalDevice,
-    updates: Updater,
-    home: Home,
     old: Option<Gateway>,
 }
 
@@ -555,17 +547,20 @@ impl Linking {
                 if let Some(old) = &self.old {
                     old.redirect_to(now.moved());
                 }
-                let saved = Config::change(&self.home, |config| {
+                let saved = Config::change(self.local_device.home(), |config| {
                     if let Role::Worker { paired, .. } = &mut config.role {
                         **paired = now;
                     }
                 });
                 log_error("couldn't save the gateway's new addresses", saved);
             };
-            let (local_device, updates) = (self.local_device.clone(), self.updates.clone());
+            let (local_device, updates) = (
+                self.local_device.clone(),
+                self.local_device.updates().clone(),
+            );
             let moved = link::stay_linked(client, local_device, updates, found).await;
             *self.paired.lock().unwrap() =
-                gateway_transfer::follow_new_gateway(&self.home, &paired, &moved);
+                gateway_transfer::follow_new_gateway(self.local_device.home(), &paired, &moved);
             if let Some(old) = &self.old {
                 old.redirect_to(moved);
             }
@@ -583,6 +578,7 @@ async fn look_for_programs(local_device: LocalDevice) {
             now = search_path::problem_other_than(shown.as_deref()) => {
                 shown = now;
                 local_device.set_trouble(doctor::problems().await);
+                local_device.show_agents();
             }
             () = tokio::time::sleep(ASK_THE_SHELL_AGAIN), if shown.is_some() => {
                 search_path::now().await;
@@ -612,14 +608,9 @@ async fn keep_agents(local_device: LocalDevice, installer: Arc<Installer>) {
                 None => ready = false,
             }
         }
-        if local_device.knows_whats_used() {
+        if let Some(state) = local_device.heard_state() {
             let mut keep = local_device.used_agents();
-            keep.extend(
-                local_device
-                    .state()
-                    .agents()
-                    .filter(|of| local_device.is_agent_open(*of)),
-            );
+            keep.extend(state.agents().filter(|of| local_device.is_agent_open(*of)));
             installer
                 .keep_only(
                     &keep,

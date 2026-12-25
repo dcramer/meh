@@ -192,10 +192,7 @@ impl LocalDevice {
 
     pub(super) async fn copy_of_a_skill(&self, asked: CopyOfSkill) -> Result<String, RpcError> {
         let setup = self.set_up_by_itself(asked.connector, &asked.lent)?;
-        self.0
-            .mcp_proxy
-            .fetch_skill_archive(self, &setup, &asked)
-            .await
+        mcp_proxy::copy_of_a_skill(self, &setup, &asked).await
     }
 
     pub(super) fn describe_connector(&self, id: ConnectorId) -> Result<ConnectorTools, String> {

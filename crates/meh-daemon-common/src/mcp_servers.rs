@@ -90,11 +90,7 @@ pub fn servers_for_project(
     let mut taken = BTreeSet::new();
     let own_names = connectors.chain(tried).chain(kept);
     let own_names = own_names.filter(|serving| taken.insert(serving.name.clone()));
-    own_names
-        .collect::<Vec<_>>()
-        .into_iter()
-        .chain(services)
-        .collect()
+    own_names.chain(services).collect()
 }
 
 pub fn enabled_services(state: &State) -> impl Iterator<Item = ServerConfig> {

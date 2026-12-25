@@ -12,7 +12,7 @@ use meh_daemon_common::{
     secrets::{account_name, chatgpt_name, cloud_name, is_chatgpt, key_name, provider_key},
 };
 use meh_link::{
-    api::{AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, WorkerInfo},
+    api::{AgentFailure, FoundAccount, Lent, OwnSignIn},
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -66,11 +66,7 @@ impl Place {
     }
 
     pub(super) fn is_where_it_belongs(&self) -> bool {
-        let is_the_persons = self.folder.is_none() && !self.as_it_is;
-        !is_the_persons
-            || on_device(self.harness)
-                .folder_of_mehs_own(Path::new(""))
-                .is_none()
+        self.folder.is_some() || self.as_it_is
     }
 
     pub(super) fn is_same(&self, other: &Self) -> bool {
@@ -460,9 +456,7 @@ impl LocalDevice {
     }
 
     pub fn set_trouble(&self, trouble: Vec<String>) {
-        let mut held = self.0.held.lock().unwrap();
-        held.trouble = trouble;
-        self.match_up(&mut held);
+        self.set_info(|info| info.problems = trouble);
     }
 
     pub(super) fn sign_in(
@@ -605,25 +599,17 @@ impl LocalDevice {
             .filter_map(|id| Some((*id, repository::remote(held.checkouts.of(*id)?)?)))
             .collect();
         projects.extend(held.settings.state().chats());
-        let mut info = WorkerInfo {
-            is_getting_ready: !(held.settings.have_been_heard() && held.keys.has_received()),
-            projects: ProjectsThere {
-                has: projects,
-                remotes,
-                folders: self.project_folders(held),
-                setups_failed: self.failed_setups(held),
-                ..held.device_info.current().clone().projects
-            },
-            agents: AgentsThere {
-                profiles,
-                refused,
-                sign_outs,
-                organizations,
-                own_sign_ins: self.own_sign_ins(held),
-                ..held.device_info.current().clone().agents
-            },
-            ..held.device_info.current().clone()
-        };
+        let mut info = held.device_info.current().clone();
+        info.is_getting_ready = !(held.settings.have_been_heard() && held.keys.has_received());
+        info.projects.has = projects;
+        info.projects.remotes = remotes;
+        info.projects.folders = self.project_folders(held);
+        info.projects.setups_failed = self.failed_setups(held);
+        info.agents.profiles = profiles;
+        info.agents.refused = refused;
+        info.agents.sign_outs = sign_outs;
+        info.agents.organizations = organizations;
+        info.agents.own_sign_ins = self.own_sign_ins(held);
         if let Some(agents) = self.0.catalog.agents() {
             let used = self.used(held);
             let names = |some: &BTreeSet<Harness>| {
@@ -648,7 +634,6 @@ impl LocalDevice {
                 (of.reported_as().to_owned(), failure)
             });
             info.agents.failed_agents = Some(failed.collect());
-            info.problems = held.trouble.clone();
         }
         info.habitats = self.habitats(held);
         let (now, before) = (&info.habitats, &held.device_info.current().habitats);
@@ -728,12 +713,10 @@ impl LocalDevice {
         let mut held = self.0.held.lock().unwrap();
         held.places.retain(|place| place.folder != sign_in.home);
         held.places.push(Place {
-            harness,
-            folder: sign_in.home,
             account: Some(account.clone()),
             models: models.clone(),
             agent: self.version_of(harness),
-            ..Place::new(harness, None)
+            ..Place::new(harness, sign_in.home)
         });
         let saved = self.0.worker.set_setting("places", &held.places);
         log_error("couldn't save accounts", saved);
@@ -766,13 +749,6 @@ impl LocalDevice {
             account,
             models,
         })
-    }
-
-    pub fn model_name(&self, harness: Harness, id: &str) -> String {
-        let held = self.0.held.lock().unwrap();
-        let mut its = held.places.iter().filter(|place| place.harness == harness);
-        its.find_map(|place| place.models.iter().find(|model| model.id == id))
-            .map_or_else(|| id.to_owned(), |model| model.name.clone())
     }
 
     pub(super) async fn models(&self, id: ProfileId) -> Result<Vec<Model>, String> {
@@ -1125,10 +1101,10 @@ mod tests {
             let its = local_device.used_agents();
             [Harness::Codex, pi].map(|of| its.contains(&of))
         };
-        assert!(!local_device.knows_whats_used());
+        assert!(local_device.heard_state().is_none());
         local_device.set_lent_keys_for_test([(provider_key(key), "sk-or-4f2a".to_owned())].into());
         local_device.set_state(state.clone());
-        assert!(local_device.knows_whats_used());
+        assert!(local_device.heard_state().is_some());
         assert_eq!(used(), [true, false]);
         local_device.used_agent(pi);
         assert_eq!(used(), [true, false], "only a first use counts");

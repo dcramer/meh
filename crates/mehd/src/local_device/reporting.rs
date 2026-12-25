@@ -19,6 +19,7 @@ use std::{
 use tokio::sync::{Notify, broadcast, mpsc};
 
 const BETWEEN_HELLOS: Duration = Duration::from_secs(2);
+const LINKS_WITHIN: Duration = Duration::from_secs(5);
 const MOST_ANSWERS: usize = 1024;
 const MOST_REPORTS: usize = 1024;
 
@@ -139,8 +140,8 @@ impl LocalDevice {
         self.line().is_some()
     }
 
-    pub async fn wait_until_linked(&self, within: Duration) {
-        let _ = tokio::time::timeout(within, async {
+    pub async fn wait_until_linked(&self) {
+        let _ = tokio::time::timeout(LINKS_WITHIN, async {
             loop {
                 let notified = self.0.reporting.linked.notified();
                 if self.reaches_gateway() {

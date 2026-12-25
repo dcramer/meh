@@ -4,12 +4,12 @@ pub mod title;
 use crate::{
     harness::Described,
     install::{self, Program},
-    processes::{self, Environment},
+    processes::Environment,
     runner::{PlanSpec, ProgramMatch, SignInSpec, StartSession},
 };
 pub use meh_daemon_common::mcp::Refusal;
 pub use meh_harness::{
-    Asks, Inspected, Known, NotStarted, Output, Reply, Work, new_uuid, param_allowlist, retrying,
+    Asks, Inspected, Known, NotStarted, Output, Reply, Work, new_uuid, param_allowlist,
     runs_nothing_in_the_background, says_its_limits_as_it_works, sessions, skills,
 };
 use meh_link::release::Version;
@@ -87,9 +87,6 @@ pub trait Catalog: Send + Sync {
     }
     fn title<'a>(&'a self, _: (ThreadId, ProfileId), _: &'a str, _: &'a str) -> Reply<'a, String> {
         Box::pin(async { Err("this agent can't write titles".to_owned()) })
-    }
-    fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
-        processes::environment(thread, port)
     }
     fn plan(&self, _name: &str) -> PlanSpec {
         PlanSpec::default()

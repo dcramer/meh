@@ -53,7 +53,7 @@ use crate::{
     gateway_client::GatewayClient,
     harness::Described,
     mcp_proxy::McpProxy,
-    processes::Environment,
+    processes::{self, Environment},
     repository::Toward,
     runner::{Runtime, ServerInventory},
     search_path,
@@ -151,7 +151,6 @@ struct Held {
     asked: Option<BTreeSet<Harness>>,
     models: Option<models::Models>,
     chosen: PreserveUnknown<BTreeMap<Harness, bool>>,
-    trouble: Vec<String>,
     keys: KeyStatus,
     signing_in: PreserveUnknown<Vec<signing_in::SigningIn>>,
     begun: signing_in::Begun,
@@ -212,7 +211,6 @@ impl LocalDevice {
             asked: None,
             models: None,
             chosen: worker.setting("agents")?,
-            trouble: vec![],
             keys: KeyStatus::default(),
             signing_in: worker.setting(signing_in::KEPT)?,
             begun: signing_in::Begun::default(),
@@ -346,7 +344,7 @@ impl LocalDevice {
     }
 
     pub fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
-        let mut environment = self.0.catalog.environment(thread, port);
+        let mut environment = processes::environment(thread, port);
         environment.extend(search_path::latest());
         environment
     }

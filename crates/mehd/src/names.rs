@@ -5,7 +5,6 @@ use meh_proto::{
     thread::Summary,
 };
 
-const LIST: &str = "thread_list";
 const SHORT: usize = 10;
 const MOST_LISTED: usize = 10;
 
@@ -100,7 +99,7 @@ pub fn find<'a>(all: &'a [Named], wanted: &str) -> Result<&'a Named, CliError> {
     }
     match found.as_slice() {
         [one] => Ok(one),
-        [] => Err(nothing(all, wanted)),
+        [] => Err(format!("there's no thread called {wanted}").into()),
         many => Err(several(all, wanted, many)),
     }
 }
@@ -118,23 +117,6 @@ fn several(all: &[Named], wanted: &str, many: &[&Named]) -> CliError {
     CliError::usage(format!("{wanted} could be {} threads", many.len()))
         .details(listed.map(|thread| line(all, thread)).chain(more))
         .hint("the start of the ID of the one you mean")
-}
-
-fn nothing(all: &[Named], wanted: &str) -> CliError {
-    let close = |thread: &&Named| {
-        let branch = thread.branch.as_deref().unwrap_or_default();
-        let wanted = without_prefix(wanted).to_lowercase();
-        let has = |part: &str| wanted.len() > 2 && branch.contains(part);
-        !thread.is_archived() && has(&wanted)
-    };
-    let close = all.iter().filter(close).take(3);
-    let close: Vec<_> = close.map(|thread| name(all, thread)).collect();
-    let problem = CliError::from(format!("there's no thread called {wanted}"));
-    if close.is_empty() {
-        problem.hint(LIST)
-    } else {
-        problem.hint(format!("{}, or {LIST}", close.join(", ")))
-    }
 }
 
 #[cfg(test)]
@@ -256,21 +238,11 @@ pub mod tests {
     }
 
     #[test]
-    fn a_name_nobody_has_gets_the_closest_ones() {
-        let all = [
-            thread(1_000_000, Some("fix-login-race"), "One"),
-            thread(2_000_000, Some("docs"), "Two"),
-        ];
-        let problem = find(&all, "fix-login").unwrap_err();
-        assert_eq!(problem.exit, ExitCode::Failed);
-        assert_eq!(problem.text, "there's no thread called fix-login");
-        assert_eq!(
-            problem.hint.as_deref(),
-            Some("fix-login-race, or thread_list")
-        );
-        for wanted in ["", "#9", "zz"] {
+    fn nothing_and_part_of_a_branch_name_no_thread() {
+        let all = [thread(1_000_000, Some("fix-login-race"), "One")];
+        for wanted in ["", "#9", "fix-login"] {
             let problem = find(&all, wanted).unwrap_err();
-            assert_eq!(problem.hint.as_deref(), Some("thread_list"), "{wanted}");
+            assert_eq!(problem.exit, ExitCode::Failed, "{wanted}");
         }
     }
 }

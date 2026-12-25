@@ -570,14 +570,7 @@ impl LocalDevice {
         self.refuse_files_without_a_commit(&top).await?;
         let name = top.file_name().unwrap_or(top.as_os_str());
         let name = name.to_string_lossy().into_owned();
-        let used_for = {
-            let held = self.0.held.lock().unwrap();
-            let is_live = |id: &ProjectId| held.settings.state().projects.contains_key(id);
-            let mut checkouts = held.checkouts.all().iter();
-            checkouts
-                .find(|(id, path)| **path == top && is_live(id))
-                .map(|(id, _)| *id)
-        };
+        let used_for = self.uses(&top).map(|(id, _)| id);
         Ok(SeenFolder {
             path: top.display().to_string(),
             repository: KnownProject {

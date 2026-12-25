@@ -184,10 +184,7 @@ impl Files {
 
     pub fn forget_secrets(&self, thread: ThreadId) -> io::Result<()> {
         let _alone = no_other_secret_changes();
-        match remove_dir_all(self.secrets(thread)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        crate::private::remove_if_there(&self.secrets(thread))
     }
 
     pub fn holds_a_secret_at(&self, path: &Path) -> bool {
@@ -421,10 +418,8 @@ mod tests {
         let mut names = Names::default();
         let all = ["app.zip", "../../etc/app.zip", "/a/APP.zip", "..", ""];
         let picked = all.map(|name| names.pick(name));
-        let expected = ["app.zip", "2-app.zip", "2-APP.zip", "file", "2-file"];
-        assert_eq!(picked[..2], expected[..2]);
-        assert_eq!(picked[2], "3-APP.zip");
-        assert_eq!(picked[3..], expected[3..]);
+        let expected = ["app.zip", "2-app.zip", "3-APP.zip", "file", "2-file"];
+        assert_eq!(picked, expected);
     }
 
     #[test]

@@ -4,14 +4,14 @@ pub mod listed;
 use crate::mcp::Hidden;
 use frontmatter::whole;
 pub use meh_harness::skills::frontmatter;
+pub use meh_link::icons::sum_of;
 use meh_link::{
     api::connector_skills::NotShown,
-    build::{hex, unpack_at_most},
+    build::unpack_at_most,
     pairing::Bytes,
     text_sanitize::{self, marked_at_most, on_one_line},
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     io,
@@ -32,10 +32,6 @@ pub struct Pack {
 pub struct Packed {
     pub is_program: bool,
     pub content: Bytes,
-}
-
-pub fn sum_of(bytes: &[u8]) -> String {
-    hex(Sha256::new_with_prefix(bytes))
 }
 
 pub fn as_text(content: Vec<u8>) -> Result<String, String> {

@@ -20,7 +20,7 @@ use crate::{
     processes::Environment,
     search_path,
 };
-use meh_daemon_common::formatting::error_string;
+use meh_daemon_common::{formatting::error_string, packs::sum_of};
 use meh_link::{
     api::command_proxy::{CommandProxyRequest, opened_for},
     release::download,
@@ -31,7 +31,6 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
     system::System,
 };
-use sha2::{Digest as _, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -74,12 +73,9 @@ enum From {
 
 impl From {
     fn of(command: &Command, system: System) -> Option<Self> {
-        let at_npm = command.npm().filter(|npm| npm.package(system).is_some());
+        let at_npm = command.npm().cloned().map(Self::Npm);
         let at_an_address = || command.downloads()?.get(system.name()).cloned();
-        at_npm
-            .cloned()
-            .map(Self::Npm)
-            .or_else(|| at_an_address().map(Self::Address))
+        at_npm.or_else(|| at_an_address().map(Self::Address))
     }
 }
 
@@ -162,11 +158,7 @@ fn all_brought(state: &State) -> BTreeMap<String, Brought> {
 }
 
 fn short_sum(its: &[u8]) -> String {
-    let sum = Sha256::digest(its);
-    sum.iter()
-        .take(6)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    sum_of(its)[..12].to_owned()
 }
 
 fn named(name: &str, command: &Command, from: &From) -> String {
@@ -541,11 +533,6 @@ mod tests {
         sum_of(ITS.as_bytes())
     }
 
-    fn sum_of(its: &[u8]) -> String {
-        let sum = Sha256::digest(its);
-        sum.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
-
     #[test]
     fn only_mehs_own_goes_before_one_that_somebody_installed() {
         let get = |system: &str| {
@@ -659,12 +646,10 @@ mod tests {
         let (all, shop) = (meh_testing::TestDir::new(), Shop::opens().await);
         let (fetched, runs) = (all.join("fetched"), all.join("runs"));
         let root = fetched.join("acme");
-        let comes_with = |installer: Option<Installer>| {
-            let commands = Commands::default();
-            installer.map(|its| commands.installer.set(Arc::new(its)).is_ok());
-            commands
+        let with_an_installer = || Commands {
+            installer: Arc::new(shop.installer(all.join("agents"))).into(),
+            ..Commands::default()
         };
-        let installer = || Some(shop.installer(all.join("agents")));
         let ready = async |commands: &Commands, version: &str| {
             let its = from_npm(version);
             commands.ready("acme", &its, &root, &runs).await
@@ -675,7 +660,7 @@ mod tests {
         };
         let left = || fs::read_dir(&root).map_or(0, Iterator::count);
 
-        let commands = comes_with(installer());
+        let commands = with_an_installer();
         shop.signs("acme-agent", SignedBy::SomebodyElse);
         let why = ready(&commands, "1.2.0").await.err().unwrap();
         let begins = "couldn't get acme 1.2.0: acme-agent isn't signed";
@@ -702,7 +687,7 @@ mod tests {
         assert_eq!(left(), 2);
 
         shop.signs("acme-agent", SignedBy::SomebodyElse);
-        let again = comes_with(installer());
+        let again = with_an_installer();
         let node = one.program.with_file_name("which-node");
         fs::write(&node, "/older/node").unwrap();
         fs::remove_file(one.program.with_file_name("node")).unwrap();
@@ -778,11 +763,7 @@ mod tests {
         assert_eq!(said.unwrap().stdout, b"acme\n");
         let left = fs::read_dir(one.program.parent().unwrap()).unwrap();
         let left: BTreeSet<_> = left.map(|it| it.unwrap().file_name()).collect();
-        assert!(
-            !left
-                .iter()
-                .any(|it| it.to_string_lossy().starts_with(".acme"))
-        );
+        assert_eq!(left, [".used", "acme"].map(Into::into).into());
     }
 
     #[tokio::test]

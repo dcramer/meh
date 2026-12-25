@@ -1,9 +1,5 @@
-use crate::{
-    local_device::LocalDevice,
-    log_error,
-    store::ends_a_turn,
-    worker::{Update, WorkerError},
-};
+use crate::{local_device::LocalDevice, log_error, store::ends_a_turn, worker::Update};
+use meh_daemon_common::formatting::error_string;
 use meh_proto::{
     artifact::Artifact,
     content::texts,
@@ -89,16 +85,15 @@ impl LocalDevice {
     }
 
     async fn write_title(&self, thread: ThreadId) -> Result<(), String> {
-        let say = |error: WorkerError| error.to_string();
         let worker = self.worker();
-        if worker.turns(thread).map_err(say)?.len() >= TITLE_TRIES {
+        if worker.turns(thread).map_err(error_string)?.len() >= TITLE_TRIES {
             return Ok(());
         }
-        let events = worker.after(thread, 0, 200).map_err(say)?;
+        let events = worker.after(thread, 0, 200).map_err(error_string)?;
         let Some(asked) = first_asked(&events) else {
             return Ok(());
         };
-        let summary = worker.summary(thread).map_err(say)?;
+        let summary = worker.summary(thread).map_err(error_string)?;
         let (profile, model) = (summary.profile, summary.choice.model);
         if worker.agent_is_off(profile) {
             return Ok(());
@@ -107,7 +102,10 @@ impl LocalDevice {
             .catalog()
             .title((thread, profile), &model, &asked)
             .await?;
-        worker.suggest_title(thread, title).await.map_err(say)
+        worker
+            .suggest_title(thread, title)
+            .await
+            .map_err(error_string)
     }
 }
 

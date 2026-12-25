@@ -18,7 +18,7 @@ use crate::{
         waits::{automatic_wait, automatic_wait_after},
     },
     log_error,
-    mcp_proxy::McpProxy,
+    mcp_proxy::{McpProxy, save_tool_result},
     names::{self, Named},
     new_thread, now_ms,
     panels::{extension::not_from_the_gateway, reading},
@@ -438,15 +438,13 @@ impl Tools {
                     }
                 };
                 let words = Block::text(words);
-                let id = Some(
-                    call_id
-                        .and_then(|id| id.parse().ok())
-                        .unwrap_or_else(|| MessageId::made_at(now_ms())),
-                );
+                let id = call_id
+                    .and_then(|id| id.parse().ok())
+                    .unwrap_or_else(|| MessageId::made_at(now_ms()));
                 let from = Some(from);
                 let is_child = listed.summary.parent == Some(thread);
                 let (reply, should_enroll, after_seq) = if listed.worker == local_device.own() {
-                    let with = id.map(|id| id.to_string()).unwrap_or_default();
+                    let with = id.to_string();
                     let its = local_device.share_files(
                         (to, local_device.file_visibility(to)?),
                         &with,
@@ -454,7 +452,7 @@ impl Tools {
                     )?;
                     let content = its.into_iter().chain([words]).collect();
                     let said = Said {
-                        id,
+                        id: Some(id),
                         from,
                         ..Said::new(content, None)
                     };
@@ -465,7 +463,7 @@ impl Tools {
                 } else {
                     let transfer = offer(local_device, thread, project, files).await?;
                     let command = ThreadCommand::Send {
-                        id,
+                        id: Some(id),
                         content: vec![words],
                         from,
                         seen: None,
@@ -609,9 +607,7 @@ impl Tools {
                     _ => return Err(CliError::usage("give either a title, or archive as true")),
                 };
                 tell_as_thread(local_device, which, command).await?;
-                if let Some(saved) = saved_call(call_id, &reply) {
-                    let _ = worker.save_tool_call(thread, saved).await;
-                }
+                save_tool_result(local_device, thread, call_id, &ok_answer(&reply)).await;
                 Ok(reply)
             }
             "wait" => {
@@ -998,9 +994,7 @@ impl Tools {
                     }),
                 }
                 .to_string();
-                if let Some(saved) = saved_call(call_id, &reply) {
-                    let _ = worker.save_tool_call(thread, saved).await;
-                }
+                save_tool_result(local_device, thread, call_id, &ok_answer(&reply)).await;
                 Ok(reply)
             }
             "pr_status" => {
@@ -1073,17 +1067,13 @@ impl Tools {
             }
             if name == "extension_try" {
                 let tried = self.tries_extension(thread, replayed, arguments).await?;
-                if let Some(call_id) = call_id {
-                    let saved = SavedToolCall {
-                        id: call_id.to_owned(),
-                        answer: json!({"content": tried, "isError": false}),
-                    };
-                    let _ = self
-                        .local_device()?
-                        .worker()
-                        .save_tool_call(thread, saved)
-                        .await;
-                }
+                save_tool_result(
+                    self.local_device()?,
+                    thread,
+                    call_id,
+                    &json!({"content": tried, "isError": false}),
+                )
+                .await;
                 return Ok(tried);
             }
             let run = self.run_with_call(thread, call_id, replayed, name, arguments);
@@ -1151,9 +1141,7 @@ impl HostCall for Arc<Tools> {
         let local_device = self.local_device().cloned();
         Box::pin(async move {
             let local_device = local_device?;
-            if let Some(run_id) = context.run_id
-                && context.after_seq > 0
-            {
+            if let Some(run_id) = context.run_id {
                 local_device
                     .worker()
                     .wait_saved(thread, run_id, context.after_seq)
@@ -1171,10 +1159,8 @@ impl HostCall for Arc<Tools> {
                     );
                 }
             }
-            if (context.replayed || context.after_attach) && !local_device.reaches_gateway() {
-                local_device
-                    .wait_until_linked(std::time::Duration::from_secs(5))
-                    .await;
+            if context.replayed || context.after_attach {
+                local_device.wait_until_linked().await;
             }
             let turn = local_device.worker().traceparent(thread);
             let tool = traced::tool_in(&method, &params);
@@ -1206,9 +1192,7 @@ impl HostCall for Arc<Tools> {
         let tools = self.clone();
         Box::pin(async move {
             if let Ok(local_device) = tools.local_device() {
-                if let Some(run_id) = context.run_id
-                    && context.after_seq > 0
-                {
+                if let Some(run_id) = context.run_id {
                     local_device
                         .worker()
                         .wait_saved(thread, run_id, context.after_seq)
@@ -1225,10 +1209,8 @@ impl HostCall for Arc<Tools> {
                         "isError": true
                     });
                 }
-                if (context.replayed || context.after_attach) && !local_device.reaches_gateway() {
-                    local_device
-                        .wait_until_linked(std::time::Duration::from_secs(5))
-                        .await;
+                if context.replayed || context.after_attach {
+                    local_device.wait_until_linked().await;
                 }
             }
             let (content, failed) = match tools
@@ -1250,10 +1232,7 @@ impl HostCall for Arc<Tools> {
 
     fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Option<Run>, String>> {
         let local_device = self.local_device().cloned();
-        Box::pin(async move {
-            let local_device = local_device.map_err(|problem| problem.to_string())?;
-            local_device.run_command(thread, asked).await
-        })
+        Box::pin(async move { local_device?.run_command(thread, asked).await })
     }
 
     fn call_done(&self, thread: ThreadId, call_id: CallId) {
@@ -1269,10 +1248,7 @@ impl HostCall for Arc<Tools> {
 impl SessionSetup for Arc<Tools> {
     fn adapter(&self, of: Harness, sign_in: SignInSpec) -> Work<Result<AdapterSpec, String>> {
         let local_device = self.local_device().cloned();
-        Box::pin(async move {
-            let local_device = local_device.map_err(|problem| problem.to_string())?;
-            local_device.adapter(of, &sign_in).await
-        })
+        Box::pin(async move { local_device?.adapter(of, &sign_in).await })
     }
 
     fn tools(&self, device: &dyn meh_harness::OnDevice) -> Value {
@@ -1302,8 +1278,7 @@ impl SessionSetup for Arc<Tools> {
     }
 
     fn shell(&self, path: Option<&str>) -> Result<Environment, String> {
-        let local_device = self.local_device().map_err(|problem| problem.to_string())?;
-        local_device.shell_for_agents(path)
+        self.local_device()?.shell_for_agents(path)
     }
 
     fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {

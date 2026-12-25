@@ -11,7 +11,6 @@ use crate::{
         model_service::Told, on_device,
     },
     install::{self, Installer, Program},
-    processes::Environment,
     runner::{PlanSpec, ProgramSpec, Runtime, SessionSetup, SidecarSpec, SignInSpec, StartSession},
     search_path,
 };
@@ -451,10 +450,6 @@ impl Catalog for Agents {
         Box::pin(self.write_title(of, model, asked))
     }
 
-    fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
-        self.shop.agent_socket.environment(thread, port)
-    }
-
     fn sign_in_words(&self, thread: ThreadId, profile: ProfileId, device: &str) -> String {
         let apart = self.signs_in_apart(thread, profile);
         if let Ok(Some((harness, _))) = apart {
@@ -618,7 +613,7 @@ mod tests {
     use super::*;
     use crate::{
         adapter::Work,
-        processes::Uses,
+        processes::{Environment, Uses},
         runner::{CallContext, HostCall, ProgramMatch, RunningScript, StartResult, StartScript},
     };
     use meh_daemon_common::agent_releases::tests::where_codex_is;

@@ -72,10 +72,6 @@ impl LocalDevice {
         self.0.held.lock().unwrap().settings.state.clone()
     }
 
-    pub fn knows_whats_used(&self) -> bool {
-        self.0.held.lock().unwrap().settings.has_been_heard
-    }
-
     pub fn heard_state(&self) -> Option<State> {
         let held = self.0.held.lock().unwrap();
         held.settings

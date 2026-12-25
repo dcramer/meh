@@ -142,15 +142,10 @@ impl LocalDevice {
     }
 
     pub(super) fn uses_folder(&self, path: &Path) -> Option<(ProjectId, String)> {
-        let held = self.0.held.lock().unwrap();
-        let mut checkouts = held.checkouts.all().iter().filter(|(_, at)| *at == path);
-        checkouts.find_map(|(id, _)| {
-            let project = held.settings.state().projects.get(id)?;
-            project.is_folder.then(|| (*id, project.name.clone()))
-        })
+        self.uses(path).filter(|(id, _)| self.is_folder(*id))
     }
 
-    fn uses(&self, path: &Path) -> Option<(ProjectId, String)> {
+    pub(super) fn uses(&self, path: &Path) -> Option<(ProjectId, String)> {
         let held = self.0.held.lock().unwrap();
         let mut checkouts = held.checkouts.all().iter().filter(|(_, at)| *at == path);
         checkouts
@@ -240,17 +235,16 @@ impl LocalDevice {
             });
         }
         let name = make.name;
-        let (path, is_folder) = match make.path {
+        let path = match make.path {
             None => {
                 let within = self.clones_folder()?;
                 let folder = folder_name(&name);
-                let path = meh_telemetry::blocking(move || {
+                meh_telemetry::blocking(move || {
                     let path = make_a_folder_called(&folder, &within)?;
                     start(&path, Ground::Nothing, false)?;
                     repository::top(&path).map_err(error_string)
                 })
-                .await;
-                (path, false)
+                .await
             }
             Some(path) => {
                 let path = clones::read(&path, &self.0.user)?;
@@ -270,15 +264,14 @@ impl LocalDevice {
                 if with_files && make.commit != mark {
                     return Err(format!("the files in {} just changed", is.shown));
                 }
-                let path = meh_telemetry::blocking(move || {
+                meh_telemetry::blocking(move || {
                     if ground == Ground::Nothing {
                         std::fs::create_dir_all(&path).map_err(error_string)?;
                     }
                     start(&path, ground, with_files)?;
                     repository::top(&path).map_err(error_string)
                 })
-                .await;
-                (path, false)
+                .await
             }
         };
         let path = path.map_err(error_string)?;
@@ -286,7 +279,7 @@ impl LocalDevice {
         self.set_checkout(make.project, path.clone())?;
         Ok(MadeProject {
             path: path.display().to_string(),
-            is_folder,
+            is_folder: false,
         })
     }
 }
