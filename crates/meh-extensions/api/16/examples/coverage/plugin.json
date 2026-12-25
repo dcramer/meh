@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "coverage",
+  "description": "How much of what a thread changed is tested",
+  "extensions": {
+    "tools.meh": {
+      "api": 11,
+      "scopes": { "read": ["coverage/", "lcov.info"], "changes": true, "say": true },
+      "panel": { "name": "Coverage", "icon": "gauge" }
+    }
+  }
+}

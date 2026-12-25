@@ -1,0 +1,169 @@
+[
+  {
+    "call": "glance",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n",
+          "src/api.ts": ""
+        }
+      }
+    },
+    "gives": {
+      "more": "2 files changed",
+      "failed": false
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n",
+          "src/api.ts": ""
+        }
+      }
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "text",
+          "text": "This panel belongs to \"A thread\"."
+        },
+        {
+          "view": "rows",
+          "rows": [
+            {
+              "icon": null,
+              "title": "src/cart.ts",
+              "mono": true,
+              "detail": "",
+              "counts": [
+                300,
+                2
+              ],
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "buttons": []
+            },
+            {
+              "icon": null,
+              "title": "src/api.ts",
+              "mono": true,
+              "detail": "",
+              "counts": [
+                3,
+                0
+              ],
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "buttons": []
+            }
+          ]
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "Explain the changes",
+              "action": {
+                "does": "explain"
+              },
+              "primary": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "changes": []
+      }
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "text",
+          "text": "This panel belongs to \"A thread\"."
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "Explain the changes",
+              "action": {
+                "does": "explain"
+              },
+              "primary": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n",
+          "src/api.ts": ""
+        }
+      }
+    },
+    "at": "explain",
+    "gives": {
+      "sent": [
+        "Explain what you changed, in two sentences."
+      ],
+      "started": [],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": []
+    }
+  }
+]

@@ -70,7 +70,7 @@ pub enum OfAccount {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Destination {
     pub url: String,
     pub pointer: String,
@@ -86,7 +86,7 @@ pub enum List {
     Subthreads,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ThreadInList {
     pub id: ThreadId,
     pub title: String,
@@ -759,8 +759,12 @@ fn only_shows(drawn: Drawn) -> Result<Drawn, String> {
 }
 
 #[cfg(test)]
+mod api;
+#[cfg(test)]
 mod contract;
 #[cfg(all(test, has_the_older_engine))]
 mod older;
+#[cfg(test)]
+mod pretend;
 #[cfg(test)]
 mod tests;

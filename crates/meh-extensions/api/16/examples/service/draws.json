@@ -1,0 +1,652 @@
+[
+  {
+    "call": "draws",
+    "given": {
+      "account": {
+        "user_id": "7",
+        "sends_to": {
+          "label": "shop",
+          "value": "1"
+        },
+        "answers": {
+          "https://acme.dev/api/errors?user=7&days=7": {
+            "json": [
+              {
+                "day": "Monday",
+                "count": 3
+              },
+              {
+                "day": "Tuesday",
+                "count": 0
+              }
+            ]
+          },
+          "https://acme.dev/api/errors?user=7&days=30": {
+            "status": 503
+          },
+          "https://acme.dev/api/teams": {
+            "json": [
+              {
+                "id": "web",
+                "name": "Web"
+              },
+              {
+                "id": "ops",
+                "name": "Ops"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/web/projects": {
+            "json": [
+              {
+                "id": "1",
+                "name": "shop"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/ops/projects": {
+            "json": []
+          }
+        }
+      }
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "pick",
+          "label": "Days",
+          "choices": [
+            {
+              "label": "7",
+              "value": 7
+            },
+            {
+              "label": "30",
+              "value": 30
+            }
+          ],
+          "chosen": 7
+        },
+        {
+          "view": "rows",
+          "rows": [
+            {
+              "icon": null,
+              "title": "Errors",
+              "mono": false,
+              "detail": "shop",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": null,
+              "trend": [
+                {
+                  "value": 3.0,
+                  "says": "3 on Monday"
+                },
+                {
+                  "value": 0.0,
+                  "says": "0 on Tuesday"
+                }
+              ],
+              "buttons": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "account": {
+        "user_id": "7",
+        "sends_to": {
+          "label": "shop",
+          "value": "1"
+        },
+        "answers": {
+          "https://acme.dev/api/errors?user=7&days=7": {
+            "json": [
+              {
+                "day": "Monday",
+                "count": 3
+              },
+              {
+                "day": "Tuesday",
+                "count": 0
+              }
+            ]
+          },
+          "https://acme.dev/api/errors?user=7&days=30": {
+            "status": 503
+          },
+          "https://acme.dev/api/teams": {
+            "json": [
+              {
+                "id": "web",
+                "name": "Web"
+              },
+              {
+                "id": "ops",
+                "name": "Ops"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/web/projects": {
+            "json": [
+              {
+                "id": "1",
+                "name": "shop"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/ops/projects": {
+            "json": []
+          }
+        }
+      }
+    },
+    "at": 30,
+    "gives": "acme.dev answered 503"
+  },
+  {
+    "call": "draws",
+    "given": {
+      "account": {
+        "signed_in": false
+      }
+    },
+    "gives": {
+      "view": "nothing",
+      "title": "Not signed in",
+      "text": "Sign in under Settings > Extensions."
+    }
+  },
+  {
+    "call": "settings",
+    "given": {
+      "account": {
+        "user_id": "7",
+        "sends_to": {
+          "label": "shop",
+          "value": "1"
+        },
+        "answers": {
+          "https://acme.dev/api/errors?user=7&days=7": {
+            "json": [
+              {
+                "day": "Monday",
+                "count": 3
+              },
+              {
+                "day": "Tuesday",
+                "count": 0
+              }
+            ]
+          },
+          "https://acme.dev/api/errors?user=7&days=30": {
+            "status": 503
+          },
+          "https://acme.dev/api/teams": {
+            "json": [
+              {
+                "id": "web",
+                "name": "Web"
+              },
+              {
+                "id": "ops",
+                "name": "Ops"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/web/projects": {
+            "json": [
+              {
+                "id": "1",
+                "name": "shop"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/ops/projects": {
+            "json": []
+          }
+        }
+      }
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "pick",
+          "label": "Team",
+          "choices": [
+            {
+              "label": "Web",
+              "value": "web"
+            },
+            {
+              "label": "Ops",
+              "value": "ops"
+            }
+          ],
+          "chosen": "web"
+        },
+        {
+          "view": "pick",
+          "label": "Send your threads to",
+          "choices": [
+            {
+              "label": "shop",
+              "value": "1"
+            }
+          ],
+          "chosen": "1",
+          "does": "send",
+          "none": "Off"
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "New project",
+              "action": {
+                "does": "create",
+                "about": "web"
+              },
+              "primary": false,
+              "ask": {
+                "label": "Name",
+                "initial": "threads"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "settings",
+    "given": {
+      "account": {
+        "user_id": "7",
+        "sends_to": {
+          "label": "shop",
+          "value": "1"
+        },
+        "answers": {
+          "https://acme.dev/api/errors?user=7&days=7": {
+            "json": [
+              {
+                "day": "Monday",
+                "count": 3
+              },
+              {
+                "day": "Tuesday",
+                "count": 0
+              }
+            ]
+          },
+          "https://acme.dev/api/errors?user=7&days=30": {
+            "status": 503
+          },
+          "https://acme.dev/api/teams": {
+            "json": [
+              {
+                "id": "web",
+                "name": "Web"
+              },
+              {
+                "id": "ops",
+                "name": "Ops"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/web/projects": {
+            "json": [
+              {
+                "id": "1",
+                "name": "shop"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/ops/projects": {
+            "json": []
+          }
+        }
+      }
+    },
+    "at": "ops",
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "pick",
+          "label": "Team",
+          "choices": [
+            {
+              "label": "Web",
+              "value": "web"
+            },
+            {
+              "label": "Ops",
+              "value": "ops"
+            }
+          ],
+          "chosen": "ops"
+        },
+        {
+          "view": "pick",
+          "label": "Send your threads to",
+          "choices": [],
+          "chosen": "1",
+          "does": "send",
+          "none": "Off"
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "New project",
+              "action": {
+                "does": "create",
+                "about": "ops"
+              },
+              "primary": false,
+              "ask": {
+                "label": "Name",
+                "initial": "threads"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "settings",
+    "given": {
+      "account": {
+        "signed_in": false
+      }
+    },
+    "gives": {
+      "view": "quiet",
+      "text": "Sign in to pick a project."
+    }
+  },
+  {
+    "call": "settings",
+    "given": {
+      "account": {
+        "answers": {
+          "https://acme.dev/api/teams": {
+            "status": 403
+          }
+        }
+      }
+    },
+    "gives": {
+      "view": "quiet",
+      "text": "acme.dev answered 403 (403, null)"
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "account": {
+        "user_id": "7",
+        "sends_to": {
+          "label": "shop",
+          "value": "1"
+        },
+        "answers": {
+          "https://acme.dev/api/errors?user=7&days=7": {
+            "json": [
+              {
+                "day": "Monday",
+                "count": 3
+              },
+              {
+                "day": "Tuesday",
+                "count": 0
+              }
+            ]
+          },
+          "https://acme.dev/api/errors?user=7&days=30": {
+            "status": 503
+          },
+          "https://acme.dev/api/teams": {
+            "json": [
+              {
+                "id": "web",
+                "name": "Web"
+              },
+              {
+                "id": "ops",
+                "name": "Ops"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/web/projects": {
+            "json": [
+              {
+                "id": "1",
+                "name": "shop"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/ops/projects": {
+            "json": []
+          }
+        }
+      }
+    },
+    "at": "send",
+    "about": {
+      "label": "shop",
+      "value": "1"
+    },
+    "gives": {
+      "sent": [],
+      "started": [],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": [
+        {
+          "url": "https://acme.dev/api/projects/1/keys",
+          "pointer": "/0/dsn/public",
+          "label": "shop",
+          "value": "1"
+        }
+      ]
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "account": {
+        "user_id": "7",
+        "sends_to": {
+          "label": "shop",
+          "value": "1"
+        },
+        "answers": {
+          "https://acme.dev/api/errors?user=7&days=7": {
+            "json": [
+              {
+                "day": "Monday",
+                "count": 3
+              },
+              {
+                "day": "Tuesday",
+                "count": 0
+              }
+            ]
+          },
+          "https://acme.dev/api/errors?user=7&days=30": {
+            "status": 503
+          },
+          "https://acme.dev/api/teams": {
+            "json": [
+              {
+                "id": "web",
+                "name": "Web"
+              },
+              {
+                "id": "ops",
+                "name": "Ops"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/web/projects": {
+            "json": [
+              {
+                "id": "1",
+                "name": "shop"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/ops/projects": {
+            "json": []
+          }
+        }
+      }
+    },
+    "at": "send",
+    "gives": {
+      "sent": [],
+      "started": [],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": [
+        null
+      ]
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "account": {
+        "answers": {
+          "https://acme.dev/api/teams/web/projects": {
+            "status": 201,
+            "json": {
+              "id": "9",
+              "name": "threads"
+            }
+          }
+        }
+      }
+    },
+    "at": "create",
+    "about": {
+      "text": "threads",
+      "about": "web"
+    },
+    "gives": {
+      "sent": [],
+      "started": [],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [
+        {
+          "url": "https://acme.dev/api/teams/web/projects",
+          "body": {
+            "name": "threads"
+          }
+        }
+      ],
+      "sends_threads_to": [
+        {
+          "url": "https://acme.dev/api/projects/9/keys",
+          "pointer": "/0/dsn/public",
+          "label": "threads",
+          "value": "9"
+        }
+      ]
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "account": {
+        "answers": {
+          "https://acme.dev/api/teams/web/projects": {
+            "status": 409,
+            "json": {
+              "detail": "It's taken"
+            }
+          }
+        }
+      }
+    },
+    "at": "create",
+    "about": {
+      "text": "threads",
+      "about": "web"
+    },
+    "gives": "acme.dev answered 409 (409, {\"detail\":\"It's taken\"})"
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "account": {
+        "user_id": "7",
+        "sends_to": {
+          "label": "shop",
+          "value": "1"
+        },
+        "answers": {
+          "https://acme.dev/api/errors?user=7&days=7": {
+            "json": [
+              {
+                "day": "Monday",
+                "count": 3
+              },
+              {
+                "day": "Tuesday",
+                "count": 0
+              }
+            ]
+          },
+          "https://acme.dev/api/errors?user=7&days=30": {
+            "status": 503
+          },
+          "https://acme.dev/api/teams": {
+            "json": [
+              {
+                "id": "web",
+                "name": "Web"
+              },
+              {
+                "id": "ops",
+                "name": "Ops"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/web/projects": {
+            "json": [
+              {
+                "id": "1",
+                "name": "shop"
+              }
+            ]
+          },
+          "https://acme.dev/api/teams/ops/projects": {
+            "json": []
+          }
+        }
+      }
+    },
+    "at": "create",
+    "about": {
+      "text": "shop",
+      "about": "web"
+    },
+    "gives": "You have that one already"
+  }
+]

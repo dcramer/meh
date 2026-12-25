@@ -1,0 +1,162 @@
+use crate::{
+    Drawn, Extension,
+    pretend::{Effects, Host, Pretend},
+};
+use meh_proto::extension::{API, CODE, MANIFEST, Package, SERVERS, Server};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+const DRAWS: &str = "draws.json";
+
+#[derive(Deserialize, Serialize)]
+struct Once {
+    call: String,
+    given: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    at: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    about: Value,
+    #[serde(default)]
+    gives: Value,
+}
+
+fn frozen() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("api")
+}
+
+fn within(folder: &Path) -> Vec<PathBuf> {
+    let all = fs::read_dir(folder).unwrap();
+    let mut all: Vec<_> = all.map(|its| its.unwrap().path()).collect();
+    all.sort();
+    all
+}
+
+fn package(folder: &Path) -> Package {
+    let read = |file: &str| fs::read_to_string(folder.join(file)).unwrap();
+    let code = folder.join(CODE).exists().then(|| read(CODE));
+    let mut package = Package::new(read(MANIFEST), code.unwrap_or_default());
+    if folder.join(SERVERS).exists() {
+        let servers = read(SERVERS);
+        let program = Server::read(&servers).unwrap().program();
+        let files = program.iter().flat_map(|its| its.files());
+        let files = files.map(|file| (file.to_owned(), read(file).into()));
+        package.files = files.collect();
+        package.files.insert(SERVERS.to_owned(), servers.into());
+    }
+    package
+}
+
+fn as_drawn(its: Result<Drawn, String>) -> Value {
+    match its {
+        Ok(Drawn { view, around }) => {
+            let mut all = serde_json::to_value(view).unwrap();
+            let around = serde_json::to_value(around).unwrap();
+            let around = around.as_object().unwrap().clone();
+            all.as_object_mut().unwrap().extend(around);
+            all
+        }
+        Err(why) => why.into(),
+    }
+}
+
+fn does(its: Result<(), String>, effects: Effects) -> Value {
+    let effects = |()| serde_json::to_value(effects).unwrap();
+    its.map_or_else(Value::from, effects)
+}
+
+async fn gives(it: &Extension, once: &Once) -> Value {
+    let given: Pretend = serde_json::from_value(once.given.clone()).unwrap();
+    let host = Host::of(&given);
+    let asks = |ask| host.answer(ask);
+    let (at, does_it) = (once.at.clone(), once.at.as_str().unwrap_or_default());
+    let does_it = does_it.to_owned();
+    let about = once.about.clone();
+    match (&*once.call, &given) {
+        ("glance", Pretend::Thread(its)) => {
+            let its = its.known_to(&it.id).unwrap();
+            let glance = it.glance(&its, asks).await;
+            glance.map_or_else(Value::from, |its| serde_json::to_value(its).unwrap())
+        }
+        ("draws", Pretend::Thread(its)) => {
+            as_drawn(it.panel(&its.known_to(&it.id).unwrap(), at, asks).await)
+        }
+        ("draws", Pretend::Project(its)) => as_drawn(it.page(&its.known(), at, asks).await),
+        ("draws", Pretend::Account(its)) => {
+            as_drawn(it.page_of_account(&its.known(), at, asks).await)
+        }
+        ("settings", Pretend::Account(its)) => {
+            let at = Some(at).filter(|at| !at.is_null());
+            let view = it.settings(&its.known(), at, asks).await;
+            as_drawn(view.map(|view| Drawn {
+                view,
+                around: Default::default(),
+            }))
+        }
+        ("clicks", Pretend::Thread(its)) => {
+            let thread = its.known_to(&it.id).unwrap();
+            let ran = it.click(&thread, (does_it, about), asks).await;
+            does(ran, host.ends().0)
+        }
+        ("clicks", Pretend::Account(its)) => {
+            let about = Some(about).filter(|about| !about.is_null());
+            let its = its.known();
+            let ran = it.click_in_settings(&its, does_it, about, asks).await;
+            does(ran, host.ends().0)
+        }
+        (other, _) => panic!("{other}"),
+    }
+}
+
+fn is_same(call: &str, now: &Value, then: &Value) -> bool {
+    let drawn = |its: &Value| serde_json::from_value::<Drawn>(its.clone()).ok();
+    let did = |its: &Value| serde_json::from_value::<Effects>(its.clone()).ok();
+    match call {
+        "draws" | "settings" if then.is_object() => now.is_object() && drawn(now) == drawn(then),
+        "clicks" if then.is_object() => now.is_object() && did(now) == did(then),
+        _ => now == then,
+    }
+}
+
+#[tokio::test]
+async fn each_example_of_an_older_interface_still_draws_and_does_the_same() {
+    let writes = std::env::var_os("MEH_WRITE_TYPES").is_some();
+    for example in within(&frozen())
+        .iter()
+        .flat_map(|its| within(&its.join("examples")))
+    {
+        let package = package(&example);
+        package.can_be_yours().unwrap();
+        let it = Extension::own(&package).unwrap();
+        it.has_each_part().unwrap();
+        let file = example.join(DRAWS);
+        if !file.exists() {
+            assert!(it.is.drawn_parts().is_empty(), "{file:?} isn't there");
+            continue;
+        }
+        let mut all: Vec<Once> = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let is_new = writes && all.iter().all(|once| once.gives.is_null());
+        for (at, once) in all.iter_mut().enumerate() {
+            let now = gives(&it, once).await;
+            if is_new {
+                once.gives = now;
+                continue;
+            }
+            let is_same = is_same(&once.call, &now, &once.gives);
+            assert!(is_same, "{file:?}, {at}: {now:#}\nand not {:#}", once.gives);
+        }
+        if is_new {
+            let all = serde_json::to_string_pretty(&all).unwrap();
+            fs::write(&file, format!("{all}\n")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn what_an_extension_can_use_now_is_kept_for_later() {
+    let its = frozen().join(API.to_string());
+    assert!(its.is_dir(), "copy the types and examples to {its:?}");
+}

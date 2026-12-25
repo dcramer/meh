@@ -1,0 +1,170 @@
+[
+  {
+    "call": "glance",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n",
+          "src/api.ts": ""
+        }
+      }
+    },
+    "gives": {
+      "more": "1 to look at",
+      "badge": 1,
+      "failed": false
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n",
+          "src/api.ts": ""
+        }
+      }
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "Clean them up",
+              "action": {
+                "does": "clean"
+              },
+              "primary": true
+            }
+          ]
+        },
+        {
+          "view": "heading",
+          "text": "Debugging"
+        },
+        {
+          "view": "rows",
+          "rows": [
+            {
+              "icon": null,
+              "title": "console.log(a);",
+              "mono": true,
+              "detail": "src/cart.ts:2",
+              "counts": null,
+              "body": null,
+              "indent": 0,
+              "open": {
+                "change": "src/cart.ts"
+              },
+              "buttons": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n",
+          "src/api.ts": ""
+        }
+      }
+    },
+    "at": {
+      "change": "src/cart.ts"
+    },
+    "gives": {
+      "view": "diff",
+      "path": "src/cart.ts",
+      "text": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n"
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "changes": []
+      }
+    },
+    "gives": {
+      "view": "nothing",
+      "title": "Nothing left behind",
+      "text": "It looks for to-dos, debugging and skipped tests."
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "diffs": {
+          "src/cart.ts": "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+console.log(a);\n const b = 2;\n",
+          "src/api.ts": ""
+        }
+      }
+    },
+    "at": "clean",
+    "gives": {
+      "sent": [
+        "Your changes still have these. Finish or remove each one, and tell me about any that should stay:\n\n- src/cart.ts:2 (Debugging): console.log(a);"
+      ],
+      "started": [],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": []
+    }
+  }
+]

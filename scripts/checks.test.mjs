@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
@@ -142,8 +143,18 @@ test('only the gateway has our extensions built in, and no app has the gateway',
 });
 
 test('every extension in the repository is one of ours, or an example', () => {
-  const elsewhere = filesIn('crates').filter((file) => /(^|\/)plugin\.json$/.test(file) && !file.startsWith('crates/meh-extensions/examples/'));
+  const elsewhere = filesIn('crates').filter((file) => /(^|\/)plugin\.json$/.test(file) && !/^crates\/meh-extensions\/(examples|api)\//.test(file));
   assert.deepEqual(elsewhere, [], 'ours go in extensions/');
+});
+
+test('what a release says an extension can use never changes', () => {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+  const [released] = git('tag', '--list', 'v*', '--sort=-version:refname').filter((tag) => /^v[0-9.]+$/.test(tag));
+  if (!released) return;
+  const inIt = git('ls-tree', '-r', '--name-only', released, 'crates/meh-extensions/api/');
+  const folders = [...new Set(inIt.map((file) => file.split('/').slice(0, 4).join('/')))];
+  const changed = folders.length ? [...git('diff', '--name-only', released, '--', ...folders), ...git('ls-files', '--others', '--exclude-standard', '--', ...folders)] : [];
+  assert.deepEqual(changed, [], `they are in ${released}: raise API in crates/meh-proto/src/extension.rs, and add a folder for it`);
 });
 
 test('an extension uses nothing outside its folder, so it works on its own', () => {

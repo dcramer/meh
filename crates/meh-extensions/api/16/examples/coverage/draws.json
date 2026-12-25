@@ -1,0 +1,232 @@
+[
+  {
+    "call": "glance",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "files": {
+          "coverage/lcov.info": null,
+          "lcov.info": "SF:src/cart.ts\nLF:10\nLH:4\nend_of_record\nSF:src/api.ts\nLF:4\nLH:4\nend_of_record\n",
+          "coverage/coverage-summary.json": null
+        }
+      }
+    },
+    "gives": {
+      "more": "1 below 60%",
+      "badge": 1,
+      "failed": false
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "files": {
+          "coverage/lcov.info": null,
+          "lcov.info": "SF:src/cart.ts\nLF:10\nLH:4\nend_of_record\nSF:src/api.ts\nLF:4\nLH:4\nend_of_record\n",
+          "coverage/coverage-summary.json": null
+        }
+      }
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "meter",
+          "label": "src/cart.ts",
+          "percent": 40.0
+        },
+        {
+          "view": "meter",
+          "label": "src/api.ts",
+          "percent": 100.0
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "Test what isn't covered",
+              "action": {
+                "does": "test"
+              },
+              "primary": true
+            },
+            {
+              "label": "Measure again",
+              "action": {
+                "does": "measure"
+              },
+              "primary": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "glance",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "files": {
+          "coverage/lcov.info": null,
+          "lcov.info": null,
+          "coverage/coverage-summary.json": null
+        }
+      }
+    },
+    "gives": {
+      "more": "No report yet",
+      "failed": false
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "files": {
+          "coverage/lcov.info": null,
+          "lcov.info": null,
+          "coverage/coverage-summary.json": null
+        }
+      }
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "text",
+          "text": "There's no coverage report in this thread's folder."
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "Measure it",
+              "action": {
+                "does": "measure"
+              },
+              "primary": true
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "files": {
+          "coverage/lcov.info": null,
+          "lcov.info": "SF:src/cart.ts\nLF:10\nLH:4\nend_of_record\nSF:src/api.ts\nLF:4\nLH:4\nend_of_record\n",
+          "coverage/coverage-summary.json": null
+        }
+      }
+    },
+    "at": "test",
+    "gives": {
+      "sent": [
+        "Write tests for what your changes added to these, then measure the coverage again:\n\n- src/cart.ts"
+      ],
+      "started": [],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": []
+    }
+  },
+  {
+    "call": "clicks",
+    "given": {
+      "thread": {
+        "changes": [
+          {
+            "path": "src/cart.ts",
+            "added": 300,
+            "removed": 2
+          },
+          {
+            "path": "src/api.ts",
+            "added": 3,
+            "removed": 0
+          }
+        ],
+        "files": {
+          "coverage/lcov.info": null,
+          "lcov.info": "SF:src/cart.ts\nLF:10\nLH:4\nend_of_record\nSF:src/api.ts\nLF:4\nLH:4\nend_of_record\n",
+          "coverage/coverage-summary.json": null
+        }
+      }
+    },
+    "at": "measure",
+    "gives": {
+      "sent": [
+        "Run the tests with coverage, and write the report to coverage/lcov.info. Don't commit it."
+      ],
+      "started": [],
+      "saved": [],
+      "saved_for_project": [],
+      "posted": [],
+      "sends_threads_to": []
+    }
+  }
+]

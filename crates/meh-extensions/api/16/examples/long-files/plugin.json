@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "long-files",
+  "description": "Files this thread added a lot to",
+  "extensions": {
+    "tools.meh": {
+      "api": 11,
+      "panel": { "name": "Long files", "icon": "ruler" },
+      "scopes": { "changes": true, "say": true }
+    }
+  }
+}

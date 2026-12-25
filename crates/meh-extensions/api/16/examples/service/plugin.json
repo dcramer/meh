@@ -1,0 +1,83 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "service",
+  "description": "What you have at a service",
+  "extensions": {
+    "tools.meh": {
+      "api": 16,
+      "name": "Acme",
+      "icon": "box",
+      "page": {
+        "name": "Errors",
+        "icon": "bug",
+        "of": "account"
+      },
+      "settings": {
+        "writes": true,
+        "exports": "sentry"
+      },
+      "options": {
+        "digest": {
+          "name": "Send a digest",
+          "about": "Once a day"
+        }
+      },
+      "account": {
+        "authorize": "https://acme.dev/oauth/authorize",
+        "token": "https://acme.dev/oauth/token",
+        "client": "1",
+        "scopes": [
+          "issues:read"
+        ],
+        "who": {
+          "url": "https://api.acme.dev/me",
+          "pointer": "/login"
+        },
+        "hosts": {
+          "acme.dev": "Bearer",
+          "api.acme.dev": "Basic acme"
+        },
+        "commands": {
+          "acme": {
+            "version": "2.4.1",
+            "get": {
+              "linux-x64": {
+                "url": "https://acme.dev/dl/acme-linux-x64",
+                "sha256": "9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f"
+              },
+              "darwin-arm64": {
+                "url": "https://acme.dev/dl/acme-mac.zip",
+                "sha256": "6060606060606060606060606060606060606060606060606060606060606060",
+                "file": "acme/bin/acme"
+              }
+            },
+            "git": [
+              "acme.dev",
+              "*.acme.app"
+            ],
+            "files": {
+              "acme/config.toml": "updates = false"
+            },
+            "env": {
+              "http_proxy": "${DOOR}",
+              "ACME_SOCKET": "${SOCKET}",
+              "ACME_TOKEN": "${KEY}",
+              "ACME_HOME": "${FILES}"
+            }
+          },
+          "acme-npm": {
+            "npm": "@acme/cli",
+            "since": "2.4.1"
+          },
+          "acme-hub": {
+            "github": "acme/cli",
+            "since": "2.4.1",
+            "file": {
+              "linux-x64": "acme_${VERSION}_linux.tar.gz"
+            }
+          }
+        }
+      }
+    }
+  }
+}
