@@ -12,9 +12,7 @@ use crate::{
     words::say,
 };
 use meh_link::{
-    api::{
-        AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, Report, WorkerInfo,
-    },
+    api::{AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, WorkerInfo},
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -606,7 +604,7 @@ impl Desk {
                 remotes,
                 folders: self.project_folders(held),
                 setups_failed: self.failed_setups(held),
-                ..held.info.clone().projects
+                ..held.about.now().clone().projects
             },
             agents: AgentsThere {
                 profiles,
@@ -614,9 +612,9 @@ impl Desk {
                 sign_outs,
                 organizations,
                 own_sign_ins: self.own_sign_ins(held),
-                ..held.info.clone().agents
+                ..held.about.now().clone().agents
             },
-            ..held.info.clone()
+            ..held.about.now().clone()
         };
         if let Some(agents) = self.0.catalog.agents() {
             let used = self.used(held);
@@ -645,15 +643,15 @@ impl Desk {
             info.problems = held.trouble.clone();
         }
         info.habitats = self.habitats(held);
-        let (now, before) = (&info.habitats, &held.info.habitats);
+        let (now, before) = (&info.habitats, &held.about.now().habitats);
         let inside = now.signed_in_for_sandboxes.iter();
         let inside = inside.filter(|id| !before.signed_in_for_sandboxes.contains(id));
-        let back = info.agents.profiles.difference(&held.info.agents.profiles);
+        let back = info
+            .agents
+            .profiles
+            .difference(&held.about.now().agents.profiles);
         let back: BTreeSet<_> = back.chain(inside).copied().collect();
-        if info != held.info {
-            held.info = info.clone();
-            self.report(Report::Info { info });
-        }
+        self.says(held, info);
         if !back.is_empty() {
             self.0.limits_due.add(back.iter().copied());
             self.0.worker.signed_in(back);

@@ -173,7 +173,7 @@ impl Desk {
     pub(super) fn habitats(&self, held: &Held) -> HabitatsThere {
         HabitatsThere {
             signed_in_for_sandboxes: self.signed_in_for_sandboxes(held),
-            ..held.info.habitats.clone()
+            ..held.about.now().habitats.clone()
         }
     }
 

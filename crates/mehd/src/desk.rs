@@ -1,3 +1,4 @@
+mod about;
 mod accounts;
 mod archiving;
 mod checkouts;
@@ -49,19 +50,19 @@ use crate::{
     connectors::Connectors,
     harness::{Described, has_an_adapter},
     home::Home,
-    log_error, machine,
+    log_error,
     one_at_a_time::OneAtATime,
-    pc,
     processes::Environment,
     proxy::Proxy,
     repository::{self, Toward},
     runner::{Runtime, ServerInventory},
-    search_path, service,
+    search_path,
     update::Updates,
     way::Way,
     words::say,
     worker::{Worker, WorkerError},
 };
+use about::About;
 use accounts::Place;
 pub use commands::all_wanted as commands_wanted;
 use elsewhere::Asked;
@@ -71,11 +72,7 @@ use hardware::OwnHardware;
 pub use janitor::Tried;
 use lending::{Keys, Lending};
 use meh_link::{
-    api::{
-        KnownProject, ProjectsThere, Report, ThreadsThere, UpdateThere, WorkerInfo,
-        agents::AgentsThere, extensions::ExtensionsThere, order,
-    },
-    habitat::{HabitatsThere, Sandboxes},
+    api::{KnownProject, Report, order},
     load::Load,
     shared::{Profile, State},
 };
@@ -147,7 +144,7 @@ struct Inner {
 struct Held {
     state: State,
     has_heard_the_state: bool,
-    info: WorkerInfo,
+    about: About,
     folders: Folders,
     load: Option<Load>,
     checkouts: Checkouts,
@@ -215,58 +212,15 @@ impl Desk {
                 places.push(place);
             }
         }
-        let clones_to = repos::clones_folder(&worker, &home)?;
+        let clones_to = clones::shown(&repos::clones_folder(&worker, &home)?, &user);
         let here = Here::load(&worker)?;
         let (own_hardware, hardware) = OwnHardware::first_look();
-        let info = WorkerInfo {
-            is_getting_ready: true,
-            agents: AgentsThere {
-                knows_wanted: true,
-                ..AgentsThere::default()
-            },
-            system: meh_link::pretend::system(),
-            tags: tags::automatic(&hardware),
-            extensions: ExtensionsThere {
-                checked: Some(here.there()),
-                ..ExtensionsThere::default()
-            },
-            machine: machine::id(&home),
-            wsl: pc::here(),
-            hardware: Some(hardware),
-            to_stay_on: service::to_stay_on(),
-            habitats: HabitatsThere {
-                sandboxes: Some(Sandboxes::Checking),
-                ..HabitatsThere::default()
-            },
-            projects: ProjectsThere {
-                clones_to: Some(clones::shown(&clones_to, &user)),
-                ..ProjectsThere::default()
-            },
-            update: UpdateThere {
-                release: meh_link::release::VERSION.to_owned(),
-                number: Some(meh_link::release::BuildNumber::own()),
-                ..UpdateThere::default()
-            },
-            threads: ThreadsThere {
-                hears_once: true,
-                streams_files: true,
-                makes_previews: true,
-                makes_light: true,
-                knows_edits: true,
-                hears_of_others: true,
-                follows_several_prs: true,
-                starts_in_others: true,
-                tells_of_each: true,
-                ..ThreadsThere::default()
-            },
-            ..WorkerInfo::default()
-        };
         let (state, checkouts) = (State::default(), Checkouts::load(&worker)?);
         let held = Mutex::new(Held {
             folders: Folders::new(),
             state,
             has_heard_the_state: false,
-            info,
+            about: About::first(&home, hardware, clones_to, here.there()),
             load: None,
             checkouts,
             known: worker.setting("projects")?,
@@ -439,20 +393,6 @@ impl Desk {
             }
         }
         Ok(())
-    }
-
-    pub fn info(&self) -> WorkerInfo {
-        self.0.held.lock().unwrap().info.clone()
-    }
-
-    pub fn set_info(&self, change: impl FnOnce(&mut WorkerInfo)) {
-        let mut held = self.0.held.lock().unwrap();
-        let mut info = held.info.clone();
-        change(&mut info);
-        if info != held.info {
-            held.info = info.clone();
-            self.report(Report::Info { info });
-        }
     }
 
     pub(crate) fn set_state(&self, state: State) {

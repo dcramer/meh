@@ -228,17 +228,7 @@ mod tests {
         let key = (connector_secret(id, "NOTES_KEY"), "ntn-secret-1".into());
         desk.is_lent([key].into());
         desk.describe_what_was_saved();
-        let told = async || {
-            desk.0
-                .held
-                .lock()
-                .unwrap()
-                .info
-                .connectors
-                .used
-                .get(&id)
-                .cloned()
-        };
+        let told = async || desk.info().connectors.used.get(&id).cloned();
         let is_described =
             |its: &Option<ConnectorUse>| its.as_ref().is_some_and(|its| !its.described.is_empty());
         meh_testing::until(told, is_described).await;

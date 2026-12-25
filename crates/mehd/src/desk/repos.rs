@@ -154,7 +154,7 @@ impl Desk {
 
     pub(super) fn failed_setups(&self, held: &Held) -> BTreeMap<ProjectId, FailedSetup> {
         if !held.has_heard_the_state {
-            return held.info.projects.setups_failed.clone();
+            return held.about.now().projects.setups_failed.clone();
         }
         let still_has = |project, script: &str| {
             let its = held.state.projects.get(&project);
