@@ -217,7 +217,7 @@ function keepQuestion(card: HTMLElement) {
   const hasRoom = card.offsetHeight <= now;
   const lostRoom = hadRoom && !hasRoom && now < room;
   [room, hadRoom] = [now, hasRoom];
-  if (lostRoom) startAtQuestion();
+  if (lostRoom && !card.contains(document.activeElement)) startAtQuestion();
 }
 
 function bringQuestion(part = asking.card?.el) {

@@ -1867,6 +1867,19 @@ test("a question taller than what's seen starts at its top, also once a keyboard
   assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
 });
 
+test("a form that loses its room to a keyboard keeps the field you type in and its button in sight, or else starts at its top", async () => {
+  for (const isTyping of [true, false]) {
+    const { tab } = await host.open("needsKey", { width: 382, height: 529, platform: "mobile" });
+    if (isTyping) await tab.run("document.querySelector('.secret input').focus()");
+    await tab.run(atRest);
+    await tab.size(382, 176);
+    await tab.run(atRest);
+    const [form, room] = await tab.run<number[]>("return [document.querySelector('.secret').offsetHeight, innerHeight]");
+    assert.ok(form! > room!, `${form} fits in ${room}`);
+    for (const part of isTyping ? [".field", ".main"] : [".needs-you"]) assert.equal(await tab.run(inSight(`.secret ${part}`, 0)), true, part);
+  }
+});
+
 test("you're still at the end when the work folds and a question comes", async () => {
   for (const inset of [0, 120]) {
     const { tab, scene } = await host.open("running", { height: 420 });
