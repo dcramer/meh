@@ -232,7 +232,7 @@ pub fn listen(field: &Entity<InputState>, window: &mut Window, cx: &mut Context<
     cx.subscribe_in(field, window, |shell, _, event, window, cx| match event {
         InputEvent::PressEnter { .. } => shell.setup_next(window, cx),
         InputEvent::Change => shell.setup_typed(window, cx),
-        InputEvent::Blur => shell.leave_servers(window, cx),
+        InputEvent::Blur => shell.close_servers_on_blur(window, cx),
         InputEvent::Focus => {}
     })
     .detach();
@@ -314,7 +314,7 @@ impl Setup {
     }
 
     pub fn start_typing(&self, like: &'static str, window: &mut Window, cx: &mut Context<Shell>) {
-        let like = self.hint(like);
+        let like = self.placeholder(like);
         self.field.update(cx, |field, cx| {
             field.set_placeholder(like, window, cx);
             field.set_value("", window, cx);
@@ -850,7 +850,7 @@ impl Shell {
             return;
         }
         (setup.trouble, setup.switch_to) = (None, None);
-        self.narrow_servers(cx);
+        self.filter_servers(cx);
         let Some(setup) = &mut self.setup else { return };
         match &mut setup.step {
             Step::Project { chosen, .. } => *chosen = None,
@@ -904,7 +904,7 @@ impl Shell {
         setup.step = Step::another(whose);
         setup.start_typing("atlas", window, cx);
         if whose == Whose::New {
-            self.look_for_servers(window, cx);
+            self.load_servers(window, cx);
         }
         self.keep_diagnostics_answer(cx);
         cx.notify();

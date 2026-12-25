@@ -1,6 +1,6 @@
-mod known;
+mod config;
 
-pub use known::known_hosts;
+pub use config::configured_hosts;
 
 use crate::{brings::Brings, carried::Carried, said, setup::Joining, without_window};
 use meh_client::link::Following;

@@ -13,45 +13,45 @@ use meh_client::devices;
 use meh_desktop::ssh;
 use meh_link::api::Index;
 
-const SPOT: &str = "servers";
-const PICK_ONE: &str = "Pick one, or type a name";
+const SERVER_FIELD: &str = "servers";
+const PLACEHOLDER: &str = "Pick one, or type a name";
 
 #[derive(Default)]
 pub struct Servers {
-    known: Vec<String>,
-    narrows: bool,
+    hosts: Vec<String>,
+    is_filtering: bool,
 }
 
 impl Setup {
-    fn offers_servers(&self) -> bool {
+    fn has_server_list(&self) -> bool {
         let asks_for_one = match &self.step {
             Step::Another { whose, by_hand, .. } => *whose == Whose::New && !by_hand,
-            Step::Computer(new) => new.asks_for_a_server(),
+            Step::Computer(new) => new.accepts_server_name(),
             _ => false,
         };
-        asks_for_one && !self.waiting && !self.servers.known.is_empty()
+        asks_for_one && !self.waiting && !self.servers.hosts.is_empty()
     }
 
-    pub fn hint(&self, like: &'static str) -> &'static str {
-        match self.offers_servers() {
-            true => PICK_ONE,
-            false => like,
+    pub fn placeholder(&self, default: &'static str) -> &'static str {
+        match self.has_server_list() {
+            true => PLACEHOLDER,
+            false => default,
         }
     }
 }
 
-fn not_added_yet(index: &Index, mut known: Vec<String>) -> Vec<String> {
-    let hosts = index.workers.keys();
-    let hosts: Vec<_> = hosts
+fn exclude_added(index: &Index, mut hosts: Vec<String>) -> Vec<String> {
+    let devices = index.workers.keys();
+    let added: Vec<_> = devices
         .filter_map(|device| devices::host_of(index, *device))
         .collect();
-    known.retain(|name| !hosts.iter().any(|host| host.eq_ignore_ascii_case(name)));
-    known
+    hosts.retain(|host| !added.iter().any(|name| name.eq_ignore_ascii_case(host)));
+    hosts
 }
 
-fn matching(known: &[String], typed: &str) -> Vec<String> {
+fn search(hosts: &[String], typed: &str) -> Vec<String> {
     let lower = typed.to_lowercase();
-    let found = known.iter().filter_map(|name| {
+    let found = hosts.iter().filter_map(|name| {
         let at = name.to_lowercase().find(&lower)?;
         Some(((name != typed, at > 0), name))
     });
@@ -60,8 +60,8 @@ fn matching(known: &[String], typed: &str) -> Vec<String> {
     found.into_iter().map(|(_, name)| name.clone()).collect()
 }
 
-fn likely(matching: &[String], typed: &str) -> usize {
-    let first = matching.first().map(|name| name.to_lowercase());
+fn default_selection(matches: &[String], typed: &str) -> usize {
+    let first = matches.first().map(|name| name.to_lowercase());
     match first.is_some_and(|name| name.starts_with(&typed.to_lowercase())) {
         true => 0,
         false => NOTHING,
@@ -69,26 +69,26 @@ fn likely(matching: &[String], typed: &str) -> usize {
 }
 
 impl Shell {
-    pub fn is_offering_servers(&self) -> bool {
+    pub fn is_server_list_open(&self) -> bool {
         matches!(&self.over, Some(Over::List(list)) if matches!(list.kind, Kind::Servers))
     }
 
-    pub fn look_for_servers(&self, window: &Window, cx: &mut Context<Self>) {
+    pub fn load_servers(&self, window: &Window, cx: &mut Context<Self>) {
         let Some(id) = self.setup.as_ref().map(|setup| setup.id) else {
             return;
         };
-        let known = cx.background_spawn(async { ssh::known_hosts() });
+        let hosts = cx.background_spawn(async { ssh::configured_hosts() });
         cx.spawn_in(window, async move |shell, cx| {
-            let known = known.await;
+            let hosts = hosts.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
-                let known = not_added_yet(&shell.hub.read(cx).index, known);
+                let hosts = exclude_added(&shell.hub.read(cx).index, hosts);
                 let Some(setup) = shell.setup.as_mut().filter(|setup| setup.id == id) else {
                     return;
                 };
-                setup.servers.known = known;
-                if setup.offers_servers() {
+                setup.servers.hosts = hosts;
+                if setup.has_server_list() {
                     setup.field.update(cx, |field, cx| {
-                        field.set_placeholder(PICK_ONE, window, cx);
+                        field.set_placeholder(PLACEHOLDER, window, cx);
                     });
                 }
                 cx.notify();
@@ -97,33 +97,33 @@ impl Shell {
         .detach();
     }
 
-    fn typed_server(&self, cx: &App) -> String {
+    fn server_input(&self, cx: &App) -> String {
         let field = self.setup.as_ref().map(|setup| setup.field.read(cx));
         field.map_or_else(String::new, |field| field.value().trim().to_owned())
     }
 
-    fn servers_to_offer(&self, cx: &App) -> Vec<String> {
-        let Some(setup) = self.setup.as_ref().filter(|setup| setup.offers_servers()) else {
+    fn visible_servers(&self, cx: &App) -> Vec<String> {
+        let Some(setup) = self.setup.as_ref().filter(|setup| setup.has_server_list()) else {
             return vec![];
         };
-        match setup.servers.narrows {
-            true => matching(&setup.servers.known, &self.typed_server(cx)),
-            false => setup.servers.known.clone(),
+        match setup.servers.is_filtering {
+            true => search(&setup.servers.hosts, &self.server_input(cx)),
+            false => setup.servers.hosts.clone(),
         }
     }
 
     pub fn server_lines(&self, cx: &App) -> Vec<Line> {
-        let servers = self.servers_to_offer(cx).into_iter();
+        let servers = self.visible_servers(cx).into_iter();
         let line = |name: String| {
             let picked = name.clone();
             Line::new(name, move |shell, window, cx| {
-                shell.pick_server(&picked, window, cx)
+                shell.select_server(&picked, window, cx)
             })
         };
         servers.map(line).collect()
     }
 
-    fn pick_server(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_server(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(setup) = &mut self.setup else { return };
         (setup.trouble, setup.switch_to) = (None, None);
         setup.field.update(cx, |field, cx| {
@@ -139,13 +139,13 @@ impl Shell {
             return;
         }
         if let Some(setup) = &mut self.setup {
-            setup.servers.narrows = false;
+            setup.servers.is_filtering = false;
         }
-        let servers = self.servers_to_offer(cx);
+        let servers = self.visible_servers(cx);
         if servers.is_empty() {
             return;
         }
-        let typed = self.typed_server(cx);
+        let typed = self.server_input(cx);
         let typed = servers.iter().position(|name| *name == typed);
         let first = if by_key { 0 } else { NOTHING };
         self.opener = None;
@@ -155,25 +155,25 @@ impl Shell {
     }
 
     pub fn close_servers(&mut self, cx: &mut Context<Self>) {
-        if self.is_offering_servers() {
+        if self.is_server_list_open() {
             self.over = None;
             cx.notify();
         }
     }
 
-    pub fn leave_servers(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn close_servers_on_blur(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.list_focus.is_focused(window) {
             self.close_servers(cx);
         }
     }
 
-    pub fn narrow_servers(&mut self, cx: &mut Context<Self>) {
-        let typed = self.typed_server(cx);
+    pub fn filter_servers(&mut self, cx: &mut Context<Self>) {
+        let typed = self.server_input(cx);
         if let Some(setup) = &mut self.setup {
-            setup.servers.narrows = true;
+            setup.servers.is_filtering = true;
         }
-        let servers = self.servers_to_offer(cx);
-        let likely = likely(&servers, &typed);
+        let servers = self.visible_servers(cx);
+        let default_selection = default_selection(&servers, &typed);
         if typed.is_empty() || servers.is_empty() || servers == [typed] {
             return self.close_servers(cx);
         }
@@ -181,31 +181,31 @@ impl Shell {
             self.opener = None;
             self.put_over(Kind::Servers, None);
         }
-        if self.is_offering_servers() {
-            self.choose(likely);
+        if self.is_server_list_open() {
+            self.choose(default_selection);
         }
     }
 
-    pub fn take_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn confirm_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Over::List(list)) = &self.over else {
             return;
         };
-        let picked = self.servers_to_offer(cx).into_iter().nth(list.chosen);
+        let picked = self.visible_servers(cx).into_iter().nth(list.chosen);
         self.close_servers(cx);
-        match picked.filter(|name| *name != self.typed_server(cx)) {
-            Some(name) => self.pick_server(&name, window, cx),
+        match picked.filter(|name| *name != self.server_input(cx)) {
+            Some(name) => self.select_server(&name, window, cx),
             None => self.setup_next(window, cx),
         }
     }
 
-    pub fn is_on_the_server_field(&self, at: Point<Pixels>) -> bool {
-        self.is_offering_servers() && self.spots.is_on(SPOT, at)
+    pub fn is_over_server_field(&self, at: Point<Pixels>) -> bool {
+        self.is_server_list_open() && self.spots.is_on(SERVER_FIELD, at)
     }
 
-    pub fn server_list_fits(&self) -> (Pixels, Point<Pixels>) {
+    pub fn server_list_bounds(&self) -> (Pixels, Point<Pixels>) {
         (
-            self.spots.width_of(SPOT),
-            self.spots.menu_from_the_left(SPOT),
+            self.spots.width_of(SERVER_FIELD),
+            self.spots.menu_from_the_left(SERVER_FIELD),
         )
     }
 
@@ -216,10 +216,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let input = ui::input(&setup.field).aria_label(name);
-        if !setup.offers_servers() {
+        if !setup.has_server_list() {
             return names::field(name, input);
         }
-        let is_open = self.is_offering_servers();
+        let is_open = self.is_server_list_open();
         let chevron = ui::icon("chevron-down").size(px(12.));
         let chevron = div()
             .id("show-servers")
@@ -259,33 +259,33 @@ impl Shell {
                     shell.open_servers(true, cx);
                 }))
             })
-            .child(self.spots.record_borderless(SPOT.into()))
+            .child(self.spots.record_borderless(SERVER_FIELD.into()))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{NOTHING, likely, matching};
+    use super::{NOTHING, default_selection, search};
     use std::prelude::v1::test;
 
     #[test]
     fn what_starts_with_the_typed_comes_first() {
-        let known = ["old-db", "atlas", "DB-1", "db-2"].map(str::to_owned);
-        assert_eq!(matching(&known, "db"), ["DB-1", "db-2", "old-db"]);
-        assert_eq!(matching(&known, "atlas"), ["atlas"]);
-        assert!(matching(&known, "sam@atlas").is_empty());
+        let hosts = ["old-db", "atlas", "DB-1", "db-2"].map(str::to_owned);
+        assert_eq!(search(&hosts, "db"), ["DB-1", "db-2", "old-db"]);
+        assert_eq!(search(&hosts, "atlas"), ["atlas"]);
+        assert!(search(&hosts, "sam@atlas").is_empty());
     }
 
     #[test]
     fn enter_never_takes_another_name_for_the_one_you_typed() {
-        let known = ["atlas-2", "atlas", "raspi"].map(str::to_owned);
+        let hosts = ["atlas-2", "atlas", "raspi"].map(str::to_owned);
         let taken = |typed: &str| {
-            let matching = matching(&known, typed);
-            matching.get(likely(&matching, typed)).cloned()
+            let matches = search(&hosts, typed);
+            matches.get(default_selection(&matches, typed)).cloned()
         };
         assert_eq!(taken("atlas").as_deref(), Some("atlas"));
         assert_eq!(taken("Ras").as_deref(), Some("raspi"));
         assert_eq!(taken("pi"), None);
-        assert_eq!(likely(&[], "pi"), NOTHING);
+        assert_eq!(default_selection(&[], "pi"), NOTHING);
     }
 }

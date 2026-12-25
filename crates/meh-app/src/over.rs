@@ -919,7 +919,7 @@ impl Shell {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_offering_servers() {
+        if self.is_server_list_open() {
             return self.close_servers(cx);
         }
         self.leave_skills(cx);
@@ -1020,8 +1020,8 @@ impl Shell {
             self.over = None;
             return self.send(window, cx);
         }
-        if self.is_offering_servers() {
-            return self.take_server(window, cx);
+        if self.is_server_list_open() {
+            return self.confirm_server(window, cx);
         }
         self.take_chosen(window, cx);
     }
@@ -1234,7 +1234,7 @@ impl Shell {
                 (px(520.).min(widest), px(292.).min(room).max(FEWEST_ROWS))
             }
             Kind::Servers => {
-                let (width, at) = self.server_list_fits();
+                let (width, at) = self.server_list_bounds();
                 let most = match is_many(lines.len()) {
                     true => FEW_ROWS,
                     false => px(420.),
@@ -1351,7 +1351,7 @@ impl Shell {
                     Some(Over::List(list)) => list.inside.is_some(),
                     _ => false,
                 };
-                if shell.is_on_the_server_field(event.position) {
+                if shell.is_over_server_field(event.position) {
                     return;
                 }
                 if !inside || !shell.spots.is_on("inside", event.position) {
@@ -1390,7 +1390,7 @@ impl Shell {
                 .child(box_)
                 .into_any_element(),
             Kind::Servers => anchored()
-                .position(self.server_list_fits().1)
+                .position(self.server_list_bounds().1)
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),

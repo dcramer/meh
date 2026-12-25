@@ -177,7 +177,7 @@ impl NewDevice {
         matches!(self.view, View::Computer)
     }
 
-    pub fn asks_for_a_server(&self) -> bool {
+    pub fn accepts_server_name(&self) -> bool {
         self.again.is_none() && matches!(self.view, View::Start | View::Server)
     }
 
@@ -221,7 +221,7 @@ impl Shell {
         self.setup = Some(Setup::new(step, "forge, or you@192.168.1.30", window, cx));
         self.setup_shown(window, cx);
         self.look_for_systems(cx);
-        self.look_for_servers(window, cx);
+        self.load_servers(window, cx);
     }
 
     pub fn bring_back(&mut self, device: DeviceId, window: &mut Window, cx: &mut Context<Self>) {

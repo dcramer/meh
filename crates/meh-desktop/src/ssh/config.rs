@@ -4,7 +4,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const FOR_GIT: [&str; 8] = [
+const GIT_HOSTS: [&str; 8] = [
     "github.com",
     "gitlab.com",
     "bitbucket.org",
@@ -18,55 +18,65 @@ const FOR_GIT: [&str; 8] = [
 type Scope = Vec<Vec<String>>;
 
 #[derive(Default)]
-struct Config {
-    named: Vec<(Scope, String)>,
+struct SshConfig {
+    hosts: Vec<(Scope, String)>,
     users: Vec<(Scope, String)>,
-    addresses: Vec<(Scope, String)>,
+    hostnames: Vec<(Scope, String)>,
 }
 
-pub fn known_hosts() -> Vec<String> {
-    std::env::home_dir().map_or_else(Vec::new, |home| known_from(&home))
+pub fn configured_hosts() -> Vec<String> {
+    std::env::home_dir().map_or_else(Vec::new, |home| read_hosts(&home))
 }
 
-fn known_from(home: &Path) -> Vec<String> {
-    let mut config = Config::default();
+fn read_hosts(home: &Path) -> Vec<String> {
+    let mut config = SshConfig::default();
     let file = home.join(".ssh").join("config");
     config.read(home, &file, &vec![], &mut vec![]);
-    let mut known: Vec<String> = vec![];
-    for (scope, name) in &config.named {
-        if covers(scope, name) && config.is_a_server(name) && !known.contains(name) {
-            known.push(name.clone());
+    let mut hosts: Vec<String> = vec![];
+    for (scope, name) in &config.hosts {
+        if scope_matches(scope, name) && config.is_server(name) && !hosts.contains(name) {
+            hosts.push(name.clone());
         }
     }
-    known
+    hosts
 }
 
-impl Config {
-    fn read(&mut self, home: &Path, file: &Path, within: &Scope, open: &mut Vec<PathBuf>) {
-        if open.iter().any(|it| it == file) || !file.is_file() {
+impl SshConfig {
+    fn read(
+        &mut self,
+        home: &Path,
+        file: &Path,
+        parent_scope: &Scope,
+        open_files: &mut Vec<PathBuf>,
+    ) {
+        if open_files.iter().any(|it| it == file) || !file.is_file() {
             return;
         }
         let Ok(content) = fs::read(file) else { return };
         let content = String::from_utf8_lossy(&content);
-        open.push(file.to_owned());
-        let mut scope = within.clone();
+        open_files.push(file.to_owned());
+        let mut scope = parent_scope.clone();
         for line in content.trim_start_matches('\u{feff}').lines() {
-            let (keyword, values) = split(line);
+            let (keyword, values) = parse_line(line);
             match keyword.to_ascii_lowercase().as_str() {
                 "host" => {
-                    scope = [within.clone(), vec![values.clone()]].concat();
-                    let names = values.into_iter().filter(|name| is_a_name(name));
-                    self.named.extend(names.map(|name| (scope.clone(), name)));
+                    scope = [parent_scope.clone(), vec![values.clone()]].concat();
+                    let names = values.into_iter().filter(|name| is_concrete_name(name));
+                    self.hosts.extend(names.map(|name| (scope.clone(), name)));
                 }
                 "match" => {
-                    let is_for_all =
+                    let matches_all =
                         matches!(&values[..], [all] if all.eq_ignore_ascii_case("all"));
-                    let whom = if is_for_all { vec!["*".into()] } else { vec![] };
-                    scope = [within.clone(), vec![whom]].concat();
+                    let patterns = if matches_all {
+                        vec!["*".into()]
+                    } else {
+                        vec![]
+                    };
+                    scope = [parent_scope.clone(), vec![patterns]].concat();
                 }
                 "include" => {
-                    for file in values.iter().flat_map(|path| included(home, path)) {
-                        self.read(home, &file, &scope, open);
+                    for file in values.iter().flat_map(|path| resolve_include(home, path)) {
+                        self.read(home, &file, &scope, open_files);
                     }
                 }
                 "user" => {
@@ -74,45 +84,48 @@ impl Config {
                     self.users.extend(user.map(|user| (scope.clone(), user)));
                 }
                 "hostname" => {
-                    let address = values.into_iter().next();
-                    self.addresses
-                        .extend(address.map(|address| (scope.clone(), address)));
+                    let hostname = values.into_iter().next();
+                    self.hostnames
+                        .extend(hostname.map(|hostname| (scope.clone(), hostname)));
                 }
                 _ => {}
             }
         }
-        open.pop();
+        open_files.pop();
     }
 
-    fn is_a_server(&self, name: &str) -> bool {
-        let address = first_for(name, &self.addresses).unwrap_or("%h");
-        let address = address.replace("%h", name).to_ascii_lowercase();
-        let is_for_git = FOR_GIT.iter().any(|git| {
-            let before = address.strip_suffix(git);
+    fn is_server(&self, name: &str) -> bool {
+        let hostname = lookup_setting(name, &self.hostnames).unwrap_or("%h");
+        let hostname = hostname.replace("%h", name).to_ascii_lowercase();
+        let is_git_host = GIT_HOSTS.iter().any(|git| {
+            let before = hostname.strip_suffix(git);
             before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
         });
-        !is_for_git && !matches!(first_for(name, &self.users), Some("git" | "root"))
+        !is_git_host && !matches!(lookup_setting(name, &self.users), Some("git" | "root"))
     }
 }
 
-fn first_for<'a>(name: &str, settings: &'a [(Scope, String)]) -> Option<&'a str> {
-    let mut its = settings.iter().filter(|(scope, _)| covers(scope, name));
+fn lookup_setting<'a>(name: &str, settings: &'a [(Scope, String)]) -> Option<&'a str> {
+    let mut its = settings
+        .iter()
+        .filter(|(scope, _)| scope_matches(scope, name));
     its.next().map(|(_, value)| value.as_str())
 }
 
-fn covers(scope: &Scope, name: &str) -> bool {
+fn scope_matches(scope: &Scope, name: &str) -> bool {
     scope.iter().all(|patterns| {
-        let but = patterns.iter().filter_map(|it| it.strip_prefix('!'));
-        let mut only = patterns.iter().filter(|it| !it.starts_with('!'));
-        !but.into_iter().any(|it| fits(it, name)) && only.any(|it| fits(it, name))
+        let excluded = patterns.iter().filter_map(|it| it.strip_prefix('!'));
+        let mut included = patterns.iter().filter(|it| !it.starts_with('!'));
+        !excluded.into_iter().any(|it| glob_matches(it, name))
+            && included.any(|it| glob_matches(it, name))
     })
 }
 
-fn is_a_name(name: &str) -> bool {
+fn is_concrete_name(name: &str) -> bool {
     is_host(name) && !name.contains(['*', '?', '!'])
 }
 
-fn fits(pattern: &str, name: &str) -> bool {
+fn glob_matches(pattern: &str, name: &str) -> bool {
     let Some(first) = pattern.chars().next() else {
         return name.is_empty();
     };
@@ -121,14 +134,14 @@ fn fits(pattern: &str, name: &str) -> bool {
     match first {
         '*' => {
             let mut starts = name.char_indices().map(|(at, _)| at).chain([name.len()]);
-            starts.any(|at| fits(pattern, &name[at..]))
+            starts.any(|at| glob_matches(pattern, &name[at..]))
         }
-        '?' => rest.next().is_some() && fits(pattern, rest.as_str()),
-        _ => rest.next() == Some(first) && fits(pattern, rest.as_str()),
+        '?' => rest.next().is_some() && glob_matches(pattern, rest.as_str()),
+        _ => rest.next() == Some(first) && glob_matches(pattern, rest.as_str()),
     }
 }
 
-fn split(line: &str) -> (&str, Vec<String>) {
+fn parse_line(line: &str) -> (&str, Vec<String>) {
     let line = line.trim();
     let ends = line.find(|c: char| c.is_whitespace() || c == '=');
     let (keyword, rest) = line.split_at(ends.unwrap_or(line.len()));
@@ -152,7 +165,7 @@ fn split(line: &str) -> (&str, Vec<String>) {
     (keyword, values)
 }
 
-fn included(home: &Path, path: &str) -> Vec<PathBuf> {
+fn resolve_include(home: &Path, path: &str) -> Vec<PathBuf> {
     let path = match path.strip_prefix("~/") {
         Some(path) => home.join(path),
         None => home.join(".ssh").join(path),
@@ -164,21 +177,21 @@ fn included(home: &Path, path: &str) -> Vec<PathBuf> {
             _ => None,
         };
         match pattern {
-            Some(pattern) => found = found.iter().flat_map(|it| inside(it, pattern)).collect(),
+            Some(pattern) => found = found.iter().flat_map(|it| glob_dir(it, pattern)).collect(),
             None => found.iter_mut().for_each(|it| it.push(part)),
         }
     }
     found
 }
 
-fn inside(folder: &Path, pattern: &str) -> Vec<PathBuf> {
+fn glob_dir(folder: &Path, pattern: &str) -> Vec<PathBuf> {
     let there = fs::read_dir(folder).into_iter().flatten().flatten();
-    let shows = |name: &str| pattern.starts_with('.') || !name.starts_with('.');
+    let is_visible = |name: &str| pattern.starts_with('.') || !name.starts_with('.');
     let mut found: Vec<_> = there
         .filter(|it| {
             let name = it.file_name();
             name.to_str()
-                .is_some_and(|name| shows(name) && fits(pattern, name))
+                .is_some_and(|name| is_visible(name) && glob_matches(pattern, name))
         })
         .map(|it| it.path())
         .collect();
@@ -188,19 +201,19 @@ fn inside(folder: &Path, pattern: &str) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::known_from;
+    use super::read_hosts;
     use meh_testing::Folder;
 
-    fn known(files: &[(&str, &str)]) -> Vec<String> {
+    fn hosts_in(files: &[(&str, &str)]) -> Vec<String> {
         let home = Folder::new();
         for (file, content) in files {
             home.write(file, content);
         }
-        known_from(&home)
+        read_hosts(&home)
     }
 
-    fn in_config(config: &str) -> Vec<String> {
-        known(&[(".ssh/config", config)])
+    fn hosts_in_config(config: &str) -> Vec<String> {
+        hosts_in(&[(".ssh/config", config)])
     }
 
     #[test]
@@ -211,9 +224,9 @@ mod tests {
             host=\"build-box\" # the fast one\r\n\
             HOST atlas lab-??\n\
             Host *\n  User sam\n";
-        assert_eq!(in_config(config), ["forge", "atlas", "build-box"]);
-        assert!(known(&[]).is_empty());
-        assert!(in_config("Host -oProxyCommand=x\nHost !atlas *\n").is_empty());
+        assert_eq!(hosts_in_config(config), ["forge", "atlas", "build-box"]);
+        assert!(hosts_in(&[]).is_empty());
+        assert!(hosts_in_config("Host -oProxyCommand=x\nHost !atlas *\n").is_empty());
     }
 
     #[test]
@@ -227,9 +240,9 @@ mod tests {
             Host forge\n  User sam\n  User root\n\
             Host * !atlas !mygithub.com\n  User root\n\
             Host atlas build-box\n";
-        assert_eq!(in_config(config), ["mygithub.com", "forge", "atlas"]);
+        assert_eq!(hosts_in_config(config), ["mygithub.com", "forge", "atlas"]);
         assert_eq!(
-            in_config("Host bitbucket\n  HostName %h.org\nHost lab\n"),
+            hosts_in_config("Host bitbucket\n  HostName %h.org\nHost lab\n"),
             ["lab"]
         );
     }
@@ -239,9 +252,9 @@ mod tests {
         let config = "\
             Host atlas\nMatch host atlas exec true\n  User root\n\
             Host forge\nMatch all\n  User root\n";
-        assert!(in_config(config).is_empty());
+        assert!(hosts_in_config(config).is_empty());
         let config = "Host atlas\nMatch host atlas\n  User root\n";
-        assert_eq!(in_config(config), ["atlas"]);
+        assert_eq!(hosts_in_config(config), ["atlas"]);
     }
 
     #[test]
@@ -257,7 +270,7 @@ mod tests {
             (".ssh/work/d.old", "Host old\n"),
             ("more/hosts", "Host atlas\n  User sam\n"),
         ];
-        assert_eq!(known(&files), ["a-box", "b-box", "atlas", "forge"]);
+        assert_eq!(hosts_in(&files), ["a-box", "b-box", "atlas", "forge"]);
     }
 
     #[test]
@@ -270,6 +283,6 @@ mod tests {
             (".ssh/servers", "User root\nHost atlas forge\n"),
             (".ssh/all", "Host build-box\n"),
         ];
-        assert_eq!(known(&files), ["build-box"]);
+        assert_eq!(hosts_in(&files), ["build-box"]);
     }
 }
