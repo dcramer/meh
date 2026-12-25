@@ -113,6 +113,7 @@ impl StoreError {
 type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
+const QUERIES_KEPT_READY: usize = 128;
 
 pub const STEPS: [Step; 52] = [
     Step::Sql(
@@ -416,6 +417,7 @@ impl Store {
 
     fn prepare(mut db: Connection, path: Option<&Path>) -> Result<Self> {
         db.busy_timeout(WAITS)?;
+        db.set_prepared_statement_cache_capacity(QUERIES_KEPT_READY);
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "foreign_keys", true)?;
@@ -1156,10 +1158,8 @@ fn insert_event(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> 
 }
 
 fn insert_body(db: &Connection, thread: ThreadId, seq: u64, body: &str) -> Result<()> {
-    db.execute(
-        "INSERT INTO events (thread, seq, body) VALUES (?1, ?2, ?3)",
-        params![thread.to_string(), seq as i64, body],
-    )?;
+    db.prepare_cached("INSERT INTO events (thread, seq, body) VALUES (?1, ?2, ?3)")?
+        .execute(params![thread.to_string(), seq as i64, body])?;
     Ok(())
 }
 
@@ -1170,20 +1170,15 @@ fn exists(db: &Connection, thread: ThreadId) -> Result<bool> {
 
 fn read_summary(db: &Connection, thread: ThreadId) -> Result<Option<Summary>> {
     let body: Option<String> = db
-        .query_row(
-            "SELECT summary FROM threads WHERE id = ?1",
-            [thread.to_string()],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT summary FROM threads WHERE id = ?1")?
+        .query_row([thread.to_string()], |row| row.get(0))
         .optional()?;
     Ok(body.map(|body| serde_json::from_str(&body)).transpose()?)
 }
 
 fn write_summary(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<()> {
-    db.execute(
-        "UPDATE threads SET summary = ?2 WHERE id = ?1",
-        params![thread.to_string(), serde_json::to_string(summary)?],
-    )?;
+    db.prepare_cached("UPDATE threads SET summary = ?2 WHERE id = ?1")?
+        .execute(params![thread.to_string(), serde_json::to_string(summary)?])?;
     Ok(())
 }
 
@@ -1200,10 +1195,8 @@ fn write_local(db: &Connection, thread: ThreadId, local: &Local) -> Result<Local
         repo: read_local(db, thread)?.repo,
         ..ports::with_its_port(db, thread, local)?
     };
-    db.execute(
-        "UPDATE threads SET local = ?2 WHERE id = ?1",
-        params![thread.to_string(), serde_json::to_string(&local)?],
-    )?;
+    db.prepare_cached("UPDATE threads SET local = ?2 WHERE id = ?1")?
+        .execute(params![thread.to_string(), serde_json::to_string(&local)?])?;
     sessions::note(db, thread, &local)?;
     Ok(local)
 }

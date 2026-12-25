@@ -1,4 +1,4 @@
-use super::{Result, StoreError, WAITS, exists, read_local, search::Marks};
+use super::{QUERIES_KEPT_READY, Result, StoreError, WAITS, exists, read_local, search::Marks};
 use crate::{
     aside::Aside,
     habitat::{LivesIn, Worktree, sandbox::Lodgers},
@@ -30,6 +30,7 @@ impl Reader {
     pub(super) fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path)?;
         db.busy_timeout(WAITS)?;
+        db.set_prepared_statement_cache_capacity(QUERIES_KEPT_READY);
         db.pragma_update(None, "query_only", true)?;
         Ok(Self {
             db,
