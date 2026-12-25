@@ -334,6 +334,7 @@ test('nothing between the gateway and a device waits without a limit', () => {
       ['links.rs', code],
       [DEEPER, 'struct A { out: mpsc::UnboundedSender<Order> }'],
       ['../desk.rs', code],
+      ['../desk/reporting.rs', code],
       ['../link.rs', 'async fn a(orders: UnboundedReceiver<Order>) {}'],
     ],
     ['nothing-waits-without-a-limit'],

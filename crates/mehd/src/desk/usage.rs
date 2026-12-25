@@ -1,32 +1,23 @@
 use super::{Desk, TRY_AGAIN};
 use crate::{store::ends_a_turn, words::say, worker::Update};
-use meh_link::api::{Report, ask};
-use tokio::sync::{
-    broadcast::{Receiver, error::RecvError},
-    mpsc,
-};
+use meh_link::api::ask;
+use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 const AT_ONCE: usize = 200;
 
 impl Desk {
-    pub(super) async fn hand_over_usage(&self, gateway: mpsc::Sender<Report>) {
+    pub(super) async fn hand_over_usage(&self) {
         let mut updates = self.worker().updates();
-        let handing_over = async {
-            let mut had = None;
-            loop {
-                match self.hand_over_after(&mut had).await {
-                    Ok(()) if !a_turn_ends(&mut updates).await => return,
-                    Ok(()) => {}
-                    Err(error) => {
-                        tracing::warn!("exception.message" = %error, "couldn't hand over usage");
-                        tokio::time::sleep(TRY_AGAIN).await;
-                    }
+        let mut had = None;
+        loop {
+            match self.hand_over_after(&mut had).await {
+                Ok(()) if !a_turn_ends(&mut updates).await => return,
+                Ok(()) => {}
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "couldn't hand over usage");
+                    tokio::time::sleep(TRY_AGAIN).await;
                 }
             }
-        };
-        tokio::select! {
-            () = handing_over => {}
-            () = gateway.closed() => {}
         }
     }
 

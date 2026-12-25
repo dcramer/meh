@@ -7,7 +7,6 @@ use meh_link::{
 };
 use meh_proto::id::ThreadId;
 use std::collections::BTreeMap;
-use tokio::sync::mpsc;
 
 type Sizes = BTreeMap<ThreadId, Taken>;
 
@@ -125,24 +124,18 @@ impl Desk {
         });
     }
 
-    pub(super) async fn hand_over_load(&self, gateway: mpsc::Sender<Report>) {
+    pub(super) async fn hand_over_load(&self) {
         let mut measured = self.0.measured.subscribe();
-        let handing_over = async {
-            let mut had = Had::default();
-            loop {
-                match self.hand_over_measured(&mut had).await {
-                    Ok(()) if measured.changed().await.is_err() => return,
-                    Ok(()) => {}
-                    Err(error) => {
-                        tracing::warn!("exception.message" = %error, "couldn't hand over how busy it was");
-                        tokio::time::sleep(TRY_AGAIN).await;
-                    }
+        let mut had = Had::default();
+        loop {
+            match self.hand_over_measured(&mut had).await {
+                Ok(()) if measured.changed().await.is_err() => return,
+                Ok(()) => {}
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "couldn't hand over how busy it was");
+                    tokio::time::sleep(TRY_AGAIN).await;
                 }
             }
-        };
-        tokio::select! {
-            () = handing_over => {}
-            () = gateway.closed() => {}
         }
     }
 

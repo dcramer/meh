@@ -703,7 +703,7 @@ impl HostCall for Arc<Tools> {
                     );
                 }
             }
-            if (context.replayed || context.after_attach) && desk.gateway().is_none() {
+            if (context.replayed || context.after_attach) && !desk.reaches_gateway() {
                 desk.wait_until_linked(std::time::Duration::from_secs(5))
                     .await;
             }
@@ -759,7 +759,7 @@ impl HostCall for Arc<Tools> {
                         "isError": true
                     });
                 }
-                if (context.replayed || context.after_attach) && desk.gateway().is_none() {
+                if (context.replayed || context.after_attach) && !desk.reaches_gateway() {
                     desk.wait_until_linked(std::time::Duration::from_secs(5))
                         .await;
                 }

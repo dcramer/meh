@@ -8,7 +8,7 @@ use crate::{
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, read},
     api::{
-        Ask, Commits, Listed, Report, There, Threads,
+        Ask, Commits, Listed, There, Threads,
         ask::{self, KnownThread},
         order, with_families,
     },
@@ -200,15 +200,14 @@ impl Desk {
     }
 
     async fn try_to_ask(&self, what: Ask) -> Result<Answer, Unanswered> {
-        let gateway = self.gateway().ok_or(Unanswered::NotAsked)?;
+        let line = self.line().ok_or(Unanswered::NotAsked)?;
         let (reply, answer) = oneshot::channel();
         let ask = self.expect(reply);
-        let sent = gateway.send(Report::Ask { ask, what }).await;
-        let answer = match sent {
-            Err(_) => Err(Unanswered::NotAsked),
-            Ok(()) => tokio::select! {
+        let answer = match line.asks(ask, what).await {
+            false => Err(Unanswered::NotAsked),
+            true => tokio::select! {
                 answer = answer => answer.map_err(|_| Unanswered::MayHaveArrived),
-                () = gateway.closed() => Err(Unanswered::MayHaveArrived),
+                () = line.closed() => Err(Unanswered::MayHaveArrived),
             },
         };
         self.answered(ask, None);

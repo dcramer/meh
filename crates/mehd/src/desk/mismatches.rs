@@ -3,13 +3,13 @@ use crate::{log_error, now_ms, words::say, worker::WorkerError};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        Report, ask,
+        ask,
         mismatches::{Mismatch, NumberedMismatch},
     },
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Mutex};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 const WAITING: &str = "mismatches";
 const MOST: usize = 100;
@@ -116,24 +116,18 @@ impl Desk {
         PutsBack { desk: self, number }
     }
 
-    pub(super) async fn hand_over_mismatches(&self, gateway: mpsc::Sender<Report>) {
+    pub(super) async fn hand_over_mismatches(&self) {
         let mut more = self.0.found.more.subscribe();
-        let handing_over = async {
-            loop {
-                match self.hand_over_what_waits().await {
-                    Ok(()) if more.changed().await.is_err() => return,
-                    Ok(()) => {}
-                    Err(error) if error.kind == FailureKind::TooOld => return,
-                    Err(error) => {
-                        tracing::warn!("exception.message" = %error, "couldn't hand over what it found");
-                        tokio::time::sleep(TRY_AGAIN).await;
-                    }
+        loop {
+            match self.hand_over_what_waits().await {
+                Ok(()) if more.changed().await.is_err() => return,
+                Ok(()) => {}
+                Err(error) if error.kind == FailureKind::TooOld => return,
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "couldn't hand over what it found");
+                    tokio::time::sleep(TRY_AGAIN).await;
                 }
             }
-        };
-        tokio::select! {
-            () = handing_over => {}
-            () = gateway.closed() => {}
         }
     }
 

@@ -4,7 +4,7 @@ use super::Desk;
 use crate::{log_error, runner::Runtime, store::ends_a_turn, words::say, worker::Update};
 use meh_link::{
     answer::Answer,
-    api::{ErrorCode, Report, TerminalChunk},
+    api::{Ask, ErrorCode, Report, TerminalChunk},
     pairing::Bytes,
     shared::Profile,
 };
@@ -76,6 +76,18 @@ async fn tell_what_terminals_say(
     }
 }
 
+pub(super) struct Line(mpsc::Sender<Report>);
+
+impl Line {
+    pub(super) async fn asks(&self, ask: u64, what: Ask) -> bool {
+        self.0.send(Report::Ask { ask, what }).await.is_ok()
+    }
+
+    pub(super) async fn closed(&self) {
+        self.0.closed().await;
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Refused {
     pub code: ErrorCode,
@@ -113,19 +125,24 @@ impl Desk {
         self.0.reporting.heard.lock().unwrap().strong_count() > 0
     }
 
-    pub fn gateway(&self) -> Option<mpsc::Sender<Report>> {
+    pub(super) fn line(&self) -> Option<Line> {
         let gateways = self.0.reporting.gateways.lock().unwrap();
         gateways
             .iter()
             .filter_map(mpsc::WeakSender::upgrade)
             .find(|gateway| !gateway.is_closed())
+            .map(Line)
+    }
+
+    pub fn reaches_gateway(&self) -> bool {
+        self.line().is_some()
     }
 
     pub async fn wait_until_linked(&self, within: Duration) {
         let _ = tokio::time::timeout(within, async {
             loop {
                 let notified = self.0.reporting.linked.notified();
-                if self.gateway().is_some() {
+                if self.reaches_gateway() {
                     return;
                 }
                 notified.await;
@@ -202,11 +219,17 @@ impl Desk {
         };
         let (handing_over, gateway) = (self.clone(), out.clone());
         tokio::spawn(async move {
-            tokio::join!(
-                handing_over.hand_over_usage(gateway.clone()),
-                handing_over.hand_over_mismatches(gateway.clone()),
-                handing_over.hand_over_load(gateway),
-            )
+            let all = async {
+                tokio::join!(
+                    handing_over.hand_over_usage(),
+                    handing_over.hand_over_mismatches(),
+                    handing_over.hand_over_load(),
+                )
+            };
+            tokio::select! {
+                _ = all => {}
+                () = gateway.closed() => {}
+            }
         });
         tokio::spawn(async move {
             if let Err(error) = desk.forward(&out, &watched, from).await {
