@@ -1,60 +1,13 @@
 use super::{
     around::{Area, around},
+    holder::{Holder, area},
     *,
 };
-use anyhow::Context as _;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained};
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSResponder, NSView};
+use objc2::rc::Retained;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGMutablePath;
-use objc2_foundation::NSObject;
 use objc2_quartz_core::CAShapeLayer;
-use std::cell::RefCell;
 use wry::WebViewExtMacOS as _;
-
-define_class!(
-    #[unsafe(super(NSView, NSResponder, NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "MehPageHolder"]
-    #[ivars = RefCell<Vec<CGRect>>]
-    struct Holder;
-
-    impl Holder {
-        #[unsafe(method_id(hitTest:))]
-        fn hit_test(&self, point: CGPoint) -> Option<Retained<NSView>> {
-            let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
-            self.past_holes(point, hit)
-        }
-    }
-);
-
-impl Holder {
-    fn past_holes(
-        &self,
-        point: CGPoint,
-        hit: Option<Retained<NSView>>,
-    ) -> Option<Retained<NSView>> {
-        let own: &NSView = self;
-        let hit = hit.filter(|view| !std::ptr::eq(&**view, own))?;
-        let superview = unsafe { self.superview() };
-        let here = self.convertPoint_fromView(point, superview.as_deref());
-        let in_hole = self
-            .ivars()
-            .borrow()
-            .iter()
-            .any(|hole| area(*hole).has(here.x, here.y));
-        (!in_hole).then_some(hit)
-    }
-}
-
-fn area(rect: CGRect) -> Area {
-    Area {
-        left: rect.origin.x,
-        top: rect.origin.y,
-        right: rect.origin.x + rect.size.width,
-        bottom: rect.origin.y + rect.size.height,
-    }
-}
 
 fn rect(area: Area) -> CGRect {
     CGRect::new(
@@ -77,20 +30,7 @@ pub fn build(
     crashed: impl Fn() + 'static,
 ) -> anyhow::Result<(WebView, Cutter)> {
     let view = crashes::build(parent, builder, crashed)?;
-    let page = view.webview();
-    let main = MainThreadMarker::new().context("the conversation page needs the main thread")?;
-    let parent =
-        unsafe { page.superview() }.context("the conversation page has no window to be in")?;
-    let holder = Holder::alloc(main).set_ivars(RefCell::default());
-    let holder: Retained<Holder> =
-        unsafe { msg_send![super(holder), initWithFrame: parent.bounds()] };
-    holder.setAutoresizingMask(
-        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
-    );
-    parent.addSubview(&holder);
-    page.removeFromSuperview();
-    holder.addSubview(&page);
-    page.setWantsLayer(true);
+    let holder = Holder::around(&view.webview())?;
     Ok((view, Cutter { holder }))
 }
 
@@ -129,7 +69,7 @@ impl Cutter {
             })
             .collect();
         let Some(layer) = page.layer() else {
-            *self.holder.ivars().borrow_mut() = in_holder;
+            self.holder.set_holes(in_holder);
             return;
         };
         if in_holder.is_empty() {
@@ -149,7 +89,7 @@ impl Cutter {
             mask.setPath(Some(&path));
             unsafe { layer.setMask(Some(&mask)) };
         }
-        *self.holder.ivars().borrow_mut() = in_holder;
+        self.holder.set_holes(in_holder);
     }
 }
 
