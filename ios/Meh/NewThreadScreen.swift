@@ -198,11 +198,12 @@ private struct StartingAt: View {
                 }
                 if !under.isEmpty {
                     InALine(spacing: 10) {
-                        ForEach(Array(under.enumerated()), id: \.offset) { _, one in
+                        ForEach(Array(under.enumerated()), id: \.offset) { at, one in
                             HStack(spacing: 5) {
                                 if let mark = one.mark { ChoiceMarkView(mark: mark, size: 12) }
                                 Text(one.name)
                             }
+                            .layoutPriority(-Double(at))
                         }
                     }
                     .font(.besideTitle)
