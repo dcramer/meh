@@ -78,6 +78,7 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **Running its views, and what a click does** | `gateway/together/views/` |
 | **Asking for them** | `meh-client/src/views` |
 | **Showing them** | `meh-app/src/panel/looks.rs`, `panel/clicks.rs`, `panel/view.rs`, `panel/its_view.rs` |
+| **Showing its HTML** | `meh-client/src/in_html.rs` checks what a page says, for every app. `web/conversation/src/frame/` has the closed frame, and `guard.ts`, which runs in it before the page's own script |
 
 **Something meh can do for extensions is a crate of its own,** as `meh-screens` is. It has the rules and what's said to the
 program, so an extension brings only what's particular to it, and no app or runner decides any of it again.

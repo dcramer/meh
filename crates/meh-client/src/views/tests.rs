@@ -160,18 +160,15 @@ impl Bench {
     }
 
     fn click(&self) -> Clicks<ClickInPanel> {
-        Clicks {
-            asked: ClickInPanel {
-                thread: self.thread,
-                panel: "own:toy".into(),
-                click: ClickId::made_at(1),
-                from: "a".into(),
-                action: json!({"does": "merge"}),
-                at: None,
-                has: None,
-            },
-            said: None,
-        }
+        Clicks::new(ClickInPanel {
+            thread: self.thread,
+            panel: "own:toy".into(),
+            click: ClickId::made_at(1),
+            from: "a".into(),
+            action: json!({"does": "merge"}),
+            at: None,
+            has: None,
+        })
     }
 
     fn asked(&self, name: &str) -> Vec<Value> {
@@ -629,7 +626,7 @@ async fn a_choice_that_makes_another_answer_shows_before_the_news_of_it() {
         action: json!({"does": "goes"}),
         at: None,
     };
-    let _doing = bench.board.does(Clicks { asked, said: None });
+    let _doing = bench.board.does(Clicks::new(asked));
     let now_shows = Some(looked("On", "b"));
     let did = Did::DONE;
     bench.says(

@@ -1,3 +1,4 @@
+pub mod in_html;
 mod in_words;
 pub mod pick;
 mod pull_request;
@@ -356,13 +357,6 @@ pub struct Around {
 }
 
 impl View {
-    pub fn has_a_kind(name: &str) -> bool {
-        !matches!(
-            serde_json::from_value(json!({"view": name})),
-            Ok(Self::Unknown)
-        )
-    }
-
     pub fn is_only_for_meh(&self) -> bool {
         match self {
             Self::Page { .. }

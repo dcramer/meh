@@ -1,0 +1,311 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "What a page and its host say to each other",
+  "definitions": {
+    "ViewSays": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "open"
+            },
+            "id": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "leads": {
+              "$ref": "#/definitions/Leads"
+            }
+          },
+          "required": [
+            "call",
+            "id",
+            "leads"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "act"
+            },
+            "id": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "does": {
+              "type": "string"
+            },
+            "about": true,
+            "confirm": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "call",
+            "id",
+            "does"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "details"
+            },
+            "id": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "thread": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "call",
+            "id",
+            "thread"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "keep"
+            },
+            "value": true
+          },
+          "required": [
+            "call"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "key"
+            },
+            "key": {
+              "type": "string"
+            },
+            "ctrl": {
+              "type": "boolean"
+            },
+            "meta": {
+              "type": "boolean"
+            },
+            "alt": {
+              "type": "boolean"
+            },
+            "shift": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "call",
+            "key",
+            "ctrl",
+            "meta",
+            "alt",
+            "shift"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "released"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "call",
+            "key"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "pressed"
+            }
+          },
+          "required": [
+            "call"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Leads": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "to": {
+              "type": "string",
+              "const": "at"
+            },
+            "at": true,
+            "replace": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "to",
+            "at"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "to": {
+              "type": "string",
+              "const": "thread"
+            },
+            "thread": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "to",
+            "thread"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "to": {
+              "type": "string",
+              "const": "link"
+            },
+            "link": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "to",
+            "link"
+          ]
+        }
+      ]
+    },
+    "ViewHears": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "tell": {
+              "type": "string",
+              "const": "draws"
+            },
+            "at": true,
+            "data": true,
+            "threads": true
+          },
+          "required": [
+            "tell",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tell": {
+              "type": "string",
+              "const": "looks"
+            },
+            "theme": {
+              "$ref": "#/definitions/Theme"
+            },
+            "style": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "tell",
+            "theme",
+            "style"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tell": {
+              "type": "string",
+              "const": "answers"
+            },
+            "id": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "result": true
+          },
+          "required": [
+            "tell",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tell": {
+              "type": "string",
+              "const": "fails"
+            },
+            "id": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tell",
+            "id",
+            "why"
+          ]
+        }
+      ]
+    },
+    "Theme": {
+      "type": "string",
+      "enum": [
+        "dark",
+        "light"
+      ]
+    }
+  }
+}

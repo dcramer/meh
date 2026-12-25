@@ -177,7 +177,20 @@ export type File = { mime: string, data: Data, size?: Size, thumbhash?: string, 
 
 export type FileChange = { path: string, added: number, removed: number };
 
+export type FrameHears =
+  | { "tell": "start", token: string }
+  | { "tell": "looks", theme: Theme, ground: string }
+  | { "tell": "shows", number: number, at: string, title: string }
+  | { "tell": "passes", number: number, said: string }
+  | { "tell": "focuses" }
+  | { "tell": "leaves" };
+
 export type FrameOf = { "is": "card", at: BlockRef } | { "is": "model" };
+
+export type FrameSays =
+  | { "call": "began", number: number }
+  | { "call": "said", number: number, said: string }
+  | { "call": "left", number: number };
 
 export type Goal = { id: Id, text: string, since_ms: number, turns: number, stuck: string | null };
 
@@ -193,6 +206,11 @@ export type Host = { platform: Platform, runsPages: boolean };
 export type Hosts = { asks: Array<string>, loads: Array<string> };
 
 export type Id = string;
+
+export type Leads =
+  | { "to": "at", at: unknown, replace?: boolean }
+  | { "to": "thread", thread: string }
+  | { "to": "link", link: string };
 
 export type Live =
   | { "live": "text", message: Id, append: string }
@@ -429,9 +447,26 @@ export type Tell =
 
 export type Tests = { passed: number, failed: number };
 
+export type Theme = "dark" | "light";
+
 export type Tone = "quiet" | "open" | "failed" | "queued" | "merged";
 
 export type Usage = { input: number, output: number, cache_read: number, cache_write: number, cost_micros?: number };
+
+export type ViewHears =
+  | { "tell": "draws", at?: unknown, data: unknown, threads?: unknown }
+  | { "tell": "looks", theme: Theme, style: { [key in string]: string } }
+  | { "tell": "answers", id: number, result?: unknown }
+  | { "tell": "fails", id: number, why: string };
+
+export type ViewSays =
+  | { "call": "open", id: number, leads: Leads }
+  | { "call": "act", id: number, does: string, about?: unknown, confirm?: string }
+  | { "call": "details", id: number, thread: string }
+  | { "call": "keep", value?: unknown }
+  | { "call": "key", key: string, ctrl: boolean, meta: boolean, alt: boolean, shift: boolean }
+  | { "call": "released", key: string }
+  | { "call": "pressed" };
 
 export type Wait = { id: Id, for: Awaited, text: string, until_ms: number };
 

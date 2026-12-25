@@ -42,7 +42,9 @@ export async function serve({ port = 0 } = {}) {
   const measured = new Promise<string>((resolve) => (told = resolve));
   const threads = new Map(Object.values(scenes(Date.now())).map((scene) => [scene.thread, scene]));
   const left = await readFile(here("../../../crates/meh-client/src/addresses/left.html"), "utf8");
+  const frame = await readFile(here("../dist/frame.html"), "utf8");
   const spent = new Set<string>();
+  const documents = new Map<string, { policy: string; html: string }>();
   const leaks: string[] = [];
 
   const server = createServer((request, response) => {
@@ -59,6 +61,11 @@ export async function serve({ port = 0 } = {}) {
     }
     if (request.headers.host?.startsWith("meh-app.localhost")) {
       if (url.pathname === "/guide") return framed(fromTheGuide);
+      if (url.pathname.startsWith("/view/")) {
+        const { policy, html } = documents.get(url.pathname) ?? { policy: "default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts", html: left };
+        documents.delete(url.pathname);
+        return reply(200, "text/html; charset=utf-8", html, { "content-security-policy": policy, "x-content-type-options": "nosniff" });
+      }
       if (!url.search || spent.has(url.href)) return framed(left);
       spent.add(url.href);
       if (url.pathname === "/model") return framed(viewer);
@@ -88,6 +95,8 @@ export async function serve({ port = 0 } = {}) {
         return reply(200, "text/javascript", host.outputFiles[0]!.text);
       case "/conversation.html":
         return reply(200, "text/html; charset=utf-8", page);
+      case "/frame.html":
+        return reply(200, "text/html; charset=utf-8", frame);
       case "/bench":
         return reply(200, "text/html; charset=utf-8", `<!doctype html><title>Benchmark</title><style>body{margin:0}iframe{width:1000px;height:800px;border:0}</style><iframe id="page" src="/bench-page.html"></iframe><script type="module" src="/bench.js"></script>`);
       case "/bench.js":
@@ -106,5 +115,5 @@ export async function serve({ port = 0 } = {}) {
   });
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
   const bound = (server.address() as AddressInfo).port;
-  return { url: `http://localhost:${bound}/`, frames: `http://meh-app.localhost:${bound}/`, leaks, measured, shows: (scene: Scene) => threads.set(scene.thread, scene), close: () => server.close() };
+  return { url: `http://localhost:${bound}/`, frames: `http://meh-app.localhost:${bound}/`, leaks, measured, shows: (scene: Scene) => threads.set(scene.thread, scene), documents, close: () => server.close() };
 }

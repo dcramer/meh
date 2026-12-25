@@ -1,4 +1,4 @@
-use super::{its_view::Rendered, looks::seen};
+use super::{html::why_not, its_view::Rendered, looks::seen};
 use crate::{
     hub::Status,
     look::look,
@@ -39,6 +39,16 @@ impl InProjects {
     fn now(&self) -> Shows<Looked> {
         let nothing = Shows::NotYet { is_slow: false };
         self.look.as_ref().map_or(nothing, LiveQuery::now)
+    }
+
+    pub(super) fn shown(&self) -> Shows<Looked> {
+        let nothing = Shows::NotYet { is_slow: false };
+        let look = self.look.as_ref();
+        look.map_or(nothing, LiveQuery::without_drawing)
+    }
+
+    pub(super) fn asked(&self) -> Option<&LookAtPage> {
+        self.look.as_ref().map(LiveQuery::of)
     }
 }
 
@@ -96,6 +106,24 @@ impl Shell {
             Some(look) if is_the_same(look.of()) => look.turns_to(next),
             look => *look = Some(hub.board.shows(next)),
         }
+        self.project_page_stays((project, id), window, cx);
+    }
+
+    fn project_page_stays(
+        &mut self,
+        page: (ProjectId, ExtensionId),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let why = why_not(&self.in_projects.shown());
+        let left = self.in_projects.left.get(&page).map(|its| &its.looking);
+        let Some((why, at)) = why.zip(left) else {
+            return;
+        };
+        if self.html_stays(at, &sentence(&why), cx) {
+            let before = self.html.at().cloned().unwrap_or_default();
+            self.look_in_page(before, window, cx);
+        }
     }
 
     pub(super) fn look_in_page(
@@ -144,22 +172,15 @@ impl Shell {
         };
         let view = shown.as_deref().and_then(seen);
         let key = format!("{project}:{id:?}");
+        if trouble.is_none() && Self::is_in_html(shown.as_ref()) {
+            return fills_a_page(back, self.render_html(cx));
+        }
         if let Some(view @ View::Graph { .. }) = view {
             let graph = self.render_view(view, key, window, cx);
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .children(back)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .px(px(SMALL))
-                        .pb(px(SMALL))
-                        .child(graph),
-                )
-                .into_any_element();
+            return fills_a_page(
+                back,
+                div().size_full().px(px(SMALL)).pb(px(SMALL)).child(graph),
+            );
         }
         let body = match (view, trouble) {
             (_, Some(trouble)) => ui::quiet(trouble, cx).into_any_element(),
@@ -232,6 +253,12 @@ impl Shell {
             return div().into_any_element();
         };
         let back = up.map(|up| self.back_to(up, cx));
+        let shown = self.fields.its_view.shown().map(|(looked, _)| looked);
+        if Self::is_in_html(shown.as_ref()) {
+            let row = row.map(|row| div().px(px(AROUND)).pb(px(AROUND)).child(group([row])));
+            let above = div().flex().flex_col().children(back).children(row);
+            return fills_a_page(Some(above), self.render_html(cx));
+        }
         let view = view.map(|view| view.below_the_top());
         let view = view.map(|view| self.render_view(&view, id.to_string(), window, cx));
         let waits = self.fields.its_view.is_slow_to_open().then(|| {
@@ -260,6 +287,16 @@ impl Shell {
             .children(waits)
             .into_any_element()
     }
+}
+
+fn fills_a_page(above: Option<Div>, body: impl IntoElement) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .children(above)
+        .child(div().flex_1().min_h_0().child(body))
+        .into_any_element()
 }
 
 fn on_a_page(

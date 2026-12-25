@@ -8,6 +8,7 @@ pub mod client;
 pub mod coming_back;
 pub mod concern;
 pub mod disk;
+pub mod document;
 pub mod find;
 pub mod habitat;
 pub mod hardware;

@@ -7,7 +7,7 @@ use grows::lost;
 use jsonschema::Validator;
 use meh_proto::{
     extension::{self, API, Package, TEST},
-    ui,
+    ui::{self, in_html},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, path::Path};
@@ -17,6 +17,7 @@ mod grows;
 const SINCE_A_SCHEMA: u64 = 16;
 const PLUGIN: &str = "plugin.schema.json";
 const VIEW: &str = "view.schema.json";
+const MESSAGES: &str = "messages.schema.json";
 
 fn folder() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -26,6 +27,7 @@ fn now(name: &str) -> Value {
     match name {
         PLUGIN => extension::schema(),
         VIEW => ui::schema(),
+        MESSAGES => in_html::schema(),
         other => panic!("{other}"),
     }
 }
@@ -33,7 +35,7 @@ fn now(name: &str) -> Value {
 #[test]
 fn the_schemas_are_what_rust_reads() {
     let writes = std::env::var_os("MEH_WRITE_TYPES").is_some();
-    for name in [PLUGIN, VIEW] {
+    for name in [PLUGIN, VIEW, MESSAGES] {
         let (file, text) = (folder().join(name), format!("{:#}\n", now(name)));
         if writes {
             fs::write(&file, &text).unwrap();
@@ -45,6 +47,74 @@ fn the_schemas_are_what_rust_reads() {
 
 fn checks(schema: &Value) -> Validator {
     jsonschema::draft7::new(schema).unwrap()
+}
+
+#[test]
+fn a_page_and_its_host_say_what_the_schema_has() {
+    let of = |name: &str| {
+        let mut schema = now(MESSAGES);
+        schema["$ref"] = json!(format!("#/definitions/{name}"));
+        checks(&schema)
+    };
+    let (says, hears) = (of("ViewSays"), of("ViewHears"));
+    let at = |leads: Value| json!({"call": "open", "id": 1, "leads": leads});
+    for (message, is_fine) in [
+        (at(json!({"to": "at", "at": null, "replace": true})), true),
+        (at(json!({"to": "thread", "thread": "a"})), true),
+        (at(json!({"to": "link", "link": "https://a.dev"})), true),
+        (at(json!({"to": "panel", "panel": "files"})), false),
+        (at(json!({"to": "thread"})), false),
+        (
+            json!({"call": "act", "id": 2, "does": "asks", "about": null, "confirm": "Ask?"}),
+            true,
+        ),
+        (
+            json!({"call": "act", "id": 2, "does": "asks", "from": "another"}),
+            false,
+        ),
+        (json!({"call": "act", "does": "asks"}), false),
+        (json!({"call": "details", "id": 3, "thread": "a"}), true),
+        (json!({"call": "keep"}), true),
+        (json!({"call": "keep", "value": [1]}), true),
+        (
+            json!({"call": "key", "key": "w", "ctrl": true, "meta": false, "alt": false, "shift": false}),
+            true,
+        ),
+        (json!({"call": "released", "key": "Escape"}), true),
+        (json!({"call": "pressed"}), true),
+        (json!({"call": "said"}), false),
+        (
+            json!({"jsonrpc": "2.0", "id": 1, "method": "ui/open-link"}),
+            false,
+        ),
+    ] {
+        assert_eq!(says.is_valid(&message), is_fine, "{message}");
+        let read = in_html::ViewSays::read(&message.to_string());
+        assert_eq!(read.is_ok(), is_fine, "{message}");
+    }
+    let style = [("--meh-text".to_owned(), "#fff".to_owned())].into();
+    for message in [
+        in_html::ViewHears::Draws {
+            at: Some(json!(1)),
+            data: json!(null),
+            threads: None,
+        },
+        in_html::ViewHears::Looks {
+            theme: in_html::Theme::Dark,
+            style,
+        },
+        in_html::ViewHears::Answers {
+            id: 1,
+            result: None,
+        },
+        in_html::ViewHears::Fails {
+            id: 1,
+            why: "no".to_owned(),
+        },
+    ] {
+        assert!(hears.is_valid(&json!(message)), "{message:?}");
+        assert!(!says.is_valid(&json!(message)), "{message:?}");
+    }
 }
 
 fn kept(example: &str) -> Package {

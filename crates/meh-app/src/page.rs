@@ -1,8 +1,13 @@
-use crate::{fence, hub::Hub, names::InPage, web::Web};
+use crate::{
+    fence::{self, Reaches},
+    hub::Hub,
+    names::InPage,
+    web::Web,
+};
 use gpui_kit::*;
 use meh_client::{
     board::Board,
-    conversation::{Around, Conversation, Own, Serves, View, Wants},
+    conversation::{Around, Conversation, Framed, Own, Serves, View, Wants},
     copies::Copies,
     said::Place,
     tells::{Host, Platform},
@@ -13,14 +18,27 @@ use serde_json::Value;
 use std::{
     borrow::Cow,
     ops::{Deref, DerefMut},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use wry::{RequestAsyncResponder, http::Response};
 
 pub struct InWindow {
-    web: Rc<Web>,
-    address: String,
+    pub web: Rc<Web>,
+    pub key: String,
+}
+
+impl Default for InWindow {
+    fn default() -> Self {
+        Self {
+            web: Rc::default(),
+            key: format!("{:032x}", rand::rng().random::<u128>()),
+        }
+    }
+}
+
+fn address(key: &str) -> String {
+    format!("{}/#{key}", origin("meh", "page"))
 }
 
 impl View for InWindow {
@@ -29,7 +47,7 @@ impl View for InWindow {
     }
 
     fn reload(&self) {
-        self.web.go(&self.address);
+        self.web.go(&address(&self.key));
     }
 }
 
@@ -61,8 +79,6 @@ impl EventEmitter<PageEvent> for Page {}
 
 impl Page {
     pub fn new(hub: Entity<Hub>, copies: Copies, window: &Window, cx: &mut App) -> Entity<Self> {
-        let [_, red, green, blue] = crate::look::look(cx).its.colours.ink.0.to_be_bytes();
-        let background = (red, green, blue, 0xff);
         let own = Own {
             host: Host {
                 platform: Platform::Desktop,
@@ -73,13 +89,7 @@ impl Page {
             this_device: "this device",
             traces: true,
         };
-        let key = format!("{:032x}", rand::rng().random::<u128>());
-        let address = format!("{}/#{key}", origin("meh", "page"));
-        let shows = InWindow {
-            web: Rc::default(),
-            address: address.clone(),
-        };
-        let (conversation, mut came) = Conversation::new(shows, own, copies);
+        let (conversation, mut came) = Conversation::new(InWindow::default(), own, copies);
         let web = Rc::downgrade(&conversation.view().web);
         let serves = conversation.serves().clone();
         let names = InPage::default();
@@ -111,49 +121,37 @@ impl Page {
             }
         });
         let (post, mut posts) = unbounded_channel();
-        let crashes = post.clone();
-        let crashed = move || drop(crashes.send(WebMessage::Crashed));
+        let closed = Closed {
+            reaches: Reaches::WhatACardNames,
+            page: serve_page(serves.clone()),
+            frame: serve_frame(serves),
+            names: hears_names,
+            key: page.read(cx).view().key.clone(),
+            post,
+        };
         let hears = page.downgrade();
         window
-            .spawn(cx, async move |cx| {
-                let mut context = None;
-                let fence::Inside { builder, is_closed } = fence::inside(&mut context).await;
-                if !is_closed {
-                    let _ = hears.update(cx, |page, _| page.conversation.cannot_run_pages());
-                }
-                let builder = builder
-                    .with_background_color(background)
-                    .with_incognito(true)
-                    .with_devtools(cfg!(debug_assertions))
-                    .with_asynchronous_custom_protocol("meh".into(), serve_page(serves.clone()))
-                    .with_asynchronous_custom_protocol("meh-app".into(), serve_frame(serves))
-                    .with_ipc_handler(listen(post, hears_names, key))
-                    .with_navigation_handler(leads_nowhere_else(&address))
-                    .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-                    .with_download_started_handler(|_, _| false)
-                    .with_url(address);
-                let builder = if crate::names::wanted() {
-                    builder.with_initialization_script(crate::names::PAGE)
-                } else {
-                    builder
-                };
-                match Web::make(&web, cx, builder, crashed) {
-                    Ok(()) => {
-                        #[cfg(target_os = "linux")]
-                        if let Some(web) = web.upgrade()
-                            && let Some(Err(error)) = web.view().map(fence::close_ways_out)
-                        {
-                            meh_telemetry::report!(error, "pages in a conversation can't be shown");
-                            let _ =
-                                hears.update(cx, |page, _| page.conversation.cannot_run_pages());
+            .spawn(cx, async move |cx| match closed.make(&web, cx).await {
+                Ok(is_closed) => {
+                    let _ = hears.update(cx, |page, cx| {
+                        if !is_closed {
+                            page.conversation.cannot_run_pages();
                         }
-                        let _ = hears.update(cx, |_, cx| cx.notify());
-                        hear(&mut posts, &hears, cx).await;
+                        cx.notify();
+                    });
+                    while let Some(message) = posts.recv().await {
+                        let heard = hears.update(cx, |page, cx| match message {
+                            WebMessage::Posted(message) => page.post(message, cx),
+                            WebMessage::Crashed => page.crashed(cx),
+                        });
+                        if heard.is_err() {
+                            return;
+                        }
                     }
-                    Err(error) => {
-                        let why = error.to_string();
-                        let _ = hears.update(cx, |_, cx| cx.emit(PageEvent::Failed(why)));
-                    }
+                }
+                Err(error) => {
+                    let why = error.to_string();
+                    let _ = hears.update(cx, |_, cx| cx.emit(PageEvent::Failed(why)));
                 }
             })
             .detach();
@@ -219,24 +217,54 @@ impl Page {
 }
 
 #[derive(Debug, PartialEq)]
-enum WebMessage {
+pub enum WebMessage {
     Posted(Value),
     Crashed,
 }
 
-async fn hear(
-    posts: &mut UnboundedReceiver<WebMessage>,
-    page: &WeakEntity<Page>,
-    cx: &mut AsyncApp,
-) {
-    while let Some(heard) = posts.recv().await {
-        let done = page.update(cx, |page, cx| match heard {
-            WebMessage::Posted(message) => page.post(message, cx),
-            WebMessage::Crashed => page.crashed(cx),
-        });
-        if done.is_err() {
-            return;
+pub struct Closed {
+    pub reaches: Reaches,
+    pub page: Serve,
+    pub frame: Serve,
+    pub names: InPage,
+    pub key: String,
+    pub post: UnboundedSender<WebMessage>,
+}
+
+impl Closed {
+    pub async fn make(self, web: &Weak<Web>, cx: &mut AsyncWindowContext) -> anyhow::Result<bool> {
+        let address = address(&self.key);
+        let crashes = self.post.clone();
+        let crashed = move || drop(crashes.send(WebMessage::Crashed));
+        let ink = cx.update(|_, cx| crate::look::look(cx).its.colours.ink)?;
+        let [_, red, green, blue] = ink.0.to_be_bytes();
+        let mut context = None;
+        let fence::Inside { builder, is_closed } = fence::inside(self.reaches, &mut context).await;
+        let builder = builder
+            .with_background_color((red, green, blue, 0xff))
+            .with_incognito(true)
+            .with_devtools(cfg!(debug_assertions))
+            .with_asynchronous_custom_protocol("meh".into(), self.page)
+            .with_asynchronous_custom_protocol("meh-app".into(), self.frame)
+            .with_ipc_handler(listen(self.post, self.names, self.key))
+            .with_navigation_handler(leads_nowhere_else(&address))
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+            .with_download_started_handler(|_, _| false)
+            .with_url(address);
+        let builder = if crate::names::wanted() {
+            builder.with_initialization_script(crate::names::PAGE)
+        } else {
+            builder
+        };
+        Web::make(web, cx, builder, crashed)?;
+        #[cfg(target_os = "linux")]
+        if let Some(web) = web.upgrade()
+            && let Some(Err(error)) = web.view().map(fence::close_ways_out)
+        {
+            meh_telemetry::report!(error, "pages in a conversation can't be shown");
+            return Ok(false);
         }
+        Ok(is_closed)
     }
 }
 
@@ -274,7 +302,8 @@ fn listen(
     }
 }
 
-type Serve = Box<dyn Fn(&str, wry::http::Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync>;
+pub type Serve =
+    Box<dyn Fn(&str, wry::http::Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync>;
 
 fn answer(
     status: u16,
@@ -293,7 +322,7 @@ fn answer(
     response.body(body).unwrap_or_default()
 }
 
-fn missing(status: u16) -> Response<Cow<'static, [u8]>> {
+pub fn missing(status: u16) -> Response<Cow<'static, [u8]>> {
     answer(status, "text/plain", None, Cow::Borrowed(b"Not here."))
 }
 
@@ -302,16 +331,21 @@ fn blob_answer(mime: &str, bytes: Vec<u8>) -> Response<Cow<'static, [u8]>> {
     answer(200, mime, policy, bytes.into())
 }
 
+const HTML: &str = "text/html; charset=utf-8";
+
+pub fn its_page(html: &'static str) -> Response<Cow<'static, [u8]>> {
+    answer(200, HTML, None, Cow::Borrowed(html.as_bytes()))
+}
+
+pub fn its_frame(page: Framed) -> Response<Cow<'static, [u8]>> {
+    answer(200, HTML, Some(page.policy), page.html.into())
+}
+
 fn serve_page(serves: Serves) -> Serve {
     Box::new(move |_, request, responder| {
         let path = request.uri().path();
         if path == "/" {
-            return responder.respond(answer(
-                200,
-                "text/html; charset=utf-8",
-                None,
-                Cow::Borrowed(meh_pages::CONVERSATION.as_bytes()),
-            ));
+            return responder.respond(its_page(meh_pages::CONVERSATION));
         }
         serves.media(path, |found| {
             responder.respond(match found {
@@ -326,10 +360,7 @@ fn serve_frame(serves: Serves) -> Serve {
     Box::new(move |_, request, responder| {
         serves.frame(request.uri().path(), |found| {
             responder.respond(match found {
-                Ok(page) => {
-                    let (policy, html) = (Some(page.policy), page.html.into());
-                    answer(200, "text/html; charset=utf-8", policy, html)
-                }
+                Ok(page) => its_frame(page),
                 Err(_) => missing(404),
             });
         });

@@ -17,6 +17,7 @@ mod holder;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 mod window;
 
+use fence::Reaches;
 use meh_proto::content::frame::{Hosts, policy};
 use std::{
     cell::RefCell,
@@ -187,9 +188,9 @@ const AROUND: &str = "<!doctype html><body><script>
 </script>";
 const PICTURE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
 
-fn shows(asks: &[&str], parent: &NeverShown, page: &str) -> WebView {
+fn shows(reaches: Reaches, asks: &[&str], parent: &NeverShown, page: &str) -> WebView {
     let mut context = None;
-    let inside = finishes(fence::inside(&mut context));
+    let inside = finishes(fence::inside(reaches, &mut context));
     assert!(inside.is_closed);
     let told = Rc::new(RefCell::new(Vec::new()));
     let hears = told.clone();
@@ -274,7 +275,7 @@ fn a_page_that_crashed_says_so_and_loads_again() {
     let told = Rc::new(RefCell::new(Vec::new()));
     let [hears, crashes] = [told.clone(), told.clone()];
     let mut context = None;
-    let builder = finishes(fence::inside(&mut context))
+    let builder = finishes(fence::inside(Reaches::WhatACardNames, &mut context))
         .builder
         .with_custom_protocol("meh".into(), |_, _| {
             let page = "<!doctype html><script>window.ipc.postMessage('ready')</script>";
@@ -315,16 +316,19 @@ fn a_page_only_gets_to_a_host_its_connector_named() {
     let near = NEAR.map(Near::new);
     let page = page(&near, udp.local_addr().unwrap().port());
     let parent = never_shown();
-    let reaches = |asks: &[&str]| {
-        let shown = shows(asks, &parent, &page);
+    let shown_in = |fence: Reaches, asks: &[&str]| {
+        let shown = shows(fence, asks, &parent, &page);
         assert_eq!(reached(&near, &udp), [""; 0]);
         drop(shown);
         site.try_iter().count() > 0
     };
+    let reaches = |asks: &[&str]| shown_in(Reaches::WhatACardNames, asks);
     assert!(!reaches(&[NAMED]), "nobody opened it");
     let gate = fence::gates().open(vec![NAMED.to_owned()]);
     assert!(reaches(&[NAMED]), "its connector named it");
     assert!(!reaches(&[]), "only another page's connector named it");
+    let of_an_extension = shown_in(Reaches::Nothing, &[NAMED]);
+    assert!(!of_an_extension, "a card beside it named it");
     drop(gate);
     assert!(!reaches(&[NAMED]), "the page that named it is gone");
 }

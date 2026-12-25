@@ -13,6 +13,7 @@ use crate::{
     edge::Held,
     escape::Escape,
     hub::{Hub, HubEvent, Status, hub},
+    in_html::InHtml,
     launching::Launching,
     look::{SLAB, look},
     motion::{News, pace},
@@ -210,6 +211,7 @@ pub struct Shell {
     pub side: Side,
     pub in_projects: InProjects,
     pub graphs: Graphs,
+    pub html: InHtml,
     pub held: Option<WeakEntity<Held>>,
     pub setup: Option<Setup>,
     pub adding: Vec<Added>,
@@ -470,6 +472,7 @@ impl Shell {
             side: Side::default(),
             in_projects: InProjects::default(),
             graphs: Graphs::default(),
+            html: InHtml::default(),
             held: None,
             setup: None,
             adding: vec![],
@@ -1020,6 +1023,9 @@ impl Shell {
     pub fn let_go_of_page(&self, cx: &App) {
         self.page.read(cx).web().let_go();
         self.side.let_go(cx);
+        if let Some((web, _)) = self.html.webs(cx) {
+            web.let_go();
+        }
     }
 
     fn next_thread(
@@ -1178,9 +1184,7 @@ impl Shell {
                 self.hub.update(cx, |hub, cx| hub.set_less_motion(less, cx));
             }
             Wants::Pressed => {
-                if self.leave_over(window, cx) {
-                    cx.notify();
-                }
+                self.a_page_was_pressed(window, cx);
             }
             Wants::Entered => window.defer(cx, |window, cx| {
                 let gone = MouseMoveEvent {
@@ -1197,7 +1201,18 @@ impl Shell {
         }
     }
 
-    fn key_from_page(
+    pub fn is_used_in_a_page(&mut self, cx: &mut Context<Self>) {
+        self.hub.update(cx, Hub::is_used);
+        self.is_used(cx);
+    }
+
+    pub fn a_page_was_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leave_over(window, cx) {
+            cx.notify();
+        }
+    }
+
+    pub fn key_from_page(
         &mut self,
         key: &str,
         modifiers: Modifiers,
@@ -1843,7 +1858,8 @@ impl Render for Shell {
         self.holes.1.set(self.over.is_some() || self.away.get());
         self.region.set(None);
         self.places.next();
-        for (_, bounds) in self.side.webs(cx) {
+        self.html_follows(window, cx);
+        for (_, bounds) in self.side.webs(cx).into_iter().chain(self.html.webs(cx)) {
             bounds.set(None);
         }
         self.hide_sidebar_when_narrow_again(window);
@@ -1881,7 +1897,8 @@ impl Render for Shell {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
             let can_join = self.can_join;
-            let side = self.side.webs(cx);
+            let webs = self.side.webs(cx).into_iter().chain(self.html.webs(cx));
+            let webs: Vec<_> = webs.collect();
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                 window.defer(cx, move |window, cx| {
                     let holes = holes.0.borrow();
@@ -1891,7 +1908,7 @@ impl Render for Shell {
                     });
                     let web = page.read(cx).web();
                     web.place(region.get(), &holes, scale, zoom);
-                    for (web, bounds) in side {
+                    for (web, bounds) in webs {
                         web.place(bounds.get(), &holes, scale, zoom);
                     }
                 });
@@ -1901,6 +1918,7 @@ impl Render for Shell {
             let (away, shell) = (self.away.clone(), cx.entity_id());
             let mut pages = vec![(self.page.read(cx).names(), self.region.clone(), None)];
             pages.extend(self.side.names(cx));
+            pages.extend(self.html.names(cx));
             move |_: Bounds<Pixels>, (): (), window: &mut Window, cx: &mut App| {
                 let pages = pages.into_iter().map(|(names, region, tab)| {
                     let bounds = region.get();

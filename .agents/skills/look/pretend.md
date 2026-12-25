@@ -35,7 +35,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `offer` * | A question if the task gets its own thread. |
 | `secret` * | Claude asks for a key, and says how long the one you gave is. `secret 1` keeps it for a minute. |
 | `suggest` * | A plan, and a card with two suggested threads. |
-| `panel` * | The example extension that shows coverage, tried beside the thread, and what trying it said. `panel leftovers` tries another. `panel tools` brings a program with a tool for the agent, which asks first. |
+| `panel` * | The example extension that shows coverage, tried beside the thread, and what trying it said. `panel leftovers` tries another, and `panel progress` one that draws with HTML: `split` first, so it has threads to show. `panel tools` brings a program with a tool for the agent, which asks first. |
 | `tools` * | Which MCP servers the agent was started with. `tools call` also calls the one of `panel tools`. |
 | `fail` | A turn that fails |
 | `low` * | An account with 9% of a limit left. |

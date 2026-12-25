@@ -22,7 +22,7 @@ const BUILT_INTO_NOTHING = [
 const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd', 'meh-claude'] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
-  { files: /^web\/conversation\/(src\/proto\.ts|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
+  { files: /^web\/conversation\/(src\/proto\.ts|src\/frame\/limits\.ts|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|work\.d\.ts|plugin\.schema\.json|starter\/)/, crates: ['mehd'] },
   { files: /^crates\/meh-extensions\/parts\.json$/, crates: [APP, 'meh-client', 'meh-phone'] },
@@ -32,7 +32,7 @@ const ALSO_READ_BY = [
   { files: /^extensions\/(claude|codex|antigravity)\/plugin\.json$/, crates: ['meh-proto'] },
   { files: /^extensions\/(claude|codex|antigravity|github)\/icon\.svg$/, crates: [APP] },
   { files: /^docs\/adapters\.md$/, crates: ['mehd'] },
-  { files: /^crates\/meh-pages\/(shown\.html|looks\.json)$/, crates: ['mehd', 'meh-client'] },
+  { files: /^crates\/meh-pages\/(shown\.html|view\.html|looks\.json)$/, crates: ['mehd', 'meh-client'] },
   { files: /^crates\/meh-link\/src\/api\//, crates: ['mehd'] },
   { files: /^scripts\/install\.sh$/, crates: ['meh-desktop'] },
   { files: /^(scripts\/(version|oldest-macos)\.sh|crates\/meh-app\/macos\/Info\.plist)$/, crates: ['meh-version'] },

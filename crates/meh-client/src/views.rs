@@ -12,7 +12,7 @@ use meh_link::api::{
 };
 use meh_proto::{id::ThreadId, ui::MEHS_PANELS};
 
-pub use clicks::{ClickIn, Clicks};
+pub use clicks::{ClickIn, Clicks, Told};
 pub use leads::{Leads, To, leads_to};
 pub use meh_proto::ui::pick::{Line, Pick, Then};
 

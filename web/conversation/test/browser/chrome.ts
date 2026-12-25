@@ -128,6 +128,10 @@ export class Tab {
     return until(code, async () => (this.#frames.size ? this.inFrame<T>(code).catch(unlessItWasReplaced) : null) as T);
   }
 
+  untilInFrameOrGone(code: string): Promise<unknown> {
+    return until(code, async () => !this.#frames.size || (await this.inFrame(code).catch(unlessItWasReplaced)));
+  }
+
   #isTouched = false;
 
   async size(width: number, height: number) {
@@ -143,14 +147,16 @@ export class Tab {
     await this.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   }
 
-  async clickInFrame(button: string) {
-    const at = await until(`the pointer is on ${button} in the frame`, async () => {
+  async clickInFrame(button: string, dragged: Point = { x: 0, y: 0 }) {
+    const at = (await until(`the pointer is on ${button} in the frame`, async () => {
       const at = await this.#placeInFrame(button);
       await this.#mouse("mouseMoved", at);
       return (await this.#pointerIsOn(button)) && at;
-    });
-    await this.#mouse("mousePressed", at as Point);
-    await this.#mouse("mouseReleased", at as Point);
+    })) as Point;
+    const to = { x: at.x + dragged.x, y: at.y + dragged.y };
+    await this.#mouse("mousePressed", at);
+    if (dragged.x || dragged.y) await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
+    await this.#mouse("mouseReleased", to);
   }
 
   inFrame<T = any>(code: string): Promise<T> {

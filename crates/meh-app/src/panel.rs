@@ -3,6 +3,7 @@ mod code;
 mod files;
 mod finding;
 mod graph;
+mod html;
 mod in_project;
 mod its_view;
 mod line;
@@ -480,6 +481,7 @@ impl Shell {
             }
             _ if let Some(key @ Key::Picture(_)) = &at => self.render_picture(key, cx),
             _ if let Some(Key::Screen { by, id }) = &at => self.render_screen(by, id, cx),
+            _ if Self::is_in_html(shown.as_ref()) => self.render_html(cx),
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
             (Some(View::PullRequest(its)), _) => self.render_pull_request_view(its, window, cx),
             (Some(View::PullRequests { groups }), _) => {

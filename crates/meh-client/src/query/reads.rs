@@ -25,6 +25,7 @@ use meh_link::api::threads::ReadTurn;
 use meh_link::api::threads::SearchTitles;
 use meh_link::api::updates::GetBuildPart;
 use meh_link::api::updates::GetBuildsToJoin;
+use meh_link::api::views::LookAtThread;
 use meh_link::{
     api::{
         Index,
@@ -182,6 +183,7 @@ reads!(
     ListScreens,
     ListThings,
     ListTurns,
+    LookAtThread,
     LookInFolder,
     ReadTurn,
     SearchTitles,

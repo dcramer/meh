@@ -24,9 +24,25 @@ const NO_WAYS_OUT: &str = "
 ";
 
 static FENCE: LazyLock<Fence> = LazyLock::new(Fence::raise);
+static WITHOUT_GATES: LazyLock<Fence> = LazyLock::new(Fence::raise);
 
 pub fn gates() -> Gates {
     FENCE.gates()
+}
+
+#[derive(Clone, Copy)]
+pub enum Reaches {
+    WhatACardNames,
+    Nothing,
+}
+
+impl Reaches {
+    fn port(self) -> u16 {
+        match self {
+            Self::WhatACardNames => FENCE.port(),
+            Self::Nothing => WITHOUT_GATES.port(),
+        }
+    }
 }
 
 pub struct Inside<'a> {
@@ -34,10 +50,11 @@ pub struct Inside<'a> {
     pub is_closed: bool,
 }
 
-pub async fn inside(context: &mut Option<WebContext>) -> Inside<'_> {
-    let builder = builder(folder::of_pages(FENCE.port()), context);
+pub async fn inside(reaches: Reaches, context: &mut Option<WebContext>) -> Inside<'_> {
+    let port = reaches.port();
+    let builder = builder(folder::of_pages(port), context);
     let builder = builder.with_initialization_script_for_main_only(NO_WAYS_OUT, false);
-    closed(builder, FENCE.port()).await
+    closed(builder, port).await
 }
 
 pub fn outside(context: &mut Option<WebContext>) -> WebViewBuilder<'_> {

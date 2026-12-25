@@ -6,6 +6,7 @@ use crate::{
     column::Column,
     corners::{Bubble, Corners},
     holds::Held,
+    in_html::{FrameHears, FrameSays},
     look::{Look, Theme},
     names::{Names, ProfileName},
     on_page::{OnPage, OutOfReach},
@@ -17,9 +18,13 @@ use crate::{
     tells::{Answering, AppReply, Comes, Host, Platform, Tells},
     workflow::WorkflowProgress,
 };
-use meh_link::api::{
-    ScreenRef, views,
-    worked::{Details, PartIs, WaitsFor, Worked},
+use meh_link::{
+    api::{
+        ScreenRef,
+        views::{self, PageFiles},
+        worked::{Details, PartIs, WaitsFor, Worked},
+    },
+    document::Starts,
 };
 use meh_proto::{
     content::{Block, Data, Looks},
@@ -36,6 +41,7 @@ use meh_proto::{
         drawn::{Drawn, Tone, icon, samples::every as every_pull_request, tone},
     },
     thread::{Needs, Spent, State},
+    ui::in_html::{LARGEST_KEPT, LONGEST_MESSAGE, ViewHears, ViewSays},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -47,6 +53,7 @@ use ts_rs::{Config, TS, TypeVisitor};
 
 const TYPES: &str = "../../web/conversation/src/proto.ts";
 const STATUSES: &str = "../../web/conversation/src/pr-status.ts";
+const LIMITS_OF_A_PAGE: &str = "../../web/conversation/src/frame/limits.ts";
 const SAMPLES: &str = "../../web/conversation/test/from-rust.ts";
 const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
 const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
@@ -719,7 +726,7 @@ fn tells() -> String {
 fn samples() -> String {
     let told: Vec<_> = told().into_iter().flatten().map(Event::brief).collect();
     [
-        "import type { Event, Held, Host, Live, Made, Printed, PullRequest, PullRequestDrawn, SubthreadNow, Summary, Tell } from \"../src/proto.ts\";\n"
+        "import type { Event, Held, Host, Live, Made, Printed, PullRequest, PullRequestDrawn, SubthreadNow, Summary, Tell, ViewHears } from \"../src/proto.ts\";\n"
             .to_owned(),
         listed("events", &events()),
         listed("told", &told),
@@ -733,8 +740,33 @@ fn samples() -> String {
         listed("hosts", &hosts()),
         listed("held", &held()),
         tells(),
+        views(),
     ]
     .concat()
+}
+
+fn views() -> String {
+    let files = PageFiles {
+        html: "%HTML%".into(),
+        code: "%CODE%".into(),
+    };
+    let looks = [true, false].map(|is_dark| Look::of(Theme::System, is_dark));
+    let starts = looks.map(|look| (look.theme_of_a_page(), look.style_of_a_page()));
+    let documents = starts.each_ref().map(|(theme, style)| {
+        let document = files.document(&Starts {
+            before: "%BEFORE%<script>%GUARD%</script>",
+            theme: *theme,
+            style,
+            kept: Some(&json!("%KEPT%")),
+        });
+        json!([theme, {"policy": document.policy, "html": document.html}])
+    });
+    let looks = starts.map(|(theme, style)| ViewHears::Looks { theme, style });
+    format!(
+        "\nexport const documents = new Map<string, {{ policy: string; html: string }}>({});\n{}",
+        json!(documents),
+        listed("looks", &looks),
+    )
 }
 
 fn types() -> String {
@@ -749,6 +781,10 @@ fn types() -> String {
         .with::<Tone>()
         .with::<Said>()
         .with::<Tells<'static>>()
+        .with::<FrameHears<'static>>()
+        .with::<FrameSays>()
+        .with::<ViewHears>()
+        .with::<ViewSays>()
         .written()
 }
 
@@ -988,6 +1024,14 @@ fn names_of(union: &str, tag: &str) -> String {
 #[test]
 fn an_extension_has_these_types_of_what_threads_did() {
     is_up_to_date(FOR_AN_EXTENSION, &for_an_extension());
+}
+
+#[test]
+fn a_page_of_an_extension_has_the_limits_of_the_gateway() {
+    let limits = format!(
+        "export const LONGEST_MESSAGE = {LONGEST_MESSAGE};\nexport const LARGEST_KEPT = {LARGEST_KEPT};\n"
+    );
+    is_up_to_date(LIMITS_OF_A_PAGE, &limits);
 }
 
 #[test]

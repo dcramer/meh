@@ -1,4 +1,4 @@
-use super::{Side, TERMINAL};
+use super::{Side, TERMINAL, html::why_not};
 use crate::{hub::Status, launching::shown_once_drawn, shell::Shell, ui::sentence};
 use gpui_kit::*;
 use meh_client::{
@@ -238,6 +238,13 @@ impl Shell {
         let Some(now) = self.side.look.as_ref().map(|look| look.without_drawing()) else {
             return;
         };
+        if let Some(why) = why_not(&now)
+            && self.side.looking != self.side.shown_at
+            && self.html_stays(&self.side.looking, &sentence(&why), cx)
+        {
+            self.side.looking = self.side.shown_at.clone();
+            return self.follow_look(window, cx);
+        }
         match self.side.takes(now) {
             Came::Nothing => return,
             Came::View => {

@@ -20,7 +20,10 @@ use meh_link::{
 };
 use meh_proto::id::{ClickId, ThreadId};
 use serde_json::Value;
-use std::time::Duration;
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 const GOES_FOR: Duration = Duration::from_secs(10 * 60);
 const CHANGED: &str = "it changed meanwhile. Look at it again";
@@ -83,10 +86,27 @@ impl ClickIn for ClickInSettings {
     }
 }
 
+pub type Told = Arc<OnceLock<Did>>;
+
 #[derive(Clone)]
 pub struct Clicks<C> {
     pub asked: C,
     pub said: Option<Posted>,
+    told: Told,
+}
+
+impl<C> Clicks<C> {
+    pub(crate) fn new(asked: C) -> Self {
+        Self {
+            asked,
+            said: None,
+            told: Told::default(),
+        }
+    }
+
+    pub fn told(&self) -> Told {
+        self.told.clone()
+    }
 }
 
 impl Clicks<ClickInPanel> {
@@ -94,18 +114,15 @@ impl Clicks<ClickInPanel> {
         let LookAtPanel {
             thread, panel, at, ..
         } = seen;
-        Self {
-            asked: ClickInPanel {
-                thread,
-                panel,
-                click: ClickId::made_at(now_ms()),
-                has: Had::from(&from).hash(),
-                from,
-                action,
-                at,
-            },
-            said: None,
-        }
+        Self::new(ClickInPanel {
+            thread,
+            panel,
+            click: ClickId::made_at(now_ms()),
+            has: Had::from(&from).hash(),
+            from,
+            action,
+            at,
+        })
     }
 
     #[must_use]
@@ -122,17 +139,14 @@ impl Clicks<ClickInSettings> {
         action: Value,
     ) -> Self {
         let LookAtSettings { extension, at } = seen;
-        Self {
-            asked: ClickInSettings {
-                extension,
-                inside,
-                click: ClickId::made_at(now_ms()),
-                from,
-                action,
-                at,
-            },
-            said: None,
-        }
+        Self::new(ClickInSettings {
+            extension,
+            inside,
+            click: ClickId::made_at(now_ms()),
+            from,
+            action,
+            at,
+        })
     }
 }
 
@@ -158,6 +172,7 @@ impl<C: ClickIn> Act for Clicks<C> {
     }
 
     fn shows(&self, answer: &Clicked, index: &Index, queries: &Queries) {
+        let _ = self.told.set(answer.did.clone());
         if let Some(now) = &answer.now {
             let was = Who::Is(self.asked.from().to_owned());
             let mut now = now.clone();

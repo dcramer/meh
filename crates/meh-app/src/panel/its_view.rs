@@ -200,6 +200,11 @@ impl ItsView {
         self.good.as_ref().and_then(Good::view)
     }
 
+    pub fn shown(&self) -> Option<(Arc<Looked>, Value)> {
+        let good = self.good.as_ref()?;
+        Some((good.its.clone(), good.at.clone().unwrap_or_default()))
+    }
+
     pub fn is_slow_to_open(&self) -> bool {
         self.is_slow && self.picked.is_none()
     }
@@ -522,6 +527,11 @@ impl Shell {
             return;
         }
         let is_at = its.good.as_ref().map(|good| good.at.clone());
+        let failed = its.trouble.as_ref().filter(|_| its.failed_elsewhere());
+        let failed = failed.map(|its| (its.at.clone().unwrap_or_default(), sentence(&its.why)));
+        if failed.is_some_and(|(at, why)| self.html_stays(&at, &why, cx)) {
+            self.fields.its_view.trouble = None;
+        }
         if of.part == Part::Page && was_at.is_some() && was_at != is_at {
             self.fields.scroll.set_offset(Point::default());
         }
@@ -550,6 +560,19 @@ impl Shell {
             self.fields.its_view.opens(at.as_ref());
             self.waits_for_its_view(None, cx);
             self.look_in_its_view(at, window, cx);
+        }
+    }
+
+    pub(super) fn replaces_in_its_view(
+        &mut self,
+        at: Value,
+        clicked: Option<&Seen>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_still_in(clicked, cx) {
+            self.waits_for_its_view(None, cx);
+            self.look_in_its_view(Some(at), window, cx);
         }
     }
 

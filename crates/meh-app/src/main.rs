@@ -18,6 +18,7 @@ mod gallery;
 mod groups;
 mod hub;
 mod icons;
+mod in_html;
 mod jump;
 mod keys;
 mod large;

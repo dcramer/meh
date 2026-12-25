@@ -68,15 +68,24 @@ impl Shell {
         };
         let clicks = Clicks::in_panel(seen, clicked.from, action).saying(said);
         self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
-            let has_come = matches!(&ended, Some(Ok(clicked)) if clicked.now.is_some());
-            if let Some(look) = shell.side.look.as_ref().filter(|_| !has_come)
-                && shell.is_beside(thread, &panel)
-            {
-                look.asks_again();
-            }
+            shell.looks_again_after(thread, &panel, ended.as_ref());
             shell.shows_what_it_did(thread, ended, window, cx)
         });
         cx.notify();
+    }
+
+    pub(super) fn looks_again_after(
+        &self,
+        thread: ThreadId,
+        panel: &str,
+        ended: Option<&Ended<views::Clicked>>,
+    ) {
+        let has_come = matches!(ended, Some(Ok(clicked)) if clicked.now.is_some());
+        if let Some(look) = self.side.look.as_ref().filter(|_| !has_come)
+            && self.is_beside(thread, panel)
+        {
+            look.asks_again();
+        }
     }
 
     pub(super) fn tell_tool(
@@ -113,7 +122,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn shows_what_it_did(
+    pub(super) fn shows_what_it_did(
         &mut self,
         thread: ThreadId,
         ended: Option<Ended<views::Clicked>>,
@@ -124,19 +133,30 @@ impl Shell {
             return Ok(());
         };
         if let Did::Done {
-            thread: started,
-            says,
-            ..
+            says: Some(says), ..
         } = &clicked.did
         {
-            if let Some(says) = says {
-                self.done_unseen(says.clone(), cx);
-            }
-            if let Some(started) = started.filter(|_| self.at == At::Thread(thread)) {
-                self.go(At::Thread(started), window, cx);
-            }
+            self.done_unseen(says.clone(), cx);
         }
+        self.goes_to_what_started(thread, &clicked.did, window, cx);
         Ok(())
+    }
+
+    pub(super) fn goes_to_what_started(
+        &mut self,
+        from: ThreadId,
+        did: &Did,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Did::Done {
+            thread: Some(started),
+            ..
+        } = did
+            && self.at == At::Thread(from)
+        {
+            self.go(At::Thread(*started), window, cx);
+        }
     }
 }
 

@@ -24,6 +24,7 @@ async function fonts() {
 }
 
 export const SHOWN = here("../../crates/meh-pages/shown.html");
+export const VIEW = here("../../crates/meh-pages/view.html");
 
 const OPTIONS = { bundle: true, minifySyntax: true, minifyWhitespace: true, write: false, legalComments: "none", target: ["chrome123", "safari17.5"] };
 
@@ -38,6 +39,15 @@ export async function bundleShown() {
   return `<!doctype html><style>${face}${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>\n`;
 }
 
+export async function bundleView() {
+  const [script, style, face] = await Promise.all([
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/frame/guard.ts")], format: "iife" }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/frame/page.css")] }),
+    fonts(),
+  ]);
+  return `<style>${face}${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>\n`;
+}
+
 export async function bundleModel() {
   const [script, style] = await Promise.all([
     esbuild.build({ ...OPTIONS, minify: true, entryPoints: [here("src/model/page.ts")], format: "iife" }),
@@ -46,19 +56,35 @@ export async function bundleModel() {
   return `<!doctype html><title>Model</title><style>${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>`;
 }
 
+const hash = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+const FRAMES = "frame-src meh-app: http://meh-app.localhost:*";
+
+async function filled(parts) {
+  const template = await readFile(here("src/index.html"), "utf8");
+  return template.replace(/%[A-Z]+%/g, (name) => parts[name]);
+}
+
+async function bundleFrame() {
+  const [script, style] = await Promise.all([
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/frame/host.ts")], format: "iife" }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/frame/host.css")] }),
+  ]);
+  const [js, css] = [inScript(script.outputFiles[0].text), style.outputFiles[0].text.trim()];
+  const policy = ["default-src 'none'", `script-src ${hash(js)}`, `style-src ${hash(css)}`, "img-src data:", FRAMES, "form-action 'none'", "base-uri 'none'", "require-trusted-types-for 'script'", "trusted-types 'none'"].join("; ");
+  return filled({ "%POLICY%": policy, "%STYLE%": css, "%SCRIPT%": js });
+}
+
 const linesIn = (text) => text.split("\n").length - 1;
 
 async function bundle() {
-  const [script, style, face, template] = await Promise.all([
+  const [script, style, face] = await Promise.all([
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/main.ts")], format: "iife", outfile: here("page.js"), sourcemap: "external", sourcesContent: false, sourceRoot: "web/conversation/" }),
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/style.css")] }),
     fonts(),
-    readFile(here("src/index.html"), "utf8"),
   ]);
   const [map, { text }] = script.outputFiles;
   const js = inScript(text);
   const css = face + style.outputFiles[0].text.trim();
-  const hash = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
   const policy = [
     "default-src 'none'",
@@ -68,15 +94,14 @@ async function bundle() {
     "img-src 'self' data:",
     "media-src 'self' data:",
     "connect-src 'self'",
-    "frame-src meh-app: http://meh-app.localhost:*",
+    FRAMES,
     "form-action 'none'",
     "base-uri 'none'",
     "require-trusted-types-for 'script'",
     "trusted-types 'none'",
   ].join("; ");
 
-  const parts = { "%POLICY%": policy, "%STYLE%": css, "%SCRIPT%": js };
-  const html = template.replace(/%[A-Z]+%/g, (name) => parts[name]);
+  const html = await filled({ "%POLICY%": policy, "%STYLE%": css, "%SCRIPT%": js });
   const before = html.slice(0, html.indexOf(js));
   const offset = { line: linesIn(before), column: before.length - before.lastIndexOf("\n") - 1 };
   const sources = JSON.stringify({ version: 3, sections: [{ offset, map: JSON.parse(map.text) }] });
@@ -84,9 +109,10 @@ async function bundle() {
 }
 
 async function build(folder) {
-  const [page, model] = await Promise.all([bundle(), bundleModel()]);
+  const [page, model, frame] = await Promise.all([bundle(), bundleModel(), bundleFrame()]);
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, "model.html"), model);
+  await writeFile(join(folder, "frame.html"), frame);
   await writeFile(join(folder, "conversation.html"), page.html);
   await writeFile(join(folder, "conversation.map"), page.sources);
   return { ...page, model: model.length };
@@ -98,7 +124,7 @@ const { values, positionals } = isRun
   : { values: {}, positionals: [] };
 
 if (values.shown) {
-  await writeFile(SHOWN, await bundleShown());
+  await Promise.all([writeFile(SHOWN, await bundleShown()), writeFile(VIEW, await bundleView())]);
 } else if (isRun) {
   const { html, js, css, fonts, model } = await build(positionals[0] ?? here("dist"));
   const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
