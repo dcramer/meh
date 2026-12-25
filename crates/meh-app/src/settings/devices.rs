@@ -385,7 +385,7 @@ impl Shell {
         } else {
             row.detail(joined(&[what.to_owned(), seen.unwrap_or_default()]))
         };
-        let row = row.control(more);
+        let row = row.control(more).on_one_line();
         let row = match has_a_page {
             true => row.opens(
                 SharedString::from(format!("client-{id}")),
