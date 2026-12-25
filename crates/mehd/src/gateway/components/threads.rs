@@ -58,7 +58,7 @@ pub use store::{
     has_its_own_folder, held_answers, held_messages, keeps_held_files_apart, kept_starting,
 };
 pub use terminals::has_output;
-pub use trails::{Trails, asks_for_newer, trails_of};
+pub use trails::{OpenPage, Trails, load_trails, refresh_trails};
 pub use waited_for::{are_being_listed, has_heard_from_all, tells_of_others};
 pub use waiting_starts::{
     all_starting, begun_on, has_begun, holds_start, is_starting, next_to_start, start_goes,

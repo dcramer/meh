@@ -1,6 +1,6 @@
 mod names;
 pub mod odd;
-mod page;
+pub mod page;
 pub mod pretend;
 pub mod report;
 mod steps;
@@ -89,6 +89,11 @@ enum Tries {
         at: Value,
         data: Value,
         step: Step,
+    },
+    Runs {
+        #[serde(flatten)]
+        of: Given,
+        action: Value,
     },
     GoesOn {
         answers: Known,
@@ -243,7 +248,12 @@ impl Kit {
                 going
             }
             Tries::Draws { of, at } => {
+                let at = at.map(|at| Names::of(&mut of.given.clone()).known(at));
                 self.starts(of, |part, host| Box::pin(self.draws(part, host, at)))?
+            }
+            Tries::Runs { of, action } => {
+                let action = Names::of(&mut of.given.clone()).known(action);
+                self.starts(of, |part, host| Box::pin(self.clicks(part, host, action)))?
             }
             Tries::Glance { of } => self.starts(of, |_, host| Box::pin(self.glances(host)))?,
             Tries::Steps { of, at, data, step } => {

@@ -1,14 +1,14 @@
 mod clicking;
 mod given;
 mod host;
-mod html;
+mod html_page;
 mod in_settings;
 mod looking;
 #[cfg(test)]
 mod tests;
+mod thread_activity;
 mod trying;
 mod waiting;
-mod worked;
 
 use crate::gateway::{components::views::note_opened, shared::api::Routes};
 pub use trying::{reads_panel, tries_extension};
@@ -19,7 +19,7 @@ pub fn routes() -> Routes {
         .while_wanted(looking::look_at_panel)
         .while_wanted(looking::look_at_page)
         .while_wanted(looking::look_at_settings)
-        .while_wanted(html::look_at_thread)
+        .while_wanted(html_page::read_thread_details)
         .on(note_opened)
         .on(clicking::click_in_panel)
         .on(clicking::click_in_settings)

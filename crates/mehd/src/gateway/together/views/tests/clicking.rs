@@ -52,7 +52,8 @@ impl Desk {
             from: state.who_answers(TOY, Inside::Thread).unwrap(),
             action: json!({"does": does}),
             at: None,
-            has: None,
+            page_hash: None,
+            user_activation: true,
         }
     }
 
@@ -86,6 +87,35 @@ fn refused(clicked: Result<Clicked>) -> String {
         Did::Refused { why } => why,
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_needs_a_click_to_send_or_start_and_not_to_save() {
+    let scopes = json!({"say": true, "read": true, "html": true});
+    let desk = Desk::with(toy(&json!({"api": 17, "scopes": scopes}), DOES));
+    let runs = |does, at| ClickInPanel {
+        user_activation: false,
+        ..desk.click(does, at)
+    };
+    for (at, does) in [(1, "all"), (2, "starts")] {
+        let clicked = desk.clicks(desk.phone, &runs(does, at)).await;
+        assert_eq!(refused(clicked), "It needs a click or a key");
+    }
+    assert_eq!((desk.sent(), desk.note()), (vec![], None));
+    let clicked = desk.clicks(desk.laptop.id, &runs("chooses", 3)).await;
+    assert_eq!(clicked.unwrap().did, Did::DONE);
+    assert_eq!(desk.note(), Some(json!({"n": 2})));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_never_stops_running_actions_is_stopped() {
+    let desk = Desk::with(toy(&json!({"api": 17, "scopes": {"html": true}}), DOES));
+    for at in 1..=30 {
+        let clicked = desk.clicks(desk.phone, &desk.click("looks", at)).await;
+        assert_eq!(clicked.unwrap().did, Did::DID_NOTHING);
+    }
+    let clicked = desk.clicks(desk.phone, &desk.click("looks", 31)).await;
+    assert!(refused(clicked).contains("too many actions"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

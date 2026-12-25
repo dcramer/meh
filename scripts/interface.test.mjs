@@ -8,7 +8,7 @@ import test from 'node:test';
 const home = resolve(import.meta.dirname, '../crates/meh-extensions');
 const tsc = resolve(home, '../../web/conversation/node_modules/.bin/tsc');
 const TYPES = 'meh.d.ts';
-const ALL_TYPES = [TYPES, 'work.d.ts'];
+const ALL_TYPES = [TYPES, 'thread_activity.d.ts'];
 const now = ALL_TYPES.map((file) => readFileSync(join(home, file), 'utf8')).join('\n');
 
 const WRITTEN = ['Samples'];
@@ -37,7 +37,7 @@ function modules(text, version) {
   return { names: [...new Set(names)], text: named };
 }
 
-const TAKES_NO_TYPES = /^ {2}export (?:type|interface) (\w+)/gm;
+const TAKES_NO_TYPES = /^ {2}(?:export )?(?:type|interface) (\w+)(?!\w|<(?:const )?\w+(?: extends [^=>]*)?>)/gm;
 
 function compares(then, version, older) {
   return then.names.flatMap((name, at) => {
@@ -83,7 +83,7 @@ test('what an extension could use before still fits', (t) => {
 
 test('each line that is taken from the types is noticed', (t) => {
   const lines = now.split('\n');
-  const members = lines.flatMap((line, at) => (/^ {4}(readonly )?\w+(\??:|[?<(]).*;$/.test(line) || /^ {2}export \w.*;$/.test(line) ? [at] : []));
+  const members = lines.flatMap((line, at) => (/^ {4}(readonly )?\w+(\??:|[?<(]).*;$/.test(line) || /^ {2}(export )?(type|function|interface) \w.*;$/.test(line) ? [at] : []));
   assert.ok(members.length > 100, `${members.length}`);
   const without = members.map((at) => lines.toSpliced(at, 1).join('\n'));
   const all = losses(t, { now }, without);
@@ -102,7 +102,7 @@ test('a type that asks for more or gives less is noticed', (t) => {
     ['    heading(text: string): View;', '    heading(text: string, level: number): View;'],
     ['    meter(label: string, percent: number): View;', '    meter(label: string, percent: 1 | 2): View;'],
     [' | "later"', ''],
-    ['export type Samples = { panel?: Sample<OfThread>;', 'export type Samples = { panel: Sample<OfThread>;'],
+    ['export type Samples = { panel?: Sample<ThreadInput>;', 'export type Samples = { panel: Sample<ThreadInput>;'],
   ];
   for (const [from] of changes) assert.ok(now.includes(from), from);
   const all = losses(t, { now }, changes.map(([from, to]) => now.replace(from, to)));

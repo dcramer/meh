@@ -1,49 +1,47 @@
-/// <reference lib="dom" />
-/// <reference lib="dom.iterable" />
-import type { Change, Details, HelperDetails, Meh, PartDetails, Work, WorkedHelper, WorkedPart, WorkedStep } from "meh";
+import type { ActivityGroup, ActivityGroupDetails, ActivityStep, Change, Meh, Subagent, SubagentDetails, ThreadActivity, ThreadDetails } from "meh";
 import type { Data } from "./main";
 
 declare const meh: Meh<Data>;
 
-type Kind = "thread" | "edits" | "runs" | "reads" | "uses" | "helper";
-type Is = "going" | "asks" | "failed" | "waits" | "news" | "done" | "stopped";
-type Doing = NonNullable<WorkedPart["now"]>;
-type StepKind = Doing["kind"];
-type Pr = Work["pull_requests"][number];
-type Place = { left: number; top: number; width: number; height: number };
+type Kind = "thread" | "edits" | "runs" | "reads" | "uses" | "subagent";
+type BoxState = "running" | "needs-you" | "failed" | "waiting" | "unread" | "done" | "stopped";
+type CurrentStep = NonNullable<ActivityGroup["current_step"]>;
+type StepKind = CurrentStep["kind"];
+type PullRequest = ThreadActivity["pull_requests"][number];
+type Rect = { left: number; top: number; width: number; height: number };
 type Point = { x: number; y: number };
 type View = Point & { zoom: number };
-type Keeps = "runs" | "all" | "still";
-type Kept = { view: View; keeps: Keeps; picked?: string; only?: true; at?: number };
+type FollowMode = "running" | "all" | "none";
+type SavedState = { view: View; follow: FollowMode; selected?: string; activeOnly?: true; time?: number };
 type Box = {
   id: string;
-  above: number;
+  parent: number;
   thread: string;
   kind: Kind;
-  is: Is;
-  leads: number;
+  state: BoxState;
+  priority: number;
   title: string;
   detail: string;
   body: string;
   files: Change[];
-  question?: NonNullable<Work["question"]>;
-  plan?: NonNullable<Work["plan"]>;
-  prs: Pr[];
-  pr: string;
-  from: number;
-  to?: number;
+  question?: NonNullable<ThreadActivity["question"]>;
+  plan?: NonNullable<ThreadActivity["plan"]>;
+  pullRequests: PullRequest[];
+  pullRequestCount: string;
+  startedAt: number;
+  endedAt?: number;
 };
-type Card = { of: string; element: HTMLElement; width: number; height: number };
-type Line = { from: number; x: number; y: number; leads: number };
-type Family = { width: number; height: number; middle: number; cards: [number, Place][]; groups: Place[]; lines: Line[] };
+type Card = { key: string; element: HTMLElement; width: number; height: number };
+type Edge = { from: number; x: number; y: number; priority: number };
+type Layout = { width: number; height: number; centerY: number; rects: [number, Rect][]; groups: Rect[]; edges: Edge[] };
 
-const [NOWHERE, TO_WORK, TO_A_FAILURE, TO_YOU] = [0, 1, 2, 3];
-const [BESIDE, BETWEEN, BETWEEN_FAMILIES, AROUND, A_GROUP, WIDER_THAN_TALL] = [62, 14, 40, 12, 3, 1.5];
-const [NEAREST, FARTHEST, READABLE, STEP, NUDGE, WHEEL, PINCH] = [1.5, 0.02, 0.8, 1.3, 80, 300, 100];
-const [EDGE, ABOVE, BELOW, GLIDE_MS] = [16, 44, 44, 260];
-const [DOTS, DOTS_AT_LEAST, NEAR, DRAGS_AFTER, TWICE_MS] = [22, 14, 160, 6, 400];
-const [TIGHT, DETAILS] = [460, 308];
-const [LANE, LANES, APART, HANDLE, NOW_FROM] = [3.6, 8, 120, 10, 0.993];
+const [NO_PRIORITY, RUNNING, FAILED, NEEDS_YOU] = [0, 1, 2, 3];
+const [COLUMN_GAP, ROW_GAP, TREE_GAP, GROUP_PADDING, MIN_GROUP_SIZE, GROUP_ASPECT] = [62, 14, 40, 12, 3, 1.5];
+const [MAX_ZOOM, MIN_ZOOM, READABLE_ZOOM, ZOOM_STEP, PAN_STEP, WHEEL_DIVISOR, PINCH_DIVISOR] = [1.5, 0.02, 0.8, 1.3, 80, 300, 100];
+const [MARGIN, MARGIN_TOP, MARGIN_BOTTOM, ANIMATION_MS] = [16, 44, 44, 260];
+const [GRID_SIZE, MIN_GRID_SIZE, RENDER_MARGIN, DRAG_THRESHOLD, DOUBLE_CLICK_MS] = [22, 14, 160, 6, 400];
+const [NARROW_WIDTH, DETAILS_WIDTH] = [460, 308];
+const [LANE_HEIGHT, MAX_LANES, LANE_GAP_DIVISOR, HANDLE_SIZE, NOW_THRESHOLD] = [3.6, 8, 120, 10, 0.993];
 const [MINUTE, HOUR, DAY] = [60_000, 3_600_000, 86_400_000];
 
 const ICONS = {
@@ -51,10 +49,10 @@ const ICONS = {
   edits: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4",
   runs: "M12 19h8M4 17l6-6-6-6",
   reads: "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2zM14 2v5a1 1 0 0 0 1 1h5M10 9H8M16 13H8M16 17H8",
-  helper: "M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM2 14h2M20 14h2M15 13v2M9 13v2",
+  subagent: "M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM2 14h2M20 14h2M15 13v2M9 13v2",
   uses: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z",
-  going: "M1.6 12a10.4 10.4 0 1 0 20.8 0a10.4 10.4 0 1 0-20.8 0",
-  waits: "M8.786 2.109A10.4 10.4 0 0 1 15.214 2.109M18.959 4.271A10.4 10.4 0 0 1 22.173 9.838M22.173 14.162A10.4 10.4 0 0 1 18.959 19.729M15.214 21.891A10.4 10.4 0 0 1 8.786 21.891M5.041 19.729A10.4 10.4 0 0 1 1.827 14.162M1.827 9.838A10.4 10.4 0 0 1 5.041 4.271",
+  running: "M1.6 12a10.4 10.4 0 1 0 20.8 0a10.4 10.4 0 1 0-20.8 0",
+  waiting: "M8.786 2.109A10.4 10.4 0 0 1 15.214 2.109M18.959 4.271A10.4 10.4 0 0 1 22.173 9.838M22.173 14.162A10.4 10.4 0 0 1 18.959 19.729M15.214 21.891A10.4 10.4 0 0 1 8.786 21.891M5.041 19.729A10.4 10.4 0 0 1 1.827 14.162M1.827 9.838A10.4 10.4 0 0 1 5.041 4.271",
   done: "M20 6 9 17l-5-5",
   stopped: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M10 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z",
   open: "M7 7h10v10M7 17 17 7",
@@ -69,19 +67,19 @@ const ICONS = {
   pr_conflicts: "M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 6h4a2 2 0 0 1 2 2v7M6 12v9M8.5 3.5l-5 5M8.5 8.5l-5-5",
   pr_queued: "M2 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 9v12M16 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 9l-3-3 3-3M12 6h5a2 2 0 0 1 2 2v7",
 };
-const SAYS: Record<Is, string> = { going: "running", asks: "needs you", failed: "failed", waits: "waiting", news: "unread", done: "done", stopped: "stopped" };
-const NEEDS_A_FIX: Pr["status"][] = ["conflicts", "checks_fail", "changes_requested", "dropped"];
-const OF_A_STEP: Record<StepKind, Kind> = { read: "reads", search: "reads", edit: "edits", run: "runs", other: "uses" };
+const STATE_LABELS: Record<BoxState, string> = { running: "running", "needs-you": "needs you", failed: "failed", waiting: "waiting", unread: "unread", done: "done", stopped: "stopped" };
+const FAILING_STATUSES: PullRequest["status"][] = ["conflicts", "checks_failed", "changes_requested", "dequeued"];
+const KIND_OF_STEP: Record<StepKind, Kind> = { read: "reads", search: "reads", edit: "edits", run: "runs", other: "uses" };
 
-const part = <Of extends HTMLElement>(id: string) => document.getElementById(id) as Of;
-const [graph, world, tools, details, time] = [part("graph"), part("world"), part("tools"), part("details"), part("time")];
-const lines = part<HTMLCanvasElement>("lines");
-const strip = time.querySelector("canvas")!;
-const label = time.querySelector("span")!;
+const byId = <Of extends HTMLElement>(id: string) => document.getElementById(id) as Of;
+const [graph, world, tools, details, time] = [byId("graph"), byId("world"), byId("tools"), byId("details"), byId("time")];
+const lines = byId<HTMLCanvasElement>("lines");
+const timelineCanvas = time.querySelector("canvas")!;
+const timelineLabel = time.querySelector("span")!;
 
-const make = (name: string, look: string, ...inside: (Node | string)[]) => {
+const make = (name: string, className: string, ...inside: (Node | string)[]) => {
   const it = document.createElement(name);
-  it.className = look;
+  it.className = className;
   it.append(...inside);
   return it;
 };
@@ -95,918 +93,939 @@ const icon = (name: keyof typeof ICONS) => {
   it.append(path);
   return it;
 };
-const button = (look: string, name: string, does: () => void, ...inside: (Node | string)[]) => {
-  const it = make("button", look, ...inside);
+const button = (className: string, name: string, onClick: () => void, ...inside: (Node | string)[]) => {
+  const it = make("button", className, ...inside);
   it.title = name;
   it.setAttribute("aria-label", name);
-  it.addEventListener("click", does);
+  it.addEventListener("click", onClick);
   return it;
 };
 
 const count = (many: number, what: string) => `${many} ${what}${many === 1 ? "" : "s"}`;
-const listed = (all: string[]) => (all.length < 2 ? (all[0] ?? "") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
-const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const nameOf = (path: string) => path.split(/[/\\]/).at(-1) || path;
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-const span = (ms: number) => {
+const joinList = (all: string[]) => (all.length < 2 ? (all[0] ?? "") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const fileName = (path: string) => path.split(/[/\\]/).at(-1) || path;
+const formatTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const formatDuration = (ms: number) => {
   if (ms < 90 * MINUTE) return count(Math.max(1, Math.floor(ms / MINUTE)), "minute");
   return ms < 2 * DAY ? count(Math.round(ms / HOUR), "hour") : count(Math.round(ms / DAY), "day");
 };
-const long = ({ from_ms, to_ms }: WorkedStep) => {
-  if (to_ms === undefined) return "now";
-  const ms = to_ms - from_ms;
+const stepDuration = ({ started_ms, ended_ms }: ActivityStep) => {
+  if (ended_ms === undefined || !hasEnded(ended_ms)) return "now";
+  const ms = ended_ms - started_ms;
   if (ms < 1000) return "";
   return ms < MINUTE ? `${Math.floor(ms / 1000)}s` : `${Math.floor(ms / MINUTE)}m`;
 };
 
-const doing = ({ kind, what, about }: Doing) => {
-  if (about) return about;
+const describeStep = ({ kind, target, description }: CurrentStep) => {
+  if (description) return description;
   if (kind === "run") return "Running a command";
-  if (kind === "other") return what;
-  return kind === "search" ? `Searching for ${what}` : `${kind === "read" ? "Reading" : "Editing"} ${nameOf(what)}`;
+  if (kind === "other") return target;
+  return kind === "search" ? `Searching for ${target}` : `${kind === "read" ? "Reading" : "Editing"} ${fileName(target)}`;
 };
-const filesOf = (it: WorkedPart) => it.files.length + (it.omitted_files ?? 0);
-const namesAPart = (it: WorkedPart) => {
-  const of = (kind: StepKind) => it.did.find((did) => did.kind === kind);
-  const some = (verb: string, many: number, one: string, what: string) => {
+const fileCount = (it: ActivityGroup) => it.files.length + it.omitted_files;
+const groupTitle = (it: ActivityGroup) => {
+  const of = (kind: StepKind) => it.step_counts.find((step) => step.kind === kind);
+  const phrase = (verb: string, amount: number, one: string, what: string) => {
     if (it.omitted_steps) return `${verb} ${what}s`;
-    return many === 1 ? `${verb} ${one}` : `${verb} ${count(many, what)}`;
+    return amount === 1 ? `${verb} ${one}` : `${verb} ${count(amount, what)}`;
   };
-  const [ran, read, searched, used] = [of("run"), of("read"), of("search"), of("other")];
+  const [ran, read, searched, other] = [of("run"), of("read"), of("search"), of("other")];
   const last = it.files.at(-1);
-  if (last) return some("Changed", filesOf(it), nameOf(last.path), "file");
-  if (ran) return ran.last?.about ?? "Ran commands";
-  if (read) return some("Read", read.many, nameOf(read.last?.what ?? ""), "file");
-  if (searched) return some("Searched for", searched.many, searched.last?.what ?? "", "thing");
-  return used?.last?.what ?? "";
+  if (last) return phrase("Changed", fileCount(it), fileName(last.path), "file");
+  if (ran) return ran.last.description ?? "Ran commands";
+  if (read) return phrase("Read", read.count, fileName(read.last.target), "file");
+  if (searched) return phrase("Searched for", searched.count, searched.last.target, "thing");
+  return other?.last.target ?? "";
 };
-const didWhat = (it: WorkedPart, isOver: boolean) => {
-  const of = (kind: StepKind) => it.did.find((did) => did.kind === kind)?.many ?? 0;
-  const files = filesOf(it);
-  const changed = files === 0 ? Math.min(of("edit"), 1) : files <= 3 && !isOver ? 0 : files;
-  const some = (verb: string, many: number, what: string) => (many ? [`${verb} ${it.omitted_steps ? `${what}s` : count(many, what)}`] : []);
-  const all = [some("read", of("read"), "file"), of("search") ? ["searched"] : [], some("changed", changed, "file"), some("ran", of("run"), "command"), some("used", of("other"), "tool")];
-  return upper(listed(all.flat()));
+const groupSummary = (it: ActivityGroup, isOver: boolean) => {
+  const amountOf = (kind: StepKind) => it.step_counts.find((step) => step.kind === kind)?.count ?? 0;
+  const files = fileCount(it);
+  const changed = files === 0 ? Math.min(amountOf("edit"), 1) : files <= 3 && !isOver ? 0 : files;
+  const phrase = (verb: string, amount: number, what: string) => (amount ? [`${verb} ${it.omitted_steps ? `${what}s` : count(amount, what)}`] : []);
+  const phrases = [phrase("read", amountOf("read"), "file"), amountOf("search") ? ["searched"] : [], phrase("changed", changed, "file"), phrase("ran", amountOf("run"), "command"), phrase("used", amountOf("other"), "tool")];
+  return capitalize(joinList(phrases.flat()));
 };
 
-const stands = (work: Work): Is => {
-  switch (work.state) {
+const currentState = (activity: ThreadActivity): BoxState => {
+  switch (activity.state) {
     case "needs_you":
-      return "asks";
+      return "needs-you";
     case "failed":
       return "failed";
     case "working":
-      return "going";
+      return "running";
     case "later":
-      return "waits";
+      return "waiting";
     case "unread":
-      return work.failed ? "failed" : "news";
+      return activity.failed ? "failed" : "unread";
     case "quiet":
-      return work.failed ? "failed" : work.stopped ? "stopped" : "done";
+      return activity.failed ? "failed" : activity.stopped ? "stopped" : "done";
   }
 };
-const isOpen = (is: Is) => is === "going" || is === "asks" || is === "waits" || is === "failed";
-const isBusy = (is: Is) => is === "going" || is === "asks";
-const isQuiet = (is: Is) => is === "done" || is === "stopped" || is === "news";
+const isOpen = (state: BoxState) => state === "running" || state === "needs-you" || state === "waiting" || state === "failed";
+const isActive = (state: BoxState) => state === "running" || state === "needs-you";
+const isQuiet = (state: BoxState) => state === "done" || state === "stopped" || state === "unread";
 
-let items: Work[] = [];
-let known = new Map<string, Work>();
+let items: ThreadActivity[] = [];
+let threadsById = new Map<string, ThreadActivity>();
 let boxes: Box[] = [];
-let places: Place[] = [];
-let groups: Place[] = [];
-let leading: Line[] = [];
+let rects: Rect[] = [];
+let groupRects: Rect[] = [];
+let edges: Edge[] = [];
 let cards = new Map<string, Card>();
-let room = { width: 0, height: 0 };
-const START: View = { x: EDGE, y: ABOVE, zoom: 1 };
-const kept = meh.kept as Kept | undefined;
-let view = kept?.view ?? START;
-let keeps = kept?.keeps ?? "runs";
-let picked = kept?.picked;
-let only = kept?.only ?? false;
-let at = kept?.at;
-let glide: { from: View; to: View; began: number } | undefined;
+let canvasSize = { width: 0, height: 0 };
+const INITIAL_VIEW: View = { x: MARGIN, y: MARGIN_TOP, zoom: 1 };
+const savedState = meh.state as SavedState | undefined;
+let view = savedState?.view ?? INITIAL_VIEW;
+let follow = savedState?.follow ?? "running";
+let selected = savedState?.selected;
+let activeOnly = savedState?.activeOnly ?? false;
+let selectedTime = savedState?.time;
+let animation: { from: View; to: View; startedAt: number } | undefined;
 
-const isThen = (from: number) => at === undefined || from <= at;
-const isOverBy = (to: number | undefined) => to !== undefined && (at === undefined || to <= at);
+const hasStarted = (from: number) => selectedTime === undefined || from <= selectedTime;
+const hasEnded = (to: number | undefined) => to !== undefined && (selectedTime === undefined || to <= selectedTime);
 
-const isAt = (work: Work): Is => {
-  const now = stands(work);
-  if (at === undefined) return now;
-  if (!work.spans.length) return isOverBy(work.to_ms) ? now : "going";
-  const then = work.spans.find((it) => it.from_ms <= at! && (it.to_ms === undefined || at! < it.to_ms));
-  if (then) return then.is === "asking" ? "asks" : "going";
-  return work.spans.some((it) => it.from_ms > at!) ? "waits" : now;
+const stateAt = (activity: ThreadActivity): BoxState => {
+  const current = currentState(activity);
+  if (selectedTime === undefined) return current;
+  if (!activity.intervals.length) return hasEnded(activity.ended_ms) ? current : "running";
+  const interval = activity.intervals.find((it) => it.started_ms <= selectedTime! && (it.ended_ms === undefined || selectedTime! < it.ended_ms));
+  if (interval) return interval.state === "asking" ? "needs-you" : "running";
+  return activity.intervals.some((it) => it.started_ms > selectedTime!) ? "waiting" : current;
 };
 
-const waitsFor = ({ waits, until_ms }: Work) => {
-  for (const it of waits) {
-    if (it.for === "checks") return "Waits for its checks";
-    if (it.for === "review") return "Waits for a review";
-    if (it.for === "other") return `Waits for ${it.text}`;
-    if (it.for !== "threads") continue;
-    const titles = it.threads.map((thread) => known.get(thread)?.title ?? "another thread");
+const waitingText = ({ waiting_on, resumes_ms }: ThreadActivity) => {
+  for (const it of waiting_on) {
+    if (it.kind === "checks") return "Waits for its checks";
+    if (it.kind === "review") return "Waits for a review";
+    if (it.kind === "other") return `Waits for ${it.text}`;
+    if (it.kind !== "threads") continue;
+    const titles = it.threads.map((thread) => threadsById.get(thread)?.title ?? "another thread");
     if (!titles.length) return "Waits for other threads";
-    return `Waits for ${titles.length <= 3 ? listed(titles) : `${titles.slice(0, 2).join(", ")} and ${titles.length - 2} more`}`;
+    return `Waits for ${titles.length <= 3 ? joinList(titles) : `${titles.slice(0, 2).join(", ")} and ${titles.length - 2} more`}`;
   }
-  if (until_ms !== undefined) return `Until ${clock(until_ms)}`;
-  return waits[0]?.for === "place" ? "Queued" : waits.length ? "Paused" : "";
+  if (resumes_ms !== undefined) return `Until ${formatTime(resumes_ms)}`;
+  return waiting_on[0]?.kind === "queue" ? "Queued" : waiting_on.length ? "Paused" : "";
 };
-const says = (work: Work, is: Is) => {
-  if (at !== undefined) return "";
-  if (work.away) return "Offline";
-  if (is === "asks") return work.sign_in_to ? `Sign in to ${work.sign_in_to}` : "";
-  if (is === "failed") return work.problem ?? "";
-  if (is === "waits") return waitsFor(work);
-  return is === "going" ? (work.parts.at(-1)?.title ?? "") : "";
+const detailText = (activity: ThreadActivity, state: BoxState) => {
+  if (selectedTime !== undefined) return "";
+  if (activity.offline) return "Offline";
+  if (state === "needs-you") {
+    if (activity.sign_in_to) return `Sign in to ${activity.sign_in_to}`;
+    return activity.needs === "message" ? "Needs a message" : "";
+  }
+  if (state === "failed") return activity.problem ?? "";
+  if (state === "waiting") return waitingText(activity);
+  return state === "running" ? (activity.groups.at(-1)?.title ?? "") : "";
 };
-const linkOf = (prs: Pr[], more = 0) => (prs.length + more > 1 ? `${prs.length + more}` : "");
+const countLabel = (all: PullRequest[], omitted: number) => (all.length + omitted > 1 ? `${all.length + omitted}` : "");
 
-const ofAThread = (work: Work, above: number): Box => {
-  const is = isAt(work);
-  const isNow = at === undefined;
+const threadBox = (activity: ThreadActivity, parent: number): Box => {
+  const state = stateAt(activity);
+  const isNow = selectedTime === undefined;
   return {
-    id: work.thread,
-    above,
-    thread: work.thread,
+    id: activity.thread,
+    parent,
+    thread: activity.thread,
     kind: "thread",
-    is,
-    leads: NOWHERE!,
-    title: work.title,
-    detail: says(work, is),
-    body: isNow && (is === "done" || is === "news") ? (work.answer ?? "") : "",
+    state,
+    priority: NO_PRIORITY!,
+    title: activity.title,
+    detail: detailText(activity, state),
+    body: isNow && (state === "done" || state === "unread") ? (activity.answer ?? "") : "",
     files: [],
-    prs: isNow ? work.pull_requests : [],
-    pr: linkOf(work.pull_requests, work.omitted_pull_requests),
-    from: work.from_ms,
-    ...(isNow && work.needs === "answer" && work.question && { question: work.question }),
-    ...(isNow && isOpen(is) && work.plan && { plan: work.plan }),
-    ...(work.to_ms !== undefined && { to: work.to_ms }),
+    pullRequests: isNow ? activity.pull_requests : [],
+    pullRequestCount: countLabel(activity.pull_requests, activity.omitted_pull_requests),
+    startedAt: activity.started_ms,
+    ...(isNow && activity.needs === "answer" && activity.question && { question: activity.question }),
+    ...(isNow && isOpen(state) && activity.plan && { plan: activity.plan }),
+    ...(activity.ended_ms !== undefined && { endedAt: activity.ended_ms }),
   };
 };
-const ofAPart = (work: Work, its: WorkedPart, above: number, thread: Is): Box => {
-  const has = (kind: StepKind) => its.did.some((did) => did.kind === kind);
-  const goes = its.state === "going" || !isOverBy(its.to_ms);
-  const is: Is = goes ? (thread === "asks" ? "waits" : thread === "going" ? "going" : "stopped") : thread === "failed" && its.state === "failed" ? "failed" : "done";
-  const kind: Kind = its.files.length || has("edit") ? "edits" : has("run") ? "runs" : has("read") || has("search") || its.helpers.length ? "reads" : "uses";
-  const now = is === "going" && at === undefined && its.now ? doing(its.now) : "";
-  const did = is === "going" && at !== undefined ? "" : didWhat(its, isQuiet(is));
-  const name = its.title ?? namesAPart(its);
-  const title = name || now || "Started a helper";
+const groupBox = (activity: ThreadActivity, group: ActivityGroup, parent: number, threadState: BoxState): Box => {
+  const has = (kind: StepKind) => group.step_counts.some((step) => step.kind === kind);
+  const isUnfinished = group.state === "running" || !hasEnded(group.ended_ms);
+  const state: BoxState = isUnfinished ? (threadState === "needs-you" ? "waiting" : threadState === "running" ? "running" : "stopped") : threadState === "failed" && group.state === "failed" ? "failed" : "done";
+  const kind: Kind = group.files.length || has("edit") ? "edits" : has("run") ? "runs" : has("read") || has("search") || group.subagents.length ? "reads" : "uses";
+  const step = state === "running" && selectedTime === undefined && group.current_step ? describeStep(group.current_step) : "";
+  const summary = state === "running" && selectedTime !== undefined ? "" : groupSummary(group, isQuiet(state));
+  const isToday = selectedTime === undefined || !isUnfinished;
+  const name = group.title ?? groupTitle(group);
+  const title = name || step || "Started a helper";
   return {
-    id: `${work.thread}/${its.id}`,
-    above,
-    thread: work.thread,
+    id: `${activity.thread}/${group.id}`,
+    parent,
+    thread: activity.thread,
     kind,
-    is,
-    leads: NOWHERE!,
+    state,
+    priority: NO_PRIORITY!,
     title,
-    detail: now && now !== title ? now : did,
-    body: its.result ?? "",
-    files: its.files,
-    prs: [],
-    pr: "",
-    from: its.from_ms,
-    ...(its.to_ms !== undefined && { to: its.to_ms }),
+    detail: step && step !== title ? step : summary,
+    body: isToday ? (group.result ?? "") : "",
+    files: isToday ? group.files : [],
+    pullRequests: [],
+    pullRequestCount: "",
+    startedAt: group.started_ms,
+    ...(group.ended_ms !== undefined && { endedAt: group.ended_ms }),
   };
 };
-const ofAHelper = (work: Work, its: WorkedHelper, above: number, part: Is): Box => {
-  const goes = its.state === "going" || !isOverBy(its.to_ms);
-  const is: Is = goes ? (part === "going" || part === "waits" ? "going" : "stopped") : its.state === "failed" ? "failed" : "done";
+const subagentBox = (activity: ThreadActivity, subagent: Subagent, parent: number, groupState: BoxState): Box => {
+  const isUnfinished = subagent.state === "running" || !hasEnded(subagent.ended_ms);
+  const state: BoxState = isUnfinished ? (groupState === "running" || groupState === "waiting" ? "running" : "stopped") : subagent.state === "failed" ? "failed" : "done";
   return {
-    id: `${work.thread}/${its.id}`,
-    above,
-    thread: work.thread,
-    kind: "helper",
-    is,
-    leads: NOWHERE!,
-    title: its.title || "Helper",
-    detail: is === "going" && its.now ? doing(its.now) : "Helper",
-    body: its.result ?? "",
+    id: `${activity.thread}/${subagent.id}`,
+    parent,
+    thread: activity.thread,
+    kind: "subagent",
+    state,
+    priority: NO_PRIORITY!,
+    title: subagent.title || "Helper",
+    detail: state === "running" && selectedTime === undefined && subagent.current_step ? describeStep(subagent.current_step) : "Helper",
+    body: selectedTime === undefined || !isUnfinished ? (subagent.result ?? "") : "",
     files: [],
-    prs: [],
-    pr: "",
-    from: its.from_ms,
-    ...(its.to_ms !== undefined && { to: its.to_ms }),
+    pullRequests: [],
+    pullRequestCount: "",
+    startedAt: subagent.started_ms,
+    ...(subagent.ended_ms !== undefined && { endedAt: subagent.ended_ms }),
   };
 };
 
-const grown = () => {
+const createBoxes = () => {
   const all: Box[] = [];
-  const below = new Map<string, Work[]>();
-  const tops: Work[] = [];
-  const above = (it: Work) => known.get(it.below ?? "");
-  const isInACircle = (it: Work) => {
-    let up = above(it);
-    for (let left = items.length; up && left; left -= 1, up = above(up)) if (up === it) return true;
+  const children = new Map<string, ThreadActivity[]>();
+  const roots: ThreadActivity[] = [];
+  const parentOf = (it: ThreadActivity) => threadsById.get(it.parent ?? "");
+  const isInCycle = (it: ThreadActivity) => {
+    let ancestor = parentOf(it);
+    for (let left = items.length; ancestor && left; left -= 1, ancestor = parentOf(ancestor)) if (ancestor === it) return true;
     return false;
   };
   for (const it of items) {
-    const its = above(it);
-    if (its && !isInACircle(it)) below.set(its.thread, [...(below.get(its.thread) ?? []), it]);
-    else tops.push(it);
+    const its = parentOf(it);
+    if (its && !isInCycle(it)) children.set(its.thread, [...(children.get(its.thread) ?? []), it]);
+    else roots.push(it);
   }
-  const takesIn = (work: Work, above: number) => {
-    if (!isThen(work.from_ms)) return;
-    const own = all.length;
-    const box = ofAThread(work, above);
+  const addThread = (activity: ThreadActivity, parent: number) => {
+    if (!hasStarted(activity.started_ms)) return;
+    const index = all.length;
+    const box = threadBox(activity, parent);
     all.push(box);
-    const steps = work.parts
-      .filter((it) => isThen(it.from_ms))
+    const steps = activity.groups
+      .filter((it) => hasStarted(it.started_ms))
       .flatMap((it) => {
-        const its = ofAPart(work, it, own, box.is);
-        return [its, ...it.helpers.filter((it) => isThen(it.from_ms)).map((it) => ofAHelper(work, it, own, its.is))];
+        const its = groupBox(activity, it, index, box.state);
+        return [its, ...it.subagents.filter((it) => hasStarted(it.started_ms)).map((it) => subagentBox(activity, it, index, its.state))];
       })
-      .sort((one, other) => one.from - other.from);
-    const threads = (below.get(work.thread) ?? []).toSorted((one, other) => one.from_ms - other.from_ms);
+      .sort((one, other) => one.startedAt - other.startedAt);
+    const threads = (children.get(activity.thread) ?? []).toSorted((one, other) => one.started_ms - other.started_ms);
     for (const it of threads) {
-      while (steps[0] && steps[0].from <= it.from_ms) all.push(steps.shift()!);
-      takesIn(it, own);
+      while (steps[0] && steps[0].startedAt <= it.started_ms) all.push(steps.shift()!);
+      addThread(it, index);
     }
     all.push(...steps);
   };
-  for (const it of tops) takesIn(it, -1);
+  for (const it of roots) addThread(it, -1);
   return all;
 };
 
-const shown = (all: Box[]) => {
-  const busy = all.map((it) => isBusy(it.is));
+const prioritize = (all: Box[]) => {
+  const isBusy = all.map((it) => isActive(it.state));
   for (let index = all.length - 1; index >= 0; index -= 1) {
     const it = all[index]!;
-    const own = it.is === "asks" ? TO_YOU! : it.is === "failed" ? TO_A_FAILURE! : it.is === "going" ? TO_WORK! : NOWHERE!;
-    it.leads = Math.max(it.leads, own);
-    const above = all[it.above];
-    if (!above) continue;
-    above.leads = Math.max(above.leads, it.leads);
-    if (busy[index]) busy[it.above] = true;
+    const own = it.state === "needs-you" ? NEEDS_YOU! : it.state === "failed" ? FAILED! : it.state === "running" ? RUNNING! : NO_PRIORITY!;
+    it.priority = Math.max(it.priority, own);
+    const parent = all[it.parent];
+    if (!parent) continue;
+    parent.priority = Math.max(parent.priority, it.priority);
+    if (isBusy[index]) isBusy[it.parent] = true;
   }
-  if (!only) return all;
-  const places = new Map<number, number>();
-  const those = all.filter((_, index) => busy[index] && places.set(index, places.size));
-  for (const it of those) it.above = places.get(it.above) ?? -1;
-  return those;
+  if (!activeOnly) return all;
+  const newIndexes = new Map<number, number>();
+  const active = all.filter((_, index) => isBusy[index] && newIndexes.set(index, newIndexes.size));
+  for (const it of active) it.parent = newIndexes.get(it.parent) ?? -1;
+  return active;
 };
 
-const family = (width = 0, height = 0): Family => ({ width, height, middle: 0, cards: [], groups: [], lines: [] });
-const takesIn = (all: Family, other: Family, left: number, top: number) => {
-  const moved = (it: Place) => ({ ...it, left: it.left + left, top: it.top + top });
-  for (const [index, place] of other.cards) all.cards.push([index, moved(place)]);
-  for (const group of other.groups) all.groups.push(moved(group));
-  for (const line of other.lines) all.lines.push({ ...line, x: line.x + left, y: line.y + top });
-  all.width = Math.max(all.width, left + other.width);
-  all.height = Math.max(all.height, top + other.height);
+const emptyLayout = (width = 0, height = 0): Layout => ({ width, height, centerY: 0, rects: [], groups: [], edges: [] });
+const mergeLayout = (target: Layout, source: Layout, left: number, top: number) => {
+  const moved = (it: Rect) => ({ ...it, left: it.left + left, top: it.top + top });
+  for (const [index, rect] of source.rects) target.rects.push([index, moved(rect)]);
+  for (const group of source.groups) target.groups.push(moved(group));
+  for (const edge of source.edges) target.edges.push({ ...edge, x: edge.x + left, y: edge.y + top });
+  target.width = Math.max(target.width, left + source.width);
+  target.height = Math.max(target.height, top + source.height);
 };
-const sideBySide = (all: Family[]) => {
-  const wide = Math.max(...all.map((it) => it.width)) + BETWEEN!;
-  const taken = all.reduce((sum, it) => sum + wide * (it.height + BETWEEN!), 0);
-  const columns = Math.min(all.length, Math.max(1, Math.round(Math.sqrt(taken * WIDER_THAN_TALL!) / wide)));
-  const bottoms = Array<number>(columns).fill(AROUND!);
-  const group = family();
-  for (const it of all) {
+const gridLayout = (layouts: Layout[]) => {
+  const columnWidth = Math.max(...layouts.map((it) => it.width)) + ROW_GAP!;
+  const area = layouts.reduce((sum, it) => sum + columnWidth * (it.height + ROW_GAP!), 0);
+  const columns = Math.min(layouts.length, Math.max(1, Math.round(Math.sqrt(area * GROUP_ASPECT!) / columnWidth)));
+  const bottoms = Array<number>(columns).fill(GROUP_PADDING!);
+  const group = emptyLayout();
+  for (const it of layouts) {
     const column = bottoms.indexOf(Math.min(...bottoms));
     const top = bottoms[column]!;
-    takesIn(group, it, AROUND! + column * wide, top);
-    bottoms[column] = top + it.height + BETWEEN!;
+    mergeLayout(group, it, GROUP_PADDING! + column * columnWidth, top);
+    bottoms[column] = top + it.height + ROW_GAP!;
   }
-  group.width += AROUND!;
-  group.height += AROUND!;
-  group.middle = group.height / 2;
+  group.width += GROUP_PADDING!;
+  group.height += GROUP_PADDING!;
+  group.centerY = group.height / 2;
   group.groups.unshift({ left: 0, top: 0, width: group.width, height: group.height });
   return group;
 };
-const arrange = () => {
-  const below: number[][] = boxes.map(() => []);
-  const tops: number[] = [];
-  boxes.forEach(({ above }, index) => (below[above] ?? tops).push(index));
-  const isAside = (index: number) => boxes[index]!.leads === NOWHERE;
-  const familyOf = (index: number): Family => {
+const computeLayout = () => {
+  const children: number[][] = boxes.map(() => []);
+  const roots: number[] = [];
+  boxes.forEach(({ parent }, index) => (children[parent] ?? roots).push(index));
+  const isIdle = (index: number) => boxes[index]!.priority === NO_PRIORITY;
+  const layoutOf = (index: number): Layout => {
     const { width, height } = cards.get(boxes[index]!.id)!;
-    const putsTogether = boxes[index]!.above < 0 || !isAside(index);
+    const canGroup = boxes[index]!.parent < 0 || !isIdle(index);
     const runs: number[][] = [];
-    for (const it of below[index]!) {
+    for (const it of children[index]!) {
       const last = runs.at(-1);
-      if (last && isAside(last[0]!) && isAside(it)) last.push(it);
+      if (last && isIdle(last[0]!) && isIdle(it)) last.push(it);
       else runs.push([it]);
     }
-    const beside = family();
+    const childLayout = emptyLayout();
     const ends: [number, number][] = [];
     let top = 0;
     for (const run of runs) {
-      const each = run.map(familyOf);
-      for (const it of putsTogether && isAside(run[0]!) && run.length >= A_GROUP! ? [sideBySide(each)] : each) {
-        ends.push([boxes[run[0]!]!.leads, top + it.middle]);
-        takesIn(beside, it, 0, top);
-        top += it.height + BETWEEN!;
+      const each = run.map(layoutOf);
+      for (const it of canGroup && isIdle(run[0]!) && run.length >= MIN_GROUP_SIZE! ? [gridLayout(each)] : each) {
+        ends.push([boxes[run[0]!]!.priority, top + it.centerY]);
+        mergeLayout(childLayout, it, 0, top);
+        top += it.height + ROW_GAP!;
       }
     }
-    const leads = ends.some(([leads]) => leads !== NOWHERE);
-    const those = ends.filter(([its]) => !leads || its !== NOWHERE).map(([, end]) => end);
-    const halfway = those.length ? (those[0]! + those.at(-1)!) / 2 : 0;
-    const middle = Math.max(halfway, height / 2);
-    for (const [leads, end] of ends) beside.lines.push({ from: index, x: 0, y: end, leads });
-    const whole = family(width, middle + height / 2);
-    whole.middle = middle;
-    whole.cards.push([index, { left: 0, top: middle - height / 2, width, height }]);
-    if (ends.length) takesIn(whole, beside, width + BESIDE!, middle - halfway);
-    return whole;
+    const hasPriority = ends.some(([priority]) => priority !== NO_PRIORITY);
+    const relevant = ends.filter(([its]) => !hasPriority || its !== NO_PRIORITY).map(([, end]) => end);
+    const childCenter = relevant.length ? (relevant[0]! + relevant.at(-1)!) / 2 : 0;
+    const centerY = Math.max(childCenter, height / 2);
+    for (const [priority, end] of ends) childLayout.edges.push({ from: index, x: 0, y: end, priority });
+    const layout = emptyLayout(width, centerY + height / 2);
+    layout.centerY = centerY;
+    layout.rects.push([index, { left: 0, top: centerY - height / 2, width, height }]);
+    if (ends.length) mergeLayout(layout, childLayout, width + COLUMN_GAP!, centerY - childCenter);
+    return layout;
   };
-  const all = family();
+  const all = emptyLayout();
   let top = 0;
-  for (const it of tops) {
-    const its = familyOf(it);
-    takesIn(all, its, 0, top);
-    top += its.height + BETWEEN_FAMILIES!;
+  for (const it of roots) {
+    const its = layoutOf(it);
+    mergeLayout(all, its, 0, top);
+    top += its.height + TREE_GAP!;
   }
-  places = [];
-  for (const [index, place] of all.cards) places[index] = place;
-  groups = all.groups;
-  leading = all.lines.sort((one, other) => one.leads - other.leads);
+  rects = [];
+  for (const [index, rect] of all.rects) rects[index] = rect;
+  groupRects = all.groups;
+  edges = all.edges.sort((one, other) => one.priority - other.priority);
 };
 
-const mark = (is: Is) => make("span", `mark ${is}`, is === "going" || is === "waits" || is === "done" || is === "stopped" ? icon(is) : make("span", "dot"));
-const tile = (kind: Kind) => make("span", `tile ${kind}`, icon(kind));
-const amount = (look: string, sign: string, many: number) => (many > 0 ? [make("b", look, `${sign}${many}`)] : []);
-const file = ({ path, added, removed }: Change, isWhole = false) => {
-  const it = make("div", "file", make("span", "", isWhole ? path : nameOf(path)), ...amount("added", "+", added), ...amount("removed", "−", removed));
-  it.title = path;
-  return it;
+const stateIcon = (state: BoxState) => make("span", `mark ${state}`, state === "running" || state === "waiting" || state === "done" || state === "stopped" ? icon(state) : make("span", "dot"));
+const kindIcon = (kind: Kind) => make("span", `tile ${kind}`, icon(kind));
+const changeCount = (className: string, sign: string, amount: number) => (amount > 0 ? [make("b", className, `${sign}${amount}`)] : []);
+const fileRow = ({ path, added, removed }: Change, showPath = false) => {
+  const row = make("div", "file", make("span", "", showPath ? path : fileName(path)), ...changeCount("added", "+", added), ...changeCount("removed", "−", removed));
+  row.title = path;
+  return row;
 };
-const planBar = ({ done, doing, of }: NonNullable<Work["plan"]>) =>
-  make("div", "plan", ...Array.from({ length: of }, (_, index) => make("i", index < done ? "done" : index < done + doing ? "doing" : "")));
-const choicesOf = (choices: string[]) => (choices.length ? [make("div", "choices", choices.join(" · "))] : []);
-const isDraft = ({ state, status }: Pr) => state === "draft" && status !== "conflicts";
-const pullRequests = (prs: Pr[], many: string) => {
-  const first = prs[0];
+const planBar = ({ done, in_progress, total }: NonNullable<ThreadActivity["plan"]>) =>
+  make("div", "plan", ...Array.from({ length: total }, (_, index) => make("i", index < done ? "done" : index < done + in_progress ? "in-progress" : "")));
+const choiceList = (choices: string[]) => (choices.length ? [make("div", "choices", choices.join(" · "))] : []);
+const isDraft = ({ state, status }: PullRequest) => state === "draft" && status !== "conflicts";
+const pullRequestBadge = (all: PullRequest[], amount: string) => {
+  const first = all[0];
   if (!first) return [];
-  const isFixed = !prs.some((it) => NEEDS_A_FIX.includes(it.status));
-  const status = !many ? first.status : !isFixed ? "checks_fail" : first.state === "merged" ? "merged" : "open";
-  const name = !many && isDraft(first) ? "pr_draft" : status === "merged" || status === "closed" || status === "conflicts" ? (`pr_${status}` as const) : status === "queued" || status === "merges_itself" ? "pr_queued" : "pr";
-  const tone = NEEDS_A_FIX.includes(status) ? "failed" : status === "merged" ? "magenta" : status === "queued" ? "needs-you" : ["ready", "behind", "merges_itself"].includes(status) ? "green" : "quiet";
-  const it = make("span", "pr", icon(name), many);
-  it.style.setProperty("--tone", `var(--meh-${tone})`);
-  return [it];
+  const isPassing = !all.some((it) => FAILING_STATUSES.includes(it.status));
+  const status = !amount ? first.status : !isPassing ? "checks_failed" : first.state === "merged" ? "merged" : "open";
+  const name = !amount && isDraft(first) ? "pr_draft" : status === "merged" || status === "closed" || status === "conflicts" ? (`pr_${status}` as const) : status === "queued" || status === "auto_merge" ? "pr_queued" : "pr";
+  const tone = FAILING_STATUSES.includes(status) ? "failed" : status === "merged" ? "magenta" : status === "queued" ? "needs-you" : ["ready", "behind", "auto_merge"].includes(status) ? "green" : "quiet";
+  const badge = make("span", "pr", icon(name), amount);
+  badge.style.setProperty("--tone", `var(--meh-${tone})`);
+  return [badge];
 };
-const lineOf = (it: Box) => (isQuiet(it.is) && it.body ? it.body : it.detail);
-const aloud = (it: Box) => [it.title, SAYS[it.is], it.question?.text ?? it.detail].filter(Boolean).join(", ");
+const subtitleOf = (it: Box) => (isQuiet(it.state) && it.body ? it.body : it.detail);
+const accessibleLabel = (it: Box) => [it.title, STATE_LABELS[it.state], it.question?.text ?? it.detail].filter(Boolean).join(", ");
 
-const draw = (it: Box) => {
-  const says = it.question ? "" : lineOf(it);
-  const names = make("span", "names", make("span", "title", it.title), ...(says ? [make("span", "detail", says)] : []));
-  const card = make("button", `box ${it.kind === "thread" ? "is-thread" : ""} ${isQuiet(it.is) ? "is-quiet" : ""} ${it.question ? "asks" : ""}`, make("span", "head", tile(it.kind), names, ...pullRequests(it.prs, it.pr), mark(it.is)));
-  if (it.question) card.append(make("span", "question", it.question.text), ...choicesOf(it.question.choices));
-  else if (!isQuiet(it.is) && (it.files.length || it.body)) {
-    const files = it.files.toReversed().map((its) => file(its));
+const renderBox = (it: Box) => {
+  const subtitle = it.question ? "" : subtitleOf(it);
+  const names = make("span", "names", make("span", "title", it.title), ...(subtitle ? [make("span", "detail", subtitle)] : []));
+  const card = make("button", `box ${it.kind === "thread" ? "is-thread" : ""} ${isQuiet(it.state) ? "is-quiet" : ""} ${it.question ? "needs-you" : ""}`, make("span", "head", kindIcon(it.kind), names, ...pullRequestBadge(it.pullRequests, it.pullRequestCount), stateIcon(it.state)));
+  if (it.question) card.append(make("span", "question", it.question.text), ...choiceList(it.question.choices));
+  else if (!isQuiet(it.state) && (it.files.length || it.body)) {
+    const files = it.files.toReversed().map((its) => fileRow(its));
     card.append(make("div", "well", ...files, ...(it.body ? [make("span", "body", it.body)] : [])));
   }
   if (it.plan) card.append(planBar(it.plan));
-  card.setAttribute("aria-label", aloud(it));
+  card.setAttribute("aria-label", accessibleLabel(it));
   card.dataset["id"] = it.id;
   return card;
 };
 
-const measures = () => {
-  const now = new Map<string, Card>();
-  const fresh: Card[] = [];
+const measureBoxes = () => {
+  const current = new Map<string, Card>();
+  const added: Card[] = [];
   for (const it of boxes) {
-    const { above: _, leads: __, from: ___, to: ____, ...looks } = it;
-    const of = JSON.stringify(looks);
-    const before = cards.get(it.id);
-    const card = before?.of === of ? before : { of, element: draw(it), width: 0, height: 0 };
-    if (card !== before) fresh.push(card);
-    now.set(it.id, card);
+    const { parent: _, priority: __, startedAt: ___, endedAt: ____, ...content } = it;
+    const key = JSON.stringify(content);
+    const previous = cards.get(it.id);
+    const card = previous?.key === key ? previous : { key, element: renderBox(it), width: 0, height: 0 };
+    if (card !== previous) added.push(card);
+    current.set(it.id, card);
   }
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset["id"] : undefined;
-  const aside = make("div", "");
-  aside.style.cssText = "position: absolute; visibility: hidden";
-  aside.append(...fresh.map((it) => it.element));
-  world.append(aside);
-  for (const it of fresh) [it.width, it.height] = [it.element.offsetWidth, it.element.offsetHeight];
-  aside.remove();
-  for (const [id, it] of cards) if (now.get(id) !== it) it.element.remove();
-  cards = now;
+  const measuring = make("div", "");
+  measuring.style.cssText = "position: absolute; visibility: hidden";
+  measuring.append(...added.map((it) => it.element));
+  world.append(measuring);
+  for (const it of added) [it.width, it.height] = [it.element.offsetWidth, it.element.offsetHeight];
+  measuring.remove();
+  for (const [id, it] of cards) if (current.get(id) !== it) it.element.remove();
+  cards = current;
   return focused;
 };
 
-const middleOf = (it: Place) => it.top + it.height / 2;
-const around = (all: Place[]): Place => {
+const centerYOf = (it: Rect) => it.top + it.height / 2;
+const boundingRect = (all: Rect[]): Rect => {
   const left = Math.min(...all.map((it) => it.left));
   const top = Math.min(...all.map((it) => it.top));
   return { left, top, width: Math.max(...all.map((it) => it.left + it.width)) - left, height: Math.max(...all.map((it) => it.top + it.height)) - top };
 };
-const within = (value: number, least: number, most: number) => Math.min(most, Math.max(least, value));
-const fits = (all: Place, least: number): View => {
-  const wide = room.width - 2 * EDGE!;
-  const tall = room.height - ABOVE! - BELOW!;
-  const zoom = within(Math.min(wide / Math.max(1, all.width), tall / Math.max(1, all.height)), least, 1);
-  return { x: EDGE! + wide / 2 - (all.left + all.width / 2) * zoom, y: ABOVE! + tall / 2 - middleOf(all) * zoom, zoom };
+const clamp = (value: number, least: number, most: number) => Math.min(most, Math.max(least, value));
+const fitView = (all: Rect, minZoom: number): View => {
+  const wide = canvasSize.width - 2 * MARGIN!;
+  const tall = canvasSize.height - MARGIN_TOP! - MARGIN_BOTTOM!;
+  const zoom = clamp(Math.min(wide / Math.max(1, all.width), tall / Math.max(1, all.height)), minZoom, 1);
+  return { x: MARGIN! + wide / 2 - (all.left + all.width / 2) * zoom, y: MARGIN_TOP! + tall / 2 - centerYOf(all) * zoom, zoom };
 };
-const zoomed = (from: View, by: number, { x, y }: Point): View => {
-  const zoom = within(from.zoom * by, FARTHEST!, NEAREST!);
+const zoomView = (from: View, by: number, { x, y }: Point): View => {
+  const zoom = clamp(from.zoom * by, MIN_ZOOM!, MAX_ZOOM!);
   const its = zoom / from.zoom;
   return { x: x - (x - from.x) * its, y: y - (y - from.y) * its, zoom };
 };
 
-const waysToWhatRuns = () => {
-  const those = (is: (it: Box, index: number) => boolean) => boxes.flatMap((it, index) => (is(it, index) ? [index] : []));
-  const goesBelow = new Set(boxes.filter((it) => it.is === "going").map((it) => it.above));
-  const asks = boxes.findIndex((it) => it.is === "asks");
-  const going = those((it, index) => it.is === "going" && !goesBelow.has(index));
-  const newest = asks >= 0 ? asks : going.length ? going.reduce((one, other) => (boxes[other]!.from >= boxes[one]!.from ? other : one)) : boxes.length - 1;
+const focusCandidates = () => {
+  const indexesOf = (is: (it: Box, index: number) => boolean) => boxes.flatMap((it, index) => (is(it, index) ? [index] : []));
+  const parentsOfRunning = new Set(boxes.filter((it) => it.state === "running").map((it) => it.parent));
+  const needsYou = boxes.findIndex((it) => it.state === "needs-you");
+  const running = indexesOf((it, index) => it.state === "running" && !parentsOfRunning.has(index));
+  const newest = needsYou >= 0 ? needsYou : running.length ? running.reduce((one, other) => (boxes[other]!.startedAt >= boxes[one]!.startedAt ? other : one)) : boxes.length - 1;
   const last = boxes[newest]!;
-  const agent = last.kind === "thread" ? newest : last.above;
-  const its = (it: Box, index: number) => index === agent || it.above === agent;
+  const threadIndex = last.kind === "thread" ? newest : last.parent;
+  const isRelated = (it: Box, index: number) => index === threadIndex || it.parent === threadIndex;
   return [
-    those(() => true),
-    those((it) => it.above < 0 || isOpen(it.is)),
-    those((it) => it.above >= 0 && isOpen(it.is)),
-    those(its),
-    those((it, index) => its(it, index) && isOpen(it.is)),
+    indexesOf(() => true),
+    indexesOf((it) => it.parent < 0 || isOpen(it.state)),
+    indexesOf((it) => it.parent >= 0 && isOpen(it.state)),
+    indexesOf(isRelated),
+    indexesOf((it, index) => isRelated(it, index) && isOpen(it.state)),
     [newest],
   ];
 };
 
-const saves = () => meh.keep({ view, keeps, ...(picked && { picked }), ...(only && { only }), ...(at !== undefined && { at }) });
-const isStill = matchMedia("(prefers-reduced-motion: reduce)");
-const movesTo = (to: View) => {
-  if (view === START || isStill.matches) {
-    [view, glide] = [to, undefined];
-  } else glide = { from: view, to, began: performance.now() };
-  shows();
+const saveState = () => meh.set_state({ view, follow, ...(selected && { selected }), ...(activeOnly && { activeOnly }), ...(selectedTime !== undefined && { time: selectedTime }) });
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const animateTo = (to: View) => {
+  if (view === INITIAL_VIEW || reducedMotion.matches) {
+    [view, animation] = [to, undefined];
+  } else animation = { from: view, to, startedAt: performance.now() };
+  requestRender();
 };
-const goesToWhatRuns = () => {
-  if (!boxes.length || !room.width) return;
-  const ways = waysToWhatRuns().filter((those) => those.length);
-  const all = ways.map((those) => around(those.map((index) => places[index]!)));
-  const its = all.find((it) => fits(it, FARTHEST!).zoom >= READABLE!) ?? all.at(-1)!;
-  const to = fits(its, READABLE!);
-  const last = places[ways.at(-1)![0]!]!;
-  to.x -= Math.max(0, (last.left + last.width) * to.zoom + to.x - (room.width - EDGE!));
-  movesTo(to);
+const focusRunning = () => {
+  if (!boxes.length || !canvasSize.width) return;
+  const candidates = focusCandidates().filter((indexes) => indexes.length);
+  const all = candidates.map((indexes) => boundingRect(indexes.map((index) => rects[index]!)));
+  const target = all.find((it) => fitView(it, MIN_ZOOM!).zoom >= READABLE_ZOOM!) ?? all.at(-1)!;
+  const to = fitView(target, READABLE_ZOOM!);
+  const last = rects[candidates.at(-1)![0]!]!;
+  to.x -= Math.max(0, (last.left + last.width) * to.zoom + to.x - (canvasSize.width - MARGIN!));
+  animateTo(to);
 };
-const seesItAll = () => {
-  if (boxes.length && room.width) movesTo(fits(around(places), FARTHEST!));
+const fitAll = () => {
+  if (boxes.length && canvasSize.width) animateTo(fitView(boundingRect(rects), MIN_ZOOM!));
 };
 
-type Anchor = { id: string; at: Point } | undefined;
-const onScreen = ({ x, y }: Point): Point => ({ x: x * view.zoom + view.x, y: y * view.zoom + view.y });
-const anchor = (): Anchor => {
-  const where = boxes.map(({ id }, index) => ({ id, at: onScreen({ x: places[index]!.left, y: middleOf(places[index]!) }) }));
-  const far = ({ at }: { at: Point }) => Math.hypot(at.x - room.width / 2, at.y - room.height / 2);
-  return where.find((it) => it.id === picked) ?? where.reduce<Anchor>((one, other) => (one && far(one) <= far(other) ? one : other), undefined);
+type Anchor = { id: string; position: Point } | undefined;
+const toScreen = ({ x, y }: Point): Point => ({ x: x * view.zoom + view.x, y: y * view.zoom + view.y });
+const findAnchor = (): Anchor => {
+  const anchors = boxes.map(({ id }, index) => ({ id, position: toScreen({ x: rects[index]!.left, y: centerYOf(rects[index]!) }) }));
+  const distance = ({ position }: { position: Point }) => Math.hypot(position.x - canvasSize.width / 2, position.y - canvasSize.height / 2);
+  return anchors.find((it) => it.id === selected) ?? anchors.reduce<Anchor>((one, other) => (one && distance(one) <= distance(other) ? one : other), undefined);
 };
-const staysWith = (before: Anchor) => {
-  const index = boxes.findIndex((it) => it.id === before?.id);
-  if (!before || index < 0) return shows();
-  const now = onScreen({ x: places[index]!.left, y: middleOf(places[index]!) });
-  const moved = (it: View) => ({ ...it, x: it.x + before.at.x - now.x, y: it.y + before.at.y - now.y });
+const keepAnchor = (anchor: Anchor) => {
+  const index = boxes.findIndex((it) => it.id === anchor?.id);
+  if (!anchor || index < 0) return requestRender();
+  const now = toScreen({ x: rects[index]!.left, y: centerYOf(rects[index]!) });
+  const moved = (it: View) => ({ ...it, x: it.x + anchor.position.x - now.x, y: it.y + anchor.position.y - now.y });
   view = moved(view);
-  if (glide) glide = { ...glide, from: moved(glide.from), to: moved(glide.to) };
-  shows();
+  if (animation) animation = { ...animation, from: moved(animation.from), to: moved(animation.to) };
+  requestRender();
 };
-const stays = (before?: Anchor) => {
-  if (keeps === "runs") goesToWhatRuns();
-  else if (keeps === "all") seesItAll();
-  else staysWith(before);
+const updateView = (anchor?: Anchor) => {
+  if (follow === "running") focusRunning();
+  else if (follow === "all") fitAll();
+  else keepAnchor(anchor);
 };
 
-const isNarrow = () => room.width < TIGHT!;
-const bringsNear = (id: string) => {
-  const place = places[boxes.findIndex((it) => it.id === id)];
-  if (!place || !room.width) return;
-  const taken = picked === undefined ? 0 : isNarrow() ? details.offsetHeight + 8 : DETAILS!;
-  const [wide, tall] = isNarrow() ? [room.width, room.height - taken] : [room.width - taken, room.height];
-  const from = onScreen({ x: place.left, y: place.top });
-  const inside = (from: number, size: number, least: number, most: number) => {
-    if (from < least || size > most - least) return least - from;
-    return from + size > most ? most - from - size : 0;
+const isNarrow = () => canvasSize.width < NARROW_WIDTH!;
+const scrollIntoView = (id: string) => {
+  const rect = rects[boxes.findIndex((it) => it.id === id)];
+  if (!rect || !canvasSize.width) return;
+  const covered = selected === undefined ? 0 : isNarrow() ? details.offsetHeight + 8 : DETAILS_WIDTH!;
+  const [width, height] = isNarrow() ? [canvasSize.width, canvasSize.height - covered] : [canvasSize.width - covered, canvasSize.height];
+  const from = toScreen({ x: rect.left, y: rect.top });
+  const offsetInside = (from: number, size: number, min: number, max: number) => {
+    if (from < min || size > max - min) return min - from;
+    return from + size > max ? max - from - size : 0;
   };
-  const above = isNarrow() ? EDGE! : ABOVE!;
-  const x = view.x + inside(from.x, place.width * view.zoom, EDGE!, wide - EDGE!);
-  const y = view.y + inside(from.y, place.height * view.zoom, above, tall - EDGE!);
-  if (x !== view.x || y !== view.y) movesTo({ x, y, zoom: view.zoom });
+  const top = isNarrow() ? MARGIN! : MARGIN_TOP!;
+  const x = view.x + offsetInside(from.x, rect.width * view.zoom, MARGIN!, width - MARGIN!);
+  const y = view.y + offsetInside(from.y, rect.height * view.zoom, top, height - MARGIN!);
+  if (x !== view.x || y !== view.y) animateTo({ x, y, zoom: view.zoom });
 };
 
-let colors = { ground: "", text: "", line: "", quiet: "", failed: "", you: "" };
-const readsColors = () => {
+let colors = { text: "", line: "", quiet: "", failed: "", needsYou: "" };
+const readColors = () => {
   const style = getComputedStyle(document.documentElement);
-  const of = (name: string) => style.getPropertyValue(`--meh-${name}`).trim();
-  colors = { ground: of("background"), text: of("text"), line: of("line"), quiet: of("quiet"), failed: of("failed"), you: of("needs-you") };
+  const get = (name: string) => style.getPropertyValue(`--meh-${name}`).trim();
+  colors = { text: get("text"), line: get("line"), quiet: get("quiet"), failed: get("failed"), needsYou: get("needs-you") };
 };
-const paper = (of: HTMLCanvasElement, { width, height }: { width: number; height: number }) => {
-  const dense = devicePixelRatio;
-  const [wide, tall] = [Math.round(width * dense), Math.round(height * dense)];
-  if (of.width !== wide || of.height !== tall) [of.width, of.height] = [wide, tall];
-  const pen = of.getContext("2d")!;
-  pen.setTransform(dense, 0, 0, dense, 0, 0);
-  pen.clearRect(0, 0, width, height);
-  return pen;
+const prepareCanvas = (canvas: HTMLCanvasElement, { width, height }: { width: number; height: number }) => {
+  const ratio = devicePixelRatio;
+  const [pixelWidth, pixelHeight] = [Math.round(width * ratio), Math.round(height * ratio)];
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) [canvas.width, canvas.height] = [pixelWidth, pixelHeight];
+  const context = canvas.getContext("2d")!;
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, width, height);
+  return context;
 };
-const drawsLines = () => {
-  const pen = paper(lines, room);
+const drawEdges = () => {
+  const context = prepareCanvas(lines, canvasSize);
   const { zoom } = view;
-  pen.fillStyle = colors.text;
-  pen.globalAlpha = 0.025;
-  for (const it of groups) {
-    const { x, y } = onScreen({ x: it.left, y: it.top });
-    pen.beginPath();
-    pen.roundRect(x, y, it.width * zoom, it.height * zoom, 16 * zoom);
-    pen.fill();
+  context.fillStyle = colors.text;
+  context.globalAlpha = 0.025;
+  for (const it of groupRects) {
+    const { x, y } = toScreen({ x: it.left, y: it.top });
+    context.beginPath();
+    context.roundRect(x, y, it.width * zoom, it.height * zoom, 16 * zoom);
+    context.fill();
   }
-  pen.globalAlpha = 1;
-  pen.lineWidth = Math.max(0.6, 1.6 * zoom);
+  context.globalAlpha = 1;
+  context.lineWidth = Math.max(0.6, 1.6 * zoom);
   const dash = Math.max(2, 5 * zoom);
-  for (const line of leading) {
-    const place = places[line.from]!;
-    const from = onScreen({ x: place.left + place.width, y: middleOf(place) });
-    const to = onScreen(line);
-    if (Math.max(from.y, to.y) < 0 || Math.min(from.y, to.y) > room.height || to.x < 0 || from.x > room.width) continue;
-    pen.setLineDash(line.leads === TO_WORK ? [dash, dash] : []);
-    pen.strokeStyle = [colors.line, colors.quiet, colors.failed, colors.you][line.leads]!;
-    const halfway = from.x + (to.x - from.x) / 2;
-    pen.beginPath();
-    pen.moveTo(from.x, from.y);
-    pen.bezierCurveTo(halfway, from.y, halfway, to.y, to.x, to.y);
-    pen.stroke();
+  for (const edge of edges) {
+    const rect = rects[edge.from]!;
+    const from = toScreen({ x: rect.left + rect.width, y: centerYOf(rect) });
+    const to = toScreen(edge);
+    if (Math.max(from.y, to.y) < 0 || Math.min(from.y, to.y) > canvasSize.height || to.x < 0 || from.x > canvasSize.width) continue;
+    context.setLineDash(edge.priority === RUNNING ? [dash, dash] : []);
+    context.strokeStyle = [colors.line, colors.quiet, colors.failed, colors.needsYou][edge.priority]!;
+    const middle = from.x + (to.x - from.x) / 2;
+    context.beginPath();
+    context.moveTo(from.x, from.y);
+    context.bezierCurveTo(middle, from.y, middle, to.y, to.x, to.y);
+    context.stroke();
   }
 };
-const drawsWhatsNear = () => {
+const updateVisibleBoxes = () => {
   const { x, y, zoom } = view;
-  const near = (it: Place) =>
-    (it.left + it.width) * zoom + x > -NEAR! && it.left * zoom + x < room.width + NEAR! && (it.top + it.height) * zoom + y > -NEAR! && it.top * zoom + y < room.height + NEAR!;
-  const wanted: HTMLElement[] = [];
+  const isNear = (it: Rect) =>
+    (it.left + it.width) * zoom + x > -RENDER_MARGIN! && it.left * zoom + x < canvasSize.width + RENDER_MARGIN! && (it.top + it.height) * zoom + y > -RENDER_MARGIN! && it.top * zoom + y < canvasSize.height + RENDER_MARGIN!;
+  const visible: HTMLElement[] = [];
   boxes.forEach(({ id }, index) => {
-    const place = places[index]!;
+    const rect = rects[index]!;
     const { element } = cards.get(id)!;
-    if (!near(place) && element !== document.activeElement) return;
-    element.style.translate = `${place.left}px ${place.top}px`;
-    element.classList.toggle("is-picked", id === picked);
-    wanted.push(element);
+    if (!isNear(rect) && element !== document.activeElement) return;
+    element.style.translate = `${rect.left}px ${rect.top}px`;
+    element.classList.toggle("is-selected", id === selected);
+    visible.push(element);
   });
-  const those = new Set(wanted);
-  for (const it of [...world.children]) if (!those.has(it as HTMLElement)) it.remove();
+  const visibleSet = new Set(visible);
+  for (const it of [...world.children]) if (!visibleSet.has(it as HTMLElement)) it.remove();
   let hasMoved = false;
-  wanted.forEach((it, index) => {
+  visible.forEach((it, index) => {
     if (world.children[index] === it) return;
     world.insertBefore(it, world.children[index] ?? null);
     hasMoved = true;
   });
   if (hasMoved) for (const it of world.getAnimations({ subtree: true })) it.startTime = 0;
 };
-const eases = (part: number) => {
+const easing = (fraction: number) => {
   let [low, high] = [0, 1];
   const curve = (at: number, one: number, two: number) => 3 * at * (1 - at) ** 2 * one + 3 * at * at * (1 - at) * two + at ** 3;
   for (let left = 14; left; left -= 1) {
     const middle = (low + high) / 2;
-    if (curve(middle, 0.2, 0.2) < part) low = middle;
+    if (curve(middle, 0.2, 0.2) < fraction) low = middle;
     else high = middle;
   }
   return curve(low, 0.8, 1);
 };
-let isAsked = false;
-const shows = () => {
-  if (isAsked) return;
-  isAsked = true;
+let isFrameRequested = false;
+const requestRender = () => {
+  if (isFrameRequested) return;
+  isFrameRequested = true;
   requestAnimationFrame((now) => {
-    isAsked = false;
-    if (glide) {
-      const { from, to, began } = glide;
-      const part = within((now - began) / GLIDE_MS!, 0, 1);
-      const eased = eases(part);
-      const between = (one: number, other: number) => one + (other - one) * eased;
-      view = part === 1 ? to : { x: between(from.x, to.x), y: between(from.y, to.y), zoom: between(from.zoom, to.zoom) };
-      if (part === 1) glide = undefined;
+    isFrameRequested = false;
+    if (animation) {
+      const { from, to, startedAt } = animation;
+      const fraction = clamp((now - startedAt) / ANIMATION_MS!, 0, 1);
+      const progress = easing(fraction);
+      const interpolate = (one: number, other: number) => one + (other - one) * progress;
+      view = fraction === 1 ? to : { x: interpolate(from.x, to.x), y: interpolate(from.y, to.y), zoom: interpolate(from.zoom, to.zoom) };
+      if (fraction === 1) animation = undefined;
     }
-    let apart = DOTS! * view.zoom;
-    while (apart < DOTS_AT_LEAST!) apart *= 2;
-    graph.style.backgroundSize = `${apart}px ${apart}px`;
+    let gridSize = GRID_SIZE! * view.zoom;
+    while (gridSize < MIN_GRID_SIZE!) gridSize *= 2;
+    graph.style.backgroundSize = `${gridSize}px ${gridSize}px`;
     graph.style.backgroundPosition = `${view.x}px ${view.y}px`;
     world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
-    drawsWhatsNear();
-    drawsLines();
-    if (glide) shows();
-    else saves();
+    updateVisibleBoxes();
+    drawEdges();
+    if (animation) requestRender();
+    else saveState();
   });
 };
 
-const spansOf = (it: Work) => (it.spans.length ? it.spans : [{ is: "working" as const, from_ms: it.from_ms, ...(it.to_ms !== undefined && { to_ms: it.to_ms }) }]);
-let began = 0;
-let until = 1;
-const partOf = (ms: number) => within((ms - began) / Math.max(1, until - began), 0, 1);
-const drawsTime = () => {
-  const all = items.map(spansOf).sort((one, other) => one[0]!.from_ms - other[0]!.from_ms);
-  const isGone = !all.length;
-  if (time.hidden !== isGone) time.hidden = isGone;
-  if (isGone) return;
-  until = Date.now();
-  began = Math.min(until, all[0]![0]!.from_ms);
+const intervalsOf = (it: ThreadActivity) => (it.intervals.length ? it.intervals : [{ state: "working" as const, started_ms: it.started_ms, ...(it.ended_ms !== undefined && { ended_ms: it.ended_ms }) }]);
+let timelineStart = 0;
+let timelineEnd = 1;
+const timelineFraction = (ms: number) => clamp((ms - timelineStart) / Math.max(1, timelineEnd - timelineStart), 0, 1);
+const drawTimeline = () => {
+  const all = items.map(intervalsOf).sort((one, other) => one[0]!.started_ms - other[0]!.started_ms);
+  const isEmpty = !all.length;
+  if (time.hidden !== isEmpty) time.hidden = isEmpty;
+  if (isEmpty) return;
+  timelineEnd = Date.now();
+  timelineStart = Math.min(timelineEnd, all[0]![0]!.started_ms);
   const [width, height] = [time.clientWidth, time.clientHeight];
-  const wide = width - HANDLE!;
-  const pen = paper(strip, { width, height });
+  const trackWidth = width - HANDLE_SIZE!;
+  const context = prepareCanvas(timelineCanvas, { width, height });
   const lanes: number[] = [];
-  const bar = (left: number, top: number, width: number, height: number, round: number) => {
-    pen.beginPath();
-    pen.roundRect(left, top, width, height, round);
-    pen.fill();
+  const bar = (left: number, top: number, width: number, height: number, radius: number) => {
+    context.beginPath();
+    context.roundRect(left, top, width, height, radius);
+    context.fill();
   };
-  for (const spans of all) {
-    const free = lanes.findIndex((ends) => ends + (until - began) / APART! <= spans[0]!.from_ms);
-    const lane = free >= 0 ? free : lanes.length < LANES! ? lanes.length : lanes.indexOf(Math.min(...lanes));
-    lanes[lane] = Math.max(lanes[lane] ?? 0, spans.at(-1)!.to_ms ?? until);
-    for (const { is, from_ms, to_ms } of spans) {
-      const from = partOf(from_ms);
-      pen.fillStyle = is === "asking" ? colors.you : to_ms === undefined ? colors.quiet : colors.line;
-      bar(HANDLE! / 2 + from * wide, 3 + lane * LANE!, Math.max(2, (partOf(to_ms ?? until) - from) * wide), 3, 1.5);
+  for (const intervals of all) {
+    const free = lanes.findIndex((end) => end + (timelineEnd - timelineStart) / LANE_GAP_DIVISOR! <= intervals[0]!.started_ms);
+    const lane = free >= 0 ? free : lanes.length < MAX_LANES! ? lanes.length : lanes.indexOf(Math.min(...lanes));
+    lanes[lane] = Math.max(lanes[lane] ?? 0, intervals.at(-1)!.ended_ms ?? timelineEnd);
+    for (const { state, started_ms, ended_ms } of intervals) {
+      const from = timelineFraction(started_ms);
+      context.fillStyle = state === "asking" ? colors.needsYou : ended_ms === undefined ? colors.quiet : colors.line;
+      bar(HANDLE_SIZE! / 2 + from * trackWidth, 3 + lane * LANE_HEIGHT!, Math.max(2, (timelineFraction(ended_ms ?? timelineEnd) - from) * trackWidth), 3, 1.5);
     }
   }
-  const part = at === undefined ? 1 : partOf(at);
-  const x = HANDLE! / 2 + part * wide;
-  pen.fillStyle = colors.text;
+  const fraction = selectedTime === undefined ? 1 : timelineFraction(selectedTime);
+  const x = HANDLE_SIZE! / 2 + fraction * trackWidth;
+  context.fillStyle = colors.text;
   bar(x - 1, 0, 2, height, 1);
-  bar(x - HANDLE! / 2, (height - HANDLE!) / 2, HANDLE!, HANDLE!, HANDLE! / 2);
-  label.textContent = at === undefined ? "" : clock(at);
-  label.style.left = part > 0.5 ? "auto" : `${x + HANDLE!}px`;
-  label.style.right = part > 0.5 ? `${width - x + HANDLE!}px` : "auto";
-  time.setAttribute("aria-valuenow", `${Math.round(part * 100)}`);
-  time.setAttribute("aria-valuetext", at === undefined ? "Now" : clock(at));
+  bar(x - HANDLE_SIZE! / 2, (height - HANDLE_SIZE!) / 2, HANDLE_SIZE!, HANDLE_SIZE!, HANDLE_SIZE! / 2);
+  timelineLabel.textContent = selectedTime === undefined ? "" : formatTime(selectedTime);
+  timelineLabel.style.left = fraction > 0.5 ? "auto" : `${x + HANDLE_SIZE!}px`;
+  timelineLabel.style.right = fraction > 0.5 ? `${width - x + HANDLE_SIZE!}px` : "auto";
+  time.setAttribute("aria-valuenow", `${Math.round(fraction * 100)}`);
+  time.setAttribute("aria-valuetext", selectedTime === undefined ? "Now" : formatTime(selectedTime));
 };
 
-const took = (it: Box) => {
-  if (it.is === "going") return `Running for ${span((at ?? Date.now()) - it.from)}`;
-  if (it.is === "asks" || it.is === "waits") return upper(SAYS[it.is]);
-  return it.to !== undefined ? `Took ${span(it.to - it.from)}` : it.is === "failed" ? "Failed" : "";
+const durationText = (it: Box) => {
+  if (it.state === "running") return `Running for ${formatDuration((selectedTime ?? Date.now()) - it.startedAt)}`;
+  if (it.state === "needs-you" || it.state === "waiting") return capitalize(STATE_LABELS[it.state]);
+  return it.endedAt !== undefined ? `Took ${formatDuration(it.endedAt - it.startedAt)}` : it.state === "failed" ? "Failed" : "";
 };
-let told = new Map<string, { of: string; its?: Details }>();
-const asks = async (thread: string) => {
-  const work = known.get(thread);
-  if (!work) return;
-  const of = JSON.stringify(work);
-  const before = told.get(thread);
-  if (before?.of === of) return;
-  told.set(thread, { of, ...(before?.its && { its: before.its }) });
-  try {
-    told.set(thread, { of, its: await meh.details(thread) });
-  } catch {
-    told.delete(thread);
-  }
-  tells();
+let loaded: { thread: string; key: string; details?: ThreadDetails } | undefined;
+let lastRequest = 0;
+const loadDetails = async (thread: string) => {
+  const activity = threadsById.get(thread);
+  if (!activity) return;
+  const key = JSON.stringify(activity);
+  const previous = loaded?.thread === thread ? loaded : undefined;
+  if (previous?.key === key) return;
+  const request = (lastRequest += 1);
+  loaded = { ...previous, thread, key };
+  const details = await meh.thread_details(thread).catch(() => undefined);
+  if (request !== lastRequest) return;
+  loaded = details && { thread, key, details };
+  renderDetails();
 };
-const text = (look: string, words: string | undefined) => (words ? [make("div", look, words)] : []);
-const aboutSteps = (steps: WorkedStep[], omitted = 0) => {
-  const all = steps.map((it) => {
-    const kind = OF_A_STEP[it.kind];
-    const row = make("div", `step ${kind} ${it.failed ? "has-failed" : ""}`, icon(kind), make("span", "", it.about ?? it.what), make("i", "", long(it)));
-    row.title = it.what;
+const textBlock = (className: string, text: string | undefined) => (text ? [make("div", className, text)] : []);
+const stepList = (steps: ActivityStep[], omitted = 0) => {
+  const rows = steps.map((it) => {
+    const kind = KIND_OF_STEP[it.kind];
+    const row = make("div", `step ${kind} ${it.failed ? "has-failed" : ""}`, icon(kind), make("span", "", it.description ?? it.target), make("i", "", stepDuration(it)));
+    row.title = it.target;
     return row;
   });
-  return all.length || omitted ? [make("div", "", ...(omitted ? [make("div", "step quiet", count(omitted, "earlier step"))] : []), ...all)] : [];
+  return rows.length || omitted ? [make("div", "", ...(omitted ? [make("div", "step quiet", count(omitted, "earlier step"))] : []), ...rows)] : [];
 };
-const aboutAStep = (it: Box, its: PartDetails | HelperDetails | undefined) => {
-  const steps = its?.steps.filter((step) => isThen(step.from_ms)) ?? [];
-  const files = (its && "files" in its ? its.files : it.files).toReversed();
+const groupDetails = (it: Box, its: ActivityGroupDetails | SubagentDetails | undefined) => {
+  const steps = its?.steps.filter((step) => hasStarted(step.started_ms)) ?? [];
+  const files = (it.files.length && its && "files" in its ? its.files : it.files).toReversed();
   return [
-    ...text("bubble", its && "asked" in its ? its.asked : undefined),
-    ...text("quiet", steps.length ? "" : it.detail),
-    ...text("text", it.body),
-    ...(files.length ? [make("div", "", ...files.map((its) => file(its, true)))] : []),
-    ...aboutSteps(steps, its?.omitted_steps),
+    ...textBlock("bubble", its && "prompt" in its ? its.prompt : undefined),
+    ...textBlock("quiet", steps.length ? "" : it.detail),
+    ...textBlock("text", it.body),
+    ...(files.length ? [make("div", "", ...files.map((its) => fileRow(its, true)))] : []),
+    ...stepList(steps, its?.omitted_steps),
   ];
 };
-const aboutAThread = (it: Box, its: Details | undefined) => {
-  const plan = it.plan && its?.plan.length ? [make("ul", "todo", ...its.plan.map(({ text, status }) => make("li", status, text)))] : [];
+const threadDetails = (it: Box, its: ThreadDetails | undefined) => {
+  const plan = it.plan && its?.plan.length ? [make("ul", "todo", ...its.plan.map(({ text, status }) => make("li", status.replace("_", "-"), text)))] : [];
   const question = it.question && (its?.question ?? it.question);
+  const isNow = selectedTime === undefined;
+  const outcome = isNow && !question ? (its?.answer ?? its?.problem ?? it.body) : "";
   return [
     ...(it.plan ? [planBar(it.plan)] : []),
     ...plan,
-    ...text("quiet", it.is === "waits" || it.is === "failed" ? it.detail : ""),
-    ...text("bubble", its?.asked),
-    ...text("text", question ? "" : (its?.answer ?? its?.problem ?? it.body)),
-    ...text("quiet", its?.omitted_parts ? count(its.omitted_parts, "earlier step") : ""),
-    ...(question ? [make("div", "text", question.text), ...choicesOf(question.choices)] : []),
+    ...textBlock("quiet", it.state === "waiting" || (it.state === "failed" && !outcome) ? it.detail : ""),
+    ...textBlock("bubble", its?.prompt),
+    ...textBlock("text", outcome),
+    ...textBlock("quiet", its?.omitted_groups ? count(its.omitted_groups, "earlier step") : ""),
+    ...(question ? [make("div", "text", question.text), ...choiceList(question.choices)] : []),
   ];
 };
-let isTold = "";
-const tells = () => {
-  const it = boxes.find((it) => it.id === picked);
+let renderedDetails = "";
+const renderDetails = () => {
+  const it = boxes.find((it) => it.id === selected);
   details.hidden = !it;
   if (!it) {
-    isTold = "";
+    renderedDetails = "";
     return details.replaceChildren();
   }
-  const its = told.get(it.thread)?.its;
-  const inside = its?.parts.flatMap((part): (PartDetails | HelperDetails)[] => [part, ...part.helpers]).find((part) => `${it.thread}/${part.id}` === it.id);
-  const now = JSON.stringify([it, took(it), it.kind === "thread" ? its : inside]);
-  if (now === isTold) return;
-  isTold = now;
-  const before = details.dataset["id"] === it.id ? details.querySelector(".about") : null;
-  const scrolled = before?.scrollTop ?? 0;
-  const had = document.activeElement?.getAttribute("aria-label");
-  const isInside = details.contains(document.activeElement);
-  const about = make("div", "about", ...(it.kind === "thread" ? aboutAThread(it, its) : aboutAStep(it, inside)));
-  const opens = it.kind === "thread" ? [button("tool", "Open the thread", () => void meh.open({ thread: it.thread }).catch(() => {}), icon("open"))] : [];
-  const closes = button("tool", "Close", () => picks(undefined), icon("close"));
-  const names = make("div", "names", make("div", "title", it.title), make("div", "took", mark(it.is), took(it)));
-  details.replaceChildren(make("div", "head", tile(it.kind), names, make("div", "ways", ...opens, closes)), about);
+  const threadsDetails = loaded?.thread === it.thread ? loaded.details : undefined;
+  const step = threadsDetails?.groups.flatMap((group): (ActivityGroupDetails | SubagentDetails)[] => [group, ...group.subagents]).find((group) => `${it.thread}/${group.id}` === it.id);
+  const content = JSON.stringify([it, durationText(it), it.kind === "thread" ? threadsDetails : step]);
+  if (content === renderedDetails) return;
+  renderedDetails = content;
+  const previous = details.dataset["id"] === it.id ? details.querySelector(".about") : null;
+  const scrollTop = previous?.scrollTop ?? 0;
+  const focusedLabel = document.activeElement?.getAttribute("aria-label");
+  const hasFocus = details.contains(document.activeElement);
+  const about = make("div", "about", ...(it.kind === "thread" ? threadDetails(it, threadsDetails) : groupDetails(it, step)));
+  const openButton = it.kind === "thread" ? [button("tool", "Open the thread", () => void meh.open({ thread: it.thread }).catch(() => {}), icon("open"))] : [];
+  const closeButton = button("tool", "Close", () => select(undefined), icon("close"));
+  const names = make("div", "names", make("div", "title", it.title), make("div", "duration", stateIcon(it.state), durationText(it)));
+  details.replaceChildren(make("div", "head", kindIcon(it.kind), names, make("div", "actions", ...openButton, closeButton)), about);
   details.dataset["id"] = it.id;
   about.tabIndex = 0;
-  about.scrollTop = scrolled;
-  if (isInside) [...details.querySelectorAll<HTMLElement>("button")].find((it) => it.ariaLabel === had)?.focus();
+  about.scrollTop = scrollTop;
+  if (hasFocus) [...details.querySelectorAll<HTMLElement>("button")].find((it) => it.ariaLabel === focusedLabel)?.focus();
 };
-const picks = (id: string | undefined) => {
-  const before = picked;
-  picked = id === before ? undefined : id;
-  const it = boxes.find((it) => it.id === picked);
-  if (it) void asks(it.thread);
-  tells();
+const select = (id: string | undefined, isByKey = false) => {
+  const previous = selected;
+  const hadFocus = details.contains(document.activeElement);
+  selected = id === previous ? undefined : id;
+  const it = boxes.find((it) => it.id === selected);
+  if (it) void loadDetails(it.thread);
+  renderDetails();
   if (it) {
-    keeps = "still";
-    bringsNear(it.id);
-  } else if (before && details.contains(document.activeElement)) cards.get(before)?.element.focus({ preventScroll: true });
-  shows();
+    follow = "none";
+    scrollIntoView(it.id);
+    if (isByKey) details.querySelector<HTMLElement>(".about")!.focus();
+  } else if (previous && hadFocus) cards.get(previous)?.element.focus({ preventScroll: true });
+  requestRender();
 };
 
-const takes = () => {
-  const before = room.width && boxes.length ? anchor() : undefined;
-  boxes = shown(grown());
-  const focused = measures();
-  arrange();
-  if (picked && !boxes.some((it) => it.id === picked)) picked = undefined;
-  tells();
-  drawsTime();
-  stays(before);
+const update = () => {
+  const anchor = canvasSize.width && boxes.length ? findAnchor() : undefined;
+  boxes = prioritize(createBoxes());
+  const focused = measureBoxes();
+  computeLayout();
+  if (selected && !boxes.some((it) => it.id === selected)) selected = undefined;
+  renderDetails();
+  drawTimeline();
+  updateView(anchor);
   if (focused && document.activeElement === document.body) cards.get(focused)?.element.focus({ preventScroll: true });
 };
 
 const TOOLS: [keyof typeof ICONS, string, () => void][] = [
-  ["only", "Only what runs", () => ((only = !only), runs())],
-  ["find", "Go to what runs (J)", () => runs()],
-  ["whole", "See it all (0)", () => all()],
+  ["only", "Only what runs", () => ((activeOnly = !activeOnly), showRunning())],
+  ["find", "Go to what runs (J)", () => showRunning()],
+  ["whole", "See it all (0)", () => showAll()],
 ];
-const runs = () => {
-  [keeps, at] = ["runs", undefined];
-  tools.firstElementChild!.setAttribute("aria-pressed", `${only}`);
-  takes();
+const showRunning = () => {
+  [follow, selectedTime] = ["running", undefined];
+  tools.firstElementChild!.setAttribute("aria-pressed", `${activeOnly}`);
+  update();
 };
-const all = () => {
-  keeps = "all";
-  seesItAll();
+const showAll = () => {
+  follow = "all";
+  fitAll();
 };
-const zooms = (by: number, where: Point = { x: room.width / 2, y: room.height / 2 }) => {
-  [view, glide, keeps] = [zoomed(view, by, where), undefined, "still"];
-  shows();
+const zoomBy = (by: number, where: Point = { x: canvasSize.width / 2, y: canvasSize.height / 2 }) => {
+  [view, animation, follow] = [zoomView(view, by, where), undefined, "none"];
+  requestRender();
 };
-const nudges = (x: number, y: number) => {
-  [view, glide, keeps] = [{ ...view, x: view.x + x, y: view.y + y }, undefined, "still"];
-  shows();
+const panBy = (x: number, y: number) => {
+  [view, animation, follow] = [{ ...view, x: view.x + x, y: view.y + y }, undefined, "none"];
+  requestRender();
 };
-const KEYS: Record<string, () => void> = {
-  j: runs,
-  "0": all,
-  "+": () => zooms(STEP!),
-  "=": () => zooms(STEP!),
-  "-": () => zooms(1 / STEP!),
-  ArrowLeft: () => nudges(NUDGE!, 0),
-  ArrowRight: () => nudges(-NUDGE!, 0),
-  ArrowUp: () => nudges(0, NUDGE!),
-  ArrowDown: () => nudges(0, -NUDGE!),
+const KEY_HANDLERS: Record<string, () => void> = {
+  j: showRunning,
+  "0": showAll,
+  "+": () => zoomBy(ZOOM_STEP!),
+  "=": () => zoomBy(ZOOM_STEP!),
+  "-": () => zoomBy(1 / ZOOM_STEP!),
+  ArrowLeft: () => panBy(PAN_STEP!, 0),
+  ArrowRight: () => panBy(-PAN_STEP!, 0),
+  ArrowUp: () => panBy(0, PAN_STEP!),
+  ArrowDown: () => panBy(0, -PAN_STEP!),
 };
-const showsWhen = (part: number) => {
-  const to = part < NOW_FROM! ? Math.floor(began + (until - began) * within(part, 0, 1)) : undefined;
-  if (to === at) return;
-  [at, keeps] = [to, "runs"];
-  takes();
+const showTime = (fraction: number) => {
+  const newTime = fraction < NOW_THRESHOLD! ? Math.floor(timelineStart + (timelineEnd - timelineStart) * clamp(fraction, 0, 1)) : undefined;
+  if (newTime === selectedTime) return;
+  [selectedTime, follow] = [newTime, "running"];
+  update();
 };
 
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.key === "Escape" && picked) {
+  if (event.key === "Escape" && selected) {
     event.preventDefault();
-    return picks(undefined);
+    return select(undefined);
   }
   if (event.target instanceof Element && event.target.closest(".about")) return;
   const by = { ArrowLeft: -0.01, ArrowDown: -0.01, ArrowRight: 0.01, ArrowUp: 0.01 }[event.key];
   if (event.target === time && by) {
     event.preventDefault();
-    return showsWhen((at === undefined ? 1 : partOf(at)) + by);
+    return showTime((selectedTime === undefined ? 1 : timelineFraction(selectedTime)) + by);
   }
-  const does = KEYS[event.key];
-  if (!does) return;
+  const handler = KEY_HANDLERS[event.key === "J" ? "j" : event.key];
+  if (!handler) return;
   event.preventDefault();
-  does();
+  handler();
 });
 
-const fingers = new Map<number, Point>();
-let held: { fingers: Point[]; view: View } | undefined;
-let hasMoved = false;
-let last = { id: "", when: 0 };
-const isOnTop = (event: Event) => event.target instanceof Element && !!event.target.closest("#tools, #details");
-const pointOf = (event: MouseEvent): Point => {
+const pointers = new Map<number, Point>();
+let drag: { pointers: Point[]; view: View } | undefined;
+let isDragging = false;
+let lastClick = { thread: "", time: -DOUBLE_CLICK_MS!, x: 0, y: 0 };
+const isOverControls = (event: Event) => event.target instanceof Element && !!event.target.closest("#tools, #details");
+const pointerPosition = (event: MouseEvent): Point => {
   const { left, top } = graph.getBoundingClientRect();
   return { x: event.clientX - left, y: event.clientY - top };
 };
-const holds = () => {
-  held = fingers.size ? { fingers: [...fingers.values()], view } : undefined;
-  graph.classList.toggle("is-held", !!held && hasMoved);
+const updateDrag = () => {
+  drag = pointers.size ? { pointers: [...pointers.values()], view } : undefined;
+  graph.classList.toggle("is-dragging", !!drag && isDragging);
 };
 graph.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0 || isOnTop(event)) return;
-  if (!fingers.size) hasMoved = false;
-  fingers.set(event.pointerId, pointOf(event));
-  glide = undefined;
-  holds();
+  if (event.button !== 0 || isOverControls(event)) return;
+  if (!pointers.size) isDragging = false;
+  pointers.set(event.pointerId, pointerPosition(event));
+  animation = undefined;
+  updateDrag();
 });
 graph.addEventListener("pointermove", (event) => {
-  if (!held || !fingers.has(event.pointerId)) return;
-  fingers.set(event.pointerId, pointOf(event));
-  const [one, other] = [...fingers.values()];
-  const [from, also] = held.fingers;
+  if (!drag || !pointers.has(event.pointerId)) return;
+  pointers.set(event.pointerId, pointerPosition(event));
+  const [one, other] = [...pointers.values()];
+  const [from, also] = drag.pointers;
   if (!one || !from) return;
-  if (!hasMoved && !other && Math.hypot(one.x - from.x, one.y - from.y) < DRAGS_AFTER!) return;
-  if (!hasMoved) {
-    hasMoved = true;
-    for (const id of fingers.keys()) graph.setPointerCapture(id);
-    graph.classList.add("is-held");
+  if (!isDragging && !other && Math.hypot(one.x - from.x, one.y - from.y) < DRAG_THRESHOLD!) return;
+  if (!isDragging) {
+    isDragging = true;
+    for (const id of pointers.keys()) graph.setPointerCapture(id);
+    graph.classList.add("is-dragging");
   }
-  keeps = "still";
+  follow = "none";
   if (other && also) {
-    const [near, before] = [middleBetween(one, other), middleBetween(from, also)];
+    const [near, before] = [midpoint(one, other), midpoint(from, also)];
     const by = Math.hypot(one.x - other.x, one.y - other.y) / Math.max(1, Math.hypot(from.x - also.x, from.y - also.y));
-    const its = zoomed(held.view, by, before);
+    const its = zoomView(drag.view, by, before);
     view = { ...its, x: its.x + near.x - before.x, y: its.y + near.y - before.y };
-  } else view = { ...held.view, x: held.view.x + one.x - from.x, y: held.view.y + one.y - from.y };
-  shows();
+  } else view = { ...drag.view, x: drag.view.x + one.x - from.x, y: drag.view.y + one.y - from.y };
+  requestRender();
 });
-const middleBetween = (one: Point, other: Point): Point => ({ x: (one.x + other.x) / 2, y: (one.y + other.y) / 2 });
+const midpoint = (one: Point, other: Point): Point => ({ x: (one.x + other.x) / 2, y: (one.y + other.y) / 2 });
 for (const over of ["pointerup", "pointercancel"] as const) {
   graph.addEventListener(over, (event) => {
-    if (fingers.delete(event.pointerId)) holds();
+    if (!pointers.delete(event.pointerId)) return;
+    updateDrag();
+    if (!pointers.size) setTimeout(() => (isDragging = false));
   });
 }
 world.addEventListener("click", (event) => {
-  if (hasMoved && event.detail) return;
+  if (isDragging && event.detail) return;
   const id = event.target instanceof Element ? event.target.closest<HTMLElement>(".box")?.dataset["id"] : undefined;
   const it = boxes.find((it) => it.id === id);
   if (!it) return;
-  const isTwice = last.id === it.id && event.timeStamp - last.when < TWICE_MS!;
-  last = { id: it.id, when: event.timeStamp };
-  if (isTwice && it.kind === "thread") void meh.open({ thread: it.thread }).catch(() => {});
-  else picks(it.id);
+  lastClick = { thread: it.kind === "thread" ? it.thread : "", time: event.timeStamp, x: event.clientX, y: event.clientY };
+  select(it.id, !event.detail);
 });
+graph.addEventListener(
+  "click",
+  (event) => {
+    const { thread, time, x, y } = lastClick;
+    const isDoubleClick = event.timeStamp - time < DOUBLE_CLICK_MS! && Math.hypot(event.clientX - x, event.clientY - y) < DRAG_THRESHOLD!;
+    if (!thread || !event.detail || !isDoubleClick) return;
+    event.stopPropagation();
+    lastClick.thread = "";
+    void meh.open({ thread }).catch(() => {});
+  },
+  true,
+);
 world.addEventListener("focusin", ({ target }) => {
-  if (target instanceof HTMLElement && target.matches(":focus-visible")) bringsNear(target.dataset["id"] ?? "");
+  if (target instanceof HTMLElement && target.matches(":focus-visible")) scrollIntoView(target.dataset["id"] ?? "");
 });
 graph.addEventListener("scroll", () => graph.scrollTo(0, 0));
 graph.addEventListener(
   "wheel",
   (event) => {
-    if (isOnTop(event)) return;
+    if (isOverControls(event)) return;
     event.preventDefault();
     const by = event.deltaMode === event.DOM_DELTA_LINE ? event.deltaY * 20 : event.deltaY;
-    zooms(Math.exp(within(-by / (event.ctrlKey ? PINCH! : WHEEL!), -0.5, 0.5)), pointOf(event));
+    zoomBy(Math.exp(clamp(-by / (event.ctrlKey ? PINCH_DIVISOR! : WHEEL_DIVISOR!), -0.5, 0.5)), pointerPosition(event));
   },
   { passive: false },
 );
-type Pinches = MouseEvent & { scale: number };
-let pinched: View | undefined;
+type GestureEvent = MouseEvent & { scale: number };
+let gestureStartView: View | undefined;
 graph.addEventListener("gesturestart", (event) => {
   event.preventDefault();
-  if (!fingers.size) pinched = view;
+  if (!pointers.size) gestureStartView = view;
 });
 graph.addEventListener("gesturechange", (event) => {
   event.preventDefault();
-  if (!pinched || fingers.size) return;
-  view = pinched;
-  zooms((event as Pinches).scale, pointOf(event as Pinches));
+  if (!gestureStartView || pointers.size) return;
+  view = gestureStartView;
+  zoomBy((event as GestureEvent).scale, pointerPosition(event as GestureEvent));
 });
-graph.addEventListener("gestureend", () => (pinched = undefined));
+graph.addEventListener("gestureend", () => (gestureStartView = undefined));
 
-const slides = (event: PointerEvent) => {
+const dragTimeline = (event: PointerEvent) => {
   const { left, width } = time.getBoundingClientRect();
-  showsWhen((event.clientX - left - HANDLE! / 2) / Math.max(1, width - HANDLE!));
+  showTime((event.clientX - left - HANDLE_SIZE! / 2) / Math.max(1, width - HANDLE_SIZE!));
 };
 time.addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return;
   time.setPointerCapture(event.pointerId);
-  slides(event);
+  dragTimeline(event);
 });
-time.addEventListener("pointermove", (event) => time.hasPointerCapture(event.pointerId) && slides(event));
+time.addEventListener("pointermove", (event) => time.hasPointerCapture(event.pointerId) && dragTimeline(event));
 
-tools.append(...TOOLS.map(([name, label, does]) => button("tool", label, does, icon(name))));
-tools.firstElementChild!.setAttribute("aria-pressed", `${only}`);
+tools.append(...TOOLS.map(([name, label, onClick]) => button("tool", label, onClick, icon(name))));
+tools.firstElementChild!.setAttribute("aria-pressed", `${activeOnly}`);
 new ResizeObserver(([entry]) => {
   const { width, height } = entry!.contentRect;
-  if (width === room.width && height === room.height) return;
-  room = { width, height };
+  if (width === canvasSize.width && height === canvasSize.height) return;
+  canvasSize = { width, height };
   document.body.classList.toggle("is-narrow", isNarrow());
   if (!items.length) return;
-  drawsTime();
-  if (keeps !== "still") view = START;
-  stays();
+  drawTimeline();
+  if (follow !== "none") view = INITIAL_VIEW;
+  updateView();
+  if (selected) scrollIntoView(selected);
 }).observe(graph);
 
-meh.draws(({ threads }) => {
+meh.on_render(({ threads }) => {
   items = threads?.items ?? [];
-  known = new Map(items.map((it) => [it.thread, it]));
-  readsColors();
-  const it = picked?.split("/")[0];
-  if (it) void asks(it);
-  takes();
+  threadsById = new Map(items.map((it) => [it.thread, it]));
+  readColors();
+  const it = selected?.split("/")[0];
+  if (it) void loadDetails(it);
+  update();
 });

@@ -1,4 +1,4 @@
-use super::{CODE, InHtml, MANIFEST, Package, SERVERS, Server, VIEW, VIEW_CODE, ours_in};
+use super::{CODE, MANIFEST, Package, PageSource, SERVERS, Server, VIEW, VIEW_CODE, ours_in};
 use crate::folder::{Found, Look, Seen, Watched};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -8,15 +8,15 @@ fn needs_code(manifest: &str) -> bool {
     ours_in(manifest).is_ok_and(|ours| ours.needs_code())
 }
 
-fn may_have_html(manifest: &str) -> bool {
-    ours_in(manifest).is_ok_and(|ours| ours.may_have_html().is_ok())
+fn supports_html(manifest: &str) -> bool {
+    ours_in(manifest).is_ok_and(|ours| ours.check_html_api().is_ok())
 }
 
 pub struct InFolder {
     pub read: Vec<Watched>,
     pub files: BTreeMap<String, Arc<str>>,
     main: Result<(Arc<str>, Arc<str>), String>,
-    view: Result<Option<InHtml>, String>,
+    view: Result<Option<PageSource>, String>,
 }
 
 struct Looking<'a, F> {
@@ -69,9 +69,9 @@ impl InFolder {
             files.insert(SERVERS.to_owned(), servers);
         }
         let view = match &manifest {
-            Ok(manifest) if may_have_html(manifest) => {
+            Ok(manifest) if supports_html(manifest) => {
                 let (html, code) = (looking.text(VIEW).await?, looking.text(VIEW_CODE).await?);
-                InHtml::of(html.ok(), code.ok())
+                PageSource::of(html.ok(), code.ok())
             }
             _ => Ok(None),
         };
@@ -112,12 +112,12 @@ pub struct Tried {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_checks: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pages: Vec<Sampled>,
+    pub pages: Vec<SampledPage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Sampled {
-    pub of: String,
+pub struct SampledPage {
+    pub place: String,
     pub html: Arc<str>,
     pub code: Arc<str>,
     pub data: Value,
@@ -126,37 +126,37 @@ pub struct Sampled {
     #[serde(default)]
     pub details: Map<String, Value>,
     #[serde(default)]
-    pub taps: Vec<String>,
+    pub clicks: Vec<String>,
 }
 
-impl Sampled {
-    pub fn ends_at(mut self, now_ms: u64) -> Self {
+impl SampledPage {
+    pub fn ending_at(mut self, now_ms: u64) -> Self {
         let mut all: Vec<_> = self.threads.iter_mut().collect();
         all.extend(self.details.values_mut());
         let mut newest = 0;
         for its in &mut all {
-            each_time(its, &mut |name, ms| {
-                if name != "until_ms" {
+            map_times(its, &mut |name, ms| {
+                if name != "resumes_ms" {
                     newest = newest.max(ms);
                 }
                 ms
             });
         }
         for its in all {
-            each_time(its, &mut |_, ms| (now_ms + ms).saturating_sub(newest));
+            map_times(its, &mut |_, ms| (now_ms + ms).saturating_sub(newest));
         }
         self
     }
 }
 
-fn each_time(its: &mut Value, is: &mut dyn FnMut(&str, u64) -> u64) {
+fn map_times(its: &mut Value, is: &mut dyn FnMut(&str, u64) -> u64) {
     match its {
-        Value::Array(all) => all.iter_mut().for_each(|its| each_time(its, is)),
+        Value::Array(all) => all.iter_mut().for_each(|its| map_times(its, is)),
         Value::Object(all) => {
             for (name, its) in all {
                 match its.as_u64().filter(|_| name.ends_with("_ms")) {
                     Some(ms) => *its = is(name, ms).into(),
-                    None => each_time(its, is),
+                    None => map_times(its, is),
                 }
             }
         }

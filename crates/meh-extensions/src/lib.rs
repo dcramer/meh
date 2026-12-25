@@ -7,13 +7,14 @@ mod wall;
 
 pub use kit::{
     Kit, Part, Ran, Sample,
+    page::{PageState, render_sample},
     report::{Checked, checks},
 };
 use meh_link::api::views::PageFiles;
 use meh_proto::{
     event::PullRequest,
     extension::{
-        self, API, Brings, InHtml, Notes, Ours, Package, Program, Service, VIEW, VIEW_CODE,
+        self, API, Brings, Notes, Ours, Package, PageSource, Program, Service, VIEW, VIEW_CODE,
         is_experimental, ours_in,
     },
     folder::Look,
@@ -126,9 +127,15 @@ pub enum Say {
     },
 }
 
+impl Say {
+    pub fn reaches_an_agent(&self) -> bool {
+        matches!(self, Self::Send { .. } | Self::Start { .. })
+    }
+}
+
 impl Ask {
     fn reaches_an_agent(&self) -> bool {
-        matches!(self, Self::Say(Say::Send { .. } | Say::Start { .. }))
+        matches!(self, Self::Say(say) if say.reaches_an_agent())
     }
 
     fn lacks(&self, is: &Ours) -> Option<&'static str> {
@@ -362,7 +369,7 @@ pub struct Extension {
     pub is_experimental: bool,
     pub is_tried: bool,
     code: String,
-    html: Option<InHtml>,
+    html: Option<PageSource>,
     ready: Option<Ready>,
     wall: Behind,
     settings_wall: Behind,
@@ -452,7 +459,7 @@ impl Extension {
     }
 
     pub fn page_files(&self) -> Result<Option<PageFiles>, String> {
-        let Some(InHtml { html, code }) = &self.html else {
+        let Some(PageSource { html, code }) = &self.html else {
             return Ok(None);
         };
         Ok(Some(PageFiles {
@@ -693,7 +700,7 @@ impl Extension {
             return Err("a page can't have buttons with an action, only a panel can".to_owned());
         }
         if let Some(its) = drawn.view.html() {
-            self.may_have_html(call, its, &drawn.around)?;
+            self.check_html(call, its, &drawn.around)?;
         }
         if matches!(call, Call::PageOfAccount { .. }) && drawn.view.has_a_graph() {
             return Err("a page of an account can't have a graph".to_owned());
@@ -701,8 +708,8 @@ impl Extension {
         Ok(())
     }
 
-    fn may_have_html(&self, call: &Call, its: &Html, around: &Around) -> Result<(), String> {
-        self.is.may_have_html()?;
+    fn check_html(&self, call: &Call, its: &Html, around: &Around) -> Result<(), String> {
+        self.is.check_html_scope("ui.html")?;
         if self.html.is_none() {
             return Err(format!("ui.html needs {VIEW} and {VIEW_CODE}"));
         }
@@ -720,8 +727,8 @@ impl Extension {
             Call::PageOfAccount { .. } => return Ok(()),
             _ => {}
         }
-        if has_threads && !self.is.scopes.work {
-            return Err("threads in ui.html need \"work\": true in scopes".to_owned());
+        if has_threads && !self.is.scopes.thread_activity {
+            return Err("threads in ui.html need \"thread_activity\": true in scopes".to_owned());
         }
         match its.text.trim().is_empty() {
             true => {

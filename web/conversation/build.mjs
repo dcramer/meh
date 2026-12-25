@@ -41,7 +41,7 @@ export async function bundleShown() {
 
 export async function bundleView() {
   const [script, style, face] = await Promise.all([
-    esbuild.build({ ...OPTIONS, entryPoints: [here("src/frame/guard.ts")], format: "iife" }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/frame/bridge.ts")], format: "iife" }),
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/frame/page.css")] }),
     fonts(),
   ]);

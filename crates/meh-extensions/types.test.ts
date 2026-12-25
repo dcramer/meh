@@ -41,18 +41,39 @@ export function mayAsk(ask?: Asks) {
   return ui.buttons(button);
 }
 
-type Data = { only: "running" | "all" };
-const page = ui.html<Data>({ data: { only: "all" }, threads: [{ thread: "a" }, { thread: "b", below: "a" }], text: "Two threads" });
+interface Data { only: "running" | "all" }
+const page = ui.html<Data>({ data: { only: "all" }, threads: [{ thread: "a" }, { thread: "b", parent: "a" }], text: "Two threads" });
+const withoutText = ui.html<Data>({ data: { only: "all" } });
+const withoutThreads = ui.html({ text: "Nothing yet" });
 ui.under({ step: 1 }, page, { trail: [{ label: "All", open: null }] });
 // @ts-expect-error
 ui.html<Data>({ data: { only: "some" } });
+// @ts-expect-error
+ui.html<Data>({ threads: [{ thread: "a" }] });
 // @ts-expect-error
 ui.column(page);
 // @ts-expect-error
 ui.search({ label: "Find" }, page);
 
+extension({ panel: { render: () => page }, page: { render: async () => ui.under(null, page) } });
+extension({ panel: { render: async (_, at) => (at ? withoutThreads : start) } });
+extension<Account>({ page: { render: () => withoutText } });
+extension<Account>({ page: { render: async () => ui.under(null, withoutThreads) } });
+// @ts-expect-error
+extension({ panel: { render: () => withoutText } });
+// @ts-expect-error
+extension({ panel: { render: async () => ui.under(null, withoutText) } });
+// @ts-expect-error
+extension({ page: { render: () => withoutText } });
+// @ts-expect-error
+extension<Account>({ page: { render: () => page } });
+// @ts-expect-error
+extension<Account>({ page: { render: async () => ui.under(null, page) } });
+// @ts-expect-error
+extension({ settings: { render: () => withoutThreads } });
+
 export async function inThePage(meh: Meh<Data>) {
-  meh.draws(({ data, threads, theme }) => meh.keep(theme === "dark" && data.only === "all" ? { at: threads?.items[0]?.thread } : undefined));
+  meh.on_render(({ data, threads, theme }) => meh.set_state(theme === "dark" && data.only === "all" ? { at: threads?.items[0]?.thread } : undefined));
   await meh.open({ at: { only: "running" }, replace: true });
   await meh.open({ thread: "a" });
   await meh.open({ link: "https://acme.dev" });
@@ -60,10 +81,10 @@ export async function inThePage(meh: Meh<Data>) {
   await meh.open({ thread: "a", link: "https://acme.dev" });
   // @ts-expect-error
   await meh.open({ thread: "a", replace: true });
-  const did = await meh.act("send", { about: 1, confirm: "Send it?" });
-  if (did.did === "refused" || did.did === "may_have_worked") return did.why;
-  const { parts } = await meh.details("a");
-  return parts.map(({ title, steps }) => `${title}: ${steps.length}`);
+  const result = await meh.run_action("send", { about: 1, confirm: "Send it?" });
+  if (result.status === "refused" || result.status === "unknown") return result.reason;
+  const { groups } = await meh.thread_details("a");
+  return groups.map(({ title, steps }) => `${title}: ${steps.length}`);
 }
 
 interface At { file?: string }
@@ -83,10 +104,4 @@ ui.button("Go", "goes", { about: () => 1 });
 
 export const saves = (thread: ClickedThread) => thread.save({ files: ["a", "b"] as const, only });
 
-// @ts-expect-error
-export type Hidden = import("meh").Plain;
-// @ts-expect-error
-export type AlsoHidden = import("meh").PartIs;
-// @ts-expect-error
-export type HiddenInATest = import("meh/test").PretendWork;
-export type There = [import("meh").Worked, import("meh").State, import("meh/test").PretendThread];
+export type Importable = [import("meh").Plain, import("meh").RunState, import("meh").State, import("meh/test").MockThread];

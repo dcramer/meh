@@ -15,10 +15,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod drawn;
-pub mod in_html;
+pub mod html_page;
 mod parts;
 
-use in_html::On;
+use html_page::PageLocation;
 
 pub use drawn::{fails, fails_once, look as look_at_page, signs_in, signs_in_elsewhere, takes};
 pub use parts::{Page, adds as adds_every_part, pages};
@@ -48,10 +48,11 @@ pub fn adds(index: &mut Index) {
         keeps(index, id, &manifest);
     }
     let graph = json!({"name": "Graph", "icon": "network"});
-    let graph = json!({"name": in_html::GRAPH, "extensions": {"tools.meh": {
-        "api": 17, "scopes": {"threads": true, "work": true}, "panel": graph, "page": graph,
+    let graph = json!({"name": html_page::GRAPH, "extensions": {"tools.meh": {
+        "api": 17, "scopes": {"html": true, "threads": true, "thread_activity": true},
+        "panel": graph, "page": graph,
     }}});
-    keeps(index, in_html::GRAPH, &graph);
+    keeps(index, html_page::GRAPH, &graph);
     let sentry = json!({"name": OVER_TIME, "extensions": {"tools.meh": {
         "api": 14, "name": "Sentry", "icon": "sentry",
         "page": {"name": "Over time", "icon": "chart-line", "of": "account"},
@@ -130,12 +131,12 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel, now_ms: u64) ->
         return parts::look(&at, its.from.clone());
     }
     let on = log.worker;
-    let in_html = its.and_then(|its| {
-        let of = (its.extension.as_str(), On::Thread(asked.thread));
-        in_html::look(index, of, asked.has.as_deref(), now_ms)
+    let html_page = its.and_then(|its| {
+        let of = (its.extension.as_str(), PageLocation::Thread(asked.thread));
+        html_page::look(index, of, asked.page_hash.as_deref(), now_ms)
     });
     let is_away = index.workers.get(&on).is_some_and(WorkerInfo::is_away);
-    if let Some(looked) = in_html.filter(|_| !is_away) {
+    if let Some(looked) = html_page.filter(|_| !is_away) {
         return looked;
     }
     let (view, around) = match its {

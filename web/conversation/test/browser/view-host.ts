@@ -3,37 +3,37 @@ import { readFile } from "node:fs/promises";
 import { after, afterEach } from "node:test";
 import { VIEW } from "../../build.mjs";
 import { serve } from "../../dev/server.ts";
-import type { FrameHears, ViewHears, ViewSays } from "../../src/proto.ts";
-import { documents, looks } from "../from-rust.ts";
+import type { FrameCommand, PageEvent, PageRequest } from "../../src/proto.ts";
+import { documents, themes } from "../from-rust.ts";
 import { type Tab, launch } from "./chrome.ts";
 import { NOW } from "./host.ts";
 
 const TOKEN = "the-token";
-const [BEFORE, GUARD] = (await readFile(VIEW, "utf8")).split(/<script>|<\/script>/) as [string, string];
+const [HEAD, BRIDGE] = (await readFile(VIEW, "utf8")).split(/<script>|<\/script>/) as [string, string];
 const hash = (text: string) => `sha256-${createHash("sha256").update(text).digest("base64")}`;
-const cantEndItsScript = (code: string) => code.replace(/<(?=\/script|script|!--)/gi, "\\x3c");
-const inAnAttribute = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+const scriptText = (code: string) => code.replace(/<(?=\/script|script|!--)/gi, "\\x3c");
+const attributeText = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
 type Theme = "dark" | "light";
-type Given = { code: string; html?: string; kept?: unknown; theme?: Theme; at?: unknown; data?: unknown; threads?: unknown };
+type PageOptions = { code: string; html?: string; state?: unknown; theme?: Theme; at?: unknown; data?: unknown; threads?: unknown };
 
-function documentOf({ code, html = "", kept, theme = "dark" }: Given) {
+function documentOf({ code, html = "", state, theme = "dark" }: PageOptions) {
   const its = documents.get(theme)!;
-  const safe = cantEndItsScript(code);
-  const meta = '<meta name="meh-kept" content="&quot;%KEPT%&quot;">';
+  const safe = scriptText(code);
+  const meta = '<meta name="meh-state" content="&quot;%STATE%&quot;">';
   const fill = (text: string, parts: [string, string][]) => parts.reduce((all, [name, with_]) => all.replace(name, () => with_), text);
   return {
-    policy: fill(its.policy, [[hash("%GUARD%"), hash(GUARD)], [hash("%CODE%"), hash(safe)]]),
-    html: fill(its.html, [[meta, kept === undefined ? "" : meta.replace("&quot;%KEPT%&quot;", () => inAnAttribute(JSON.stringify(kept)))], ["%BEFORE%", BEFORE], ["%GUARD%", GUARD], ["%CODE%", safe], ["%HTML%", html]]),
+    policy: fill(its.policy, [[hash("%BRIDGE%"), hash(BRIDGE)], [hash("%CODE%"), hash(safe)]]),
+    html: fill(its.html, [[meta, state === undefined ? "" : meta.replace("&quot;%STATE%&quot;", () => attributeText(JSON.stringify(state)))], ["%HEAD%", HEAD], ["%BRIDGE%", BRIDGE], ["%CODE%", safe], ["%HTML%", html]]),
   };
 }
 
-const IS_ITS_APP = `
+const APP_SCRIPT = `
   Date.now = () => ${NOW};
   if (window === top) {
     window.posted = [];
     window.notes = [];
-    window.ipc = { postMessage: (said) => window.posted.push(JSON.parse(said)) };
+    window.ipc = { postMessage: (message) => window.posted.push(JSON.parse(message)) };
     addEventListener("message", ({ data }) => data?.note && window.notes.push(data.note));
   }
 `;
@@ -42,7 +42,7 @@ export class Page {
   readonly tab: Tab;
   readonly leaks: string[];
   readonly #server: Awaited<ReturnType<typeof serve>>;
-  #number = 0;
+  #document = 0;
   #read = 0;
 
   constructor(tab: Tab, server: Awaited<ReturnType<typeof serve>>) {
@@ -51,33 +51,33 @@ export class Page {
     this.#server = server;
   }
 
-  tell(hears: FrameHears) {
-    return this.tab.run(`meh.hear(${JSON.stringify(hears)})`);
+  command(command: FrameCommand) {
+    return this.tab.run(`meh.receive(${JSON.stringify(command)})`);
   }
 
-  passes(hears: ViewHears) {
-    return this.tell({ tell: "passes", number: this.#number, said: JSON.stringify(hears) });
+  send(event: PageEvent) {
+    return this.command({ type: "post", document: this.#document, message: JSON.stringify(event) });
   }
 
-  async shows(given: Given) {
-    const number = ++this.#number;
+  async load(options: PageOptions) {
+    const document = ++this.#document;
     const path = `/view/${crypto.randomUUID()}`;
-    this.#server.documents.set(path, documentOf(given));
+    this.#server.documents.set(path, documentOf(options));
     this.#read = await this.tab.run("return posted.length");
-    await this.tell({ tell: "shows", number, at: new URL(path, this.#server.frames).href, title: "A page" });
-    await this.tab.until(`return posted.some((it) => it.call === "began" && it.number === ${number})`);
-    await this.passes(looks[given.theme === "light" ? 1 : 0]!);
-    const { at, data = null, threads } = given;
-    await this.passes({ tell: "draws", data, ...(at === undefined ? {} : { at }), ...(threads === undefined ? {} : { threads }) });
+    await this.command({ type: "load", document, url: new URL(path, this.#server.frames).href, title: "A page" });
+    await this.tab.until(`return posted.some((it) => it.type === "loaded" && it.document === ${document})`);
+    await this.send(themes[options.theme === "light" ? 1 : 0]!);
+    const { at, data = null, threads } = options;
+    await this.send({ type: "render", data, ...(at === undefined ? {} : { at }), ...(threads === undefined ? {} : { threads }) });
   }
 
-  async all(): Promise<ViewSays[]> {
-    const posted: { call: string; said: string }[] = await this.tab.run(`return posted.slice(${this.#read}).filter((it) => it.call === "said" && it.number === ${this.#number} && it.token === ${JSON.stringify(TOKEN)})`);
-    return posted.map(({ said }) => JSON.parse(said));
+  async requests(): Promise<PageRequest[]> {
+    const posted: { message: string }[] = await this.tab.run(`return posted.slice(${this.#read}).filter((it) => it.type === "message" && it.document === ${this.#document} && it.token === ${JSON.stringify(TOKEN)})`);
+    return posted.map(({ message }) => JSON.parse(message));
   }
 
-  async calls(): Promise<ViewSays[]> {
-    return (await this.all()).filter(({ call }) => call === "open" || call === "act" || call === "details");
+  async pageRequests(): Promise<PageRequest[]> {
+    return (await this.requests()).filter((it) => "id" in it);
   }
 
   notes(): Promise<string[]> {
@@ -90,7 +90,7 @@ export class Page {
   }
 }
 
-export function viewsForTests(): { open(given: Given, options?: { width?: number; height?: number; isTouched?: boolean }): Promise<Page> } {
+export function pagesForTests(): { open(options: PageOptions, size?: { width?: number; height?: number; isTouched?: boolean }): Promise<Page> } {
   const start = async () => {
     const server = await serve();
     const chrome = await launch().catch((error) => {
@@ -107,18 +107,18 @@ export function viewsForTests(): { open(given: Given, options?: { width?: number
     await its?.chrome.close();
   });
   return {
-    async open(given, { width = 800, height = 600, isTouched = false } = {}) {
+    async open(options, { width = 800, height = 600, isTouched = false } = {}) {
       const { server, chrome } = await (started ??= start());
       const tab = await chrome.tab();
       if (isTouched) await tab.isTouched();
       await tab.size(width, height);
-      await tab.inject(IS_ITS_APP);
+      await tab.inject(APP_SCRIPT);
       await tab.send("Page.navigate", { url: `${server.url}frame.html#the-key` });
-      await tab.until("return window.posted?.some((it) => it.call === 'ready' && it.key === 'the-key')");
+      await tab.until("return window.posted?.some((it) => it.type === 'ready' && it.key === 'the-key')");
       const page = new Page(tab, server);
-      await page.tell({ tell: "start", token: TOKEN });
-      await page.tell({ tell: "looks", theme: given.theme ?? "dark", ground: "#191a1d" });
-      await page.shows(given);
+      await page.command({ type: "start", token: TOKEN });
+      await page.command({ type: "set_theme", theme: options.theme ?? "dark", background: "#191a1d" });
+      await page.load(options);
       return page;
     },
   };

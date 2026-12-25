@@ -14,7 +14,8 @@
         "changes": true,
         "threads": true,
         "say": true,
-        "work": true
+        "thread_activity": true,
+        "html": true
       },
       "panel": {
         "name": "Every part",

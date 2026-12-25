@@ -149,7 +149,7 @@
   };
 
   const asked = async (what, given, stack) => {
-    const answers = given?.account?.answers;
+    const answers = given?.account?.responses;
     const has_a_function = isFunction(answers);
     const goesOn = (needs) => ({ does: "goes_on", answers: Object.fromEntries(needs.map(({ id, url, method, body }) => [id, answers(url, { method, body }) ?? null])) });
     let now = { ...what, given, has_a_function };
@@ -218,15 +218,15 @@
     };
   };
 
-  const triesA = (part) => (given) => waits(draws(part, given, undefined, place()));
+  const renders = (part) => ({ at, ...given }) => waits(draws(part, given, at, place()));
   const glances = async (given, stack) => {
     const { glance, names } = await asks({ does: "glance", part: "panel" }, given, stack);
     return named(glance, names) ?? undefined;
   };
-  const tries = {
-    panel: triesA("panel"),
-    page: triesA("page"),
-    settings: triesA("settings"),
+  const render = {
+    panel: renders("panel"),
+    page: renders("page"),
+    settings: (given) => waits(draws("settings", given, undefined, place())),
     glance: (given) => waits(glances(given, place())),
   };
 
@@ -242,11 +242,15 @@
     if (going || unwaited.size) throw new Error("it ended before what it tries or asserts was there: put await before each");
   };
 
-  const drawsASample = async ({ part, but = {}, steps = [] }) => {
+  const drawsASample = async ({ part, but = {}, steps = [], at, actions = [] }) => {
     const { thread, project, account } = samples[part];
     const about = Object.entries({ thread, project, account }).filter(([, its]) => its);
     const given = Object.fromEntries(about.map(([kind, its]) => [kind, { ...its, ...but }]));
-    let its = await draws(part, given, undefined, "");
+    for (const action of actions) {
+      const { changes } = await asks({ does: "runs", part, action }, given, "");
+      for (const [kind, its] of Object.entries(given)) given[kind] = { ...its, ...changes };
+    }
+    let its = await draws(part, given, at, "");
     for (const [step, ...its_own] of steps) its = await its[step](...its_own);
     const { text, data } = its;
     return { text, data };
@@ -260,5 +264,5 @@
   });
   const load = (its) => (samples = its ?? {});
   Object.defineProperty(globalThis, "__load", { get: () => load, set: () => {} });
-  globalThis.__test = { assert, test, tries };
+  globalThis.__test = { assert, render, test };
 })();

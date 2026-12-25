@@ -1,6 +1,4 @@
-use super::{
-    is_being_tried, is_still_there, needs_a_newer_gateway, older::with_rows_for_graphs, pages::Had,
-};
+use super::{is_being_tried, is_still_there, needs_a_newer_gateway, page_cache::CachedPage};
 use crate::{
     link::BoxFuture,
     query::{Gets, Query, Reads, Version, Who},
@@ -11,12 +9,12 @@ use meh_link::{
         Endpoint, Index,
         views::{
             GetPanels, Inside, LookAtPage, LookAtPanel, LookAtSettings, Looked, OnScreen, PageOf,
-            Panels, Saw, WaitForViews, What,
+            Panels, WaitForViews, What,
         },
     },
     client::ClientError,
 };
-use meh_proto::{id::ThreadId, ui::View};
+use meh_proto::id::ThreadId;
 use serde_json::Value;
 
 type Result<T> = std::result::Result<T, ClientError>;
@@ -48,7 +46,7 @@ fn answered_by(looked: &Looked) -> Option<String> {
 macro_rules! looks {
     ($($request:ident: |$it:ident, $index:ident| $who:expr
         $(, with $thread:expr)? $(, typed as $typed:expr)? $(, waits as $what:expr)?
-        $(, says $has:ident)?;)*) => {
+        $(, caches $page_hash:ident)?;)*) => {
         $(
             impl Query for $request {
                 type Answer = Looked;
@@ -86,12 +84,12 @@ macro_rules! looks {
                 })?
 
                 fn ask(&self, index: &Index, gets: Gets<Looked>) -> BoxFuture<Result<Looked>> {
-                    let had = match self.who_answers(index) {
-                        Who::Is(from) => Had::from(&from),
-                        _ => Had::default(),
+                    let cached = match self.who_answers(index) {
+                        Who::Is(from) => CachedPage::from(&from),
+                        _ => CachedPage::default(),
                     };
                     let asked = Self {
-                        $($has: had.hash(),)?
+                        $($page_hash: cached.hash(),)?
                         ..self.clone()
                     };
                     let is_typed = false $(|| {
@@ -104,11 +102,7 @@ macro_rules! looks {
                             tokio::time::sleep(TYPING_RESTS).await;
                         }
                         let mut looked = gets.ask(asked).await?;
-                        had.fills_in(&mut looked);
-                        if let Saw::View(view) = &mut looked.is {
-                            let its = std::mem::replace(&mut **view, View::Unknown);
-                            **view = with_rows_for_graphs(its);
-                        }
+                        cached.restore_files(&mut looked);
                         Ok(looked)
                     })
                 }
@@ -123,14 +117,14 @@ looks! {
         false => who(index, &it.panel, Inside::Thread),
     },
         with it.thread, typed as is_typed(it.at.as_ref()), waits as Some(What::Panel(it.clone())),
-        says has;
+        caches page_hash;
     LookAtPage: |it, index| who(index, &it.extension, match it.of {
         PageOf::Project { .. } => Inside::Project,
         PageOf::Account => Inside::Account,
     }), waits as match it.of {
         PageOf::Project { .. } => Some(What::Page(it.clone())),
         PageOf::Account => None,
-    }, says has;
+    }, caches page_hash;
     LookAtSettings: |it, index| who(index, it.extension.as_str(), Inside::Settings);
 }
 

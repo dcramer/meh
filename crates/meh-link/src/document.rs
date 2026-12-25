@@ -1,6 +1,6 @@
 use crate::api::views::PageFiles;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use meh_proto::ui::in_html::Theme;
+use meh_proto::ui::html_page::Theme;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -13,11 +13,11 @@ pub struct Document {
     pub html: String,
 }
 
-pub struct Starts<'a> {
-    pub before: &'a str,
+pub struct DocumentOptions<'a> {
+    pub head: &'a str,
     pub theme: Theme,
     pub style: &'a Style,
-    pub kept: Option<&'a Value>,
+    pub state: Option<&'a Value>,
 }
 
 fn escaped(text: &str) -> String {
@@ -26,13 +26,13 @@ fn escaped(text: &str) -> String {
         .replace('<', "&lt;")
 }
 
-fn in_a_script(code: &str) -> String {
+fn script_text(code: &str) -> String {
     let code = code.replace("\r\n", "\n").replace(['\r', '\0'], "\n");
     let mut safe = String::with_capacity(code.len());
     let mut rest = code.as_str();
     while let Some(at) = rest.find('<') {
-        let (before, from) = rest.split_at(at);
-        safe.push_str(before);
+        let (head, from) = rest.split_at(at);
+        safe.push_str(head);
         let begins = |with: &str| {
             let its = from.get(..with.len());
             its.is_some_and(|its| its.eq_ignore_ascii_case(with))
@@ -67,40 +67,40 @@ fn policy(scripts: [&str; 2]) -> String {
     .join("; ")
 }
 
-fn script_in(before: &str) -> &str {
-    let (_, from) = before.split_once("<script>").unwrap_or_default();
+fn script_in(head: &str) -> &str {
+    let (_, from) = head.split_once("<script>").unwrap_or_default();
     from.split_once("</script>").unwrap_or_default().0
 }
 
 impl PageFiles {
-    pub fn document(&self, starts: &Starts) -> Document {
-        let Starts {
-            before,
+    pub fn document(&self, options: &DocumentOptions) -> Document {
+        let DocumentOptions {
+            head,
             theme,
             style,
-            kept,
-        } = starts;
-        let code = in_a_script(&self.code);
+            state,
+        } = options;
+        let code = script_text(&self.code);
         let style = style.iter().map(|(name, its)| format!("{name}:{its};"));
         let style: String = style.collect();
         let scheme = match theme {
             Theme::Dark => "dark",
             Theme::Light => "light",
         };
-        let kept = kept.map(|its| {
+        let state = state.map(|its| {
             let its = escaped(&its.to_string());
-            format!("<meta name=\"meh-kept\" content=\"{its}\">")
+            format!("<meta name=\"meh-state\" content=\"{its}\">")
         });
         let html = format!(
             "<!doctype html><html data-theme=\"{scheme}\" style=\"color-scheme:{scheme};{}\">\
              <meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
-             {}{before}<script type=\"module\">{code}</script>{}",
+             {}{head}<script type=\"module\">{code}</script>{}",
             escaped(&style),
-            kept.unwrap_or_default(),
+            state.unwrap_or_default(),
             self.html,
         );
         Document {
-            policy: policy([script_in(before), &code]),
+            policy: policy([script_in(head), &code]),
             html,
         }
     }
@@ -111,22 +111,22 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn document(html: &str, code: &str, kept: Option<&Value>) -> Document {
+    fn document(html: &str, code: &str, state: Option<&Value>) -> Document {
         let files = PageFiles {
             html: html.into(),
             code: code.into(),
         };
         let style = Style::from([("--meh-text".to_owned(), "#fff".to_owned())]);
-        files.document(&Starts {
-            before: "<style></style><script>guards()</script>",
+        files.document(&DocumentOptions {
+            head: "<style></style><script>guards()</script>",
             theme: Theme::Dark,
             style: &style,
-            kept,
+            state,
         })
     }
 
     #[test]
-    fn only_the_two_scripts_of_a_page_may_run() {
+    fn only_the_guard_and_the_page_script_may_run() {
         let its = document("<script>another()</script>", "draws()", None);
         let scripts = format!("script-src {} {};", hash("guards()"), hash("draws()"));
         assert!(its.policy.contains(&scripts), "{}", its.policy);
@@ -139,7 +139,7 @@ mod tests {
     }
 
     #[test]
-    fn code_cant_end_its_own_script_and_is_hashed_as_a_browser_reads_it() {
+    fn code_cannot_close_its_script_and_is_hashed_as_the_browser_reads_it() {
         let its = document("", "a = '</SCRIPT><!--<script>';\r\nif (b<c) d()", None);
         let code = "a = '\\x3c/SCRIPT>\\x3c!--\\x3cscript>';\nif (b<c) d()";
         assert!(its.html.contains(&format!(">{code}</script>")));
@@ -147,18 +147,18 @@ mod tests {
     }
 
     #[test]
-    fn what_was_kept_stays_in_its_attribute() {
-        let kept = json!({"at": "\"><script>x()</script>&amp;"});
-        let its = document("", "", Some(&kept));
+    fn saved_state_stays_inside_its_attribute() {
+        let state = json!({"at": "\"><script>x()</script>&amp;"});
+        let its = document("", "", Some(&state));
         let from = its
             .html
-            .split_once("name=\"meh-kept\" content=\"")
+            .split_once("name=\"meh-state\" content=\"")
             .unwrap()
             .1;
         let its = from.split_once("\">").unwrap().0;
         assert!(!its.contains('<') && !its.contains('"'), "{its}");
         let read = its.replace("&quot;", "\"").replace("&lt;", "<");
         let read = read.replace("&amp;", "&");
-        assert_eq!(serde_json::from_str::<Value>(&read).unwrap(), kept);
+        assert_eq!(serde_json::from_str::<Value>(&read).unwrap(), state);
     }
 }

@@ -335,8 +335,8 @@ mod tests {
     use meh_client::{
         files::in_view::{CANT_SHOW, MOST, TOO_MANY},
         mock::{Page, pages},
-        views::with_rows_for_graphs,
     };
+    use meh_link::api::views::{Clicked, Looked, Saw};
 
     fn change(path: &str, open: Value) -> Row {
         Row {
@@ -381,10 +381,19 @@ mod tests {
             name, sees, view, ..
         } in pages()
         {
-            let sent = whole(&with_rows_for_graphs(view.clone())).to_string();
-            assert!(!sent.contains(r#""unknown""#), "{name}");
-            let missing = sees.iter().find(|words| !sent.contains(words.as_str()));
-            assert!(missing.is_none(), "{name}: {missing:?}");
+            let looked = json!({"view": view, "as_of": "", "from": ""});
+            let clicked = json!({"did": "done", "now": looked});
+            let looked: Looked = serde_json::from_value(looked).expect("a look");
+            let clicked: Clicked = serde_json::from_value(clicked).expect("a click");
+            for answer in [looked, clicked.now.expect("its look")] {
+                let Saw::View(view) = &answer.is else {
+                    panic!("{name} failed");
+                };
+                let sent = whole(view).to_string();
+                assert!(!sent.contains(r#""unknown""#), "{name}");
+                let missing = sees.iter().find(|words| !sent.contains(words.as_str()));
+                assert!(missing.is_none(), "{name}: {missing:?}");
+            }
         }
     }
 

@@ -17,18 +17,18 @@ pub struct Package {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub files: BTreeMap<String, Arc<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub view: Option<InHtml>,
+    pub view: Option<PageSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InHtml {
+pub struct PageSource {
     pub html: Arc<str>,
     pub code: Arc<str>,
 }
 
-impl InHtml {
+impl PageSource {
     pub fn of(html: Option<Arc<str>>, code: Option<Arc<str>>) -> Result<Option<Self>, String> {
         let lacks = |file: &str, other: &str| Err(format!("{other} needs {file} beside it"));
         match (html, code) {
@@ -90,12 +90,18 @@ impl Package {
     pub(super) fn fits_its_api(&self) -> Result<Ours, String> {
         let ours = ours_in(&self.manifest)?;
         ours.is_all_known()?;
+        if let Some(file) = [VIEW, VIEW_CODE]
+            .into_iter()
+            .find(|its| self.files.contains_key(*its))
+        {
+            return Err(format!("{SERVERS} can't have {file}: it's for the page"));
+        }
         let has_service = self.service()?.is_some();
         if has_service && ours.api < SINCE_ACCOUNTS {
             return Err(needs_api("servers at an address", SINCE_ACCOUNTS));
         }
         if self.view.is_some() {
-            ours.may_have_html()?;
+            ours.check_html_scope(VIEW)?;
         }
         Ok(ours)
     }
@@ -210,7 +216,7 @@ impl Package {
                 part(path);
                 part(text);
             });
-            if let Some(InHtml { html, code }) = &self.view {
+            if let Some(PageSource { html, code }) = &self.view {
                 [VIEW, html, code].into_iter().for_each(part);
             }
         }
@@ -258,8 +264,8 @@ mod tests {
     #[test]
     fn a_view_counts_like_any_other_file_and_isnt_one_that_a_program_has() {
         let view = |html: &str, code: &str| {
-            let view = InHtml::of(Some(html.into()), Some(code.into())).unwrap();
-            let manifest = json!({"extensions": {"tools.meh": {"api": 17, "name": "Toy"}}});
+            let view = PageSource::of(Some(html.into()), Some(code.into())).unwrap();
+            let manifest = json!({"extensions": {"tools.meh": {"api": 17, "name": "Toy", "scopes": {"html": true}}}});
             Package {
                 view,
                 ..Package::new(manifest.to_string(), "")
@@ -279,12 +285,18 @@ mod tests {
             &as_files,
             &without,
         ];
+        let why = as_files.is_all_known().unwrap_err();
+        assert!(why.contains(VIEW), "{why}");
         let marks: BTreeSet<_> = all.iter().map(|its| its.mark()).collect();
         assert_eq!(marks.len(), all.len());
         assert!(!its.is_same(&without));
         assert!(!view(&"x".repeat(Package::LARGEST), "").fits());
 
         let mut older = its;
+        let ours = json!({"extensions": {"tools.meh": {"api": 17, "name": "Toy"}}});
+        older.manifest = ours.to_string().into();
+        let why = older.is_all_known().unwrap_err();
+        assert!(why.contains("\"html\": true in scopes"), "{why}");
         let ours = json!({"extensions": {"tools.meh": {"api": 16, "name": "Toy"}}});
         older.manifest = ours.to_string().into();
         let why = older.is_all_known().unwrap_err();
@@ -293,7 +305,7 @@ mod tests {
             (Some("".into()), None, VIEW_CODE),
             (None, Some("".into()), VIEW),
         ] {
-            assert!(InHtml::of(html, code).unwrap_err().contains(lacks));
+            assert!(PageSource::of(html, code).unwrap_err().contains(lacks));
         }
     }
 

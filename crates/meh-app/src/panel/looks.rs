@@ -1,4 +1,4 @@
-use super::{Side, TERMINAL, html::why_not};
+use super::{Side, TERMINAL, html_page::why_not};
 use crate::{hub::Status, launching::shown_once_drawn, shell::Shell, ui::sentence};
 use gpui_kit::*;
 use meh_client::{
@@ -195,7 +195,7 @@ impl Shell {
             thread: self.side.thread.filter(|_| can)?,
             at: place_in(&panel, &self.side.looking),
             panel,
-            has: None,
+            page_hash: None,
         })
     }
 
@@ -240,7 +240,7 @@ impl Shell {
         };
         if let Some(why) = why_not(&now)
             && self.side.looking != self.side.shown_at
-            && self.html_stays(&self.side.looking, &sentence(&why), cx)
+            && self.html_step_failed(&self.side.looking.clone(), &sentence(&why), cx)
         {
             self.side.looking = self.side.shown_at.clone();
             return self.follow_look(window, cx);
@@ -273,6 +273,7 @@ impl Shell {
 
     pub(super) fn show_tool(&mut self, at: Value, window: &mut Window, cx: &mut Context<Self>) {
         self.side.stops_typing();
+        self.html.history = None;
         self.side.looking = at;
         self.follow_look(window, cx);
         cx.notify();

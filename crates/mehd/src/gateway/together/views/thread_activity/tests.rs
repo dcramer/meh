@@ -1,6 +1,6 @@
 use super::*;
 use crate::gateway::bench::summary;
-use meh_link::api::worked::WorkedPart;
+use meh_link::api::thread_activity::{ActivityGroup, IntervalState, MergeStatus};
 use meh_proto::{
     event::{Awaited, Checks, FileChange, PrState, PrStatus, PullRequest, Wait},
     id::{DeviceId, ProfileId, ProjectId, WaitId},
@@ -31,10 +31,10 @@ fn index(all: impl IntoIterator<Item = (usize, Listed)>) -> Index {
     }
 }
 
-fn below(thread: usize, above: impl Into<Option<usize>>) -> Shows {
-    Shows {
+fn node(thread: usize, parent: impl Into<Option<usize>>) -> ThreadNode {
+    ThreadNode {
         thread: id(thread),
-        below: above.into().map(id),
+        parent: parent.into().map(id),
     }
 }
 
@@ -73,18 +73,22 @@ fn trail(parts: Vec<Part>) -> Trail {
     }
 }
 
-fn draws(index: &Index, shows: &[Shows], trails: Vec<(usize, Trail)>) -> Worked {
+fn overview_of(
+    index: &Index,
+    nodes: &[ThreadNode],
+    trails: Vec<(usize, Trail)>,
+) -> ThreadActivities {
     let trails = trails.into_iter();
     let trails = trails
         .map(|(at, trail)| (id(at), Arc::new(trail)))
         .collect();
-    overview(Heads::of(index, shows), &trails)
+    overview(ActivityHeads::of(index, nodes), &trails)
 }
 
-fn one(listed: Listed, trail: Trail) -> Work {
+fn one(listed: Listed, trail: Trail) -> ThreadActivity {
     let index = index([(1, listed)]);
-    let mut worked = draws(&index, &[below(1, None)], vec![(1, trail)]);
-    worked.items.remove(0)
+    let mut activities = overview_of(&index, &[node(1, None)], vec![(1, trail)]);
+    activities.items.remove(0)
 }
 
 fn words(long: usize, at: usize) -> String {
@@ -145,12 +149,12 @@ fn what_goes_on_stays_with_whats_above_it_and_then_the_newest() {
         _ => State::Quiet,
     };
     let index = index((1..=150).map(|at| (at, listed(at, is(at)))));
-    let shows: Vec<_> = (1..=150)
-        .map(|at| below(at, (at == 5).then_some(3)))
+    let nodes: Vec<_> = (1..=150)
+        .map(|at| node(at, (at == 5).then_some(3)))
         .collect();
-    let worked = draws(&index, &shows, vec![]);
-    assert_eq!((worked.items.len(), worked.omitted), (100, 50));
-    let there: Vec<_> = worked.items.iter().map(|its| its.thread).collect();
+    let activities = overview_of(&index, &nodes, vec![]);
+    assert_eq!((activities.items.len(), activities.omitted), (100, 50));
+    let there: Vec<_> = activities.items.iter().map(|its| its.thread).collect();
     let expected: Vec<_> = [3, 5].into_iter().chain(53..=150).map(id).collect();
     assert_eq!(there, expected, "in the order that main.ts gave");
 }
@@ -158,48 +162,49 @@ fn what_goes_on_stays_with_whats_above_it_and_then_the_newest() {
 #[test]
 fn whats_below_one_that_isnt_there_or_below_itself_is_below_none() {
     let index = index((1..=5).map(|at| (at, listed(at, State::Quiet))));
-    let shows = [
-        below(1, 2),
-        below(2, 1),
-        below(3, 1),
-        below(4, 9),
-        below(5, 5),
-        below(9, None),
-        below(3, 4),
+    let nodes = [
+        node(1, 2),
+        node(2, 1),
+        node(3, 1),
+        node(4, 9),
+        node(5, 5),
+        node(9, None),
+        node(3, 4),
     ];
-    let worked = draws(&index, &shows, vec![]);
-    let above: Vec<_> = worked
+    let activities = overview_of(&index, &nodes, vec![]);
+    let parents: Vec<_> = activities
         .items
         .iter()
-        .map(|its| (its.thread, its.below))
+        .map(|its| (its.thread, its.parent))
         .collect();
     let none = |at| (id(at), None);
     let expected = [none(1), none(2), (id(3), Some(id(1))), none(4), none(5)];
-    assert_eq!((above.as_slice(), worked.omitted), (&expected[..], 0));
+    assert_eq!((parents.as_slice(), activities.omitted), (&expected[..], 0));
 }
 
 #[test]
 fn an_overview_is_never_larger_than_its_limits() {
     for long in [40, 160, 1000] {
         let index = index((1..=100).map(|at| (at, listed(at, State::Quiet))));
-        let shows: Vec<_> = (1..=100)
-            .map(|at| below(at, (at > 1).then_some(1)))
+        let nodes: Vec<_> = (1..=100)
+            .map(|at| node(at, (at > 1).then_some(1)))
             .collect();
         let trails = (1..=100).map(|at| (at, full(at, (20, 40, 80), long)));
-        let worked = draws(&index, &shows, trails.collect());
-        let bytes = serde_json::to_vec(&worked).unwrap().len();
-        assert!(bytes <= Worked::LARGEST, "{long}: {bytes}");
-        assert_eq!(worked.items.len() + worked.omitted as usize, 100);
-        let of = |count: fn(&Work) -> usize| worked.items.iter().map(count).sum::<usize>();
-        let many = of(|its| its.parts.len());
-        assert!(many > 0 && many <= Worked::PARTS);
-        assert!(of(|its| its.spans.len()) <= Worked::SPANS);
-        let all = worked.items.iter();
+        let activities = overview_of(&index, &nodes, trails.collect());
+        let bytes = serde_json::to_vec(&activities).unwrap().len();
+        assert!(bytes <= ThreadActivities::MAX_BYTES, "{long}: {bytes}");
+        assert_eq!(activities.items.len() + activities.omitted as usize, 100);
+        let of =
+            |count: fn(&ThreadActivity) -> usize| activities.items.iter().map(count).sum::<usize>();
+        let many = of(|its| its.groups.len());
+        assert!(many > 0 && many <= ThreadActivities::MAX_GROUPS);
+        assert!(of(|its| its.intervals.len()) <= ThreadActivities::MAX_INTERVALS);
+        let all = activities.items.iter();
         assert!(
             all.clone()
-                .all(|its| its.parts.len() as u32 + its.omitted_parts == 40)
+                .all(|its| its.groups.len() as u32 + its.omitted_groups == 40)
         );
-        assert_eq!(worked.items[0].thread, id(1), "all others are below it");
+        assert_eq!(activities.items[0].thread, id(1), "all others are below it");
     }
 }
 
@@ -212,11 +217,14 @@ fn what_runs_is_there_before_whats_newer_and_over() {
     let newer = (2..400).map(|at| part(at, &format!("{at} {long}")));
     let all = [old].into_iter().chain(newer).collect();
     let its = one(listed(1, State::Working), trail(all));
-    assert_eq!(its.parts[0].title.as_deref(), Some("Write the parser"));
-    assert_eq!(its.parts[0].state, PartIs::Going);
-    assert_eq!(its.parts[0].now.as_ref().unwrap().what, "src/parser.rs");
+    assert_eq!(its.groups[0].title.as_deref(), Some("Write the parser"));
+    assert_eq!(its.groups[0].state, RunState::Running);
+    assert_eq!(
+        its.groups[0].current_step.as_ref().unwrap().target,
+        "src/parser.rs"
+    );
     assert!(
-        its.parts
+        its.groups
             .last()
             .unwrap()
             .title
@@ -224,7 +232,7 @@ fn what_runs_is_there_before_whats_newer_and_over() {
             .unwrap()
             .starts_with("399 ")
     );
-    assert_eq!(its.omitted_parts as usize, 399 - its.parts.len());
+    assert_eq!(its.omitted_groups as usize, 399 - its.groups.len());
 }
 
 #[test]
@@ -254,22 +262,29 @@ fn a_part_says_what_was_done_in_it_and_how_much_isnt_there() {
         listed(1, State::Quiet),
         trail(vec![whole.clone(), part(3, "")]),
     );
-    let [its] = &its.parts[..] else {
-        panic!("one that says nothing is left out: {:?}", its.parts);
+    let [its] = &its.groups[..] else {
+        panic!("one that says nothing is left out: {:?}", its.groups);
     };
-    let did: Vec<_> = its.did.iter().map(|it| (it.kind, it.many)).collect();
+    let did: Vec<_> = its
+        .step_counts
+        .iter()
+        .map(|it| (it.kind, it.count))
+        .collect();
     assert_eq!(did, [(StepKind::Read, 2), (StepKind::Run, 1)]);
-    assert_eq!(its.did[0].last.as_ref().unwrap().what, "b.rs");
+    assert_eq!(its.step_counts[0].last.target, "b.rs");
     assert_eq!((its.omitted_steps, its.omitted_files), (7, 2));
     let last = its.files.iter().map(|its| &*its.path);
     assert_eq!(last.collect::<Vec<_>>(), ["2.rs", "3.rs", "4.rs"]);
-    assert_eq!(its.files.len(), WorkedPart::FILES);
+    assert_eq!(its.files.len(), ActivityGroup::MAX_FILES);
 
     let listed = listed(1, State::Quiet);
-    let all = details(&listed, id(1), Some(&trail(vec![whole])));
-    assert_eq!(all.asked.as_deref(), Some("Make it work"));
-    assert_eq!((all.parts[0].files.len(), all.parts[0].steps.len()), (5, 4));
-    assert_eq!(all.parts[0].omitted_steps, 7);
+    let all = thread_details(&listed, id(1), Some(&trail(vec![whole])));
+    assert_eq!(all.prompt.as_deref(), Some("Make it work"));
+    assert_eq!(
+        (all.groups[0].files.len(), all.groups[0].steps.len()),
+        (5, 4)
+    );
+    assert_eq!(all.groups[0].omitted_steps, 7);
 }
 
 #[test]
@@ -277,14 +292,14 @@ fn details_have_what_runs_and_the_newest_within_their_limit() {
     let listed = listed(1, State::Quiet);
     let mut trail = full(1, (50, 200, 150), 600);
     trail.earlier = 11;
-    let its = details(&listed, id(1), Some(&trail));
-    assert!(serde_json::to_vec(&its).unwrap().len() <= Details::LARGEST);
-    assert_eq!(its.parts.len() as u32 + its.omitted_parts, 211);
-    let newest = its.parts.iter().map(|its| its.from_ms).max();
+    let its = thread_details(&listed, id(1), Some(&trail));
+    assert!(serde_json::to_vec(&its).unwrap().len() <= ThreadDetails::MAX_BYTES);
+    assert_eq!(its.groups.len() as u32 + its.omitted_groups, 211);
+    let newest = its.groups.iter().map(|its| its.started_ms).max();
     let of_all = trail.asks.iter().flat_map(|ask| &ask.parts);
     assert_eq!(newest, of_all.map(|its| its.from_ms).max());
-    let nothing = details(&listed, id(1), None);
-    assert_eq!((nothing.parts.len(), nothing.omitted_parts), (0, 0));
+    let nothing = thread_details(&listed, id(1), None);
+    assert_eq!((nothing.groups.len(), nothing.omitted_groups), (0, 0));
 }
 
 #[test]
@@ -298,13 +313,14 @@ fn spans_that_are_joined_still_say_what_it_does_now() {
         .map(|at| span(at, Spent::Working, Some(at * 100 + 50)))
         .collect();
     all.push(span(9, Spent::Asking, None));
-    let few = joined(&all, 3);
+    let few = merge_intervals(&all, 3);
     assert_eq!(few.len(), 3);
     assert_eq!(
-        (few[0].from_ms, few[2].to_ms, few[2].is),
-        (0, None, Spent::Asking)
+        (few[0].started_ms, few[2].ended_ms, few[2].state),
+        (0, None, IntervalState::Asking)
     );
-    assert_eq!(joined(&all, 100), all);
+    let whole: Vec<_> = all.iter().map(Interval::from).collect();
+    assert_eq!(merge_intervals(&all, 100), whole);
 }
 
 #[test]
@@ -336,20 +352,20 @@ fn it_says_what_a_thread_waits_for_also_when_that_isnt_on_the_page() {
     let there = [(1, its), (2, works(2)), (3, works(3))];
     let mut index = index(there);
     index.threads.insert(id(4), listed(4, State::Quiet));
-    let worked = draws(&index, &[below(1, None), below(2, 1)], vec![]);
+    let activities = overview_of(&index, &[node(1, None), node(2, 1)], vec![]);
     let expected = [
-        WaitsFor::Limit,
-        WaitsFor::Threads {
+        WaitingOn::UsageLimit,
+        WaitingOn::Threads {
             threads: vec![id(2)],
         },
-        WaitsFor::Threads { threads: vec![] },
-        WaitsFor::Checks,
-        WaitsFor::Other {
+        WaitingOn::Threads { threads: vec![] },
+        WaitingOn::Checks,
+        WaitingOn::Other {
             text: "the bakery".to_owned(),
         },
     ];
-    assert_eq!(worked.items[0].waits, expected);
-    assert_eq!(worked.items[0].until_ms, Some(9));
+    assert_eq!(activities.items[0].waiting_on, expected);
+    assert_eq!(activities.items[0].resumes_ms, Some(9));
 }
 
 #[test]
@@ -372,7 +388,7 @@ fn the_most_urgent_pull_requests_come_first_and_the_rest_are_counted() {
     let work = one(its, Trail::default());
     let numbers: Vec<_> = work.pull_requests.iter().map(|pr| pr.number).collect();
     assert_eq!(numbers, [7, 6, 5, 4, 3]);
-    assert_eq!(work.pull_requests[0].status, PrStatus::ChecksFail);
+    assert_eq!(work.pull_requests[0].status, MergeStatus::ChecksFailed);
     assert_eq!(work.omitted_pull_requests, 3);
 }
 
@@ -381,7 +397,7 @@ fn an_answer_a_problem_and_a_question_are_each_a_fact_of_their_own() {
     let mut trail = trail(vec![]);
     trail.answer = Some("It works".to_owned());
     let works = one(listed(1, State::Working), trail.clone());
-    assert_eq!((works.answer, works.to_ms), (None, None));
+    assert_eq!((works.answer, works.ended_ms), (None, None));
     let mut failed = listed(1, State::Failed);
     failed.status.went = Went::Failed;
     failed.summary.said = Some("The disk is full".to_owned());
@@ -392,7 +408,7 @@ fn an_answer_a_problem_and_a_question_are_each_a_fact_of_their_own() {
 }
 
 #[test]
-fn a_revision_is_another_once_anything_that_shows_is_different() {
+fn a_revision_is_another_once_anything_that_nodes_is_different() {
     let mut index = index((1..=2).map(|at| (at, listed(at, State::Quiet))));
     let of = |index: &Index, seq| revision(index, |_| Some(seq), &[id(1)]);
     let before = of(&index, 1);
@@ -409,4 +425,40 @@ fn a_revision_is_another_once_anything_that_shows_is_different() {
     }
     index.threads.get_mut(&id(2)).unwrap().summary.seq += 1;
     assert_eq!(of(&index, 1), before, "it isn't on the page");
+}
+
+#[test]
+fn long_texts_are_cut_and_one_that_is_too_large_leaves_the_others() {
+    let long = "a".repeat(ThreadActivities::MAX_BYTES);
+    let mut huge = part(5, "Read the log");
+    huge.steps = vec![Did {
+        result: Some(long.clone()),
+        ..step(5, StepKind::Run, "tail", Some(6))
+    }];
+    let mut trail = trail(vec![part(1, "Write it"), huge]);
+    trail.answer = Some(long.clone());
+    trail.asks[0].text.clone_from(&long);
+    let mut failed = listed(1, State::Failed);
+    failed.status.went = Went::Failed;
+    failed.summary.said = Some(long);
+    let titles = |titles: Vec<&Option<String>>| {
+        let titles = titles.into_iter().flatten();
+        titles.map(String::as_str).collect::<Vec<_>>() == ["Write it"]
+    };
+    let cut = |text: &Option<String>| text.as_ref().unwrap().chars().count() - 1;
+    let its = one(failed.clone(), trail.clone());
+    assert_eq!([&its.answer, &its.problem].map(cut), [2_000; 2]);
+    assert!(titles(its.groups.iter().map(|its| &its.title).collect()));
+    assert_eq!(its.omitted_groups, 1);
+
+    let its = thread_details(&failed, id(1), Some(&trail));
+    let texts = [
+        &its.answer,
+        &its.problem,
+        &its.prompt,
+        &its.groups[0].prompt,
+    ];
+    assert_eq!(texts.map(cut), [16_000; 4]);
+    assert!(titles(its.groups.iter().map(|its| &its.title).collect()));
+    assert_eq!(its.omitted_groups, 1);
 }

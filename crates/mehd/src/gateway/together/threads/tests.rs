@@ -789,7 +789,7 @@ async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old
     assert!(home.near.wasnt_asked(asks));
     left(&home.near, 0);
     home.gateway.unlink(home.near.id, home.near.link);
-    assert_eq!(reads(&home).await.unwrap().unwrap(), trail(0));
+    assert_eq!(reads(&home).await.unwrap().unwrap(), trail(1));
 }
 
 #[tokio::test]

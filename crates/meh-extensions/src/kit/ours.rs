@@ -71,7 +71,7 @@ fn what_a_new_one_starts_from_passes_its_own_tests() {
 }
 
 #[test]
-fn the_pretend_pages_in_html_are_what_their_samples_draw() {
+fn sample_pages_are_current() {
     const AT_MS: u64 = 1_700_000_000_000;
     let example = |name: &str| {
         let its = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -101,8 +101,8 @@ fn the_pretend_pages_in_html_are_what_their_samples_draw() {
             .map(|its| (its.html.clone(), its.code.clone()));
         let (html, code) = files.unwrap_or_else(|| panic!("{name} draws no page"));
         let pages = its.pages.into_iter().map(|its| {
-            let its = its.ends_at(AT_MS);
-            json!({"of": its.of, "data": its.data, "threads": its.threads, "details": its.details})
+            let its = its.ending_at(AT_MS);
+            json!({"place": its.place, "data": its.data, "threads": its.threads, "details": its.details})
         });
         let pages = pages.collect::<Vec<_>>();
         json!({"name": name, "html": html, "code": code, "pages": pages})

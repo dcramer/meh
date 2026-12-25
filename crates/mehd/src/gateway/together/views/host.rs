@@ -16,6 +16,7 @@ use meh_proto::{
     extension::ExtensionId,
     folder::{Found, Look, Seen, Watched},
     id::ThreadId,
+    ui::html_page::NO_USER_ACTIVATION,
 };
 use serde_json::{Value, json};
 use std::{
@@ -34,7 +35,10 @@ pub struct SignedIn {
 
 pub enum Clicks {
     None,
-    InPanel(Arc<Mutex<Vec<Say>>>),
+    InPanel {
+        said: Arc<Mutex<Vec<Say>>>,
+        user_activation: bool,
+    },
     InSettings(Arc<InSettings>),
 }
 
@@ -117,7 +121,11 @@ impl Host {
                 answer
             }
             Ask::Say(say) => match &self.clicks {
-                Clicks::InPanel(said) => {
+                Clicks::InPanel {
+                    user_activation: false,
+                    ..
+                } if say.reaches_an_agent() => Err(NO_USER_ACTIVATION.to_owned()),
+                Clicks::InPanel { said, .. } => {
                     said.lock().unwrap().push(say);
                     Ok(Value::Null)
                 }
@@ -125,11 +133,11 @@ impl Host {
             },
             Ask::Account(OfAccount::Post { url, body }) => match &self.clicks {
                 Clicks::InSettings(its) => its.posts(url, body).await,
-                Clicks::None | Clicks::InPanel(_) => Err(ONLY_A_CLICK.to_owned()),
+                Clicks::None | Clicks::InPanel { .. } => Err(ONLY_A_CLICK.to_owned()),
             },
             Ask::Account(OfAccount::SendThreadsTo { to }) => match &self.clicks {
                 Clicks::InSettings(its) => its.sends_threads_to(to).await,
-                Clicks::None | Clicks::InPanel(_) => Err(ONLY_A_CLICK.to_owned()),
+                Clicks::None | Clicks::InPanel { .. } => Err(ONLY_A_CLICK.to_owned()),
             },
         }
     }

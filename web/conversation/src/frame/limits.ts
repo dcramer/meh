@@ -1,2 +1,2 @@
-export const LONGEST_MESSAGE = 65536;
-export const LARGEST_KEPT = 4096;
+export const MAX_MESSAGE_BYTES = 65536;
+export const MAX_STATE_BYTES = 4096;

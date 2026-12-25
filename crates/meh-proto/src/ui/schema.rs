@@ -37,7 +37,7 @@ pub fn schema() -> Value {
         ),
         (
             "Html/properties/text",
-            json!({"maxLength": Html::LONGEST_TEXT}),
+            json!({"maxLength": Html::MAX_TEXT_CHARS}),
         ),
         (
             "Search/properties/open",

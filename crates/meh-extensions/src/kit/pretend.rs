@@ -57,16 +57,16 @@ impl Pretend {
             Part::Page => (!matches!(given, Self::Thread(_)), "a project or an account"),
             Part::Settings => (matches!(given, Self::Account(_)), "an account"),
         };
-        let why = || format!("tries.{} needs {wants}", part.name());
+        let why = || format!("render.{} needs {wants}", part.name());
         is_fine.then_some(given).ok_or_else(why)
     }
 
     pub fn sample(part: Part, mut given: Value) -> Result<(Self, Names), String> {
         let named = |why| format!("samples.{} in {TEST}: {why}", part.name());
         let names = Names::of(&mut given);
-        let taps = given.as_object_mut().and_then(|its| its.remove("taps"));
-        let taps = serde_json::from_value::<Option<Vec<String>>>(taps.unwrap_or_default());
-        taps.map_err(|why| named(format!("taps: {why}")))?;
+        let clicks = given.as_object_mut().and_then(|its| its.remove("clicks"));
+        let clicks = serde_json::from_value::<Option<Vec<String>>>(clicks.unwrap_or_default());
+        clicks.map_err(|why| named(format!("clicks: {why}")))?;
         let given = Self::read(part, given).map_err(named)?;
         Ok((given, names))
     }
@@ -97,16 +97,16 @@ pub struct PretendThread {
     pub diffs: BTreeMap<String, String>,
     pub files: Option<BTreeMap<String, ItsFile>>,
     pub subthreads: Option<Vec<ThreadInList>>,
-    pub work: Vec<PretendWork>,
+    pub activity: Vec<PretendActivity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct PretendWork {
+pub struct PretendActivity {
     pub thread: ThreadId,
     #[serde(default)]
     pub details: Map<String, Value>,
     #[serde(flatten)]
-    pub work: Map<String, Value>,
+    pub fields: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -137,7 +137,7 @@ pub struct PretendProject {
     pub id: Option<ProjectId>,
     pub name: Option<String>,
     pub threads: Option<Vec<ThreadInList>>,
-    pub work: Vec<PretendWork>,
+    pub activity: Vec<PretendActivity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -146,7 +146,7 @@ pub struct PretendAccount {
     pub signed_in: bool,
     pub user_id: Option<String>,
     pub sends_to: Option<PretendChoice>,
-    pub answers: BTreeMap<String, Answer>,
+    pub responses: BTreeMap<String, Answer>,
 }
 
 impl Default for PretendAccount {
@@ -155,7 +155,7 @@ impl Default for PretendAccount {
             signed_in: true,
             user_id: None,
             sends_to: None,
-            answers: BTreeMap::new(),
+            responses: BTreeMap::new(),
         }
     }
 }
@@ -363,14 +363,14 @@ fn missing(ask: &Ask) -> String {
         Ask::List(List::Subthreads) => ("thread.subthreads()".to_owned(), "subthreads".to_owned()),
         Ask::List(List::Threads) => ("project.threads()".to_owned(), "threads".to_owned()),
         Ask::Account(OfAccount::Get { url, .. }) => {
-            (format!("get({url:?})"), "that in answers".to_owned())
+            (format!("get({url:?})"), "that in responses".to_owned())
         }
         Ask::Account(OfAccount::Post { url, .. }) => {
-            (format!("post({url:?})"), "that in answers".to_owned())
+            (format!("post({url:?})"), "that in responses".to_owned())
         }
         Ask::Account(OfAccount::SendThreadsTo { to: Some(to) }) => (
             format!("{:?}, to send threads there", to.url),
-            "that in answers".to_owned(),
+            "that in responses".to_owned(),
         ),
         other => (format!("{other:?}"), "it".to_owned()),
     };
@@ -561,8 +561,8 @@ impl<'a> Host<'a> {
         body: Option<Value>,
     ) -> Option<Answer> {
         let Some(known) = &self.known else {
-            let said = its.answers.get(&format!("{method} {url}"));
-            let said = said.or_else(|| its.answers.get(&url)).cloned();
+            let said = its.responses.get(&format!("{method} {url}"));
+            let said = said.or_else(|| its.responses.get(&url)).cloned();
             return said.or_else(|| self.otherwise.as_ref().map(Otherwise::service));
         };
         let id = {

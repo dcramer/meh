@@ -1,4 +1,4 @@
-import { assert, test, tries, type Samples } from "meh/test";
+import { assert, render, test, type Samples } from "meh/test";
 
 const diff = `diff --git a/a.ts b/a.ts
 --- a/a.ts
@@ -23,9 +23,9 @@ const thread = {
 export const samples: Samples = { panel: { thread } };
 
 test("it finds what was added, and on which line", async () => {
-  const glance = await tries.glance({ thread });
+  const glance = await render.glance({ thread });
   assert.deepEqual([glance?.badge, glance?.more], [2, "2 to look at"]);
-  const { effects } = await (await tries.panel({ thread })).click("Clean them up");
+  const { effects } = await (await render.panel({ thread })).click("Clean them up");
   const [said] = effects.sent;
   assert.match(said!, /- a\.ts:9 \(Debugging\): console\.log\(a\);/);
   assert.match(said!, /- a\.ts:42 \(To do\): \/\/ FIXME: later/);

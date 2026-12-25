@@ -6,5 +6,5 @@ const [, number] = readFileSync(join(crates, 'meh-proto/src/extension.rs'), 'utf
 const kept = join(crates, 'meh-extensions/api', number);
 
 mkdirSync(kept);
-for (const file of ['meh.d.ts', 'work.d.ts', 'plugin.schema.json', 'view.schema.json']) copyFileSync(join(crates, 'meh-extensions', file), join(kept, file));
+for (const file of ['meh.d.ts', 'thread_activity.d.ts', 'messages.schema.json', 'plugin.schema.json', 'view.schema.json']) copyFileSync(join(crates, 'meh-extensions', file), join(kept, file));
 console.log(`${kept} has what an extension can use now. It never changes again.`);

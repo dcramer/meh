@@ -1,14 +1,14 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "What a page and its host say to each other",
+  "title": "The messages between a page and its host",
   "definitions": {
-    "ViewSays": {
+    "PageRequest": {
       "oneOf": [
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "call": {
+            "type": {
               "type": "string",
               "const": "open"
             },
@@ -17,30 +17,30 @@
               "format": "uint64",
               "minimum": 0
             },
-            "leads": {
-              "$ref": "#/definitions/Leads"
+            "target": {
+              "$ref": "#/definitions/OpenTarget"
             }
           },
           "required": [
-            "call",
+            "type",
             "id",
-            "leads"
+            "target"
           ]
         },
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "call": {
+            "type": {
               "type": "string",
-              "const": "act"
+              "const": "run_action"
             },
             "id": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
             },
-            "does": {
+            "name": {
               "type": "string"
             },
             "about": true,
@@ -49,21 +49,25 @@
                 "string",
                 "null"
               ]
+            },
+            "user_activation": {
+              "type": "boolean",
+              "default": false
             }
           },
           "required": [
-            "call",
+            "type",
             "id",
-            "does"
+            "name"
           ]
         },
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "call": {
+            "type": {
               "type": "string",
-              "const": "details"
+              "const": "thread_details"
             },
             "id": {
               "type": "integer",
@@ -75,7 +79,7 @@
             }
           },
           "required": [
-            "call",
+            "type",
             "id",
             "thread"
           ]
@@ -84,23 +88,23 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "call": {
+            "type": {
               "type": "string",
-              "const": "keep"
+              "const": "set_state"
             },
             "value": true
           },
           "required": [
-            "call"
+            "type"
           ]
         },
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "call": {
+            "type": {
               "type": "string",
-              "const": "key"
+              "const": "key_down"
             },
             "key": {
               "type": "string"
@@ -119,7 +123,7 @@
             }
           },
           "required": [
-            "call",
+            "type",
             "key",
             "ctrl",
             "meta",
@@ -131,41 +135,41 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "call": {
+            "type": {
               "type": "string",
-              "const": "released"
+              "const": "key_up"
             },
             "key": {
               "type": "string"
             }
           },
           "required": [
-            "call",
+            "type",
             "key"
           ]
         },
         {
           "type": "object",
           "properties": {
-            "call": {
+            "type": {
               "type": "string",
-              "const": "pressed"
+              "const": "pointer_down"
             }
           },
           "required": [
-            "call"
+            "type"
           ],
           "additionalProperties": false
         }
       ]
     },
-    "Leads": {
+    "OpenTarget": {
       "oneOf": [
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "to": {
+            "kind": {
               "type": "string",
               "const": "at"
             },
@@ -176,7 +180,7 @@
             }
           },
           "required": [
-            "to",
+            "kind",
             "at"
           ]
         },
@@ -184,7 +188,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "to": {
+            "kind": {
               "type": "string",
               "const": "thread"
             },
@@ -193,7 +197,7 @@
             }
           },
           "required": [
-            "to",
+            "kind",
             "thread"
           ]
         },
@@ -201,7 +205,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "to": {
+            "kind": {
               "type": "string",
               "const": "link"
             },
@@ -210,36 +214,36 @@
             }
           },
           "required": [
-            "to",
+            "kind",
             "link"
           ]
         }
       ]
     },
-    "ViewHears": {
+    "PageEvent": {
       "oneOf": [
         {
           "type": "object",
           "properties": {
-            "tell": {
+            "type": {
               "type": "string",
-              "const": "draws"
+              "const": "render"
             },
             "at": true,
             "data": true,
             "threads": true
           },
           "required": [
-            "tell",
+            "type",
             "data"
           ]
         },
         {
           "type": "object",
           "properties": {
-            "tell": {
+            "type": {
               "type": "string",
-              "const": "looks"
+              "const": "theme_changed"
             },
             "theme": {
               "$ref": "#/definitions/Theme"
@@ -252,7 +256,7 @@
             }
           },
           "required": [
-            "tell",
+            "type",
             "theme",
             "style"
           ]
@@ -260,9 +264,9 @@
         {
           "type": "object",
           "properties": {
-            "tell": {
+            "type": {
               "type": "string",
-              "const": "answers"
+              "const": "resolved"
             },
             "id": {
               "type": "integer",
@@ -272,30 +276,30 @@
             "result": true
           },
           "required": [
-            "tell",
+            "type",
             "id"
           ]
         },
         {
           "type": "object",
           "properties": {
-            "tell": {
+            "type": {
               "type": "string",
-              "const": "fails"
+              "const": "rejected"
             },
             "id": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
             },
-            "why": {
+            "reason": {
               "type": "string"
             }
           },
           "required": [
-            "tell",
+            "type",
             "id",
-            "why"
+            "reason"
           ]
         }
       ]

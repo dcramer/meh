@@ -1,66 +1,66 @@
-import type { FrameHears, FrameSays } from "../proto.ts";
-import { LONGEST_MESSAGE } from "./limits.ts";
+import type { FrameCommand, FrameEvent } from "../proto.ts";
+import { MAX_MESSAGE_BYTES } from "./limits.ts";
 
-type Shown = { number: number; frame: HTMLIFrameElement; port: MessagePort | null };
+type LoadedPage = { document: number; frame: HTMLIFrameElement; port: MessagePort | null };
 
-const ipc = (window as unknown as { ipc: { postMessage(said: string): void } }).ipc;
+const ipc = (window as unknown as { ipc: { postMessage(message: string): void } }).ipc;
 let token = "";
-let shown: Shown | null = null;
+let loaded: LoadedPage | null = null;
 
-const say = (said: FrameSays) => ipc.postMessage(JSON.stringify({ token, ...said }));
+const send = (event: FrameEvent) => ipc.postMessage(JSON.stringify({ token, ...event }));
 
-function leaves() {
-  shown?.port?.close();
-  shown?.frame.remove();
-  shown = null;
+function unload() {
+  loaded?.port?.close();
+  loaded?.frame.remove();
+  loaded = null;
 }
 
-function shows(number: number, at: string, title: string) {
-  leaves();
+function load(documentId: number, url: string, title: string) {
+  unload();
   const frame = document.createElement("iframe");
   frame.title = title;
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
-  frame.src = at;
-  shown = { number, frame, port: null };
+  frame.src = url;
+  loaded = { document: documentId, frame, port: null };
   document.body.append(frame);
 }
 
-function hears(tell: FrameHears) {
-  switch (tell.tell) {
+function receive(command: FrameCommand) {
+  switch (command.type) {
     case "start":
-      token = tell.token;
+      token = command.token;
       break;
-    case "looks":
-      document.documentElement.style.colorScheme = tell.theme;
-      document.documentElement.style.background = tell.ground;
+    case "set_theme":
+      document.documentElement.style.colorScheme = command.theme;
+      document.documentElement.style.background = command.background;
       break;
-    case "shows":
-      shows(tell.number, tell.at, tell.title);
+    case "load":
+      load(command.document, command.url, command.title);
       break;
-    case "leaves":
-      leaves();
+    case "unload":
+      unload();
       break;
-    case "focuses":
-      shown?.frame.focus();
+    case "focus":
+      loaded?.frame.focus();
       break;
-    case "passes":
-      if (shown?.number === tell.number) shown.port?.postMessage(tell.said);
+    case "post":
+      if (loaded?.document === command.document) loaded.port?.postMessage(command.message);
   }
 }
 
 addEventListener("message", ({ source, data, ports }: MessageEvent<unknown>) => {
-  if (!shown || source !== shown.frame.contentWindow || typeof data !== "object" || data === null) return;
-  const { number } = shown;
-  if ("left" in data) return say({ call: "left", number });
+  if (!loaded || source !== loaded.frame.contentWindow || typeof data !== "object" || data === null) return;
+  const { document: from } = loaded;
+  if ("left" in data) return send({ type: "navigated_away", document: from });
   const [port] = ports;
-  if (!("view" in data) || !port || shown.port) return;
-  shown.port = port;
+  if (!("view" in data) || !port || loaded.port) return;
+  loaded.port = port;
   port.onmessage = ({ data }) => {
-    if (typeof data === "string" && data.length <= LONGEST_MESSAGE) say({ call: "said", number, said: data });
+    if (typeof data === "string" && data.length <= MAX_MESSAGE_BYTES) send({ type: "message", document: from, message: data });
   };
-  say({ call: "began", number });
+  send({ type: "loaded", document: from });
 });
 
-Object.defineProperty(window, "meh", { value: { hear: hears } });
-ipc.postMessage(JSON.stringify({ call: "ready", key: location.hash.slice(1) }));
+Object.defineProperty(window, "meh", { value: { receive } });
+ipc.postMessage(JSON.stringify({ type: "ready", key: location.hash.slice(1) }));

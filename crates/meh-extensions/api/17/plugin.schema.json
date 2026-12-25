@@ -276,7 +276,11 @@
           "type": "boolean",
           "default": false
         },
-        "work": {
+        "html": {
+          "type": "boolean",
+          "default": false
+        },
+        "thread_activity": {
           "type": "boolean",
           "default": false
         }

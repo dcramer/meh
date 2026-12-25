@@ -23,7 +23,7 @@ fn a_panel(draws: &str) -> Package {
 }
 
 fn runs(package: &Package, test: &str) -> Vec<Ran> {
-    let test = format!("import {{ assert, test, tries }} from \"meh/test\";\n{test}");
+    let test = format!("import {{ assert, render, test }} from \"meh/test\";\n{test}");
     Kit::of(package, &test).unwrap().tests().unwrap()
 }
 
@@ -43,13 +43,13 @@ fn a_test_draws_with_what_it_pretends_and_says_where_it_went_wrong() {
     let test = "import { twice } from \"../tools.meh/main.ts\";
 const thread = { changes: [{ path: \"cart.ts\", added: 3, removed: 2 }] };
 test(\"it's drawn\", async () => {
-  const panel = await tries.panel({ thread });
+  const panel = await render.panel({ thread });
   assert.match(panel.text, /cart\\.ts/);
   assert.deepEqual(panel.data, { view: \"rows\", rows: [{ title: \"cart.ts\" }] });
 });
 test(\"a function\", () => assert.equal(twice(2), 5));
 test(\"a drawing\", async () => {
-  const { data } = await tries.panel({ thread });
+  const { data } = await render.panel({ thread });
   assert.deepEqual(data, { view: \"rows\", rows: [{ title: \"b.ts\" }] }, \"its rows\");
 });";
     let said: Vec<_> = runs(&it, test).into_iter().map(|ran| ran.failed).collect();
@@ -67,7 +67,7 @@ test(\"a drawing\", async () => {
 #[test]
 fn a_mistake_in_main_says_both_lines() {
     let it = a_panel("render: (thread) => {\n(thread as any).gone();\nreturn ui.text(\"\"); }");
-    let why = once(&it, "\nawait tries.panel({ thread: {} });").unwrap_err();
+    let why = once(&it, "\nawait render.panel({ thread: {} });").unwrap_err();
     assert!(why.ends_with("(main.ts:4, test/main.ts:4)"), "{why}");
 }
 
@@ -79,30 +79,34 @@ fn what_isnt_pretended_fails_the_test_also_if_the_code_catches_it() {
     let lacks =
         "it asks for thread.changes(), and what's pretended has no changes (test/main.ts:3)";
     for body in [
-        "await tries.panel({ thread: {} });",
-        "await assert.rejects(tries.panel({ thread: {} }));",
-        "await tries.panel({ thread: {} }).catch(() => {});",
+        "await render.panel({ thread: {} });",
+        "await assert.rejects(render.panel({ thread: {} }));",
+        "await render.panel({ thread: {} }).catch(() => {});",
     ] {
         assert_eq!(once(&it, body), Err(lacks.to_owned()), "{body}");
     }
-    let odd = once(&it, "await tries.panel({ thread: { change: [] } } as any);").unwrap_err();
+    let odd = once(
+        &it,
+        "await render.panel({ thread: { change: [] } } as any);",
+    )
+    .unwrap_err();
     assert!(odd.contains("unknown field `change`"), "{odd}");
-    let odd = once(&it, "await tries.panel({ project: {} } as any);");
+    let odd = once(&it, "await render.panel({ project: {} } as any);");
     assert_eq!(
         odd,
-        Err("tries.panel needs a thread (test/main.ts:3)".to_owned())
+        Err("render.panel needs a thread (test/main.ts:3)".to_owned())
     );
 }
 
 #[test]
 fn a_test_waits_for_what_it_tries() {
     let it = a_panel(DRAWS);
-    let why = once(&it, "tries.panel({ thread: { changes: [] } });").unwrap_err();
+    let why = once(&it, "render.panel({ thread: { changes: [] } });").unwrap_err();
     assert!(why.contains("put await before each"), "{why}");
     for body in [
         "assert.rejects(Promise.resolve(1));",
-        "assert.rejects(tries.panel({ thread: { changes: [] } }));",
-        "const it = await tries.panel({ thread: { changes: [] } }); it.open(\"cart.ts\");",
+        "assert.rejects(render.panel({ thread: { changes: [] } }));",
+        "const it = await render.panel({ thread: { changes: [] } }); it.open(\"cart.ts\");",
     ] {
         let why = once(&it, body).unwrap_err();
         assert!(why.contains("put await before each"), "{body}: {why}");
@@ -152,7 +156,7 @@ actions: {
   empties: (thread) => thread.send(\" \"),
 }",
     );
-    let body = "const start = await tries.panel({ thread: {} });
+    let body = "const start = await render.panel({ thread: {} });
 assert.equal((await start.open(\"b\")).text, \"Start\\nIn b\");
 await assert.rejects((await start.open(\"b\")).back(), /the way back here is its trail: open\\(\"Start\"\\)/);
 await assert.rejects(start.back(), /there's no way back here/);
@@ -214,17 +218,17 @@ fn a_service_answers_from_a_list_or_a_function_and_only_at_its_hosts() {
 const asked: string[] = [];
 const answers = (url: string, { method, body, ...more }: any) => { assert.deepEqual([method, body, more], [\"GET\", undefined, {}]); asked.push(url); return list[url as keyof typeof list]; };
 for (const either of [list, answers]) {
-  const page = await tries.page({ account: { answers: either } });
+  const page = await render.page({ account: { responses: either } });
   assert.equal(page.text, \"1,2\");
   assert.deepEqual(page.requests, Object.keys(list));
 }
 assert.deepEqual(asked, Object.keys(list));
 const refuses = () => ({ status: 403, json: \"never seen\" });
-await assert.rejects(tries.page({ account: { answers: refuses } }), /acme\\.dev answered 403/);";
+await assert.rejects(render.page({ account: { responses: refuses } }), /acme\\.dev answered 403/);";
     assert_eq!(once(&it, body), Ok(()));
     let missing = once(
         &it,
-        "await tries.page({ account: { answers: () => undefined } });",
+        "await render.page({ account: { responses: () => undefined } });",
     );
     assert!(
         missing
@@ -233,25 +237,25 @@ await assert.rejects(tries.page({ account: { answers: refuses } }), /acme\\.dev 
     );
 
     let settings = "const keys = { json: [\"https://key@o1.acme.dev/7\"] };
-const start = await tries.settings({ account: { answers: { \"https://acme.dev/new\": { status: 201, json: { id: 7 } }, \"https://acme.dev/keys\": keys } } });
+const start = await render.settings({ account: { responses: { \"https://acme.dev/new\": { status: 201, json: { id: 7 } }, \"https://acme.dev/keys\": keys } } });
 assert.match(start.text, /Nowhere/);
 const made = await start.click(\"Make\");
 assert.deepEqual(made.effects.posted, [{ url: \"https://acme.dev/new\", body: { name: \"one\" } }]);
 assert.equal(made.effects.sends_threads_to[0]!.value, 7);
 assert.match(made.text, /one/);
-assert.equal((await tries.settings({ account: { signed_in: false } })).text, \"Sign in\");
-const refuses = await tries.settings({ account: { answers: () => ({ status: 409 }) } });
+assert.equal((await render.settings({ account: { signed_in: false } })).text, \"Sign in\");
+const refuses = await render.settings({ account: { responses: () => ({ status: 409 }) } });
 await assert.rejects(refuses.click(\"Make\", { typed: \"two\" }), { status: undefined, message: /answered 409/ });";
     assert_eq!(once(&it, settings), Ok(()));
     let apart = "const asked: unknown[] = [];
 const answers = (url: string, { method, body }: any) => { asked.push([method, url, body]); return method === \"POST\" ? { json: { id: 7 } } : { json: [\"https://key@acme.dev/7\"] }; };
-await (await tries.settings({ account: { answers } })).click(\"Make\");
+await (await render.settings({ account: { responses: answers } })).click(\"Make\");
 assert.deepEqual(asked, [[\"POST\", \"https://acme.dev/new\", { name: \"one\" }], [\"GET\", \"https://acme.dev/keys\", undefined]]);
 let times = 0;
-const each = await tries.page({ account: { answers: (url: string) => ({ json: url.endsWith(\"list\") ? [\"a\", \"a\"] : ++times }) } });
+const each = await render.page({ account: { responses: (url: string) => ({ json: url.endsWith(\"list\") ? [\"a\", \"a\"] : ++times }) } });
 assert.equal(each.text, \"1,2\");
 const both = { \"https://acme.dev/new\": { status: 409 }, \"POST https://acme.dev/new\": { json: { id: 8 } }, \"https://acme.dev/keys\": { json: [\"https://key@acme.dev/7\"] } };
-const made = await (await tries.settings({ account: { answers: both } })).click(\"Make\");
+const made = await (await render.settings({ account: { responses: both } })).click(\"Make\");
 assert.equal(made.effects.sends_threads_to[0]!.value, 8);";
     assert_eq!(once(&it, apart), Ok(()));
 }
@@ -262,7 +266,7 @@ fn what_the_gateway_refuses_is_refused_when_pretended_too() {
     let making = |keys: &str| {
         let body = format!(
             "const answers: any = {{ \"https://acme.dev/new\": {{ json: {{ id: 7 }} }}, {keys} }};
-await (await tries.settings({{ account: {{ answers }} }})).click(\"Make\");"
+await (await render.settings({{ account: {{ responses: answers }} }})).click(\"Make\");"
         );
         once(&it, &body).unwrap_err()
     };
@@ -289,7 +293,7 @@ await (await tries.settings({{ account: {{ answers }} }})).click(\"Make\");"
     }
     let too_large =
         "const answers = { \"https://acme.dev/list\": { json: \"a\".repeat(2 * 1024 * 1024) } };
-await tries.page({ account: { answers } });";
+await render.page({ account: { responses: answers } });";
     let said = once(&it, too_large).unwrap_err();
     assert!(
         said.starts_with("acme.dev answered with more than 2 MB"),
@@ -318,14 +322,14 @@ await tries.page({ account: { answers } });";
             code: odd.code.replace("\"list\"", &format!("{url:?}")).into(),
             ..odd.clone()
         };
-        let said = once(&main, "await tries.page({ account: {} });").unwrap_err();
+        let said = once(&main, "await render.page({ account: {} });").unwrap_err();
         assert!(said.starts_with(why), "{url}: {said}");
     }
     let keeps = a_panel(
         "render: () => ui.buttons(ui.button(\"Keep\", \"keeps\")),
 actions: { async keeps(thread) { await thread.save_for_project(1); await thread.save_for_project(\"a\".repeat(1025)); } }",
     );
-    let body = "await (await tries.panel({ thread: {} })).click(\"Keep\");";
+    let body = "await (await render.panel({ thread: {} })).click(\"Keep\");";
     let said = once(&keeps, body).unwrap_err();
     assert!(
         said.starts_with("that's more than an extension can keep for a project"),
@@ -346,7 +350,7 @@ fn an_id_can_be_any_word_and_each_save_is_there() {
 actions: { async keeps(thread) { for (const { id } of await thread.subthreads()) await thread.save({ last: id }); } }",
     );
     let body = "const subthreads = [{ id: \"one\", title: \"One\", parent: \"me\", state: \"quiet\" as const }, { id: \"two\", title: \"Two\", parent: \"one\", state: \"quiet\" as const }];
-const start = await tries.panel({ thread: { id: \"me\", subthreads, saved: { last: \"one\" } } });
+const start = await render.panel({ thread: { id: \"me\", subthreads, saved: { last: \"one\" } } });
 assert.deepEqual(start.data.children[0].boxes, [{ thread: \"one\", below: \"me\" }, { thread: \"two\", below: \"one\" }]);
 assert.match(start.text, /thread two \\(below one\\)/);
 assert.match(start.row(\"One\").text, /last/);
@@ -363,7 +367,7 @@ fn a_worktree_without_files_and_a_folder_that_isnt_there_are_as_on_a_device() {
     let it = a_panel(
         "render: async (thread) => ui.text(JSON.stringify([await thread.list(), await thread.list(\"src\").catch((it) => it.message.split(\"\\n\")[0]), await thread.search(\"a\")]))",
     );
-    let body = "const { text } = await tries.panel({ thread: { files: {} } });
+    let body = "const { text } = await render.panel({ thread: { files: {} } });
 assert.equal(text, JSON.stringify([[], \"src isn't there\", []]));";
     assert_eq!(once(&it, body), Ok(()));
 }
@@ -374,7 +378,7 @@ fn two_boxes_with_one_title_say_what_to_do() {
         a_panel("render: () => ui.graph([{ title: \"a\", open: 1 }, { title: \"a\", open: 2 }])");
     let why = once(
         &it,
-        "await (await tries.panel({ thread: {} })).open(\"a\");",
+        "await (await render.panel({ thread: {} })).open(\"a\");",
     )
     .unwrap_err();
     let says = "2 rows are called \"a\", so give each box a title of its own";
@@ -421,7 +425,7 @@ fn an_endless_loop_ends_at_its_time_also_in_the_interpreter_of_a_mac() {
 fn a_test_that_never_ends_or_eats_memory_is_stopped_and_the_rest_still_run() {
     let test = "test(\"endless\", () => { for (;;); });
 test(\"too much\", () => { const all = []; for (;;) all.push(new Array(9999).fill(1)); });
-test(\"the panel\", async () => { await tries.panel({ thread: { title: \"loops\" } }); });
+test(\"the panel\", async () => { await render.panel({ thread: { title: \"loops\" } }); });
 test(\"fine\", () => {});";
     let it = a_panel(
         "render: (thread) => { while (thread.title === \"loops\"); return ui.text(\"\"); }",
@@ -492,10 +496,10 @@ fn a_report_has_each_part_and_no_mistake_hides_another() {
     const all: any = await its.get(\"https://acme.dev/all\").catch(() => []);
     return ui.text(`${all.length} projects`);",
     );
-    let test = "import { assert, test, tries } from \"meh/test\";
-const account = { answers: { \"https://acme.dev/all\": { json: [1, 2] } } };
+    let test = "import { assert, render, test } from \"meh/test\";
+const account = { responses: { \"https://acme.dev/all\": { json: [1, 2] } } };
 export const samples = { panel: { thread: { changes: [] } }, settings: { account } };
-test(\"it counts\", async () => assert.equal((await tries.settings({ account })).text, \"2 projects\"));";
+test(\"it counts\", async () => assert.equal((await render.settings({ account })).text, \"2 projects\"));";
     assert_eq!(
         reported(&careful, Some(test)),
         [
@@ -580,8 +584,8 @@ fn a_part_that_is_missing_or_a_glance_that_throws_hides_nothing_else() {
   glance: () => { throw new Error(\"no glance\"); },
   render: (thread) => { if (thread.is_chat) throw new Error(\"no chat\"); return ui.text(\"Fine\"); },
 } });";
-    let test = "import { assert, test, tries } from \"meh/test\";
-test(\"it draws\", async () => assert.equal((await tries.panel({ thread: {} })).text, \"Good\"));";
+    let test = "import { assert, render, test } from \"meh/test\";
+test(\"it draws\", async () => assert.equal((await render.panel({ thread: {} })).text, \"Good\"));";
     let said = reported(&toy(ours, main), Some(test));
     let says: Vec<_> = said
         .iter()
@@ -658,7 +662,7 @@ test(\"one\", () => assert.equal(1, 1));";
 }
 
 #[test]
-fn a_sample_in_html_has_its_pretend_work_whole() {
+fn a_sample_in_html_has_its_mock_activity_whole() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/progress");
     let package = crate::api::package(&folder);
     let test = std::fs::read_to_string(folder.join(TEST)).unwrap();
@@ -673,8 +677,11 @@ fn a_sample_in_html_has_its_pretend_work_whole() {
     );
     let [page] = &all[..] else { panic!("{all:?}") };
     assert_eq!(
-        (&*page.of, &page.taps[..]),
-        ("panel", &["Cart page".to_owned()][..])
+        (&*page.place, &page.clicks[..]),
+        (
+            "panel",
+            &["Cart page", "Only what's working"].map(str::to_owned)[..]
+        )
     );
     assert!(!page.code.contains("import type"), "{}", page.code);
     let items = &page.threads.as_ref().unwrap()["items"];
@@ -684,23 +691,23 @@ fn a_sample_in_html_has_its_pretend_work_whole() {
         (&json!(cart), &json!("Cart page"))
     );
     assert_eq!(
-        (&items[0]["state"], &items[0]["spans"]),
+        (&items[0]["state"], &items[0]["intervals"]),
         (&json!("working"), &json!([]))
     );
     assert_eq!(
-        (&items[1]["title"], &items[1]["parts"]),
+        (&items[1]["title"], &items[1]["groups"]),
         (&json!("Docs"), &json!([]))
     );
-    assert_eq!(page.details[cart]["parts"][0]["title"], "Lay it out");
+    assert_eq!(page.details[cart]["groups"][0]["title"], "Lay it out");
     let odd = test.replace(
-        "title: \"Lay it out\", state: \"going\"",
+        "title: \"Lay it out\", state: \"running\"",
         "title: \"Lay it out\", state: \"odd\"",
     );
     let (drew, none) = pages(&odd);
     assert!(!drew.is_fine && none.is_empty());
     assert!(
         drew.says
-            .starts_with("samples.panel.work in test/main.ts: unknown variant `odd`"),
+            .starts_with("samples.panel.activity in test/main.ts: unknown variant `odd`"),
         "{}",
         drew.says
     );

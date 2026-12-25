@@ -16,7 +16,7 @@ const panel: Panel<At> = {
   },
 
   actions: {
-    asks: (thread, about) => thread.send(`Ask the subthread "${about as string}" how far it is, and what's left.`),
+    ask: (thread, about) => thread.send(`Ask the subthread "${about as string}" how far it is, and what's left.`),
   },
 };
 

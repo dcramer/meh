@@ -1,5 +1,5 @@
 mod colour;
-mod of_a_page;
+mod page_style;
 mod palettes;
 #[cfg(test)]
 mod tests;

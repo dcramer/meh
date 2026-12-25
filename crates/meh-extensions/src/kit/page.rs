@@ -1,32 +1,112 @@
-use super::{Kit, Part, Pretend, Sample, names::Names, pretend::PretendWork, steps::read};
-use crate::ThreadInList;
+use super::{Kit, Part, Pretend, Sample, names::Names, pretend::PretendActivity, steps::read};
+use crate::{ThreadInList, shown};
 use meh_link::api::{
+    thread_activity::{ThreadActivities, ThreadActivity, ThreadDetails},
     views::PageFiles,
-    worked::{Details, Work, Worked},
 };
 use meh_proto::{
-    extension::{Sampled, TEST},
+    extension::{Package, SampledPage, TEST},
     id::ThreadId,
-    ui::{View, WorkOf},
+    ui::{ThreadRef, View},
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-fn filled<T: DeserializeOwned>(all: [&Map<String, Value>; 2], more: Value) -> Result<T, String> {
-    let Value::Object(mut its) = more else {
-        return Err("it isn't an object".to_owned());
+fn defaults_of_activity() -> Value {
+    let files = json!([{"path": "", "added": 0, "removed": 0}]);
+    let step = json!({"kind": "other", "target": ""});
+    let run = json!({"id": "", "state": "done", "started_ms": 0});
+    let with = |base: &Value, more: Value| {
+        let (mut its, more) = (base.clone(), more);
+        if let (Some(its), Value::Object(more)) = (its.as_object_mut(), more) {
+            its.extend(more);
+        }
+        its
     };
-    for (name, value) in all.into_iter().flatten() {
-        its.insert(name.clone(), value.clone());
+    let subagent = with(&run, json!({"current_step": step}));
+    let counts = json!([{"kind": "other", "count": 1, "last": step}]);
+    let group = with(
+        &run,
+        json!({"step_counts": counts, "current_step": step, "files": files, "subagents": [subagent]}),
+    );
+    json!({
+        "title": "A thread", "state": "quiet", "started_ms": 0,
+        "question": {"text": "", "choices": []},
+        "waiting_on": [],
+        "pull_requests": [{"number": 1, "url": "", "state": "open", "status": "open"}],
+        "plan": {"done": 0, "in_progress": 0, "total": 0},
+        "intervals": [{"state": "working", "started_ms": 0}],
+        "groups": [group],
+    })
+}
+
+fn defaults_of_details() -> Value {
+    let files = json!([{"path": "", "added": 0, "removed": 0}]);
+    let steps = json!([{"id": "", "kind": "other", "target": "", "started_ms": 0}]);
+    let subagent = json!({"id": "", "state": "done", "started_ms": 0, "steps": steps});
+    let group = json!({"id": "", "state": "done", "started_ms": 0, "steps": steps, "files": files,
+        "subagents": [subagent]});
+    json!({
+        "plan": [{"text": "", "status": "pending"}],
+        "question": {"text": "", "choices": []},
+        "groups": [group],
+    })
+}
+
+fn fill(value: &mut Value, defaults: &Value, index: usize) {
+    match (value, defaults) {
+        (Value::Array(items), Value::Array(of)) => {
+            for (index, item) in items.iter_mut().enumerate() {
+                of.iter().for_each(|of| fill(item, of, index));
+            }
+        }
+        (Value::Object(fields), Value::Object(defaults)) => {
+            for (name, default) in defaults {
+                if let Some(its) = fields.get_mut(name) {
+                    fill(its, default, 0);
+                    continue;
+                }
+                let its = match default {
+                    Value::Object(last) if name == "last" => {
+                        let mut last = last.clone();
+                        last.extend(
+                            fields
+                                .get("kind")
+                                .map(|kind| ("kind".to_owned(), kind.clone())),
+                        );
+                        last.into()
+                    }
+                    Value::Object(_) => continue,
+                    Value::Array(_) => json!([]),
+                    _ if name == "id" => json!((index + 1).to_string()),
+                    _ => default.clone(),
+                };
+                fields.insert(name.clone(), its);
+            }
+        }
+        _ => {}
     }
-    serde_json::from_value(its.into()).map_err(|why| why.to_string())
+}
+
+fn with_defaults<T: DeserializeOwned>(
+    fields: [&Map<String, Value>; 2],
+    base: Value,
+    defaults: &Value,
+) -> Result<T, String> {
+    let mut its = base;
+    if let Some(its) = its.as_object_mut() {
+        let given = fields.into_iter().flatten();
+        its.extend(given.map(|(name, value)| (name.clone(), value.clone())));
+    }
+    fill(&mut its, defaults, 0);
+    serde_json::from_value(its).map_err(|why| why.to_string())
 }
 
 impl Pretend {
-    fn work(&self) -> (&[PretendWork], &[ThreadInList]) {
+    fn activity(&self) -> (&[PretendActivity], &[ThreadInList]) {
         match self {
-            Self::Thread(its) => (&its.work, its.subthreads.as_deref().unwrap_or_default()),
-            Self::Project(its) => (&its.work, its.threads.as_deref().unwrap_or_default()),
+            Self::Thread(its) => (&its.activity, its.subthreads.as_deref().unwrap_or_default()),
+            Self::Project(its) => (&its.activity, its.threads.as_deref().unwrap_or_default()),
             Self::Account(_) => (&[], &[]),
         }
     }
@@ -40,12 +120,15 @@ impl Pretend {
         }
     }
 
-    fn done_by(&self, WorkOf { thread, below }: &WorkOf) -> Result<Option<Work>, String> {
-        let (work, listed) = self.work();
+    fn activity_of(
+        &self,
+        ThreadRef { thread, parent }: &ThreadRef,
+    ) -> Result<Option<ThreadActivity>, String> {
+        let (activity, listed) = self.activity();
         let Ok(id) = thread.parse::<ThreadId>() else {
             return Ok(None);
         };
-        let its = work.iter().find(|its| its.thread == id);
+        let its = activity.iter().find(|its| its.thread == id);
         let listed = listed.iter().find(|its| its.id == id);
         let known = listed.map(|its| json!({"title": its.title, "state": its.state}));
         let known = known.or_else(|| self.itself(id));
@@ -54,20 +137,21 @@ impl Pretend {
         }
         let known = known.as_ref().and_then(Value::as_object);
         let nothing = Map::new();
-        let work = its.map_or(&nothing, |its| &its.work);
-        let mut base = json!({"thread": thread, "title": "A thread", "state": "quiet", "waits": [],
-            "pull_requests": [], "from_ms": 0, "spans": [], "parts": []});
-        if let Some(below) = below {
-            base["below"] = json!(below);
+        let fields = its.map_or(&nothing, |its| &its.fields);
+        let mut base = json!({"thread": thread});
+        if let Some(parent) = parent {
+            base["parent"] = json!(parent);
         }
-        filled([known.unwrap_or(&nothing), work], base).map(Some)
+        let fields = [known.unwrap_or(&nothing), fields];
+        with_defaults(fields, base, &defaults_of_activity()).map(Some)
     }
 
     fn details(&self) -> Result<Map<String, Value>, String> {
         let nothing = Map::new();
-        let all = self.work().0.iter().map(|its| {
-            let base = json!({"thread": its.thread, "plan": [], "parts": []});
-            let details: Details = filled([&nothing, &its.details], base)?;
+        let all = self.activity().0.iter().map(|its| {
+            let base = json!({"thread": its.thread});
+            let fields = [&nothing, &its.details];
+            let details: ThreadDetails = with_defaults(fields, base, &defaults_of_details())?;
             Ok((its.thread.to_string(), json!(details)))
         });
         all.collect()
@@ -80,44 +164,72 @@ impl Kit {
         part: Part,
         given: Value,
         Sample { data, .. }: &Sample,
-    ) -> Result<Option<Sampled>, String> {
+    ) -> Result<Option<SampledPage>, String> {
         let Some(PageFiles { html, code }) = self.it.page_files()? else {
             return Ok(None);
         };
-        let taps = serde_json::from_value(given["taps"].clone()).unwrap_or_default();
+        let clicks = serde_json::from_value(given["clicks"].clone()).unwrap_or_default();
         let (given, names) = Pretend::sample(part, given)?;
         let View::Html(its) = read(&names.known(data))?.view else {
             return Ok(None);
         };
-        let wrong = |why| format!("samples.{}.work in {TEST}: {why}", part.name());
+        let wrong = |why| format!("samples.{}.activity in {TEST}: {why}", part.name());
         let items = its.threads.map(|all| {
-            let all = all.iter().filter_map(|its| given.done_by(its).transpose());
+            let all = all
+                .iter()
+                .filter_map(|its| given.activity_of(its).transpose());
             all.collect::<Result<Vec<_>, _>>()
         });
         let threads = items.transpose().map_err(wrong)?;
-        let threads = threads.map(|items| json!(Worked { items, omitted: 0 }));
-        let of = match (part, &given) {
+        let threads = threads.map(|items| json!(ThreadActivities { items, omitted: 0 }));
+        let place = match (part, &given) {
             (Part::Page, Pretend::Account(_)) => "page of its account",
             (part, _) => part.name(),
         };
-        let page = Sampled {
-            of: of.to_owned(),
+        let page = SampledPage {
+            place: place.to_owned(),
             html,
             code,
             data: its.data,
             threads,
             details: given.details().map_err(wrong)?,
-            taps,
+            clicks,
         };
-        back(&names, &page).map(Some)
+        with_mock_names(&names, &page).map(Some)
     }
 }
 
-fn back(names: &Names, page: &Sampled) -> Result<Sampled, String> {
+#[derive(Clone, Debug, Default)]
+pub struct PageState {
+    pub at: Option<Value>,
+    pub actions: Vec<Value>,
+}
+
+pub fn render_sample(
+    package: &Package,
+    test: &str,
+    place: &str,
+    PageState { at, actions }: &PageState,
+) -> Result<Option<SampledPage>, String> {
+    let kit = Kit::of(package, test)?;
+    let part = match place {
+        "panel" => Part::Panel,
+        _ => Part::Page,
+    };
+    let given = kit.samples()?.remove(part.name()).unwrap_or_default();
+    let mut call = json!({"call": "sample", "part": part, "actions": actions});
+    if let Some(at) = at {
+        call["at"] = at.clone();
+    }
+    let sample = shown(&kit.runs(&call)?)?;
+    kit.page(part, given, &sample)
+}
+
+fn with_mock_names(names: &Names, page: &SampledPage) -> Result<SampledPage, String> {
     let its = json!({"data": page.data, "threads": page.threads, "details": page.details});
     let its: Value =
         serde_json::from_str(&names.back(&its.to_string())).map_err(|why| why.to_string())?;
-    Ok(Sampled {
+    Ok(SampledPage {
         data: its["data"].clone(),
         threads: Some(its["threads"].clone()).filter(|its| !its.is_null()),
         details: its["details"].as_object().cloned().unwrap_or_default(),

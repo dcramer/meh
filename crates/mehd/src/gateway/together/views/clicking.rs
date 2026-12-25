@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     gateway::{
-        Gateway, GatewayError, Keep, Result,
+        Core, Gateway, GatewayError, Keep, Result,
         components::views::{self, Receipt},
         shared::{
             access::Caller,
@@ -34,6 +34,7 @@ use std::{
 use tracing::Instrument as _;
 
 const LONGEST_NAME: usize = 64;
+const TOO_MANY_ACTIONS: &str = "It ran too many actions. Try again in a minute";
 const NOBODY_KNOWS: &str = "meh stopped before it knew whether that worked";
 
 fn action(its: Value) -> std::result::Result<Action, Did> {
@@ -180,6 +181,7 @@ async fn in_an_extensions(
         click,
         from,
         action: about,
+        user_activation,
         ..
     } = asked;
     let versions = match versions(&gateway, &caller, &panel, Of::Thread(thread)).await {
@@ -198,8 +200,19 @@ async fn in_an_extensions(
     let said = Arc::<Mutex<Vec<_>>>::default();
     let runs = (gateway.clone(), caller.clone(), given.clone(), said.clone());
     let work = move || async move {
-        let runs = Runs::loads(runs.0, runs.1, runs.2, Clicks::InPanel(runs.3))?;
+        let clicks = Clicks::InPanel {
+            said: runs.3,
+            user_activation,
+        };
+        let runs = Runs::loads(runs.0, runs.1, runs.2, clicks)?;
         let runs = runs.map_err(refused)?;
+        let gateway = &runs.host.gateway;
+        let begins = |core: &mut Core| {
+            views::begins_action(&mut core.view(), (&runs.given.id, thread), now_ms())
+        };
+        if runs.it.is.scopes.html && !gateway.with(begins) {
+            return Ok(Err(TOO_MANY_ACTIONS.to_owned()));
+        }
         let About::Thread(its) = &runs.given.about else {
             return Err(refused("only a panel has buttons"));
         };
@@ -250,7 +263,7 @@ pub async fn click_in_panel(
         thread: asked.thread,
         panel: asked.panel.clone(),
         at: asked.at.clone(),
-        has: asked.has.clone(),
+        page_hash: asked.page_hash.clone(),
     };
     let (click, its) = (asked.click, receipt_of(&caller, &asked));
     let does = (gateway.clone(), caller.clone(), asked, its.clone());

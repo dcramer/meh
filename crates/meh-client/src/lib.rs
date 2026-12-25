@@ -35,7 +35,7 @@ pub mod frames;
 pub mod harness;
 pub mod here;
 pub mod holds;
-pub mod in_html;
+pub mod html_page;
 pub mod limits;
 pub mod link;
 pub mod live;

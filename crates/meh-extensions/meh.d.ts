@@ -77,13 +77,15 @@ declare module "meh" {
 
   export interface Panel<At = Json> {
     glance?(thread: Thread): Promise<Glance | undefined> | Glance | undefined;
-    render(thread: PanelThread, at?: At): Promise<View> | View;
+    render(thread: PanelThread, at?: At): Promise<ViewOfThreads> | ViewOfThreads;
     actions?: Record<string, Action<ClickedThread>>;
   }
 
   export interface Page<At = Json, Of extends Project | Account = Project> {
-    render(of: Of, at?: At): Promise<View> | View;
+    render(of: Of, at?: At): Promise<ViewOf<Of>> | ViewOf<Of>;
   }
+
+  type ViewOf<Of> = Of extends Account ? ViewOfAccount : ViewOfThreads;
 
   interface AccountKnows {
     readonly account: { readonly signed_in: boolean; readonly user_id?: string };
@@ -100,7 +102,7 @@ declare module "meh" {
   }
 
   export interface Settings<At = Json> {
-    render(its: Account, at?: At): Promise<View> | View;
+    render(its: Account, at?: At): Promise<ViewOfSettings> | ViewOfSettings;
     actions?: Record<string, Action<ClickedAccount>>;
   }
 
@@ -122,11 +124,16 @@ declare module "meh" {
 
   type Some<T> = T | false | "" | null | undefined;
   type Inside = View & { readonly up?: undefined; readonly search?: undefined; readonly data?: undefined };
-  type InHtml = View & { readonly data: Plain };
-  export type WorkOf = { thread: string; below?: string };
+  type HtmlView = View & { readonly data: Plain };
+  type HtmlViewWithText = HtmlView & { readonly text: string };
+  type HtmlViewWithThreads = HtmlViewWithText & { readonly threads: readonly ThreadRef[] };
+  type ViewOfThreads = View & ({ readonly data?: undefined } | { readonly text: string });
+  type ViewOfAccount = View & { readonly threads?: undefined };
+  type ViewOfSettings = View & { readonly data?: undefined };
+  export type ThreadRef = { thread: string; parent?: string };
   type Columns<Head extends readonly string[]> = number extends Head["length"] ? Head : Head["length"] extends 2 | 3 | 4 | 5 ? Head : "a table has 2 to 5 columns";
   export const ui: {
-    under(up: Plain, view: View, more?: { trail?: Step[] }): Around;
+    under<Of extends View>(up: Plain, view: Of, more?: { trail?: Step[] }): Around & Of;
     search(it: Search, view: View & { readonly data?: undefined }): Around;
     column(...children: Some<Inside>[]): View;
     heading(text: string): View;
@@ -136,7 +143,9 @@ declare module "meh" {
     facts(facts: Record<string, string>): View;
     rows<At>(rows: Row<At>[], more?: { find?: string }): View;
     graph<At>(boxes: Box<At>[]): View;
-    html<Data extends Plain>(it: { data: Data; threads?: WorkOf[]; text?: string }): InHtml;
+    html<Data>(it: { data?: Data; text: string; threads?: undefined }): HtmlViewWithText;
+    html<Data>(it: { data?: Data; text?: undefined; threads?: undefined }): HtmlView;
+    html<Data>(it: { data?: Data; text: string; threads: ThreadRef[] }): HtmlViewWithThreads;
     diff(path: string, text: string): View;
     code(path: string, text: string, more?: { line?: number; saves?: boolean }): View;
     file(path: string): View;
@@ -151,30 +160,30 @@ declare module "meh" {
     link(label: string, url: string): Button;
   };
 
-  export type Shown<Data = Json> = { readonly at?: Json; readonly data: Data; readonly theme: "dark" | "light"; readonly threads?: Worked };
-  type Opens =
+  export type RenderContext<Data = Json> = { readonly at?: Json; readonly data: Data; readonly theme: "dark" | "light"; readonly threads?: ThreadActivities };
+  type OpenTarget =
     | { at: Plain; replace?: boolean; thread?: undefined; link?: undefined }
     | { thread: string; at?: undefined; replace?: undefined; link?: undefined }
     | { link: string; at?: undefined; replace?: undefined; thread?: undefined };
   export interface Meh<Data = Json> {
-    draws(fn: (now: Shown<Data>) => void): void;
-    open(it: Opens): Promise<void>;
-    act(does: string, more?: { about?: Plain; confirm?: string }): Promise<Did>;
-    details(thread: string): Promise<Details>;
-    keep(value: Plain | undefined): void;
-    readonly kept: Json | undefined;
+    on_render(fn: (context: RenderContext<Data>) => void): void;
+    open(target: OpenTarget): Promise<void>;
+    run_action(name: string, options?: { about?: Plain; confirm?: string }): Promise<ActionResult>;
+    thread_details(thread: string): Promise<ThreadDetails>;
+    set_state(value: Plain | undefined): void;
+    readonly state: Json | undefined;
   }
   export type Color = "--meh-background" | "--meh-raised" | "--meh-raised-more" | "--meh-line" | "--meh-text" | "--meh-quiet" | "--meh-focus" | "--meh-needs-you" | "--meh-failed" | "--meh-news" | "--meh-added" | "--meh-removed" | "--meh-red" | "--meh-green" | "--meh-yellow" | "--meh-blue" | "--meh-magenta" | "--meh-cyan";
   export type Font = "--meh-font" | "--meh-mono";
-  export {};
 }
 
 declare module "meh/test" {
-  import type { Change, Choice, Destination, Details, Glance, Json, Listed, PullRequest, Work } from "meh";
+  import type { Change, Choice, Destination, Glance, Json, Listed, PullRequest, ThreadActivity, ThreadDetails } from "meh";
 
-  type PretendWork = Partial<Work> & { thread: string; details?: Partial<Details> };
+  type DeepPartial<T> = T extends readonly (infer Item)[] ? DeepPartial<Item>[] : T extends object ? { [Key in keyof T]?: DeepPartial<T[Key]> } : T;
+  export type MockActivity = DeepPartial<ThreadActivity> & { thread: string; details?: DeepPartial<ThreadDetails> };
 
-  export type PretendThread = {
+  export type MockThread = {
     id?: string;
     title?: string;
     project?: string;
@@ -188,20 +197,21 @@ declare module "meh/test" {
     diffs?: Record<string, string>;
     files?: Record<string, string | { too_big: true } | { not_text: true } | null>;
     subthreads?: Listed[];
-    work?: PretendWork[];
+    activity?: MockActivity[];
   };
-  export type PretendProject = { id?: string; name?: string; threads?: Listed[]; work?: PretendWork[] };
-  export type Answer = { status?: number; json?: unknown };
-  export type PretendAccount = {
+  export type MockProject = { id?: string; name?: string; threads?: Listed[]; activity?: MockActivity[] };
+  export type MockResponse = { status?: number; json?: unknown };
+  export type MockAccount = {
     signed_in?: boolean;
     user_id?: string;
     sends_to?: Choice;
-    answers?: Record<string, Answer> | ((url: string, asked: { method: "GET" | "POST"; body?: Json }) => Answer | undefined);
+    responses?: Record<string, MockResponse> | ((url: string, request: { method: "GET" | "POST"; body?: Json }) => MockResponse | undefined);
   };
 
-  type OfThread = { thread: PretendThread };
-  type OfProject = { project: PretendProject };
-  type OfAccount = { account: PretendAccount };
+  type ThreadInput = { thread: MockThread };
+  type ProjectInput = { project: MockProject };
+  type AccountInput = { account: MockAccount };
+  type AtStep = { at?: Json };
 
   export type Effects = {
     sent: string[];
@@ -212,28 +222,28 @@ declare module "meh/test" {
     sends_threads_to: (Destination | null)[];
   };
 
-  export interface Tried {
+  export interface Rendered {
     readonly text: string;
     readonly data: { readonly view: string; readonly [field: string]: any };
     readonly effects: Effects;
     readonly requests: string[];
-    row(title: string, which?: number): Tried;
-    open(title: string): Promise<Tried>;
-    back(): Promise<Tried>;
-    pick(label: string, choice: string): Promise<Tried>;
-    search(words: string): Promise<Tried>;
-    click(label: string, more?: { typed?: string }): Promise<Tried>;
+    row(title: string, which?: number): Rendered;
+    open(title: string): Promise<Rendered>;
+    back(): Promise<Rendered>;
+    pick(label: string, choice: string): Promise<Rendered>;
+    search(words: string): Promise<Rendered>;
+    click(label: string, more?: { typed?: string }): Promise<Rendered>;
   }
 
-  export const tries: {
-    panel(given: OfThread): Promise<Tried>;
-    page(given: OfProject | OfAccount): Promise<Tried>;
-    settings(given: OfAccount): Promise<Tried>;
-    glance(given: OfThread): Promise<Glance | undefined>;
+  export const render: {
+    panel(input: ThreadInput & AtStep): Promise<Rendered>;
+    page(input: (ProjectInput | AccountInput) & AtStep): Promise<Rendered>;
+    settings(input: AccountInput): Promise<Rendered>;
+    glance(input: ThreadInput): Promise<Glance | undefined>;
   };
 
-  type Sample<Of> = Of & { taps?: string[] };
-  export type Samples = { panel?: Sample<OfThread>; page?: Sample<OfProject | OfAccount>; settings?: OfAccount };
+  type Sample<Input> = Input & { clicks?: string[] };
+  export type Samples = { panel?: Sample<ThreadInput>; page?: Sample<ProjectInput | AccountInput>; settings?: AccountInput };
 
   export function test(name: string, run: () => Promise<void> | void): void;
 
@@ -245,5 +255,4 @@ declare module "meh/test" {
     match(text: string, wanted: RegExp, message?: Message): void;
     rejects(run: Promise<unknown> | (() => Promise<unknown>), wanted?: RegExp | Function | object | Error | string, message?: Message): Promise<void>;
   };
-  export {};
 }

@@ -1,11 +1,12 @@
 use super::{
-    super::{html::look_at_thread, looking::reads_a_panel},
+    super::{html_page::read_thread_details, looking::reads_a_panel},
     trying::FOLDER,
     *,
 };
+use crate::gateway::{Keep, While, components::threads::keeps_trail};
 use meh_link::api::{
-    views::{ClickInPanel, InHtml, Inside, LookAtThread, PageWithThreads},
-    worked::{Details, Worked},
+    thread_activity::{ThreadActivities, ThreadDetails},
+    views::{ClickInPanel, HtmlPage, Inside, PageScope, ReadThreadDetails},
 };
 use meh_proto::{
     extension::{self, CODE, MANIFEST, VIEW, VIEW_CODE},
@@ -15,19 +16,20 @@ use meh_proto::{
 use std::slice::from_ref;
 
 const DRAWS: &str = "async render(thread, at) {
-        const below = (await thread.subthreads()).map(({ id }) => ({ thread: id, below: thread.id }));
+        const below = (await thread.subthreads()).map(({ id }) => ({ thread: id, parent: thread.id }));
         const others = (at ?? []).map((id) => ({ thread: id }));
         return ui.html({ data: { at: at ?? null }, threads: [{ thread: thread.id }, ...below, ...others], text: \"One thread\" });
     },
     actions: { goes() {} }";
 
 fn drawn(change: impl FnOnce(&mut Value), draws: &str) -> Package {
-    let mut its = json!({"api": 17, "scopes": {"threads": true, "work": true}});
+    let mut its =
+        json!({"api": 17, "scopes": {"threads": true, "html": true, "thread_activity": true}});
     change(&mut its);
     let html = Some("<p id=\"a\"></p>".into());
     let code = Some("const its: string = \"a\";\ndocument.title = its;".into());
     Package {
-        view: extension::InHtml::of(html, code).unwrap(),
+        view: extension::PageSource::of(html, code).unwrap(),
         ..toy(&its, draws)
     }
 }
@@ -51,13 +53,13 @@ fn trail(seq: u64, what: &str) -> Trail {
     }
 }
 
-fn worked(page: &InHtml) -> Worked {
+fn activities(page: &HtmlPage) -> ThreadActivities {
     serde_json::from_value(page.threads.clone().unwrap()).unwrap()
 }
 
-fn titles(worked: &Worked) -> Vec<Option<&str>> {
-    let parts = worked.items.iter().flat_map(|its| &its.parts);
-    parts.map(|its| its.title.as_deref()).collect()
+fn titles(activities: &ThreadActivities) -> Vec<Option<&str>> {
+    let groups = activities.items.iter().flat_map(|its| &its.groups);
+    groups.map(|its| its.title.as_deref()).collect()
 }
 
 impl Desk {
@@ -85,43 +87,54 @@ impl Desk {
         thread
     }
 
+    fn saves(&self, thread: ThreadId, trail: &Trail) {
+        let mut core = self.gateway.core();
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            keeps_trail(step, thread, trail)
+        })
+        .unwrap();
+    }
+
     fn did(&self, thread: ThreadId, trail: Trail) {
         self.there.lock().unwrap().trails.insert(thread, trail);
     }
 
-    async fn draws(&self, at: Value, has: Option<String>) -> Looked {
+    async fn draws(&self, at: Value, page_hash: Option<String>) -> Looked {
         let asked = LookAtPanel {
             thread: self.thread,
             panel: TOY.to_owned(),
             at: Some(at),
-            has,
+            page_hash,
         };
         let looks = look_at_panel(self.gateway.clone(), self.on_the_phone(), asked);
         meh_testing::soon(looks).await.unwrap()
     }
 
-    async fn page(&self) -> Box<InHtml> {
+    async fn page(&self) -> Box<HtmlPage> {
         self.draws(Value::Null, None).await.page.unwrap()
     }
 
-    async fn draws_with(&self, is_it: impl Fn(&Worked) -> bool) -> (Looked, Worked) {
+    async fn draws_with(
+        &self,
+        is_it: impl Fn(&ThreadActivities) -> bool,
+    ) -> (Looked, ThreadActivities) {
         let looks = async || {
             let looked = self.draws(Value::Null, None).await;
-            let threads = worked(looked.page.as_deref().unwrap());
+            let threads = activities(looked.page.as_deref().unwrap());
             (looked, threads)
         };
         meh_testing::until(looks, |(_, its)| is_it(its)).await
     }
 
-    async fn details(&self, thread: ThreadId, on: PageWithThreads) -> Result<Details> {
+    async fn details(&self, thread: ThreadId, scope: PageScope) -> Result<ThreadDetails> {
         let state = self.gateway.index().state;
-        let asked = LookAtThread {
+        let asked = ReadThreadDetails {
             extension: TOY.to_owned(),
             thread,
-            on,
+            scope,
             from: state.who_answers(TOY, Inside::Thread).unwrap(),
         };
-        let looks = look_at_thread(self.gateway.clone(), self.on_the_phone(), asked);
+        let looks = read_thread_details(self.gateway.clone(), self.on_the_phone(), asked);
         let its = meh_testing::soon(looks).await?;
         Ok(serde_json::from_value(its).unwrap())
     }
@@ -153,27 +166,27 @@ async fn it_shows_its_thread_and_those_below_and_no_other_that_it_names() {
     let nowhere = ThreadId::made_at(9);
     let names = json!([beside, elsewhere, nowhere, "nonsense", below]);
     let page = desk.draws(names, None).await.page.unwrap();
-    let its = worked(&page);
+    let its = activities(&page);
     let there: Vec<_> = its
         .items
         .iter()
-        .map(|its| (its.thread, its.below))
+        .map(|its| (its.thread, its.parent))
         .collect();
     assert_eq!(there, [(desk.thread, None), (below, Some(desk.thread))]);
     assert_eq!(its.omitted, 0, "nor does it say that they were left out");
 
     desk.did(below, trail(1, "Write it"));
-    let on = PageWithThreads::Thread {
+    let scope = PageScope::Thread {
         thread: desk.thread,
     };
     desk.draws_with(|its| titles(its) == [Some("Write it")])
         .await;
-    let details = desk.details(below, on).await.unwrap();
-    assert_eq!(details.asked.as_deref(), Some("Make it work"));
+    let details = desk.details(below, scope).await.unwrap();
+    assert_eq!(details.prompt.as_deref(), Some("Make it work"));
     for other in [beside, elsewhere, nowhere] {
-        assert!(desk.details(other, on).await.is_err());
+        assert!(desk.details(other, scope).await.is_err());
     }
-    let project = PageWithThreads::Project {
+    let project = PageScope::Project {
         project: desk.project(),
     };
     let why = desk.details(beside, project).await.unwrap_err();
@@ -183,18 +196,21 @@ async fn it_shows_its_thread_and_those_below_and_no_other_that_it_names() {
 #[tokio::test(flavor = "multi_thread")]
 async fn it_needs_the_scope_for_what_threads_did() {
     let draws = "render(thread) { return ui.html({ data: 1, threads: [{ thread: thread.id }], text: \"One\" }); }";
-    let desk = Desk::with(drawn(|its| its["scopes"] = json!({"threads": true}), draws));
+    let desk = Desk::with(drawn(
+        |its| its["scopes"] = json!({"threads": true, "html": true}),
+        draws,
+    ));
     let said = desk.says().await;
-    assert!(said.contains("\"work\": true"), "{said}");
-    let on = PageWithThreads::Thread {
+    assert!(said.contains("\"thread_activity\": true"), "{said}");
+    let scope = PageScope::Thread {
         thread: desk.thread,
     };
-    let why = desk.details(desk.thread, on).await.unwrap_err();
-    assert!(why.to_string().contains("scopes.work"), "{why}");
+    let why = desk.details(desk.thread, scope).await.unwrap_err();
+    assert!(why.to_string().contains("scopes.thread_activity"), "{why}");
 }
 
 #[tokio::test]
-async fn more_steps_draw_it_again_and_a_newer_trail_takes_the_place_of_the_older() {
+async fn a_newer_trail_draws_it_again_and_an_older_one_that_comes_late_never_does() {
     let desk = Desk::with(drawn(|_| {}, DRAWS)).works();
     let seq = |desk: &Desk| desk.gateway.index().threads[&desk.thread].summary.seq;
     desk.did(desk.thread, trail(seq(&desk), "Write it"));
@@ -206,30 +222,37 @@ async fn more_steps_draw_it_again_and_a_newer_trail_takes_the_place_of_the_older
     assert!(desk.still_waits(phone(), from_ref(&toy)).await);
     let waited = desk.begins(phone(), &[toy]);
     meh_testing::comes_to_rest().await;
-    desk.did(desk.thread, trail(seq(&desk) + 1, "Test it"));
-    desk.goes_on([EventKind::TurnStarted]);
+    desk.saves(desk.thread, &trail(seq(&desk) + 2, "Test it"));
     let waited = meh_testing::quickly(waited).await.unwrap();
     assert_eq!(waited.unwrap(), [0]);
-    desk.draws_with(|its| titles(its) == [Some("Test it")])
-        .await;
+
+    let is_tested = |its: &ThreadActivities| titles(its) == [Some("Test it")];
+    let (looked, _) = desk.draws_with(is_tested).await;
+    desk.saves(desk.thread, &trail(seq(&desk) + 1, "Plan it"));
+    let toy = desk.panel(TOY, &looked);
+    assert!(desk.still_waits(phone(), &[toy]).await);
+    assert!(is_tested(&activities(&*desk.page().await)));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn it_shows_what_is_known_of_a_device_that_is_off() {
     let desk = Desk::with(drawn(|_| {}, DRAWS)).works();
-    desk.did(desk.thread, trail(1, "Write it"));
+    desk.goes_on([EventKind::TurnStarted]);
+    let seq = desk.gateway.index().threads[&desk.thread].summary.seq;
+    desk.did(desk.thread, trail(seq, "Write it"));
     desk.draws_with(|its| titles(its) == [Some("Write it")])
         .await;
-    let on_the_page = |its: Worked| {
-        let parts = its.items[0].parts.len();
-        (parts, its.items[0].away)
+    let on_the_page = |its: ThreadActivities| {
+        let groups = its.items[0].groups.len();
+        (groups, its.items[0].offline)
     };
-    assert_eq!(on_the_page(worked(&*desk.page().await)), (1, false));
-    let on = PageWithThreads::Thread {
+    assert_eq!(on_the_page(activities(&*desk.page().await)), (1, false));
+    let scope = PageScope::Thread {
         thread: desk.thread,
     };
     desk.gateway.unlink(desk.worker.0, desk.worker.1);
-    assert!(desk.details(desk.thread, on).await.is_ok());
+    assert_eq!(on_the_page(activities(&*desk.page().await)), (1, true));
+    assert!(desk.details(desk.thread, scope).await.is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -242,7 +265,7 @@ async fn an_agent_only_reads_its_text() {
         thread: desk.thread,
         panel: TOY.to_owned(),
         at: None,
-        has: None,
+        page_hash: None,
     };
     let read = reads_a_panel(desk.gateway.clone(), desk.on_the_laptop(), asked);
     let read = meh_testing::soon(read).await.unwrap();
@@ -268,7 +291,7 @@ async fn while_its_tried_it_gets_nothing_that_threads_did() {
     desk.goes_on([EventKind::Trying { folder, agreed }]);
     let by = desk.on_the_laptop();
     let page = desk.looks_by(by, TOY, Value::Null).await.unwrap();
-    let its = worked(page.page.as_deref().expect("it's the one that is tried"));
+    let its = activities(page.page.as_deref().expect("it's the one that is tried"));
     assert_eq!((its.items, its.omitted), (vec![], 1));
 }
 
@@ -283,7 +306,8 @@ async fn a_click_in_it_answers_with_the_page_as_it_is_then() {
         from: looked.from,
         action: json!({"does": "goes"}),
         at: None,
-        has: Some(looked.page.unwrap().hash),
+        page_hash: Some(looked.page.unwrap().hash),
+        user_activation: true,
     };
     let by = desk.gateway.lets_in(desk.phone, &[Scope::Operate]).unwrap();
     let clicks = super::super::clicking::click_in_panel(desk.gateway.clone(), by, asked);
@@ -305,20 +329,21 @@ async fn a_page_of_an_account_has_no_threads_and_settings_have_no_page() {
         );
         let package = acting(&code, |its| {
             its["api"] = json!(17);
+            its["scopes"] = json!({"html": true});
             its["page"] = json!({"name": "Things", "icon": "box", "of": "account"});
         });
         let files = [Some("<p></p>".into()), Some("export {};".into())];
         let [html, view] = files;
-        let view = extension::InHtml::of(html, view).unwrap();
+        let view = extension::PageSource::of(html, view).unwrap();
         acme.keeps(Package { view, ..package });
         acme.signs_in().await;
         let extension = acme.id.as_str().to_owned();
-        let (of, at, has) = (PageOf::Account, None, None);
+        let (of, at, page_hash) = (PageOf::Account, None, None);
         let asked = LookAtPage {
             extension,
             of,
             at,
-            has,
+            page_hash,
         };
         let looked = look_at_page(acme.gateway.clone(), acme.caller(), asked);
         let looked = meh_testing::soon(looked).await.unwrap();

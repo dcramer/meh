@@ -148,9 +148,10 @@ pub struct Asked {
     pub runs: Option<String>,
 }
 
-pub const ICONS: [&str; 16] = [
+pub const ICONS: [&str; 17] = [
     "app-window",
     "bot",
+    "code-xml",
     "diff",
     "file-text",
     "key",

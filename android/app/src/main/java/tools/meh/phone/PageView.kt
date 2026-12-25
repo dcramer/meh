@@ -70,7 +70,7 @@ class WebPage(
     crashed: () -> Unit
 ) : WebView(context) {
     private val run: (String) -> Unit = { js ->
-        evaluateJavascript(js) { if (of == HTML && "\"passes\"" in js) hasDrawn() }
+        evaluateJavascript(js) { if (of == HTML && "\"post\"" in js) hasDrawn() }
     }
     private var released = false
     private var isSeen = true
@@ -108,7 +108,7 @@ class WebPage(
                 if (main && view.url == address && message.type == WebMessageCompat.TYPE_STRING) {
                     val said = message.data?.let { runCatching { JSONObject(it) }.getOrNull() }
                     if (said != null) {
-                        if (said.str("call") == "ready") isReady(true)
+                        if ("ready" in listOf(said.str("call"), said.str("type"))) isReady(true)
                         gateway.ask("page_said", "said" to said, "of" to of.ifEmpty { null })
                     }
                 }
@@ -138,6 +138,7 @@ class WebPage(
     fun isSeen(now: Boolean) {
         if (isSeen == now) return
         isSeen = now
+        importantForAccessibility = if (now) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         if (now) onResume() else onPause()
     }
 

@@ -133,7 +133,8 @@ enum Permission {
     ReadSome(Vec<String>),
     Changes,
     Threads,
-    Work,
+    ThreadActivity,
+    Html,
     Say,
 }
 
@@ -155,7 +156,8 @@ impl Permission {
             changes,
             threads,
             say,
-            work,
+            html,
+            thread_activity,
         } = scopes;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
@@ -199,7 +201,8 @@ impl Permission {
         all.extend(reads);
         all.extend(changes.then_some(Self::Changes));
         all.extend(threads.then_some(Self::Threads));
-        all.extend(work.then_some(Self::Work));
+        all.extend(thread_activity.then_some(Self::ThreadActivity));
+        all.extend(html.then_some(Self::Html));
         all.extend(say.then_some(Self::Say));
         all
     }
@@ -266,7 +269,8 @@ impl Permission {
             }
             Self::Changes => line("diff", "See what a thread changed"),
             Self::Threads => line("network", "See the threads in a project"),
-            Self::Work => line(
+            Self::Html => line("code-xml", "Show its own HTML pages"),
+            Self::ThreadActivity => line(
                 "bot",
                 "Show what threads did: what was asked, their steps and answers",
             ),
@@ -503,7 +507,8 @@ mod tests {
             changes: true,
             threads: true,
             say: true,
-            work: false,
+            html: true,
+            thread_activity: false,
         };
         assert_eq!(
             said(&scopes, runs("node server.mjs")),
@@ -512,6 +517,7 @@ mod tests {
                 "Read any file in a thread's worktree",
                 "See what a thread changed",
                 "See the threads in a project",
+                "Show its own HTML pages",
                 "Send messages and start threads",
             ]
         );

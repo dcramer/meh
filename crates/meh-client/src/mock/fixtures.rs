@@ -1334,7 +1334,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
 
     if scenario == Scenario::Parts {
         super::views::adds_every_part(&mut index);
-        super::views::in_html::adds(&mut index, now);
+        super::views::html_page::add_pages(&mut index, now);
     }
     let updates = match scenario {
         Scenario::Long => updating(&mut index, [gateway_id, studio_id], now),

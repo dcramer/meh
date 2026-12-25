@@ -1,8 +1,11 @@
+mod graph_rows;
+
 use super::{
     endpoint::endpoint,
     extensions::shown::{Another, Button},
 };
 use crate::{build::hex, shared::State};
+use graph_rows::with_rows_for_graphs;
 use meh_proto::{
     extension::{API, ExtensionId, Kept, Named, Ours, Page, ours_in},
     id::{ClickId, ProjectId, ThreadId},
@@ -232,7 +235,7 @@ pub struct LookAtPanel {
     )]
     pub at: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub has: Option<String>,
+    pub page_hash: Option<String>,
 }
 
 endpoint!(
@@ -259,7 +262,7 @@ pub struct LookAtPage {
     )]
     pub at: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub has: Option<String>,
+    pub page_hash: Option<String>,
 }
 
 endpoint!(
@@ -295,14 +298,23 @@ pub struct Looked {
     pub as_of: String,
     #[serde(
         default,
-        deserialize_with = "meh_proto::readable::if_known",
+        deserialize_with = "if_supported",
         skip_serializing_if = "Option::is_none"
     )]
-    pub page: Option<Box<InHtml>>,
+    pub page: Option<Box<HtmlPage>>,
+}
+
+fn if_supported<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Box<HtmlPage>>, D::Error> {
+    let page: Option<Box<HtmlPage>> = meh_proto::readable::if_known(from)?;
+    Ok(page.filter(|page| page.api <= API))
+}
+
+fn without_graphs<'de, D: Deserializer<'de>>(from: D) -> Result<Box<View>, D::Error> {
+    View::deserialize(from).map(|view| Box::new(with_rows_for_graphs(view)))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct InHtml {
+pub struct HtmlPage {
     pub api: u32,
     pub hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -327,28 +339,28 @@ impl PageFiles {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "in", rename_all = "snake_case")]
-pub enum PageWithThreads {
+pub enum PageScope {
     Thread { thread: ThreadId },
     Project { project: ProjectId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LookAtThread {
+pub struct ReadThreadDetails {
     pub extension: String,
     pub thread: ThreadId,
-    pub on: PageWithThreads,
+    pub scope: PageScope,
     pub from: String,
 }
 
 endpoint!(
-    LookAtThread: POST "/v2/extensions/{extension}/page/threads/{thread}/look" (extension, thread),
+    ReadThreadDetails: POST "/v2/extensions/{extension}/page/threads/{thread}/details" (extension, thread),
     Read => Value
 );
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Saw {
-    View(Box<View>),
+    View(#[serde(deserialize_with = "without_graphs")] Box<View>),
     Failed(String),
 }
 
@@ -366,7 +378,13 @@ pub struct ClickInPanel {
     )]
     pub at: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub has: Option<String>,
+    pub page_hash: Option<String>,
+    #[serde(default = "is_a_click", skip_serializing_if = "Clone::clone")]
+    pub user_activation: bool,
+}
+
+fn is_a_click() -> bool {
+    true
 }
 
 endpoint!(
@@ -439,6 +457,43 @@ pub enum Did {
     MayHaveWorked {
         why: String,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ActionResult {
+    Done {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
+        thread: Option<ThreadId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "typescript", ts(optional, as = "Option<bool>"))]
+        no_effect: bool,
+    },
+    Changed,
+    Refused {
+        reason: String,
+    },
+    Unknown {
+        reason: String,
+    },
+}
+
+impl From<&Did> for ActionResult {
+    fn from(did: &Did) -> Self {
+        match did.clone() {
+            Did::Done {
+                thread, nothing, ..
+            } => Self::Done {
+                thread,
+                no_effect: nothing,
+            },
+            Did::Changed => Self::Changed,
+            Did::Refused { why } => Self::Refused { reason: why },
+            Did::MayHaveWorked { why } => Self::Unknown { reason: why },
+        }
+    }
 }
 
 impl Did {
@@ -556,9 +611,32 @@ mod tests {
             json!({"view": {"view": "nothing", "title": "Update"}, "from": "a", "as_of": "b"});
         let mut newer = looked.clone();
         newer["page"] = json!({"wasm": "AGFzbQ"});
-        for says in [looked, newer] {
+        let of_an_api = |api: u32| {
+            let mut its = looked.clone();
+            its["page"] = json!({"api": api, "hash": "a", "data": null});
+            its
+        };
+        let is_there = |says: Value| {
             let read: Looked = serde_json::from_value(says).unwrap();
-            assert!(read.page.is_none() && matches!(read.is, Saw::View(_)));
+            assert!(matches!(read.is, Saw::View(_)));
+            read.page.is_some()
+        };
+        assert!(is_there(of_an_api(API)));
+        assert!(!is_there(of_an_api(API + 1)) && !is_there(newer) && !is_there(looked));
+    }
+
+    #[test]
+    fn a_graph_of_an_older_extension_is_rows_wherever_an_answer_is_read() {
+        let looked = json!({"view": {"view": "graph", "boxes": [{"title": "Cart page"}]},
+            "from": "a", "as_of": "b"});
+        let clicked = json!({"did": "changed", "now": looked});
+        let looked: Looked = serde_json::from_value(looked).unwrap();
+        let clicked: Clicked = serde_json::from_value(clicked).unwrap();
+        for looked in [looked, clicked.now.unwrap()] {
+            let Saw::View(view) = looked.is else {
+                panic!("{looked:?}")
+            };
+            assert!(matches!(*view, View::Rows { .. }), "{view:?}");
         }
     }
 

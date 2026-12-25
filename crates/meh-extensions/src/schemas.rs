@@ -7,7 +7,7 @@ use grows::lost;
 use jsonschema::Validator;
 use meh_proto::{
     extension::{self, API, Package, TEST},
-    ui::{self, in_html},
+    ui::{self, html_page},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, path::Path};
@@ -27,7 +27,7 @@ fn now(name: &str) -> Value {
     match name {
         PLUGIN => extension::schema(),
         VIEW => ui::schema(),
-        MESSAGES => in_html::schema(),
+        MESSAGES => html_page::schema(),
         other => panic!("{other}"),
     }
 }
@@ -50,70 +50,76 @@ fn checks(schema: &Value) -> Validator {
 }
 
 #[test]
-fn a_page_and_its_host_say_what_the_schema_has() {
+fn messages_of_a_page_and_its_host_fit_the_schema() {
     let of = |name: &str| {
         let mut schema = now(MESSAGES);
         schema["$ref"] = json!(format!("#/definitions/{name}"));
         checks(&schema)
     };
-    let (says, hears) = (of("ViewSays"), of("ViewHears"));
-    let at = |leads: Value| json!({"call": "open", "id": 1, "leads": leads});
+    let (requests, events) = (of("PageRequest"), of("PageEvent"));
+    let open = |target: Value| json!({"type": "open", "id": 1, "target": target});
     for (message, is_fine) in [
-        (at(json!({"to": "at", "at": null, "replace": true})), true),
-        (at(json!({"to": "thread", "thread": "a"})), true),
-        (at(json!({"to": "link", "link": "https://a.dev"})), true),
-        (at(json!({"to": "panel", "panel": "files"})), false),
-        (at(json!({"to": "thread"})), false),
         (
-            json!({"call": "act", "id": 2, "does": "asks", "about": null, "confirm": "Ask?"}),
+            open(json!({"kind": "at", "at": null, "replace": true})),
+            true,
+        ),
+        (open(json!({"kind": "thread", "thread": "a"})), true),
+        (open(json!({"kind": "link", "link": "https://a.dev"})), true),
+        (open(json!({"kind": "panel", "panel": "files"})), false),
+        (open(json!({"kind": "thread"})), false),
+        (
+            json!({"type": "run_action", "id": 2, "name": "asks", "about": null, "confirm": "Ask?", "user_activation": true}),
             true,
         ),
         (
-            json!({"call": "act", "id": 2, "does": "asks", "from": "another"}),
+            json!({"type": "run_action", "id": 2, "name": "asks", "from": "another"}),
             false,
         ),
-        (json!({"call": "act", "does": "asks"}), false),
-        (json!({"call": "details", "id": 3, "thread": "a"}), true),
-        (json!({"call": "keep"}), true),
-        (json!({"call": "keep", "value": [1]}), true),
+        (json!({"type": "run_action", "name": "asks"}), false),
         (
-            json!({"call": "key", "key": "w", "ctrl": true, "meta": false, "alt": false, "shift": false}),
+            json!({"type": "thread_details", "id": 3, "thread": "a"}),
             true,
         ),
-        (json!({"call": "released", "key": "Escape"}), true),
-        (json!({"call": "pressed"}), true),
-        (json!({"call": "said"}), false),
+        (json!({"type": "set_state"}), true),
+        (json!({"type": "set_state", "value": [1]}), true),
+        (
+            json!({"type": "key_down", "key": "w", "ctrl": true, "meta": false, "alt": false, "shift": false}),
+            true,
+        ),
+        (json!({"type": "key_up", "key": "Escape"}), true),
+        (json!({"type": "pointer_down"}), true),
+        (json!({"type": "app"}), false),
         (
             json!({"jsonrpc": "2.0", "id": 1, "method": "ui/open-link"}),
             false,
         ),
     ] {
-        assert_eq!(says.is_valid(&message), is_fine, "{message}");
-        let read = in_html::ViewSays::read(&message.to_string());
+        assert_eq!(requests.is_valid(&message), is_fine, "{message}");
+        let read = html_page::PageRequest::parse(&message.to_string());
         assert_eq!(read.is_ok(), is_fine, "{message}");
     }
     let style = [("--meh-text".to_owned(), "#fff".to_owned())].into();
     for message in [
-        in_html::ViewHears::Draws {
+        html_page::PageEvent::Render {
             at: Some(json!(1)),
             data: json!(null),
             threads: None,
         },
-        in_html::ViewHears::Looks {
-            theme: in_html::Theme::Dark,
+        html_page::PageEvent::ThemeChanged {
+            theme: html_page::Theme::Dark,
             style,
         },
-        in_html::ViewHears::Answers {
+        html_page::PageEvent::Resolved {
             id: 1,
             result: None,
         },
-        in_html::ViewHears::Fails {
+        html_page::PageEvent::Rejected {
             id: 1,
-            why: "no".to_owned(),
+            reason: "no".to_owned(),
         },
     ] {
-        assert!(hears.is_valid(&json!(message)), "{message:?}");
-        assert!(!says.is_valid(&json!(message)), "{message:?}");
+        assert!(events.is_valid(&json!(message)), "{message:?}");
+        assert!(!requests.is_valid(&json!(message)), "{message:?}");
     }
 }
 
@@ -204,7 +210,7 @@ fn whole() -> Value {
         "api": API,
         "name": "Acme",
         "icon": "box",
-        "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true, "work": true},
+        "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true, "thread_activity": true, "html": true},
         "panel": {"name": "Checks", "icon": "box", "opens": "change"},
         "page": {"name": "Errors", "icon": "bug", "of": "account"},
         "settings": {"writes": true},
@@ -549,6 +555,22 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_views() {
 fn nothing_that_an_older_schema_has_is_gone_or_needed_or_limited_now() {
     const ONLY_MEHS: [&str; 4] = ["/options", "/display", "/settings/exports", "/panel/draws"];
     for number in within(&frozen()) {
+        for message in ["PageRequest", "PageEvent"] {
+            let path = number.join(MESSAGES);
+            if number.ends_with("16") {
+                continue;
+            }
+            let then = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+            let [then, now] = [then, now(MESSAGES)].map(|mut its: Value| {
+                its["$ref"] = json!(format!("#/definitions/{message}"));
+                its
+            });
+            let lost = lost(&then, &now);
+            assert!(
+                lost.is_empty(),
+                "{number:?}/{message}: {lost:#?}, and an interface only grows"
+            );
+        }
         for name in [PLUGIN, VIEW] {
             let then = fs::read_to_string(number.join(name)).unwrap();
             let lost = lost(&serde_json::from_str(&then).unwrap(), &now(name));
@@ -627,7 +649,7 @@ fn a_mistake_in_a_manifest_says_its_place() {
 
 fn without_html(mut schema: Value) -> Value {
     let definitions = schema["definitions"].as_object_mut().unwrap();
-    let its_own = ["Html", "WorkOf"].map(|name| definitions.remove(name));
+    let its_own = ["Html", "ThreadRef"].map(|name| definitions.remove(name));
     assert!(its_own.iter().all(Option::is_some));
     let kinds = definitions["View"]["oneOf"].as_array_mut().unwrap();
     kinds.retain(|its| its["properties"]["view"]["const"] != "html");

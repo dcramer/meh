@@ -555,11 +555,11 @@ fn members<'a>(types: &'a str, of: &str) -> Vec<&'a str> {
 
 #[test]
 fn the_example_in_the_spec_works() {
-    let test = "import { assert, test, tries } from \"meh/test\";
+    let test = "import { assert, render, test } from \"meh/test\";
 const thread = { changes: [{ path: \"a.ts\", added: 900, removed: 2 }, { path: \"b.ts\", added: 3, removed: 0 }], diffs: { \"a.ts\": \"+ a\" } };
 test(\"it works\", async () => {
-  assert.equal((await tries.glance({ thread }))?.more, \"1 over 200 lines\");
-  const panel = await tries.panel({ thread });
+  assert.equal((await render.glance({ thread }))?.more, \"1 over 200 lines\");
+  const panel = await render.panel({ thread });
   assert.deepEqual((await panel.open(\"a.ts\")).data, { view: \"diff\", path: \"a.ts\", text: \"+ a\" });
   const { effects } = await panel.click(\"Split them up\");
   assert.deepEqual(effects.sent, [\"Split these into smaller files:\\n\\na.ts\"]);
@@ -572,12 +572,7 @@ test(\"it works\", async () => {
 #[test]
 fn the_example_with_html_in_the_spec_is_the_one_that_runs() {
     let its = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/progress");
-    for file in [
-        extension::MANIFEST,
-        CODE,
-        extension::VIEW,
-        extension::VIEW_CODE,
-    ] {
+    for file in [extension::MANIFEST, CODE] {
         let text = fs::read_to_string(its.join(file)).unwrap();
         assert!(
             SPEC.contains(&format!("\n{text}```")),

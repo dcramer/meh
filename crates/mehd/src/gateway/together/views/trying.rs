@@ -473,7 +473,7 @@ pub async fn reads_panel(
         thread,
         panel,
         at,
-        has: None,
+        page_hash: None,
     };
     match reads_a_panel(gateway, caller, asked).await?.is {
         Saw::View(view) => Ok(Drawn::in_words(&view)),

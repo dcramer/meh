@@ -167,7 +167,7 @@ A panel that `opens` a change can also return a `badge`: how many files changed.
 
 ### Drawing<a id="what-it-draws" />
 
-You put meh's own parts together, so it looks like the rest and works by keyboard. There's no HTML, and no colours of your own.
+You put meh's own parts together, so it looks like the rest and works by keyboard. It has no colours of your own. For more, bring [HTML of your own](#html-of-your-own).
 
 <Part is="words">
 `ui.heading(text)` `ui.text(text)` `ui.quiet(text)`
@@ -319,7 +319,7 @@ What `render`, `glance` and an action of a panel can do with the `thread` they g
 
 </May>
 
-<May when="clicked" title="Only in an action, after a click">
+<May when="clicked" title="Only in an action">
 
 | | |
 | --- | --- |
@@ -427,7 +427,7 @@ This example shows how far a thread's subthreads are:
   "extensions": {
     "tools.meh": {
       "api": 17,
-      "scopes": { "threads": true, "work": true, "say": true },
+      "scopes": { "html": true, "threads": true, "thread_activity": true, "say": true },
       "panel": { "name": "Progress", "icon": "list-checks" }
     }
   }
@@ -455,133 +455,84 @@ const panel: Panel<At> = {
   },
 
   actions: {
-    asks: (thread, about) => thread.send(`Ask the subthread "${about as string}" how far it is, and what's left.`),
+    ask: (thread, about) => thread.send(`Ask the subthread "${about as string}" how far it is, and what's left.`),
   },
 };
 
 export default extension({ panel });
 ```
 
-`data` is any JSON, up to 300 KB. `threads` names the threads whose work the page shows, each with the thread it's `below` if you want
-that kept. It needs the scope `work`. meh adds what those threads did after `main.ts` is done, so `main.ts` never gets it. A page of an account
-can't have `threads`.
+It needs the scope `html`. `data` is any JSON, or left out. `threads` names the threads whose activity the page shows, each with its `parent` if
+you want that kept. It needs the scope `thread_activity`. meh adds what those threads did after `main.ts` is done, so `main.ts` never gets it. A
+page of an account can't have `threads`.
 
-`text` is what an agent reads in place of the page, up to 20,000 characters. A panel and a page of a project need it.
+`text` is what an agent reads in place of the page. A panel and a page of a project need it.
 
 ### view.html
 
 ```html
 <style>
   body { padding: 16px; }
-  ul { margin: 12px 0; padding: 0; list-style: none; }
-  li { margin-bottom: 8px; padding: 10px 12px; border-radius: 8px; background: var(--meh-raised); }
-  button { padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
-  li p ~ button { margin-right: 16px; color: var(--meh-blue); }
-  progress { width: 100%; height: 6px; accent-color: var(--meh-green); }
-  p { margin: 4px 0; color: var(--meh-quiet); }
+  li { border-radius: 8px; background: var(--meh-raised); }
 </style>
-<button id="only"></button>
 <ul></ul>
-<p id="says" role="status"></p>
+<p id="status" role="status"></p>
 ```
 
-It's the body of the page. It starts without a margin, with the panel's background, and with meh's font and text color. `Color` and `Font` in
-[`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts) name the CSS variables you can use, which follow the theme.
-A script or a handler such as `onclick` in the HTML doesn't run: all code goes into `view.ts`.
+It's what goes in the body of the page. It starts without a margin, with the panel's background, and with meh's font and text color. `Color` and
+`Font` in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts) name the CSS variables you can use, which follow
+the theme. A script or a handler such as `onclick` in the HTML doesn't run: all code goes into `view.ts`.
 
 ### view.ts
 
 ```ts
-/// <reference lib="dom" />
-import type { Meh, Work } from "meh";
+import type { Meh, ThreadActivity } from "meh";
 import type { Data } from "./main";
 
 declare const meh: Meh<Data>;
 
-const only = document.querySelector<HTMLButtonElement>("#only")!;
 const list = document.querySelector("ul")!;
-const says = document.querySelector("#says")!;
-let shown: Work[] = [];
+const status = document.querySelector("#status")!;
 
-const tries = async (does: () => Promise<string | void>) => {
-  try {
-    says.textContent = (await does()) ?? "";
-  } catch (error) {
-    says.textContent = error instanceof Error ? error.message : `${error}`;
-  }
+const ask = async ({ title }: ThreadActivity) => {
+  const result = await meh.run_action("ask", { about: title, confirm: `Ask how far "${title}" is?` });
+  status.textContent = result.status === "done" ? "It's asked" : "It wasn't asked";
 };
 
-const line = (text: string) => Object.assign(document.createElement("p"), { textContent: text });
-
-const button = (text: string, does: () => Promise<string | void>) => {
-  const it = Object.assign(document.createElement("button"), { textContent: text });
-  it.addEventListener("click", () => void tries(does));
-  return it;
+const renderRow = (activity: ThreadActivity) => {
+  const button = Object.assign(document.createElement("button"), { textContent: activity.title });
+  button.addEventListener("click", () => ask(activity).catch((error: Error) => (status.textContent = error.message)));
+  const row = document.createElement("li");
+  row.append(button);
+  return row;
 };
 
-const asks = async ({ title }: Work) => {
-  const did = await meh.act("asks", { about: title, confirm: `Ask how far "${title}" is?` });
-  return did.did === "done" ? "It's asked" : "why" in did ? did.why : "";
-};
-
-const more = (work: Work) => {
-  const steps = line("");
-  void tries(async () => {
-    const { parts } = await meh.details(work.thread);
-    steps.textContent = parts.map((it) => `${it.title ?? it.asked}: ${it.steps.length} steps`).join(", ");
-  });
-  const links = work.pull_requests.map(({ number, url }) => button(`#${number}`, () => meh.open({ link: url })));
-  return [steps, button("Open it", () => meh.open({ thread: work.thread })), button("Ask how far it is", () => asks(work)), ...links];
-};
-
-const row = (work: Work) => {
-  const { thread, title, state, plan } = work;
-  const it = document.createElement("li");
-  const isOpen = meh.kept === thread;
-  const opens = button(title, async () => {
-    meh.keep(isOpen ? undefined : thread);
-    shows();
-  });
-  opens.setAttribute("aria-expanded", `${isOpen}`);
-  it.append(opens, line(plan ? `${plan.done} of ${plan.of} steps` : state));
-  if (plan) it.append(Object.assign(document.createElement("progress"), { max: plan.of, value: plan.done }));
-  if (isOpen) it.append(...more(work));
-  return it;
-};
-
-const shows = () => list.replaceChildren(...shown.map(row));
-
-meh.draws(({ data, threads }) => {
-  const isAll = data.only === "all";
-  only.textContent = isAll ? "Only what's working" : "Show all";
-  only.onclick = () => void tries(() => meh.open({ at: isAll ? { only: "working" } : null, replace: true }));
-  shown = threads?.items ?? [];
-  shows();
-});
+meh.on_render(({ threads }) => list.replaceChildren(...(threads?.items ?? []).map(renderRow)));
 ```
 
 It can import only types, and `meh` is there already. Put what comes from a thread in as text, as above, and never as HTML.
+[The whole example](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples/progress) also has a filter, and opens threads.
 
 | | |
 | --- | --- |
-| `meh.draws(fn)` | Calls `fn` when the page is ready, and again whenever something is different, with `at`, `data`, `theme` and `threads` |
-| `meh.open({ at })` | Draws `main.ts` again with this `at`. **Back** leads here again, unless `replace` is `true`: use that for a filter or while someone types |
+| `meh.on_render(fn)` | Calls `fn` when the page is ready, and again whenever something is different, with `at`, `data`, `theme` and `threads` |
+| `meh.open({ at })` | Draws `main.ts` again with this `at`, and `null` goes back to the start. **Back** leads here again, unless `replace` is `true`: use that for a filter or while someone types |
 | `meh.open({ thread })`, `meh.open({ link })` | Opens a thread, or a web page in the browser |
-| `meh.act(does, { about, confirm })` | Runs one of the `actions` of the panel. With `confirm`, meh asks that question first. It gives back what happened: `did` is `done`, `changed`, `refused` or `may_have_worked`. A page has no actions |
-| `meh.details(thread)` | The plan, steps, files and answer of one of its `threads` |
-| `meh.keep(value)`, `meh.kept` | Up to 4 KB that's there again when the page is shown again, until the app is closed |
+| `meh.run_action(name, { about, confirm })` | Runs one of the `actions` of the panel. With `confirm`, meh asks that question first. The `status` of what it gives back is `done`, `changed`, `refused` or `unknown`. A page has no actions |
+| `meh.thread_details(thread)` | The plan, steps, files and answer of one of its `threads` |
+| `meh.set_state(value)`, `meh.state` | JSON that's there again when the page is shown again, until the app is closed |
 
-`meh.open` and `meh.act` only work right after a click or a key, once for each. So call them from a `click` handler. A drag, a long press and
-an `input` event don't count.
+Another thread, a link, and an action that sends or starts something only work right after a click or a key, so call them from a `click` handler.
+Any other action also runs without one. Each open app then runs it, so it should save the same thing twice without harm.
 
-Whatever else goes wrong is an `Error`, with the reason in its `message`.
+Whatever goes wrong is an `Error`, with the reason in its `message`.
 
 ### What the page can't do
 
-The page runs in a closed frame. It has no network, no storage and no other page, and it can't load an image or a font from an address. What it
-shows leaves it only when somebody clicks and it then opens a link or runs an action. While nobody sees the page, it stops.
+The page runs in a closed frame. It has no network, no storage and no other page, and it can't load an image or a font from an address. While
+nobody sees the page, it stops.
 
-While you try an extension, its page gets no work of real threads. `omitted` in `threads` then says how many there would be.
+While you try an extension, its page gets nothing about real threads. `omitted` in `threads` then says how many there would be.
 
 ## Tools for agents
 
@@ -1178,7 +1129,7 @@ The rest is under `extensions`, in `tools.meh`. Each part of the extension is on
 
 ```json
 "tools.meh": {
-  "api": 11, "name": "Acme", "icon": "box",
+  "api": 17, "name": "Acme", "icon": "box",
   "display": { "experimental": true },
   "scopes": { "changes": true },
   "panel": { "name": "Checks", "opens": "change" },
@@ -1195,7 +1146,7 @@ It needs at least a `panel`, a `page`, `settings`, `server.screens` or a server 
 
 | | |
 | --- | --- |
-| `api` | `11`. A meh that's older than the number says so, and doesn't load it |
+| `api` | `17`. A meh that's older than the number says so, and doesn't load it |
 | `name`, `icon` | What it's called in Settings, with an icon from [Lucide](https://lucide.dev/icons/). A panel, a page and screens are called that too, unless they say another |
 | `display.experimental` | `true`, if yours isn't done. meh says so next to its name |
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
@@ -1250,7 +1201,8 @@ words are meh's, so an author can't add to them or make them sound milder.
 | `"read": ["coverage/", "lcov.info"]` | Read some files in a thread's worktree. Below it: `coverage/, lcov.info` | Those files, and all in those folders |
 | `"read": true` | Read any file in a thread's worktree | Also ones with passwords, so name places if you can |
 | `"threads": true` | See the threads in a project | Their titles, what state they're in and which started which. Not what's said in them |
-| `"work": true` | Show what threads did: what was asked, their steps and answers | Only for its [HTML](#html-of-your-own). `main.ts` doesn't get it, nor does an agent |
+| `"html": true` | Show its own HTML pages | For [HTML of your own](#html-of-your-own) |
+| `"thread_activity": true` | Show what threads did: what was asked, their steps and answers | Only for its [HTML](#html-of-your-own). `main.ts` doesn't get it, nor does an agent |
 | `"say": true` | Send messages and start threads | Only after a click |
 
 </div>
@@ -1280,6 +1232,7 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | **What it returns or asks at once** | 4 MB, and 256 questions. 1,024 questions for each call |
 | **A command** | 1 GB to download, and 1 GB unpacked |
 | **A click** | One message, or one new thread |
+| **A page with HTML** | 300 KB of `data` with what its threads did, 20,000 characters of `text`, 4 KB of `state`, and 30 actions a minute |
 | **What its settings read, and a page of an account** | 2 MB for each `get`, with all its pages. 20 requests and 30 seconds for each drawing. Each page is a request, and one that fails is too |
 | **What its settings send** | One `post` for each click: 64 KB, 2 MB back, 30 seconds |
 | **Notes** | 1 KB for each extension on a thread, and 16 extensions |
@@ -1299,6 +1252,7 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | `it can't ask for that here` | That call is for another view. `its.get` is only for `settings.render` and a page of an account, and `project.threads` only for a page of a project |
 | `a row has either thread or open, not both` | Leave one out |
 | `a page can't have buttons with an action, only a panel can` | Use `ui.link`, or a panel |
+| `It needs a click or a key` | Call it from a `click` handler |
 | `ui.html needs text here` | Say in `text` what the page shows. It's all that an agent reads of it |
 | `a page of an account can't have threads` | Leave `threads` out of `ui.html`, also when it's empty |
 | `It never finished.` | It waits for a promise that nothing answers |

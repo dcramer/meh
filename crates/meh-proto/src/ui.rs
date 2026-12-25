@@ -1,4 +1,4 @@
-pub mod in_html;
+pub mod html_page;
 mod in_words;
 pub mod pick;
 mod pull_request;
@@ -145,27 +145,27 @@ pub enum View {
 pub struct Html {
     pub data: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Vec<WorkOf>>,
+    pub threads: Option<Vec<ThreadRef>>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct WorkOf {
+pub struct ThreadRef {
     pub thread: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub below: Option<String>,
+    pub parent: Option<String>,
 }
 
 impl Html {
-    pub const LARGEST_DATA: usize = 300 * 1024;
-    pub const LONGEST_TEXT: usize = 20_000;
+    pub const MAX_DATA_BYTES: usize = 300 * 1024;
+    pub const MAX_TEXT_CHARS: usize = 20_000;
 
     fn mistake(&self) -> Option<&'static str> {
         let data = serde_json::to_vec(&self.data);
-        let is_too_big = data.is_ok_and(|its| its.len() > Self::LARGEST_DATA);
-        let is_too_long = self.text.chars().count() > Self::LONGEST_TEXT;
+        let is_too_big = data.is_ok_and(|its| its.len() > Self::MAX_DATA_BYTES);
+        let is_too_long = self.text.chars().count() > Self::MAX_TEXT_CHARS;
         is_too_big
             .then_some("data of ui.html can be 300 KB at most")
             .or(is_too_long.then_some("text of ui.html can have 20,000 characters at most"))

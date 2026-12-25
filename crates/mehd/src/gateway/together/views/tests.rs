@@ -1,5 +1,5 @@
 mod clicking;
-mod html;
+mod html_page;
 mod settings;
 mod trying;
 mod waiting;
@@ -173,7 +173,10 @@ impl Desk {
             account,
         };
         gateway.set(claude).unwrap();
-        let mut info = WorkerInfo::default();
+        let mut info = WorkerInfo {
+            online: true,
+            ..WorkerInfo::default()
+        };
         info.agents.profiles.insert(profile);
         info.agents.own_sign_ins = Some(BTreeMap::new());
         gateway
@@ -260,7 +263,7 @@ impl Desk {
             thread: self.thread,
             panel: panel.to_owned(),
             at: Some(at),
-            has: None,
+            page_hash: None,
         };
         meh_testing::soon(look_at_panel(self.gateway.clone(), caller, asked)).await
     }
@@ -297,7 +300,7 @@ impl Desk {
             thread: self.thread,
             panel: panel.to_owned(),
             at: Some(Value::Null),
-            has: None,
+            page_hash: None,
         };
         OnScreen {
             what: Shows::Panel(asked),
@@ -532,7 +535,7 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
             extension: extension.as_str().to_owned(),
             of: PageOf::Account,
             at: None,
-            has: None,
+            page_hash: None,
         };
         meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked)).await
     };

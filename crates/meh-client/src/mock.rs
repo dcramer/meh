@@ -68,8 +68,8 @@ use meh_link::{
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
         views::{
-            ClickInPanel, Clicked, Did, GetPanels, LookAtPage, LookAtPanel, LookAtThread,
-            NoteOpened, WaitForViews,
+            ClickInPanel, Clicked, Did, GetPanels, LookAtPage, LookAtPanel, NoteOpened,
+            ReadThreadDetails, WaitForViews,
         },
         whats_new::SeeInPanel,
     },
@@ -845,10 +845,11 @@ impl Mock {
                     extension,
                     of,
                     at,
-                    has,
+                    page_hash,
                 } = parse(body)?;
                 let on = (extension.as_str(), of.into());
-                let page = views::in_html::look(&world.index, on, has.as_deref(), world.clock_ms);
+                let page =
+                    views::html_page::look(&world.index, on, page_hash.as_deref(), world.clock_ms);
                 if let Some(looked) = page {
                     return reply(&looked);
                 }
@@ -903,10 +904,10 @@ impl Mock {
                     world.clock_ms,
                 ))
             }
-            LookAtThread::NAME => {
+            ReadThreadDetails::NAME => {
                 let world = self.lock();
-                let asked: LookAtThread = parse(body)?;
-                reply(&views::in_html::details(
+                let asked: ReadThreadDetails = parse(body)?;
+                reply(&views::html_page::details(
                     &world.index,
                     &asked,
                     world.clock_ms,

@@ -13,7 +13,7 @@ message: No code comments. Say it with names, types and tests, and put why in th
 rule:
   kind: comment
   not:
-    regex: '^(#!|///\s*<reference |//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
 ---
 id: no-comments-tsx
 language: tsx
@@ -22,7 +22,7 @@ message: No code comments. Say it with names, types and tests, and put why in th
 rule:
   kind: comment
   not:
-    regex: '^(#!|///\s*<reference |//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
 ---
 id: no-comments-javascript
 language: javascript

@@ -9,7 +9,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     private(set) var webView: WKWebView!
     private let gateway: Gateway
     private let of: String
-    private var isHtml: Bool { of == InHtml.name }
+    private var isHtml: Bool { of == HtmlPageController.name }
     private var stopped: Set<ObjectIdentifier> = []
     private(set) var loaded = false
     private var scale: CGFloat = 1
@@ -98,7 +98,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     }
 
     func run(_ js: String) {
-        let draws = isHtml && js.contains("\"passes\"")
+        let draws = isHtml && js.contains("\"post\"")
         webView?.evaluateJavaScript(js) { [weak self] _, _ in
             if draws, let self { gateway.looks.drawn = of }
         }

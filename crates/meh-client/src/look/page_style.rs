@@ -1,19 +1,19 @@
 use super::Look;
 use meh_link::document::Style;
-use meh_proto::ui::in_html::Theme;
+use meh_proto::ui::html_page::Theme;
 
 const FONT: &str = "\"Geist\", system-ui, sans-serif";
 const MONO: &str = "\"Geist Mono\", ui-monospace, monospace";
 
 impl Look {
-    pub fn theme_of_a_page(&self) -> Theme {
+    pub fn page_theme(&self) -> Theme {
         match self.is_dark {
             true => Theme::Dark,
             false => Theme::Light,
         }
     }
 
-    pub fn style_of_a_page(&self) -> Style {
+    pub fn page_style(&self) -> Style {
         let its = &self.colours;
         let [_, red, green, yellow, blue, magenta, cyan, ..] = self.terminal;
         let colours = [

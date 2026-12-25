@@ -1,7 +1,7 @@
 import { registerHooks } from 'node:module';
 
 const MEH = new URL('../../crates/meh-extensions/engine/src/meh.js', import.meta.url).href;
-const NO_TESTS = 'data:text/javascript,export const [assert, tries, test] = [{}, {}, () => {}];';
+const NO_TESTS = 'data:text/javascript,export const [assert, render, test] = [{}, {}, () => {}];';
 const THERE = { meh: MEH, 'meh/test': NO_TESTS };
 registerHooks({ resolve: (name, about, next) => (THERE[name] ? { url: THERE[name], format: 'module', shortCircuit: true } : next(name, about)) });
 const { explores: answers } = await import('../../extensions/sentry/test/main.ts');

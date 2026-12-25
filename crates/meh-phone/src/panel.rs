@@ -1,11 +1,11 @@
 pub mod drawn;
-pub mod html;
+pub mod html_page;
 pub mod large;
 pub mod overview;
 mod step;
 
 use drawn::{Around as Drawing, MOST_UNFOLDED, Pictures, read, text_of};
-use html::Its;
+use html_page::{Source, Visible};
 use meh_client::{
     board::Board,
     files::in_view::the_one_that_saves,
@@ -80,6 +80,7 @@ pub struct Panel {
     told_clicking: Option<bool>,
     turns: Turns,
     pub overview: Overview,
+    pub html_problem: Option<&'static str>,
     failed: BTreeSet<String>,
     tried: BTreeMap<String, u32>,
 }
@@ -212,7 +213,7 @@ impl OnScreen {
             thread: *thread,
             panel: panel.clone(),
             at: read(at),
-            has: None,
+            page_hash: None,
         })
     }
 
@@ -350,7 +351,7 @@ impl Panel {
         };
     }
 
-    pub fn opens_in_html(&mut self, board: &Board, at: Value, replace: bool) {
+    pub fn open_html_step(&mut self, board: &Board, at: Value, replace: bool) {
         let Some(on) = self.on.as_ref().filter(|_| self.is_held) else {
             return;
         };
@@ -365,22 +366,24 @@ impl Panel {
         });
     }
 
-    pub fn in_html(&mut self) -> Its {
+    pub fn visible_page(&mut self) -> Visible {
         let Some(on) = self.on.as_ref().filter(|_| !self.is_old) else {
-            return Its::Nothing;
+            return Visible::Nothing;
         };
-        let (on, at) = (on.on.clone(), read(&on.at));
+        let (place, at) = (on.on.clone(), read(&on.at));
         if !self.is_held {
-            return Its::Stays(on);
+            return Visible::Loading(place);
         }
         match self.step.now() {
-            Now::Here(looked) if looked.page.is_some() => Its::Here { on, at, looked },
-            Now::Picked { .. } | Now::NotYet { .. } => Its::Stays(on),
-            Now::Here(_) | Now::Failed { .. } => Its::Nothing,
+            Now::Here(looked) if looked.page.is_some() => {
+                Visible::Page(Source { place, at, looked })
+            }
+            Now::Picked { .. } | Now::NotYet { .. } => Visible::Loading(place),
+            Now::Here(_) | Now::Failed { .. } => Visible::Nothing,
         }
     }
 
-    pub fn couldnt_open(&mut self) -> Option<(Option<Value>, String)> {
+    pub fn failed_html_step(&mut self) -> Option<(Option<Value>, String)> {
         let opening = self.opening.as_mut().filter(|its| !its.is_told)?;
         let Now::Failed { why, .. } = opening.step.now() else {
             return None;
@@ -389,7 +392,7 @@ impl Panel {
         Some((opening.at, why))
     }
 
-    fn has_opened(&mut self) -> Option<Value> {
+    fn opened_html_step(&mut self) -> Option<Value> {
         let on = self.on.as_ref()?;
         let opening = self.opening.as_mut().filter(|its| !its.is_told)?;
         let Now::Here(_) = opening.step.now() else {
@@ -398,10 +401,10 @@ impl Panel {
         opening.is_told = true;
         let at = opening.at.as_ref().map(text_of).unwrap_or_default();
         let opens = json!({"step": on.step, "at": at, "replace": opening.replace});
-        Some(on.tells("opens_in_html", opens))
+        Some(on.tells("open_html_step", opens))
     }
 
-    pub fn acts_in_html(&self, action: Value) -> Option<Clicks<ClickInPanel>> {
+    pub fn html_action(&self, action: Value) -> Option<Clicks<ClickInPanel>> {
         let on = self.on.as_ref()?;
         let from = self.step.looked()?.from.clone();
         Some(Clicks::in_panel(on.asks_for(&on.at)?, from, action))
@@ -498,9 +501,12 @@ impl Panel {
             }
             Some(found) => (Told::of(found), typed),
         };
+        let has_page = now.looked.as_ref().is_some_and(|its| its.page.is_some());
+        let trouble = self.html_problem.filter(|_| has_page).map(sentence);
         Some(Told {
             search,
             typed,
+            trouble: trouble.or_else(|| now.trouble.clone()),
             ..now.with(index, &self.tried)
         })
     }
@@ -566,7 +572,7 @@ impl Panel {
             (self.told, self.told_unfolded, self.is_old) = (None, BTreeMap::new(), true);
             return news;
         }
-        news.extend(self.has_opened());
+        news.extend(self.opened_html_step());
         let page = match why_none {
             Some(why) => Some(Told::cant(why)),
             None => self.told_on(index),
@@ -614,7 +620,7 @@ impl Click {
             thread: self.thread,
             panel: self.panel,
             at: read(&self.at),
-            has: None,
+            page_hash: None,
         };
         Ok(Clicks::in_panel(seen, self.from, action))
     }

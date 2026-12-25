@@ -138,6 +138,12 @@ impl Web {
         }
     }
 
+    pub fn focus(&self) {
+        if let Some(made) = self.made.get() {
+            let _ = made.view.focus();
+        }
+    }
+
     pub fn let_go(&self) {
         if let Some(made) = self.made.get() {
             made.cutter.let_go(&made.view);

@@ -7,7 +7,7 @@
     "tools.meh": {
       "api": 17,
       "display": { "experimental": true },
-      "scopes": { "threads": true, "work": true },
+      "scopes": { "html": true, "threads": true, "thread_activity": true },
       "panel": { "name": "Graph", "icon": "network" },
       "page": { "name": "Graph", "icon": "network" }
     }

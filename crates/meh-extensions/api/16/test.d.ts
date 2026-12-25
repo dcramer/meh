@@ -1,7 +1,7 @@
 declare module "meh/test" {
   import type { Change, Choice, Destination, Glance, Json, Listed, PullRequest } from "meh";
 
-  export type PretendThread = {
+  export type MockThread = {
     id?: string;
     title?: string;
     project?: string;
@@ -16,18 +16,18 @@ declare module "meh/test" {
     files?: Record<string, string | { too_big: true } | { not_text: true } | null>;
     subthreads?: Listed[];
   };
-  export type PretendProject = { id?: string; name?: string; threads?: Listed[] };
-  export type Answer = { status?: number; json?: unknown };
-  export type PretendAccount = {
+  export type MockProject = { id?: string; name?: string; threads?: Listed[] };
+  export type MockResponse = { status?: number; json?: unknown };
+  export type MockAccount = {
     signed_in?: boolean;
     user_id?: string;
     sends_to?: Choice;
-    answers?: Record<string, Answer> | ((url: string, asked: { method: "GET" | "POST"; body?: Json }) => Answer | undefined);
+    responses?: Record<string, MockResponse> | ((url: string, request: { method: "GET" | "POST"; body?: Json }) => MockResponse | undefined);
   };
 
-  type OfThread = { thread: PretendThread };
-  type OfProject = { project: PretendProject };
-  type OfAccount = { account: PretendAccount };
+  type ThreadInput = { thread: MockThread };
+  type ProjectInput = { project: MockProject };
+  type AccountInput = { account: MockAccount };
 
   export type Effects = {
     sent: string[];
@@ -38,27 +38,27 @@ declare module "meh/test" {
     sends_threads_to: (Destination | null)[];
   };
 
-  export interface Tried {
+  export interface Rendered {
     readonly text: string;
     readonly data: { readonly view: string; readonly [field: string]: any };
     readonly effects: Effects;
     readonly requests: string[];
-    row(title: string, which?: number): Tried;
-    open(title: string): Promise<Tried>;
-    back(): Promise<Tried>;
-    pick(label: string, choice: string): Promise<Tried>;
-    search(words: string): Promise<Tried>;
-    click(label: string, more?: { typed?: string }): Promise<Tried>;
+    row(title: string, which?: number): Rendered;
+    open(title: string): Promise<Rendered>;
+    back(): Promise<Rendered>;
+    pick(label: string, choice: string): Promise<Rendered>;
+    search(words: string): Promise<Rendered>;
+    click(label: string, more?: { typed?: string }): Promise<Rendered>;
   }
 
-  export const tries: {
-    panel(given: OfThread): Promise<Tried>;
-    page(given: OfProject | OfAccount): Promise<Tried>;
-    settings(given: OfAccount): Promise<Tried>;
-    glance(given: OfThread): Promise<Glance | undefined>;
+  export const render: {
+    panel(input: ThreadInput): Promise<Rendered>;
+    page(input: ProjectInput | AccountInput): Promise<Rendered>;
+    settings(input: AccountInput): Promise<Rendered>;
+    glance(input: ThreadInput): Promise<Glance | undefined>;
   };
 
-  export type Samples = { panel?: OfThread; page?: OfProject | OfAccount; settings?: OfAccount };
+  export type Samples = { panel?: ThreadInput; page?: ProjectInput | AccountInput; settings?: AccountInput };
 
   export function test(name: string, run: () => Promise<void> | void): void;
 

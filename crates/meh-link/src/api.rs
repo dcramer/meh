@@ -34,6 +34,7 @@ pub mod skill_sources;
 pub mod skills;
 mod states;
 pub mod terminals;
+pub mod thread_activity;
 pub mod threads;
 pub mod todos;
 pub mod tools;
@@ -42,7 +43,6 @@ pub mod usage;
 pub mod views;
 pub mod whats_new;
 pub mod work;
-pub mod worked;
 
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
 pub use ask::Ask;

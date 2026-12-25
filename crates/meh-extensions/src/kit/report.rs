@@ -1,6 +1,6 @@
 use super::{ALL_WORK, Kit, LONGEST_OF_ALL, Part, Ran, odd::Odd, pretend::Pretend};
 use crate::wall::Budget;
-use meh_proto::extension::{Package, Reported, Sampled, TEST, shortened};
+use meh_proto::extension::{Package, Reported, SampledPage, TEST, shortened};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -32,7 +32,7 @@ fn counted(all: usize, wrong: Vec<String>) -> Result<(), String> {
 #[derive(Default)]
 pub struct Checked {
     pub report: Vec<Reported>,
-    pub pages: Vec<Sampled>,
+    pub pages: Vec<SampledPage>,
 }
 
 impl From<Vec<Reported>> for Checked {

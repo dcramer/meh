@@ -9,7 +9,7 @@ const MEH: &str = include_str!("meh.js");
 const ASKS: &str = include_str!("asks.js");
 const HOST: &str = include_str!("host.js");
 const TEST_HOST: &str = include_str!("test.js");
-const FOR_TESTS: &str = "export const { assert, test, tries } = globalThis.__test;";
+const FOR_TESTS: &str = "export const { assert, render, test } = globalThis.__test;";
 const MAIN: &str = "main.ts";
 const ITS_MAIN: &str = "tools.meh/main.ts";
 const TEST: &str = "test/main.ts";

@@ -5,7 +5,7 @@ use crate::{
     mcp_servers::{self, ServerConfig},
     panels::extension::not_from_the_gateway,
     problem::{self, Problem},
-    tools::html::{self, Pictured},
+    tools::html::{self, PageShots},
     words::say,
     worker::WorkerError,
 };
@@ -13,9 +13,10 @@ use meh_link::{api::ask, pairing::DeviceKind};
 use meh_proto::{
     event::EventKind,
     extension::{
-        API, CODE, InFolder, InHtml, MANIFEST, Package, Reported, SCHEMA, Server, TEST, TYPES,
-        Tried, WORK_TYPES, is_name, own_id, shortened,
+        ACTIVITY_TYPES, API, CODE, InFolder, MANIFEST, Package, PageSource, Reported, SCHEMA,
+        Server, TEST, TYPES, Tried, is_name, own_id, shortened,
     },
+    folder::Look,
     id::{DeviceId, ThreadId},
     words::capital,
 };
@@ -40,8 +41,8 @@ const ALL_TYPES: &str = include_str!("../../../meh-extensions/meh.d.ts");
 const TO_CHECK_WITH: [(&str, &str); 4] = [
     (TYPES, ALL_TYPES),
     (
-        WORK_TYPES,
-        include_str!("../../../meh-extensions/work.d.ts"),
+        ACTIVITY_TYPES,
+        include_str!("../../../meh-extensions/thread_activity.d.ts"),
     ),
     (
         SCHEMA,
@@ -57,13 +58,15 @@ const HOW: &str = r##"- `tools.meh/meh.d.ts` has everything it can use: read it 
 - `tools.meh/main.ts` is the panel. It's about this thread, whose project, repository, pull request and branch it knows without asking. For something about the whole project, write a `page` with a `render` in place of `panel`, or both, in it and in `plugin.json`.
 - `plugin.json` has its name, a Lucide icon, and in `scopes` what it needs: `"read": ["coverage/"]` to read and list files there or `true` for any, which `search` needs, `"changes": true`, `"threads": true` to list threads, and `"say": true` to message this thread or start another. They see all of it before they agree, so ask for no more than it needs.
 - It's drawn again when you save, and when something it read is different. There's no `fetch`, and no timers, Node or npm in `main.ts`.
-- Only a panel and settings have `actions`. A panel's can send, start or save something, once somebody clicks. A page only shows things: what they open or pick draws it again with that as `at`.
+- Only a panel and settings have `actions`. A panel's can send or start something once somebody clicks, or save something. A page only shows things: what they open or pick draws it again with that as `at`.
 - `ui.pick` without `does` draws it again with the choice's `value` as `at`. With `does`, the action gets the whole choice, or nothing for `none`. `ui.button(label, does, { ask })` asks for text first, and the action gets `{ text, about }` with 1 to 80 characters. After a click it's drawn again, and an `Error` that an action throws is shown as you wrote it.
 - `ui.rows(rows, { find: "Find files" })` has a search box in which meh finds rows that are there. `ui.search` is only for a panel, to look for more: it draws it again with its `open` and what they typed in `at.typed`. `ui.under(at, view)` draws the view with a way back to that `at`, not in settings.
-- What rows, tables and charts can't show, it draws itself: `tools.meh/view.html` has the markup and CSS, `tools.meh/view.ts` the code, and `render` returns `ui.html({ data, threads, text })`. You read `text` in place of the page, so say there what matters. With `"work": true` in `scopes`, the page gets what each of `threads` did, and `main.ts` doesn't. In `view.ts`, `meh.draws` is called whenever something is different, `meh.open` and `meh.act` work right after a tap, and nothing loads from an address. In a sample, `work` is what threads did, and `taps` has the names to tap before the pictures you get.
+- What rows, tables and charts can't show, it draws itself, with `"html": true` in `scopes`: `render` returns `ui.html({ data, threads, text })`. You read `text` in place of the page, so say there what matters. `tools.meh/view.html` is what goes in the body, with its `<style>`, and has meh's colors and fonts in `--meh-*`. `tools.meh/view.ts` has the code: it starts with `declare const meh: Meh<Data>;`, imports only types, and loads nothing from an address.
+- In `view.ts`, `meh.on_render` is called whenever something is different. `meh.open({ at })` draws `main.ts` again, and `at: null` goes back to the start. Another thread, a link, and an action that sends or starts something need a click or a key first. An action without one runs in each app that's open, so it should save the same thing twice without harm.
+- `threads` needs `"threads": true` to list them, and `"thread_activity": true` for what each did, which only the page gets. In a sample, `activity` is what they did, and `clicks` has the names to click before the pictures you get.
 - To read from a service they sign in to, give `plugin.json` an `account` as its schema has it, with the hosts that get the sign-in. They sign in with OAuth and PKCE. `client` is the ID of an app at the service that has no secret and allows http://127.0.0.1/auth/callback with any port. Only they can make one: ask for its ID, and never for a key.
 - Only two views can use the account. A page of all they have there is `extension<Account>({ page: { render({ account, get }, at) {…} } })`, with `"page": {"of": "account"}`. What they set up there is `settings`, with `"settings": {"writes": true}` so that a click can change something with `its.post`. meh keeps no choice from either. When the service refuses, `get(url)` throws an `Error` with its `status`. Both have to say something while `account.signed_in` is false: meh has the button for that, in Settings > Extensions.
-- `test/main.ts` has its tests, and in `samples` what each part is drawn with here: pretend threads, projects, accounts and what a service answers. Write a test for each thing somebody can click, pick or look for. Tests see only what they pretend, and aren't kept with it. In `answers`, an address answers every method, and `"POST https://…"` wins over it for that one. On what a test drew, `requests` has what the last drawing read, and what was sent is in `effects.posted`.
+- `test/main.ts` has its tests, and in `samples` what each part is drawn with here: mock threads, projects, accounts and what a service answers. Write a test for each thing somebody can click, pick or look for. Tests see only their mocks, and aren't kept with it. In `responses`, an address answers every method, and `"POST https://…"` wins over it for that one. Each `render` returns what it drew: its `requests` has what the last drawing read, and what was sent is in `effects.posted`.
 - With Node, `npx -y -p typescript tsc -p <its folder>` finds mistakes in code that no test runs. Use it before you're done.
 - `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{"mcpServers": {"coverage": {"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]}}}`. Name each of its files like that, and give npx packages an exact version. One at an address is `{"type": "http", "url": "https://…"}`, and works once it's kept.
 - Once kept it's in every thread, also of other projects, and a page is for every project. Leave out text that repeats a name, or says what the panel is for or that things will show up in it.
@@ -227,17 +230,34 @@ impl Outpost {
         thread: ThreadId,
         folder: &str,
     ) -> problem::Result<(String, Vec<String>)> {
-        let folder = folder.to_owned();
-        let tried = self.ask(ask::TryExtension { thread, folder }).await;
+        let asked = ask::TryExtension {
+            thread,
+            folder: folder.to_owned(),
+        };
+        let tried = self.ask(asked).await;
         let mut tried = tried.map_err(|why| {
             let why = not_from_the_gateway(why).words;
             Problem::from(format!("it hasn't run: {why}"))
         })?;
+        let pages = std::mem::take(&mut tried.pages);
         let mut all = vec![];
-        for page in std::mem::take(&mut tried.pages) {
-            let Pictured { report, pictures } = html::pictures(&page).await;
-            tried.report.push(report);
-            all.extend(pictures);
+        if !pages.is_empty() {
+            let package = self.package_in(thread, folder).await?;
+            let path = format!("{folder}/{TEST}");
+            let test = self
+                .look_in_folder(thread, Look::Read { path })
+                .await?
+                .found;
+            let test = test.answer()?["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            for page in pages {
+                let PageShots { report, pictures } =
+                    html::page_shots(&page, package.clone(), test.clone()).await;
+                tried.report.push(report);
+                all.extend(pictures);
+            }
         }
         Ok((what_it_hears(tried)?, all))
     }
@@ -432,7 +452,7 @@ fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result
             files.push((CODE, kept.code.to_string()));
             let more = kept.files.iter();
             files.extend(more.map(|(path, text)| (&**path, text.to_string())));
-            let view = kept.view.iter().flat_map(InHtml::files);
+            let view = kept.view.iter().flat_map(PageSource::files);
             files.extend(view.map(|(path, text)| (path, text.to_string())));
             files.push((MANIFEST, kept.manifest.to_string()));
             Made::FromKept

@@ -1,4 +1,4 @@
-use super::pages::Had;
+use super::page_cache::CachedPage;
 use crate::{
     acts::{Act, Didnt, Goes, Repeats},
     board::Problem,
@@ -54,7 +54,7 @@ impl ClickIn for ClickInPanel {
             thread: self.thread,
             panel: self.panel.clone(),
             at: self.at.clone(),
-            has: None,
+            page_hash: None,
         }
     }
 
@@ -86,13 +86,14 @@ impl ClickIn for ClickInSettings {
     }
 }
 
-pub type Told = Arc<OnceLock<Did>>;
+pub type SharedDid = Arc<OnceLock<Did>>;
 
 #[derive(Clone)]
 pub struct Clicks<C> {
     pub asked: C,
     pub said: Option<Posted>,
-    told: Told,
+    told: SharedDid,
+    page: CachedPage,
 }
 
 impl<C> Clicks<C> {
@@ -100,11 +101,12 @@ impl<C> Clicks<C> {
         Self {
             asked,
             said: None,
-            told: Told::default(),
+            told: SharedDid::default(),
+            page: CachedPage::default(),
         }
     }
 
-    pub fn told(&self) -> Told {
+    pub fn told(&self) -> SharedDid {
         self.told.clone()
     }
 }
@@ -114,15 +116,27 @@ impl Clicks<ClickInPanel> {
         let LookAtPanel {
             thread, panel, at, ..
         } = seen;
-        Self::new(ClickInPanel {
+        let page = CachedPage::from(&from);
+        let asked = ClickInPanel {
             thread,
             panel,
             click: ClickId::made_at(now_ms()),
-            has: Had::from(&from).hash(),
+            page_hash: page.hash(),
             from,
             action,
             at,
-        })
+            user_activation: true,
+        };
+        Self {
+            page,
+            ..Self::new(asked)
+        }
+    }
+
+    #[must_use]
+    pub fn activated(mut self, user_activation: bool) -> Self {
+        self.asked.user_activation = user_activation;
+        self
     }
 
     #[must_use]
@@ -176,7 +190,7 @@ impl<C: ClickIn> Act for Clicks<C> {
         if let Some(now) = &answer.now {
             let was = Who::Is(self.asked.from().to_owned());
             let mut now = now.clone();
-            Had::from(self.asked.from()).fills_in(&mut now);
+            self.page.clone().restore_files(&mut now);
             queries.shows_now(&self.asked.looks_at(), now, was, index);
         }
     }

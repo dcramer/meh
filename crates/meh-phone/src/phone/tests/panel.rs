@@ -1,4 +1,4 @@
-mod html;
+mod html_page;
 mod overview;
 mod page;
 

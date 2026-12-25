@@ -148,7 +148,7 @@ impl Bench {
             thread: self.thread,
             panel: "own:toy".into(),
             at,
-            has: None,
+            page_hash: None,
         }
     }
 
@@ -167,7 +167,8 @@ impl Bench {
             from: "a".into(),
             action: json!({"does": "merge"}),
             at: None,
-            has: None,
+            page_hash: None,
+            user_activation: true,
         })
     }
 
@@ -398,7 +399,7 @@ async fn one_wait_has_whats_on_the_screen_and_marks_whats_different_old() {
             project: bench.project,
         },
         at: None,
-        has: None,
+        page_hash: None,
     };
     let page = bench.board.shows(page);
     let settings = LookAtSettings {
@@ -454,7 +455,7 @@ async fn whats_in_an_account_is_read_when_its_opened_and_not_waited_for() {
         extension: "own:toy".into(),
         of: PageOf::Account,
         at: None,
-        has: None,
+        page_hash: None,
     };
     let page = bench.board.shows(page);
     bench.says("LookAtPage", looked("Page", "a"));
@@ -546,7 +547,7 @@ async fn what_a_click_answered_is_there_for_who_looks_next_and_after_a_restart()
     let shown = bench.board.shows(bench.at(None));
     bench.settles().await;
     assert_eq!(title(shown.now()), now("After"));
-    assert_eq!(bench.asked(LOOK).len(), 0, "it has just come");
+    assert_eq!(bench.asked(LOOK).len(), 0, "it page_hash just come");
     drop((shown, elsewhere));
     bench.board.finish_keeping();
     let Bench {

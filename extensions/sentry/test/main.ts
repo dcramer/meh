@@ -1,5 +1,5 @@
 import type { Json } from "meh";
-import { assert, test, tries, type Answer, type Samples, type Tried } from "meh/test";
+import { assert, render, test, type MockResponse, type Samples, type Rendered } from "meh/test";
 import { compare, RESPONSES, RUNS, type Day, type Rules } from "../tools.meh/main.ts";
 
 export type Span = { at: number; n?: number; [attribute: string]: string | number | undefined };
@@ -266,9 +266,9 @@ const paramsOf = (url: string): Params => {
 };
 
 const explored = (slug: string, isPartly: (query: string) => boolean = () => false) => {
-  const known = new Map<string, Answer>();
+  const known = new Map<string, MockResponse>();
   let spans: Span[] | undefined;
-  const answers = (url: string): Answer => {
+  const answers = (url: string): MockResponse => {
     if (FAILS[slug]) return { status: FAILS[slug] };
     const params = paramsOf(url);
     const [, what] = url.match(/^https:\/\/us\.sentry\.io\/api\/0\/organizations\/acme\/(events|events-timeseries)\/\?/)!;
@@ -282,13 +282,13 @@ const explored = (slug: string, isPartly: (query: string) => boolean = () => fal
 };
 
 const sendsTo = (slug: string) => ({ label: `acme/${slug}`, value: { region: US, organization: "acme", project: "101", slug } });
-const at = (slug: string, isPartly?: (query: string) => boolean) => ({ account: { user_id: "1", sends_to: sendsTo(slug), answers: explored(slug, isPartly) } });
+const at = (slug: string, isPartly?: (query: string) => boolean) => ({ account: { user_id: "1", sends_to: sendsTo(slug), responses: explored(slug, isPartly) } });
 
 export const samples: Samples = {
   page: at("calculator"),
   settings: {
     account: {
-      answers: {
+      responses: {
         "https://sentry.io/api/0/organizations/": { json: [{ slug: "acme", links: { regionUrl: US } }] },
         [`${US}/api/0/organizations/acme/projects/?collapse=latestDeploys&collapse=unusedFeatures`]: { json: [{ id: "7", slug: "website" }] },
       },
@@ -385,26 +385,26 @@ test("what only goes up and down is next to never a line, however wildly", () =>
   for (const wide of [0.5, 1]) assert.ok(lines(wide) < 2, `${lines(wide)} of 60`);
 });
 
-const children = ({ data }: Tried): any[] => data.children ?? [data];
-const texts = (page: Tried): string[] => children(page).flatMap(({ text, title }) => text ?? title ?? []);
-const under = (page: Tried, title: string): any[] | undefined => {
+const children = ({ data }: Rendered): any[] => data.children ?? [data];
+const texts = (page: Rendered): string[] => children(page).flatMap(({ text, title }) => text ?? title ?? []);
+const under = (page: Rendered, title: string): any[] | undefined => {
   const all = children(page);
   const at = all.findIndex(({ text }) => text === title);
   return at < 0 ? undefined : all[at + 1]?.rows;
 };
-const part = (page: Tried, view: string) => children(page).find((it) => it.view === view);
-const picks = (page: Tried, label: string) => children(page).find((it) => it.label === label);
+const part = (page: Rendered, view: string) => children(page).find((it) => it.view === view);
+const picks = (page: Rendered, label: string) => children(page).find((it) => it.label === label);
 const labels = (pick: any) => pick.choices.map(({ label }: any) => label);
 const titles = (rows: any[] | undefined) => rows?.map(({ title }) => title);
 
-const saysWhatFails = (page: Tried) => {
+const saysWhatFails = (page: Rendered) => {
   const failing = under(page, "Commands that fail most")!;
   assert.deepEqual(failing.map(({ title, detail }) => [title, detail]), [["npm test", "website"], ["cargo test", "calc"]]);
   const [bad, runs] = failing[1].says.match(/[\d,]+/g).map((it: string) => Number(it.replace(",", "")));
   assert.equal(bad / runs, 3 / 28);
 };
 
-const saysWhatWasBlocked = (page: Tried) => {
+const saysWhatWasBlocked = (page: Rendered) => {
   const [, blocked, all, share] = texts(page).join(" ").match(/([\d,]+) of ([\d,]+) turns, ([\d.]+)%/)!.map((it) => Number(it.replace(",", ""))) as [number, number, number, number];
   assert.ok(Math.abs((100 * blocked) / all - share) < 0.1, `${blocked} of ${all}`);
   const kinds = children(page).find((_, at) => children(page)[at - 2]?.text === "Blocked by safeguards").rows;
@@ -416,7 +416,7 @@ const saysWhatWasBlocked = (page: Tried) => {
   assert.ok(threads.length > 1 && threads.every(({ thread, title }) => thread && title !== "A thread"));
 };
 
-const saysWhatCostMost = (page: Tried) => {
+const saysWhatCostMost = (page: Rendered) => {
   const costly = under(page, "Threads that cost most")!;
   const cost = costly.map(({ says }) => Number(says.replace(/[$,]/g, "")));
   assert.ok(cost.length === 4 && cost.every((it, at) => it > 0 && it <= (cost[at - 1] ?? Infinity)), cost.join());
@@ -424,7 +424,7 @@ const saysWhatCostMost = (page: Tried) => {
 };
 
 test("the page says what got slower, where time goes and which models worked, in few requests", async () => {
-  const page = await tries.page(at("calculator"));
+  const page = await render.page(at("calculator"));
   const changes = under(page, "What changed")!;
   assert.deepEqual(titles(changes)!.toSorted(), ["cargo clippy takes longer", "claude-opus-5-5 got slower"], "failed and stopped runs don't count");
   for (const { detail, trend, open } of changes) {
@@ -450,7 +450,7 @@ test("the page says what got slower, where time goes and which models worked, in
 });
 
 test("a change opens the threads where it shows most, from the day it began", async () => {
-  const page = await tries.page(at("search"));
+  const page = await render.page(at("search"));
   for (const { title } of under(page, "What changed")!) {
     const opened = await page.open(title);
     const [its, threads] = children(opened).filter(({ view }) => view === "rows").map(({ rows }) => rows);
@@ -462,7 +462,7 @@ test("a change opens the threads where it shows most, from the day it began", as
   }
 });
 
-const muchOf = (url: string): Answer => {
+const muchOf = (url: string): MockResponse => {
   const params = paramsOf(url);
   const what = (field: string, at: number) => (isAFunction(field) ? 1000 + at : `${field} ${at}`);
   const count = (length: number) => Array.from({ length }, (_, at) => at);
@@ -476,22 +476,22 @@ const muchOf = (url: string): Answer => {
 };
 
 test("it fits in its steps and requests however much there is", async () => {
-  const page = await tries.page({ account: { ...at("calculator").account, answers: muchOf } });
+  const page = await render.page({ account: { ...at("calculator").account, responses: muchOf } });
   assert.equal(under(page, "What changed")!.length, 3);
   assert.ok(page.requests.length <= 15, `${page.requests.length} requests, of 20 at most`);
 });
 
 test("three months are a sample, and never say what changed", async () => {
-  const page = await (await tries.page(at("search"))).pick("Time", "Last 3 months");
+  const page = await (await render.page(at("search"))).pick("Time", "Last 3 months");
   const range = picks(page, "Time");
   assert.deepEqual(range.chosen, { range: "sample" });
   assert.match(range.detail, /sample/);
   assert.ok(!texts(page).includes("What changed") && !page.requests.some((url) => paramsOf(url).get("yAxis")));
-  assert.equal(picks(await tries.page(at("ios-app")), "Time"), undefined, "nothing older, so no choice");
+  assert.equal(picks(await render.page(at("ios-app")), "Time"), undefined, "nothing older, so no choice");
 });
 
 test("a project is picked on top or in the list, and is all the page is about", async () => {
-  const page = await tries.page(at("website"));
+  const page = await render.page(at("website"));
   assert.deepEqual(labels(picks(page, "Project")), ["All projects", "calc", "website"]);
   assert.deepEqual(children(page).slice(0, 2).map(({ view }) => view), ["pick", "pick"], "so meh puts them beside the title");
   const listed = under(page, "Projects")!;
@@ -518,13 +518,13 @@ test("a project is picked on top or in the list, and is all the page is about", 
 });
 
 test("a model that takes longer to start is a line of its own", async () => {
-  const page = await tries.page(at("ios-app"));
+  const page = await render.page(at("ios-app"));
   assert.match(page.row("claude-haiku-5-5 takes longer to start").data.rows[0].detail, /^\d+ ms to \S+ m?s until it starts to answer, since about /);
 });
 
 test("what was only read in part isn't compared, and the rest is", async () => {
   const says = async (slug: string, isPartly: (query: string) => boolean) => {
-    const page = await tries.page(at(slug, isPartly));
+    const page = await render.page(at(slug, isPartly));
     return { lines: titles(under(page, "What changed")), isAll: !texts(page).includes("Couldn't compare everything.") };
   };
   const ofModels = (query: string) => query.includes("gen_ai.operation.name:chat");
@@ -533,20 +533,20 @@ test("what was only read in part isn't compared, and the rest is", async () => {
 });
 
 test("each state says what it is", async () => {
-  assert.ok(texts(await tries.page(at("warehouse"))).includes("No clear change in the last 7 days."));
-  const emails = await tries.page(at("emails"));
+  assert.ok(texts(await render.page(at("warehouse"))).includes("No clear change in the last 7 days."));
+  const emails = await render.page(at("emails"));
   assert.ok(texts(emails).includes("Too little to compare yet."));
   assert.equal(under(emails, "Blocked by safeguards"), undefined, "nothing was, so it says nothing");
-  assert.equal((await tries.page(at("landing-page"))).text, "Nothing yet\nIt counts threads sent since you signed in.", "a test and a colleague's work don't count");
-  await assert.rejects(tries.page(at("gateway")), /Sentry had too many questions at once. Wait a minute/);
-  await assert.rejects(tries.page(at("payments")), /us.sentry.io answered 503/);
-  assert.equal((await tries.page(at("not-there"))).text, "Nothing to show\nYour sign-in can't see acme/not-there");
+  assert.equal((await render.page(at("landing-page"))).text, "Nothing yet\nIt counts threads sent since you signed in.", "a test and a colleague's work don't count");
+  await assert.rejects(render.page(at("gateway")), /Sentry had too many questions at once. Wait a minute/);
+  await assert.rejects(render.page(at("payments")), /us.sentry.io answered 503/);
+  assert.equal((await render.page(at("not-there"))).text, "Nothing to show\nYour sign-in can't see acme/not-there");
   const { account } = at("calculator");
-  for (const draws of [tries.page, tries.settings]) {
-    const odd = await draws({ account: { ...account, answers: () => ({ json: {} }) } });
+  for (const draws of [render.page, render.settings]) {
+    const odd = await draws({ account: { ...account, responses: () => ({ json: {} }) } });
     assert.match(odd.text, /Sentry answered with something meh doesn't know/);
   }
-  const refused = await tries.settings({ account: { answers: () => ({ status: 403 }) } });
+  const refused = await render.settings({ account: { responses: () => ({ status: 403 }) } });
   assert.equal(refused.text, "Your sign-in can't see your organizations. Sign out and in again.");
 });
 
@@ -558,7 +558,7 @@ test("it asks nothing until it knows whose work to show", async () => {
     ["Sign in again", { sends_to }],
   ] as const;
   for (const [title, account] of states) {
-    const { data, requests } = await tries.page({ account });
+    const { data, requests } = await render.page({ account });
     assert.deepEqual([data.view, data.title, requests.length], ["nothing", title, 0]);
   }
 });
@@ -572,7 +572,7 @@ const ORGANIZATIONS: Record<string, Organization> = {
   empty: { region: "us", projects: [], teams: [team("theirs", false)] },
   "a/b": { region: "us", status: 503 },
 };
-const answers = (made: Answer = {}) => (url: string): Answer | undefined => {
+const answers = (made: MockResponse = {}) => (url: string): MockResponse | undefined => {
   if (url === "https://sentry.io/api/0/organizations/") return { json: Object.entries(ORGANIZATIONS).map(([slug, { region }]) => ({ slug, links: { regionUrl: `https://${region}.sentry.io` } })) };
   if (url === "https://de.sentry.io/api/0/teams/berlin/api/projects/") return made;
   if (url.endsWith("/keys/?status=active")) return { json: [{ dsn: { public: `https://key@o1.ingest.${new RegExp("//([^.]+)").exec(url)![1]}.sentry.io/7` } }] };
@@ -587,8 +587,8 @@ const WEBSITE = { region: US, organization: "acme", project: "7", slug: "website
 const PROJECT = "Project for your threads";
 const NEW = "New project for threads";
 const WHO_READS = "Best one just for this. Whoever can open it can read your threads.";
-const quiet = (page: Tried) => children(page).filter(({ view }) => view === "quiet").map(({ text }) => text);
-const set = (label?: string, value: Json = WEBSITE) => tries.settings({ account: { answers: answers(), ...(label && { sends_to: { label, value } }) } });
+const quiet = (page: Rendered) => children(page).filter(({ view }) => view === "quiet").map(({ text }) => text);
+const set = (label?: string, value: Json = WEBSITE) => render.settings({ account: { responses: answers(), ...(label && { sends_to: { label, value } }) } });
 
 test("the settings ask for a project and say where its DSN is", async () => {
   const start = await set();
@@ -623,8 +623,8 @@ test("the settings show the project you picked wherever you look", async () => {
 });
 
 test("the settings say where threads still go once the sign-in expired", async () => {
-  assert.equal((await tries.settings({ account: { signed_in: false } })).text, "Sign in to choose where your threads are sent.");
-  const expired = await tries.settings({ account: { signed_in: false, sends_to: { label: "acme/website", value: WEBSITE } } });
+  assert.equal((await render.settings({ account: { signed_in: false } })).text, "Sign in to choose where your threads are sent.");
+  const expired = await render.settings({ account: { signed_in: false, sends_to: { label: "acme/website", value: WEBSITE } } });
   assert.equal(expired.text, "Your threads still go to acme/website. Sign in to change that.");
 });
 
@@ -652,8 +652,8 @@ test("the settings list the teams you can create in, and pick the only one", asy
   assert.deepEqual([picks(none, "Team"), part(none, "buttons"), quiet(none)], [undefined, undefined, ["No team in empty lets you create projects."]]);
 });
 
-const inBerlin = async (made: Answer) => {
-  const start = await tries.settings({ account: { answers: answers(made) } });
+const inBerlin = async (made: MockResponse) => {
+  const start = await render.settings({ account: { responses: answers(made) } });
   return (await start.pick("Organization", "berlin")).pick(PROJECT, NEW);
 };
 
@@ -669,7 +669,7 @@ test("threads go to the very project it made", async () => {
 
 test("it picks nothing it didn't make, and says why", async () => {
   const disabled = "Your organization has disabled this feature for members.";
-  const states: [Answer, RegExp][] = [
+  const states: [MockResponse, RegExp][] = [
     [{ status: 409, json: { detail: "A project with this slug already exists." } }, /berlin already has a project called threads. Choose another name/],
     [{ status: 403, json: { detail: disabled } }, /disabled this feature for members. Create it in Sentry, then pick it here/],
     [{ status: 400, json: { name: ['The name "threads" is reserved.'] } }, /The name "threads" is reserved/],

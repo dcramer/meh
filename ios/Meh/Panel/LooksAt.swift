@@ -80,16 +80,16 @@ struct LooksAt<Above: View>: View {
         .accessibilityHidden(menu.pick != nil)
         .overlay { OpenPick(menu: menu) }
         .modifier(AsksPanelQuestion(question: $question))
-        .modifier(AsksInHtml(isOnTop: isOnTop))
-        .onChange(of: gateway.html.leads) { _, leads in
-            if let leads { goes(leads.to) }
+        .modifier(ConfirmsHtmlAction(isOnTop: isOnTop))
+        .onChange(of: gateway.html.navigation) { _, navigation in
+            if let navigation { follow(navigation.target) }
         }
         .onChange(of: drawn, initial: true) { last = $1 }
         .onDisappear(perform: menu.close)
     }
 
-    private func goes(_ to: InHtml.Leads.To) {
-        switch to {
+    private func follow(_ target: HtmlPageController.Navigation.Target) {
+        switch target {
         case .thread(let thread):
             if isOnTop { open(thread) }
         case .step(let from, let at, let replaces):

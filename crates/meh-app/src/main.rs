@@ -16,9 +16,9 @@ mod fence;
 #[cfg(debug_assertions)]
 mod gallery;
 mod groups;
+mod html_page;
 mod hub;
 mod icons;
-mod in_html;
 mod jump;
 mod keys;
 mod large;

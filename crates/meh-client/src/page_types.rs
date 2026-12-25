@@ -6,7 +6,7 @@ use crate::{
     column::Column,
     corners::{Bubble, Corners},
     holds::Held,
-    in_html::{FrameHears, FrameSays},
+    html_page::{FrameCommand, FrameEvent},
     look::{Look, Theme},
     names::{Names, ProfileName},
     on_page::{OnPage, OutOfReach},
@@ -21,17 +21,19 @@ use crate::{
 use meh_link::{
     api::{
         ScreenRef,
-        views::{self, PageFiles},
-        worked::{Details, PartIs, WaitsFor, Worked},
+        thread_activity::{
+            IntervalState, MergeStatus, PlanStatus as PagePlanStatus, RunState, ThreadActivities,
+            ThreadDetails, WaitingOn,
+        },
+        views::{ActionResult, PageFiles},
     },
-    document::Starts,
+    document::DocumentOptions,
 };
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{
-        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live,
-        PlanStatus, PrState, PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd,
-        Usage, Wait, WakeUp,
+        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, PrState, PrStatus,
+        PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
         samples::{self, every_kind, every_live, id},
     },
     made::Made,
@@ -40,8 +42,8 @@ use meh_proto::{
         PrCard, Size,
         drawn::{Drawn, Tone, icon, samples::every as every_pull_request, tone},
     },
-    thread::{Needs, Spent, State},
-    ui::in_html::{LARGEST_KEPT, LONGEST_MESSAGE, ViewHears, ViewSays},
+    thread::{Needs, State},
+    ui::html_page::{MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PageEvent, PageRequest},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -59,20 +61,7 @@ const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
 const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
 const CORNERS_FOR_THE_PAGE: &str = "../../web/conversation/src/corners.css";
 const CORNERS_FOR_SWIFT: &str = "../../ios/Meh/Rounded.swift";
-const FOR_AN_EXTENSION: &str = "../meh-extensions/work.d.ts";
-const EXPORTED: [&str; 11] = [
-    "Details",
-    "Did",
-    "HelperDetails",
-    "PartDetails",
-    "PlanItem",
-    "Question",
-    "Work",
-    "Worked",
-    "WorkedHelper",
-    "WorkedPart",
-    "WorkedStep",
-];
+const FOR_AN_EXTENSION: &str = "../meh-extensions/thread_activity.d.ts";
 const WIDTH: usize = 100;
 
 struct Types {
@@ -726,7 +715,7 @@ fn tells() -> String {
 fn samples() -> String {
     let told: Vec<_> = told().into_iter().flatten().map(Event::brief).collect();
     [
-        "import type { Event, Held, Host, Live, Made, Printed, PullRequest, PullRequestDrawn, SubthreadNow, Summary, Tell, ViewHears } from \"../src/proto.ts\";\n"
+        "import type { Event, Held, Host, Live, Made, Printed, PullRequest, PullRequestDrawn, SubthreadNow, Summary, Tell, PageEvent } from \"../src/proto.ts\";\n"
             .to_owned(),
         listed("events", &events()),
         listed("told", &told),
@@ -751,21 +740,21 @@ fn views() -> String {
         code: "%CODE%".into(),
     };
     let looks = [true, false].map(|is_dark| Look::of(Theme::System, is_dark));
-    let starts = looks.map(|look| (look.theme_of_a_page(), look.style_of_a_page()));
-    let documents = starts.each_ref().map(|(theme, style)| {
-        let document = files.document(&Starts {
-            before: "%BEFORE%<script>%GUARD%</script>",
+    let options = looks.map(|look| (look.page_theme(), look.page_style()));
+    let documents = options.each_ref().map(|(theme, style)| {
+        let document = files.document(&DocumentOptions {
+            head: "%HEAD%<script>%BRIDGE%</script>",
             theme: *theme,
             style,
-            kept: Some(&json!("%KEPT%")),
+            state: Some(&json!("%STATE%")),
         });
         json!([theme, {"policy": document.policy, "html": document.html}])
     });
-    let looks = starts.map(|(theme, style)| ViewHears::Looks { theme, style });
+    let themes = options.map(|(theme, style)| PageEvent::ThemeChanged { theme, style });
     format!(
         "\nexport const documents = new Map<string, {{ policy: string; html: string }}>({});\n{}",
         json!(documents),
-        listed("looks", &looks),
+        listed("themes", &themes),
     )
 }
 
@@ -781,10 +770,10 @@ fn types() -> String {
         .with::<Tone>()
         .with::<Said>()
         .with::<Tells<'static>>()
-        .with::<FrameHears<'static>>()
-        .with::<FrameSays>()
-        .with::<ViewHears>()
-        .with::<ViewSays>()
+        .with::<FrameCommand<'static>>()
+        .with::<FrameEvent>()
+        .with::<PageEvent>()
+        .with::<PageRequest>()
         .written()
 }
 
@@ -950,26 +939,23 @@ fn the_page_has_these_types() {
 }
 
 fn for_an_extension() -> String {
-    let all = Types::new().with::<Worked>().with::<Details>();
-    let mut all = all.with::<views::Did>();
-    let its_names = [("SubthreadState", "State"), ("FileChange", "Change")];
-    for (name, _) in its_names {
+    let all = Types::new().with::<ThreadActivities>();
+    let mut all = all.with::<ThreadDetails>().with::<ActionResult>();
+    let in_the_other_file = ["SubthreadState", "FileChange"];
+    for name in in_the_other_file {
         all.bodies.remove(name).unwrap();
     }
+    let its_names = [
+        ("SubthreadState", "State"),
+        ("FileChange", "Change"),
+        ("PrState", "PullRequestState"),
+    ];
     let its_own = its_names
         .iter()
         .fold(all.written(), |text, (name, its)| text.replace(name, its));
-    let lines = its_own.lines().filter(|line| !line.is_empty()).map(|line| {
-        let its = line.strip_prefix("export type ");
-        let its = its.filter(|its| {
-            !EXPORTED
-                .iter()
-                .any(|name| its.starts_with(&format!("{name} ")))
-        });
-        its.map_or_else(|| format!("  {line}\n"), |its| format!("  type {its}\n"))
-    });
-    let lines = lines.collect::<String>();
-    format!("declare module \"meh\" {{\n{lines}  export {{}};\n}}\n")
+    let lines = its_own.lines().filter(|line| !line.is_empty());
+    let lines = lines.map(|line| format!("  {line}\n")).collect::<String>();
+    format!("declare module \"meh\" {{\n{lines}}}\n")
 }
 
 #[test]
@@ -978,14 +964,14 @@ fn api_17_has_these_values_and_a_page_with_it_never_gets_others() {
     let values = [
         ("state", State::inline(&config)),
         ("needs", Needs::inline(&config)),
-        ("state of a part", PartIs::inline(&config)),
+        ("state of a group", RunState::inline(&config)),
         ("kind", StepKind::inline(&config)),
-        ("is", Spent::inline(&config)),
-        ("status of a plan", PlanStatus::inline(&config)),
+        ("state of an interval", IntervalState::inline(&config)),
+        ("status of a plan", PagePlanStatus::inline(&config)),
         ("state of a pull request", PrState::inline(&config)),
-        ("status", PrStatus::inline(&config)),
-        ("for", names_of(&WaitsFor::inline(&config), "for")),
-        ("did", names_of(&views::Did::inline(&config), "did")),
+        ("status", MergeStatus::inline(&config)),
+        ("waiting_on", names_of(&WaitingOn::inline(&config), "kind")),
+        ("result", names_of(&ActionResult::inline(&config), "status")),
     ];
     let values = values.map(|(name, all)| (name, all.replace(['"', '|'], "")));
     let values =
@@ -993,18 +979,21 @@ fn api_17_has_these_values_and_a_page_with_it_never_gets_others() {
     let expected = [
         ("state", "needs_you failed unread working later quiet"),
         ("needs", "answer sign_in message"),
-        ("state of a part", "going done failed"),
+        ("state of a group", "running done failed"),
         ("kind", "read edit run search other"),
-        ("is", "working asking"),
-        ("status of a plan", "pending doing done"),
+        ("state of an interval", "working asking"),
+        ("status of a plan", "pending in_progress done"),
         ("state of a pull request", "draft open merged closed"),
         (
             "status",
-            "conflicts checks_fail changes_requested dropped draft checks_run in_review blocked open \
-             merges_itself queued ready behind merged closed",
+            "conflicts checks_failed changes_requested dequeued draft checks_running in_review blocked \
+             open auto_merge queued ready behind merged closed",
         ),
-        ("for", "threads checks review place limit cut_off other"),
-        ("did", "done refused changed may_have_worked"),
+        (
+            "waiting_on",
+            "threads checks review queue usage_limit interruption other",
+        ),
+        ("result", "done changed refused unknown"),
     ];
     let values: Vec<_> = values.iter().map(|(name, all)| (*name, &**all)).collect();
     assert_eq!(
@@ -1022,14 +1011,14 @@ fn names_of(union: &str, tag: &str) -> String {
 }
 
 #[test]
-fn an_extension_has_these_types_of_what_threads_did() {
+fn an_extension_has_these_types_of_thread_activity() {
     is_up_to_date(FOR_AN_EXTENSION, &for_an_extension());
 }
 
 #[test]
 fn a_page_of_an_extension_has_the_limits_of_the_gateway() {
     let limits = format!(
-        "export const LONGEST_MESSAGE = {LONGEST_MESSAGE};\nexport const LARGEST_KEPT = {LARGEST_KEPT};\n"
+        "export const MAX_MESSAGE_BYTES = {MAX_MESSAGE_BYTES};\nexport const MAX_STATE_BYTES = {MAX_STATE_BYTES};\n"
     );
     is_up_to_date(LIMITS_OF_A_PAGE, &limits);
 }

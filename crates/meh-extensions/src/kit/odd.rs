@@ -116,7 +116,7 @@ fn of_a_project(its: &PretendProject) -> Vec<Situation> {
 fn of_an_account(its: &PretendAccount) -> Vec<Situation> {
     let signed_in = PretendAccount {
         signed_in: true,
-        answers: BTreeMap::new(),
+        responses: BTreeMap::new(),
         ..its.clone()
     };
     let signed_out = PretendAccount {

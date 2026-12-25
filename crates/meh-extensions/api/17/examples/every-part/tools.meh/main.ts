@@ -151,7 +151,7 @@ export type Data = { title: string };
 const html = async (thread: PanelThread) =>
   ui.html<Data>({
     data: { title: thread.title },
-    threads: [{ thread: thread.id }, ...(await thread.subthreads()).map(({ id, parent }) => ({ thread: id, below: parent }))],
+    threads: [{ thread: thread.id }, ...(await thread.subthreads()).map(({ id, parent }) => ({ thread: id, parent }))],
     text: `${thread.title}, with its subthreads`,
   });
 

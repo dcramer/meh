@@ -65,7 +65,7 @@ fn page(extension: ExtensionId, at: Option<Value>) -> LookAtPage {
         extension: extension.to_string(),
         of: PageOf::Account,
         at,
-        has: None,
+        page_hash: None,
     }
 }
 
@@ -529,7 +529,7 @@ impl Shell {
         let is_at = its.good.as_ref().map(|good| good.at.clone());
         let failed = its.trouble.as_ref().filter(|_| its.failed_elsewhere());
         let failed = failed.map(|its| (its.at.clone().unwrap_or_default(), sentence(&its.why)));
-        if failed.is_some_and(|(at, why)| self.html_stays(&at, &why, cx)) {
+        if failed.is_some_and(|(at, why)| self.html_step_failed(&at, &why, cx)) {
             self.fields.its_view.trouble = None;
         }
         if of.part == Part::Page && was_at.is_some() && was_at != is_at {

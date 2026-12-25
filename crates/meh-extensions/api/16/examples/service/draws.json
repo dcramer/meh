@@ -8,7 +8,7 @@
           "label": "shop",
           "value": "1"
         },
-        "answers": {
+        "responses": {
           "https://acme.dev/api/errors?user=7&days=7": {
             "json": [
               {
@@ -106,7 +106,7 @@
           "label": "shop",
           "value": "1"
         },
-        "answers": {
+        "responses": {
           "https://acme.dev/api/errors?user=7&days=7": {
             "json": [
               {
@@ -173,7 +173,7 @@
           "label": "shop",
           "value": "1"
         },
-        "answers": {
+        "responses": {
           "https://acme.dev/api/errors?user=7&days=7": {
             "json": [
               {
@@ -275,7 +275,7 @@
           "label": "shop",
           "value": "1"
         },
-        "answers": {
+        "responses": {
           "https://acme.dev/api/errors?user=7&days=7": {
             "json": [
               {
@@ -380,7 +380,7 @@
     "call": "settings",
     "given": {
       "account": {
-        "answers": {
+        "responses": {
           "https://acme.dev/api/teams": {
             "status": 403
           }
@@ -401,7 +401,7 @@
           "label": "shop",
           "value": "1"
         },
-        "answers": {
+        "responses": {
           "https://acme.dev/api/errors?user=7&days=7": {
             "json": [
               {
@@ -482,7 +482,7 @@
           "label": "shop",
           "value": "1"
         },
-        "answers": {
+        "responses": {
           "https://acme.dev/api/errors?user=7&days=7": {
             "json": [
               {
@@ -540,7 +540,7 @@
     "call": "clicks",
     "given": {
       "account": {
-        "answers": {
+        "responses": {
           "https://acme.dev/api/teams/web/projects": {
             "status": 201,
             "json": {
@@ -592,7 +592,7 @@
     "call": "clicks",
     "given": {
       "account": {
-        "answers": {
+        "responses": {
           "https://acme.dev/api/teams/web/projects": {
             "status": 409,
             "json": {
@@ -618,7 +618,7 @@
           "label": "shop",
           "value": "1"
         },
-        "answers": {
+        "responses": {
           "https://acme.dev/api/errors?user=7&days=7": {
             "json": [
               {

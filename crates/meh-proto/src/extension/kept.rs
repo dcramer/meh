@@ -1,5 +1,5 @@
 use super::{
-    API, Account, Agent, Api, Commands, InHtml, Options, Ours, Package, Provider, Runs,
+    API, Account, Agent, Api, Commands, Options, Ours, Package, PageSource, Provider, Runs,
     SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_HTML,
     SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service,
     ours_in,
@@ -39,7 +39,7 @@ pub struct Kept {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files: BTreeMap<String, Arc<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    view: Option<InHtml>,
+    view: Option<PageSource>,
 }
 
 fn with_its_agents_name<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<str>, D::Error> {
@@ -78,7 +78,8 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
         leaves_out("settings", "writes");
     }
     if api < SINCE_HTML {
-        leaves_out("scopes", "work");
+        leaves_out("scopes", "html");
+        leaves_out("scopes", "thread_activity");
     }
     if api < SINCE_NAMED_PROVIDERS {
         leaves_out("provider", "name");

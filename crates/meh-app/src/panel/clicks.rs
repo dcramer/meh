@@ -64,7 +64,7 @@ impl Shell {
             thread,
             panel: panel.clone(),
             at: clicked.at,
-            has: None,
+            page_hash: None,
         };
         let clicks = Clicks::in_panel(seen, clicked.from, action).saying(said);
         self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
@@ -107,7 +107,7 @@ impl Shell {
             thread,
             panel: tool.to_owned(),
             at: None,
-            has: None,
+            page_hash: None,
         };
         let clicks = Clicks::in_panel(seen, String::new(), action);
         self.does_then(clicks, window, cx, move |shell, ended, window, cx| {

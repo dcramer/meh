@@ -15,13 +15,13 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 - **Its code is TypeScript in QuickJS in WebAssembly.** `scripts/engine.sh` builds `engine.wasm` again
   after a change to `engine/`. An extension is only text and has no build step.
 - **It draws with a `View`,** in meh's own parts and colours. A part this meh doesn't know says to update meh.
-- **Or with HTML of its own,** which each app shows in the same closed frame. Only that page's script runs in an app, never `main.ts`. Nothing leaves it
-  without a tap, and what threads did is added by the gateway after `main.ts` is done, so neither that nor an agent gets it.
-- **A page only gets the values that its `api` has.** A new `state`, `kind`, `status` or `for` in `meh-link/src/api/worked.rs` comes with a new `api`, and
-  the gateway turns it into the closest older one for pages from before, all in `gateway/together/views/worked.rs`. A test in
+- **Or with HTML of its own,** which each app shows in the same closed frame. Only that page's script runs in an app, never `main.ts`. Whoever adds it trusts
+  its code, so the frame is there for what a thread or a service says: that never runs, or loads anything. What threads did is added by the gateway after `main.ts` is done, so neither that nor an agent gets it.
+- **A page only gets the values that its `api` has.** A new `state`, `kind` or `status` in `meh-link/src/api/thread_activity.rs` comes with a new `api`, and
+  the gateway turns it into the closest older one for pages from before, all in `gateway/together/views/thread_activity.rs`. A test in
   `meh-client/src/page_types.rs` has the list for 17.
-- **It only watches.** What sends, starts or keeps something works only after a click, so two open apps never act twice, and an
-  agent that reads a panel does nothing with it. No timers. When every app is closed, only an agent's read or `extension_try` runs it.
+- **It sends and starts only after a click.** Only a page with HTML can save something without one, and two open apps then both do it. An agent
+  that reads a panel does nothing with it. `main.ts` has no timers. When every app is closed, only an agent's read or `extension_try` runs it.
 - **A hook goes in when something real needs it,** and none needs a handler: what an extension read is looked at again,
   and it's drawn again when that's different. A closed panel asks for nothing.
 - **Its code has no network, no files and no sign-in.** The gateway sends an account's token to the hosts in the manifest,
@@ -78,7 +78,7 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **Running its views, and what a click does** | `gateway/together/views/` |
 | **Asking for them** | `meh-client/src/views` |
 | **Showing them** | `meh-app/src/panel/looks.rs`, `panel/clicks.rs`, `panel/view.rs`, `panel/its_view.rs` |
-| **Showing its HTML** | `meh-client/src/in_html.rs` checks what a page says, for every app. `web/conversation/src/frame/` has the closed frame, and `guard.ts`, which runs in it before the page's own script |
+| **Showing its HTML** | `meh-client/src/html_page.rs` reads what a page asks for, for every app. `web/conversation/src/frame/` has the closed frame, and `bridge.ts`, which connects `meh` in it |
 
 **Something meh can do for extensions is a crate of its own,** as `meh-screens` is. It has the rules and what's said to the
 program, so an extension brings only what's particular to it, and no app or runner decides any of it again.

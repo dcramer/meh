@@ -5,7 +5,7 @@
   "extensions": {
     "tools.meh": {
       "api": 17,
-      "scopes": { "threads": true, "work": true, "say": true },
+      "scopes": { "html": true, "threads": true, "thread_activity": true, "say": true },
       "panel": { "name": "Progress", "icon": "list-checks" }
     }
   }

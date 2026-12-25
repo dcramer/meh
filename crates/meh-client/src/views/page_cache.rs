@@ -1,23 +1,23 @@
-use meh_link::api::views::{InHtml, Looked, PageFiles};
+use meh_link::api::views::{HtmlPage, Looked, PageFiles};
 use std::sync::Mutex;
 
-const MOST: usize = 16;
+const MAX_PAGES: usize = 16;
 
-struct Known {
+struct CacheEntry {
     from: String,
     hash: String,
     files: PageFiles,
 }
 
-static KNOWN: Mutex<Vec<Known>> = Mutex::new(vec![]);
+static CACHE: Mutex<Vec<CacheEntry>> = Mutex::new(vec![]);
 
 #[derive(Clone, Default)]
-pub struct Had(Option<(String, PageFiles)>);
+pub struct CachedPage(Option<(String, PageFiles)>);
 
-impl Had {
+impl CachedPage {
     pub fn from(from: &str) -> Self {
-        let known = KNOWN.lock().unwrap();
-        let its = known.iter().find(|its| its.from == from);
+        let cache = CACHE.lock().unwrap();
+        let its = cache.iter().find(|its| its.from == from);
         Self(its.map(|its| (its.hash.clone(), its.files.clone())))
     }
 
@@ -25,29 +25,29 @@ impl Had {
         self.0.as_ref().map(|(hash, _)| hash.clone())
     }
 
-    pub fn fills_in(self, looked: &mut Looked) {
+    pub fn restore_files(self, looked: &mut Looked) {
         let Some(page) = &mut looked.page else {
             return;
         };
         let its = self.0.filter(|(hash, _)| *hash == page.hash);
         page.files = page.files.take().or(its.map(|(_, files)| files));
-        knows(&looked.from, page);
+        cache(&looked.from, page);
     }
 }
 
-fn knows(from: &str, page: &InHtml) {
+fn cache(from: &str, page: &HtmlPage) {
     let Some(files) = page.files.clone() else {
         return;
     };
-    let mut known = KNOWN.lock().unwrap();
-    known.retain(|its| its.from != from);
-    known.insert(
+    let mut cache = CACHE.lock().unwrap();
+    cache.retain(|its| its.from != from);
+    cache.insert(
         0,
-        Known {
+        CacheEntry {
             from: from.to_owned(),
             hash: page.hash.clone(),
             files,
         },
     );
-    known.truncate(MOST);
+    cache.truncate(MAX_PAGES);
 }

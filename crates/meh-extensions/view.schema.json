@@ -794,13 +794,13 @@
       ],
       "additionalProperties": false
     },
-    "WorkOf": {
+    "ThreadRef": {
       "type": "object",
       "properties": {
         "thread": {
           "type": "string"
         },
-        "below": {
+        "parent": {
           "type": [
             "string",
             "null"
@@ -822,7 +822,7 @@
             "null"
           ],
           "items": {
-            "$ref": "#/definitions/WorkOf"
+            "$ref": "#/definitions/ThreadRef"
           }
         },
         "text": {

@@ -37,7 +37,7 @@ pub use brings::{Brings, Tools};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::{display, is_experimental};
-pub use folder::{InFolder, Reported, Sampled, Tried, shortened};
+pub use folder::{InFolder, Reported, SampledPage, Tried, shortened};
 pub use github::{AtGitHub, version_of};
 pub use id::{
     ExtensionId, NotAnExtension, is_from_an_extension, is_name, is_own, name_of, own_id, ready_tag,
@@ -48,7 +48,7 @@ pub use notes::{Notes, fits, fits_a_project, has_room, may_note};
 pub use npm::{AtNpm, NpmPackage};
 pub use offered::{OfferedModel, version_in};
 pub use options::{Choice, Options};
-pub use package::{InHtml, Package};
+pub use package::{Package, PageSource};
 pub use page::{Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
@@ -68,7 +68,7 @@ pub const CODE: &str = "tools.meh/main.ts";
 pub const VIEW: &str = "tools.meh/view.html";
 pub const VIEW_CODE: &str = "tools.meh/view.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
-pub const WORK_TYPES: &str = "tools.meh/work.d.ts";
+pub const ACTIVITY_TYPES: &str = "tools.meh/thread_activity.d.ts";
 pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
@@ -308,10 +308,18 @@ impl Ours {
         self.scopes.may_show(files)
     }
 
-    pub fn may_have_html(&self) -> Result<(), String> {
+    pub fn check_html_api(&self) -> Result<(), String> {
         match self.api < SINCE_HTML {
             true => Err(needs_api("ui.html and view.html", SINCE_HTML)),
             false => Ok(()),
+        }
+    }
+
+    pub fn check_html_scope(&self, what: &str) -> Result<(), String> {
+        self.check_html_api()?;
+        match self.scopes.html {
+            true => Ok(()),
+            false => Err(format!("{what} needs \"html\": true in scopes")),
         }
     }
 
@@ -348,7 +356,12 @@ impl Ours {
             ),
             (self.settings_write(), "settings_writes", SINCE_WRITES),
             (!self.options.is_empty(), "options", SINCE_OPTIONS),
-            (self.scopes.work, "scopes.work", SINCE_HTML),
+            (self.scopes.html, "scopes.html", SINCE_HTML),
+            (
+                self.scopes.thread_activity,
+                "scopes.thread_activity",
+                SINCE_HTML,
+            ),
             (
                 self.page_of_its_account().is_some(),
                 "a page of an account",

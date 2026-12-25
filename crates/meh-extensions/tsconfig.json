@@ -3,7 +3,7 @@
     "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": [],
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -14,5 +14,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["meh.d.ts", "work.d.ts", "types.test.ts", "../../extensions/**/*.ts", "starter/**/*.ts", "examples/**/*.ts", "api/*/examples/**/*.ts"]
+  "include": ["meh.d.ts", "thread_activity.d.ts", "types.test.ts", "../../extensions/**/*.ts", "starter/**/*.ts", "examples/**/*.ts", "api/*/examples/**/*.ts"]
 }

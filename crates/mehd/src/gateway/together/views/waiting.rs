@@ -117,8 +117,8 @@ async fn hears(news: &mut Receiver<Heard>) {
     *news = news.resubscribe();
 }
 
-async fn one_comes(trails: &mut watch::Receiver<()>, wanted: bool) {
-    if !wanted || trails.changed().await.is_err() {
+async fn trail_changed(trails: &mut watch::Receiver<()>, has_pages: bool) {
+    if !has_pages || trails.changed().await.is_err() {
         pending::<()>().await;
     }
 }
@@ -148,7 +148,7 @@ pub async fn wait_for_views(
     }
     let start = Instant::now();
     let mut news = gateway.with(|core| core.view().hear());
-    let mut trails = gateway.with(|core| core.view().mine::<threads::State>().trails.come());
+    let mut trails = gateway.with(|core| core.view().mine::<threads::State>().trails.subscribe());
     let all = asked.views.into_iter().map(|on_screen| {
         let was = gateway.with(|core| views::rests_on(&core.view(), &on_screen.as_of));
         let files = was
@@ -161,8 +161,12 @@ pub async fn wait_for_views(
         }
     });
     let all: Vec<_> = all.collect();
-    let shows_threads = |its: &Waits| its.was.as_ref().is_some_and(|was| was.threads.is_some());
-    let shows_threads = all.iter().any(shows_threads);
+    let pages = all
+        .iter()
+        .filter_map(|its| its.was.as_ref()?.threads.clone());
+    let threads: Vec<_> = pages.flat_map(|threads| threads.to_vec()).collect();
+    let has_pages = !threads.is_empty();
+    let _open = threads::OpenPage::new(&gateway, threads);
     loop {
         let is_over = start.elapsed() >= ANSWERS_WITHIN;
         let has_worked = start.elapsed() >= WHILE_IT_WORKS;
@@ -185,7 +189,7 @@ pub async fn wait_for_views(
             () = sleep_until(start + next) => {}
             () = hears(&mut news) => {}
             () = one_ends(&all) => {}
-            () = one_comes(&mut trails, shows_threads) => {}
+            () = trail_changed(&mut trails, has_pages) => {}
         }
     }
 }

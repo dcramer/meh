@@ -7,6 +7,7 @@
       "api": 17,
       "name": "Acme",
       "icon": "box",
+      "scopes": { "html": true },
       "page": { "name": "Busy hours", "icon": "calendar", "of": "account" },
       "account": {
         "authorize": "https://acme.dev/oauth/authorize",

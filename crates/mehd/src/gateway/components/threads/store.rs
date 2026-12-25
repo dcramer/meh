@@ -228,11 +228,12 @@ pub fn kept_starting(db: &Connection) -> Stored<BTreeMap<ThreadId, Starting>> {
     kept(db, KeptKind::Starting)
 }
 
-pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<()> {
+pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<bool> {
     let put = "INSERT INTO trails (thread, trail) VALUES (?1, ?2)
-               ON CONFLICT (thread) DO UPDATE SET trail = excluded.trail";
-    tx.execute(put, [thread.to_string(), json(trail)])?;
-    Ok(())
+               ON CONFLICT (thread) DO UPDATE SET trail = excluded.trail
+               WHERE coalesce(json_extract(excluded.trail, '$.seq'), 0)
+                   >= coalesce(json_extract(trails.trail, '$.seq'), 0)";
+    Ok(tx.execute(put, [thread.to_string(), json(trail)])? > 0)
 }
 
 pub fn trail(db: &Connection, thread: ThreadId) -> Stored<Option<Trail>> {
@@ -242,7 +243,7 @@ pub fn trail(db: &Connection, thread: ThreadId) -> Stored<Option<Trail>> {
     Ok(kept.into_iter().next())
 }
 
-pub fn unread_trail(db: &Connection, thread: ThreadId) -> Stored<Option<String>> {
+pub fn trail_json(db: &Connection, thread: ThreadId) -> Stored<Option<String>> {
     let its = "SELECT trail FROM trails WHERE thread = ?1";
     let mut its = db.prepare_cached(its)?;
     Ok(its

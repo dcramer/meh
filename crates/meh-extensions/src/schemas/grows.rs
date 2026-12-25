@@ -1,4 +1,4 @@
-use super::{PLUGIN, now};
+use super::{MESSAGES, PLUGIN, now};
 use serde_json::{Value, json};
 use std::slice::from_ref;
 
@@ -322,4 +322,15 @@ fn what_only_grows_is_fine() {
     ] {
         assert_eq!(lost, Vec::<String>::new());
     }
+}
+
+#[test]
+fn what_is_taken_from_a_message_is_named() {
+    let mut then = now(MESSAGES);
+    then["$ref"] = json!("#/definitions/PageRequest");
+    let mut now = then.clone();
+    let open = now.pointer_mut("/definitions/PageRequest/oneOf/0/properties");
+    open.unwrap().as_object_mut().unwrap().remove("target");
+    assert!(!lost(&then, &now).is_empty());
+    assert!(lost(&then, &then).is_empty());
 }

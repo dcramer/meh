@@ -2,7 +2,7 @@ mod clicks;
 mod code;
 mod files;
 mod finding;
-mod html;
+mod html_page;
 mod in_project;
 mod its_view;
 mod line;
@@ -427,7 +427,13 @@ impl Shell {
             .pr(end)
             .children(lone.then(|| self.render_sidebar_toggle(window, cx)))
             .child(self.render_strip(across - f32::from(end - px(10.)), cx));
-        let back = self.side.leads_back().then(|| {
+        let up = self.side.around.up.clone();
+        let in_html = self.html_back(up.as_ref(), cx);
+        let leads_back = match &in_html {
+            Some(to) => to.is_some(),
+            None => self.side.leads_back(),
+        };
+        let back = leads_back.then(|| {
             let all = self.how_many_pull_requests(cx);
             let back = all.map_or_else(|| "Back".to_owned(), |all| format!("All {all}"));
             ui::button("tool-back", back, Weight::Quiet, cx)
@@ -436,7 +442,10 @@ impl Shell {
                 .hangs_left()
                 .text_color(look.quiet)
                 .child(ui::icon("arrow-left").text_color(look.quiet))
-                .on_click(cx.listener(|shell, _, window, cx| {
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    if in_html.is_some() {
+                        return shell.go_back_in_html(up.as_ref(), window, cx);
+                    }
                     let up = shell.side.up();
                     shell.show_tool(up, window, cx);
                 }))
@@ -477,7 +486,7 @@ impl Shell {
             }
             _ if let Some(key @ Key::Picture(_)) = &at => self.render_picture(key, cx),
             _ if let Some(Key::Screen { by, id }) = &at => self.render_screen(by, id, cx),
-            _ if Self::is_in_html(shown.as_ref()) => self.render_html(cx),
+            _ if Self::is_html_page(shown.as_ref()) => self.render_html_page(cx),
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
             (Some(View::PullRequest(its)), _) => self.render_pull_request_view(its, window, cx),
             (Some(View::PullRequests { groups }), _) => {

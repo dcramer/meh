@@ -31,7 +31,7 @@ impl Names {
                 names.takes(one, "id");
                 names.takes(one, "parent");
             }
-            for kept in ["saved", "saved_for_project", "work"] {
+            for kept in ["saved", "saved_for_project", "activity"] {
                 its.get_mut(kept)
                     .into_iter()
                     .for_each(|its| names.within(its));

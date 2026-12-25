@@ -1,9 +1,9 @@
 use meh_link::api::{
     Index,
-    views::{InHtml, LookAtThread, Looked, PageFiles, PageOf, PageWithThreads},
+    views::{HtmlPage, Looked, PageFiles, PageOf, PageScope, ReadThreadDetails},
 };
 use meh_proto::{
-    extension::Sampled,
+    extension::SampledPage,
     id::{ProjectId, ThreadId},
     ui::{Around, View},
 };
@@ -11,58 +11,58 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
-const SET: &str = include_str!("../../../../meh-extensions/pages.json");
+const SAMPLES_JSON: &str = include_str!("../../../../meh-extensions/pages.json");
 const API: u32 = 17;
 pub(super) const GRAPH: &str = "graph";
 const PROGRESS: &str = "own:progress";
 const HOURS: &str = "hours";
 
 #[derive(Deserialize)]
-struct Kept {
+struct Sample {
     name: String,
     #[serde(flatten)]
     files: PageFiles,
-    pages: Vec<Page>,
+    pages: Vec<SampleData>,
 }
 
 #[derive(Deserialize)]
-struct Page {
-    of: String,
+struct SampleData {
+    place: String,
     data: Value,
     threads: Option<Value>,
     details: Map<String, Value>,
 }
 
-static ALL: LazyLock<Vec<Kept>> =
-    LazyLock::new(|| serde_json::from_str(SET).expect("the pretend pages"));
+static SAMPLES: LazyLock<Vec<Sample>> =
+    LazyLock::new(|| serde_json::from_str(SAMPLES_JSON).expect("the sample pages"));
 
 #[derive(Clone, Copy)]
-pub enum On {
+pub enum PageLocation {
     Thread(ThreadId),
     Project(ProjectId),
     Account,
 }
 
-impl From<PageOf> for On {
-    fn from(of: PageOf) -> Self {
-        match of {
+impl From<PageOf> for PageLocation {
+    fn from(place: PageOf) -> Self {
+        match place {
             PageOf::Project { project } => Self::Project(project),
             PageOf::Account => Self::Account,
         }
     }
 }
 
-impl From<PageWithThreads> for On {
-    fn from(on: PageWithThreads) -> Self {
-        match on {
-            PageWithThreads::Thread { thread } => Self::Thread(thread),
-            PageWithThreads::Project { project } => Self::Project(project),
+impl From<PageScope> for PageLocation {
+    fn from(location: PageScope) -> Self {
+        match location {
+            PageScope::Thread { thread } => Self::Thread(thread),
+            PageScope::Project { project } => Self::Project(project),
         }
     }
 }
 
-impl On {
-    fn threads(self, index: &Index) -> Vec<ThreadId> {
+impl PageLocation {
+    fn thread_ids(self, index: &Index) -> Vec<ThreadId> {
         let (own, project) = match self {
             Self::Thread(thread) => (
                 Some(thread),
@@ -78,54 +78,54 @@ impl On {
     }
 }
 
-fn page(index: &Index, name: &str, on: On, now_ms: u64) -> Option<Sampled> {
+fn page(index: &Index, name: &str, location: PageLocation, now_ms: u64) -> Option<SampledPage> {
     let name = name.trim_start_matches("own:");
-    let Kept { files, pages, .. } = ALL.iter().find(|its| its.name == name)?;
-    let of = match on {
-        On::Thread(_) => "panel",
-        On::Project(_) => "page",
-        On::Account => "page of its account",
+    let Sample { files, pages, .. } = SAMPLES.iter().find(|its| its.name == name)?;
+    let place = match location {
+        PageLocation::Thread(_) => "panel",
+        PageLocation::Project(_) => "page",
+        PageLocation::Account => "page of its account",
     };
-    let Page {
-        of,
+    let SampleData {
+        place,
         data,
         threads,
         details,
-    } = pages.iter().find(|its| its.of == of)?;
+    } = pages.iter().find(|its| its.place == place)?;
     let items = threads.iter().flat_map(|its| its["items"].as_array());
-    let pretend = items.flatten().filter_map(|its| its["thread"].as_str());
+    let samples = items.flatten().filter_map(|its| its["thread"].as_str());
     let mut text = json!([data, threads, details]).to_string();
-    for (pretend, thread) in pretend.zip(on.threads(index)) {
-        text = text.replace(pretend, &thread.to_string());
+    for (sample, thread) in samples.zip(location.thread_ids(index)) {
+        text = text.replace(sample, &thread.to_string());
     }
     let (data, threads, details) = serde_json::from_str(&text).ok()?;
-    let its = Sampled {
-        of: of.clone(),
+    let its = SampledPage {
+        place: place.clone(),
         html: files.html.clone(),
         code: files.code.clone(),
         data,
         threads,
         details,
-        taps: vec![],
+        clicks: vec![],
     };
-    Some(its.ends_at(now_ms))
+    Some(its.ending_at(now_ms))
 }
 
 pub fn look(
     index: &Index,
-    (name, on): (&str, On),
-    has: Option<&str>,
+    (name, location): (&str, PageLocation),
+    page_hash: Option<&str>,
     now_ms: u64,
 ) -> Option<Looked> {
-    let its = page(index, name, on, now_ms)?;
+    let its = page(index, name, location, now_ms)?;
     let files = PageFiles {
         html: its.html,
         code: its.code,
     };
     let hash = files.hash(API);
-    let page = InHtml {
+    let page = HtmlPage {
         api: API,
-        files: (has != Some(&hash)).then_some(files),
+        files: (page_hash != Some(&hash)).then_some(files),
         hash,
         data: its.data,
         threads: its.threads,
@@ -137,21 +137,22 @@ pub fn look(
     })
 }
 
-pub fn details(index: &Index, asked: &LookAtThread, now_ms: u64) -> Value {
-    let its = page(index, &asked.extension, asked.on.into(), now_ms);
+pub fn details(index: &Index, asked: &ReadThreadDetails, now_ms: u64) -> Value {
+    let its = page(index, &asked.extension, asked.scope.into(), now_ms);
     let its = its.and_then(|mut its| its.details.remove(&asked.thread.to_string()));
-    its.unwrap_or_else(|| json!({"thread": asked.thread, "plan": [], "parts": []}))
+    its.unwrap_or_else(|| json!({"thread": asked.thread, "plan": [], "groups": []}))
 }
 
-pub fn adds(index: &mut Index, now_ms: u64) {
+pub fn add_pages(index: &mut Index, now_ms: u64) {
     let progress = json!({"name": "progress", "extensions": {"tools.meh": {
         "api": API, "panel": {"name": "Progress", "icon": "list-checks"},
-        "scopes": {"threads": true, "work": true, "say": true},
+        "scopes": {"html": true, "threads": true, "thread_activity": true, "say": true},
     }}});
     super::keeps(index, PROGRESS, &progress);
     let hours = json!({"name": HOURS, "extensions": {"tools.meh": {
         "api": API, "name": "Acme", "icon": "box",
         "page": {"name": "Busy hours", "icon": "calendar", "of": "account"},
+        "scopes": {"html": true},
     }}});
     super::keeps(index, HOURS, &hours);
     super::drawn::signs_in_to(index, HOURS, now_ms);

@@ -1,7 +1,7 @@
 use meh_proto::ui::{GraphBox, Row, View};
 use std::collections::BTreeMap;
 
-pub fn with_rows_for_graphs(view: View) -> View {
+pub(super) fn with_rows_for_graphs(view: View) -> View {
     match view {
         View::Graph { boxes } => View::rows(indented(&boxes)),
         View::Column { children } => View::Column {

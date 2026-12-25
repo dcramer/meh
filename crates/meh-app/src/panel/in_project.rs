@@ -1,4 +1,4 @@
-use super::{html::why_not, its_view::Rendered, looks::seen};
+use super::{html_page::why_not, its_view::Rendered, looks::seen};
 use crate::{
     hub::Status,
     look::look,
@@ -96,7 +96,7 @@ impl Shell {
             extension: its.extension.clone(),
             of: PageOf::Project { project },
             at: Some(left.looking.clone()).filter(|at| !at.is_null()),
-            has: None,
+            page_hash: None,
         };
         let is_the_same =
             |look: &LookAtPage| (&look.extension, look.of) == (&next.extension, next.of);
@@ -115,13 +115,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let why = why_not(&self.in_projects.shown());
-        let left = self.in_projects.left.get(&page).map(|its| &its.looking);
+        let left = self.in_projects.left.get(&page);
+        let left = left.map(|its| its.looking.clone());
         let Some((why, at)) = why.zip(left) else {
             return;
         };
-        if self.html_stays(at, &sentence(&why), cx) {
+        if self.html_step_failed(&at, &sentence(&why), cx) {
             let before = self.html.at().cloned().unwrap_or_default();
+            let history = self.html.history.take();
             self.look_in_page(before, window, cx);
+            self.html.history = history;
         }
     }
 
@@ -135,6 +138,7 @@ impl Shell {
             return;
         };
         self.fields.in_view.clear();
+        self.html.history = None;
         let looking = Left {
             looking: open,
             scroll: ScrollHandle::new(),
@@ -163,7 +167,10 @@ impl Shell {
         let now = self.in_projects.now();
         let shown = now.answer().cloned();
         let up = shown.as_ref().and_then(|its| its.around.up.clone());
-        let back = is_deep.then(|| self.back_to(up.unwrap_or_default(), cx));
+        let back = match self.html_back(up.as_ref(), cx) {
+            Some(to) => to.map(|_| self.back_in_html(up, cx)),
+            None => is_deep.then(|| self.back_to(up.unwrap_or_default(), cx)),
+        };
         let trouble = match shown.as_ref().map(|its| &its.is) {
             Some(Saw::Failed(why)) => Some(sentence(why)),
             Some(Saw::View(_)) => None,
@@ -171,8 +178,8 @@ impl Shell {
         };
         let view = shown.as_deref().and_then(seen);
         let key = format!("{project}:{id:?}");
-        if trouble.is_none() && Self::is_in_html(shown.as_ref()) {
-            return fills_a_page(back, self.render_html(cx));
+        if trouble.is_none() && Self::is_html_page(shown.as_ref()) {
+            return fills_a_page(back, self.render_html_page(cx));
         }
         let body = match (view, trouble) {
             (_, Some(trouble)) => ui::quiet(trouble, cx).into_any_element(),
@@ -195,7 +202,25 @@ impl Shell {
     }
 
     fn back_to(&self, up: Value, cx: &mut Context<Self>) -> Div {
-        let (quiet, clicked) = (look(cx).quiet, self.view_now());
+        let clicked = self.view_now();
+        let go = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            shell.look_at(up.clone(), &clicked, window, cx);
+        };
+        Self::render_back(go, cx)
+    }
+
+    fn back_in_html(&self, up: Option<Value>, cx: &mut Context<Self>) -> Div {
+        let go = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            shell.go_back_in_html(up.as_ref(), window, cx);
+        };
+        Self::render_back(go, cx)
+    }
+
+    fn render_back(
+        go: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let quiet = look(cx).quiet;
         let back = ui::button("page-back", "Back", ui::Weight::Quiet, cx)
             .flex_row_reverse()
             .justify_end()
@@ -203,7 +228,7 @@ impl Shell {
             .text_color(quiet)
             .child(ui::icon("arrow-left").text_color(quiet))
             .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.look_at(up.clone(), &clicked, window, cx);
+                go(shell, window, cx);
             }));
         div()
             .flex()
@@ -246,10 +271,10 @@ impl Shell {
         };
         let back = up.map(|up| self.back_to(up, cx));
         let shown = self.fields.its_view.shown().map(|(looked, _)| looked);
-        if Self::is_in_html(shown.as_ref()) {
+        if Self::is_html_page(shown.as_ref()) {
             let row = row.map(|row| div().px(px(AROUND)).pb(px(AROUND)).child(group([row])));
             let above = div().flex().flex_col().children(back).children(row);
-            return fills_a_page(Some(above), self.render_html(cx));
+            return fills_a_page(Some(above), self.render_html_page(cx));
         }
         let view = view.map(|view| view.below_the_top());
         let view = view.map(|view| self.render_view(&view, id.to_string(), window, cx));

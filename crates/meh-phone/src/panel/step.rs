@@ -78,13 +78,13 @@ impl Look {
                 thread,
                 panel,
                 at,
-                has: None,
+                page_hash: None,
             })),
             Where::Page { page, project } => Self::Page(board.shows(LookAtPage {
                 extension: page,
                 of: project.map_or(PageOf::Account, |project| PageOf::Project { project }),
                 at,
-                has: None,
+                page_hash: None,
             })),
         }
     }

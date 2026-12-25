@@ -8,10 +8,8 @@ use crate::{
 };
 use futures_channel::oneshot;
 use gpui_kit::{base::Root, *};
-use meh_client::{
-    mock::{Pacing, Scenario, pages},
-    views::with_rows_for_graphs,
-};
+use meh_client::mock::{Pacing, Scenario, pages};
+use meh_link::api::views::{Looked, Saw};
 use meh_testing::{Folder, blocks_until};
 use serde_json::{Value, json};
 use std::{
@@ -96,7 +94,11 @@ async fn opens_each(cx: &mut AsyncApp) {
     let shell = shell.read_with(cx, |root, _| root.view().clone()).unwrap();
     let shell: Entity<Shell> = shell.downcast().unwrap();
     for page in pages() {
-        let its = with_rows_for_graphs(page.view.clone());
+        let looked = json!({"view": page.view, "as_of": "", "from": ""});
+        let looked: Looked = serde_json::from_value(looked).unwrap();
+        let Saw::View(its) = looked.is else {
+            panic!("{} failed", page.name);
+        };
         for at in [Value::Null, json!({"part": page.name})] {
             names::ROOM.with_borrow_mut(Vec::clear);
             let is_the_list = at.is_null();
@@ -106,7 +108,7 @@ async fn opens_each(cx: &mut AsyncApp) {
             opens.unwrap();
             let is_there = |cx: &mut App| {
                 let view = shell.read(cx).side.view();
-                let is_its = view == Some(&its);
+                let is_its = view == Some(&*its);
                 (view.is_some() && is_its != is_the_list).then_some(())
             };
             until(cx, &page.name, is_there).await;

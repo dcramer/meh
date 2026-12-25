@@ -54,7 +54,8 @@ impl Desk {
             from: seen.from.clone(),
             action: json!({"does": "keeps"}),
             at: None,
-            has: None,
+            page_hash: None,
+            user_activation: true,
         };
         let by = self.gateway.lets_in(device, &[Scope::Operate]).unwrap();
         let clicked = click_in_panel(self.gateway.clone(), by, asked);
@@ -434,9 +435,9 @@ async fn an_agent_hears_of_each_part_and_only_then_its_tests_run() {
     };
     let sends = "render: () => ui.buttons(ui.button(\"Go\", \"goes\")),
         actions: { goes: (thread) => thread.send(\"Go on\") }";
-    let test = "import { assert, test, tries } from \"meh/test\";
+    let test = "import { assert, render, test } from \"meh/test\";
         test(\"it sends\", async () => {
-          const { effects } = await (await tries.panel({ thread: {} })).click(\"Go\");
+          const { effects } = await (await render.panel({ thread: {} })).click(\"Go\");
           assert.equal(effects.sent[0], \"Stop\");
         });";
     desk.has(&format!("{FOLDER}/{TEST}"), test);

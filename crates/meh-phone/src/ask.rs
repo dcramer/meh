@@ -7,7 +7,7 @@ use crate::{
     skills,
     usage::ShownBy,
 };
-use meh_client::{in_html, look::Theme, said};
+use meh_client::{html_page, look::Theme, said};
 use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     event::ModelChoice,
@@ -168,7 +168,7 @@ pub enum Ask {
         #[serde(default)]
         of: Option<PageOf>,
     },
-    ConfirmInHtml {
+    AnswerHtmlConfirmation {
         number: u64,
         yes: bool,
     },
@@ -394,7 +394,7 @@ impl Ask {
             Self::PageSaid {
                 said,
                 of: Some(PageOf::Html),
-            } if in_html::acts(said) => WhileLocked::IsRefused,
+            } if html_page::runs_an_action(said) => WhileLocked::IsRefused,
             Self::PageSaid { said, .. } if said::decides(said) => WhileLocked::IsRefused,
             Self::PageSaid { .. }
             | Self::PageCrashed { .. }
@@ -441,7 +441,7 @@ impl Ask {
             | Self::ReadNotifications { .. }
             | Self::PutOff { .. }
             | Self::Click(_)
-            | Self::ConfirmInHtml { .. }
+            | Self::AnswerHtmlConfirmation { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage
             | Self::Dismiss

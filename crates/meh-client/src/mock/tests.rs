@@ -11,7 +11,7 @@ use meh_link::{
         notifications::ListNotifications,
         profiles::{AddProfile, ProfileSource},
         settings::{Change, ChangeSettings, Named},
-        views::{LookAtPage, LookAtPanel, LookAtThread, PageOf, PageWithThreads, Saw},
+        views::{LookAtPage, LookAtPanel, PageOf, PageScope, ReadThreadDetails, Saw},
     },
     shared::Where,
 };
@@ -398,7 +398,7 @@ async fn it_says_whats_new_until_one_app_opened_it() {
 }
 
 #[tokio::test]
-async fn pretend_pages_in_html_are_about_threads_that_open() {
+async fn sample_html_pages_are_about_threads_that_open() {
     let link = Mock::new(Scenario::Parts, Pacing::Instant).link(Handle::current());
     let mut following = link.follow();
     let Told::News(News::All { index }) = soon(following.news.recv()).await.unwrap() else {
@@ -406,11 +406,11 @@ async fn pretend_pages_in_html_are_about_threads_that_open() {
     };
     let (thread, listed) = index.threads.iter().next().unwrap();
     let (thread, project) = (*thread, listed.project);
-    let panel = |panel: &str, has| LookAtPanel {
+    let panel = |panel: &str, page_hash| LookAtPanel {
         thread,
         panel: panel.to_owned(),
         at: None,
-        has,
+        page_hash,
     };
     let graph = link.ask(panel("graph", None)).await.unwrap();
     let page = graph.page.unwrap();
@@ -428,18 +428,18 @@ async fn pretend_pages_in_html_are_about_threads_that_open() {
             extension: extension.to_owned(),
             of,
             at: None,
-            has: None,
+            page_hash: None,
         };
         assert!(link.ask(its).await.unwrap().page.is_some(), "{extension}");
     }
-    let details = LookAtThread {
+    let details = ReadThreadDetails {
         extension: "graph".to_owned(),
         thread,
-        on: PageWithThreads::Thread { thread },
+        scope: PageScope::Thread { thread },
         from: String::new(),
     };
     assert_eq!(
-        link.ask(details).await.unwrap()["asked"],
+        link.ask(details).await.unwrap()["prompt"],
         "Keep what somebody puts into the cart, also without an account."
     );
 }
@@ -457,7 +457,7 @@ async fn every_part_opens_from_one_list_and_only_in_its_scenario() {
             thread,
             panel: "own:every-part".to_owned(),
             at,
-            has: None,
+            page_hash: None,
         };
         let looked = link.ask(its(None)).await.unwrap();
         let Saw::View(view) = looked.is else {
@@ -474,7 +474,8 @@ async fn every_part_opens_from_one_list_and_only_in_its_scenario() {
         assert_eq!(rows.len(), pages().len());
         for (row, page) in rows.into_iter().zip(pages()) {
             let looked = link.ask(its(row.open)).await.unwrap();
-            assert_eq!(looked.is, Saw::View(Box::new(page.view.clone())));
+            let saw: Saw = serde_json::from_value(json!({"view": page.view})).unwrap();
+            assert_eq!(looked.is, saw);
             assert_eq!(looked.around, page.around, "{}", page.name);
         }
     }

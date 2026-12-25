@@ -14,7 +14,7 @@ use crate::{
     paired,
     panel::{
         self, Click, Panel,
-        html::InHtml,
+        html_page::HtmlView,
         large::{Large, Opens as OpensThing},
         overview::{Around as AroundList, is_only_for_a_computer},
     },
@@ -50,7 +50,7 @@ use meh_client::{
     drafts::{self, Brings, Of, Written},
     fence::{Fence, Gates},
     files::{self, Linked, Opened},
-    in_html::{Call, Wants as InHtmlWants},
+    html_page::{GATEWAY_IS_AWAY, PAGE_IS_GONE, PageAction, RequestRef},
     link::{Following, Link, Network, Told, forget_this_app, needs_a_newer_mehd},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
@@ -67,7 +67,7 @@ use meh_client::{
     tabs::Key,
     tells::{Host, Platform},
     to_thread::ToThread,
-    views::{CHANGE, Clicks, FILE, Told as ItsAnswer, needs_a_newer_gateway, what_opens},
+    views::{CHANGE, Clicks, FILE, SharedDid, needs_a_newer_gateway, what_opens},
     words::sentence,
 };
 use meh_link::{
@@ -149,8 +149,8 @@ enum Done {
     CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
     Opened(ThreadId, Result<Opened, String>),
     Clicked(ThreadId, Option<Ended<Clicked>>),
-    ClickedInHtml(Call, ThreadId, ItsAnswer, Option<Ended<Clicked>>),
-    DetailsInHtml(Call, Result<Value, String>),
+    HtmlActionEnded(RequestRef, ThreadId, SharedDid, Option<Ended<Clicked>>),
+    HtmlDetailsRead(RequestRef, Result<Value, String>),
     PictureFailed(ThreadId, String),
     KeptBlock(Result<PathBuf, String>),
     Went(u64, Went),
@@ -342,7 +342,7 @@ struct Actor {
     load: DeviceLoad,
     keys: Keys,
     panel: Panel,
-    html: InHtml,
+    html: HtmlView,
     offers: Offers,
     standing: Standing,
     last_heard_ms: Option<u64>,
@@ -450,7 +450,7 @@ impl Actor {
             load: DeviceLoad::default(),
             keys: Keys::default(),
             panel: Panel::default(),
-            html: InHtml::new(ToApp {
+            html: HtmlView::new(ToApp {
                 ear: html,
                 of: Some(PageOf::Html),
             }),
@@ -820,7 +820,7 @@ impl Actor {
             self.tell_screens();
         }
         self.panel.follows(&self.board, self.is_looked_at());
-        self.html_follows();
+        self.sync_html();
         self.tell_lock();
         let can_dismiss = self.page.has_something_open();
         if self.can_dismiss != can_dismiss {
@@ -1333,12 +1333,12 @@ impl Actor {
             Done::Opened(thread, Ok(opened)) => self.opened(thread, opened),
             Done::Opened(_, Err(why)) => self.reply(None, Err(why)),
             Done::Clicked(thread, ended) => self.clicked(thread, ended),
-            Done::ClickedInHtml(call, thread, told, ended) => {
-                let is_told = self.html.did(call, &told, ended.as_ref());
+            Done::HtmlActionEnded(request, thread, told, ended) => {
+                let is_told = self.html.finish_action(request, &told, ended.as_ref());
                 self.clicked(thread, ended.filter(|its| !is_told || its.is_ok()));
             }
-            Done::DetailsInHtml(call, details) => {
-                self.html.answers(call, details);
+            Done::HtmlDetailsRead(request, details) => {
+                self.html.settle(request, details);
             }
             Done::PictureFailed(thread, path) => self.panel.picture_failed(thread, path),
             Done::Waited => self.dirty = true,
@@ -1536,7 +1536,7 @@ impl Actor {
             Ask::PageSaid { said, of } => {
                 return match of {
                     Some(PageOf::Thing(thing)) => self.panels_page_said(thing, said),
-                    Some(PageOf::Html) => self.html_said(&said),
+                    Some(PageOf::Html) => self.handle_html_message(&said),
                     None => self.page_said(said),
                 };
             }
@@ -1883,9 +1883,9 @@ impl Actor {
                 self.sees(thread, &Key::Page(url));
             }
             Ask::Click(click) => return self.clicks(id, click),
-            Ask::ConfirmInHtml { number, yes } => {
-                if let Some((call, clicks)) = self.html.is_answered(number, yes) {
-                    self.clicks_in_html(call, clicks);
+            Ask::AnswerHtmlConfirmation { number, yes } => {
+                if let Some((request, clicks)) = self.html.answer_confirmation(number, yes) {
+                    self.run_html_action(request, clicks);
                 }
             }
             Ask::Picture { thread, path } => return self.picture(id, Linked { thread, path }),
@@ -1986,70 +1986,74 @@ impl Actor {
         });
     }
 
-    fn html_follows(&mut self) {
-        if let Some((at, why)) = self.panel.couldnt_open() {
-            self.html.couldnt_open(at.as_ref(), &sentence(&why));
+    fn sync_html(&mut self) {
+        if let Some((at, why)) = self.panel.failed_html_step() {
+            self.html.open_failed(at.as_ref(), &sentence(&why));
         }
-        let its = self.panel.in_html();
-        let gone = self.html.follows(its, &self.board, &self.look);
-        self.tell_each(gone);
+        let visible = self.panel.visible_page();
+        let closed = self.html.sync(visible, &self.board, &self.look);
+        self.panel.html_problem = self.html.problem();
+        self.tell_each(closed);
     }
 
-    fn html_said(&mut self, said: &Value) {
-        let Some(wants) = self.html.heard(said) else {
-            return;
-        };
-        match wants {
-            InHtmlWants::Open { at, replace } => {
-                self.panel.opens_in_html(&self.board, at, replace);
+    fn handle_html_message(&mut self, message: &Value) {
+        let action = self.html.handle_message(message);
+        self.dirty |= self.html.problem().is_some();
+        match action {
+            None | Some(PageAction::Loaded) => {}
+            Some(PageAction::OpenStep { at, replace }) => {
+                self.panel.open_html_step(&self.board, at, replace);
                 self.dirty = true;
             }
-            InHtmlWants::Thread(thread) => self.goes_from_html(thread),
-            InHtmlWants::Link(url) => match meh_client::read_link(&url) {
-                Some(thread) => self.goes_from_html(thread),
+            Some(PageAction::OpenThread(thread)) => self.open_thread_from_html(thread),
+            Some(PageAction::OpenLink(url)) => match meh_client::read_link(&url) {
+                Some(thread) => self.open_thread_from_html(thread),
                 None => self.open_link(&url),
             },
-            InHtmlWants::Act {
-                call,
+            Some(PageAction::RunAction {
+                request,
                 action,
                 confirm,
-                ..
-            } => {
-                let Some(clicks) = self.panel.acts_in_html(action) else {
-                    return;
-                };
-                match confirm {
-                    Some(words) => {
-                        let asks = self.html.asks(call, &words, clicks);
-                        self.tell(asks);
+                user_activation,
+            }) => {
+                let clicks = self.panel.html_action(action);
+                let clicks = clicks.map(|its| its.activated(user_activation));
+                match (clicks, confirm) {
+                    (None, _) => {
+                        self.html.settle(request, Err(PAGE_IS_GONE.to_owned()));
                     }
-                    None => self.clicks_in_html(call, clicks),
+                    (Some(clicks), Some(question)) => {
+                        let confirm = self.html.confirm(request, &question, clicks);
+                        self.tell(confirm);
+                    }
+                    (Some(clicks), None) => self.run_html_action(request, clicks),
                 }
             }
-            InHtmlWants::Details { call, asks } => {
+            Some(PageAction::ReadThreadDetails { request, read }) => {
                 let Some(link) = &self.board.link else {
+                    self.html.settle(request, Err(GATEWAY_IS_AWAY.to_owned()));
                     return;
                 };
-                let (details, done) = (link.ask(asks), self.done.clone());
+                let (details, done) = (link.ask(read), self.done.clone());
                 self.runtime.spawn(async move {
                     let details = details.await.map_err(|error| paired::words(&error));
-                    let _ = done.send(Done::DetailsInHtml(call, details));
+                    let _ = done.send(Done::HtmlDetailsRead(request, details));
                 });
             }
-            InHtmlWants::Key { .. } | InHtmlWants::Released(_) | InHtmlWants::Pressed => {
+            Some(PageAction::KeyDown { .. } | PageAction::KeyUp(_) | PageAction::PointerDown) => {
                 self.you.uses();
             }
         }
     }
 
-    fn goes_from_html(&self, thread: ThreadId) {
-        self.tell(json!({"heard": "goes_from_html", "thread": thread}));
+    fn open_thread_from_html(&self, thread: ThreadId) {
+        self.tell(json!({"heard": "open_thread_from_html", "thread": thread}));
     }
 
-    fn clicks_in_html(&mut self, call: Call, clicks: Clicks<ClickInPanel>) {
+    fn run_html_action(&mut self, request: RequestRef, clicks: Clicks<ClickInPanel>) {
         let (thread, told) = (clicks.asked.thread, clicks.told());
         self.does_then(clicks, move |ended| {
-            Done::ClickedInHtml(call, thread, told, ended)
+            Done::HtmlActionEnded(request, thread, told, ended)
         });
         self.tell_panel();
     }
@@ -2067,7 +2071,7 @@ impl Actor {
             None => None,
             Some(PageOf::Thing(thing)) => Some(thing),
             Some(PageOf::Html) => {
-                return self.reply(id, Ok(frame(self.html.serves().frame(path))));
+                return self.reply(id, Ok(frame(self.html.server().frame(path))));
             }
         };
         let Some(page) = self.page_of(of) else {

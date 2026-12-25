@@ -136,7 +136,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private var overview by mutableStateOf<JSONObject?>(null)
     private var things by mutableStateOf<JSONObject?>(null)
     private var thing by mutableStateOf<JSONObject?>(null)
-    val html = InHtml(this)
+    val html = HtmlPageController(this)
     var old by mutableStateOf<JSONObject?>(null)
     var clicking by mutableStateOf<Where?>(null)
         private set
@@ -549,7 +549,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "looks_are_old" -> if (looking == Where.of(event)) old = event
             "clicking" -> clicking = Where.of(event).takeIf { event.bool("on") }
-            "opens_in_html", "goes_from_html", "html_asks" -> html.hears(event)
+            "open_html_step", "open_thread_from_html", "confirm_html_action" -> html.handle(event)
             "answered" -> answered[thread] = true
             "trouble" -> trouble = event.str("text")
             "drafts" -> {

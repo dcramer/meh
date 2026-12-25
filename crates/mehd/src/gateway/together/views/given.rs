@@ -1,4 +1,4 @@
-use super::{host::SignedIn, html::revision_of};
+use super::{host::SignedIn, html_page::threads_revision};
 use crate::gateway::{
     Result, View,
     components::{
@@ -336,7 +336,7 @@ pub fn now(view: &View, caller: &Caller, what: &What, was: &RestsOn) -> Result<N
         None => Given::now(view, id, of)?.mark(),
     };
     let threads = was.threads.as_ref();
-    let seq = threads.map(|threads| revision_of(view, threads));
+    let seq = threads.map(|threads| threads_revision(view, threads));
     Ok(Now { given, seq })
 }
 

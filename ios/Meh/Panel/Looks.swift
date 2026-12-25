@@ -156,7 +156,7 @@ final class Looks {
         case .look(let asked):
             let now = asked.looking.now
             return ([look(now.number)] + now.onScreen.map(unfolded(at:))).allSatisfy {
-                $0.map { $0.view != nil || $0.trouble != nil || ($0.html == true && drawn == InHtml.name) } ?? false
+                $0.map { $0.view != nil || $0.trouble != nil || ($0.html == true && drawn == HtmlPageController.name) } ?? false
             }
         case .thing(let thread, let at): return drawn == at || thing(at, in: thread)?.trouble != nil
         case .screen, nil: return false

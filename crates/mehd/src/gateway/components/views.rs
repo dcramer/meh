@@ -39,6 +39,8 @@ const MOST_KNOWN: usize = 1024;
 const MOST_TRIED: usize = 32;
 const MOST_RECEIPTS: usize = 4096;
 const KEPT_FOR_MS: u64 = 60 * 60 * 1000;
+const MAX_ACTIONS: usize = 30;
+const ACTIONS_WINDOW_MS: u64 = 60 * 1000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Now {
@@ -165,6 +167,7 @@ pub struct State {
     receipts: BTreeMap<ClickId, Receipt>,
     watches: BTreeMap<(ThreadId, String), Weak<Watch>>,
     trials: BTreeMap<ThreadId, Trial>,
+    actions: BTreeMap<(String, ThreadId), VecDeque<u64>>,
     reads: u64,
     known: HashMap<String, Arc<RestsOn>>,
     oldest: VecDeque<String>,
@@ -200,6 +203,20 @@ pub fn trial(view: &View, thread: ThreadId) -> Option<Trial> {
     let trying = view.index().threads.get(&thread)?.summary.trying.as_ref()?;
     let is_it = (&trying.folder, trying.since) == (&its.folder, its.since);
     is_it.then(|| its.clone())
+}
+
+pub fn begins_action(view: &mut View, (extension, thread): (&str, ThreadId), now_ms: u64) -> bool {
+    let actions = &mut view.mine_mut::<State>().actions;
+    actions.retain(|_, times| {
+        times.retain(|at| at + ACTIONS_WINDOW_MS > now_ms);
+        !times.is_empty()
+    });
+    let times = actions.entry((extension.to_owned(), thread)).or_default();
+    let may_run = times.len() < MAX_ACTIONS;
+    if may_run {
+        times.push_back(now_ms);
+    }
+    may_run
 }
 
 pub fn begins_reading(view: &mut View) -> u64 {
@@ -356,6 +373,23 @@ mod tests {
                 assert!(view.mine::<State>().receipts.is_empty());
             });
         }
+    }
+
+    #[test]
+    fn an_extension_runs_thirty_actions_a_minute_in_one_place() {
+        let bench = Bench::new();
+        let [here, there] = [1, 2].map(ThreadId::made_at);
+        let runs = |extension: &str, thread, at_ms| {
+            let place = (extension, thread);
+            bench
+                .gateway
+                .with(|core| begins_action(&mut core.view(), place, at_ms))
+        };
+        assert!((0..30).all(|at| runs("graph", here, 1000 + at)));
+        assert!(!runs("graph", here, 60_999));
+        assert!(runs("graph", there, 60_999) && runs("own:toy", here, 60_999));
+        assert!(runs("graph", here, 61_000) && !runs("graph", here, 61_000));
+        assert!(runs("graph", here, 61_001));
     }
 
     #[test]

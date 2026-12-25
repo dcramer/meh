@@ -135,8 +135,7 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
         val margin = ReadingColumn.within(maxWidth).margin
         val column = Modifier.widthIn(max = 640.dp).padding(horizontal = margin - ReadingColumn.narrow.margin)
         LooksAt(
-            gateway, looking, pages, trail::looksInPage, trail::leave, back, trail::opensFromPage, column,
-            isSeen = !LocalCovered.current
+            gateway, looking, pages, trail::looksInPage, trail::leave, back, trail::opensFromPage, column
         ) { shown, on, _ ->
             val name = shown?.str("title").orEmpty()
             SettingsBar(name, back, shown?.str("subtitle").orEmpty(), showSidebar)
@@ -151,7 +150,7 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
 @Composable
 private fun LooksAt(
     gateway: Gateway, looking: Looking, pages: SaveableStateHolder, change: ((Looking) -> Looking) -> Unit,
-    leave: () -> Unit, back: (() -> Unit)?, open: (String) -> Unit, inside: Modifier = Modifier, isSeen: Boolean = true,
+    leave: () -> Unit, back: (() -> Unit)?, open: (String) -> Unit, inside: Modifier = Modifier,
     above: @Composable ColumnScope.(JSONObject?, OnPanel, (String) -> Unit) -> Unit
 ) {
     val focus = LocalFocusManager.current
@@ -171,7 +170,7 @@ private fun LooksAt(
     val goesOn = goesOnTo.isNotEmpty() && goesOnTo == step.asked
     LaunchedEffect(goesOn) { if (goesOn) change { it.goesOnTo(goesOnTo) } }
     question?.let { QuestionDialog(gateway, it) { question = null } }
-    AsksInHtml(gateway)
+    ConfirmsHtmlAction(gateway)
 
     pages.SaveableStateProvider(step.number) {
         fun looks(again: Boolean = false) = gateway.looksAt(looking, again)
@@ -199,15 +198,15 @@ private fun LooksAt(
             push = ::push,
             open = open
         )
-        LaunchedEffect(gateway.html.opens) {
-            val opens = gateway.html.opens?.takeIf { it.getInt("step") == step.number } ?: return@LaunchedEffect
-            gateway.html.opens = null
-            val at = Step.plain(opens.str("at"))
-            if (opens.bool("replace")) goes { it.picks(at) } else push(at)
+        LaunchedEffect(gateway.html.openStep) {
+            val openStep = gateway.html.openStep?.takeIf { it.getInt("step") == step.number } ?: return@LaunchedEffect
+            gateway.html.openStep = null
+            val at = Step.plain(openStep.str("at"))
+            if (openStep.bool("replace")) goes { it.picks(at) } else push(at)
         }
-        LaunchedEffect(gateway.html.goes) {
-            val thread = gateway.html.goes ?: return@LaunchedEffect
-            gateway.html.goes = null
+        LaunchedEffect(gateway.html.openThread) {
+            val thread = gateway.html.openThread ?: return@LaunchedEffect
+            gateway.html.openThread = null
             open(thread)
         }
         val wasHtml = remember { isHtml }
@@ -223,7 +222,7 @@ private fun LooksAt(
                 )
                 Box((if (isHtml) Modifier else inside).fillMaxWidth().graphicsLayer { alpha = opacity }) {
                     when {
-                        isHtml -> HtmlPage(gateway, isSeen)
+                        isHtml -> HtmlPage(gateway, isSeen = !LocalCovered.current)
                         trouble.isNotEmpty() -> {
                             Column {
                                 if (view != null) Box(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {

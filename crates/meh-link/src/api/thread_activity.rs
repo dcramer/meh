@@ -1,32 +1,32 @@
 use meh_proto::{
-    event::{FileChange, PlanItem, PrState, PrStatus, StepKind},
+    event::{self, FileChange, PrState, PrStatus, StepKind},
     id::ThreadId,
-    thread::{Did, Needs, Span, State},
+    thread::{Did, Needs, Span, Spent, State},
 };
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct Worked {
-    pub items: Vec<Work>,
+pub struct ThreadActivities {
+    pub items: Vec<ThreadActivity>,
     pub omitted: u32,
 }
 
-impl Worked {
-    pub const THREADS: usize = 100;
-    pub const PARTS: usize = 500;
-    pub const SPANS: usize = 1000;
-    pub const LARGEST: usize = 300 * 1024;
+impl ThreadActivities {
+    pub const MAX_THREADS: usize = 100;
+    pub const MAX_GROUPS: usize = 500;
+    pub const MAX_INTERVALS: usize = 1000;
+    pub const MAX_BYTES: usize = 300 * 1024;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct Work {
+pub struct ThreadActivity {
     #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub thread: ThreadId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional, type = "string"))]
-    pub below: Option<ThreadId>,
+    pub parent: Option<ThreadId>,
     pub title: String,
     pub state: State,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -37,7 +37,7 @@ pub struct Work {
     pub stopped: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "typescript", ts(optional, as = "Option<bool>"))]
-    pub away: bool,
+    pub offline: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub needs: Option<Needs>,
@@ -53,30 +53,28 @@ pub struct Work {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub problem: Option<String>,
-    pub waits: Vec<WaitsFor>,
+    pub waiting_on: Vec<WaitingOn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub until_ms: Option<u64>,
-    pub pull_requests: Vec<PullRequestOfWork>,
-    #[serde(default, skip_serializing_if = "is_none")]
-    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<u32>"))]
+    pub resumes_ms: Option<u64>,
+    pub pull_requests: Vec<PullRequestStatus>,
+    #[serde(default)]
     pub omitted_pull_requests: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub plan: Option<PlanSoFar>,
-    pub from_ms: u64,
+    pub plan: Option<PlanProgress>,
+    pub started_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub to_ms: Option<u64>,
-    pub spans: Vec<Span>,
-    pub parts: Vec<WorkedPart>,
-    #[serde(default, skip_serializing_if = "is_none")]
-    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<u32>"))]
-    pub omitted_parts: u32,
+    pub ended_ms: Option<u64>,
+    pub intervals: Vec<Interval>,
+    pub groups: Vec<ActivityGroup>,
+    #[serde(default)]
+    pub omitted_groups: u32,
 }
 
-impl Work {
-    pub const PULL_REQUESTS: usize = 5;
+impl ThreadActivity {
+    pub const MAX_PULL_REQUESTS: usize = 5;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,17 +86,17 @@ pub struct Question {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(tag = "for", rename_all = "snake_case")]
-pub enum WaitsFor {
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WaitingOn {
     Threads {
         #[cfg_attr(feature = "typescript", ts(type = "string[]"))]
         threads: Vec<ThreadId>,
     },
     Checks,
     Review,
-    Place,
-    Limit,
-    CutOff,
+    Queue,
+    UsageLimit,
+    Interruption,
     Other {
         text: String,
     },
@@ -106,78 +104,176 @@ pub enum WaitsFor {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct PullRequestOfWork {
+pub struct PullRequestStatus {
     pub number: u64,
     pub url: String,
     pub state: PrState,
-    pub status: PrStatus,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct PlanSoFar {
-    pub done: u32,
-    pub doing: u32,
-    pub of: u32,
+    pub status: MergeStatus,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
-pub enum PartIs {
-    Going,
+pub enum MergeStatus {
+    Conflicts,
+    ChecksFailed,
+    ChangesRequested,
+    Dequeued,
+    Draft,
+    ChecksRunning,
+    InReview,
+    Blocked,
+    Open,
+    AutoMerge,
+    Queued,
+    Ready,
+    Behind,
+    Merged,
+    Closed,
+}
+
+impl From<PrStatus> for MergeStatus {
+    fn from(status: PrStatus) -> Self {
+        match status {
+            PrStatus::Conflicts => Self::Conflicts,
+            PrStatus::ChecksFail => Self::ChecksFailed,
+            PrStatus::ChangesRequested => Self::ChangesRequested,
+            PrStatus::Dropped => Self::Dequeued,
+            PrStatus::Draft => Self::Draft,
+            PrStatus::ChecksRun => Self::ChecksRunning,
+            PrStatus::InReview => Self::InReview,
+            PrStatus::Blocked => Self::Blocked,
+            PrStatus::Open => Self::Open,
+            PrStatus::MergesItself => Self::AutoMerge,
+            PrStatus::Queued => Self::Queued,
+            PrStatus::Ready => Self::Ready,
+            PrStatus::Behind => Self::Behind,
+            PrStatus::Merged => Self::Merged,
+            PrStatus::Closed => Self::Closed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct PlanProgress {
+    pub done: u32,
+    pub in_progress: u32,
+    pub total: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct PlanItem {
+    pub text: String,
+    pub status: PlanStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Pending,
+    InProgress,
+    Done,
+}
+
+impl From<event::PlanStatus> for PlanStatus {
+    fn from(status: event::PlanStatus) -> Self {
+        match status {
+            event::PlanStatus::Pending => Self::Pending,
+            event::PlanStatus::Doing => Self::InProgress,
+            event::PlanStatus::Done => Self::Done,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Interval {
+    pub state: IntervalState,
+    pub started_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub ended_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum IntervalState {
+    Working,
+    Asking,
+}
+
+impl From<&Span> for Interval {
+    fn from(span: &Span) -> Self {
+        Self {
+            state: match span.is {
+                Spent::Working => IntervalState::Working,
+                Spent::Asking => IntervalState::Asking,
+            },
+            started_ms: span.from_ms,
+            ended_ms: span.to_ms,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Running,
     Done,
     Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct WorkedPart {
+pub struct ActivityGroup {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub title: Option<String>,
-    pub state: PartIs,
-    pub from_ms: u64,
+    pub state: RunState,
+    pub started_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub to_ms: Option<u64>,
-    pub did: Vec<DidSome>,
+    pub ended_ms: Option<u64>,
+    pub step_counts: Vec<StepCount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub now: Option<Doing>,
+    pub current_step: Option<StepSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub result: Option<String>,
     pub files: Vec<FileChange>,
-    #[serde(default, skip_serializing_if = "is_none")]
-    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<u32>"))]
+    #[serde(default)]
     pub omitted_files: u32,
-    #[serde(default, skip_serializing_if = "is_none")]
-    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<u32>"))]
+    #[serde(default)]
     pub omitted_steps: u32,
-    pub helpers: Vec<WorkedHelper>,
+    pub subagents: Vec<Subagent>,
 }
 
-impl WorkedPart {
-    pub const FILES: usize = 3;
+impl ActivityGroup {
+    pub const MAX_FILES: usize = 3;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct WorkedHelper {
+pub struct Subagent {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub title: Option<String>,
-    pub state: PartIs,
-    pub from_ms: u64,
+    pub state: RunState,
+    pub started_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub to_ms: Option<u64>,
+    pub ended_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub now: Option<Doing>,
+    pub current_step: Option<StepSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub result: Option<String>,
@@ -185,33 +281,77 @@ pub struct WorkedHelper {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct Doing {
+pub struct StepSummary {
     pub kind: StepKind,
-    pub what: String,
+    pub target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub about: Option<String>,
+    pub description: Option<String>,
+}
+
+impl From<&Did> for StepSummary {
+    fn from(step: &Did) -> Self {
+        Self {
+            kind: step.kind,
+            target: step.what.clone(),
+            description: step.about.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct DidSome {
+pub struct StepCount {
     pub kind: StepKind,
-    pub many: u32,
+    pub count: u32,
+    pub last: StepSummary,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct ActivityStep {
+    pub id: String,
+    pub kind: StepKind,
+    pub target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub last: Option<Doing>,
+    pub description: Option<String>,
+    pub started_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub ended_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<bool>"))]
+    pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub result: Option<String>,
+}
+
+impl From<&Did> for ActivityStep {
+    fn from(step: &Did) -> Self {
+        Self {
+            id: step.id.clone(),
+            kind: step.kind,
+            target: step.what.clone(),
+            description: step.about.clone(),
+            started_ms: step.from_ms,
+            ended_ms: step.to_ms,
+            failed: step.failed,
+            result: step.result.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct Details {
+pub struct ThreadDetails {
     #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub thread: ThreadId,
     pub plan: Vec<PlanItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub asked: Option<String>,
+    pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub answer: Option<String>,
@@ -221,64 +361,53 @@ pub struct Details {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub question: Option<Question>,
-    pub parts: Vec<PartDetails>,
-    #[serde(default, skip_serializing_if = "is_none")]
-    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<u32>"))]
-    pub omitted_parts: u32,
+    pub groups: Vec<ActivityGroupDetails>,
+    #[serde(default)]
+    pub omitted_groups: u32,
 }
 
-impl Details {
-    pub const LARGEST: usize = 100 * 1024;
+impl ThreadDetails {
+    pub const MAX_BYTES: usize = 100 * 1024;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct PartDetails {
+pub struct ActivityGroupDetails {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub asked: Option<String>,
-    pub state: PartIs,
-    pub from_ms: u64,
+    pub prompt: Option<String>,
+    pub state: RunState,
+    pub started_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub to_ms: Option<u64>,
-    pub steps: Vec<Did>,
-    #[serde(default, skip_serializing_if = "is_none")]
-    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<u32>"))]
+    pub ended_ms: Option<u64>,
+    pub steps: Vec<ActivityStep>,
+    #[serde(default)]
     pub omitted_steps: u32,
     pub files: Vec<FileChange>,
-    pub helpers: Vec<HelperDetails>,
+    pub subagents: Vec<SubagentDetails>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct HelperDetails {
+pub struct SubagentDetails {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub title: Option<String>,
-    pub state: PartIs,
-    pub from_ms: u64,
+    pub state: RunState,
+    pub started_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub to_ms: Option<u64>,
+    pub ended_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub result: Option<String>,
-    pub steps: Vec<Did>,
-    #[serde(default, skip_serializing_if = "is_none")]
-    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<u32>"))]
+    pub steps: Vec<ActivityStep>,
+    #[serde(default)]
     pub omitted_steps: u32,
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference"
-)]
-fn is_none(many: &u32) -> bool {
-    *many == 0
 }

@@ -440,7 +440,7 @@ final class Gateway {
     let lock = Lock()
     let awake = Awake()
     let looks = Looks()
-    let html = InHtml()
+    let html = HtmlPageController()
 
     @ObservationIgnored weak var livePicture: LivePicture?
     @ObservationIgnored let pages = NSMapTable<NSString, PageHost>.strongToWeakObjects()
@@ -835,9 +835,9 @@ final class Gateway {
         case "look": looks.hear(look: data)
         case "looks_are_old": looks.hear(old: said)
         case "clicking": looks.hear(clicking: said)
-        case "opens_in_html": html.hear(opens: said)
-        case "goes_from_html": html.hear(goes: said)
-        case "html_asks": html.hear(asks: said)
+        case "open_html_step": html.handle(openStep: said)
+        case "open_thread_from_html": html.handle(openThread: said)
+        case "confirm_html_action": html.handle(confirm: said)
         case "alert":
             guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }
             alerted?(
@@ -936,7 +936,7 @@ final class Gateway {
         signInSheet = nil
         panelOpen = nil
         looks.leavesItsGateway()
-        html.leavesItsGateway()
+        html.disconnect()
     }
 
     private static let decoder: JSONDecoder = {

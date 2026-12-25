@@ -12,8 +12,8 @@ use crate::{
     door::LettingIn,
     edge::Held,
     escape::Escape,
+    html_page::HtmlView,
     hub::{Hub, HubEvent, Status, hub},
-    in_html::InHtml,
     launching::Launching,
     look::{SLAB, look},
     motion::{News, pace},
@@ -210,7 +210,7 @@ pub struct Shell {
     pub letting_in: Option<LettingIn>,
     pub side: Side,
     pub in_projects: InProjects,
-    pub html: InHtml,
+    pub html: HtmlView,
     pub held: Option<WeakEntity<Held>>,
     pub setup: Option<Setup>,
     pub adding: Vec<Added>,
@@ -470,7 +470,7 @@ impl Shell {
             letting_in: None,
             side: Side::default(),
             in_projects: InProjects::default(),
-            html: InHtml::default(),
+            html: HtmlView::default(),
             held: None,
             setup: None,
             adding: vec![],
@@ -1856,7 +1856,7 @@ impl Render for Shell {
         self.holes.1.set(self.over.is_some() || self.away.get());
         self.region.set(None);
         self.places.next();
-        self.html_follows(window, cx);
+        self.sync_html_page(window, cx);
         for (_, bounds) in self.side.webs(cx).into_iter().chain(self.html.webs(cx)) {
             bounds.set(None);
         }

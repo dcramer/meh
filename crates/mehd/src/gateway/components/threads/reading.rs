@@ -97,9 +97,10 @@ pub async fn read_turn(gateway: Gateway, caller: Caller, asked: ReadTurn) -> Res
 }
 
 pub fn keeps_trail(step: &mut Step, thread: ThreadId, trail: &Trail) -> Result<()> {
-    store::put_trail(step.tx(), thread, trail)?;
-    let seq = trail.seq;
-    step.change(move |state: &mut State| state.trails.has(thread, seq));
+    if store::put_trail(step.tx(), thread, trail)? {
+        let seq = trail.seq;
+        step.change(move |state: &mut State| state.trails.saved(thread, seq));
+    }
     Ok(())
 }
 
@@ -111,7 +112,7 @@ pub fn drop_old_trails(step: &mut Step) -> Result<bool> {
         store::drop_trail(step.tx(), *thread)?;
     }
     let gone = old.clone();
-    step.change(move |state: &mut State| state.trails.are_gone(&gone));
+    step.change(move |state: &mut State| state.trails.removed(&gone));
     Ok(old.len() == TRAILS_DROPPED_AT_ONCE)
 }
 
