@@ -129,6 +129,7 @@ pub async fn comes_whole(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_releases::ReleaseError;
     use std::{os::unix::fs::PermissionsExt, task::Poll};
 
     #[tokio::test]
@@ -152,7 +153,7 @@ mod tests {
         fs::create_dir(&left_by_a_crash).unwrap();
         fs::write(left_by_a_crash.join("half"), "").unwrap();
         writes("one", Ok(())).await.unwrap();
-        writes("two", Err(InstallError::Unreadable))
+        writes("two", Err(ReleaseError::Unreadable.into()))
             .await
             .unwrap_err();
         assert_eq!(fs::read(its.join("program")).unwrap(), b"one");

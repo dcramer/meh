@@ -1,5 +1,6 @@
 use super::{connectors_skills, counting, follow, tidying};
 use crate::{
+    agent_releases::ReleaseSources,
     gateway::{
         Components, Core, Keep, Result, View, While,
         base::Tx,
@@ -10,7 +11,6 @@ use crate::{
         },
         shared::{account, flags, sign_ins, streams},
     },
-    install::Sources,
     internet::Internet,
     now_ms,
 };
@@ -20,7 +20,7 @@ use std::path::Path;
 pub struct From {
     pub internet: Internet,
     pub openai: OpenAi,
-    pub newest: Sources,
+    pub newest: ReleaseSources,
     pub apps: extensions::Apps,
     pub key: DeviceKey,
 }

@@ -1,34 +1,9 @@
-use meh_link::{release::Version, shared::is_newer_than};
-use meh_proto::{
-    extension::{AtGitHub, Download, version_of},
-    words::read_time,
-};
+use crate::agent_releases::release_policy::ReleasePolicy;
+use meh_proto::extension::{AtGitHub, Download, version_of};
 use serde_json::Value;
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
 
-const OLD_ENOUGH: Duration = Duration::from_secs(60 * 60);
-
-type Released = (String, BTreeMap<String, Download>);
-
-#[derive(Clone)]
-pub struct Rule {
-    pub most: Option<Version>,
-    pub known: Vec<Version>,
-    pub is_asked_for: bool,
-    pub now_ms: u64,
-}
-
-impl Rule {
-    pub fn takes(&self, version: &str, shipped: &str, published: Option<&str>) -> Option<Version> {
-        let oldest_ms = self.now_ms.saturating_sub(OLD_ENOUGH.as_millis() as u64);
-        let is_old_enough = read_time(published?)? <= oldest_ms;
-        let its: Version = version.parse().ok()?;
-        let is_held_back = self.most.is_some_and(|most| its > most);
-        let is_taken = self.known.contains(&its);
-        let is_due = is_old_enough || is_taken || self.is_asked_for;
-        (is_due && !is_held_back && is_newer_than(version, shipped)).then_some(its)
-    }
-}
+type GitHubRelease = (String, BTreeMap<String, Download>);
 
 fn downloads(
     github: &AtGitHub,
@@ -54,14 +29,14 @@ pub fn newest(
     github: &AtGitHub,
     shipped: &str,
     releases: &[Value],
-    rule: Rule,
-) -> Result<Released, String> {
+    policy: ReleasePolicy,
+) -> Result<GitHubRelease, String> {
     let all = releases.iter().filter_map(|release| {
         let is_finished = release["draft"] == false && release["prerelease"] == false;
         let version = version_of(release["tag_name"].as_str().filter(|_| is_finished)?)?;
         let its = match version == shipped {
             true => version.parse().ok()?,
-            false => rule.takes(version, shipped, release["published_at"].as_str())?,
+            false => policy.accepts(version, shipped, release["published_at"].as_str())?,
         };
         let get = downloads(github, version, release)?;
         let version = version.to_owned();

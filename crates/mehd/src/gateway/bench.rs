@@ -23,7 +23,7 @@ use super::{
     together::devices::finish_pairing,
 };
 use crate::{
-    install::{Sources, npm::Registry},
+    agent_releases::{ReleaseSources, npm_registry::NpmRegistry},
     internet::Internet,
     now_ms,
 };
@@ -199,11 +199,11 @@ impl Bench {
 
     pub(super) fn with_npm(at: &str) -> Self {
         let usual = Elsewhere::usual(Internet::nowhere());
-        let npm = Registry {
-            at: at.to_owned(),
-            ..Registry::default()
+        let npm = NpmRegistry {
+            url: at.to_owned(),
+            ..NpmRegistry::default()
         };
-        let agents = Sources {
+        let agents = ReleaseSources {
             npm,
             ..usual.agents
         };

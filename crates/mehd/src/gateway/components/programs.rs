@@ -1,9 +1,11 @@
 mod agents;
 mod commands;
 mod finding;
+mod github_release;
 mod requests;
 
 use crate::{
+    agent_releases::{ReleaseSources, release_policy::ReleasePolicy},
     gateway::{
         Gateway, Keep, Result, Step, View, While,
         base::{
@@ -12,7 +14,6 @@ use crate::{
             work::{Did, Every, Job, Next},
         },
     },
-    install::{Sources, published::Rule},
     log_error,
 };
 use finding::{From, Said};
@@ -56,13 +57,13 @@ pub struct Most {
 }
 
 pub struct State {
-    sources: Sources,
+    sources: ReleaseSources,
     agents: agents::Known,
     waiting: NewerCommands,
     most: Most,
 }
 
-pub fn load(tx: &Tx, sources: Sources) -> Result<State> {
+pub fn load(tx: &Tx, sources: ReleaseSources) -> Result<State> {
     Ok(State {
         sources,
         agents: agents::Known::load(tx)?,
@@ -123,13 +124,13 @@ impl Followed {
             return Ok(());
         }
         let state = step.mine::<State>();
-        let rule = Rule {
-            most: state.most.of(&self.program),
-            known: self.known(state, step.settings()),
-            is_asked_for,
+        let policy = ReleasePolicy {
+            max_version: state.most.of(&self.program),
+            accepted_versions: self.known(state, step.settings()),
+            is_requested: is_asked_for,
             now_ms: step.now_ms(),
         };
-        let newest = said.newest(&self.from, rule)?;
+        let newest = said.newest(&self.from, policy)?;
         match &self.program {
             Program::Agent(of) => agents::keeps(step, *of, &self.mark, newest),
             Program::Command { name, kept_as } => commands::keeps(step, name, kept_as, newest),

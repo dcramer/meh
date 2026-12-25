@@ -7,6 +7,7 @@ use super::{
     look,
 };
 use crate::{
+    agent_releases::{allowed_version, check_system, follows_npm_latest, oldest_supported},
     gateway::{
         Gateway, Result, Step, View,
         base::{
@@ -15,7 +16,6 @@ use crate::{
         },
         shared::{access::Caller, api::asks},
     },
-    install::{knows_system, oldest, on_offer, takes_npms_latest},
     native_agents::uses_adapter,
     now_ms,
 };
@@ -145,7 +145,7 @@ fn is_there_now(view: &View, of: Harness) -> NewestAgent {
     }
     let offered = |is: &str| {
         let is = is.parse().ok();
-        let version = is.and_then(|is| on_offer(of, is, most, oldest(of)).ok());
+        let version = is.and_then(|is| allowed_version(of, is, most, oldest_supported(of)).ok());
         version.as_ref().map(Version::to_string).unwrap_or_default()
     };
     let elsewhere = found.into_iter().flat_map(|its| &its.elsewhere);
@@ -356,17 +356,17 @@ async fn find_added(
     let is = newest.version.parse();
     let is = is.map_err(|()| NOT_KNOWN.to_owned())?;
     let sources = gateway.with(|core| core.view().mine::<State>().sources.clone());
-    let file = sources.file_at_npm(&says, is, system).await;
+    let file = sources.npm_file(&says, is, system).await;
     file.map_err(|error| error.to_string())
 }
 
 async fn find(gateway: &Gateway, asked: AskForAgent) -> std::result::Result<AgentFile, String> {
     let of = asked.harness;
-    knows_system(&asked.system).map_err(|error| error.to_string())?;
+    check_system(&asked.system).map_err(|error| error.to_string())?;
     if uses_adapter(of) {
         return find_added(gateway, &asked).await;
     }
-    let checked = match takes_npms_latest(of) {
+    let checked = match follows_npm_latest(of) {
         true => Some(check(gateway, of).await),
         false => None,
     };

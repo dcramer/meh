@@ -463,7 +463,7 @@ async fn antigravity_isnt_offered_while_its_held_back() {
     assert_eq!(shown(), "1.5.99");
     let mut worker = bench.worker(2, "0.200.0");
     assert_eq!(told(&mut worker), ["1.5.99"]);
-    let most = oldest(of);
+    let most = oldest_supported(of);
     hold_agents_back(&bench.gateway, [(of, most)].into());
     assert_eq!(shown(), "", "Google only has its newest");
     let mut orders = std::iter::from_fn(|| worker.try_recv().ok());

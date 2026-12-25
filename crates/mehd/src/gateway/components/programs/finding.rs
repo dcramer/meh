@@ -1,12 +1,11 @@
+use super::github_release;
 use crate::{
+    agent_releases::{
+        ReleaseSources, npm_registry::PackageVersions, release_policy::ReleasePolicy,
+    },
     gateway::shared::{
         github::GitHub,
         trouble::{Result, Trouble},
-    },
-    install::{
-        Sources,
-        npm::Lists,
-        published::{self, Rule},
     },
 };
 use meh_link::release::Version;
@@ -30,7 +29,7 @@ pub enum Said {
         is: Version,
         elsewhere: BTreeMap<String, Version>,
     },
-    Npm(Lists),
+    Npm(PackageVersions),
     GitHub(Vec<Value>),
 }
 
@@ -55,7 +54,7 @@ impl From {
 
     pub async fn asks(
         &self,
-        sources: &Sources,
+        sources: &ReleaseSources,
         github: &GitHub,
         systems: BTreeSet<System>,
     ) -> Result<Said> {
@@ -65,12 +64,12 @@ impl From {
                     let elsewhere = BTreeMap::new();
                     return Ok(Said::TheNewest { is, elsewhere });
                 }
-                let elsewhere = sources.elsewhere(*of, systems).await;
+                let elsewhere = sources.newest_per_system(*of, systems).await;
                 let is = sources.newest(*of).await.map_err(refused)?;
                 Ok(Said::TheNewest { is, elsewhere })
             }
             Self::Npm { npm, .. } => {
-                let lists = sources.npm.lists(&npm.packages()).await;
+                let lists = sources.npm.package_versions(&npm.packages()).await;
                 Ok(Said::Npm(lists.map_err(refused)?))
             }
             Self::GitHub { github: its, .. } => {
@@ -81,7 +80,7 @@ impl From {
 }
 
 impl Said {
-    pub fn newest(&self, from: &From, rule: Rule) -> Result<Option<Newest>> {
+    pub fn newest(&self, from: &From, policy: ReleasePolicy) -> Result<Option<Newest>> {
         match (self, from) {
             (Self::TheNewest { is, elsewhere }, _) => {
                 let elsewhere = elsewhere.iter();
@@ -93,14 +92,14 @@ impl Said {
                 }))
             }
             (Self::Npm(lists), From::Npm { npm, since }) => {
-                let newest = lists.newest(&npm.packages(), since, &rule);
+                let newest = lists.newest(&npm.packages(), since, &policy);
                 Ok(newest.map(|version| Newest {
                     version: version.to_string(),
                     ..Newest::default()
                 }))
             }
             (Self::GitHub(releases), From::GitHub { github, since }) => {
-                let newest = published::newest(github, since, releases, rule);
+                let newest = github_release::newest(github, since, releases, policy);
                 let (version, get) = newest.map_err(refused)?;
                 Ok(Some(Newest {
                     version,

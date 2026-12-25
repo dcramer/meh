@@ -32,7 +32,7 @@ ignores:
   - 'crates/meh-proto/src/{profile,profile/built_in}.rs'
   - 'crates/meh-client/src/harness.rs'
   - 'crates/mehd/src/gateway/store/from_changes.rs'
-  - 'crates/mehd/src/install/{google,sidecar}.rs'
+  - 'crates/mehd/src/{agent_releases/google,install/google,install/sidecar}.rs'
   - 'crates/meh-app/src/{logos,tips}.rs'
   - 'crates/meh-link/src/api/wire.rs'
   - 'crates/meh-client/src/page_types.rs'

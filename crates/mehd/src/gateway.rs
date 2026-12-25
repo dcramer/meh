@@ -27,7 +27,7 @@ pub use store::{STEPS, StoreError, delete_unfinished_copies, empty_secrets};
 pub use together::for_agents::enclosed;
 pub use transfer::IncomingTransfer;
 
-use crate::{aside::Aside, install::Sources, internet::Internet, now_ms};
+use crate::{agent_releases::ReleaseSources, aside::Aside, internet::Internet, now_ms};
 use base::{Board, Keep, Work, log, secrets::Secrets};
 use components::{agents::OpenAi, members};
 use links::Links;
@@ -166,7 +166,7 @@ struct Core {
 pub struct Elsewhere {
     pub openai: String,
     pub github: Places,
-    pub agents: Sources,
+    pub agents: ReleaseSources,
     pub internet: Internet,
     pub apps: Apps,
 }
@@ -176,7 +176,7 @@ impl Elsewhere {
         Self {
             openai: OpenAi::address(),
             github: Places::usual(),
-            agents: Sources::default(),
+            agents: ReleaseSources::default(),
             internet,
             apps: Apps::built_in(),
         }

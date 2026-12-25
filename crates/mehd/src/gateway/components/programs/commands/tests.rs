@@ -1,10 +1,10 @@
 use super::{
-    super::{Most, hold_back, look},
+    super::{Most, github_release, hold_back, look},
     *,
 };
 use crate::{
+    agent_releases::release_policy::ReleasePolicy,
     gateway::{Gateway, Keep, While, bench::Bench},
-    install::published::{Rule, newest},
     now_ms,
 };
 use axum::{Json, Router, routing::get};
@@ -70,13 +70,18 @@ fn finds_at_most(
     releases: &[Value],
     most: Option<Version>,
 ) -> std::result::Result<NewerCommand, String> {
-    let rule = Rule {
-        most,
-        known: vec![],
-        is_asked_for: false,
+    let policy = ReleasePolicy {
+        max_version: most,
+        accepted_versions: vec![],
+        is_requested: false,
         now_ms: published_ms() + HOUR,
     };
-    let newest = newest(command.github().unwrap(), command.version(), releases, rule);
+    let newest = github_release::newest(
+        command.github().unwrap(),
+        command.version(),
+        releases,
+        policy,
+    );
     newest.map(|(version, get)| NewerCommand { version, get })
 }
 
@@ -163,14 +168,15 @@ fn the_newest_that_is_finished_whole_and_an_hour_old_is_followed() {
 fn a_new_one_that_was_taken_stays_but_opens_the_door_for_no_other() {
     let gh = gh();
     let finds = |known: &[&str], versions: &[&str]| {
-        let rule = Rule {
-            most: None,
-            known: known.iter().map(|its| its.parse().unwrap()).collect(),
-            is_asked_for: false,
+        let policy = ReleasePolicy {
+            max_version: None,
+            accepted_versions: known.iter().map(|its| its.parse().unwrap()).collect(),
+            is_requested: false,
             now_ms: published_ms(),
         };
         let releases: Vec<_> = versions.iter().map(|its| release(&gh, its)).collect();
-        newest(gh.github().unwrap(), gh.version(), &releases, rule).map(|its| its.0)
+        github_release::newest(gh.github().unwrap(), gh.version(), &releases, policy)
+            .map(|its| its.0)
     };
     let taken = finds(&["2.901.0"], &["2.900.0", "2.901.0", "2.902.0"]);
     assert_eq!(taken.as_deref(), Ok("2.901.0"));

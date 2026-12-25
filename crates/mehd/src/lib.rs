@@ -1,4 +1,5 @@
 pub mod adapter;
+pub mod agent_releases;
 mod announcing;
 mod arriving;
 mod aside;

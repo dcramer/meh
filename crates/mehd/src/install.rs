@@ -1,12 +1,16 @@
 pub(crate) mod agent_versions;
 pub(crate) mod folders;
 mod google;
-pub(crate) mod npm;
-pub(crate) mod published;
+mod npm_packages;
 mod sidecar;
 
 use crate::{
     adapter::{Reply, agents::Programs},
+    agent_releases::{
+        NODE_VERSION, ReleaseError, current_system, declared_program, follows_npm_latest,
+        npm_registry::{NpmError, NpmRegistry},
+        oldest_supported,
+    },
     harness::{Source, on_device},
     home::Home,
     log_error,
@@ -18,7 +22,6 @@ use crate::{
     update::rollback,
 };
 use folders::{InUse, NothingComes, Turns, comes_whole, is_coming};
-use google::{Downloads, GoogleError};
 pub use meh_harness::Program;
 use meh_harness::Setup;
 use meh_link::{
@@ -30,11 +33,11 @@ use meh_link::{
     shared::is_newer_than,
 };
 use meh_proto::{
-    extension::{Agent, AtNpm, Installed, NpmPackage},
+    extension::{AtNpm, Installed, NpmPackage},
     profile::Harness,
     system::System,
 };
-use npm::{Npm, NpmError, Registry};
+use npm_packages::NpmInstaller;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -52,23 +55,14 @@ const UNPACKS_WITHIN: Duration = Duration::from_mins(10);
 const PROGRAM: &str = "program";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-const NODE: &str = include_str!("../../../.node-version").trim_ascii();
 const NODE_SUMS: &str = include_str!("../../../agents/node.sums");
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
-    #[error("meh has no agents for {0}")]
-    System(String),
+    #[error(transparent)]
+    Release(#[from] ReleaseError),
     #[error(transparent)]
     Fetch(#[from] FetchError),
-    #[error(transparent)]
-    Npm(#[from] NpmError),
-    #[error(transparent)]
-    Google(#[from] GoogleError),
-    #[error("the newest one there is, {0}, is too old")]
-    NothingNewer(Version),
-    #[error("the newest one doesn't work with meh yet")]
-    Held,
     #[error("{0} doesn't start on this device")]
     Broken(String),
     #[error("MEH_AGENTS decides which one runs on this device")]
@@ -77,8 +71,6 @@ pub enum InstallError {
     NotGiven,
     #[error("MEH_AGENTS points at {has}, and meh needs {needs}")]
     GivenTooOld { has: Version, needs: Version },
-    #[error("the gateway didn't say which one to get")]
-    Unreadable,
     #[error("that isn't the program its extension says")]
     AnotherOne,
     #[error("this meh can't install programs")]
@@ -89,64 +81,41 @@ pub enum InstallError {
     Io(#[from] io::Error),
 }
 
+impl From<NpmError> for InstallError {
+    fn from(error: NpmError) -> Self {
+        Self::Release(error.into())
+    }
+}
+
 type Result<T> = std::result::Result<T, InstallError>;
-
-fn system() -> Result<&'static str> {
-    let unknown = || format!("{} on {}", std::env::consts::OS, std::env::consts::ARCH);
-    System::HERE
-        .map(System::name)
-        .ok_or_else(|| InstallError::System(unknown()))
-}
-
-fn says_itself(of: Harness) -> Option<&'static Installed> {
-    Agent::built_in(of)?.program.as_ref()
-}
-
-pub fn takes_npms_latest(of: Harness) -> bool {
-    says_itself(of).is_some()
-}
-
-pub fn knows_system(system: &str) -> Result<()> {
-    System::named(system)
-        .map(drop)
-        .ok_or_else(|| InstallError::System(system.to_owned()))
-}
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn node_name() -> String {
-    format!("node-{NODE}")
+    format!("node-{NODE_VERSION}")
 }
 
 fn node_for(system: &str) -> Option<(String, &'static str)> {
-    let archive = format!("node-v{NODE}-{system}.tar.gz");
+    let archive = format!("node-v{NODE_VERSION}-{system}.tar.gz");
     let mut sums = NODE_SUMS.lines().filter_map(|line| line.split_once("  "));
     let (sum, _) = sums.find(|(_, name)| *name == archive)?;
     Some((archive, sum))
-}
-
-pub fn oldest(of: Harness) -> Version {
-    let said = || says_itself(of)?.since.parse().ok();
-    match on_device(of).source() {
-        Source::Google { oldest } => oldest,
-        Source::ItsExtension => said().unwrap_or(Version::new(0, 0, 0)),
-    }
 }
 
 fn program_in(of: Harness, folder: &Path) -> Option<PathBuf> {
     match on_device(of).source() {
         Source::Google { .. } => google::program(folder),
         Source::ItsExtension => {
-            let named = program_named_in(folder).filter(|_| !npm::lacks_its_node(folder));
+            let named = program_named_in(folder).filter(|_| !npm_packages::lacks_node(folder));
             named.or_else(|| program_in_a_package(of, folder))
         }
     }
 }
 
 fn program_in_a_package(of: Harness, folder: &Path) -> Option<PathBuf> {
-    let file = says_itself(of)?.npm.as_ref()?.file(System::HERE?)?;
+    let file = declared_program(of)?.npm.as_ref()?.file(System::HERE?)?;
     let program = folder.join(file);
     program.is_file().then_some(program)
 }
@@ -155,92 +124,6 @@ pub fn program_named_in(folder: &Path) -> Option<PathBuf> {
     let named = std::fs::read_to_string(folder.join(PROGRAM)).ok()?;
     let program = folder.join(named.trim());
     program.is_file().then_some(program)
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Sources {
-    pub npm: Registry,
-    pub google: Downloads,
-}
-
-pub fn on_offer(
-    of: Harness,
-    newest: Version,
-    most: Option<Version>,
-    oldest: Version,
-) -> Result<Version> {
-    let most = most.filter(|most| *most >= oldest).unwrap_or(newest);
-    if newest > most && !takes_npms_latest(of) {
-        return Err(InstallError::Held);
-    }
-    let version = newest.min(most);
-    match version < oldest {
-        true => Err(InstallError::NothingNewer(version)),
-        false => Ok(version),
-    }
-}
-
-impl Sources {
-    pub async fn newest(&self, of: Harness) -> Result<Version> {
-        let system = system()?;
-        if let Source::Google { .. } = on_device(of).source() {
-            return Ok(self.google.newest(system).await?);
-        }
-        let npm = says_itself(of).and_then(|its| its.npm.as_ref());
-        let all = npm.ok_or(InstallError::Unreadable)?.packages();
-        let newest = self.npm.newest(&all).await?;
-        newest.ok_or(InstallError::Unreadable)
-    }
-
-    pub async fn elsewhere(
-        &self,
-        of: Harness,
-        systems: BTreeSet<System>,
-    ) -> BTreeMap<String, Version> {
-        let mut found = BTreeMap::new();
-        if takes_npms_latest(of) {
-            return found;
-        }
-        for system in systems.into_iter().map(System::name) {
-            if let Some(version) = log_error(
-                "couldn't look for an agent for another system",
-                self.google.newest(system).await,
-            ) {
-                found.insert(system.to_owned(), version);
-            }
-        }
-        found
-    }
-
-    pub async fn file(
-        &self,
-        asked: &AskForAgent,
-        newest: Option<Version>,
-        most: Option<Version>,
-    ) -> Result<AgentFile> {
-        let (of, system) = (asked.harness, asked.system.as_str());
-        let oldest = asked.oldest.parse().unwrap_or_else(|()| oldest(of));
-        if let Source::Google { .. } = on_device(of).source() {
-            let (version, file) = self.google.file(system).await?;
-            on_offer(of, version, most, oldest)?;
-            return Ok(file);
-        }
-        let its = says_itself(of).ok_or(InstallError::Unreadable)?;
-        let version = on_offer(of, newest.ok_or(InstallError::Unreadable)?, most, oldest)?;
-        self.file_at_npm(its, version, system).await
-    }
-
-    pub async fn file_at_npm(
-        &self,
-        its: &Installed,
-        version: Version,
-        system: &str,
-    ) -> Result<AgentFile> {
-        let npm = its.npm.as_ref().ok_or(InstallError::Unreadable)?;
-        let package = System::named(system).and_then(|on| npm.package(on));
-        let package = package.ok_or_else(|| InstallError::System(system.to_owned()))?;
-        Ok(self.npm.file(&package, version).await?)
-    }
 }
 
 pub type Asks = Box<dyn Fn(AskForAgent) -> Reply<'static, AgentFile> + Send + Sync>;
@@ -289,7 +172,7 @@ pub struct Installer {
     all: PathBuf,
     node: PathBuf,
     given: bool,
-    npm: Registry,
+    npm: NpmRegistry,
     asks: OnceLock<Asks>,
     now: watch::Sender<Agents>,
     in_use: Arc<InUse>,
@@ -319,7 +202,7 @@ impl Installer {
             all,
             node,
             given: false,
-            npm: Registry::default(),
+            npm: NpmRegistry::default(),
             asks: OnceLock::new(),
             now: watch::Sender::default(),
             in_use: Arc::default(),
@@ -351,16 +234,16 @@ impl Installer {
     async fn ask(&self, of: Harness) -> Result<(Version, AgentFile)> {
         let asked = AskForAgent {
             harness: of,
-            system: system()?.to_owned(),
-            oldest: self.oldest(of).to_string(),
+            system: current_system()?.to_owned(),
+            oldest: self.oldest_supported(of).to_string(),
         };
         let asks = self.asks.get();
         let asks = asks.ok_or_else(|| InstallError::Failed(NO_GATEWAY.to_owned()))?;
         let file = asks(asked).await.map_err(InstallError::Failed)?;
         let version = file.version.parse();
-        let version = version.map_err(|()| InstallError::Unreadable)?;
-        if version < self.oldest(of) {
-            return Err(InstallError::NothingNewer(version));
+        let version = version.map_err(|()| ReleaseError::Unreadable)?;
+        if version < self.oldest_supported(of) {
+            return Err(ReleaseError::NothingNewer(version).into());
         }
         Ok((version, file))
     }
@@ -451,17 +334,19 @@ impl Installer {
     }
 
     fn is_too_old(&self, of: Harness, program: &Program) -> Option<Version> {
-        program.version.filter(|own| *own < self.oldest(of))
+        program
+            .version
+            .filter(|own| *own < self.oldest_supported(of))
     }
 
     fn too_old(&self, of: Harness) -> Option<Version> {
         self.is_too_old(of, &self.own(of)?)
     }
 
-    fn oldest(&self, of: Harness) -> Version {
+    fn oldest_supported(&self, of: Harness) -> Version {
         let said = self.said.lock().unwrap();
         let its = said.get(&of).and_then(|its| its.since.parse().ok());
-        its.unwrap_or_else(|| oldest(of))
+        its.unwrap_or_else(|| oldest_supported(of))
     }
 
     pub fn takes_programs(&self, said: BTreeMap<Harness, Installed>) {
@@ -594,7 +479,7 @@ impl Installer {
 
     fn most(&self, of: Harness) -> Option<Version> {
         let most = self.most.lock().unwrap().get(&of).copied();
-        most.filter(|most| *most >= self.oldest(of))
+        most.filter(|most| *most >= self.oldest_supported(of))
     }
 
     pub fn expect(&self, wanted: &BTreeSet<Harness>) {
@@ -634,7 +519,7 @@ impl Installer {
     }
 
     fn what_the_folder_lacks(&self, of: Harness) -> InstallError {
-        let needs = self.oldest(of);
+        let needs = self.oldest_supported(of);
         self.too_old(of)
             .map_or(InstallError::NotGiven, |has| InstallError::GivenTooOld {
                 has,
@@ -663,13 +548,13 @@ impl Installer {
             .await?;
         match self.changes_over(of).await? {
             true => Ok(()),
-            false => Err(InstallError::Held),
+            false => Err(ReleaseError::Held.into()),
         }
     }
 
     async fn changes_over(&self, of: Harness) -> Result<bool> {
         let waiting = self.may_change_over_to(of);
-        let waiting = waiting.filter(|(version, _)| *version >= self.oldest(of));
+        let waiting = waiting.filter(|(version, _)| *version >= self.oldest_supported(of));
         let Some((version, next)) = waiting else {
             return Ok(false);
         };
@@ -727,15 +612,15 @@ impl Installer {
         folder: &Path,
     ) -> Result<()> {
         let said = self.said.lock().unwrap().get(&of).cloned();
-        let said = said.as_ref().or_else(|| says_itself(of));
+        let said = said.as_ref().or_else(|| declared_program(of));
         let comes = match on_device(of).source() {
             Source::Google { .. } => Comes::Packed {
                 folders_around_it: 0,
                 program: None,
             },
             Source::ItsExtension => {
-                let said = said.ok_or(InstallError::Unreadable)?;
-                comes_from(said, &self.npm, version, file, takes_npms_latest(of))?
+                let said = said.ok_or(ReleaseError::Unreadable)?;
+                comes_from(said, &self.npm, version, file, follows_npm_latest(of))?
             }
         };
         self.takes_out(comes, version, file, folder).await
@@ -759,12 +644,12 @@ impl Installer {
                 program
             }
             Comes::WithAllItNeeds(package) => {
-                let npm = Npm {
+                let npm = NpmInstaller {
                     node: self.need_node().await?,
                     folder,
                     registry: &self.npm,
                 };
-                Some(npm.installs(&package, version, &file.sum).await?)
+                Some(npm.install(&package, version, &file.sum).await?)
             }
         };
         if let Some(program) = program {
@@ -780,7 +665,7 @@ impl Installer {
         folder: &Path,
     ) -> Result<()> {
         let _nothing_goes = self.turns.any().await;
-        let version = version.parse().map_err(|()| InstallError::Unreadable)?;
+        let version = version.parse().map_err(|()| ReleaseError::Unreadable)?;
         let (package, comes) = how_it_comes(npm)?;
         let file = self.npm.file(&package, version).await?;
         self.takes_out(comes, version, &file, folder).await?;
@@ -790,15 +675,15 @@ impl Installer {
     }
 
     pub async fn renews_node_of_a_command(self: &Arc<Self>, folder: &Path) -> Result<()> {
-        if npm::has_node_in(folder, &self.node).await {
+        if npm_packages::has_current_node(folder, &self.node).await {
             return Ok(());
         }
-        if npm::lacks_its_node(folder) {
+        if npm_packages::lacks_node(folder) {
             let _nothing_goes = self.turns.any().await;
-            return npm::renews_node_in(folder, self.need_node().await?).await;
+            return npm_packages::update_node(folder, self.need_node().await?).await;
         }
         if self.node.is_file() {
-            let renewed = npm::renews_node_in(folder, &self.node).await;
+            let renewed = npm_packages::update_node(folder, &self.node).await;
             log_error("couldn't renew the Node of a command", renewed);
             return Ok(());
         }
@@ -831,7 +716,7 @@ impl Installer {
     async fn renews_node_beside_agents(&self) -> Result<()> {
         for copy in std::fs::read_dir(&self.all)?.flatten() {
             if !is_coming(&copy.path()) {
-                let renewed = npm::renews_node_in(&copy.path(), &self.node).await;
+                let renewed = npm_packages::update_node(&copy.path(), &self.node).await;
                 log_error("couldn't renew the Node of an agent", renewed);
             }
         }
@@ -863,7 +748,7 @@ impl Installer {
     ) -> Result<()> {
         let _turn = self.turns.one(of).await;
         let has = self.newest_copy(of).map(|(version, _)| version);
-        let Some(has) = has.filter(|has| !self.given && *has >= self.oldest(of)) else {
+        let Some(has) = has.filter(|has| !self.given && *has >= self.oldest_supported(of)) else {
             return Ok(());
         };
         let updating = self.updating(of);
@@ -989,7 +874,7 @@ enum Comes {
 
 fn comes_from(
     said: &Installed,
-    registry: &Registry,
+    registry: &NpmRegistry,
     version: Version,
     file: &AgentFile,
     is_any_version: bool,
@@ -999,15 +884,15 @@ fn comes_from(
     if !(is_said || is_newer || is_any_version) {
         return Err(InstallError::AnotherOne);
     }
-    let npm = said.npm.as_ref().ok_or(InstallError::Unreadable)?;
+    let npm = said.npm.as_ref().ok_or(ReleaseError::Unreadable)?;
     let (package, comes) = how_it_comes(npm)?;
-    registry.made(&package, version, file)?;
+    registry.verify_file(&package, version, file)?;
     Ok(comes)
 }
 
 fn how_it_comes(npm: &AtNpm) -> Result<(NpmPackage, Comes)> {
-    let system = system()?;
-    let unknown = || InstallError::System(system.to_owned());
+    let system = current_system()?;
+    let unknown = || ReleaseError::System(system.to_owned());
     let here = System::HERE.ok_or_else(unknown)?;
     let package = npm.package(here).ok_or_else(unknown)?;
     let comes = match npm.file(here) {
@@ -1051,10 +936,10 @@ fn given(folder: &Path, of: Harness) -> Option<Program> {
 }
 
 async fn unpack_node(node: &Path) -> Result<()> {
-    let system = system()?;
-    let (name, sum) = node_for(system).ok_or_else(|| InstallError::System(system.to_owned()))?;
+    let system = current_system()?;
+    let (name, sum) = node_for(system).ok_or_else(|| ReleaseError::System(system.to_owned()))?;
     let archive = node.join("node.tar.gz");
-    let url = format!("https://nodejs.org/dist/v{NODE}/{name}");
+    let url = format!("https://nodejs.org/dist/v{NODE_VERSION}/{name}");
     download(&url, sum, &archive).await?;
     unpack(&archive, node, 1, "unpacking Node").await?;
     let _ = tokio::fs::remove_dir_all(node.join("include")).await;
@@ -1091,6 +976,11 @@ async fn finish(command: Command, doing: &str, reason: fn(&str) -> Option<&str>)
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::agent_releases::{
+        ReleaseSources,
+        google::{GoogleManifests, platform_name},
+        npm_registry,
+    };
     use crate::gateway::github::Places;
     use aws_lc_rs::digest;
     use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
@@ -1158,11 +1048,11 @@ pub(crate) mod tests {
             list.map(Json).ok_or(StatusCode::NOT_FOUND)
         }
 
-        fn registry(&self) -> Registry {
-            Registry {
-                at: self.at.clone(),
+        fn registry(&self) -> NpmRegistry {
+            NpmRegistry {
+                url: self.at.clone(),
                 key: self.key.public(),
-                retired: String::new(),
+                retired_key: String::new(),
             }
         }
 
@@ -1230,11 +1120,11 @@ pub(crate) mod tests {
             self.asked.lock().unwrap().clone()
         }
 
-        pub fn sources(&self) -> Sources {
-            Sources {
+        pub fn sources(&self) -> ReleaseSources {
+            ReleaseSources {
                 npm: self.registry(),
-                google: Downloads {
-                    at: self.at.clone(),
+                google: GoogleManifests {
+                    url: self.at.clone(),
                 },
             }
         }
@@ -1246,7 +1136,7 @@ pub(crate) mod tests {
             if let Some(all) = npm.lists.lock().unwrap().get(&name) {
                 return Json(all.clone());
             }
-            let lags_on = npm.lags_on.lock().unwrap().map(google::platform);
+            let lags_on = npm.lags_on.lock().unwrap().map(platform_name);
             let lags = lags_on.is_some_and(|its| name == format!("{its}.json"));
             let version = if lags { "1.5.98" } else { GOOGLES };
             npm.asked.lock().unwrap().push(name);
@@ -1275,7 +1165,7 @@ pub(crate) mod tests {
     }
 
     pub fn where_codex_is() -> &'static Path {
-        let its = says_itself(CODEX).unwrap().npm.as_ref().unwrap();
+        let its = declared_program(CODEX).unwrap().npm.as_ref().unwrap();
         let file = its.file(System::HERE.unwrap()).unwrap();
         Path::new(file).parent().unwrap()
     }
@@ -1394,11 +1284,11 @@ pub(crate) mod tests {
             installer
         }
 
-        fn registry(&self) -> Registry {
-            Registry {
-                at: self.at.clone(),
+        fn registry(&self) -> NpmRegistry {
+            NpmRegistry {
+                url: self.at.clone(),
                 key: self.keys[0].public(),
-                retired: self.keys[1].public(),
+                retired_key: self.keys[1].public(),
             }
         }
 
@@ -1434,9 +1324,9 @@ pub(crate) mod tests {
             let hash = digest::digest(&digest::SHA512, &Self::archive(name, version));
             let integrity = format!("sha512-{}", STANDARD.encode(hash));
             let (key, keyid) = match its.by {
-                SignedBy::Npm => (0, npm::KEY_NAME),
-                SignedBy::NpmLongAgo => (1, npm::RETIRED_NAME),
-                SignedBy::SomebodyElse => (2, npm::KEY_NAME),
+                SignedBy::Npm => (0, npm_registry::KEY_ID),
+                SignedBy::NpmLongAgo => (1, npm_registry::RETIRED_KEY_ID),
+                SignedBy::SomebodyElse => (2, npm_registry::KEY_ID),
             };
             let signature = self.keys[key].sign(format!("{name}@{version}:{integrity}"));
             json!({"name": name, "version": version, "dependencies": Self::needs(name), "dist": {
@@ -1526,10 +1416,10 @@ pub(crate) mod tests {
             installer.asks(Box::new(move |asked| {
                 let (npm, version) = (sources.clone(), *gets.lock().unwrap());
                 Box::pin(async move {
-                    let google = Downloads::default();
-                    let sources = Sources { npm, google };
+                    let google = GoogleManifests::default();
+                    let sources = ReleaseSources { npm, google };
                     let its = acme_from_npm("1.2.0");
-                    let file = sources.file_at_npm(&its, version, &asked.system).await;
+                    let file = sources.npm_file(&its, version, &asked.system).await;
                     file.map_err(|error| error.to_string())
                 })
             }));
@@ -1558,7 +1448,7 @@ pub(crate) mod tests {
     async fn an_agent_from_an_extension_comes_from_npm_with_all_it_needs() {
         let (acme, of) = (Acme::new().await, Acme::of());
         let nobody_said = acme.has().await.unwrap_err();
-        assert_eq!(nobody_said, InstallError::Unreadable.to_string());
+        assert_eq!(nobody_said, ReleaseError::Unreadable.to_string());
 
         acme.is_described("1.2.0");
         let said = acme.has().await.unwrap();
@@ -1630,7 +1520,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn one_from_npm_is_the_package_its_extension_names() {
         let npm = Npm::start().await;
-        let system = system().unwrap();
+        let system = current_system().unwrap();
         let said = |package: &str| -> Installed {
             let named = format!("{package}-${{SYSTEM}}");
             let its = json!({"npm": named, "since": "0.200.0", "file": "bin/acme"});
@@ -1640,7 +1530,7 @@ pub(crate) mod tests {
         let next_major = Version::new(1, 0, 0);
         let mut files = vec![];
         for version in [NEW, NEWER, next_major] {
-            let file = npm.sources().file_at_npm(&its, version, system).await;
+            let file = npm.sources().npm_file(&its, version, system).await;
             files.push(file.unwrap());
         }
         let takes = |its: &Installed, file: &AgentFile, is_any_version: bool| {
@@ -1674,8 +1564,8 @@ pub(crate) mod tests {
                 let its = its.clone();
                 Box::pin(async move {
                     let version = its.since.parse().unwrap();
-                    let sources = Sources::default();
-                    let file = sources.file_at_npm(&its, version, &asked.system).await;
+                    let sources = ReleaseSources::default();
+                    let file = sources.npm_file(&its, version, &asked.system).await;
                     file.map_err(|error| error.to_string())
                 })
             }));
@@ -1887,7 +1777,7 @@ pub(crate) mod tests {
     async fn antigravity_can_only_wait_for_a_newer_one() {
         let bench = Bench::new().await;
         let of = Harness::Antigravity;
-        let most = BTreeMap::from([(of, oldest(of))]);
+        let most = BTreeMap::from([(of, oldest_supported(of))]);
         bench.hold(most.clone());
         let held = bench.installer.need(of).await.unwrap_err();
         assert_eq!(held.to_string(), "the newest one doesn't work with meh yet");

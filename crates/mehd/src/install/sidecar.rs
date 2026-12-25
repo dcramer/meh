@@ -1,8 +1,8 @@
-use super::{
-    NODE, Result, hex,
-    npm::{Npm, Registry},
+use super::{Result, hex, npm_packages::NpmInstaller};
+use crate::{
+    agent_releases::{NODE_VERSION, npm_registry::NpmRegistry},
+    harness::on_device,
 };
-use crate::harness::on_device;
 use meh_proto::profile::Harness;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -38,7 +38,7 @@ fn packages() -> (String, String) {
 pub fn name() -> String {
     let (package, lock) = packages();
     let mut hash = Sha256::new();
-    for part in [NODE, &package, &lock, SIDECAR] {
+    for part in [NODE_VERSION, &package, &lock, SIDECAR] {
         hash.update(part);
         hash.update([0]);
     }
@@ -54,14 +54,14 @@ pub async fn install(folder: &Path, node: &Path) -> Result<()> {
     ] {
         tokio::fs::write(folder.join(name), text).await?;
     }
-    let npm = Npm {
+    let npm = NpmInstaller {
         node,
         folder,
-        registry: &Registry::default(),
+        registry: &NpmRegistry::default(),
     };
-    npm.runs(&["ci", "--omit=optional"], "installing its packages")
+    npm.run(&["ci", "--omit=optional"], "installing its packages")
         .await?;
-    npm.forgets_what_it_fetched().await
+    npm.clear_cache().await
 }
 
 #[cfg(test)]
