@@ -208,22 +208,28 @@ struct AttachButton: View {
 }
 
 extension Gateway {
+    private static let mostFailuresTold = 3
+
     func attach<One: Sendable>(
         _ picked: [One], to draft: String, _ read: @escaping @Sendable (One) async throws -> Brought?
     ) {
         Task {
-            do {
-                try await arrives(in: draft) { set in
-                    for one in picked {
+            await arrives(in: draft) { set in
+                var failures: [String] = []
+                for one in picked {
+                    let failure: String
+                    do {
                         if let file = try await Task.detached(operation: { try await read(one) }).value {
                             try await attach(file, to: draft, of: set)
-                        } else {
-                            trouble = "Couldn't read that attachment."
+                            continue
                         }
+                        failure = "Couldn't read that attachment."
+                    } catch {
+                        failure = error.localizedDescription
                     }
+                    if !failures.contains(failure) { failures.append(failure) }
+                    trouble = failures.suffix(Self.mostFailuresTold).joined(separator: "\n")
                 }
-            } catch {
-                trouble = error.localizedDescription
             }
         }
     }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val mostBytes = 20 * 1024 * 1024
+private const val mostFailuresTold = 3
 
 private fun small(source: ImageDecoder.Source, side: Int): Bitmap {
     return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -97,19 +98,19 @@ private fun ContentResolver.attachment(uri: Uri, media: Boolean, cache: File): B
 
 private fun Gateway.attach(draft: String, uris: List<Uri>, pictures: Boolean) {
     scope.launch {
-        try {
-            arrives(draft) { set ->
-                for (uri in uris) {
-                    val brought = withContext(Dispatchers.IO) {
-                        context.contentResolver.attachment(uri, pictures, context.cacheDir)
-                    }
-                    attach(draft, brought.name, brought.file, set)
+        val failures = linkedSetOf<String>()
+        arrives(draft) { set ->
+            for (uri in uris) try {
+                val brought = withContext(Dispatchers.IO) {
+                    context.contentResolver.attachment(uri, pictures, context.cacheDir)
                 }
+                attach(draft, brought.name, brought.file, set)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                failures += error.message?.takeIf { it.startsWith("Couldn't") } ?: "Couldn't read that file."
+                trouble = failures.toList().takeLast(mostFailuresTold).joinToString("\n")
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            trouble = error.message?.takeIf { it.startsWith("Couldn't") } ?: "Couldn't read that file."
         }
     }
 }
