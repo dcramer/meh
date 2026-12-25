@@ -903,6 +903,13 @@ test("a line of an earlier turn stays as it was once another has the pull reques
   assert.deepEqual(turns.all.map((turn) => [turn.pr?.status, turn.passedPrOn]), [["draft", true], ["checks_fail", false]]);
 });
 
+test("a turn with nothing for you leaves the card where you can see it", () => {
+  const turns = turnsOf(...edited("1"), news("Opened #1."), news("The check passed."), started, { kind: "pr_changed", pr: { ...pr, status: "ready" }, note: "" }, said("m2"), hadNothing);
+  turns.showMade([madeOf("Fix it", pr.url)]);
+  const shown = turns.all.filter((turn) => turn.card && !turn.quiet);
+  assert.deepEqual(shown.map((turn) => [turn.files.size, turn.pr?.status]), [[1, "ready"]]);
+});
+
 test("a pull request keeps its card when its repository is renamed", () => {
   const its = { ...pr, node: "PR_1" };
   const renamed = { ...its, url: "https://github.com/acme/backend/pull/1" };

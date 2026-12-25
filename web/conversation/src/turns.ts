@@ -451,7 +451,7 @@ export class Turns {
         const turn = event.note ? this.#between(seq) : this.last;
         if (event.note && turn) this.#news.add(this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn));
         const isUnderWay = turn?.state === "running" || turn?.state === "paused";
-        const has = this.all.findLast(({ pr, quiet }) => pr && !quiet && isSamePr(pr, event.pr));
+        const has = this.#thatHas(event.pr);
         const worked = this.#worked;
         if (isUnderWay && isIts(turn.pr, !isDone(event.pr))) this.#givePr(turn, event.pr);
         else if (has) this.#givePr(has, event.pr);
@@ -692,6 +692,7 @@ export class Turns {
     turn.state = "done";
     if (turn.files.size && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
     turn.quiet = nothingForYou;
+    if (turn.quiet && turn.pr) this.#givePr(this.#thatHas(turn.pr) ?? turn, turn.pr);
     if (turn.answer?.is === "said" && turn.answer === lastWords(turn.items) && !turn.quiet) {
       this.news++;
       this.#touch(turn, turn.answer);
@@ -935,6 +936,10 @@ export class Turns {
     }
   }
 
+  #thatHas(its: PullRequest): Turn | undefined {
+    return this.all.findLast(({ pr, quiet }) => pr && !quiet && isSamePr(pr, its));
+  }
+
   #givePr(turn: Turn, pr: PullRequest) {
     turn.pr = pr;
     this.#touch(turn);
@@ -945,7 +950,7 @@ export class Turns {
     const later: PullRequest[] = [];
     for (const turn of this.all.toReversed()) {
       const { pr } = turn;
-      if (!pr) continue;
+      if (!pr || turn.quiet) continue;
       const passedPrOn = later.some((other) => isSamePr(other, pr));
       const card = (!passedPrOn && this.#made.find(({ names }) => names.includes(pr.url) || (!!pr.node && names.includes(pr.node)))) || null;
       later.push(pr);
