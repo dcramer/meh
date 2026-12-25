@@ -12,14 +12,6 @@ pub fn was_set_back(at_ms: u64, last_ms: u64) -> bool {
 
 pub type Tries = BTreeMap<String, u32>;
 
-pub fn tries_of(pr: &PrDetail) -> &str {
-    if pr.node.is_empty() {
-        &pr.url
-    } else {
-        &pr.node
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Problem {

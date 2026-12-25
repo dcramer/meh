@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 mod settling;
 
-pub use settling::{Fixing, MOST_TRIES, Problem, Tries, tries_of, was_set_back};
+pub use settling::{Fixing, MOST_TRIES, Problem, Tries, was_set_back};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItsPullRequest {

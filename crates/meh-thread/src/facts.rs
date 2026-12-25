@@ -1,7 +1,7 @@
 use crate::{
     Approval, Hold, ItsPullRequest, MOST_TRIES, Over, PrNews, Tries,
     approval::now_told,
-    pull_request::{Report, UnheardReport, hears, is_about, tries_of, waits_for, what_is_left},
+    pull_request::{Report, UnheardReport, hears, is_about, waits_for, what_is_left},
     waits::{Looked, Others, Unheard, over, over_for_its},
 };
 use meh_proto::{
@@ -195,12 +195,12 @@ impl Decided {
 
     fn tries_of(&self, thread: &Known<'_>, pr: &PrDetail) -> u32 {
         let tries = self.tries.as_ref().unwrap_or(thread.tries);
-        tries.get(tries_of(pr)).copied().unwrap_or_default()
+        tries.get(pr.lasting_name()).copied().unwrap_or_default()
     }
 
     fn tries(&mut self, thread: &Known<'_>, pr: &PrDetail, now: fn(u32) -> u32) -> bool {
         let tries = self.tries.get_or_insert_with(|| thread.tries.clone());
-        let its = tries.entry(tries_of(pr).to_owned()).or_default();
+        let its = tries.entry(pr.lasting_name().to_owned()).or_default();
         *its = now(*its);
         true
     }

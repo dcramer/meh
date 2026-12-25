@@ -49,12 +49,7 @@ struct News<'a> {
 }
 
 fn key(thread: ThreadId, pr: &PrDetail) -> (ThreadId, String) {
-    let id = if pr.node.is_empty() {
-        &pr.url
-    } else {
-        &pr.node
-    };
-    (thread, id.clone())
+    (thread, pr.lasting_name().to_owned())
 }
 
 impl Desk {

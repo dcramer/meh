@@ -705,10 +705,12 @@ impl PullRequest {
     }
 
     pub fn is_the_same_as(&self, other: &Self) -> bool {
-        match self.node.is_empty() || other.node.is_empty() {
-            true => self.number == other.number,
-            false => self.node == other.node,
-        }
+        let has_its_address = self.id().is_some() && self.id() == other.id();
+        has_its_address
+            || match self.node.is_empty() || other.node.is_empty() {
+                true => self.number == other.number,
+                false => self.node == other.node,
+            }
     }
 
     pub fn by_urgency(&self, other: &Self) -> Ordering {

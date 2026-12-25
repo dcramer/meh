@@ -739,6 +739,43 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_never_lists_one_address_twice() {
+        let of = |node: &str, repository: &str, state| {
+            let EventKind::PrChanged { pr, note } = pr(state, Checks::None, false) else {
+                unreachable!()
+            };
+            let (node, url) = (
+                node.into(),
+                format!("https://github.com/acme/{repository}/pull/482"),
+            );
+            let number = 482;
+            let pr = PullRequest {
+                node,
+                number,
+                url,
+                ..pr
+            };
+            EventKind::PrChanged { pr, note }
+        };
+        for (before, now) in [
+            (("N1", "api"), ("N1", "backend")),
+            (("", "api"), ("N1", "api")),
+            (("", "api"), ("N1", "backend")),
+            (("N1", "api"), ("N2", "api")),
+        ] {
+            let mut log = Log::new();
+            log.push(of(before.0, before.1, PrState::Open));
+            log.push(of(now.0, now.1, PrState::Merged));
+            let states: Vec<_> = log.0.pull_requests().map(|pr| pr.state).collect();
+            assert_eq!(states, [PrState::Merged], "{before:?} {now:?}");
+        }
+        let mut log = Log::new();
+        log.push(of("N1", "api", PrState::Open));
+        log.push(of("N2", "backend", PrState::Open));
+        assert_eq!(log.0.pull_requests().count(), 2);
+    }
+
+    #[test]
     fn a_yes_belongs_to_one_try_and_leaves_with_it() {
         let trying = |folder: Option<&str>, agreed: Option<&str>| EventKind::Trying {
             folder: folder.map(str::to_owned),

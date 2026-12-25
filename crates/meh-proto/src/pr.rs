@@ -442,6 +442,13 @@ impl PrDetail {
         }
     }
 
+    pub fn lasting_name(&self) -> &str {
+        match self.node.as_str() {
+            "" => &self.url,
+            node => node,
+        }
+    }
+
     pub fn is_the_same_as(&self, other: &Self) -> bool {
         self.url == other.url || (!self.node.is_empty() && self.node == other.node)
     }
@@ -649,6 +656,29 @@ mod tests {
         assert!(at("", "api").is_the_same_as(&at("N1", "api")));
         assert!(!at("", "api").is_the_same_as(&at("", "backend")));
         assert!(!at("N1", "api").is_the_same_as(&at("N2", "backend")));
+    }
+
+    #[test]
+    fn whats_the_same_pull_request_is_so_for_what_a_thread_lists_too() {
+        let at = |node: &str, repository: &str| PrDetail {
+            node: node.into(),
+            url: format!("https://github.com/acme/{repository}/pull/482"),
+            ..pr()
+        };
+        let known = ["N1", "N2"].into_iter();
+        let known =
+            known.flat_map(|node| ["api", "backend"].map(|repository| at(node, repository)));
+        let known: Vec<_> = known.collect();
+        for (one, other) in known
+            .iter()
+            .flat_map(|one| known.iter().map(move |it| (one, it)))
+        {
+            let is_so = one.is_the_same_as(other);
+            let is_listed_so = one.short().is_the_same_as(&other.short());
+            assert_eq!(is_so, is_listed_so, "{one:?} {other:?}");
+        }
+        let names = [at("N1", "api"), at("", "api")].map(|pr| pr.lasting_name().to_owned());
+        assert_eq!(names, ["N1", "https://github.com/acme/api/pull/482"]);
     }
 
     #[test]
