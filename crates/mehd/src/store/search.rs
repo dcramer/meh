@@ -230,7 +230,7 @@ fn note_what_only_an_edit_said(tx: &Transaction) -> Result<()> {
 
 fn query(words: &str) -> Option<String> {
     let words = words
-        .split_whitespace()
+        .split(|c: char| c.is_whitespace() || c == '\0')
         .filter(|word| word.contains(char::is_alphanumeric));
     let words = words.map(|word| format!("\"{}\"*", word.replace('"', "\"\"")));
     let words: Vec<_> = words.collect();

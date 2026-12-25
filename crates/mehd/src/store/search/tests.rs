@@ -392,7 +392,15 @@ fn anything_can_be_typed() {
     for words in ["", " ", "\"", "-", "*", "()", "NEAR(", "\u{0}"] {
         assert!(bench.found(words).is_empty(), "{words:?}");
     }
-    for words in ["\"quotes\"", "naive", "AND", "- dash", "(or", "words:"] {
+    for words in [
+        "\"quotes\"",
+        "naive",
+        "AND",
+        "- dash",
+        "(or",
+        "a\0dash",
+        "words:",
+    ] {
         let expected = usize::from(words != "words:");
         assert_eq!(bench.found(words).len(), expected, "{words:?}");
     }
