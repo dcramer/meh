@@ -1,5 +1,5 @@
 use crate::{Accounts, model_service::Told, rpc::RpcError};
-use meh_link::release::Version;
+use meh_link::{icons::sum_of, release::Version};
 use meh_proto::{
     event::ModelChoice,
     extension::{Api, OfferedModel},
@@ -9,7 +9,6 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -130,11 +129,7 @@ pub struct ProviderSpec {
 }
 
 pub fn says_its_session(header: &str, of: &str) -> BTreeMap<String, String> {
-    let hash = Sha256::digest(format!("a session of meh's\n{of}"));
-    let id: String = hash[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let id = sum_of(format!("a session of meh's\n{of}").as_bytes())[..32].to_owned();
     BTreeMap::from([(header.to_owned(), id)])
 }
 
@@ -191,8 +186,8 @@ impl SignInSpec {
         let (api, key) = provider.or_else(|| Some(("", self.api_key.as_deref()?)))?;
         let offers = self.provider.iter().flat_map(|its| &its.offers);
         let offers = offers.map(|its| format!("\n{}", its.id));
-        let hash = Sha256::digest(format!("{api}\n{key}{}", offers.collect::<String>()));
-        Some(hash[..8].iter().map(|byte| format!("{byte:02x}")).collect())
+        let all = format!("{api}\n{key}{}", offers.collect::<String>());
+        Some(sum_of(all.as_bytes())[..16].to_owned())
     }
 }
 

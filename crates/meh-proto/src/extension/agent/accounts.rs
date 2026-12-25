@@ -1,5 +1,8 @@
 use super::{
-    super::{account::is_public_host, command::is_a_path},
+    super::{
+        account::{is_public_host, is_within},
+        command::is_a_path,
+    },
     Agent,
 };
 use crate::profile::{self, Ends, Harness, PaidBy, Site, Ways};
@@ -142,10 +145,6 @@ fn is_free_for_a_folder(name: &str) -> bool {
 }
 
 fn is_one_of_ours(host: &str) -> bool {
-    let is_within = |host: &str, other: &str| {
-        let before = host.strip_suffix(other);
-        before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
-    };
     let ours = Harness::IN_MEH.into_iter().filter_map(Agent::built_in);
     let mut ours = ours
         .flat_map(|its| &its.sign_in)

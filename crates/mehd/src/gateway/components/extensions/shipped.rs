@@ -136,7 +136,7 @@ mod tests {
             let kept = Kept::without_files(&offer.package);
             let agent = kept.agent(&offer.id)?;
             offer.package.is_all_known().unwrap();
-            assert!(offer.package.fits() && kept.runs_on_devices());
+            assert!(offer.package.fits());
             let shown = offer.shown(Yours::Current, API);
             assert!(shown.brings.agent && !shown.about.is_empty());
             Some((agent, [shown.extension, shown.name, shown.icon]))

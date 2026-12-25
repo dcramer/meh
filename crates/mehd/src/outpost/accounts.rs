@@ -112,7 +112,7 @@ fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
             .get(profile.harness.slug())?
             .agent_with_an_adapter()?;
         let its = provider.apis.iter().filter(|(api, _)| agent.speaks(**api));
-        let apis: BTreeMap<_, _> = its.map(|(api, at)| (*api, at.over_https())).collect();
+        let apis: BTreeMap<_, _> = its.map(|(api, at)| (*api, at.url().to_owned())).collect();
         return Some(ProviderSpec {
             id: id.to_owned(),
             name: state.provider_name(id),

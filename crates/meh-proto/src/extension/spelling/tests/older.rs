@@ -344,7 +344,7 @@ fn only_one_from_meh_brings_an_agent_and_only_one_that_meh_has() {
     assert!(why.contains("no such agent"), "{why}");
     let kept = Kept::without_files(&codex).with_files_of(&codex);
     assert_eq!(kept.agent("codex"), Some(Harness::Codex));
-    assert!(kept.runs_on_devices() && !kept.runs_a_program());
+    assert!(!kept.runs_a_program());
     assert_eq!(kept.as_known_to(4), None);
     assert_eq!(
         kept.as_known_to(5).unwrap().agent("codex"),
@@ -381,7 +381,7 @@ fn an_older_meh_doesnt_get_one_that_brings_an_agent_with_an_adapter() {
     }
     let kept = Kept::without_files(&acme).with_files_of(&acme);
     assert_eq!(kept.agent("acme"), Harness::added("acme"));
-    assert!(kept.agent_with_an_adapter().is_some() && kept.runs_on_devices());
+    assert!(kept.agent_with_an_adapter().is_some());
     assert_eq!(kept.as_known_to(6), None);
     assert_eq!(
         kept.as_known_to(7).unwrap().agent("acme"),
@@ -409,7 +409,7 @@ fn only_one_from_meh_brings_a_provider_and_it_runs_nothing() {
     let why = brings(4).is_all_known().unwrap_err();
     assert!(why.contains(r#""api": 5"#), "{why}");
     let kept = Kept::without_files(&acme).with_files_of(&acme);
-    assert!(kept.provider().is_some() && !kept.runs_on_devices());
+    assert!(kept.provider().is_some() && !kept.runs_a_program() && !kept.is_an_agent());
     assert_eq!(kept.as_known_to(4), None);
     assert_eq!(kept.as_known_to(5).unwrap().provider(), kept.provider());
 }

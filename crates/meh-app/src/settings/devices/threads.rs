@@ -69,7 +69,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let name = self.hub.read(cx).index.state.device_name(id).to_owned();
+        let name = self.hub.read(cx).index.state.device_name(id);
         let search = self.search_for(SEARCH, "Search threads", usize::MAX, window, cx);
         if let Some(manages) = &mut self.fields.manages {
             manages.its.shows.words = search.typed;

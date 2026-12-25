@@ -80,7 +80,7 @@ fn an_added_agent_reaches_each_api_its_provider_has_on_one_host() {
     ] {
         assert!(!takes(odd), "{odd}");
     }
-    let leads_to = |api: Api| service.instead_of(api, &provider.apis[&api].over_https());
+    let leads_to = |api: Api| service.instead_of(api, provider.apis[&api].url());
     let messages = leads_to(Api::Messages);
     assert_eq!(messages.as_deref(), Some("http://models.acme.dev/api"));
     let chat = leads_to(Api::ChatCompletions);

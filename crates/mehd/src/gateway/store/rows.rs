@@ -477,7 +477,7 @@ impl Setting for Removes {
             Device => state.remove_device(its.device),
             Project => state.remove_project(its.project),
             Profile => state.remove_profile(its.profile),
-            Connector => state.remove_connector(its.connector),
+            Connector => drop(state.connectors.remove(&its.connector)),
             Thread => return Err(CantSet::Gone("thread")),
         }
         Ok(())

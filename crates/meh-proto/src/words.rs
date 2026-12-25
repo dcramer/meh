@@ -66,6 +66,16 @@ pub fn when(ms: u64, now: u64) -> String {
     }
 }
 
+pub fn without_ansi_codes(text: &str) -> String {
+    let mut parts = text.split("\x1b[");
+    let mut plain = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let end = part.find(|c: char| c.is_ascii_alphabetic());
+        plain.push_str(end.map_or("", |end| &part[end + 1..]));
+    }
+    plain.trim_end().to_owned()
+}
+
 pub fn all(names: &[String]) -> String {
     match names {
         [] => String::new(),

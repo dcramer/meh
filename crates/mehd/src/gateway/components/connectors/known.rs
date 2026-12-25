@@ -1,4 +1,5 @@
 use meh_link::shared::McpServer;
+use meh_proto::extension::is_within;
 use std::collections::BTreeMap;
 use url::{Host, Url};
 
@@ -202,13 +203,11 @@ pub fn host_of(url: &str) -> Option<&str> {
 
 pub fn whose(host: &str) -> Option<&'static Popular> {
     let host = host.trim_end_matches('.');
-    let is_in = |site: &str| {
-        let rest = host.strip_suffix(site);
-        rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-    };
     ALL.iter().find(|it| {
         let mut others = it.sites().iter();
-        is_in(it.site) || others.any(|site| is_in(site.of)) || it.hosts().contains(&host)
+        is_within(host, it.site)
+            || others.any(|site| is_within(host, site.of))
+            || it.hosts().contains(&host)
     })
 }
 

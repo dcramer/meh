@@ -140,13 +140,9 @@ impl State {
     pub fn remove_project(&mut self, id: ProjectId) {
         self.projects.remove(&id);
         for connector in self.connectors_only_for(id).collect::<Vec<_>>() {
-            self.remove_connector(connector);
+            self.connectors.remove(&connector);
         }
         self.forget_where_its_used(id);
-    }
-
-    pub fn remove_connector(&mut self, id: ConnectorId) {
-        self.connectors.remove(&id);
     }
 
     pub fn signs_in(&self, whose: Whose) -> bool {

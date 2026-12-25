@@ -238,10 +238,6 @@ impl Kept {
         self.runs_a_program() || self.service.is_some()
     }
 
-    pub fn runs_on_devices(&self) -> bool {
-        self.runs_a_program() || self.is_an_agent()
-    }
-
     pub fn is_known_to(&self, api: u32) -> bool {
         ours_in(&self.manifest).is_ok_and(|ours| ours.api <= api)
     }

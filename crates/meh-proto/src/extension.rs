@@ -30,7 +30,7 @@ mod server;
 mod settings;
 mod spelling;
 
-pub use account::{Account, Who, name_in, saved_with_a_sign_in};
+pub use account::{Account, Who, is_within, name_in, saved_with_a_sign_in};
 pub(crate) use agent::may_be_an_agents;
 pub use agent::{Agent, Installed, Local, PROTOCOL, SignIn};
 pub use brings::{Brings, Tools};

@@ -240,7 +240,7 @@ mod tests {
         assert!(why.contains("no such agent"), "{why}");
         let kept = Kept::without_files(&codex);
         assert_eq!(kept.agent("codex"), Some(Harness::Codex));
-        assert!(kept.runs_on_devices() && !kept.runs_a_program());
+        assert!(!kept.runs_a_program());
     }
 
     #[test]
@@ -282,7 +282,7 @@ mod tests {
 
         let kept = Kept::without_files(&acme);
         assert_eq!(kept.agent("acme"), Harness::added("acme"));
-        assert!(kept.agent_with_an_adapter().is_some() && kept.runs_on_devices());
+        assert!(kept.agent_with_an_adapter().is_some());
     }
 
     #[test]

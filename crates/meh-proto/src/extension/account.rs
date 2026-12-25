@@ -207,11 +207,7 @@ impl Account {
     }
 
     pub fn has_or_is_above(&self, host: &str) -> bool {
-        let is_below = |above: &String| {
-            let rest = host.strip_suffix(above.as_str());
-            rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-        };
-        self.hosts.keys().any(is_below)
+        self.hosts().any(|above| is_within(host, above))
     }
 
     pub fn can_sign_in(&self) -> bool {
@@ -256,6 +252,11 @@ pub(super) fn host_of(url: &str) -> Result<&str, String> {
     let host = rest.split('/').next().unwrap_or(rest);
     let is_an_address = is_plain(url) && !url.contains(['?', '#']) && is_public_host(host);
     is_an_address.then_some(host).ok_or_else(refused)
+}
+
+pub fn is_within(host: &str, site: &str) -> bool {
+    let below = host.strip_suffix(site);
+    below.is_some_and(|below| below.is_empty() || below.ends_with('.'))
 }
 
 pub(super) fn is_public_host(host: &str) -> bool {

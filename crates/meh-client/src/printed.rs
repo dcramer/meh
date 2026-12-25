@@ -1,4 +1,5 @@
 use crate::words::count;
+use meh_proto::words::without_ansi_codes;
 use serde::Serialize;
 
 const LINES: usize = 20;
@@ -24,7 +25,7 @@ pub enum Says {
 
 impl Printed {
     pub fn new(command: &str, output: &str, last_ms: Option<u64>) -> Self {
-        let output = without_colours(output);
+        let output = without_ansi_codes(output);
         let line = output.lines().map(str::trim).rfind(|it| !it.is_empty());
         Self {
             line: line.map(str::to_owned),
@@ -71,16 +72,6 @@ fn brief(ms: u64) -> String {
         0 => format!("{minutes}m"),
         hours => format!("{hours}h {:02}m", minutes % 60),
     }
-}
-
-fn without_colours(output: &str) -> String {
-    let mut parts = output.split("\x1b[");
-    let mut plain = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let end = part.find(|it: char| it.is_ascii_alphabetic());
-        plain.push_str(end.map_or("", |at| &part[at + 1..]));
-    }
-    plain
 }
 
 #[cfg(test)]

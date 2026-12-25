@@ -119,10 +119,6 @@ impl Place {
         path_of(&self.url)
     }
 
-    pub fn over_https(&self) -> String {
-        format!("https://{}{}", self.host(), self.path())
-    }
-
     pub fn headers_with<'a>(&'a self, key: &'a str) -> impl Iterator<Item = (&'a str, String)> {
         let all = self.headers.iter();
         all.map(move |(name, value)| (name.as_str(), value.replace(KEY, key)))
@@ -538,6 +534,6 @@ mod tests {
             "{why}"
         );
         let kept = Kept::without_files(&acme);
-        assert!(kept.provider().is_some() && !kept.runs_on_devices());
+        assert!(kept.provider().is_some() && !kept.runs_a_program() && !kept.is_an_agent());
     }
 }

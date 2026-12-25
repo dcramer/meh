@@ -1,5 +1,5 @@
 use crate::terms::{self, Rules};
-use meh_proto::json_lines;
+use meh_proto::{json_lines, words::without_ansi_codes};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -39,7 +39,7 @@ async fn each_line_said(from: impl AsyncRead + Unpin, hear: impl Fn(String)) {
     let mut reader = BufReader::new(from);
     let mut line = vec![];
     while matches!(read_line(&mut reader, &mut line, LONGEST_LOGGED).await, Ok(n) if n > 0) {
-        let said = plain(&String::from_utf8_lossy(&line));
+        let said = without_ansi_codes(&String::from_utf8_lossy(&line));
         if !said.is_empty() {
             hear(said);
         }
@@ -58,7 +58,7 @@ pub async fn each_line_or_its_start(from: impl AsyncRead + Unpin, hear: impl Fn(
     while matches!(read_line(&mut reader, &mut part, LONGEST_LOGGED).await, Ok(n) if n > 0) {
         let ends_here = part.ends_with(b"\n") || (part.len() as u64) < LONGEST_LOGGED;
         if !is_the_rest {
-            let said = plain(&String::from_utf8_lossy(&part));
+            let said = without_ansi_codes(&String::from_utf8_lossy(&part));
             match ends_here {
                 true if said.is_empty() => {}
                 true => hear(Said::Line(said)),
@@ -76,16 +76,6 @@ async fn read_line(
     largest: u64,
 ) -> std::io::Result<usize> {
     reader.take(largest).read_until(b'\n', line).await
-}
-
-fn plain(line: &str) -> String {
-    let mut parts = line.split("\x1b[");
-    let mut text = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let end = part.find(|c: char| c.is_ascii_alphabetic());
-        text.push_str(end.map_or("", |end| &part[end + 1..]));
-    }
-    text.trim_end().to_owned()
 }
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
@@ -353,8 +343,8 @@ mod tests {
     #[test]
     fn a_log_line_loses_its_colours() {
         let line = "\x1b[2m2026-12-15\x1b[0m \x1b[31mERROR\x1b[0m no such folder\n";
-        assert_eq!(plain(line), "2026-12-15 ERROR no such folder");
-        assert_eq!(plain("plain [0m]\n"), "plain [0m]");
+        assert_eq!(without_ansi_codes(line), "2026-12-15 ERROR no such folder");
+        assert_eq!(without_ansi_codes("plain [0m]\n"), "plain [0m]");
     }
 
     #[tokio::test]

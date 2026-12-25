@@ -485,7 +485,7 @@ endpoint!(RemoveConnector: DELETE "/v2/connectors/{connector}" (connector), Admi
 
 impl Setting for RemoveConnector {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
-        state.remove_connector(self.connector);
+        state.connectors.remove(&self.connector);
         Ok(())
     }
 

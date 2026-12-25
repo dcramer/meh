@@ -3,8 +3,8 @@ use crate::{
     patience::output_within,
     pc,
 };
-use sha2::{Digest, Sha256};
-use std::{fmt::Write, path::Path, process::Command, time::Duration};
+use meh_link::icons::sum_of;
+use std::{path::Path, process::Command, time::Duration};
 
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 
@@ -48,11 +48,7 @@ fn uuid_in(text: &str) -> Option<String> {
 }
 
 fn disguised(raw: &str) -> String {
-    let hash = Sha256::digest(format!("meh device {raw}"));
-    hash.iter().take(16).fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
+    sum_of(format!("meh device {raw}").as_bytes())[..32].to_owned()
 }
 
 #[cfg(test)]
