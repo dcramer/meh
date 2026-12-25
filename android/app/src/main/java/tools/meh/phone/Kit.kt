@@ -35,11 +35,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +80,19 @@ fun Modifier.press(enabled: Boolean = true, action: () -> Unit): Modifier = comp
 }
 
 fun Modifier.leadsTo(focus: FocusRequester) = focusProperties { onEnter = { focus.requestFocus() } }.focusGroup()
+
+@Composable
+fun Modifier.interceptKeys(menu: FocusRequester, back: () -> Unit): Modifier {
+    val input = LocalInputModeManager.current
+    return onPreInterceptKeyBeforeSoftKeyboard {
+        if (it.nativeKeyEvent.isSystem) return@onPreInterceptKeyBeforeSoftKeyboard false
+        if (it.type == KeyEventType.KeyDown) when (it.key) {
+            Key.Tab -> if (input.requestInputMode(InputMode.Keyboard)) menu.requestFocus()
+            Key.Escape -> back()
+        }
+        true
+    }
+}
 
 fun Modifier.holdsFocus(focus: FocusRequester, back: () -> Unit) = onKeyEvent {
     val isEscape = it.key == Key.Escape
