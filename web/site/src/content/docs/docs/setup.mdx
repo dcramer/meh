@@ -28,9 +28,9 @@ only the desktop app there.
 
 ## On another device
 
-Choose **A server** and enter the SSH target you'd pass to `ssh`, such as `atlas` or `you@192.168.1.24`. The app
-installs `mehd` into `~/.local/bin` on that machine (it requires `git`, and Windows SSH hosts aren't supported). Without SSH,
-choose **Use a command**, run it on the server, and paste the link it prints back into the app.
+Choose **A server** and pick one from your SSH config, or enter the target you'd pass to `ssh`, such as `atlas` or
+`you@192.168.1.24`. The app installs `mehd` into `~/.local/bin` on that machine (it requires `git`, and Windows SSH hosts aren't
+supported). Without SSH, choose **Use a command**, run it on the server, and paste the link it prints back into the app.
 
 SSH is only for setting the server up. After that, the app and your other devices have to reach the gateway on the same network
 or [through a VPN](/docs/gateway/#away-from-home). The gateway never has to reach them. For security, meh doesn't listen on

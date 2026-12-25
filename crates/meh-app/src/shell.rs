@@ -1004,6 +1004,9 @@ impl Shell {
             Some(Over::List(list)) if matches!(list.kind, Kind::Skills) => {
                 return self.point_main(window, cx);
             }
+            Some(Over::List(list)) if matches!(list.kind, Kind::Servers) => {
+                return self.focus_setup(window, cx);
+            }
             Some(Over::List(list)) => list.field.clone(),
             Some(Over::Dialog(dialog)) => dialog.field.clone(),
             Some(Over::Skill(_) | Over::Notifications(_)) => None,

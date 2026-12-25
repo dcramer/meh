@@ -178,6 +178,7 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   if (process.env.LOOK_NO_SANDBOXES) put(join(base, 'bin/bwrap'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/ssh'), PRETEND_SSH(ssh), 0o755);
+  if (ssh.length) put(join(home, '.ssh/config'), ssh.map((name) => `Host ${name}\n`).join(''));
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);
   if (hasConnectors || isOnGitHub) connectors.certify(base);
   if (hasConnectors) {

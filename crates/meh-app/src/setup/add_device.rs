@@ -177,6 +177,10 @@ impl NewDevice {
         matches!(self.view, View::Computer)
     }
 
+    pub fn asks_for_a_server(&self) -> bool {
+        self.again.is_none() && matches!(self.view, View::Start | View::Server)
+    }
+
     pub fn knew(&self, device: DeviceId) -> bool {
         self.known.contains(&device)
     }
@@ -217,6 +221,7 @@ impl Shell {
         self.setup = Some(Setup::new(step, "forge, or you@192.168.1.30", window, cx));
         self.setup_shown(window, cx);
         self.look_for_systems(cx);
+        self.look_for_servers(window, cx);
     }
 
     pub fn bring_back(&mut self, device: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
@@ -288,7 +293,6 @@ impl Shell {
         let is_shut_in = self.hub.read(cx).is_shut_in();
         let Some(setup) = &mut self.setup else { return };
         (setup.trouble, setup.switch_to, setup.waiting) = (None, None, false);
-        let id = setup.id;
         let like = match &view {
             View::Command if is_shut_in => "https://…",
             View::Systems => "Find a system",
@@ -301,10 +305,10 @@ impl Shell {
             _ => false,
         };
         let shows_a_command = matches!(view, View::Command);
-        setup.start_typing(like, window, cx);
-        if let Some(new) = self.new_device(id) {
+        if let Step::Computer(new) = &mut setup.step {
             (new.view, new.typed) = (view, None);
         }
+        setup.start_typing(like, window, cx);
         if needs_a_code || shows_a_command {
             self.open_installer(true, cx);
         }
@@ -924,7 +928,6 @@ impl Shell {
             content.push(notice(title, words, cx));
         }
         let ready = !setup.field.read(cx).value().trim().is_empty() && !setup.waiting;
-        let input = ui::input(&setup.field).aria_label(SSH_NAME);
         let line = div()
             .flex()
             .items_center()
@@ -933,7 +936,7 @@ impl Shell {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(names::field(SSH_NAME, input)),
+                    .child(self.render_server_field(setup, SSH_NAME, cx)),
             )
             .child(self.next_button("Add", ready, cx));
         let name = div()
@@ -942,11 +945,11 @@ impl Shell {
             .gap(px(6.))
             .child(ui::label(SSH_NAME, cx))
             .child(line);
-        content.push(name.into_any_element());
         content.push(ui::gets(
             "Agents can do anything this user can, and don't ask first.",
             cx,
         ));
+        content.push(name.into_any_element());
         content.extend(is_shut_in.then(|| self.render_here(cx)).flatten());
         let command = ui::button("command", "Use a command instead", Weight::Quiet, cx)
             .hangs_left()

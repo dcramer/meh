@@ -289,6 +289,7 @@ pub enum Kind {
     Channels,
     Themes,
     Skills,
+    Servers,
     Pages(Point<Pixels>),
     Panels(Point<Pixels>),
 }
@@ -918,6 +919,9 @@ impl Shell {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_offering_servers() {
+            return self.close_servers(cx);
+        }
         self.leave_skills(cx);
         if self.over.is_some() {
             self.focus_opener(window, cx);
@@ -976,6 +980,7 @@ impl Shell {
             Kind::Channels => self.channel_lines(cx),
             Kind::Themes => self.theme_lines(cx),
             Kind::Skills => self.skill_lines(cx),
+            Kind::Servers => self.server_lines(cx),
             Kind::Pages(_) => self.page_lines(cx),
             Kind::Panels(_) => self.panel_lines(cx),
         }
@@ -1014,6 +1019,9 @@ impl Shell {
         if self.is_enter_for_sending(cx) {
             self.over = None;
             return self.send(window, cx);
+        }
+        if self.is_offering_servers() {
+            return self.take_server(window, cx);
         }
         self.take_chosen(window, cx);
     }
@@ -1225,6 +1233,15 @@ impl Shell {
                 let widest = self.spots.width_of("composer");
                 (px(520.).min(widest), px(292.).min(room).max(FEWEST_ROWS))
             }
+            Kind::Servers => {
+                let (width, at) = self.server_list_fits();
+                let most = match is_many(lines.len()) {
+                    true => FEW_ROWS,
+                    false => px(420.),
+                };
+                let room = size.height - at.y - AROUND_ROWS;
+                (width, most.min(room).max(FEWEST_ROWS))
+            }
             Kind::Models => {
                 let says_whats_left = |line: &Line| line.then.is_some() && !line.right.is_empty();
                 let roomy = lines.iter().any(says_whats_left);
@@ -1295,6 +1312,9 @@ impl Shell {
                 "List Menu"
             })
             .focus_trap("list", &self.list_focus)
+            .when(matches!(list.kind, Kind::Servers), |popup| {
+                popup.bg(look(cx).raise_2)
+            })
             .w(width.min(size.width - px(24.)))
             .children(glance.map(|glance| {
                 div()
@@ -1331,6 +1351,9 @@ impl Shell {
                     Some(Over::List(list)) => list.inside.is_some(),
                     _ => false,
                 };
+                if shell.is_on_the_server_field(event.position) {
+                    return;
+                }
                 if !inside || !shell.spots.is_on("inside", event.position) {
                     shell.dismiss(window, cx);
                 }
@@ -1363,6 +1386,11 @@ impl Shell {
                 .into_any_element(),
             Kind::Pages(at) | Kind::Panels(at) => anchored()
                 .position(*at)
+                .snap_to_window_with_margin(px(8.))
+                .child(box_)
+                .into_any_element(),
+            Kind::Servers => anchored()
+                .position(self.server_list_fits().1)
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),
@@ -1856,7 +1884,8 @@ impl Kind {
             | Self::Listeners
             | Self::Habitats(_)
             | Self::Channels
-            | Self::Skills => {
+            | Self::Skills
+            | Self::Servers => {
                 return None;
             }
         };

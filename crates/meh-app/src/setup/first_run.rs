@@ -496,7 +496,16 @@ impl Shell {
             true => "Then paste the link it prints",
             false => name,
         };
-        content.push(field(name, &setup.field, cx));
+        content.push(match whose {
+            Whose::New if !by_hand => div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(ui::label(name, cx))
+                .child(self.render_server_field(setup, name, cx))
+                .into_any_element(),
+            _ => field(name, &setup.field, cx),
+        });
         if lacks_code {
             content.push(field("And the code that goes with it", &setup.second, cx));
         }

@@ -11,6 +11,7 @@ mod meet;
 mod new_project;
 mod profile;
 mod reach;
+mod servers;
 mod stage;
 mod welcome;
 
@@ -75,6 +76,7 @@ use {
     new_project::Making,
     profile::Adding,
     reach::{Reaching, SwitchTo},
+    servers::Servers,
     stage::Stage,
 };
 
@@ -190,6 +192,7 @@ pub struct Setup {
     pub stage: Stage,
     pub field: Entity<InputState>,
     pub second: Entity<InputState>,
+    pub servers: Servers,
     pub waiting: bool,
     pub trouble: Option<String>,
     pub group: Option<String>,
@@ -229,7 +232,8 @@ pub fn listen(field: &Entity<InputState>, window: &mut Window, cx: &mut Context<
     cx.subscribe_in(field, window, |shell, _, event, window, cx| match event {
         InputEvent::PressEnter { .. } => shell.setup_next(window, cx),
         InputEvent::Change => shell.setup_typed(window, cx),
-        _ => {}
+        InputEvent::Blur => shell.leave_servers(window, cx),
+        InputEvent::Focus => {}
     })
     .detach();
 }
@@ -292,6 +296,7 @@ impl Setup {
             stage: Stage::Asking,
             field: new_field(placeholder, window, cx),
             second: new_field("ABC234", window, cx),
+            servers: Servers::default(),
             waiting: false,
             trouble: None,
             group: None,
@@ -309,6 +314,7 @@ impl Setup {
     }
 
     pub fn start_typing(&self, like: &'static str, window: &mut Window, cx: &mut Context<Shell>) {
+        let like = self.hint(like);
         self.field.update(cx, |field, cx| {
             field.set_placeholder(like, window, cx);
             field.set_value("", window, cx);
@@ -469,6 +475,9 @@ fn look_for_systems(cx: &mut Context<Shell>) {
 
 impl Shell {
     pub fn setup_moved(&mut self, moved: Moved, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(moved, Moved::No) {
+            self.close_servers(cx);
+        }
         let settles = match &moved {
             Moved::Done if self.hub.read(cx).status == Status::Online => Some(None),
             Moved::Connected(gateway) => Some(Some(*gateway)),
@@ -841,6 +850,8 @@ impl Shell {
             return;
         }
         (setup.trouble, setup.switch_to) = (None, None);
+        self.narrow_servers(cx);
+        let Some(setup) = &mut self.setup else { return };
         match &mut setup.step {
             Step::Project { chosen, .. } => *chosen = None,
             Step::Computer(new) if new.asks_for_a_code() => self.typed_new_code(window, cx),
@@ -892,6 +903,9 @@ impl Shell {
         (setup.trouble, setup.picked) = (None, None);
         setup.step = Step::another(whose);
         setup.start_typing("atlas", window, cx);
+        if whose == Whose::New {
+            self.look_for_servers(window, cx);
+        }
         self.keep_diagnostics_answer(cx);
         cx.notify();
     }

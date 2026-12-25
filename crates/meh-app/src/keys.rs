@@ -149,6 +149,7 @@ macro_rules! shortcuts {
                 all.push(KeyBinding::new("down", Down, Some(context)));
                 all.push(KeyBinding::new("enter", Confirm, Some(context)));
             }
+            all.push(KeyBinding::new("down", Down, Some("Servers > Input")));
             all.push(KeyBinding::new("tab", Complete, Some("Naming > Input")));
             for context in ["Menu", "Searched > Input"] {
                 all.push(KeyBinding::new("right", GoIn, Some(context)));
@@ -314,6 +315,15 @@ mod tests {
         }
         for key in ["left", "right", "3", "a"] {
             assert_eq!(runs(key, &typing), [""; 0], "{key}");
+        }
+    }
+
+    #[test]
+    fn a_field_with_servers_opens_them_and_keeps_its_other_keys() {
+        let field = ["Root", "Shell", "Servers", "Input"];
+        assert_eq!(runs("down", &field)[0], "meh::Down");
+        for key in ["up", "enter", "tab"] {
+            assert_eq!(runs(key, &field), runs(key, &["Root", "Shell", "Input"]));
         }
     }
 
