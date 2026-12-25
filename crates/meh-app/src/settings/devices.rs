@@ -11,12 +11,11 @@ use crate::{
     groups::Grouped,
     logos,
     look::{button_ground, look},
-    names::Named as _,
     over::{Line, then},
     rows::{Head, Row, failed, group, panel, section},
     settings::habitat::HabitatOf,
     shell::{At, Shell},
-    ui::{self, Ring as _, Weight, sentence},
+    ui::{self, Weight, sentence},
     update_ring,
     updates::Standing,
 };
@@ -764,21 +763,8 @@ impl Shell {
         let own = yours.difference(automatic).enumerate().map(|(n, word)| {
             let tag = word.clone();
             ui::tag(word.clone(), true, cx).pr(px(3.)).child(
-                div()
-                    .id(("remove-tag", n))
-                    .role(Role::Button)
-                    .named(format!("Remove {word} from {name}"))
-                    .tab_index(0)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(15.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(button_ground(&look(cx))))
-                    .ring(look(cx).focus)
-                    .child(ui::icon("x").size(px(11.)).text_color(look(cx).quiet))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
+                ui::tag_off(("remove-tag", n), format!("Remove {word} from {name}"), cx).on_click(
+                    cx.listener(move |shell, _, _, cx| {
                         shell.change(
                             Change::DeviceTag {
                                 device: id,
@@ -787,17 +773,13 @@ impl Shell {
                             },
                             cx,
                         );
-                    })),
+                    }),
+                ),
             )
         });
         let (title, has) = (format!("Add a tag to {name}"), automatic.clone());
-        let add = ui::button("add-tag", "Add", Weight::Quiet, cx)
-            .h(px(20.))
-            .px(px(7.))
-            .rounded(px(5.))
-            .text_size(px(12.))
-            .text_color(look(cx).faint)
-            .on_click(cx.listener(move |shell, _, window, cx| {
+        let add =
+            ui::add_tag("add-tag", "Add", cx).on_click(cx.listener(move |shell, _, window, cx| {
                 let automatic = has.clone();
                 shell.ask_for(
                     title.clone(),

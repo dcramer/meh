@@ -1,4 +1,4 @@
-use super::{Speech, SpeechEvent};
+use super::{Speech, SpeechEvent, your_words};
 use crate::{
     Talk as TalkAction, composer::draft_of, keys, look::look, names::Named as _, shell::Shell, ui,
 };
@@ -108,13 +108,15 @@ impl Shell {
 
     fn write_down(&mut self, said: &str, window: &mut Window, cx: &mut Context<Self>) {
         let is_here = |talk: &&mut Talk, at| draft_of(at).as_ref() == Some(&talk.draft);
-        let at = self.at;
+        let (at, words) = (self.at, your_words(cx));
         let Some(talk) = &mut self.talk else { return };
         if is_here(&talk, at) {
             let field = self.composer.field.clone();
             field.update(cx, |field, cx| {
                 let selected = field.selected_range();
-                let edit = talk.written.write(said, &field.value(), selected.end);
+                let edit = talk
+                    .written
+                    .write(said, &words, &field.value(), selected.end);
                 field.set_selected_range(edit.replace.clone(), cx);
                 field.replace(edit.with.clone(), window, cx);
                 if let Some(selected) = edit.moves(selected) {
@@ -125,7 +127,7 @@ impl Shell {
         }
         self.hub.update(cx, |hub, cx| {
             let typed = hub.drafts().text(&talk.draft);
-            let edit = talk.written.write(said, typed, typed.len());
+            let edit = talk.written.write(said, &words, typed, typed.len());
             let text = edit.apply(typed);
             hub.types(&talk.draft, &text, cx);
         });

@@ -7,7 +7,9 @@ use meh_link::{
     api::extensions::{Known, RunsOn},
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Connector, Destination, Device, Export, McpServer, Profile, Skills, UsedIn},
+    shared::{
+        Connector, Destination, Device, Export, McpServer, Profile, Skills, UsedIn, words::Word,
+    },
 };
 use meh_proto::{
     extension,
@@ -122,6 +124,8 @@ fn some_of_each(state: &mut State) {
     state.connectors.insert(ConnectorId::made_at(1), connector);
     state.profiles.insert(ProfileId::made_at(1), profile);
     state.skills.insert("acme/skills".into(), skills);
+    let heard_as = ["Kramer".to_owned()].into();
+    state.words.insert("Cramer".into(), Word { heard_as });
     state.extensions_off.insert("own:off".into());
     let package = extension::Kept::without_files(&extension::Package::new("{}", "code"));
     state.extensions.insert("own:off".into(), package);
@@ -167,6 +171,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "a connector",
         "a profile",
         "skills",
+        "a word",
         "an extension",
         "one that's gone",
         "one that's an agent",

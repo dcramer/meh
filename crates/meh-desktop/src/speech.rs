@@ -146,14 +146,17 @@ mod tests {
     #[tokio::test]
     async fn it_takes_orders_and_says_what_it_hears() {
         let program = pretend(
-            "#!/bin/sh\necho '{\"ready\":{\"runs_on\":\"'$1'\"}}'\nwhile read order; do echo '{\"text\":'$order'}'; done\n",
+            "#!/bin/sh\necho '{\"ready\":{\"runs_on\":\"'$1'\"}}'\nwhile read -r order; do case $order in *Cramer*) order='\"hints\"';; esac; echo '{\"text\":'$order'}'; done\n",
         );
         let runtime = tokio::runtime::Handle::current();
         let (helper, mut heard) = Helper::start(&runtime, program.clone(), "model".into());
+        let words = vec!["Cramer".to_owned()];
+        helper.tell(Order::Hints(words));
         helper.tell(Order::Start);
         helper.tell(Order::Stop);
         let runs_on = "model".to_owned();
         assert_eq!(next(&mut heard).await, Heard::Ready { runs_on });
+        assert_eq!(next(&mut heard).await, Heard::Text("hints".into()));
         assert_eq!(next(&mut heard).await, Heard::Text("start".into()));
         assert_eq!(next(&mut heard).await, Heard::Text("stop".into()));
         drop(helper);

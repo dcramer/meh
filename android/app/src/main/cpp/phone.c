@@ -162,8 +162,15 @@ JNIEXPORT jbyteArray JNICALL Java_tools_meh_phone_Native_seen(
     return reply.bytes;
 }
 
-JNIEXPORT jbyteArray JNICALL Java_tools_meh_phone_Native_written(JNIEnv *env, jobject self, jbyteArray json) {
-    return ask(env, json, meh_phone_write);
+JNIEXPORT jbyteArray JNICALL Java_tools_meh_phone_Native_written(
+    JNIEnv *env, jobject self, jlong phone, jbyteArray json
+) {
+    char *asked = text(env, json);
+    if (!asked) return NULL;
+    Reply reply = {env, NULL};
+    meh_phone_write((Phone *)phone, asked, answer, &reply);
+    free(asked);
+    return reply.bytes;
 }
 
 JNIEXPORT jbyteArray JNICALL Java_tools_meh_phone_Native_edit(JNIEnv *env, jobject self, jbyteArray json) {

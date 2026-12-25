@@ -14,25 +14,32 @@ fn main() -> anyhow::Result<()> {
     let model = std::env::args_os().nth(1).map(PathBuf::from);
     let model = model.context("say where the model is")?;
     let (hears, sounds) = channel();
-    std::thread::spawn(move || take_orders(&hears));
-    listen(model, &sounds).or_else(|error| say(&Heard::Failed(Trouble::Engine(error.to_string()))))
+    let (hints, hinted) = channel();
+    std::thread::spawn(move || take_orders(&hears, &hints));
+    listen(model, &sounds, &hinted)
+        .or_else(|error| say(&Heard::Failed(Trouble::Engine(error.to_string()))))
 }
 
-fn listen(model: PathBuf, sounds: &Receiver<Sound>) -> anyhow::Result<()> {
+fn listen(
+    model: PathBuf,
+    sounds: &Receiver<Sound>,
+    hinted: &Receiver<Vec<String>>,
+) -> anyhow::Result<()> {
     let mut ear = Ear::open(model)?;
     let runs_on = ear.runs_on();
     say(&Heard::Ready { runs_on })?;
     while let Some(samples) = ear.follow(sounds, |heard| drop(say(&heard))) {
+        let words = hinted.recv()?;
         say(&match without_words(&samples) {
             Some(heard) => heard,
-            None => Heard::Text(ear.hear(&samples)?),
+            None => Heard::Text(ear.hear(&samples, &words)?),
         })?;
     }
     Ok(())
 }
 
-fn take_orders(hears: &Sender<Sound>) {
-    let mut open = None;
+fn take_orders(hears: &Sender<Sound>, hints: &Sender<Vec<String>>) {
+    let (mut open, mut words) = (None, Vec::new());
     for line in io::stdin().lock().lines() {
         let Ok(order) = line.map_err(anyhow::Error::from).and_then(|line| {
             serde_json::from_str::<Order>(&line).with_context(|| format!("can't read {line:?}"))
@@ -40,9 +47,15 @@ fn take_orders(hears: &Sender<Sound>) {
             return;
         };
         match order {
+            Order::Hints(its) => words = its,
             Order::Start if open.is_some() => {}
             Order::Start => match Microphone::open(hears.clone()) {
-                Ok(microphone) => open = Some(microphone),
+                Ok(microphone) => {
+                    open = Some(microphone);
+                    if hints.send(std::mem::take(&mut words)).is_err() {
+                        return;
+                    }
+                }
                 Err(trouble) => drop(say(&Heard::Failed(trouble))),
             },
             Order::Stop => {

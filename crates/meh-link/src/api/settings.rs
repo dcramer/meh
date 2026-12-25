@@ -133,6 +133,15 @@ pub enum Change {
     RemoveSkills {
         repository: String,
     },
+    Word {
+        word: String,
+        on: bool,
+    },
+    HeardAs {
+        word: String,
+        heard: String,
+        on: bool,
+    },
     Telemetry {
         level: Telemetry,
     },
@@ -368,6 +377,20 @@ impl Setting for Change {
                 on,
             } => state.turn_agent(*key, *agent, *profile, *on)?,
             Self::KeyModels { key, models, on } => state.turn_models(*key, models, *on)?,
+            Self::Word { word, on: true } => state.add_word(word)?,
+            Self::Word { word, on: false } => {
+                state.words.remove(word);
+            }
+            Self::HeardAs {
+                word,
+                heard,
+                on: true,
+            } => state.hear_as(word, heard)?,
+            Self::HeardAs {
+                word,
+                heard,
+                on: false,
+            } => state.no_longer_hear_as(word, heard),
             Self::Telemetry { level } => {
                 state.no_basic_telemetry = *level == Telemetry::Off;
                 state.diagnostics.share = Some(*level == Telemetry::Diagnostics);
@@ -490,6 +513,20 @@ impl Setting for Change {
                 let (did, key) = (if *on { "on" } else { "off" }, state.key_name(*key));
                 let models = words::count(models.len() as u64, "model");
                 format!("turned {models} of {key} {did}")
+            }
+            Self::Word { word, on } => {
+                let word = on_one_line(word);
+                match on {
+                    true => format!("added {word} to the names and words"),
+                    false => format!("removed {word} from the names and words"),
+                }
+            }
+            Self::HeardAs { word, heard, on } => {
+                let (word, heard) = (on_one_line(word), on_one_line(heard));
+                match on {
+                    true => format!("had speech to text write {word} instead of {heard}"),
+                    false => format!("stopped replacing {heard} with {word}"),
+                }
             }
             Self::Telemetry { level } => match level {
                 Telemetry::Off => "turned telemetry off".to_owned(),

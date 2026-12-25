@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Order {
+    Hints(Vec<String>),
     Start,
     Stop,
 }
@@ -33,8 +34,13 @@ mod tests {
 
     #[test]
     fn each_message_is_one_line_of_json() {
-        let orders = [Order::Start, Order::Stop].map(|it| serde_json::to_string(&it).unwrap());
-        assert_eq!(orders, [r#""start""#, r#""stop""#]);
+        let words = vec!["Cramer".to_owned()];
+        let orders = [Order::Hints(words), Order::Start, Order::Stop];
+        let orders = orders.map(|it| serde_json::to_string(&it).unwrap());
+        assert_eq!(
+            orders,
+            [r#"{"hints":["Cramer"]}"#, r#""start""#, r#""stop""#]
+        );
         let heard = [
             (Heard::Level(0.5), r#"{"level":0.5}"#),
             (Heard::Text("two\nlines".into()), r#"{"text":"two\nlines"}"#),

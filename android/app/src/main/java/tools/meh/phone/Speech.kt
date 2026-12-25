@@ -259,7 +259,7 @@ class Speech(private val gateway: Gateway) {
         val ask = json("said" to said, "field" to typed)
         if (session.written != null) ask.put("written", session.written) else ask.put("selected", session.selected)
         ask.put("cursor", focused?.selected?.invoke(typed))
-        val wrote = JSONObject(Native.write(ask.toString()) ?: return)
+        val wrote = JSONObject(Native.write(gateway.phone, ask.toString()) ?: return)
         val text = wrote.str("field")
         session.written = wrote.obj("written")
         gateway.type(session.draft, text)

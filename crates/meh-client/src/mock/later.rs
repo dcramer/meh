@@ -226,6 +226,7 @@ fn index_with_everything() -> Index {
     all["state"]["options_on"] = json!({"coverage": ["X"]});
     all["state"]["extensions_used_in"] = json!({"coverage": {"chats": false}});
     all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
+    all["state"]["words"] = json!({"X": {"heard_as": ["X"]}});
     all["state"]["no_push_relay"] = json!(true);
     all["state"]["no_basic_telemetry"] = json!(true);
     all["can_share"] = json!(true);
@@ -308,6 +309,7 @@ fn index_with_everything() -> Index {
             skills,
             asked_skills,
             newer_commands,
+            words,
             install;
             but off_only_here
         }

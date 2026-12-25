@@ -65,6 +65,7 @@ const ACCOUNT: &str = "account";
 const DESTINATION: &str = "destination";
 const PAGE_PINNED: &str = "page_pinned";
 const OPTIONS_ON: &str = "extension_options_on";
+const WORD: &str = "word";
 const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
 const PUSH_RELAY: &str = "push_relay";
@@ -319,6 +320,7 @@ impl Settings {
             DESTINATION => put(&mut state.destinations, id, json),
             PAGE_PINNED => put(&mut state.pages_pinned, id, json),
             OPTIONS_ON => put(&mut state.options_on, id, json),
+            WORD => put(&mut state.words, id, json),
             DIAGNOSTICS => {
                 state.diagnostics = parse(json).ok()?;
                 Some(())
@@ -591,6 +593,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(DESTINATION, &state.destinations, json))
         .chain(of(PAGE_PINNED, &state.pages_pinned, json))
         .chain(of(OPTIONS_ON, &state.options_on, json))
+        .chain(of(WORD, &state.words, json))
         .chain(agents_wanted)
         .chain(updates)
         .chain(push_relay)

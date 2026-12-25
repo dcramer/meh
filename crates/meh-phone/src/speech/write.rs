@@ -1,4 +1,4 @@
-use meh_client::speech::Written;
+use meh_client::speech::{Words, Written};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -22,7 +22,7 @@ pub struct Wrote {
 }
 
 impl Write {
-    pub fn down(self) -> Wrote {
+    pub fn down(self, words: &Words) -> Wrote {
         let end = self.field.len();
         let mut written = self.written.unwrap_or_else(|| {
             let selected = self
@@ -30,7 +30,7 @@ impl Write {
                 .filter(|it| self.field.get(it.clone()).is_some());
             Written::over(selected.unwrap_or(end..end), &self.field)
         });
-        let edit = written.write(&self.said, &self.field, end);
+        let edit = written.write(&self.said, words, &self.field, end);
         let moved = self.cursor.and_then(|cursor| edit.moves(cursor));
         Wrote {
             cursor: moved.map_or(edit.replace.start + edit.with.len(), |cursor| cursor.end),
@@ -47,7 +47,7 @@ mod tests {
 
     fn write(asked: &Value) -> Value {
         let write: Write = serde_json::from_value(asked.clone()).unwrap();
-        serde_json::to_value(write.down()).unwrap()
+        serde_json::to_value(write.down(&Words::default())).unwrap()
     }
 
     #[test]

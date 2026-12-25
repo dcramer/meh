@@ -7,7 +7,7 @@ pub use talk::Talk;
 
 use crate::{hub::hub, shell::Shell};
 use gpui_kit::*;
-use meh_client::speech::{Listener, Models, used, why_not};
+use meh_client::speech::{Listener, Models, Words, used, why_not};
 use meh_desktop::{
     prefs::Folder,
     speech::{Helper, program},
@@ -183,6 +183,10 @@ impl Speech {
                 _hears: hears,
             }
         });
+        let words = your_words(cx).hints();
+        if !words.is_empty() {
+            runs.helper.tell(Order::Hints(words));
+        }
         runs.helper.tell(Order::Start);
         true
     }
@@ -227,6 +231,10 @@ impl Speech {
             let _ = speech.update(cx, |speech, _| speech.runs = None);
         });
     }
+}
+
+fn your_words(cx: &App) -> Words {
+    Words::of(&hub(cx).read(cx).index.state)
 }
 
 fn there(models: &Models) -> Vec<Listener> {

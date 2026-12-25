@@ -102,6 +102,49 @@ impl All {
     }
 }
 
+fn word(word: &str, on: bool) -> Change {
+    let word = word.into();
+    Change::Word { word, on }
+}
+
+fn heard_as(heard: &str, on: bool) -> Change {
+    let (word, heard) = ("Cramer".into(), heard.into());
+    Change::HeardAs { word, heard, on }
+}
+
+#[test]
+fn a_word_is_there_once_and_whats_heard_leads_to_one() {
+    let mut all = All::new();
+    all.does(&word("Cramer", true));
+    all.does(&word("Kramer", true));
+    all.does(&heard_as("Cremer", true));
+    all.does(&heard_as("cremer", true));
+    assert_eq!(all.state.words["Cramer"].heard_as, ["Cremer".into()].into());
+    let to_the_other = Change::HeardAs {
+        word: "Kramer".into(),
+        heard: "CREMER".into(),
+        on: true,
+    };
+    for (change, why) in [
+        (word("cramer", true), "Cramer is already there."),
+        (word(" ,. ", true), "Type a name or word."),
+        (heard_as("Cramer", true), "Cramer is how it's spelled."),
+        (to_the_other, "CREMER is already replaced with Cramer."),
+        (
+            word(&"a".repeat(61), true),
+            "A name or word can have 60 letters at most.",
+        ),
+    ] {
+        assert_eq!(all.refuses(&change).to_string(), why);
+    }
+    all.does(&heard_as("cramer", true));
+    all.does(&word("Cramer", false));
+    assert_eq!(
+        all.refuses(&heard_as("Cremer", true)),
+        CantSet::Gone("word")
+    );
+}
+
 #[test]
 fn each_change_says_how_it_should_be_and_what_it_did() {
     let mut all = All::new();
@@ -249,6 +292,22 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
                 repository: repository(),
             },
             "removed the skills of acme/skills",
+        ),
+        (
+            word(" Cramer ", true),
+            "added Cramer to the names and words",
+        ),
+        (
+            heard_as("Kramer", true),
+            "had speech to text write Cramer instead of Kramer",
+        ),
+        (
+            heard_as("Kramer", false),
+            "stopped replacing Kramer with Cramer",
+        ),
+        (
+            word("Cramer", false),
+            "removed Cramer from the names and words",
         ),
         (
             Change::Telemetry {

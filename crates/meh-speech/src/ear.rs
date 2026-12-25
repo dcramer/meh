@@ -67,8 +67,18 @@ impl Ear {
         }
     }
 
-    pub fn hear(&mut self, samples: &[f32]) -> Result<String> {
-        let heard = self.session.run(samples, &RunOptions::default())?;
+    pub fn hear(&mut self, samples: &[f32], words: &[String]) -> Result<String> {
+        let hinted = RunOptions {
+            vocabulary: words.to_vec(),
+            ..Default::default()
+        };
+        let heard = match self.session.run(samples, &hinted) {
+            Err(error) if !words.is_empty() => {
+                eprintln!("can't listen for your words: {error}");
+                self.session.run(samples, &RunOptions::default())
+            }
+            heard => heard,
+        }?;
         Ok(heard.text.trim().to_owned())
     }
 }

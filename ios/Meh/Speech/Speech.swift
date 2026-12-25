@@ -472,7 +472,7 @@ final class Speech {
     }
 
     private func write(_ said: String) {
-        guard let talk, let gateway else { return }
+        guard let talk, let gateway, let phone else { return }
         let typed = gateway.drafts[talk.draft, default: ""]
         let told = { (range: Range<Int>) in ["start": range.lowerBound, "end": range.upperBound] }
         var asked: [String: Any] = ["said": said, "field": typed]
@@ -486,7 +486,7 @@ final class Speech {
         var wrote = ""
         withUnsafeMutablePointer(to: &wrote) { wrote in
             meh_phone_write(
-                asked,
+                phone, asked,
                 { context, said in
                     guard let context, let said else { return }
                     context.assumingMemoryBound(to: String.self).pointee = String(cString: said)

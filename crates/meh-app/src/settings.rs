@@ -24,6 +24,7 @@ mod trail;
 mod usage;
 mod used_in;
 mod warnings;
+mod words;
 
 use crate::{
     activity,
@@ -55,6 +56,7 @@ pub struct Fields {
     pub your_threads: advanced::Unsent,
     pub licenses: Option<Entity<licenses::LicenseList>>,
     pub notifications: Option<AllNotifications>,
+    adds_word: words::Adds,
     pub activity: activity::View,
     pub connectors: connectors::State,
     pub extensions: extensions::Shown,
@@ -247,6 +249,7 @@ impl Shell {
         content.extend(match at {
             At::Settings(Page::General) => self.render_general(cx),
             At::Credits => self.render_credits(window, cx),
+            At::Words => self.render_words(window, cx),
             At::Settings(Page::Profiles) => self.render_profiles(window, cx),
             At::Profile(id) => self.render_profile(id, cx),
             At::KeyModels(key) => self.render_models_page(key, window, cx),

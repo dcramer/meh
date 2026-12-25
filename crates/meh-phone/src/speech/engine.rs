@@ -17,7 +17,7 @@ pub trait Hears: Send {
         sounds: &Receiver<Sound>,
         tells: &mut dyn FnMut(Heard),
     ) -> Option<Vec<f32>>;
-    fn hear(&mut self, samples: &[f32]) -> Result<String, String>;
+    fn hear(&mut self, samples: &[f32], words: &[String]) -> Result<String, String>;
 }
 
 pub type Opens = Box<dyn FnMut(&Path) -> Result<Box<dyn Hears>, String> + Send>;
@@ -31,8 +31,8 @@ impl Hears for Ear {
         self.follow(sounds, tells)
     }
 
-    fn hear(&mut self, samples: &[f32]) -> Result<String, String> {
-        self.hear(samples).map_err(|error| error.to_string())
+    fn hear(&mut self, samples: &[f32], words: &[String]) -> Result<String, String> {
+        self.hear(samples, words).map_err(|error| error.to_string())
     }
 }
 
@@ -52,6 +52,7 @@ pub enum Order {
 }
 
 pub struct Listens {
+    pub words: Vec<String>,
     pub sounds: Receiver<Sound>,
     pub is_given_up: Arc<AtomicBool>,
     pub loaded: Box<dyn Fn(Duration) + Send>,
@@ -110,7 +111,9 @@ impl Engine {
                 self.ear = None;
             }
             let through = self.gate.go_through(gives_up)?;
-            let heard = self.open().and_then(|ear| ear.hear(&samples));
+            let heard = self
+                .open()
+                .and_then(|ear| ear.hear(&samples, &listens.words));
             let why = match heard {
                 Ok(text) => return Some(Heard::Text(text)),
                 Err(why) => why,
