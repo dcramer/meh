@@ -188,9 +188,9 @@ final class LayoutTests: PhoneTests {
         phone.shoot("closed-typing")
         for (name, angle) in [("open", CGFloat.pi), ("half", CGFloat.pi / 2), ("closed", CGFloat(0))] {
             hinge.angle = angle
+            if angle > 0 { phone.see(list, "the list, \(name)") } else { phone.leaves(list, "the list, \(name),") }
             phone.shown(message, "the thread, \(name)")
             XCTAssertEqual(message.value as? String, "Half a thought", "what you typed, \(name)")
-            XCTAssertEqual(list.exists, angle > 0, "the list, \(name)")
         }
 
         phone.tap("Overview")
