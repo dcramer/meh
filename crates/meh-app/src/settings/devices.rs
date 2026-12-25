@@ -55,11 +55,6 @@ pub use threads::Manages;
 const UNINSTALL: &str = "meh setup uninstall";
 const DAY: u64 = 24 * 60 * 60;
 
-pub enum Check {
-    Looking,
-    Done(String),
-}
-
 const CANT_UPDATE: &str = "Can't update";
 
 pub fn is_slow(name: &str) -> String {
@@ -394,11 +389,11 @@ impl Shell {
         let on = !hub.index.state.no_updates;
         let is_own_build = hub.updates.standing == Standing::BuiltFromSource;
         let on_own_builds = hub.index.state.followed_channel() == Channel::Dev;
-        let is_looking = matches!(self.fields.check, Some(Check::Looking));
+        let is_looking = self.is_doing(|_: &LooksForUpdates| true, cx);
         let said = match &self.fields.check {
+            _ if is_looking => "Looking".to_owned(),
             None => "meh also checks by itself.".to_owned(),
-            Some(Check::Looking) => "Looking".to_owned(),
-            Some(Check::Done(words)) => words.clone(),
+            Some(words) => words.clone(),
         };
         let look = ui::button("check", "Check now", Weight::Plain, cx)
             .when(is_looking, |button| button.opacity(0.5))
@@ -412,13 +407,7 @@ impl Shell {
             release::MAY_BE_BEHIND.as_secs() / DAY
         );
         let (words, button) = self.app_update(cx);
-        let own = words.map(|words| {
-            let row = Row::new("This app").detail(words);
-            match button {
-                Some(button) => row.control(button),
-                None => row,
-            }
-        });
+        let own = words.map(|words| Row::new("This app").detail(words).show_some(button));
         let rows = [
             Row::new("Check for updates").detail(said).control(look),
             Row::new("Update automatically")
@@ -445,21 +434,18 @@ impl Shell {
     }
 
     fn look_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.fields.check, Some(Check::Looking)) {
+        if self.is_doing(|_: &LooksForUpdates| true, cx) {
             return;
         }
-        self.fields.check = Some(Check::Looking);
         self.hub.update(cx, |hub, cx| hub.check_for_update(cx));
         self.does_then(LooksForUpdates, window, cx, |shell, found, _, cx| {
             let at = formatting::clock(meh_client::now_ms());
-            shell.fields.check = found.map(|found| {
-                Check::Done(match found {
-                    Ok(found) => {
-                        let said = update_summary::said(&shell.hub.read(cx).index, &found);
-                        format!("{said}. Checked at {at}.")
-                    }
-                    Err(why) => sentence(&why.words()),
-                })
+            shell.fields.check = found.map(|found| match found {
+                Ok(found) => {
+                    let said = update_summary::said(&shell.hub.read(cx).index, &found);
+                    format!("{said}. Checked at {at}.")
+                }
+                Err(why) => sentence(&why.words()),
             });
             Ok(())
         });
@@ -567,10 +553,7 @@ impl Shell {
             let act = self.sign(id, update, cx).and_then(|sign| sign.act);
             let button = act.map(|act| self.update_button(id, act, cx));
             let row = failed(self.what_it_waits_for(update, cx), cx);
-            rows.push(match button {
-                Some(button) => row.control(button).render(cx),
-                None => row.render(cx),
-            });
+            rows.push(row.show_some(button).render(cx));
         }
         if devices::cant_update(update) {
             let why = self.what_it_waits_for(update, cx);
@@ -681,9 +664,7 @@ impl Shell {
         }
         section(
             "How others reach it",
-            rows.into_iter()
-                .map(|row| row.render(cx))
-                .collect::<Vec<_>>(),
+            rows.into_iter().map(|row| row.render(cx)),
         )
     }
 
@@ -696,10 +677,10 @@ impl Shell {
         apps.sort_by_key(|(id, device)| (**id != hub.device, device.name.to_lowercase()));
         let apps: Vec<_> = apps.into_iter().map(|(id, _)| *id).collect();
         let rows = apps.into_iter().enumerate();
-        let rows: Vec<_> = rows
-            .filter_map(|(at, id)| self.app_row(at, id, cx))
-            .collect();
-        section("Clients", rows)
+        section(
+            "Clients",
+            rows.filter_map(|(at, id)| self.app_row(at, id, cx)),
+        )
     }
 
     fn update_row(
@@ -739,10 +720,8 @@ impl Shell {
     }
 
     pub fn update_devices(&self, devices: Vec<DeviceId>, cx: &mut Context<Self>) {
-        if !devices.is_empty() {
-            self.hub
-                .update(cx, |hub, cx| hub.update_devices(devices, cx));
-        }
+        self.hub
+            .update(cx, |hub, cx| hub.update_devices(devices, cx));
     }
 
     fn render_tags(
@@ -922,7 +901,6 @@ impl Shell {
                 move |shell, window, cx| shell.use_another_gateway(window, cx),
             ));
         } else if could_be_it {
-            let name = name.clone();
             lines.push(Line::new(
                 "Make it the gateway…",
                 move |shell, window, cx| shell.confirm_move(id, name.clone(), window, cx),

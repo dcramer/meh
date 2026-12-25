@@ -123,7 +123,7 @@ impl Shell {
                     rows.push(self.pc_row(&name, &systems, is_open, columns, cx));
                     if is_open {
                         let its = |id: &DeviceId| self.device_row(*id, Some(&name), columns, cx);
-                        rows.extend(systems.iter().filter_map(its).collect::<Vec<_>>());
+                        rows.extend(systems.iter().filter_map(its));
                     }
                 }
             }

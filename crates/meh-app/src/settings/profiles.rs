@@ -103,7 +103,6 @@ impl Shell {
         } else if rows.is_empty() {
             let words = "A profile is a plan or a key, and the agents that use it.";
             ui::quiet(words, cx)
-                .text_size(ui::CONTROL)
                 .line_height(relative(1.5))
                 .into_any_element()
         } else {
@@ -293,7 +292,7 @@ impl Shell {
         let head = Head::new(profile.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
             .lead(big_logo(profile.harness, cx))
-            .about(ui::quiet(who, cx).text_size(ui::CONTROL));
+            .about(ui::quiet(who, cx));
         let mut content = vec![head.action(more).render()];
         content.extend(self.why_its_off(id, cx));
         content.extend(sign_in);

@@ -278,7 +278,6 @@ impl Shell {
             icon.into_any_element()
         });
         ui::select(SENDS_THREADS, icon, words.clone(), &self.spots, cx)
-            .aria_label(format!("Export threads: {words}"))
             .named(format!("Export threads: {words}"))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu(SENDS_THREADS);
@@ -374,14 +373,7 @@ impl Shell {
             shell.typed_export(typed, now, window, cx);
         };
         let field = self.saved_field(key, value, placeholder, save, window, cx);
-        self.field_row(
-            row,
-            refused.is_none().then_some(key),
-            field,
-            true,
-            window,
-            cx,
-        )
+        self.field_row(row, refused.is_none().then_some(key), field, window, cx)
     }
 
     fn typed_export(&mut self, typed: Typed, now: String, window: &Window, cx: &mut Context<Self>) {
@@ -389,17 +381,11 @@ impl Shell {
         let unsent = &mut self.fields.your_threads;
         unsent.refused = None;
         unsent.test = None;
-        let asks = match typed {
-            Typed::Address => {
-                unsent.draft.address = Some(now);
-                unsent.draft.asks(had.as_ref())
-            }
-            Typed::Header => {
-                unsent.draft.header = Some(Header::read(&now));
-                unsent.draft.asks(had.as_ref())
-            }
-        };
-        let Some(asks) = asks else {
+        match typed {
+            Typed::Address => unsent.draft.address = Some(now),
+            Typed::Header => unsent.draft.header = Some(Header::read(&now)),
+        }
+        let Some(asks) = unsent.draft.asks(had.as_ref()) else {
             if typed != Typed::Header {
                 unsent.asked = None;
                 match had {

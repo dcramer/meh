@@ -158,7 +158,7 @@ impl Shell {
             (None, Fresh::Failed(why)) => why,
             (None, _) => return Some(ui::busy("Loading", cx).into_any_element()),
         };
-        let why = ui::quiet(why, cx).text_size(ui::CONTROL);
+        let why = ui::quiet(why, cx);
         Some(why.into_any_element())
     }
 
@@ -191,7 +191,7 @@ impl Shell {
         let mut head = Head::new("Connectors").action(self.add_your_own(cx));
         if has_none {
             let words = "Give your agents more tools. Add a connector once, and they have it on every device.";
-            head = head.about(ui::quiet(words, cx).text_size(ui::CONTROL));
+            head = head.about(ui::quiet(words, cx));
         }
         let is_empty = rows.is_empty() && shown.offers.is_empty() && shown.found.is_empty();
         let mut content = vec![head.render()];
@@ -215,10 +215,8 @@ impl Shell {
             });
         }
         if is_empty {
-            content.extend(
-                self.why_no_offers(cx)
-                    .or_else(|| Some(ui::nothing_found(cx))),
-            );
+            let why = self.why_no_offers(cx);
+            content.push(why.unwrap_or_else(|| ui::nothing_found(cx)));
         }
         content.extend(cover);
         content

@@ -31,7 +31,7 @@ impl Shell {
     }
 
     pub(super) fn columns(&self, window: &Window) -> usize {
-        match self.has_room_for_two(window) {
+        match self.room_on_a_page(window) >= WIDE_ENOUGH_FOR_TWO {
             true => 2,
             false => 1,
         }
@@ -50,10 +50,6 @@ impl Shell {
             .map(|offer| self.render_offer(offer, room, window, cx));
         let cells = cells.collect();
         grid(cells, columns)
-    }
-
-    pub(super) fn has_room_for_two(&self, window: &Window) -> bool {
-        self.room_on_a_page(window) >= WIDE_ENOUGH_FOR_TWO
     }
 
     pub(super) fn where_it_goes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -129,13 +125,6 @@ impl Shell {
             remove: None,
             opens: false,
         };
-        let entry = |act: AnyElement| Entry {
-            act: Some(Act {
-                words: None,
-                draw: Box::new(|_| act),
-            }),
-            ..entry
-        };
         let id = SharedString::from(format!("add-{key}"));
         let asks_first = match offer.asks_first() {
             true => "…",
@@ -154,7 +143,8 @@ impl Shell {
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.adds_offer(&offer, id.clone(), window, cx);
             }));
-        let drawn = entry(add.into_any_element()).draw(room, window, cx);
+        let act = Some(Act::just(add));
+        let drawn = Entry { act, ..entry }.draw(room, window, cx);
         let who = drawn.who.id(SharedString::from(format!("about-{key}")));
         let who = who.h_full().tooltip(tip);
         cell(cx).child(inside().child(who).children(drawn.ends))
@@ -205,10 +195,7 @@ impl Shell {
             mark: None,
             words: Some(format!("In {file}").into()),
             has_failed: false,
-            act: Some(Act {
-                words: None,
-                draw: Box::new(|_| add.into_any_element()),
-            }),
+            act: Some(Act::just(add)),
             remove: None,
             opens: false,
         };

@@ -53,7 +53,7 @@ impl Shell {
         let head = Head::new("Models")
             .below(self.at, &shell, cx)
             .within(&name, At::Profile(id), &shell, cx)
-            .about(ui::quiet(WHAT_MODELS_ARE_FOR, cx).text_size(ui::CONTROL))
+            .about(ui::quiet(WHAT_MODELS_ARE_FOR, cx))
             .action(ui::quiet(on, cx));
         let mut content = vec![head.render()];
         content.extend(search.field);

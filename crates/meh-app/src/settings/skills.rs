@@ -67,9 +67,7 @@ impl Shell {
             true if is_empty => {
                 let words = "Give every agent the same skills, on all your devices. Add a \
                              repository, then pick the ones you want.";
-                ui::quiet(words, cx)
-                    .text_size(ui::CONTROL)
-                    .into_any_element()
+                ui::quiet(words, cx).into_any_element()
             }
             true => ui::nothing_found(cx),
         });

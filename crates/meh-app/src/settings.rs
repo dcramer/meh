@@ -10,7 +10,7 @@ mod general;
 pub mod habitat;
 mod licenses;
 pub mod meters;
-mod page;
+pub mod page;
 mod profiles;
 mod virtual_list;
 
@@ -80,7 +80,7 @@ pub struct Fields {
     pub asks_load: Option<Task<()>>,
     pub meter: Option<(DeviceId, ResourcePressure)>,
     pub manages: Option<devices::Manages>,
-    pub check: Option<devices::Check>,
+    pub check: Option<String>,
     pub turned: BTreeSet<String>,
     typing: Option<advanced::Typing>,
     counting: Option<Task<()>>,
@@ -122,14 +122,11 @@ impl Fields {
     }
 }
 
-type Save = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>;
-
 impl Shell {
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.at {
             At::KeyModels(_) => {
                 self.fields.searches.remove(profiles::SEARCH);
-                self.fields.models = profiles::Unfolded::default();
             }
             At::Device(id) if !self.is_a_client(id, cx) => self.follow_load(id, cx),
             At::ThreadsOn(id) => self.arrive_at_threads_on(id, cx),
@@ -144,7 +141,6 @@ impl Shell {
                 self.hub.update(cx, AppState::look_for_icons);
             }
             At::Project(project) => {
-                self.fields.unfolded.clear();
                 self.fields.searches.remove(projects::ITS_SKILLS);
                 self.fields.searches.remove(projects::ITS_CONNECTORS);
                 self.fields.connectors.adds_only_for(project);
@@ -199,7 +195,6 @@ impl Shell {
                 .placeholder(placeholder)
                 .default_value(value.clone())
         });
-        let save: Save = Rc::new(save);
         let last_saved = Rc::new(RefCell::new(value.clone()));
         let (last, just_saved) = (last_saved.clone(), Rc::new(Cell::new(false)));
         let is_saved = just_saved.clone();

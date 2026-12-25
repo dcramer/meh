@@ -42,7 +42,7 @@ impl Shell {
         let head = Head::new(TITLE)
             .below(self.at, &shell, cx)
             .within(&name, At::Project(id), &shell, cx)
-            .about(ui::quiet(about, cx).text_size(ui::CONTROL))
+            .about(ui::quiet(about, cx))
             .action(self.add_your_own(cx));
         let mut content = vec![head.render()];
         content.extend(search.field);

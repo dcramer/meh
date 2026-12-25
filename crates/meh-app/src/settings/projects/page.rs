@@ -60,9 +60,7 @@ impl Shell {
         let from = if project.remote.is_some() {
             mono(from).text_color(look(cx).quiet).into_any_element()
         } else {
-            ui::quiet(from, cx)
-                .text_size(ui::CONTROL)
-                .into_any_element()
+            ui::quiet(from, cx).into_any_element()
         };
         let more = ui::more("project", &self.spots, &self.holes, cx)
             .bg(button_ground(&look(cx)))
@@ -572,7 +570,7 @@ impl Shell {
     fn not_read(&self, read: &Shows<ProjectGuide>, cx: &App) -> AnyElement {
         match read.why_not() {
             None => ui::busy("Reading", cx),
-            Some(why) => ui::quiet(why, cx).text_size(ui::CONTROL).into_any_element(),
+            Some(why) => ui::quiet(why, cx).into_any_element(),
         }
     }
 
@@ -792,8 +790,7 @@ impl Shell {
         let mut rows = vec![self.habitat_row(HabitatOf::Project(id), cx)];
         rows.extend(scripts.map(|(name, detail, key, input)| {
             let row = Row::new(name).detail(detail);
-            self.field_row(row, Some(key), input, true, window, cx)
-                .render(cx)
+            self.field_row(row, Some(key), input, window, cx).render(cx)
         }));
         section("Environment", rows)
     }
@@ -874,9 +871,7 @@ fn with_search(
     cx: &App,
 ) -> Div {
     let list = match rows.is_empty() {
-        true if shows_all => ui::quiet(none, cx)
-            .text_size(ui::CONTROL)
-            .into_any_element(),
+        true if shows_all => ui::quiet(none, cx).into_any_element(),
         true => ui::nothing_found(cx),
         false => group(rows),
     };

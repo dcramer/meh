@@ -72,9 +72,7 @@ impl Shell {
         let list = if rows.is_empty() && search.is_on() {
             ui::nothing_found(cx)
         } else if rows.is_empty() {
-            ui::quiet("A project is a git repository that agents work on.", cx)
-                .text_size(ui::CONTROL)
-                .into_any_element()
+            ui::quiet("A project is a git repository that agents work on.", cx).into_any_element()
         } else {
             group(rows)
         };

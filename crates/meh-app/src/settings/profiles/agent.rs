@@ -44,11 +44,9 @@ impl Shell {
                     cx.listener(move |shell, _, _, cx| shell.bring_agent_up_to_date(of, act, cx)),
                 )
         });
-        let head = Row::new(standing.title).detail(standing.checked);
-        let head = match button {
-            Some(button) => head.control(button),
-            None => head,
-        };
+        let head = Row::new(standing.title)
+            .detail(standing.checked)
+            .show_some(button);
         let behind = standing.behind.into_iter().map(|its| {
             let Behind {
                 name,

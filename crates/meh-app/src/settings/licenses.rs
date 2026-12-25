@@ -1,6 +1,7 @@
 use crate::{
     Confirm, Down, Up,
     rows::{Head, scrolls_by_page},
+    settings::page::centred,
     shell::{At, Shell},
     theme::look,
     ui::{self, Lit as _},
@@ -131,12 +132,8 @@ impl LicenseList {
             Some(Row::Nothing) => ui::quiet("No matches.", cx).py(px(8.)).into_any_element(),
             None => return Empty.into_any_element(),
         };
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
+        centred(div().child(content))
             .text_color(look.text)
-            .child(div().w_full().max_w(px(748.)).px(px(24.)).child(content))
             .into_any_element()
     }
 
@@ -256,11 +253,8 @@ impl Render for LicenseList {
                 }
             }))
             .child(
-                div().flex_none().w_full().flex().justify_center().child(
+                centred(
                     div()
-                        .w_full()
-                        .max_w(px(748.))
-                        .px(px(24.))
                         .pt(px(28.))
                         .pb(px(12.))
                         .flex()
@@ -272,7 +266,8 @@ impl Render for LicenseList {
                                 .render(),
                         )
                         .child(ui_inspector::field("Search packages", search)),
-                ),
+                )
+                .flex_none(),
             )
             .child(
                 div()

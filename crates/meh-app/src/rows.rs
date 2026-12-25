@@ -692,13 +692,11 @@ impl Shell {
         row: Row,
         key: Option<&str>,
         input: ui::Field,
-        is_code: bool,
         window: &Window,
         cx: &App,
     ) -> Row {
         let name = row.name.clone();
-        let input = input.aria_label(name.clone());
-        let input = if is_code { input.code() } else { input };
+        let input = input.aria_label(name.clone()).code();
         let note = key.and_then(|key| self.field_note(key, window, cx));
         let field = ui_inspector::field(name, input).w(FIELD).max_w_full();
         row.show_some(note).control(field)

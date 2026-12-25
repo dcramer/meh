@@ -14,7 +14,7 @@ use meh_link::api::{
     exports::GoesTo,
     extensions::{
         TurnOption,
-        view_model::{Button, Choice, ExtensionPageView, Gets, Tone},
+        view_model::{Button, ExtensionPageView, Gets, Tone},
     },
     permissions::Line,
 };
@@ -122,7 +122,6 @@ impl Shell {
             .iter()
             .filter(|it| it.notice.is_none())
             .filter_map(|it| drawn(it, cx));
-        let buttons: Vec<_> = buttons.collect();
         div()
             .flex()
             .flex_none()
@@ -184,9 +183,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let state = &self.hub.read(cx).index.state;
-        let is_on = |it: &Choice| state.has_option_on(id.as_str(), &it.option);
-        let all: Vec<_> = page.options.iter().map(|it| (it, is_on(it))).collect();
-        let rows = all.into_iter().map(|(it, on)| {
+        let rows = page.options.iter().map(|it| {
+            let on = state.has_option_on(id.as_str(), &it.option);
             let turn = TurnOption {
                 extension: id,
                 option: it.option.clone(),
@@ -212,11 +210,7 @@ impl Shell {
         let button = it.button.as_ref();
         let of = format!("gets-{at}");
         let button = button.and_then(|its| self.drawn_button(its, &of, Weight::Plain, cx));
-        let row = match button {
-            Some(button) => row.control(button),
-            None => row,
-        };
-        row.render(cx)
+        row.show_some(button).render(cx)
     }
 
     fn opens_its_page(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {

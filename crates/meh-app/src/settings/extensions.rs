@@ -311,15 +311,9 @@ impl Shell {
     }
 
     fn experimental_sign(&self, id: &str, cx: &App) -> Stateful<Div> {
-        const WORDS: &str = "Experimental";
         let icon = ui::icon("flask-conical").size(px(13.));
-        div()
-            .id(SharedString::from(format!("{WORDS}-{id}")))
-            .role(Role::Image)
-            .named(WORDS)
-            .flex_none()
-            .tooltip(ui::tip(WORDS, &self.holes))
-            .child(icon.text_color(look(cx).quiet))
+        let icon = icon.text_color(look(cx).quiet);
+        self.sign_of(&format!("experimental-{id}"), "Experimental".into(), icon)
     }
 
     fn update_sign(&self, it: &Listed, cx: &App) -> Option<Stateful<Div>> {
