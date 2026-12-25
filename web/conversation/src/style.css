@@ -110,7 +110,8 @@ main:has(> .sending[hidden]) > .log:not(:has(~ :not([hidden]))) > .turn:last-chi
 .theirs:not(.task) .words { font-size: var(--control); line-height: 20px; }
 .theirs:not(.task) :is(.words, .md) { gap: 8px; }
 .theirs:not(.task) .words :not(pre, .link) > code { display: inline-block; line-height: inherit; max-width: 100%; vertical-align: bottom; padding: 0; background: none; color: inherit; font-size: 12px; }
-.theirs:not(.task) .md :is(h2, h3, h4, h5, h6) { margin: 4px 0 -4px; font-size: var(--control); line-height: 20px; color: var(--text); }
+.theirs:not(.task) .md :is(h2, h3, h4, h5, h6) { font-size: var(--control); line-height: 20px; color: var(--text); }
+.theirs:not(.task) .md :is(h2, h3, h4, h5, h6):not(li > *) { margin: 4px 0 -4px; }
 .task { --shown: 288px; }
 .what > .asked { font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .asked .md { gap: 8px; }
@@ -274,13 +275,16 @@ strong { font-weight: 600; color: var(--text); }
 .md :is(h2, h3, h4, h5, h6) { margin: 8px 0 -6px; font-size: 15px; font-weight: 600; color: var(--text); text-wrap: balance; }
 .md :is(h2, h3) { margin: 14px 0 -4px; font-size: 18px; line-height: 24px; }
 .md :is(h5, h6) { margin-bottom: -8px; font-size: var(--control); line-height: 20px; color: var(--quiet); }
-.md > :first-child { margin-top: 0; }
+:is(.md, .md blockquote) > :first-child { margin-top: 0; }
 .md :is(ul, ol) { padding-left: var(--indent); display: flex; flex-direction: column; gap: 4px; }
-.md li > :is(ul, ol) { margin-top: 4px; }
-.md li > p + p, .md li > .codebox { margin-top: 8px; }
+.md li > :is(h2, h3, h4, h5, h6) { margin: 0; }
+.md li > :not(.mark) + * { margin-top: 8px; }
+.md li > p:not(.mark) + :is(ul, ol) { margin-top: 4px; }
+.md :is(ul, ol):has(> li > :not(.mark) + :not(ul, ol), > li > :not(.mark, p) + *) { gap: 8px; }
 .md li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
 .md li.task { list-style: none; margin-left: calc(-1 * var(--indent)); padding-left: var(--indent); position: relative; }
 .md li.task > .mark { position: absolute; left: 0; top: 5px; display: flex; }
+.md blockquote > :is(h5, h6) { margin-bottom: -4px; }
 .md blockquote { padding-left: var(--indent); color: var(--quiet); display: flex; flex-direction: column; gap: 8px; }
 .details > button { display: block; width: fit-content; max-width: 100%; color: var(--quiet); border-radius: 4px; }
 .details > button:hover { color: var(--text); }

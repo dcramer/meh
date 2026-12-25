@@ -1704,6 +1704,37 @@ const asksInFortyLines = (scene: Scene) => {
   event.content[0]!.text = lines;
 };
 
+test("no block touches the one above it, and what's in a list item is closer to it than the next item is", async () => {
+  const blocks = ["Words.", "#### Title", "- a", "```\ncode\n```", "| a |\n|---|\n| 1 |", "> quoted", "<details><summary>Fold</summary>text</details>"];
+  const pairs = blocks.flatMap((above) => blocks.filter((below) => above !== below).map((below) => `${above}\n\n${below}`));
+  const lines = (text: string, first: string, rest: string) => text.split("\n").map((line, i) => (i ? rest : first) + line).join("\n");
+  const items = pairs.map((pair) => `${lines(pair, "- ", "  ")}\n- next`);
+  const text = [...pairs.map((pair) => lines(pair, "> ", "> ")), ...items].join("\n\n***\n\n");
+  const { tab } = await host.open("heard", { width: 1000, height: 20000, edit: (scene) => {
+    const said = scene.events.findLast((event) => event.kind === "agent_message") as { content: { text: string }[] };
+    const heard = scene.events.find((event) => event.kind === "user_message" && event.id === "t1") as { content: { text: string }[] };
+    said.content[0]!.text = heard.content[0]!.text = text;
+  } });
+  await tab.run(`document.querySelectorAll('.theirs .what > .link').forEach((more) => more.click()); ${atRest}`);
+  for (const whose of [".agent", ".theirs"]) {
+    const { count, wrong } = await tab.run<{ count: number; wrong: string[] }>(`
+      const gap = (a, b) => Math.round(b.getBoundingClientRect().top - a.getBoundingClientRect().bottom);
+      const said = (a) => a.localName + " " + a.textContent.slice(0, 12);
+      const boxes = [...document.querySelectorAll('${whose} .md :is(blockquote, li)')].filter((box) => box.children.length === 2);
+      const wrong = boxes.flatMap((box) => {
+        const [a, b] = box.children;
+        const next = box.nextElementSibling;
+        const inside = gap(a, b);
+        const isTight = inside < 4 || (box.localName === 'li' && next?.localName === 'li' && gap(box, next) < inside);
+        return isTight ? [box.localName + ": " + said(a) + ", " + said(b) + ": " + inside] : [];
+      });
+      return { count: boxes.length, wrong };
+    `);
+    assert.ok(count >= 2 * pairs.length, `${count}`);
+    assert.deepEqual(wrong, [], whose);
+  }
+});
+
 test("a long message of yours is cut", async () => {
   const { tab } = await host.open("finished", { edit: asksInFortyLines });
   await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
