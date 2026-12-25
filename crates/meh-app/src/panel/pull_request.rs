@@ -8,9 +8,9 @@ use crate::{
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{find::is_many, pull_request::Drawn, words};
+use meh_client::{find::is_many, words};
 use meh_proto::{
-    pr::Size as PrSize,
+    pr::{Size as PrSize, drawn::Drawn},
     ui::{CheckRow, Gate, PrGroup, PullRequestView, Said, Standing},
 };
 

@@ -15,7 +15,7 @@ use meh_proto::{
     content::Block,
     event::{Event, Live, Step},
     id::{MessageId, QuestionId, SecretRequestId, ThreadId},
-    pr::PrCard,
+    made::Made,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -125,9 +125,9 @@ pub enum Tells<'a> {
     Sending {
         messages: &'a [Item<'a>],
     },
-    PullRequest {
+    Made {
         thread: ThreadId,
-        card: Option<&'a PrCard>,
+        made: &'a [Made],
     },
     Screens {
         thread: ThreadId,

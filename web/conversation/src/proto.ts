@@ -157,6 +157,8 @@ export type EventKind =
   | { "kind": "skipped" } & Skipped
   | { "kind": "unknown" };
 
+export type Fact = { "is": "words", spare: string, words: string } | { "is": "lines", added: number, removed: number };
+
 export type File = { mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string };
 
 export type FileChange = { path: string, added: number, removed: number };
@@ -188,6 +190,17 @@ export type Live =
 
 export type Look = { isDark: boolean, colours: Record<string, string> };
 
+export type Made = {
+  names: Array<string>;
+  title: string;
+  icon: string;
+  tone: Tone;
+  says: string;
+  more: string | null;
+  facts: Array<Fact>;
+  link: string;
+};
+
 export type MediaIs = "preview" | "original" | "light";
 
 export type ModelChoice = { model: string, effort?: string };
@@ -213,18 +226,6 @@ export type PlanItem = { text: string, status: PlanStatus };
 export type PlanStatus = "pending" | "doing" | "done";
 
 export type Platform = "desktop" | "mobile";
-
-export type PrCard = {
-  number: number;
-  url: string;
-  title: string;
-  state: PrState;
-  status: PrStatus | null;
-  size: PrSize | null;
-  trouble?: string;
-};
-
-export type PrSize = { files: number, added: number, removed: number };
 
 export type PrState = "draft" | "open" | "merged" | "closed";
 
@@ -379,7 +380,7 @@ export type Tell =
   | { "tell": "printed", task: string, printed: Printed }
   | { "tell": "summary", summary: Summary }
   | { "tell": "sending", messages: Array<Sending> }
-  | { "tell": "pullRequest", thread: Id, card: PrCard | null }
+  | { "tell": "made", thread: Id, made: Array<Made> }
   | { "tell": "screens", thread: Id, open: Array<ScreenRef> }
   | { "tell": "subthreads", thread: Id, now: { [key in Id]: SubthreadNow } }
   | { "tell": "absent", thread: Id, absent: Absent | null }

@@ -81,7 +81,10 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{Archived, Event, EventKind, Live, ModelChoice, Sender, SubthreadEnd, TurnEnd, Usage},
+    event::{
+        Archived, Event, EventKind, Live, ModelChoice, PullRequest, Sender, SubthreadEnd, TurnEnd,
+        Usage,
+    },
     extension::Notes,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     outline::Turn,
@@ -476,6 +479,11 @@ impl Index {
     pub fn lacks_its_sign_in(&self, whose: crate::shared::Whose) -> bool {
         let is_signed_in = |id| self.sign_ins.contains_key(&id);
         self.state.signs_in(whose) && !whose.connector().is_some_and(is_signed_in)
+    }
+
+    pub fn card_of(&self, pr: &PullRequest) -> Option<&PrCard> {
+        let by_name = pr.id().and_then(|id| self.prs.get(&id));
+        by_name.or_else(|| self.prs.values().find(|card| card.url == pr.url))
     }
 
     pub fn apply(&mut self, news: News) {

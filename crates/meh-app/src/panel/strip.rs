@@ -6,11 +6,8 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{
-    pull_request::Tone,
-    tabs::{Key, Tab},
-};
-use meh_proto::pr::{PULL_REQUEST_PANEL, PrId};
+use meh_client::tabs::{Key, Tab};
+use meh_proto::pr::{PULL_REQUEST_PANEL, PrId, drawn::Tone};
 use std::cell::Cell;
 
 const WIDEST: f32 = 148.;

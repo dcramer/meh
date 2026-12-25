@@ -1,4 +1,4 @@
-import type { Data, Block, Card, Event, EventKind, Held, Names, PrCard, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
+import type { Data, Block, Card, Event, EventKind, Held, Made, Names, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
 import { boardPage, boardStill, layers } from "./board.ts";
 import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
@@ -8,7 +8,7 @@ export interface Scene {
   summary: Summary;
   events: Event[];
   live?: { message: string; text: string };
-  card?: PrCard;
+  made?: Made[];
   open?: ScreenRef[];
   subthreads?: Record<string, SubthreadNow>;
   held?: Held;
@@ -215,9 +215,11 @@ const handedOut: Line[] = [
   [8, { kind: "step", id: "s1", action: "edit", subject: ".github/workflows/release.yml", status: "done", files: [{ path: ".github/workflows/release.yml", added: 12, removed: 3 }] }],
 ];
 
-export const card: PrCard = {
-  number: 482, url: "https://github.com/acme/api-server/pull/482", title: "fix(auth): Refresh each token once", state: "draft", status: "draft",
-  size: { files: 4, added: 182, removed: 40 },
+export const card: Made = {
+  names: ["https://github.com/acme/api-server/pull/482"], title: "fix(auth): Refresh each token once",
+  icon: "git-pull-request-draft", tone: "quiet", says: "Pull request #482, draft.", more: null,
+  facts: [{ is: "words", spare: "acme/api-server", words: "#482" }, { is: "lines", added: 182, removed: 40 }, { is: "words", spare: "4 files", words: "" }],
+  link: "https://github.com/acme/api-server/pull/482",
 };
 
 const DOCS_ARE_LIVE = 'until curl -sL https://example.com/docs/threads/ | grep -q "under the thread that started them, in the order they started"; do sleep 10; done';
@@ -289,7 +291,7 @@ export function scenes(now: number): Record<string, Scene> {
       ...fixed, [4.5, { kind: "suggestion_over", id: "g1", end: "started", thread: "01JTHREADLEGACY0000000000" }], [4.4, { kind: "suggestion_over", id: "g3", end: "dismissed" }],
       ...elsewhere, [3, { kind: "answered", id: "q1", answer: "New thread", device: DESK }], [3, { kind: "thread_split_off", thread: "01JTHREADFOOTER0000000000", title: FOOTER, project }],
     ], now),
-    finished: { card, ...scene("Fix token refresh race", [
+    finished: { made: [card], ...scene("Fix token refresh race", [
       [14, { kind: "user_message", id: "m1", device: DESK, content: text("Two concurrent requests can both see an expired token and both refresh. Make refresh single-flight and add a test.") }],
       [14, { kind: "turn_started" }],
       [13.5, { kind: "agent_message", id: "m2", content: text("The refresh path in `auth/refresh.rs` has no guard. I'll share one in-flight refresh per account and add a test that fires 32 requests at once.") }],

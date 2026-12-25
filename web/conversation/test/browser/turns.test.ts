@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Scene, shot, summaryAfter } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
-import type { Event, EventKind, Tell } from "../../src/proto.ts";
+import type { Event, EventKind, Made, Tell } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
 import { NOW, calls, frame, hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
@@ -221,7 +221,7 @@ test("everything you read starts on one edge or behind a mark that does, and wha
       for (const node of seen(".agent .md > p:not(:has(> code)), .act, .did > .steps > li > .step-line, .entry.line > :last-child, .agent .codebox, .card figcaption, .app figcaption")) {
         if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node) - (node.closest(".inside, .line:has(> .mark)") ? 22 : 0) - (node.closest(".codebox, .card, .app") ? 12 : 0);
       }
-      for (const node of seen(".agent .codebox, .card, .app, .plan, .made > .pr, .did > .steps > li > .output > .code")) {
+      for (const node of seen(".agent .codebox, .card, .app, .plan, .made > .thing, .did > .steps > li > .output > .code")) {
         const { left, right } = node.getBoundingClientRect();
         grounds[node.className] = [Math.round(edge.left - left) + (node.closest(".inside") ? 22 : 0), Math.round(right - edge.right)];
       }
@@ -1120,28 +1120,30 @@ test("a long command in the background ends in an ellipsis, clear of its time", 
   }
 });
 
-test("a pull request's card follows what's known about it, and opens it", async () => {
+test("a card follows what's known about the thing, and opens it", async () => {
   const { tab, scene } = await host.open("finished");
-  const cards = () => tab.run<string[]>("return [...document.querySelectorAll('.pr')].map((card) => card.innerText.replace(/\\s+/g, ' '))");
-  const hear = (card: object | null, thread = scene.thread) => tab.run(`meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(thread)}, card: ${JSON.stringify(card)} }); ${frame}`);
+  const cards = () => tab.run<string[]>("return [...document.querySelectorAll('.thing')].map((card) => card.innerText.replace(/\\s+/g, ' '))");
+  const hear = (made: Made[], thread = scene.thread) => tab.run(`meh.hear({ tell: "made", thread: ${JSON.stringify(thread)}, made: ${JSON.stringify(made)} }); ${frame}`);
+  const card = scene.made![0]!;
   assert.deepEqual(await cards(), ["fix(auth): Refresh each token once acme/api-server#482 +182 −40 4 files"]);
-  await hear({ ...scene.card, title: "<b>Bold</b>", size: null, state: "merged", status: "merged" });
+  await hear([{ ...card, title: "<b>Bold</b>", icon: "git-merge", tone: "merged", facts: card.facts.slice(0, 1) }]);
   assert.deepEqual(await cards(), ["<b>Bold</b> acme/api-server#482"]);
-  await tab.run("document.querySelector('.pr').click()");
-  assert.deepEqual((await calls(tab)).map((call) => call.call === "openLink" && call.url), [scene.card!.url]);
-  await hear(null, "another");
+  await tab.run("document.querySelector('.thing').click()");
+  assert.deepEqual((await calls(tab)).map((call) => call.call === "openLink" && call.url), [card.link]);
+  await hear([], "another");
   assert.equal((await cards()).length, 1);
-  await hear(null);
+  await hear([]);
   assert.match(await tab.run("return document.querySelector('.made').innerText"), /#482, draft/);
 });
 
-test("a pull request's card is two lines at any width", async () => {
+test("a card is two lines at any width", async () => {
   for (const width of [320, 480, 481, 1000]) {
     const { tab, scene } = await host.open("finished", { width });
-    const long = { ...scene.card, title: "Long ".repeat(40), size: { files: 1200, added: 104_233, removed: 98_120 } };
-    await tab.run(`meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(scene.thread)}, card: ${JSON.stringify(long)} }); ${frame}`);
+    const card = scene.made![0]!;
+    const long: Made = { ...card, title: "Long ".repeat(40), facts: [card.facts[0]!, { is: "lines", added: 104_233, removed: 98_120 }, { is: "words", spare: "1200 files", words: "" }] };
+    await tab.run(`meh.hear({ tell: "made", thread: ${JSON.stringify(scene.thread)}, made: ${JSON.stringify([long])} }); ${frame}`);
     const found = await tab.run<{ overflows: boolean; fits: boolean; height: number }>(`
-      const card = document.querySelector(".pr"), right = (node) => node.getBoundingClientRect().right;
+      const card = document.querySelector(".thing"), right = (node) => node.getBoundingClientRect().right;
       const facts = [...card.querySelectorAll(".facts > *")].filter((one) => one.checkVisibility());
       const fits = Math.max(...facts.map(right)) <= right(card);
       return { overflows: card.scrollWidth > card.clientWidth, fits, height: card.offsetHeight };`);

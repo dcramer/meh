@@ -11,7 +11,7 @@ use crate::{
     on_page::{OnPage, OutOfReach},
     outbox::{Item, Row},
     printed::{Printed, Says, tests::every as every_printed},
-    pull_request::{Drawn, Together, Tone, icon, tests::every as every_pull_request, tone},
+    pull_request::Together,
     said::{About, BlockRef, Place, Said},
     sidebar, subthreads,
     tells::{Answering, AppReply, Comes, Host, Platform, Tells},
@@ -24,8 +24,12 @@ use meh_proto::{
         PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
         samples::{every_kind, every_live, id},
     },
+    made::Made,
     outline::outline,
-    pr::{PrCard, Size},
+    pr::{
+        PrCard, Size,
+        drawn::{Drawn, Tone, icon, samples::every as every_pull_request, tone},
+    },
     thread::State,
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -307,12 +311,16 @@ export const PR: Record<PrStatus, {{ icon: IconName; tone: Tone; says: string }}
     )
 }
 
-fn cards() -> Vec<PrCard> {
-    full_and_not(vec![PrCard {
-        number: 1,
-        url: "https://example.com/1".into(),
+fn made() -> Vec<Made> {
+    let pr = PullRequest {
         title: "Title".into(),
-        state: PrState::Open,
+        ..asked_for_changes().unwrap()
+    };
+    let card = PrCard {
+        number: pr.number,
+        url: pr.url.clone(),
+        title: pr.title.clone(),
+        state: pr.state,
         status: Some(PrStatus::Ready),
         size: Some(Size {
             files: 1,
@@ -320,7 +328,16 @@ fn cards() -> Vec<PrCard> {
             removed: 3,
         }),
         trouble: Some("text".into()),
-    }])
+    };
+    let merged = PullRequest {
+        state: PrState::Merged,
+        status: PrStatus::Merged,
+        ..pr.clone()
+    };
+    [Made::by(&pr, Some(&card)), Made::by(&merged, None)]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 fn subthreads_now() -> Vec<subthreads::Now> {
@@ -533,7 +550,7 @@ fn names() -> Names {
 fn tells() -> String {
     let thread = id(1);
     let (host, names) = (&hosts()[0], &names());
-    let (events, now, cards) = (&outlined(), subthreads_now(), cards());
+    let (events, now, made) = (&outlined(), subthreads_now(), made());
     let (summary, live, held) = (&on_page()[1], every_live(), held());
     let subthreads = &BTreeMap::from([(id(2), now[0].clone())]);
     let step = events.iter().find_map(|event| match &event.kind {
@@ -615,9 +632,9 @@ fn tells() -> String {
         },
         Tells::Summary { summary },
         Tells::Sending { messages },
-        Tells::PullRequest {
+        Tells::Made {
             thread,
-            card: cards.first(),
+            made: &made,
         },
         Tells::Subthreads {
             thread,
@@ -687,14 +704,14 @@ fn tells() -> String {
 fn samples() -> String {
     let told: Vec<_> = told().into_iter().flatten().map(Event::brief).collect();
     [
-        "import type { Event, Held, Host, Live, PrCard, Printed, PullRequest, PullRequestDrawn, SubthreadNow, Summary, Tell } from \"../src/proto.ts\";\n"
+        "import type { Event, Held, Host, Live, Made, Printed, PullRequest, PullRequestDrawn, SubthreadNow, Summary, Tell } from \"../src/proto.ts\";\n"
             .to_owned(),
         listed("events", &events()),
         listed("told", &told),
         listed("outlined", &outlined()),
         listed("live", &full_and_not(every_live())),
         listed("summaries", &on_page()),
-        listed("cards", &cards()),
+        listed("made", &made()),
         pulls(),
         prints(),
         listed("subthreads", &subthreads_now()),
@@ -712,7 +729,7 @@ fn types() -> String {
         .with::<Live>()
         .with::<OnPage>()
         .with::<OutOfReach>()
-        .with::<PrCard>()
+        .with::<Made>()
         .with::<subthreads::Now>()
         .with::<Tone>()
         .with::<Said>()

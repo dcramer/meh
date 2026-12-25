@@ -41,8 +41,8 @@ use meh_proto::{
     },
     event::{Event, EventKind, Live, Step},
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
+    made::Made,
     outline::Turn,
-    pr::{PrCard, PrId},
     thread::Does,
 };
 use rand::RngExt as _;
@@ -398,7 +398,7 @@ pub struct Conversation<V> {
     queues: bool,
     sends_when_stopped: bool,
     computer: Option<Computer>,
-    pr: Option<(ThreadId, Option<PrCard>)>,
+    made: Option<(ThreadId, Vec<Made>)>,
     screens: Option<(ThreadId, Vec<ScreenRef>)>,
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
     held: Option<(ThreadId, Option<Held>)>,
@@ -494,7 +494,7 @@ impl<V: View> Conversation<V> {
             queues: false,
             sends_when_stopped: false,
             computer: None,
-            pr: None,
+            made: None,
             screens: None,
             subthreads: None,
             held: None,
@@ -612,7 +612,7 @@ impl<V: View> Conversation<V> {
         self.tell_inset();
         self.tell_computer();
         self.tell_number();
-        self.tell_pr();
+        self.tell_made();
         self.tell_screens();
         self.tell_subthreads();
         self.tell_held();
@@ -670,11 +670,11 @@ impl<V: View> Conversation<V> {
         self.tell(&Tells::Choose { number });
     }
 
-    fn tell_pr(&self) {
-        if let Some((thread, card)) = &self.pr {
-            self.tell(&Tells::PullRequest {
+    fn tell_made(&self) {
+        if let Some((thread, made)) = &self.made {
+            self.tell(&Tells::Made {
                 thread: *thread,
-                card: card.as_ref(),
+                made,
             });
         }
     }
@@ -743,12 +743,13 @@ impl<V: View> Conversation<V> {
         };
         let index = &board.index;
         let listed = index.threads.get(&thread);
-        let pr = listed.and_then(|listed| listed.summary.pr.as_ref());
-        let pr = pr.and_then(|pr| PrId::of_url(&pr.url));
-        let pr = Some((thread, pr.and_then(|id| index.prs.get(&id).cloned())));
-        if self.pr != pr {
-            self.pr = pr;
-            self.tell_pr();
+        let all = listed.into_iter();
+        let all = all.flat_map(|listed| listed.summary.pull_requests());
+        let made = all.filter_map(|pr| Made::by(pr, index.card_of(pr)));
+        let made = Some((thread, made.collect()));
+        if self.made != made {
+            self.made = made;
+            self.tell_made();
         }
         let subthreads = Some((thread, subthreads::of(index, thread)));
         if self.subthreads != subthreads {

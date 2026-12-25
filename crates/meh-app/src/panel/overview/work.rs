@@ -10,13 +10,13 @@ use meh_client::{
     now_ms,
     overview::icon_or_puzzle,
     printed::Says,
-    pull_request::{Drawn, Together},
+    pull_request::Together,
     tabs::{Tab, address, local_port},
     words,
 };
 use meh_link::api::threads::StopTask;
 use meh_proto::{
-    pr::{PULL_REQUEST_PANEL, PrId},
+    pr::{PULL_REQUEST_PANEL, PrId, drawn::Drawn},
     thread::State,
     ui::{Button, Does},
 };

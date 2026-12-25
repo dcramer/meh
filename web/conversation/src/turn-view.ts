@@ -8,7 +8,8 @@ import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, i
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
-import { drawPr, prIcon } from "./pr-view.ts";
+import { drawMade } from "./made-view.ts";
+import { prIcon } from "./pr-view.ts";
 import { StepsView, close, isOpened, openTo, shownSteps } from "./step-view.ts";
 import { ResultsView } from "./results-view.ts";
 import { ScreenView } from "./screen-view.ts";
@@ -261,10 +262,10 @@ export class TurnView {
     const all = turn.quiet ? [] : words.made(turn);
     const card = turn.quiet ? null : turn.card;
     if (!all.length && !card) return [];
-    const open = ({ opens }: words.Made) => send(opens === "changes" ? { call: "openPanel", name: "changes", detail: "" } : { call: "openLink", url: turn.pr!.url });
+    const open = ({ opens }: words.Line) => send(opens === "changes" ? { call: "openPanel", name: "changes", detail: "" } : { call: "openLink", url: turn.pr!.url });
     if (!this.#made?.isConnected) this.#made = el("div", { class: `entry made${news ? " arrives" : ""}` });
     const buttons = all.map((one) => el("button", { title: one.about, onclick: () => open(one) }, el("span", {}, one.opens === "pr" && prIcon(turn.pr!), ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb)));
-    this.#made!.replaceChildren(...buttons, ...(card ? [drawPr(card, turn.pr!, send)] : []));
+    this.#made!.replaceChildren(...buttons, ...(card ? [drawMade(card, send)] : []));
     return [this.#made!];
   }
 

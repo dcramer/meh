@@ -1,5 +1,5 @@
-import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, lastWords, needsFix, standsAlone, withItsOwn } from "./items.ts";
+import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, Made, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isRunning, isSamePr, isUnseen, lastWords, needsFix, standsAlone, withItsOwn } from "./items.ts";
 import { introduction } from "./words.ts";
 import { date } from "./time.ts";
 
@@ -82,17 +82,16 @@ export class Turns {
   #suggestions = new Map<Id, Of<"suggestions">>();
   #offers = new Set<Id>();
   #pause: Of<"pause"> | null = null;
-  #news = new Map<string, Of<"pr">>();
+  #news = new Set<Of<"pr">>();
   #stopped: Of<"stopped"> | null = null;
   #yourTurn: Of<"yourTurn"> | null = null;
   #waits = new Map<Id, Wait>();
   #awaited: { wait: Wait; line: Of<"waited"> } | null = null;
   #pr: PullRequest | null = null;
   #now: Record<Id, SubthreadNow> = {};
-  #card: PrCard | null = null;
+  #made: Made[] = [];
   #screens = new Map<string, Of<"screen">>();
   #openNow = new Set<string>();
-  #hasPr: Turn | null = null;
   #worked: Turn | null = null;
   #finishedAt: number | null = null;
   #awaitsTask = false;
@@ -446,17 +445,17 @@ export class Turns {
         this.#resume(at);
         break;
       case "pr_changed": {
-        const { url } = event.pr;
-        const isIts = (pr: PullRequest | null, isNewer: boolean) => !pr || pr.url === url || (!!event.note && (isNewer || isDone(pr)));
-        if (event.note || !needsFix(event.pr)) this.#newsIsSeen(url);
+        const isIts = (pr: PullRequest | null, isNewer: boolean) => !pr || isSamePr(pr, event.pr) || (!!event.note && (isNewer || isDone(pr)));
+        if (event.note || !needsFix(event.pr)) this.#newsIsSeen(event.pr);
         if (isIts(this.#pr, !isDone(event.pr))) this.#pr = event.pr;
         const turn = event.note ? this.#between(seq) : this.last;
-        if (event.note && turn) this.#news.set(url, this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn));
+        if (event.note && turn) this.#news.add(this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn));
         const isUnderWay = turn?.state === "running" || turn?.state === "paused";
-        const about = isUnderWay ? turn : this.#worked;
-        if (about && isIts(about.pr, isUnderWay && !isDone(event.pr)) && (isUnderWay || about.pr || about.files.size)) {
-          this.#givePr(about, event.pr);
-        }
+        const has = this.all.findLast(({ pr, quiet }) => pr && !quiet && isSamePr(pr, event.pr));
+        const worked = this.#worked;
+        if (isUnderWay && isIts(turn.pr, !isDone(event.pr))) this.#givePr(turn, event.pr);
+        else if (has) this.#givePr(has, event.pr);
+        else if (!isUnderWay && worked && isIts(worked.pr, false) && (worked.pr || worked.files.size)) this.#givePr(worked, event.pr);
         break;
       }
       case "archived":
@@ -631,7 +630,7 @@ export class Turns {
   }
 
   #start(at: number, seq: number) {
-    for (const url of this.#news.keys()) this.#newsIsSeen(url);
+    for (const news of this.#news) this.#isSeen(news);
     this.#goesOn();
     const last = this.last;
     if (last?.state === "running") return;
@@ -904,9 +903,9 @@ export class Turns {
     this.#changed.add(turn);
   }
 
-  showPr(card: PrCard | null) {
-    this.#card = card;
-    if (this.#hasPr?.pr) this.#givePr(this.#hasPr, this.#hasPr.pr);
+  showMade(made: Made[]) {
+    this.#made = made;
+    this.#placeMade();
   }
 
   showScreens(open: ScreenRef[] | null) {
@@ -937,23 +936,31 @@ export class Turns {
   }
 
   #givePr(turn: Turn, pr: PullRequest) {
-    const before = this.#hasPr;
-    if (before && before !== turn) {
-      before.card = null;
-      before.passedPrOn = before.pr?.number === pr.number;
-      this.#touch(before);
-    }
-    this.#hasPr = turn;
     turn.pr = pr;
-    turn.card = this.#card?.number === pr.number ? this.#card : null;
-    turn.passedPrOn = false;
     this.#touch(turn);
+    this.#placeMade();
   }
 
-  #newsIsSeen(url: string) {
-    const news = this.#news.get(url);
-    if (!news) return;
-    this.#news.delete(url);
+  #placeMade() {
+    const later: PullRequest[] = [];
+    for (const turn of this.all.toReversed()) {
+      const { pr } = turn;
+      if (!pr) continue;
+      const passedPrOn = later.some((other) => isSamePr(other, pr));
+      const card = (!passedPrOn && this.#made.find(({ names }) => names.includes(pr.url) || (!!pr.node && names.includes(pr.node)))) || null;
+      later.push(pr);
+      if (turn.card === card && turn.passedPrOn === passedPrOn) continue;
+      Object.assign(turn, { card, passedPrOn });
+      this.#touch(turn);
+    }
+  }
+
+  #newsIsSeen(pr: PullRequest) {
+    for (const news of this.#news) if (isSamePr(news.item.pr, pr)) this.#isSeen(news);
+  }
+
+  #isSeen(news: Of<"pr">) {
+    this.#news.delete(news);
     news.item.canAct = false;
     this.#touch(news.turn, news.item);
   }

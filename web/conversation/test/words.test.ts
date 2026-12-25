@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, status, stepLine, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -161,10 +161,6 @@ test("what it told another thread is quoted, up to a line", () => {
   assert.equal(quoted("\nUse the .deb.\n\nIt has the updater."), "“Use the .deb.”");
   const long = quoted("word ".repeat(60));
   assert.ok(long.endsWith("word…”") && long.length < 125, long);
-});
-
-test("a pull request's repository is in its address", () => {
-  assert.deepEqual(["https://github.com/acme/api/pull/91", "https://x.test/91"].map(repository), ["acme/api", ""]);
 });
 
 test("a turn with nothing for you says what woke it, and how long after the last one", () => {

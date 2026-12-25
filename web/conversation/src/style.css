@@ -73,7 +73,7 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .log { padding-top: 6px; --hang: calc(-1 * var(--bleed)); }
-:is(.codebox, .plan, .card, .card-button, .app, .made > .pr, .output > .code) { margin-right: var(--hang, 0px); }
+:is(.codebox, .plan, .card, .card-button, .app, .made > .thing, .output > .code) { margin-right: var(--hang, 0px); }
 :is(.you .what, .theirs .what, .card > *, .question) { --hang: 0px; }
 .you .what { --row: calc(0.8 * min(var(--reading), 100vw - 2 * var(--margin)) - 2 * var(--bubble-side)); --ground: var(--raise-3); --chip: var(--key); }
 .turn { contain: layout style; }
@@ -214,11 +214,11 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .suggestions code { font-size: 12px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; }
 .dot.is-failed { background: var(--failed); }
-.made .pr { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 calc(var(--indent) - var(--mark)); width: calc(100% - var(--hang, 0px)); }
-.pr > .icon { grid-row: span 2; width: var(--mark); height: var(--mark); }
-.pr .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
-.pr .facts { grid-area: 2 / 2; display: flex; gap: 0 10px; min-width: 0; white-space: nowrap; }
-@media (max-width: 480px) { .pr .spare { display: none; } }
+.made .thing { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 calc(var(--indent) - var(--mark)); width: calc(100% - var(--hang, 0px)); }
+.thing > .icon { grid-row: span 2; width: var(--mark); height: var(--mark); }
+.thing .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
+.thing .facts { grid-area: 2 / 2; display: flex; gap: 0 10px; min-width: 0; white-space: nowrap; }
+@media (max-width: 480px) { .thing .spare { display: none; } }
 
 .icon { flex: none; fill: none; stroke: var(--faint); stroke-linecap: round; stroke-linejoin: round; }
 .icon:is(.is-failed, .tone-failed) { stroke: var(--failed); }

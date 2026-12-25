@@ -621,7 +621,7 @@ mod tests {
             "circle-check",
             "book-open",
         ];
-        let pull_requests = PrStatus::ALL.map(meh_client::pull_request::icon);
+        let pull_requests = PrStatus::ALL.map(meh_proto::pr::drawn::icon);
         let agents: Vec<String> = Harness::IN_MEH
             .into_iter()
             .map(meh_client::harness::agent_icon)

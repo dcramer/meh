@@ -22,7 +22,7 @@ let away: string | null = null;
 function show(name: string) {
   clearInterval(timer);
   scene = structuredClone(threads[name]!);
-  page.meh.hear({ tell: "pullRequest", thread: scene.thread, card: scene.card ?? null });
+  page.meh.hear({ tell: "made", thread: scene.thread, made: scene.made ?? [] });
   page.meh.hear({ tell: "screens", thread: scene.thread, open: scene.open ?? [] });
   page.meh.hear({ tell: "subthreads", thread: scene.thread, now: scene.subthreads ?? {} });
   page.meh.hear({ tell: "held", thread: scene.thread, held: scene.held ?? null });

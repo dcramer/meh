@@ -2,7 +2,8 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Tab } from "./chrome.ts";
 import { type Scene, card, shot, summaryAfter } from "../../dev/scenes.ts";
-import type { Event, EventKind, PlanItem, Tell } from "../../src/proto.ts";
+import { PR } from "../../src/pr-status.ts";
+import type { Event, EventKind, PlanItem, PrStatus, Tell } from "../../src/proto.ts";
 import { NOW, start } from "./host.ts";
 import { atRest } from "./rest.ts";
 
@@ -29,7 +30,7 @@ const prints = (minutesAgo: number) => {
 const printsNow = prints(0);
 const isSilent = prints(7);
 
-const pull = (change: Partial<typeof card>) => `meh.hear({ tell: "pullRequest", thread: THREAD, card: ${JSON.stringify({ ...card, ...change })} })`;
+const pull = (status: PrStatus, title = card.title) => `meh.hear({ tell: "made", thread: THREAD, made: [${JSON.stringify({ ...card, title, icon: PR[status].icon, tone: PR[status].tone })}] })`;
 
 const taken = ({ events, summary }: Scene) => {
   const seq = events.length + 1;
@@ -85,11 +86,11 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "screens", scene: "screens", height: 620 },
   { name: "screens-unfolded", scene: "screens", height: 900, do: unfold },
   { name: "finished", scene: "finished", height: 900 },
-  { name: "pull-open", scene: "finished", height: 560, do: pull({ state: "open", status: "ready", title: "fix(auth): Share one refresh for each account, and stop trying again once somebody has signed out of it" }) },
-  { name: "pull-merged", scene: "finished", height: 560, do: pull({ state: "merged", status: "merged" }) },
-  { name: "pull-closed", scene: "finished", height: 560, do: pull({ state: "closed", status: "closed" }) },
-  { name: "pull-conflicts", scene: "finished", height: 560, do: pull({ state: "open", status: "conflicts" }) },
-  { name: "pull-queued", scene: "finished", height: 560, do: pull({ state: "open", status: "queued" }) },
+  { name: "pull-open", scene: "finished", height: 560, do: pull("ready", "fix(auth): Share one refresh for each account, and stop trying again once somebody has signed out of it") },
+  { name: "pull-merged", scene: "finished", height: 560, do: pull("merged") },
+  { name: "pull-closed", scene: "finished", height: 560, do: pull("closed") },
+  { name: "pull-conflicts", scene: "finished", height: 560, do: pull("conflicts") },
+  { name: "pull-queued", scene: "finished", height: 560, do: pull("queued") },
   { name: "opened", scene: "finished", height: 1000, do: unfold },
   { name: "steps", scene: "failure", height: 1100, do: openAll },
   { name: "looked", scene: "looked", height: 560 },

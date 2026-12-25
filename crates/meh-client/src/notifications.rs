@@ -6,7 +6,6 @@ use crate::{
     NONE, Named,
     board::Board,
     extensions,
-    pull_request::{self, Tone},
     query::LiveQueries,
     todos::{self, Logo},
     underway, words,
@@ -23,6 +22,7 @@ use meh_link::{release::name as version_name, shared::Device};
 use meh_proto::{
     event::{Archived, PrStatus},
     id::{DeviceId, ThreadId},
+    pr::drawn::{self, Tone},
     thread::State,
 };
 use serde::Serialize;
@@ -260,8 +260,8 @@ fn icon(what: &Happened) -> &'static str {
         Happened::Failed { .. } | Happened::Unread { .. } => "circle-alert",
         Happened::Finished => "circle-check",
         Happened::Archived { why, .. } => match why {
-            Archived::Merged => pull_request::icon(PrStatus::Merged),
-            Archived::Closed => pull_request::icon(PrStatus::Closed),
+            Archived::Merged => drawn::icon(PrStatus::Merged),
+            Archived::Closed => drawn::icon(PrStatus::Closed),
             Archived::Empty
             | Archived::Unused
             | Archived::ByHand

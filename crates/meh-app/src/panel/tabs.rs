@@ -14,7 +14,6 @@ use meh_client::{
     drafts::Of,
     files::Linked,
     overview::icon_or_puzzle,
-    pull_request::Drawn,
     query::Fresh,
     said::BlockRef,
     tabs::{Key, Tab, Tabs, local_port, read_url},
@@ -29,7 +28,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::is_own,
-    pr::{PULL_REQUEST_PANEL, PrId},
+    pr::{PULL_REQUEST_PANEL, PrId, drawn::Drawn},
     ui::Tab as Plugin,
 };
 use serde_json::{Value, json};

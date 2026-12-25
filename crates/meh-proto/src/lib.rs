@@ -9,6 +9,7 @@ pub mod hlc;
 pub mod id;
 pub mod json_lines;
 pub mod known;
+pub mod made;
 pub mod outline;
 pub mod pr;
 pub mod profile;

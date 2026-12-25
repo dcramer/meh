@@ -63,9 +63,9 @@ export function worked(stretch: Stretch, { workingSince }: Turn, now: number): s
   return isGoing ? `Working for ${spent(time)}` : `Worked for ${time < 1000 ? "less than 1s" : spent(time)}`;
 }
 
-export type Made = { said: Part[]; opens: "changes" | "pr"; about: string; verb?: string };
+export type Line = { said: Part[]; opens: "changes" | "pr"; about: string; verb?: string };
 
-export function made(turn: Turn): Made[] {
+export function made(turn: Turn): Line[] {
   const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
   const { card, passedPrOn } = turn;
   const pr = card ? null : turn.pr;
@@ -73,10 +73,6 @@ export function made(turn: Turn): Made[] {
     ...(files.length ? [{ said: [files.length === 1 ? file(files[0]![0]) : count(files.length, "file"), ...lines(files.map(([, change]) => change))], opens: "changes" as const, about: "Open everything that changed", verb: "Open changes" }] : []),
     ...(pr ? [{ said: [passedPrOn ? `#${pr.number}` : `#${pr.number}, ${prStatus(pr)}`], opens: "pr" as const, about: pr.url }] : []),
   ];
-}
-
-export function repository(url: string): string {
-  return /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? "";
 }
 
 export function nothingForYou(turn: Turn): string {

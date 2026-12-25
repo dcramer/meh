@@ -21,13 +21,15 @@ use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::query::LiveQuery;
 use meh_client::usage::EachDayKept;
-use meh_client::{pull_request::Tone, search::Quoted, sidebar::Place};
+use meh_client::{search::Quoted, sidebar::Place};
 use meh_link::{
     api::extensions::shown::{Asked, Question},
     client::ClientError,
     find::score,
 };
-use meh_proto::{extension::ExtensionId, id::ThreadId, profile::Harness, thread::State};
+use meh_proto::{
+    extension::ExtensionId, id::ThreadId, pr::drawn::Tone, profile::Harness, thread::State,
+};
 use std::{
     cmp::Reverse,
     pin::Pin,

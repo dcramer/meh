@@ -1,4 +1,4 @@
-import type { Event, Held, Host, Live, PrCard, Printed, PullRequest, PullRequestDrawn, SubthreadNow, Summary, Tell } from "../src/proto.ts";
+import type { Event, Held, Host, Live, Made, Printed, PullRequest, PullRequestDrawn, SubthreadNow, Summary, Tell } from "../src/proto.ts";
 
 export const events: Event[] = [
   {"seq":1,"at_ms":1,"kind":"created","title":"text","profile":"00000000000000000000000001","choice":{"model":"opus","effort":"high"},"parent":"00000000000000000000000001"},
@@ -167,9 +167,9 @@ export const summaries: Summary[] = [
   {"seq":1,"title":"Compare phones","profile":"00000000000000000000000001","pr":null,"away_since_ms":1,"cut_off":{"says":"text","since_ms":1},"is_about_to_start":true,"asks_nothing":true,"has_expired":false,"background":[],"waits":[],"wake_ups":[]},
 ];
 
-export const cards: PrCard[] = [
-  {"number":1,"url":"https://example.com/1","title":"Title","state":"open","status":"ready","size":{"files":1,"added":2,"removed":3},"trouble":"text"},
-  {"number":1,"url":"https://example.com/1","title":"Title","state":"open","status":null,"size":null},
+export const made: Made[] = [
+  {"names":["https://example.com/1"],"title":"Title","icon":"git-pull-request","tone":"open","says":"Pull request #1, ready to merge.","more":"text","facts":[{"is":"words","spare":"","words":"#1"},{"is":"lines","added":2,"removed":3},{"is":"words","spare":"1 file","words":""}],"link":"https://example.com/1"},
+  {"names":["https://example.com/1"],"title":"Title","icon":"git-merge","tone":"merged","says":"Pull request #1, merged.","more":null,"facts":[{"is":"words","spare":"","words":"#1"}],"link":"https://example.com/1"},
 ];
 
 export const pulls: [PullRequest, PullRequestDrawn][] = [
@@ -233,7 +233,7 @@ export const tells: Tell[] = [
   {"tell":"printed","task":"text","printed":{"line":"text","last_ms":1,"silent_from_ms":300001,"whole":"$ text\ntext"}},
   {"tell":"summary","summary":{"seq":1,"title":"Compare phones","profile":"00000000000000000000000001","pr":null,"away_since_ms":1,"cut_off":{"says":"text","since_ms":1},"is_about_to_start":true,"asks_nothing":true,"has_expired":false,"background":[],"waits":[],"wake_ups":[]}},
   {"tell":"sending","messages":[{"id":"00000000000000000000000001","at_ms":1,"queued":false,"starts":false,"goes_back":true,"busy":false,"waits_for":null,"handed_to":"text","is_only_here":true,"not_sent":"text","held":true,"from":{"thread":"00000000000000000000000001","title":"text"},"content":[{"type":"text","text":"text"}]}]},
-  {"tell":"pullRequest","thread":"00000000000000000000000001","card":{"number":1,"url":"https://example.com/1","title":"Title","state":"open","status":"ready","size":{"files":1,"added":2,"removed":3},"trouble":"text"}},
+  {"tell":"made","thread":"00000000000000000000000001","made":[{"names":["https://example.com/1"],"title":"Title","icon":"git-pull-request","tone":"open","says":"Pull request #1, ready to merge.","more":"text","facts":[{"is":"words","spare":"","words":"#1"},{"is":"lines","added":2,"removed":3},{"is":"words","spare":"1 file","words":""}],"link":"https://example.com/1"},{"names":["https://example.com/1"],"title":"Title","icon":"git-merge","tone":"merged","says":"Pull request #1, merged.","more":null,"facts":[{"is":"words","spare":"","words":"#1"}],"link":"https://example.com/1"}]},
   {"tell":"subthreads","thread":"00000000000000000000000001","now":{"00000000000000000000000002":{"title":"text","began_ms":1,"state":"needs_you","is_working":false,"is_away":false,"asks":"text","device":"desk","pr":{"icon":"git-pull-request","tone":"failed","words":"2","says":"2 pull requests, 2 need a fix","each":[{"number":482,"title":"Pull request #482","is_open":true,"url":"https://example.com/482","icon":"git-merge-conflict","tone":"failed","status":"Has conflicts","says":"Pull request #482, has conflicts"},{"number":1,"title":"Pull request #1","is_open":true,"url":"https://example.com/1","icon":"git-pull-request","tone":"failed","status":"Changes requested","says":"Pull request #1, changes requested"}],"is_many":false}}}},
   {"tell":"absent","thread":"00000000000000000000000001","absent":{"name":"text","why":"offline","since_ms":1}},
   {"tell":"held","thread":"00000000000000000000000001","held":{"by":"away","device":"desk"}},

@@ -1,5 +1,5 @@
 import { kindOf } from "./cards/kinds.ts";
-import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
+import type { Block, BlockRef, CutOff, Id, ModelChoice, Made, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
@@ -56,7 +56,7 @@ export interface Turn {
   sinceLastMs: number | null;
   readonly files: Map<string, { added: number; removed: number }>;
   pr: PullRequest | null;
-  card: PrCard | null;
+  card: Made | null;
   passedPrOn: boolean;
   readonly stepGroups: Map<string | null, ItemOf<"steps">>;
 }
@@ -126,6 +126,7 @@ function isTalk(item: Item): boolean {
 }
 
 export const isDone = ({ state }: Pick<PullRequest, "state">): boolean => state === "merged" || state === "closed";
+export const isSamePr = (one: PullRequest, other: PullRequest): boolean => one.url === other.url || (!!one.node && one.node === other.node);
 export const needsFix = (pr: Pick<PullRequest, "status">): boolean => PR[pr.status].tone === "failed";
 
 export interface Stretch {

@@ -574,11 +574,11 @@ impl Page {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::pull_request::Tone;
     use meh_link::{
         api::{Line, WorkerInfo},
         shared::Project,
     };
+    use meh_proto::pr::drawn::Tone;
     use meh_proto::{
         event::{
             Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice,

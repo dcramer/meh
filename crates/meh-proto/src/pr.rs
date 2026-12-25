@@ -5,6 +5,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
+pub mod drawn;
+
 pub const PULL_REQUEST_PANEL: &str = "pull_request";
 pub const ONLY_ITS_OWN: &str =
     "Fix only the failures this pull request caused, and never skip a check.";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type PlacedStep, type Turn, awaited, isPending, isUnseen, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
-import type { Archived, Block, Event, EventKind, PrCard, Sending, Step, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
+import type { Archived, Block, Event, EventKind, Made, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
@@ -854,16 +854,65 @@ test("a turn's pull request is the latest that's known about it", () => {
   assert.deepEqual([...turns.all[0]!.files], [["a", { added: 2, removed: 1 }]]);
 });
 
+const edited = (id: string): EventKind[] => [you(id), started, step(id, "edit", "a", { files: [{ path: "a", added: 2, removed: 1 }] }), said(`m${id}`), finished];
+const madeOf = (title: string, ...names: string[]): Made => ({ names, title, icon: "git-merge", tone: "merged", says: "", more: null, facts: [], link: names[0]! });
+const cardsOf = (turns: Turns) => turns.all.filter((turn) => turn.pr).map((turn) => [turn.pr!.number, turn.passedPrOn, turn.card?.title ?? null]);
+const secondPr = (change: object, note = ""): EventKind => ({ kind: "pr_changed", pr: { ...pr, number: 2, url: "https://github.com/acme/api/pull/2", ...change }, note });
+
 test("only the newest turn with a pull request has its card", () => {
-  const card: PrCard = { number: 1, url: pr.url, title: "Fix it", state: "open", status: "ready", size: null };
-  const edited = (id: string): EventKind[] => [you(id), started, step(id, "edit", "a", { files: [{ path: "a", added: 2, removed: 1 }] }), said(`m${id}`), finished];
   const turns = turnsOf(...edited("1"), news("Opened."), ...edited("2"), you("3"), started, said("m3"), finished);
-  const has = () => turns.all.filter((turn) => turn.pr).map((turn) => [turn.passedPrOn, turn.card?.title ?? null]);
-  assert.deepEqual(has(), [[true, null], [false, null]]);
-  turns.showPr(card);
-  assert.deepEqual(has(), [[true, null], [false, "Fix it"]]);
-  turns.showPr({ ...card, number: 2 });
-  assert.deepEqual(has(), [[true, null], [false, null]]);
+  assert.deepEqual(cardsOf(turns), [[pr.number, true, null], [pr.number, false, null]]);
+  turns.showMade([madeOf("Fix it", pr.url)]);
+  assert.deepEqual(cardsOf(turns), [[pr.number, true, null], [pr.number, false, "Fix it"]]);
+  turns.showMade([madeOf("Another repository's", "https://github.com/acme/web/pull/1")]);
+  assert.deepEqual(cardsOf(turns), [[pr.number, true, null], [pr.number, false, null]]);
+});
+
+test("each pull request has its card under the last turn that worked on it", () => {
+  const both = [madeOf("Two", "https://github.com/acme/api/pull/2"), madeOf("One", pr.url)];
+  const first = [...edited("1"), news("Opened #1."), you("2"), started, secondPr({}, "Opened #2."), said("m2"), finished];
+  const turns = turnsOf(...first);
+  turns.showMade(both);
+  assert.deepEqual(cardsOf(turns), [[pr.number, false, "One"], [2, false, "Two"]]);
+  turns.showMade(both.toReversed());
+  assert.deepEqual(cardsOf(turns), [[pr.number, false, "One"], [2, false, "Two"]]);
+  const again = turnsOf(...first, you("3"), started, news("Pushed to #1."), said("m3"), finished);
+  again.showMade(both);
+  assert.deepEqual(cardsOf(again), [[pr.number, true, null], [2, false, "Two"], [pr.number, false, "One"]]);
+  const merged = turnsOf(...first, { kind: "pr_changed", pr: { ...pr, state: "merged", status: "merged" }, note: "" });
+  assert.deepEqual(merged.all.flatMap(({ pr }) => (pr ? [pr.status] : [])), ["merged", pr.status]);
+});
+
+test("news of a pull request goes to the turn that has it, and leaves the others alone", () => {
+  const both = [madeOf("Two", "https://github.com/acme/api/pull/2"), madeOf("One", pr.url)];
+  const merged = [...edited("1"), news("Opened #1."), you("2"), started, secondPr({}, "Opened #2."), said("m2"), finished, secondPr({ state: "merged", status: "merged" }, "#2 was merged.")];
+  const turns = turnsOf(...merged, news("maria commented on #1."));
+  turns.showMade(both);
+  assert.deepEqual(cardsOf(turns), [[pr.number, false, "One"], [2, false, "Two"]]);
+});
+
+test("a silent change of one pull request reaches its turn while another runs", () => {
+  const silent = (change: object): EventKind => ({ kind: "pr_changed", pr: { ...pr, ...change }, note: "" });
+  const turns = turnsOf(...edited("1"), news("Opened #1."), you("2"), started, secondPr({}, "Opened #2."), silent({ state: "merged", status: "merged" }));
+  assert.deepEqual(turns.all.flatMap(({ pr }) => (pr ? [[pr.number, pr.status]] : [])), [[pr.number, "merged"], [2, pr.status]]);
+});
+
+test("a line of an earlier turn stays as it was once another has the pull request", () => {
+  const changes = (status: PrStatus): EventKind => ({ kind: "pr_changed", pr: { ...pr, status }, note: "" });
+  const turns = turnsOf(...edited("1"), changes("draft"), you("2"), started, changes("checks_fail"));
+  assert.deepEqual(turns.all.map((turn) => [turn.pr?.status, turn.passedPrOn]), [["draft", true], ["checks_fail", false]]);
+});
+
+test("a pull request keeps its card when its repository is renamed", () => {
+  const its = { ...pr, node: "PR_1" };
+  const renamed = { ...its, url: "https://github.com/acme/backend/pull/1" };
+  const changed = (pr: PullRequest, note = ""): EventKind => ({ kind: "pr_changed", pr, note });
+  const turns = turnsOf(...edited("1"), changed(its, "Checks failed."), ...edited("2"));
+  turns.showMade([madeOf("Fix it", "PR_1", renamed.url)]);
+  assert.deepEqual(cardsOf(turns).at(-1), [pr.number, false, "Fix it"]);
+  const after = turnsOf(...edited("1"), changed(its, "Checks failed."), changed({ ...renamed, status: "ready" }), ...edited("2"));
+  assert.deepEqual(cardsOf(after), [[pr.number, true, null], [pr.number, false, null]]);
+  assert.equal(after.all.flatMap((turn) => turn.items).some((item) => item.is === "pr" && item.canAct), false);
 });
 
 test("a change that isn't news updates the pull request and adds no line", () => {

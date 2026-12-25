@@ -19,9 +19,8 @@ use meh_client::{
     harness::agent_icon,
     look::Colours,
     pleasantries::{Moment, say},
-    pull_request::Tone,
 };
-use meh_proto::{profile::Harness, thread::State};
+use meh_proto::{pr::drawn::Tone, profile::Harness, thread::State};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap},

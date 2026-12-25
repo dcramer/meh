@@ -14,8 +14,9 @@ use meh_link::{
     keys::DeviceKey,
 };
 use meh_proto::{
-    event::BackgroundTask,
+    event::{BackgroundTask, PullRequest},
     id::{BlobId, ProfileId},
+    pr::{PrCard, PrId},
     thread::Summary,
 };
 use meh_testing::Pretend as _;
@@ -1004,4 +1005,45 @@ async fn the_page_hears_who_is_out_of_reach_and_nothing_once_its_back() {
         (info.online, info.gone_ms, info.update.is_restarting) = (true, None, false);
     };
     assert_eq!(is(&back), Value::Null);
+}
+
+#[tokio::test]
+async fn the_page_has_a_card_for_each_pull_request_also_after_a_rename() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    let at = |repository: &str, number| format!("https://github.com/{repository}/pull/{number}");
+    let pr = |number, status: &str| -> PullRequest {
+        let url = at("acme/api", number);
+        let pr = json!({
+            "number": number, "url": url, "state": "open", "checks": "none",
+            "changes_requested": false, "status": status,
+        });
+        serde_json::from_value(pr).expect("a pull request")
+    };
+    let card = |repository: &str, number| -> PrCard {
+        let url = at(repository, number);
+        let card = json!({"number": number, "url": url, "title": "Its title", "state": "open"});
+        serde_json::from_value(card).expect("a card")
+    };
+    bench.board.index.beneath(|index| {
+        for (number, now_in) in [(1, "acme/api"), (2, "acme/backend")] {
+            let id = PrId::new("acme/api", number).expect("an ID");
+            index.prs.insert(id, card(now_in, number));
+        }
+    });
+    let both = vec![pr(1, "conflicts"), pr(2, "ready")];
+    bench.lists(thread, |summary| summary.has_pull_requests(both));
+    let told = bench.told("made");
+    let links = told[0]["made"].as_array().expect("cards").iter();
+    let links: Vec<_> = links.map(|it| it["link"].clone()).collect();
+    assert_eq!(links, [at("acme/api", 1), at("acme/backend", 2)]);
+    let mut moved = pr(2, "ready");
+    moved.url = at("acme/backend", 2);
+    let both = vec![pr(1, "conflicts"), moved];
+    bench.lists(thread, |summary| summary.has_pull_requests(both));
+    let told = bench.told("made");
+    assert_eq!(told[0]["made"][1]["link"], at("acme/backend", 2));
 }

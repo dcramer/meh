@@ -294,7 +294,7 @@ pub fn now_of_mehs(view: &View, thread: ThreadId) -> Result<Now> {
     where_it_runs(view, thread)?;
     let index = view.index();
     let its = index.threads[&thread].summary.pull_requests();
-    let cards = its.map(|pr| index.prs.values().find(|card| card.url == pr.url));
+    let cards = its.map(|pr| index.card_of(pr));
     Ok(Now {
         given: mark_of(&(
             cards.collect::<Vec<_>>(),

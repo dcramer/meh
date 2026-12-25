@@ -18,7 +18,7 @@ import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./missing.ts";
-import type { Absent, AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
+import type { Absent, AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Made, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
@@ -52,7 +52,7 @@ let summary: Summary | null = null;
 let log = new Log();
 let turns = new Turns();
 let sending: Sending[] = [];
-let pullRequest: { thread: Id; card: PrCard | null } | null = null;
+let made: { of: Id; all: Made[] } | null = null;
 let screens: { of: Id; open: ScreenRef[] } | null = null;
 let subthreads: { of: Id; now: Record<Id, SubthreadNow> } | null = null;
 let held: { of: Id; now: Held | null } | null = null;
@@ -434,7 +434,7 @@ function apply(event: Event) {
 function replay() {
   const before = turns;
   turns = new Turns();
-  turns.showPr(pullRequest?.thread === thread ? pullRequest.card : null);
+  turns.showMade(made?.of === thread ? made.all : []);
   turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
   turns.showBehind(summary!.background);
@@ -669,10 +669,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   printed({ task, printed }) {
     going.hear(task, printed);
   },
-  pullRequest({ thread: id, card }) {
-    pullRequest = { thread: id, card };
+  made({ thread: id, made: all }) {
+    made = { of: id, all };
     if (id !== thread || !summary) return;
-    turns.showPr(card);
+    turns.showMade(all);
     draw();
   },
   screens({ thread: id, open }) {

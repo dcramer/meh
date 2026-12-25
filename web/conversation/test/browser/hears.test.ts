@@ -6,7 +6,7 @@ import { frame, hostForTests } from "./host.ts";
 
 const host = hostForTests();
 
-const AROUND_ONE_BLOCK = new Set<Tell["tell"]>(["start", "only", "look", "names", "computer", "inset", "choose", "pullRequest", "subthreads", "held"]);
+const AROUND_ONE_BLOCK = new Set<Tell["tell"]>(["start", "only", "look", "names", "computer", "inset", "choose", "made", "subthreads", "held"]);
 
 const hearsAll = async (all: Tell[], isOneBlock: boolean) => {
   const { tab } = await host.open("finished", { isOneBlock });
