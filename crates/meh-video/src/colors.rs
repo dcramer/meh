@@ -34,8 +34,9 @@ impl Planes {
             height,
             colors: Colors { is_full, is_601 },
         } = *self;
-        let fits = left + width <= stride && top + height <= rows;
-        if !fits || planes.len() < stride * (rows + rows / 2) {
+        let (right, bottom) = (left + width, top + height);
+        let fits = width > 0 && right.next_multiple_of(2) <= stride && bottom <= rows;
+        if !fits || planes.len() < stride * (rows + bottom.div_ceil(2)) {
             return None;
         }
         let (red, blue) = if is_601 {
@@ -147,5 +148,34 @@ mod tests {
         assert_eq!((pixels.width, pixels.height), (2, 2));
         assert_eq!(pixels.bgra, [200, 200, 200, 255].repeat(4));
         assert_eq!(planes.pixels(&all[1..]), None);
+    }
+
+    #[test]
+    fn whatever_size_it_says_it_reads_only_what_is_there() {
+        let usual = Colors {
+            is_full: false,
+            is_601: false,
+        };
+        let each = |most: usize| 0..=most;
+        for (stride, rows) in each(5).flat_map(|stride| each(5).map(move |rows| (stride, rows))) {
+            let all = vec![128; stride * (rows + rows.div_ceil(2))];
+            for at in 0..3 * 3 * 7 * 7 {
+                let planes = Planes {
+                    stride,
+                    rows,
+                    left: at % 3,
+                    top: at / 3 % 3,
+                    width: at / 9 % 7,
+                    height: at / 63,
+                    colors: usual,
+                };
+                for all in [&all[..], &all[..all.len() / 2]] {
+                    let Some(pixels) = planes.pixels(all) else {
+                        continue;
+                    };
+                    assert_eq!(pixels.bgra.len(), planes.width * planes.height * 4);
+                }
+            }
+        }
     }
 }
