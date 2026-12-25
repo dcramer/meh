@@ -106,7 +106,7 @@ use meh_proto::{
     profile::Harness,
     readable::WithLater,
 };
-use meh_thread::{HadSeen, TooLate};
+use meh_thread::HadSeen;
 pub use prs::Opened;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -2262,14 +2262,10 @@ impl Session {
 impl From<WorkerError> for Failure {
     fn from(error: WorkerError) -> Self {
         let kind = match &error {
+            WorkerError::Refuses(why) => return (*why).into(),
             WorkerError::Store(StoreError::NoThread) => FailureKind::NoThread,
             WorkerError::Deleted => FailureKind::Gone,
-            WorkerError::Expired => FailureKind::Expired,
-            WorkerError::NoMessage => FailureKind::NoMessage,
             WorkerError::Taken => FailureKind::Taken,
-            WorkerError::TooLate(TooLate::Archived) => FailureKind::Archived,
-            WorkerError::TooLate(TooLate::MovedOn) => FailureKind::MovedOn,
-            WorkerError::TooLate(TooLate::Asked) => FailureKind::Asked,
             _ => FailureKind::Other,
         };
         Self::new(kind, error.to_string())

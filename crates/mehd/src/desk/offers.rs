@@ -1,5 +1,6 @@
 use super::Desk;
 use crate::{
+    refuses::ThreadRefuses,
     words::say,
     worker::{Said, WorkerError},
 };
@@ -56,7 +57,7 @@ impl Desk {
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
         if worker.summary(thread).map_err(say)?.has_expired() {
-            return Err(WorkerError::Expired.to_string());
+            return Err(ThreadRefuses::Expired.to_string());
         }
         let open = worker.suggestions(thread).map_err(say)?;
         let suggestion = open.into_iter().find(|suggestion| suggestion.id == id);

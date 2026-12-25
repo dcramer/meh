@@ -46,6 +46,7 @@ mod private;
 mod programs;
 mod proxied;
 mod proxy;
+mod refuses;
 mod repository;
 pub mod runner;
 mod scratch;

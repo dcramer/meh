@@ -233,6 +233,54 @@ test('what goes down, and tests, are left alone', () => {
   );
 });
 
+test('the gateway and a worker use nothing of each other', () => {
+  each(
+    [
+      [COMPONENT, 'use crate::worker::Worker;'],
+      [COMPONENT, 'use crate::{gateway::Step, worker::Worker};'],
+      [COMPONENT, 'use crate::{desk, now_ms};'],
+      [COMPONENT, 'use crate::{runner::{RunId, Runtime}, now_ms};'],
+      [COMPONENT, 'use crate::{habitat as lives, now_ms};'],
+      [COMPONENT, 'use crate::store::*;'],
+      [COMPONENT, 'fn a() { crate::repository::head() }'],
+      [COMPONENT, 'fn a(worker: &crate::worker::Worker) {}'],
+      [COMPONENT, 'fn a() { assert!(crate::worker::is_on()) }'],
+      [COMPONENT, 'async fn a() { tokio::select! { _ = crate::desk::ends() => {} } }'],
+      ['shared/api/relay.rs', 'use crate::cli::devices::say;'],
+      ['together/threads/sending.rs', 'use crate::worker::WorkerError;'],
+    ],
+    ['gateway-asks-its-devices'],
+  );
+  each(
+    [
+      ['../worker.rs', 'use crate::gateway::Gateway;'],
+      ['../worker/actor.rs', 'use crate::{gateway::{Gateway, Step}, now_ms};'],
+      ['../desk.rs', 'use crate::{gateway, now_ms};'],
+      ['../runner/engine.rs', 'fn a(gateway: &crate::gateway::Gateway) {}'],
+      ['../habitat/host.rs', 'fn a() { crate::gateway::random() }'],
+      ['../desk/prs.rs', 'fn a() { super::super::gateway::random() }'],
+      ['../worker.rs', 'fn a() { assert!(crate::gateway::is_on()) }'],
+      ['../worker.rs', 'fn a() { vec![super::gateway::random()] }'],
+      ['../doctor.rs', 'use crate::gateway::Gateway;'],
+      ['../refuses.rs', 'use crate::gateway::Gateway;'],
+    ],
+    ['workers-leave-the-gateway-alone'],
+  );
+  each(
+    [
+      [COMPONENT, 'mod store; use store::Kept; use crate::{gateway::shared::devices::store, refuses::ThreadRefuses};'],
+      [COMPONENT, 'fn a(worker: DeviceId) { let store = store::open(worker); }'],
+      [COMPONENT, '#[cfg(test)] mod tests { use crate::worker::Worker; }'],
+      ['components/agents/tests.rs', 'use crate::proxy::names;'],
+      ['../gateway.rs', 'use crate::worker::Worker;'],
+      ['../moving.rs', 'use crate::{gateway::Gateway, desk::Desk};'],
+      ['../desk.rs', 'use meh_link::gateway; fn a(gateway: &Link) { gateway.ask() } mod gateway;'],
+      ['../worker/tests.rs', 'use crate::gateway::Gateway;'],
+    ],
+    [],
+  );
+});
+
 test('the store uses nothing of what is built on it', () => {
   each(
     [

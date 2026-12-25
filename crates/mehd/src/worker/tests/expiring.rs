@@ -11,7 +11,10 @@ impl Bench {
 }
 
 fn is_refused<T: std::fmt::Debug>(asked: Result<T>) {
-    assert!(matches!(asked, Err(WorkerError::Expired)), "{asked:?}");
+    assert!(
+        matches!(asked, Err(WorkerError::Refuses(ThreadRefuses::Expired))),
+        "{asked:?}"
+    );
 }
 
 #[tokio::test]

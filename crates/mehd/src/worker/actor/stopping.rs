@@ -3,6 +3,7 @@ use super::{
     writing::{ends_the_turn, stopped},
 };
 use crate::{
+    refuses::ThreadRefuses,
     runner::{CloseWhen, InterruptOutcome},
     store::{
         Change, Local, StoreError,
@@ -184,13 +185,13 @@ impl Actor {
             return Ok(());
         }
         if let Some(why) = self.stays_open()? {
-            return Err(WorkerError::StaysOpen(why));
+            return Err(ThreadRefuses::StaysOpen(why).into());
         }
         if !self.closes_if_idle().await {
-            return Err(WorkerError::StaysOpen(StaysOpen::Works));
+            return Err(ThreadRefuses::StaysOpen(StaysOpen::Works).into());
         }
         if let Some(why) = self.stays_open()? {
-            return Err(WorkerError::StaysOpen(why));
+            return Err(ThreadRefuses::StaysOpen(why).into());
         }
         self.archive(Archived::ByThread, Some(from)).await
     }

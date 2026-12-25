@@ -35,7 +35,7 @@ use meh_proto::{
 };
 use meh_testing::passes;
 use meh_thread::{NOBODY_ASKED, NOTHING_FOR_YOU};
-use meh_thread::{Other, PrNews};
+use meh_thread::{Other, PrNews, StaysOpen, TooLate};
 use std::{
     collections::BTreeMap, fs::Permissions, os::unix::fs::PermissionsExt as _, path::Path,
     process::Command as Process, sync::PoisonError, time::Duration,
@@ -3738,7 +3738,10 @@ async fn a_question_is_answered_once() {
     let (first, same, another) = tokio::join!(answer("A"), answer(" A "), answer("B"));
     first.unwrap();
     same.unwrap();
-    assert!(matches!(another, Err(WorkerError::NoQuestion)));
+    assert!(matches!(
+        another,
+        Err(WorkerError::Refuses(ThreadRefuses::NoQuestion))
+    ));
     assert_eq!(bench.fake.heard(), ["send one", "answer A"]);
     assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Running);
 }

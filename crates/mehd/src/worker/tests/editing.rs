@@ -70,7 +70,12 @@ async fn a_thread_with_a_message_being_edited_isnt_archived_by_another() {
         title: "Parent".into(),
     };
     let refused = bench.worker.archive_as_thread(thread, from).await;
-    let is_it = |why| matches!(why, WorkerError::StaysOpen(StaysOpen::HasMore));
+    let is_it = |why| {
+        matches!(
+            why,
+            WorkerError::Refuses(ThreadRefuses::StaysOpen(StaysOpen::HasMore))
+        )
+    };
     assert!(refused.is_err_and(is_it));
 }
 
@@ -392,7 +397,10 @@ async fn one_taken_back_before_it_came_has_nothing_to_reword() {
     bench.started().await;
     bench.worker.remove(thread, id()).await.unwrap();
     let edited = bench.worker.edit(thread, id(), words("two"), None).await;
-    assert!(matches!(edited, Err(WorkerError::NoMessage)));
+    assert!(matches!(
+        edited,
+        Err(WorkerError::Refuses(ThreadRefuses::NoMessage))
+    ));
 }
 
 #[tokio::test]

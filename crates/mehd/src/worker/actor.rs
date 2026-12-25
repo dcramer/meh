@@ -21,6 +21,7 @@ use crate::{
     habitat::LivesIn,
     log_error, now_ms,
     panics::{Panics, panicked},
+    refuses::ThreadRefuses,
     runner::{
         AttachedSession, DurableOutput, EphemeralOutput, NotSent, NumberedOutput, RunId, ScriptId,
         SessionOutput,
@@ -566,7 +567,7 @@ impl Actor {
                 traceparent,
             } => {
                 if content.is_empty() {
-                    return Err(WorkerError::Empty);
+                    return Err(ThreadRefuses::Empty.into());
                 }
                 self.is_in_time(device, seen)?;
                 self.hear(id, content, device, from, traceparent)?;
@@ -607,11 +608,11 @@ impl Actor {
             }
             Command::Choose(_) => {}
             Command::Rename(title) => {
-                let title = gist::given(&title).ok_or(WorkerError::Empty)?;
+                let title = gist::given(&title).ok_or(ThreadRefuses::Empty)?;
                 self.rename(title, false)?;
             }
             Command::RenameAsThread(title) => {
-                let title = gist::given(&title).ok_or(WorkerError::Empty)?;
+                let title = gist::given(&title).ok_or(ThreadRefuses::Empty)?;
                 if !self.next_local().agents_may_rename {
                     return Err(WorkerError::NamedByThePerson);
                 }
@@ -774,17 +775,17 @@ impl Actor {
         let still_asks = |kind: &EventKind| self.summary.still_asks(kind);
         let store = &self.shared.store;
         let why = store.with(|store| store.too_late(self.thread, &seen, writer, still_asks))?;
-        why.map_or(Ok(()), |why| Err(WorkerError::TooLate(why)))
+        why.map_or(Ok(()), |why| Err(ThreadRefuses::TooLate(why).into()))
     }
 
     fn reword(&mut self, id: MessageId, content: Vec<Block>, edit: Option<EditId>) -> Result<()> {
         let store = &self.shared.store;
         let said = store.with(|store| store.said(self.thread, id))?;
-        let said = said.ok_or(WorkerError::NoMessage)?;
+        let said = said.ok_or(ThreadRefuses::NoMessage)?;
         let (before, now) = (words(&said), words(&content));
         let content = reworded(&said, &now);
         if content.is_empty() {
-            return Err(WorkerError::Empty);
+            return Err(ThreadRefuses::Empty.into());
         }
         if edit.is_some_and(|edit| self.next_local().edits.has_ended(edit)) {
             return Ok(());
@@ -795,7 +796,7 @@ impl Actor {
 
     fn send_paused(&mut self, id: MessageId) -> Result<()> {
         if !self.knows(Some(id))? {
-            return Err(WorkerError::NoMessage);
+            return Err(ThreadRefuses::NoMessage.into());
         }
         self.send_again(id, None, None)
     }
@@ -964,7 +965,7 @@ impl Actor {
         if self.summary.question != Some(question) {
             return match self.was_answered_so(question, &answer, from.as_ref())? {
                 true => Ok(()),
-                false => Err(WorkerError::NoQuestion),
+                false => Err(ThreadRefuses::NoQuestion.into()),
             };
         }
         let is_native = self.holds_its_turn(question);
@@ -1059,7 +1060,7 @@ impl Actor {
             };
         };
         if value.as_ref().is_some_and(|value| value.0.is_empty()) {
-            return Err(WorkerError::Empty);
+            return Err(ThreadRefuses::Empty.into());
         }
         let until_ms = now_ms() + u64::from(minutes) * MINUTE_MS;
         let kept = match value {

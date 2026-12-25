@@ -76,7 +76,10 @@ async fn whoever_answers_first_did_and_only_the_same_one_may_say_it_again() {
     bench.person_answers(thread, question, "A").await.unwrap();
     for words in ["A", "B"] {
         let late = bench.thread_answers(thread, question, words, parent());
-        assert!(matches!(late.await, Err(WorkerError::NoQuestion)));
+        assert!(matches!(
+            late.await,
+            Err(WorkerError::Refuses(ThreadRefuses::NoQuestion))
+        ));
     }
     assert_eq!(bench.times(thread, is_answered), 1);
 
@@ -90,10 +93,13 @@ async fn whoever_answers_first_did_and_only_the_same_one_may_say_it_again() {
     };
     assert!(matches!(
         answers(another).await,
-        Err(WorkerError::NoQuestion)
+        Err(WorkerError::Refuses(ThreadRefuses::NoQuestion))
     ));
     let late = bench.person_answers(thread, question, "A").await;
-    assert!(matches!(late, Err(WorkerError::NoQuestion)));
+    assert!(matches!(
+        late,
+        Err(WorkerError::Refuses(ThreadRefuses::NoQuestion))
+    ));
     assert_eq!(bench.times(thread, is_answered), 1);
 }
 
@@ -199,7 +205,10 @@ async fn a_dismissed_question_starts_nothing_and_the_agent_hears_of_it_with_your
     assert_eq!((summary.question, summary.unread), (None, None));
     assert_eq!(meh_thread::stays_open(&summary), None, "it's over");
     let late = bench.person_answers(thread, question, "A").await;
-    assert!(matches!(late, Err(WorkerError::NoQuestion)));
+    assert!(matches!(
+        late,
+        Err(WorkerError::Refuses(ThreadRefuses::NoQuestion))
+    ));
 
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;

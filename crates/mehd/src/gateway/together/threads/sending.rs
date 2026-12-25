@@ -18,7 +18,7 @@ use crate::{
     },
     lifted::lift,
     now_ms,
-    worker::WorkerError,
+    refuses::ThreadRefuses,
 };
 use meh_link::{
     answer::{Failure, FailureKind, read},
@@ -197,7 +197,7 @@ async fn is_settled_already(
     });
     let still_asks = |kind: &EventKind| summary.as_ref().is_some_and(|its| its.still_asks(kind));
     match meh_thread::too_late(&since, writer.device(), &BTreeSet::new(), still_asks) {
-        Some(why) => Err(Failure::from(WorkerError::TooLate(why)).into()),
+        Some(why) => Err(Failure::from(ThreadRefuses::TooLate(why)).into()),
         None => Ok(false),
     }
 }
@@ -501,7 +501,7 @@ where
                 ThreadCommand::Remove { .. } | ThreadCommand::LeaveEdit { .. } => {
                     Ok(Some(T::default()))
                 }
-                _ => Err(Failure::from(WorkerError::NoMessage).into()),
+                _ => Err(Failure::from(ThreadRefuses::NoMessage).into()),
             };
         }
         if threads::held(&view, thread, message).is_none() {

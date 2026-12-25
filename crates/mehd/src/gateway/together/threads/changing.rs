@@ -13,7 +13,7 @@ use crate::{
         },
     },
     now_ms,
-    worker::WorkerError,
+    refuses::ThreadRefuses,
 };
 use meh_link::{
     answer::Failure,
@@ -43,7 +43,7 @@ pub async fn pin_thread(gateway: Gateway, caller: Caller, asked: PinThread) -> R
 
 pub async fn rename_thread(gateway: Gateway, caller: Caller, asked: RenameThread) -> Result<()> {
     if gist::given(&asked.title).is_none() {
-        return Err(Failure::from(WorkerError::Empty).into());
+        return Err(Failure::from(ThreadRefuses::Empty).into());
     }
     gateway.with(|core| {
         let title = asked.title.trim();

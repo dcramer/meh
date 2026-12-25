@@ -82,7 +82,10 @@ async fn a_key_you_give_is_in_a_file_only_you_can_read_and_the_agent_hears_where
     assert_eq!(summary.said.as_deref(), Some("Needs STRIPE_KEY"));
 
     let give = |value: &str| bench.gives(thread, request, typed(value));
-    assert!(matches!(give(" \n").await, Err(WorkerError::Empty)));
+    assert!(matches!(
+        give(" \n").await,
+        Err(WorkerError::Refuses(ThreadRefuses::Empty))
+    ));
     let pasted = format!(" {VALUE}\n");
     let (first, same, other) = tokio::join!(give(&pasted), give(VALUE), give("sk_other"));
     first.unwrap();
@@ -383,7 +386,12 @@ async fn an_archived_thread_asks_for_nothing() {
     let archived = bench.worker.archive(thread, Archived::ByHand);
     archived.await.unwrap();
     let late = bench.needs_a_key(thread).await;
-    assert!(matches!(late, Err(WorkerError::TooLate(TooLate::Archived))));
+    assert!(matches!(
+        late,
+        Err(WorkerError::Refuses(ThreadRefuses::TooLate(
+            TooLate::Archived
+        )))
+    ));
     assert_eq!(bench.times(thread, is_asked), 0);
 }
 

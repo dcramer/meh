@@ -3,11 +3,11 @@ use super::{
     handing::Going,
     words::{dismissed, withdrawn},
 };
-use crate::runner::NotSent;
 use crate::store::{
     Change, Local,
     inbox::{Body, Id, Item, ItemChange, NewItem},
 };
+use crate::{refuses::ThreadRefuses, runner::NotSent};
 use meh_proto::{
     event::{EventKind, Offer, SecretRequest},
     id::QuestionId,
@@ -82,7 +82,7 @@ impl Actor {
 
     pub(super) fn may_ask(&self) -> Result<()> {
         match self.summary.archived {
-            Some(_) => Err(WorkerError::TooLate(TooLate::Archived)),
+            Some(_) => Err(ThreadRefuses::TooLate(TooLate::Archived).into()),
             None if self.is_asking() => Err(WorkerError::AlreadyAsking),
             None => Ok(()),
         }

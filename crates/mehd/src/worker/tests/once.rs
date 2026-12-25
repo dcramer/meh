@@ -121,7 +121,10 @@ async fn new_words_for_a_message_are_taken_once_and_only_if_it_came() {
     let edit =
         async |bench: &Bench, text: &str| bench.worker.edit(thread, id, words(text), None).await;
     let never_came = edit(&bench, "three").await;
-    assert!(matches!(never_came, Err(WorkerError::NoMessage)));
+    assert!(matches!(
+        never_came,
+        Err(WorkerError::Refuses(ThreadRefuses::NoMessage))
+    ));
 
     bench.worker.hear(thread, message(ID, "two")).await.unwrap();
     edit(&bench, "three").await.unwrap();
@@ -185,7 +188,7 @@ async fn a_message_that_waited_is_refused_once_the_thread_went_on_without_it() {
     bench.finish().await;
     let refused = bench.worker.hear(thread, waited(3, seen)).await;
     let why = |refused: Result<()>| match refused {
-        Err(WorkerError::TooLate(why)) => why,
+        Err(WorkerError::Refuses(ThreadRefuses::TooLate(why))) => why,
         other => panic!("{other:?}"),
     };
     assert_eq!(why(refused), TooLate::MovedOn);

@@ -9,7 +9,7 @@ use crate::{
     gateway::{Result, Step, View},
     lifted::{File, blobs},
     log_error,
-    worker::WorkerError,
+    refuses::ThreadRefuses,
 };
 use meh_link::{
     answer::Failure,
@@ -319,7 +319,7 @@ pub fn edit(
     let before = before.map_or(&[][..], |its| &its.content);
     let content = reworded(before, &words(&content));
     if content.is_empty() {
-        return Err(Failure::from(WorkerError::Empty).into());
+        return Err(Failure::from(ThreadRefuses::Empty).into());
     }
     is_sent_anew(step, thread, id, by, Some(content))
 }

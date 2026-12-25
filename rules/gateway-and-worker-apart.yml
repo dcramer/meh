@@ -1,0 +1,68 @@
+id: gateway-asks-its-devices
+language: rust
+severity: error
+message: >-
+  The gateway's folders use nothing of what a worker or the command line is made of, since the device may be another one.
+  Ask it with ask_device. What both sides say goes beside them, such as refuses.rs.
+files:
+  - 'crates/mehd/src/gateway/{base,shared,components,together}.rs'
+  - 'crates/mehd/src/gateway/{base,shared,components,together}/**'
+ignores: ['**/tests.rs', '**/tests/**', 'crates/mehd/src/gateway/together/alike.rs']
+utils:
+  a-device-is-made-of-it:
+    regex: '^(adapter|cli|commands|daemon|desk|doctor|door|git|habitat|let_in|link|load|panels|pc|post|programs|proxy|repository|runner|search_path|service|store|terminal|tools|worker)\b'
+rule:
+  any:
+    - matches: a-device-is-made-of-it
+      kind: identifier
+      all:
+        - inside: { kind: token_tree }
+        - follows: { regex: '^::$', follows: { regex: '^crate$' } }
+    - matches: a-device-is-made-of-it
+      kind: identifier
+      inside:
+        any: [kind: scoped_identifier, kind: scoped_type_identifier]
+        field: name
+        has: { field: path, regex: '^crate$' }
+    - matches: a-device-is-made-of-it
+      any: [kind: identifier, kind: scoped_identifier, kind: scoped_use_list, kind: use_as_clause, kind: use_wildcard]
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has: { field: path, regex: '^crate$' }
+  not:
+    inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
+---
+id: workers-leave-the-gateway-alone
+language: rust
+severity: error
+message: >-
+  A worker may run where no gateway is, so it uses nothing of it. It asks through its link, and reports what it knows. What
+  both sides say goes beside them, such as refuses.rs.
+files:
+  - 'crates/mehd/src/{adapter,cli,commands,desk,doctor,door,files,git,habitat,harness,let_in,load,names,open_files,panels,pc,post,programs,proxied,proxy,refuses,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}.rs'
+  - 'crates/mehd/src/{adapter,cli,commands,desk,doctor,door,files,git,habitat,harness,let_in,load,names,open_files,panels,pc,post,programs,proxied,proxy,refuses,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}/**'
+ignores: ['**/tests.rs', '**/tests/**']
+rule:
+  any:
+    - kind: identifier
+      regex: '^gateway$'
+      all:
+        - inside: { kind: token_tree }
+        - follows: { regex: '^::$', follows: { regex: '^(crate|super)$' } }
+    - kind: identifier
+      regex: '^gateway$'
+      inside:
+        any: [kind: scoped_identifier, kind: scoped_type_identifier]
+        field: name
+        has: { field: path, regex: '^(crate|(super::)*super)$' }
+    - regex: '^gateway\b'
+      any: [kind: identifier, kind: scoped_identifier, kind: scoped_use_list, kind: use_as_clause, kind: use_wildcard]
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has: { field: path, regex: '^(crate|(super::)*super)$' }
+  not:
+    inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }

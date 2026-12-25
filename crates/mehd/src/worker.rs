@@ -22,6 +22,7 @@ use crate::{
     media::{Found, Media},
     now_ms,
     one_at_a_time::OneAtATime,
+    refuses::ThreadRefuses,
     repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
@@ -58,9 +59,7 @@ use meh_proto::{
     quota::Reading,
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{
-    Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, StaysOpen, TooLate, would_end,
-};
+use meh_thread::{Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, would_end};
 use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -76,6 +75,8 @@ use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
     #[error(transparent)]
+    Refuses(#[from] ThreadRefuses),
+    #[error(transparent)]
     Store(StoreError),
     #[error(transparent)]
     Git(#[from] GitError),
@@ -83,8 +84,6 @@ pub enum WorkerError {
     Agent(String),
     #[error("nothing is running")]
     NotRunning,
-    #[error("that question was already answered or withdrawn")]
-    NoQuestion,
     #[error("that request was already answered or withdrawn")]
     NoSecretRequest,
     #[error(
@@ -98,40 +97,22 @@ pub enum WorkerError {
     OnlyThePerson,
     #[error("that suggestion was already started, dismissed or withdrawn")]
     NoSuggestion,
-    #[error("a message can't be empty")]
-    Empty,
     #[error("this thread has stopped")]
     Gone,
     #[error("this thread was deleted")]
     Deleted,
-    #[error("this thread has expired, so it can only be read")]
-    Expired,
     #[error("this thread isn't archived anymore, or was archived again")]
     ArchivedAgain,
     #[error("ask one question at a time: the last one hasn't been answered yet")]
     AlreadyAsking,
     #[error("the agent has already taken that message")]
     Taken,
-    #[error("that message never came")]
-    NoMessage,
-    #[error("{}", why_too_late(*.0))]
-    TooLate(TooLate),
-    #[error("that thread can't be archived: {0}")]
-    StaysOpen(StaysOpen),
     #[error("the person named that thread, so its title stays")]
     NamedByThePerson,
     #[error("this thread is already waiting for {MOST_WAITS} things")]
     TooManyWaits,
     #[error("{0}")]
     Io(#[from] std::io::Error),
-}
-
-fn why_too_late(why: TooLate) -> &'static str {
-    match why {
-        TooLate::Archived => "this thread was archived after that was written",
-        TooLate::MovedOn => "someone else has written in this thread since",
-        TooLate::Asked => "this thread has asked something since",
-    }
 }
 
 impl From<StoreError> for WorkerError {
@@ -383,7 +364,7 @@ impl Command {
             Self::Know(_) | Self::ToolDone | Self::Ready | Self::Renew | Self::Expire { .. } => {
                 Some(Ok(()))
             }
-            _ => Some(Err(WorkerError::Expired)),
+            _ => Some(Err(ThreadRefuses::Expired.into())),
         }
     }
 }
@@ -1162,7 +1143,7 @@ impl Worker {
 
     pub async fn create(&self, new: NewThread) -> Result<ThreadId> {
         if new.content.is_empty() {
-            return Err(WorkerError::Empty);
+            return Err(ThreadRefuses::Empty.into());
         }
         let only = self.only_start(new.id).await;
         self.create_alone(new, &only).await
@@ -1183,7 +1164,7 @@ impl Worker {
 
     pub async fn create_alone(&self, new: NewThread, _: &OnlyStart) -> Result<ThreadId> {
         if new.content.is_empty() {
-            return Err(WorkerError::Empty);
+            return Err(ThreadRefuses::Empty.into());
         }
         let thread = new.id;
         if self.summary(thread).is_ok() {
