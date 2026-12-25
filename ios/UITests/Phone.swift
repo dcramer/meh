@@ -10,6 +10,8 @@ class PhoneTests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
+        XCUIApplication().terminate()
+        try Phone.resetPairedHome()
         XCUIDevice.shared.orientation = .portrait
         XCUIDevice.shared.hinge?.angle = fold
     }
@@ -21,6 +23,7 @@ final class Phone {
     private static let isGone = NSPredicate(format: "exists == false")
     private static let isAway = NSPredicate(format: "exists == false OR isHittable == false")
     static let homes = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MEH_HOMES"] ?? NSTemporaryDirectory())
+    private static let pairedHome = homes.appendingPathComponent("paired")
     static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     let app = XCUIApplication()
@@ -36,7 +39,8 @@ final class Phone {
         invitation = invitations.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         shots = said["MEH_SHOTS"].map { URL(fileURLWithPath: $0) }
         if invitation.isEmpty { XCTFail("mise ios uitest sets MEH_INVITATIONS, MEH_HOMES and MEH_SHOTS") }
-        let home = Self.homes.appendingPathComponent(home ?? (paired && mock == nil ? "paired" : UUID().uuidString))
+        let isShared = home == nil && paired && mock == nil
+        let home = isShared ? Self.pairedHome : Self.homes.appendingPathComponent(home ?? UUID().uuidString)
         drafts = home.appendingPathComponent("drafts")
         app.launchArguments = ["-MehHome", home.path]
         if types { app.launchArguments += ["-composes", "typing"] }
@@ -55,6 +59,16 @@ final class Phone {
             if !named(first).exists { tap("Threads") }
         }
         see(named(first), first)
+    }
+
+    static func resetPairedHome() throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: pairedHome.path) else { return }
+        for file in try files.contentsOfDirectory(at: pairedHome, includingPropertiesForKeys: nil) {
+            let name = file.lastPathComponent
+            let isPairing = name == "paired.json" || name.hasPrefix("key")
+            if !isPairing { try files.removeItem(at: file) }
+        }
     }
 
     var device: String { Self.isPad ? "iPad" : "phone" }

@@ -12,11 +12,6 @@ final class TalkTests: PhoneTests {
         if phone.named("Message").exists { phone.tap("Talk") } else { phone.see(phone.named("Talk"), "Talk").tap() }
         phone.tap("Throw away")
         phone.see(phone.named("Type"), "that it rests at Talk")
-        if phone.named("Your words").exists {
-            clear(phone)
-            phone.tap("Talk")
-            phone.tap("Throw away")
-        }
         return phone
     }
 
