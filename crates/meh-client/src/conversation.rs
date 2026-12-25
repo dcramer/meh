@@ -190,7 +190,7 @@ enum What {
     Only(BlockRef, Result<EventList, ClientError>),
     AppAnswered(AppCall, Result<Value, ClientError>),
     SecretTold(SecretRequestId, Result<(), ClientError>),
-    Settled(Option<(About, Option<MessageId>)>, Ended),
+    Settled(Option<(About, Option<MessageId>)>, Ended, Option<EditId>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1223,7 +1223,10 @@ impl<V: View> Conversation<V> {
                 let (file, comes) = (&file, &comes);
                 self.tell(&Tells::Media { file, comes });
             }
-            What::Settled(about, ended) => self.settled(about, ended),
+            What::Settled(about, ended, edit) => {
+                self.keeps_edit(about, ended, edit);
+                self.settled(about, ended);
+            }
             What::SecretTold(request, told) => {
                 let error = told.err().map(|error| board.why(&error));
                 self.tell(&Tells::SecretTold { request, error });
@@ -1773,15 +1776,30 @@ impl<V: View> Conversation<V> {
             .map_or(&[][..], Vec::as_slice);
         let told = said.tells(thread, self.lock().events(), held, edit);
         let Some((told, link)) = told.zip(self.link()) else {
+            self.keeps_edit(about, Ended::Refused, edit);
             return self.settled(about, Ended::Refused);
         };
         let ended = board.tell_and_hear(told);
         let mail = self.mail();
         link.spawn(async move {
             let ended = ended.await.unwrap_or(Ended::Refused);
-            let _ = mail.send(What::Settled(about, ended));
+            let _ = mail.send(What::Settled(about, ended, edit));
         });
         self.shows(board);
+    }
+
+    fn keeps_edit(
+        &mut self,
+        about: Option<(About, Option<MessageId>)>,
+        ended: Ended,
+        edit: Option<EditId>,
+    ) {
+        let message = about.and_then(|(_, message)| message);
+        if ended == Ended::Refused
+            && let Some((message, edit)) = message.zip(edit)
+        {
+            self.edits.entry(message).or_insert(edit);
+        }
     }
 
     fn settled(&self, about: Option<(About, Option<MessageId>)>, ended: Ended) {

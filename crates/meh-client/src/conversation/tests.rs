@@ -1272,3 +1272,19 @@ async fn a_page_made_again_after_it_kept_crashing_shows() {
     assert_eq!(bench.page.cant_show(), None);
     assert!(bench.page.is_shown());
 }
+
+#[tokio::test]
+async fn an_edit_thats_refused_goes_on_so_leaving_it_lets_the_message_go() {
+    let mut bench = bench(Threads::new());
+    let message = MessageId::made_at(1);
+    let (begins, leaves) = (Said::BeginEdit { message }, Said::LeaveEdit { message });
+    let text = "/goal clear".to_owned();
+    let saves = Said::EditMessage { message, text };
+    let edit = bench.page.edit_of(&begins);
+    assert_eq!(bench.page.edit_of(&saves), edit);
+    bench.comes(What::Settled(saves.about(), Ended::Refused, edit));
+    assert_eq!(bench.page.edit_of(&begins), edit);
+    assert_eq!(bench.page.edit_of(&leaves), edit);
+    bench.comes(What::Settled(saves.about(), Ended::Done, edit));
+    assert_ne!(bench.page.edit_of(&begins), edit);
+}
