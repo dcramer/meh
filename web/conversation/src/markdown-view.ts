@@ -5,6 +5,7 @@ import { disguised } from "./disguised.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
 import { linesOf } from "./diff.ts";
 import { open as opens } from "./motion.ts";
+import { offsetOf, settledIn } from "./settled.ts";
 import { whose } from "./computer.ts";
 
 export type Send = (call: Call) => void;
@@ -41,7 +42,7 @@ export class MarkdownView {
     const { at, blocks: first } = this.#settled;
     const rest = text.slice(at);
     const all = parse(rest, this.#options);
-    const blocks = live ? all.slice(0, -1) : all;
+    const blocks = live ? all.slice(0, settledIn(all, rest)) : all;
     blocks.forEach((block, i) => {
       if (this.#raw[first + i] === block.raw) return;
       this.#raw[first + i] = block.raw;
@@ -52,15 +53,9 @@ export class MarkdownView {
     });
     this.#raw.length = first + blocks.length;
     while (this.el.children.length > this.#raw.length) this.el.lastElementChild!.remove();
-    const going = all.at(-1);
-    if (going && live) this.#settled = { at: at + offset(rest, going.line), blocks: first + blocks.length };
+    const going = all[blocks.length];
+    if (going && live) this.#settled = { at: at + offsetOf(rest, going.line), blocks: first + blocks.length };
   }
-}
-
-function offset(text: string, line: number): number {
-  let at = 0;
-  for (; line > 0; line--) at = text.indexOf("\n", at) + 1;
-  return at;
 }
 
 const within = (folds: Folds, at: number | string): Folds => ({ ...folds, key: `${folds.key} ${at}` });
