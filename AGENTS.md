@@ -53,6 +53,9 @@ Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lac
 
 ## Conventions
 - No comments in code, doc comments included.
+- **Name code with the usual technical term,** so an engineer who hasn't seen it can guess what it does: `git_proxy`,
+  `parse_commands`, `retryable`. No everyday words that need explaining, such as `passage`, `way` or `hears`. Many old names are
+  like that. When you change how a module is built, rename it too, with everything that uses it.
 - A new way of doing something replaces the old one everywhere, in the same change, also in files others have open.
   A check exempts no old uses.
 - **No separate suite for slow tests:** make them faster. Test in one process if you can, and start a real `mehd` once for each flow
