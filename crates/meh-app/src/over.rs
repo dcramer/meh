@@ -965,6 +965,7 @@ impl Shell {
 
     pub fn move_choice(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.over, Some(Over::Notifications(_))) {
+            self.list_focus.focus(window, cx);
             return self.step_notification(by, cx);
         }
         let lines = self.lines(cx);
@@ -1035,8 +1036,10 @@ impl Shell {
             {
                 self.turn_open_skill_on(window, cx);
             }
-            Some(Over::Skill(_)) => cx.propagate(),
-            Some(Over::Notifications(_)) => self.take_notification(window, cx),
+            Some(Over::Notifications(_)) if self.list_focus.is_focused(window) => {
+                self.take_notification(window, cx);
+            }
+            Some(Over::Skill(_) | Over::Notifications(_)) => cx.propagate(),
             None => {}
         }
     }
