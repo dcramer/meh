@@ -281,6 +281,9 @@ const WINDOWS_PATH = /^(?:[a-z]:[\\/]|\\\\wsl(?:\.localhost|\$)\\)/i;
 
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 const WORD = /[\p{L}\p{N}_]/u;
+const WITHOUT_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const ENDS_WORDS = /[,.;:!?)\]}]/;
+const ENDS_WORDS_WITHOUT_SPACES = /[、，。；：！？）】」』]/;
 
 const BREAK = /^<br\s*\/?>[ \t]*\n?/i;
 const TAG = /^<(b|strong|i|em|s|del|code|kbd|sub|sup)>/;
@@ -477,7 +480,9 @@ function findRun(source: string, run: string, from: number): number {
 function opens(source: string, i: number, mark: string): boolean {
   const after = source[i + mark.length];
   if (!after || /\s/.test(after)) return false;
-  return mark[0] !== "_" || !WORD.test(source[i - 1] ?? " ");
+  const isInWord = WORD.test(source[i - 1] ?? " ");
+  const ends = WITHOUT_SPACES.test(source[i - 1] ?? "") ? ENDS_WORDS_WITHOUT_SPACES : ENDS_WORDS;
+  return !isInWord || (mark[0] !== "_" && !ends.test(after));
 }
 
 function findClose(source: string, mark: string, from: number): number {

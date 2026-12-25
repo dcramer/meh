@@ -28,6 +28,14 @@ test("inline marks", () => {
   assert.equal(md("`` a ` b ``"), "<p><code>a ` b</code></p>");
 });
 
+test("a star after a word marks a note, and starts nothing", () => {
+  assert.equal(md("Recordings*, Transcription*, Media*"), "<p>Recordings*, Transcription*, Media*</p>");
+  assert.equal(md("(one*) and two*. *yes*"), "<p>(one*) and two*. <em>yes</em></p>");
+  assert.equal(md("一*，二*"), "<p>一*，二*</p>");
+  assert.equal(md("请看**.gitignore**。파일**.env**"), "<p>请看<strong>.gitignore</strong>。파일<strong>.env</strong></p>");
+  assert.equal(md("un*believ*able, **\"a\"** and 重要**「x」**的"), "<p>un<em>believ</em>able, <strong>\"a\"</strong> and 重要<strong>「x」</strong>的</p>");
+});
+
 test("paragraphs, breaks and headings", () => {
   assert.equal(md("one\ntwo\n\nthree  \nfour"), "<p>one two</p><p>three⏎four</p>");
   assert.equal(md("# One #\n### Three\n#hashtag"), "<h1>One</h><h3>Three</h><p>#hashtag</p>");
