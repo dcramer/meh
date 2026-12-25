@@ -17,18 +17,12 @@ const EXTENSIONS: &str = "puzzle";
 const WARNING: &str = "triangle-alert";
 const KEY: &str = "key-round";
 
-fn mark(index: &Index, row: &Row) -> String {
-    match (&row.logo, &row.whats[..]) {
-        (Logo::Site(_), [What::SignIn(_)]) => A_SERVICE.to_owned(),
-        (logo, _) => drawing(index, logo),
-    }
-}
-
 pub fn drawing(index: &Index, logo: &Logo) -> String {
     match logo {
         Logo::Agent(harness) => agent_icon(*harness),
         Logo::Extension(icon) => icon.clone(),
-        Logo::Site(_) | Logo::Extensions => EXTENSIONS.to_owned(),
+        Logo::Site(_) => A_SERVICE.to_owned(),
+        Logo::Extensions => EXTENSIONS.to_owned(),
         Logo::Device(device) => icon(index, *device).to_owned(),
         Logo::Devices => "server".to_owned(),
         Logo::Key => KEY.to_owned(),
@@ -56,7 +50,7 @@ pub fn view(
         json!({
             "key": row.key,
             "words": if is_in_browser { IN_THE_BROWSER } else { &row.words },
-            "icon": mark(index, &row),
+            "icon": drawing(index, &row.logo),
             "is_warning": row.logo == Logo::Warning,
             "sign_in": to.map(sign_ins::id),
             "in_browser": is_in_browser,
