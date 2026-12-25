@@ -600,7 +600,7 @@ test('ios.sh testflight signs for the team that has the app, with the .p8 from t
     );
     await writeProgram(join(bin, 'xcodegen'), `echo "xcodegen for $MEH_NAME ($MEH_BUILD)" >> "${logFile}"`);
     await writeProgram(join(bin, 'rustup'), 'echo aarch64-apple-ios');
-    await writeProgram(join(bin, 'cargo'), 'exit 0');
+    await writeProgram(join(bin, 'cargo'), `echo "cargo for iOS $IPHONEOS_DEPLOYMENT_TARGET with $CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS" >> "${logFile}"`);
     await writeProgram(join(bin, 'lockf'), 'shift 4; exec "$@"');
     await writeProgram(join(bin, 'node'), `echo "node $* for $MEH_BUILT_FOR with $APPLE_KEY_ID" >> "${logFile}"; [ "$2" != has ] || echo "\${HAS:-no}"`);
     await writeProgram(join(bin, 'npm'), 'exit 0');
@@ -631,6 +631,8 @@ echo "signed $(basename "$last") $how with $(tr -d '\\n\\t' < "$2")" >> "${logFi
     const res = run('sh', [script('ios.sh'), 'testflight', 'beta'], env);
     assert.equal(res.status, 0, res.stderr + res.stdout);
     const calls = await readFile(logFile, 'utf8');
+    const [, oldest] = (await readFile(join(root, 'ios/project.yml'), 'utf8')).match(/^    iOS: "(.*)"$/m);
+    assert.ok(calls.split('\n').includes(`cargo for iOS ${oldest} with --cfg=oldest_ios="${oldest}"`), "without the flag, Cargo and mbx reuse what was built for another iOS");
     assert.match(calls, /^xcodegen for \d+\.\d+\.\d+ \(42\)$/m);
     const [, name] = calls.match(/^xcodegen for (\S+) /m);
     const offered = new RegExp(`^node scripts/ios-testflight\\.mjs offer ${name.replaceAll('.', '\\.')} 42 beta for nightly with IOSKEY1234$`, 'm');
