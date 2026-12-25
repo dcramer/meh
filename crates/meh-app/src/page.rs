@@ -216,9 +216,14 @@ fn is_own(url: &str) -> bool {
         || ["about:blank", "about:srcdoc"].contains(&url)
 }
 
+fn is_the_page(uri: &str) -> bool {
+    uri == format!("{}/", origin("meh", "page"))
+}
+
 fn listen(post: UnboundedSender<Value>, names: InPage) -> impl Fn(wry::http::Request<String>) {
     move |request| {
-        if let Ok(message) = serde_json::from_str::<Value>(request.body())
+        if is_the_page(&request.uri().to_string())
+            && let Ok(message) = serde_json::from_str::<Value>(request.body())
             && !names.heard(&message)
         {
             let _ = post.send(message);
@@ -309,6 +314,19 @@ mod tests {
             "data:text/html,x",
         ] {
             assert!(!is_own(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn it_only_listens_to_the_conversation_page() {
+        let page = origin("meh", "page");
+        assert!(is_the_page(&format!("{page}/")));
+        for uri in [
+            &*format!("{}/", origin("meh-app", "frame")),
+            "about:srcdoc",
+            &format!("{page}s/"),
+        ] {
+            assert!(!is_the_page(uri), "{uri}");
         }
     }
 }
