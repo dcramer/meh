@@ -72,7 +72,6 @@ struct Sent {
     at_a_time: usize,
     asked: Vec<(u64, String)>,
     then: Option<(Vec<u8>, String)>,
-    is_off: bool,
     is_off_after: Option<usize>,
 }
 
@@ -149,7 +148,7 @@ async fn file(State(seen): State<Arc<Seen>>, Query(asked): Query<Value>) -> Resp
     let is_off = file
         .is_off_after
         .is_some_and(|most| file.asked.len() > most);
-    if file.is_off || is_off {
+    if is_off {
         let problem = Problem {
             error: "gpu-01 is offline".into(),
             code: Some(ErrorCode::Offline),
@@ -248,7 +247,7 @@ impl Gateway {
             .route("/v2/tokens", post(token))
             .route("/v2/index", get(cut_short))
             .route("/v2/news", get(news))
-            .route("/work", post(work).get(work))
+            .route("/work", post(work))
             .route("/v2/threads/{thread}/pinned", put(pinned))
             .route("/v2/threads/{thread}/file", get(file))
             .route("/v2/threads/{thread}/blobs/{blob}", get(file))
@@ -765,7 +764,7 @@ async fn a_file_that_cant_come_or_isnt_wanted_leaves_nothing() {
         drop(saving);
         meh_testing::until(async || all_in(&folder), Vec::is_empty).await;
 
-        gateway.seen.file.lock().unwrap().is_off = true;
+        gateway.seen.file.lock().unwrap().is_off_after = Some(0);
         let why = ends(link.save(linked, to())).await.unwrap_err();
         assert_eq!(why.to_string(), "gpu-01 is offline");
         assert!(all_in(&folder).is_empty());

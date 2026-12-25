@@ -8,7 +8,7 @@ use meh_gateway::Gateway;
 use meh_link::{
     api::{
         Endpoint, Index,
-        members::{Leave, RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
+        members::{Leave, RemoveDevice, SettleQuestion},
         profiles::{AddProfile, GetAccounts, ProfileSource},
         projects::{AddProject, AddProjectFrom, RemoveProject},
         threads::ListEvents,
@@ -366,23 +366,11 @@ impl Atlas {
     }
 
     pub fn knows_its_theirs(&self, device: DeviceId) {
-        let asked = self.app.ask(SettleQuestion {
+        self.hears(SettleQuestion {
             device,
             question: TrustAlert::Joined,
             since_ms: None,
         });
-        self.time.block_on(asked).unwrap();
-    }
-
-    pub fn suspends(&self, device: DeviceId) {
-        let asked = self.app.ask(SuspendDevice { device });
-        self.time.block_on(asked).unwrap();
-    }
-
-    pub fn resumes(&self, device: DeviceId) {
-        let since_ms = None;
-        let asked = self.app.ask(ResumeDevice { device, since_ms });
-        self.time.block_on(asked).unwrap();
     }
 
     pub fn removes(&self, device: DeviceId) {
@@ -419,8 +407,7 @@ impl Atlas {
 
     pub fn removes_its_project(&self) {
         let project = self.project;
-        let removed = self.app.ask(RemoveProject { project });
-        self.time.block_on(removed).unwrap();
+        self.hears(RemoveProject { project });
     }
 
     pub fn pair(&self, key: DeviceKey) -> Link {

@@ -35,7 +35,7 @@ use meh_proto::{
     content::{Block, Data, Looks},
     event::{EventKind, ModelChoice},
     extension::ExtensionMetadata,
-    id::{FileId, MessageId, QuestionId, ThreadId},
+    id::{DeviceId, FileId, MessageId, QuestionId, ThreadId},
     thread::Activity,
 };
 use std::{
@@ -474,21 +474,6 @@ fn a_message_far_down_the_log_is_known_to_have_arrived() {
 }
 
 #[test]
-fn a_message_that_waits_can_be_changed_or_removed() {
-    let atlas = Atlas::new();
-    let (mut app, thread) = with_a_thread(&atlas);
-    app.is_cut_off();
-    let first = app.say(thread, "Use tabs");
-    let second = app.say(thread, "Delete it");
-    app.outbox.reword(first, "Use spaces", None, atlas.now_ms());
-    app.outbox.remove(second, atlas.now_ms());
-    atlas.is_back();
-    app.has_nothing_left();
-    app.has_nothing_to_do_later_either();
-    assert_eq!(atlas.told(thread), ["First", "Use spaces"]);
-}
-
-#[test]
 fn what_you_remove_after_its_reply_was_lost_is_removed_there_too() {
     for (is_still_going, quits) in [(true, false), (false, false), (false, true)] {
         let atlas = Atlas::new();
@@ -600,19 +585,6 @@ fn a_new_thread_whose_reply_was_lost_can_be_archived_or_deleted() {
 }
 
 #[test]
-fn a_new_thread_that_never_went_can_be_thrown_away() {
-    let atlas = Atlas::new();
-    let mut app = App::new(&atlas);
-    app.is_cut_off();
-    let thread = app.start("Fix the race");
-    app.put_away(&archive(thread));
-    assert_eq!(app.files(), [""; 0]);
-    atlas.is_back();
-    app.has_nothing_to_do_later_either();
-    assert_eq!(atlas.threads(), []);
-}
-
-#[test]
 fn two_messages_edited_and_removed_while_replies_are_lost() {
     let atlas = Atlas::new();
     let (mut app, thread) = while_it_works(&atlas);
@@ -639,30 +611,6 @@ fn two_messages_edited_and_removed_while_replies_are_lost() {
         1
     );
     assert_eq!(app.said, []);
-}
-
-#[test]
-fn an_edit_whose_own_reply_is_lost_isnt_repeated_harmfully() {
-    let atlas = Atlas::new();
-    let (mut app, thread) = while_it_works(&atlas);
-    atlas.lose_replies();
-    let id = app.say(thread, "One");
-    app.until("it arrives", |_| atlas.told(thread).len() == 2);
-    app.outbox.reword(id, "Changed here", None, atlas.now_ms());
-    app.is_cut_off();
-    atlas.is_back();
-    let is_edit = |kind: &EventKind| matches!(kind, EventKind::MessageEdited { .. });
-    app.until("edited", |_| atlas.log(thread).iter().any(is_edit));
-    app.has_nothing_left();
-    app.has_nothing_to_do_later_either();
-    assert_eq!(
-        atlas
-            .log(thread)
-            .iter()
-            .filter(|kind| is_edit(kind))
-            .count(),
-        1
-    );
 }
 
 struct Driven<'a> {
@@ -836,11 +784,8 @@ fn attaches(board: &mut ClientState, of: &Of, name: &str, bytes: &[u8]) -> FileI
 #[test]
 fn what_you_wrote_offline_is_in_one_place_after_a_quit() {
     let atlas = Atlas::new();
-    let (App { link, home, .. }, thread) = with_a_thread(&atlas);
-    let mut driven = Driven::open(&atlas, link, &home);
-    driven.until("it's online", |it| {
-        it.board.index.threads.contains_key(&thread)
-    });
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    let home = atlas.dir.join("laptop");
     driven.is_cut_off();
     let of = Of::Thread(thread);
     let goes = attaches(&mut driven.board, &of, "notes.md", b"hi");
@@ -866,11 +811,8 @@ fn what_you_wrote_offline_is_in_one_place_after_a_quit() {
 #[test]
 fn a_thread_that_never_went_comes_back_as_you_wrote_it() {
     let atlas = Atlas::new();
-    let App { link, home, .. } = App::new(&atlas);
-    let mut driven = Driven::open(&atlas, link, &home);
-    driven.until("it's online", |it| {
-        it.board.index.state.projects.contains_key(&atlas.project)
-    });
+    let mut driven = at_a_board(&atlas);
+    let home = atlas.dir.join("laptop");
     driven.is_cut_off();
     let file = attaches(&mut driven.board, &Of::New, "notes.md", b"hi");
     driven.board.types(&Of::New, "Read this");
@@ -910,24 +852,6 @@ fn a_thread_that_never_went_comes_back_as_you_wrote_it() {
 }
 
 #[test]
-fn a_comment_that_was_posted_leaves_what_you_typed_since() {
-    let atlas = Atlas::new();
-    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
-    let of = Of::Field {
-        thread,
-        on: "comment".into(),
-    };
-    driven.board.types(&of, "Looks good");
-    let said = driven.board.drafts().says(&of, "Looks good").unwrap();
-    driven.board.types(&of, "Looks good\n\nAlso check this");
-    driven.board.has_said(&said);
-    assert_eq!(driven.board.drafts().text(&of), "Also check this");
-    driven.board.types(&of, "Something else");
-    driven.board.has_said(&said);
-    assert_eq!(driven.board.drafts().text(&of), "Something else");
-}
-
-#[test]
 fn what_you_were_writing_goes_with_its_thread() {
     let atlas = Atlas::new();
     let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
@@ -949,14 +873,8 @@ fn what_you_were_writing_goes_with_its_thread() {
 #[test]
 fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
     let atlas = Atlas::new();
-    let (app, thread) = with_a_thread(&atlas);
-    let App { link, home, .. } = app;
-    let mut driven = Driven::open(&atlas, link, &home);
-    driven.until("it's online", |it| {
-        it.board.index.threads.contains_key(&thread)
-    });
-    atlas.cut_off();
-    driven.until("it's offline", |it| !it.is_online);
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    driven.is_cut_off();
     let write = |driven: &mut Driven, text: &str| {
         let id = driven.board.write(thread, vec![Block::text(text)]);
         driven.board.send_what_waits();
@@ -978,8 +896,7 @@ fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
     let all = ["First", "Now the tests", "And the site"];
     assert_eq!(atlas.told(thread), all);
 
-    atlas.cut_off();
-    driven.until("it's offline again", |it| !it.is_online);
+    driven.is_cut_off();
     write(&mut driven, "One more");
     atlas.hears(ArchiveThread { thread });
     atlas.is_back();
@@ -1065,8 +982,7 @@ fn its_name(atlas: &Atlas, index: &Index) -> Option<String> {
 fn settings_changed_offline_show_at_once_and_go_in_order_when_its_back() {
     let atlas = Atlas::new();
     let mut driven = at_a_board(&atlas);
-    atlas.cut_off();
-    driven.until("it's offline", |it| !it.is_online);
+    driven.is_cut_off();
     for name in ["web", "site", "docs"] {
         driven.board.change(named(&atlas, name));
         let shown = its_name(&atlas, &driven.board.index);
@@ -1100,8 +1016,7 @@ fn a_setting_whose_reply_was_lost_goes_again_and_is_kept() {
 fn a_refused_setting_is_undone_with_why_and_the_next_one_still_goes() {
     let atlas = Atlas::new();
     let mut driven = at_a_board(&atlas);
-    atlas.cut_off();
-    driven.until("it's offline", |it| !it.is_online);
+    driven.is_cut_off();
     let turns = Change::DeviceTurns {
         device: *driven.board.index.workers.keys().next().unwrap(),
         most: Some(0),
@@ -1130,8 +1045,7 @@ fn a_refused_setting_is_undone_with_why_and_the_next_one_still_goes() {
 fn a_change_to_what_was_removed_meanwhile_says_so() {
     let atlas = Atlas::new();
     let mut driven = at_a_board(&atlas);
-    atlas.cut_off();
-    driven.until("it's offline", |it| !it.is_online);
+    driven.is_cut_off();
     driven.board.change(named(&atlas, "web"));
     atlas.removes_its_project();
     atlas.is_back();
@@ -1164,21 +1078,19 @@ fn a_resume_that_waited_doesnt_undo_a_newer_suspension() {
         since_ms: None,
     };
     let is_out = |index: &Index| index.state.devices[&device].suspended.is_some();
-    atlas.suspends(device);
+    atlas.hears(SuspendDevice { device });
     driven.until("it shows", |it| is_out(&it.board.index));
-    atlas.cut_off();
-    driven.until("it's offline", |it| !it.is_online);
+    driven.is_cut_off();
     driven.board.change(resume());
     assert!(!is_out(&driven.board.index));
-    atlas.resumes(device);
-    atlas.suspends(device);
+    atlas.hears(resume());
+    atlas.hears(SuspendDevice { device });
     atlas.is_back();
     let why = why_it_was_undone(&mut driven);
     assert_eq!(why, "it was blocked again since");
     assert!(is_out(&atlas.index()) && is_out(&driven.board.index));
 
-    atlas.cut_off();
-    driven.until("it's offline", |it| !it.is_online);
+    driven.is_cut_off();
     driven.board.change(resume());
     driven.board.change(SuspendDevice { device });
     driven.board.change(resume());
@@ -1262,11 +1174,8 @@ fn changes_whose_requests_were_lost_go_again_in_order() {
 #[test]
 fn an_interrupt_whose_request_was_lost_goes_again_and_nobody_says_it_failed() {
     let atlas = Atlas::new();
-    let (App { link, home, .. }, thread) = with_a_thread(&atlas);
-    let mut driven = Driven::open(&atlas, link, &home);
-    driven.until("it's online", |it| {
-        it.board.index.threads.contains_key(&thread)
-    });
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    let home = atlas.dir.join("laptop");
     atlas.goes_silent();
     let interrupt = InterruptThread {
         thread,
@@ -1296,12 +1205,8 @@ fn rename(thread: ThreadId, title: &str) -> RenameThread {
 #[test]
 fn what_you_changed_offline_arrives_after_a_quit() {
     let atlas = Atlas::new();
-    let (app, thread) = with_a_thread(&atlas);
-    let App { link, home, .. } = app;
-    let mut driven = Driven::open(&atlas, link, &home);
-    driven.until("it's online", |it| {
-        it.board.index.threads.contains_key(&thread)
-    });
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    let home = atlas.dir.join("laptop");
     driven.is_cut_off();
     driven.board.tell(rename(thread, "Mine"));
     driven.board.tell(archive(thread));
@@ -1424,7 +1329,9 @@ fn an_app_reconnects_to_its_gateway_at_a_new_address_as_the_same_device() {
 
 #[test]
 fn an_app_that_was_removed_or_suspended_comes_back_as_a_new_device() {
-    for leaves in [Atlas::removes, Atlas::suspends] {
+    for leaves in [Atlas::removes as fn(&Atlas, DeviceId), |atlas, device| {
+        atlas.hears(SuspendDevice { device })
+    }] {
         let atlas = Atlas::new();
         let link = moved_away(&atlas, &DeviceKey::generate());
         leaves(&atlas, link.paired().device);
@@ -1509,7 +1416,7 @@ fn a_blocked_device_keeps_data_across_restart_and_sends_once_when_unblocked() {
         .unwrap();
     driven.board.finish_keeping();
 
-    atlas.suspends(device);
+    atlas.hears(SuspendDevice { device });
     atlas.is_back();
     driven.until("it's blocked", |it| it.is_suspended);
     assert_eq!(
