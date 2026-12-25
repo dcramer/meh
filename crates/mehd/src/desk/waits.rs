@@ -12,7 +12,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Awaited, EventKind, PullRequest, Wait},
-    id::{ThreadId, WaitId},
+    id::{THREAD_LINK, ThreadId, WaitId},
     thread::Summary,
     watched::Watched,
     words,
@@ -48,7 +48,7 @@ impl<'a> From<&'a str> for On<'a> {
         match on {
             "checks" => Self::Checks,
             "review" => Self::Review,
-            link if link.contains("://") => Self::Link(link),
+            link if link.contains("://") && !link.starts_with(THREAD_LINK) => Self::Link(link),
             name => Self::Thread(name),
         }
     }
@@ -393,7 +393,13 @@ mod tests {
         assert_eq!(On::from("review"), On::Review);
         assert_eq!(On::from(run), On::Link(run));
         assert_eq!(On::from(odd), On::Link(odd));
-        for name in ["Verify the Mac apps", "checks of the app", "47049b4", ""] {
+        for name in [
+            "Verify the Mac apps",
+            "checks of the app",
+            "47049b4",
+            "meh://thread/47049B4",
+            "",
+        ] {
             assert_eq!(On::from(name), On::Thread(name));
         }
     }
