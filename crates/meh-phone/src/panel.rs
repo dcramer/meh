@@ -9,6 +9,7 @@ use html::Its;
 use meh_client::{
     board::Board,
     files::in_view::the_one_that_saves,
+    project_name,
     query::{LiveQueries, LiveQuery, Shows},
     views::{Clicks, Leads, is_being_tried, needs_a_newer_gateway},
     words::sentence,
@@ -244,8 +245,12 @@ impl OnScreen {
         let looked = told.looked.as_ref();
         let (before, view) = (told.before(), told.view());
         let (title, subtitle) = match (self.on.place(index), &self.on) {
-            (Some(place), Where::Page { page, .. }) => {
-                (place.name.clone(), Some(index.state.extension_name(page)))
+            (Some(place), Where::Page { page, project }) => {
+                let of = match project {
+                    Some(project) => project_name(index, *project),
+                    None => index.state.extension_name(page),
+                };
+                (place.name.clone(), Some(of))
             }
             (Some(place), Where::Panel { .. }) => drawn::title(place, read(at).as_ref(), view),
             (None, _) => Default::default(),

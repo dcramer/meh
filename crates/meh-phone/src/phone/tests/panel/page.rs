@@ -68,6 +68,27 @@ fn numbers(range: &str, project: &str) -> Looked {
     looked(View::Column { children })
 }
 
+#[test]
+fn a_projects_page_says_which_project_it_is_of() {
+    let mut its = page();
+    let project = ProjectId::made_at(1);
+    let known = Project {
+        name: "calc".to_owned(),
+        ..Project::default()
+    };
+    let mut index = Box::new((*its.bench.actor.board.index).clone());
+    index.state.projects.insert(project, known);
+    index.views = Some(vec![page_of(SENTRY, Inside::Project, "a")]);
+    its.bench.actor.told(Told::News(News::All { index }));
+    its.page_answers(&text("Nothing yet"));
+    its.looks_in_page(1, json!({"project": project}));
+    let now = its.until(is_look);
+    assert_eq!(
+        (&now["title"], &now["subtitle"]),
+        (&json!("Over time"), &json!("calc"))
+    );
+}
+
 fn failed(why: &str) -> Looked {
     Looked {
         is: Saw::Failed(why.to_owned()),
