@@ -33,6 +33,7 @@ mod sandboxes;
 mod serving;
 mod signing_in;
 pub mod skills;
+mod starting;
 mod tags;
 mod trying;
 mod usage;
@@ -45,8 +46,6 @@ use crate::{
     adapter::Catalog,
     connectors::Connectors,
     doctor,
-    files::CanSee,
-    habitat::{self, LivesIn, NewSandbox, sandbox::room::Room},
     harness::{Described, has_an_adapter},
     home::Home,
     log_error, machine, moving,
@@ -63,7 +62,7 @@ use crate::{
     update::{Updates, trial},
     way::Way,
     words::say,
-    worker::{NewThread, Said, Worker, WorkerError},
+    worker::{Said, Worker, WorkerError},
 };
 use accounts::Place;
 pub use commands::all_wanted as commands_wanted;
@@ -76,26 +75,23 @@ use lending::{Keys, Lending};
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
-        Commits, HeardPr, KnownProject, Order, ProjectsThere, PutAway, Report, StartThread,
-        TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UpdateThere, What,
-        WorkerCommand, WorkerInfo,
+        HeardPr, KnownProject, Order, ProjectsThere, PutAway, Report, TerminalAction,
+        TerminalChunk, ThreadCommand, ThreadsThere, UpdateThere, What, WorkerCommand, WorkerInfo,
         agents::AgentsThere,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
-        parcels::Parcel,
         screen::FollowScreen,
     },
     build::unpack,
-    habitat::{HabitatKind, HabitatsThere, Sandboxes, could_be_in},
+    habitat::{HabitatsThere, Sandboxes},
     load::Load,
     pairing::Bytes,
-    place,
-    shared::{Profile, Project, State, shares},
+    shared::{Profile, State},
 };
 use meh_proto::{
     event::Archived,
-    extension::{Notes, may_note},
+    extension::may_note,
     id::{DeviceId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
     readable::WithLater,
@@ -109,7 +105,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
-    path::{Path, PathBuf},
+    path::PathBuf,
     pin::{Pin, pin},
     sync::{Arc, Mutex},
     task::Poll,
@@ -124,12 +120,6 @@ use trying::Trials;
 pub use waits::On;
 
 pub const NO_GATEWAY: &str = "this device has no gateway";
-enum Base {
-    Parent(Option<Commits>),
-    DefaultBranch,
-}
-
-const NOBODY_SAID_WHERE: &str = "the gateway has to update before it can start that";
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 const THREADS_AT_ONCE: usize = 8;
@@ -421,12 +411,6 @@ impl Desk {
         held.has_heard_the_state.then(|| held.state.clone())
     }
 
-    fn lets_threads_start(&self) {
-        if !self.info().is_getting_ready {
-            self.0.worker.knows_accounts();
-        }
-    }
-
     fn follow_projects(&self, held: &mut Held) -> Result<Vec<ProjectId>, WorkerError> {
         let its_projects = self.0.worker.projects()?;
         let mut known = held.known.clone();
@@ -477,193 +461,6 @@ impl Desk {
             }
         }
         Ok(())
-    }
-
-    fn may_run(&self, project: &Project) -> Result<(), String> {
-        let held = self.0.held.lock().unwrap();
-        let own = held.state.devices.get(&self.0.own);
-        place::may_run(own.ok_or("this device was removed")?, project)
-    }
-
-    pub async fn start(
-        &self,
-        start: StartThread,
-        from: Option<Commits>,
-        parcel: Option<Parcel>,
-        device: Option<DeviceId>,
-    ) -> Result<ThreadId, Failure> {
-        self.start_from(start, Base::Parent(from), parcel, device)
-            .await
-    }
-
-    async fn start_from(
-        &self,
-        mut start: StartThread,
-        base: Base,
-        parcel: Option<Parcel>,
-        device: Option<DeviceId>,
-    ) -> Result<ThreadId, Failure> {
-        let only = self.0.worker.only_start(start.id).await;
-        if self.0.worker.has_begun(start.id)? {
-            return Ok(start.id);
-        }
-        let state = self.state();
-        let project = state
-            .projects
-            .get(&start.project)
-            .ok_or("no such project")?;
-        for (by, note) in &start.notes {
-            may_note(&Notes::new(), by, note)?;
-        }
-        let profile = state.profile(start.profile)?;
-        if let Some(group) = &profile.group
-            && !shares(&project.group, &profile.group)
-        {
-            return Err(format!("{} is only for {group} projects", profile.name).into());
-        }
-        self.may_run(project)?;
-        let habitat = start.habitat.ok_or(NOBODY_SAID_WHERE)?;
-        could_be_in(habitat, project)?;
-        if let Some(harness) = self.0.catalog.harness(start.profile)
-            && self.0.catalog.agents().is_some()
-        {
-            self.use_agent(harness, true);
-        }
-        search_path::to_start(start.id).await;
-        let is_chat = project.is_for_chats;
-        let is_folder = project.is_folder;
-        let _its_repo_stays = self.0.repos.stay().await;
-        let worker = &self.0.worker;
-        let (from, parent) = match base {
-            Base::Parent(from) => (from, start.parent),
-            Base::DefaultBranch => (None, None),
-        };
-        let parent = parent.map(|parent| {
-            let local = worker.local(parent)?;
-            let habitat = worker.habitat_of(parent, &local);
-            Ok::<_, WorkerError>((local, habitat))
-        });
-        let repo = match &parent {
-            Some(Ok((parent, _))) if is_chat => parent.repo.clone(),
-            _ if is_chat => self.start_chat(start.id).await?,
-            _ => self.repo_for(start.project, start.parent).await?,
-        };
-        let is_sandboxed = match &parent {
-            Some(Ok((parent, _))) => matches!(parent.lives_in, LivesIn::Sandbox(_)),
-            _ => habitat == HabitatKind::Sandbox,
-        };
-        let at = repo.clone();
-        let from = if is_folder {
-            String::new()
-        } else {
-            match (parent, from) {
-                (Some(Ok((_, habitat))), _) => habitat.comes_back_at().await.map_err(say)?,
-                (Some(Err(_)), Some(commits)) => {
-                    let commit = commits.commit.clone();
-                    let passage = self.passage(&at, Toward::Fetching).await;
-                    let receive =
-                        move || repository::receive(&at, &commits, None, passage.as_ref());
-                    meh_telemetry::blocking(receive)
-                        .await
-                        .map_err(say)?
-                        .map_err(say)?;
-                    commit
-                }
-                (Some(Err(error)), None) => return Err(say(error).into()),
-                (None, _) => {
-                    let passage = self.passage(&at, Toward::Fetching).await;
-                    meh_telemetry::blocking(move || repository::start_point(&at, passage.as_ref()))
-                        .await
-                        .map_err(say)?
-                        .map_err(say)?
-                }
-            }
-        };
-        let root = match (is_folder, is_chat) {
-            (true, _) => PathBuf::new(),
-            (false, true) => self.0.home.chats(),
-            (false, false) => self.0.home.worktrees().join(habitat::slug(&project.name)),
-        };
-        if !is_folder {
-            std::fs::create_dir_all(&root).map_err(say)?;
-        }
-        let sandbox = match is_sandboxed {
-            false => None,
-            true => Some(self.new_sandbox(start.id, start.profile, &repo).await?),
-        };
-        if let Some(parcel) = &parcel {
-            let can_see = CanSee::of_one(sandbox.is_some());
-            let links = self.receive((start.id, can_see), parcel).await?;
-            start.content.splice(0..0, links);
-        }
-        let setup = match is_folder {
-            true => meh_link::shared::Setup::default(),
-            false => project.setup.clone(),
-        };
-        let new = NewThread {
-            sandbox,
-            id: start.id,
-            title: start.title,
-            project: start.project,
-            profile: start.profile,
-            choice: start.choice,
-            repo,
-            is_chat,
-            is_folder,
-            root,
-            from,
-            parent: start.parent,
-            sender: start.sender,
-            message: start.message,
-            content: start.content,
-            device,
-            setup,
-            notes: start.notes,
-        };
-        let thread = self.0.worker.create_alone(new, &only).await?;
-        self.knows_the_branch_of(thread);
-        Ok(thread)
-    }
-
-    async fn starts(
-        &self,
-        asked: order::Start,
-        device: Option<DeviceId>,
-    ) -> Result<ThreadId, Failure> {
-        if let Some(extension) = &asked.extension {
-            self.works_here(extension).await?;
-        }
-        let base = match asked.in_another_project {
-            true => Base::DefaultBranch,
-            false => Base::Parent(asked.from),
-        };
-        self.start_from(*asked.start, base, asked.parcel, device)
-            .await
-    }
-
-    async fn new_sandbox(
-        &self,
-        thread: ThreadId,
-        profile: ProfileId,
-        repo: &Path,
-    ) -> Result<NewSandbox, String> {
-        self.gets_to_its_models(profile)?;
-        let can = self.0.runtime.can_make_rooms().await;
-        can.map_err(|its| its.why)?;
-        let home = &self.0.home;
-        Ok(NewSandbox {
-            room: Room::of(&home.rooms(), thread),
-            stores: home.stores(),
-            passage: self.passage(repo, Toward::Fetching).await,
-        })
-    }
-
-    async fn start_chat(&self, thread: ThreadId) -> Result<PathBuf, String> {
-        let repo = self.0.home.chat_repositories().join(thread.to_string());
-        let at = repo.clone();
-        let started = meh_telemetry::blocking(move || habitat::start_chat(&at)).await;
-        started.map_err(say)?.map_err(say)?;
-        Ok(repo)
     }
 
     pub fn info(&self) -> WorkerInfo {
