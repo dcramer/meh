@@ -1,29 +1,19 @@
 {
-  "global_flags": [
-    {
-      "long": "--json",
-      "multiple": false,
-      "help": "Answer in JSON"
-    }
-  ],
   "commands": [
     {
       "name": "device list",
-      "id": "meh-device-list",
       "about": "List them, with what they are and what they run",
       "args": [],
       "flags": [
         {
           "long": "--tag",
           "value_name": "tag",
-          "multiple": false,
           "help": "Only ones with this tag"
         }
       ]
     },
     {
       "name": "device suspend",
-      "id": "meh-device-suspend",
       "about": "Cut one off until you resume it. Also an app, phone or script",
       "args": [
         {
@@ -37,7 +27,6 @@
     },
     {
       "name": "device resume",
-      "id": "meh-device-resume",
       "about": "Let a suspended one back in",
       "args": [
         {
@@ -51,7 +40,6 @@
     },
     {
       "name": "device remove",
-      "id": "meh-device-remove",
       "about": "Cut one off from your gateway. Also an app, phone or script",
       "args": [
         {
@@ -64,21 +52,18 @@
       "flags": [
         {
           "long": "--yes",
-          "multiple": false,
           "help": "Don't ask first"
         }
       ]
     },
     {
       "name": "status",
-      "id": "meh-status",
       "about": "See how this device is doing, and what's wrong. The same as meh alone",
       "args": [],
       "flags": []
     },
     {
       "name": "doctor",
-      "id": "meh-doctor",
       "about": "Check that everything works, and what to do if it doesn't",
       "args": [
         {
@@ -91,21 +76,18 @@
       "flags": [
         {
           "long": "--report",
-          "multiple": false,
           "help": "Print a report to share, without secrets in it"
         }
       ]
     },
     {
       "name": "logs",
-      "id": "meh-logs",
       "about": "Show mehd's log on this device",
       "args": [],
       "flags": [
         {
           "short": "-f",
           "long": "--follow",
-          "multiple": false,
           "help": "Keep following the log"
         },
         {
@@ -113,14 +95,12 @@
           "long": "--lines",
           "value_name": "lines",
           "default": "50",
-          "multiple": false,
           "help": "How many lines"
         }
       ]
     },
     {
       "name": "update",
-      "id": "meh-update",
       "about": "Update meh, if there's anything newer",
       "args": [
         {
@@ -133,46 +113,39 @@
       "flags": [
         {
           "long": "--all",
-          "multiple": false,
           "help": "Every device with an update waiting"
         },
         {
           "long": "--check",
-          "multiple": false,
           "help": "Just check, don't install"
         },
         {
           "long": "--from",
           "value_name": "folder",
-          "multiple": false,
           "help": "Install a build you made on all your devices, from the folder that mise install-meh put it in"
         }
       ]
     },
     {
       "name": "start",
-      "id": "meh-start",
       "about": "Start mehd in the background, or restart it",
       "args": [],
       "flags": []
     },
     {
       "name": "stop",
-      "id": "meh-stop",
       "about": "Stop mehd, and don't start it again",
       "args": [],
       "flags": []
     },
     {
       "name": "restart",
-      "id": "meh-restart",
       "about": "Stop mehd and start it again",
       "args": [],
       "flags": []
     },
     {
       "name": "audit",
-      "id": "meh-audit",
       "about": "Show what your devices did, newest last",
       "args": [],
       "flags": [
@@ -181,39 +154,33 @@
           "long": "--limit",
           "value_name": "limit",
           "default": "50",
-          "multiple": false,
           "help": "How many lines"
         }
       ]
     },
     {
       "name": "setup gateway",
-      "id": "meh-setup-gateway",
       "about": "Make this device your gateway: the one your clients connect to",
       "args": [],
       "flags": [
         {
           "long": "--code",
           "value_name": "code",
-          "multiple": false,
           "help": "The one-time code from the app"
         },
         {
           "long": "--listen",
           "value_name": "address",
-          "multiple": true,
           "help": "Listen on this address only, not on the local network and VPNs it finds. auto finds them again"
         },
         {
           "long": "--leave",
-          "multiple": false,
           "help": "First leave the gateway this device belongs to, if that doesn't answer"
         }
       ]
     },
     {
       "name": "setup join",
-      "id": "meh-setup-join",
       "about": "Join a gateway, so threads can run on this device too",
       "args": [
         {
@@ -227,63 +194,53 @@
         {
           "long": "--code",
           "value_name": "code",
-          "multiple": false,
           "help": "The one-time code from the app"
         },
         {
           "long": "--script",
           "value_name": "name",
-          "multiple": false,
           "help": "Join as a script with this name, not as this device"
         },
         {
           "long": "--leave",
-          "multiple": false,
           "help": "First leave the gateway this device belongs to. Its threads stay on this device"
         }
       ]
     },
     {
       "name": "setup code",
-      "id": "meh-setup-code",
       "about": "Show a code for connecting a client or another device",
       "args": [],
       "flags": []
     },
     {
       "name": "setup reset",
-      "id": "meh-setup-reset",
       "about": "Leave the gateway this device joined",
       "args": [],
       "flags": [
         {
           "long": "--yes",
-          "multiple": false,
           "help": "Don't ask first"
         }
       ]
     },
     {
       "name": "setup uninstall",
-      "id": "meh-setup-uninstall",
       "about": "Remove meh from this device",
       "args": [],
       "flags": [
         {
           "long": "--yes",
-          "multiple": false,
           "help": "Don't ask first. Your threads stay"
         },
         {
           "long": "--delete-threads",
-          "multiple": false,
           "help": "Also delete every thread, worktree and sign-in here"
         }
       ]
     },
     {
       "name": "help",
-      "id": "meh-help",
       "about": "Say more about a command",
       "args": [
         {

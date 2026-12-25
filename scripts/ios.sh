@@ -487,7 +487,7 @@ Or go without, with MEH_SENTRY_DSN=none"
         > "$release/archive.log" 2>&1 || { grep -E 'error:' "$release/archive.log" >&2; fail "it doesn't archive. All of it is in $release/archive.log"; }
       give_entitlements "$release/Meh.xcarchive/Products/Applications/Meh.app"
       if [ "$MEH_SENTRY_DSN" != none ]; then
-        SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh "$release/Meh.xcarchive/dSYMs" ||
+        scripts/upload-symbols.sh "$release/Meh.xcarchive/dSYMs" ||
           fail "Sentry didn't get the debug files, so nothing was uploaded to Apple. Sign in with: mise x -- sentry auth login"
       fi
       cat > "$release/upload.plist" << PLIST

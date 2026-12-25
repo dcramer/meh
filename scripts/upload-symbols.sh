@@ -1,6 +1,7 @@
 #!/bin/sh
 
 set -eu
+export SENTRY_ORG=meh-21 SENTRY_PROJECT=meh
 
 fail() { echo "$*" >&2; exit 1; }
 sentry() { npx --yes sentry@4.9.0 "$@"; }

@@ -231,7 +231,6 @@ mod tests {
 
     #[derive(Serialize)]
     struct CliDocs {
-        global_flags: Vec<FlagDoc>,
         commands: Vec<CommandDoc>,
         exits: Vec<ExitDoc>,
     }
@@ -239,7 +238,6 @@ mod tests {
     #[derive(Serialize)]
     struct CommandDoc {
         name: String,
-        id: String,
         about: String,
         args: Vec<ArgDoc>,
         flags: Vec<FlagDoc>,
@@ -262,7 +260,6 @@ mod tests {
         value_name: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         default: Option<String>,
-        multiple: bool,
         help: String,
     }
 
@@ -297,7 +294,6 @@ mod tests {
             long: format!("--{long}"),
             value_name,
             default,
-            multiple: matches!(arg.get_action(), clap::ArgAction::Append),
             help: arg.get_help().map(ToString::to_string).unwrap_or_default(),
         })
     }
@@ -338,7 +334,6 @@ mod tests {
             .filter_map(flag_doc)
             .collect();
         out.push(CommandDoc {
-            id: format!("meh-{}", prefix.replace(' ', "-")),
             name: prefix.to_owned(),
             about: cmd.get_about().map(ToString::to_string).unwrap_or_default(),
             args,
@@ -361,11 +356,6 @@ mod tests {
     #[test]
     fn cli_docs_metadata_matches_commands() {
         let root = Cli::command();
-        let global_flags = root
-            .get_arguments()
-            .filter(|arg| arg.is_global_set())
-            .filter_map(flag_doc)
-            .collect();
         let mut commands = Vec::new();
         for sub in root.get_subcommands().filter(|sub| !sub.is_hide_set()) {
             collect(sub.get_name(), sub, &mut commands);
@@ -385,11 +375,7 @@ mod tests {
             name: exit_name(exit).to_owned(),
         })
         .collect();
-        let docs = CliDocs {
-            global_flags,
-            commands,
-            exits,
-        };
+        let docs = CliDocs { commands, exits };
         let rendered = format!("{}\n", serde_json::to_string_pretty(&docs).unwrap());
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(DOCS_JSON);
         if std::env::var_os(WRITE).is_some() {
