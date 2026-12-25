@@ -37,7 +37,7 @@ use meh_link::{
         guide::GetProjectGuide,
         notifications::ListNotifications,
         provider_keys::{GetKeysCredit, GetKeysModels},
-        threads::{CountExpiring, ListArchived, ListThings, ReadTrail},
+        threads::{CountExpiring, ListArchived, ListThings},
         tools::GetConnectorTools,
         usage::{GetThreadUsage, GetUsage},
     },
@@ -101,11 +101,6 @@ fn with_those_below(index: &Index, thread: ThreadId) -> Vec<(ThreadId, Option<u6
     all.map(|it| (it, seq(index, it))).collect()
 }
 
-fn is_away(index: &Index, thread: ThreadId) -> bool {
-    let its = index.threads.get(&thread);
-    its.is_some_and(|its| its.status.is_away)
-}
-
 known! {
     GetAccounts: |it, index| {
         let device = index.device(it.device);
@@ -151,8 +146,6 @@ known! {
         let updated_ms = is_first.then_some(index.notifications.updated_ms);
         Version::newest_of((updated_ms, concerns))
     };
-    ReadTrail: |it, index| Version::newest_of((seq(index, it.thread), is_away(index, it.thread))),
-        with it.thread;
 }
 
 macro_rules! reads {

@@ -2,7 +2,6 @@ mod clicks;
 mod code;
 mod files;
 mod finding;
-mod graph;
 mod html;
 mod in_project;
 mod its_view;
@@ -35,7 +34,6 @@ use self::{
     things::AllThings,
 };
 pub use self::{
-    graph::Graphs,
     in_project::{InProjects, WIDEST_TEXT},
     its_view::ItsView,
     surface::InputsInView,
@@ -70,7 +68,7 @@ use meh_client::{
 };
 use meh_link::api::{
     OnScreen,
-    threads::{ReadTrail, ThingPage},
+    threads::ThingPage,
     usage::GetThreadUsage,
     views::{GetPanels, LookAtPanel, Looked, Panels},
 };
@@ -99,7 +97,6 @@ pub struct Side {
     things: Arc<ThingPage>,
     newest: LiveQueries<ThingsIn>,
     used: LiveQueries<GetThreadUsage>,
-    trails: BTreeMap<ThreadId, LiveQuery<ReadTrail>>,
     all: AllThings,
     look: Option<LiveQuery<LookAtPanel>>,
     view: Option<Arc<Looked>>,
@@ -220,7 +217,6 @@ impl Side {
         self.line = Line::default();
         self.files.clear();
         self.files_to_come.clear();
-        self.trails.clear();
         self.screen = None;
         self.trouble = None;
         self.quiet = false;
@@ -488,12 +484,6 @@ impl Shell {
                 self.render_pull_requests_view(groups, window, cx)
             }
             (Some(View::File { path }), _) => self.render_file_alone(path, cx),
-            (Some(view @ View::Graph { .. }), _) => div()
-                .size_full()
-                .px(px(8.))
-                .pb(px(8.))
-                .child(self.render_view(view, key, window, cx))
-                .into_any_element(),
             (Some(view), _) => div()
                 .id("tool")
                 .size_full()

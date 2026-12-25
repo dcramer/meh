@@ -98,7 +98,7 @@ run = [
   "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(meh-client) & test(page_types)'",
   "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & test(cli_docs_metadata)'",
   "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & test(tool_docs_metadata)'",
-  "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(meh-extensions) & test(schemas)'",
+  "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(meh-extensions) & (test(schemas) | test(pretend_pages))'",
 ]
 
 [tasks.keep-api]

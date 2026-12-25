@@ -1,4 +1,6 @@
-use super::{is_being_tried, is_still_there, needs_a_newer_gateway, pages::Had};
+use super::{
+    is_being_tried, is_still_there, needs_a_newer_gateway, older::with_rows_for_graphs, pages::Had,
+};
 use crate::{
     link::BoxFuture,
     query::{Gets, Query, Reads, Version, Who},
@@ -9,12 +11,12 @@ use meh_link::{
         Endpoint, Index,
         views::{
             GetPanels, Inside, LookAtPage, LookAtPanel, LookAtSettings, Looked, OnScreen, PageOf,
-            Panels, WaitForViews, What,
+            Panels, Saw, WaitForViews, What,
         },
     },
     client::ClientError,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{id::ThreadId, ui::View};
 use serde_json::Value;
 
 type Result<T> = std::result::Result<T, ClientError>;
@@ -103,6 +105,10 @@ macro_rules! looks {
                         }
                         let mut looked = gets.ask(asked).await?;
                         had.fills_in(&mut looked);
+                        if let Saw::View(view) = &mut looked.is {
+                            let its = std::mem::replace(&mut **view, View::Unknown);
+                            **view = with_rows_for_graphs(its);
+                        }
                         Ok(looked)
                     })
                 }

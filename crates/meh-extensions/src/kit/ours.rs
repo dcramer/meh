@@ -1,5 +1,7 @@
 use super::*;
+use crate::{api, kit::report::checks};
 use meh_proto::extension::{CODE, TEST};
+use serde_json::json;
 use std::{fs, path::Path, time::Duration};
 
 fn here(path: &str) -> impl Fn(&str, &str) -> Option<String> {
@@ -54,7 +56,7 @@ fn each_example_passes_its_own_tests() {
     for name in &names {
         passes(
             name,
-            &crate::api::package(&all.join(name)),
+            &api::package(&all.join(name)),
             &its(name, TEST).unwrap(),
         );
     }
@@ -66,4 +68,50 @@ fn what_a_new_one_starts_from_passes_its_own_tests() {
     let manifest = here("api/16/examples")("starter", "plugin.json").unwrap();
     let package = Package::new(manifest, its(".", CODE).unwrap());
     passes("starter", &package, &its(".", TEST).unwrap());
+}
+
+#[test]
+fn the_pretend_pages_in_html_are_what_their_samples_draw() {
+    const AT_MS: u64 = 1_700_000_000_000;
+    let example = |name: &str| {
+        let its = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join(name);
+        (
+            api::package(&its),
+            fs::read_to_string(its.join(TEST)).unwrap(),
+        )
+    };
+    let graph = here("../../extensions")("graph", TEST).unwrap();
+    let all = [
+        ("graph", (meh_bundle::package("graph"), graph)),
+        ("progress", example("progress")),
+        ("hours", example("hours")),
+    ];
+    let all = all.map(|(name, (package, test))| {
+        let its = checks(&package, Ok(Some(test)));
+        assert!(
+            its.report.iter().all(|its| its.is_fine),
+            "{name}: {:?}",
+            its.report
+        );
+        let files = its
+            .pages
+            .first()
+            .map(|its| (its.html.clone(), its.code.clone()));
+        let (html, code) = files.unwrap_or_else(|| panic!("{name} draws no page"));
+        let pages = its.pages.into_iter().map(|its| {
+            let its = its.ends_at(AT_MS);
+            json!({"of": its.of, "data": its.data, "threads": its.threads, "details": its.details})
+        });
+        let pages = pages.collect::<Vec<_>>();
+        json!({"name": name, "html": html, "code": code, "pages": pages})
+    });
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("pages.json");
+    let text = format!("{:#}\n", json!(all));
+    if std::env::var_os("MEH_WRITE_TYPES").is_some() {
+        fs::write(&file, &text).unwrap();
+    }
+    let is_same = fs::read_to_string(&file).unwrap_or_default() == text;
+    assert!(is_same, "{file:?} is old: run mise types");
 }

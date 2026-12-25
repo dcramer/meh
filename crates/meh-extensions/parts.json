@@ -40,16 +40,16 @@
     {"state": "empty", "sees": ["Without a title"], "view": {"view": "rows", "rows": [{"title": ""}, {"title": "", "detail": "Without a title"}]}},
     {"state": "failed", "sees": ["Lint", "2 errors"], "view": {"view": "rows", "rows": [{"icon": "failed", "title": "Lint", "detail": "2 errors", "body": "cart.ts:12 'price' is never read"}]}}
   ]},
-  {"page": "Graph, usual", "draws": ["graph"], "has": [
+  {"page": "Graph, usual", "has": [
     {"state": "usual", "sees": ["Docs", "API"], "view": {"view": "graph", "boxes": [{"id": "docs", "title": "Docs", "detail": "3 pages", "open": {"at": "docs"}}, {"id": "api", "title": "API", "below": "docs"}, {"thread": "0000000001YERSQN9J25A00JE5", "detail": "A thread that isn't here", "below": "docs"}]}}
   ]},
-  {"page": "Graph, long", "draws": ["graph"], "has": [
+  {"page": "Graph, long", "has": [
     {"state": "long", "sees": ["Box 1 of 40"], "view": {"view": "graph", "boxes": [{"id": "0", "title": "A title that goes on for much longer than any list, panel or phone has room for, because somebody wrote a whole sentence into it", "detail": "A title that goes on for much longer than any list, panel or phone has room for, because somebody wrote a whole sentence into it"}, {"id": "1", "title": "Box 1 of 40", "below": "0"}, {"id": "2", "title": "Box 2 of 40", "below": "0"}, {"id": "3", "title": "Box 3 of 40", "below": "0"}, {"id": "4", "title": "Box 4 of 40", "below": "1"}, {"id": "5", "title": "Box 5 of 40", "below": "1"}, {"id": "6", "title": "Box 6 of 40", "below": "1"}, {"id": "7", "title": "Box 7 of 40", "below": "2"}, {"id": "8", "title": "Box 8 of 40", "below": "2"}, {"id": "9", "title": "Box 9 of 40", "below": "2"}, {"id": "10", "title": "Box 10 of 40", "below": "3"}, {"id": "11", "title": "Box 11 of 40", "below": "3"}, {"id": "12", "title": "Box 12 of 40", "below": "3"}, {"id": "13", "title": "Box 13 of 40", "below": "4"}, {"id": "14", "title": "Box 14 of 40", "below": "4"}, {"id": "15", "title": "Box 15 of 40", "below": "4"}, {"id": "16", "title": "Box 16 of 40", "below": "5"}, {"id": "17", "title": "Box 17 of 40", "below": "5"}, {"id": "18", "title": "Box 18 of 40", "below": "5"}, {"id": "19", "title": "Box 19 of 40", "below": "6"}, {"id": "20", "title": "Box 20 of 40", "below": "6"}, {"id": "21", "title": "Box 21 of 40", "below": "6"}, {"id": "22", "title": "Box 22 of 40", "below": "7"}, {"id": "23", "title": "Box 23 of 40", "below": "7"}, {"id": "24", "title": "Box 24 of 40", "below": "7"}, {"id": "25", "title": "Box 25 of 40", "below": "8"}, {"id": "26", "title": "Box 26 of 40", "below": "8"}, {"id": "27", "title": "Box 27 of 40", "below": "8"}, {"id": "28", "title": "Box 28 of 40", "below": "9"}, {"id": "29", "title": "Box 29 of 40", "below": "9"}, {"id": "30", "title": "Box 30 of 40", "below": "9"}, {"id": "31", "title": "Box 31 of 40", "below": "10"}, {"id": "32", "title": "Box 32 of 40", "below": "10"}, {"id": "33", "title": "Box 33 of 40", "below": "10"}, {"id": "34", "title": "Box 34 of 40", "below": "11"}, {"id": "35", "title": "Box 35 of 40", "below": "11"}, {"id": "36", "title": "Box 36 of 40", "below": "11"}, {"id": "37", "title": "Box 37 of 40", "below": "12"}, {"id": "38", "title": "Box 38 of 40", "below": "12"}, {"id": "39", "title": "Box 39 of 40", "below": "12"}, {"id": "40", "title": "Box 40 of 40", "below": "13"}]}}
   ]},
-  {"page": "Graph, empty", "draws": ["graph"], "has": [
+  {"page": "Graph, empty", "has": [
     {"state": "empty", "sees": [], "view": {"view": "graph", "boxes": []}}
   ]},
-  {"page": "Graph, failed", "draws": ["graph"], "has": [
+  {"page": "Graph, failed", "has": [
     {"state": "failed", "sees": ["Below itself", "Below nothing"], "view": {"view": "graph", "boxes": [{"id": "a", "title": "Below itself", "below": "a"}, {"id": "b", "title": "Below nothing", "below": "gone"}]}}
   ]},
   {"page": "Diff, usual", "has": [

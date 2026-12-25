@@ -335,6 +335,7 @@ mod tests {
     use meh_client::{
         files::in_view::{CANT_SHOW, MOST, TOO_MANY},
         mock::{Page, pages},
+        views::with_rows_for_graphs,
     };
 
     fn change(path: &str, open: Value) -> Row {
@@ -375,16 +376,15 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_is_sent_every_part_but_a_graph() {
+    fn a_phone_is_sent_every_part() {
         for Page {
             name, sees, view, ..
         } in pages()
         {
-            let sent = whole(view).to_string();
-            let is_a_graph = matches!(view, View::Graph { .. });
-            assert_eq!(sent.contains(r#""unknown""#), is_a_graph, "{name}");
+            let sent = whole(&with_rows_for_graphs(view.clone())).to_string();
+            assert!(!sent.contains(r#""unknown""#), "{name}");
             let missing = sees.iter().find(|words| !sent.contains(words.as_str()));
-            assert!(is_a_graph || missing.is_none(), "{name}: {missing:?}");
+            assert!(missing.is_none(), "{name}: {missing:?}");
         }
     }
 

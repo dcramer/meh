@@ -6,6 +6,7 @@ import { serve } from "../../dev/server.ts";
 import type { FrameHears, ViewHears, ViewSays } from "../../src/proto.ts";
 import { documents, looks } from "../from-rust.ts";
 import { type Tab, launch } from "./chrome.ts";
+import { NOW } from "./host.ts";
 
 const TOKEN = "the-token";
 const [BEFORE, GUARD] = (await readFile(VIEW, "utf8")).split(/<script>|<\/script>/) as [string, string];
@@ -28,6 +29,7 @@ function documentOf({ code, html = "", kept, theme = "dark" }: Given) {
 }
 
 const IS_ITS_APP = `
+  Date.now = () => ${NOW};
   if (window === top) {
     window.posted = [];
     window.notes = [];

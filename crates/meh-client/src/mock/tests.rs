@@ -11,12 +11,13 @@ use meh_link::{
         notifications::ListNotifications,
         profiles::{AddProfile, ProfileSource},
         settings::{Change, ChangeSettings, Named},
-        views::{LookAtPanel, Saw},
+        views::{LookAtPage, LookAtPanel, LookAtThread, PageOf, PageWithThreads, Saw},
     },
     shared::Where,
 };
 use meh_proto::{event::SecretRequest, extension::Notes, id::ProfileId, ui::View};
 use meh_testing::{hears, soon};
+use serde_json::json;
 
 #[tokio::test]
 async fn every_scenario_builds_and_streams_its_initial_state() {
@@ -394,6 +395,53 @@ async fn it_says_whats_new_until_one_app_opened_it() {
             break;
         }
     }
+}
+
+#[tokio::test]
+async fn pretend_pages_in_html_are_about_threads_that_open() {
+    let link = Mock::new(Scenario::Parts, Pacing::Instant).link(Handle::current());
+    let mut following = link.follow();
+    let Told::News(News::All { index }) = soon(following.news.recv()).await.unwrap() else {
+        panic!("no index");
+    };
+    let (thread, listed) = index.threads.iter().next().unwrap();
+    let (thread, project) = (*thread, listed.project);
+    let panel = |panel: &str, has| LookAtPanel {
+        thread,
+        panel: panel.to_owned(),
+        at: None,
+        has,
+    };
+    let graph = link.ask(panel("graph", None)).await.unwrap();
+    let page = graph.page.unwrap();
+    assert!(page.files.is_some());
+    assert_eq!(page.threads.unwrap()["items"][0]["thread"], json!(thread));
+    let again = link.ask(panel("graph", Some(page.hash))).await.unwrap();
+    assert!(again.page.unwrap().files.is_none());
+    let progress = link.ask(panel("own:progress", None)).await.unwrap();
+    assert!(progress.page.is_some());
+    for (extension, of) in [
+        ("graph", PageOf::Project { project }),
+        ("hours", PageOf::Account),
+    ] {
+        let its = LookAtPage {
+            extension: extension.to_owned(),
+            of,
+            at: None,
+            has: None,
+        };
+        assert!(link.ask(its).await.unwrap().page.is_some(), "{extension}");
+    }
+    let details = LookAtThread {
+        extension: "graph".to_owned(),
+        thread,
+        on: PageWithThreads::Thread { thread },
+        from: String::new(),
+    };
+    assert_eq!(
+        link.ask(details).await.unwrap()["asked"],
+        "Keep what somebody puts into the cart, also without an account."
+    );
 }
 
 #[tokio::test]

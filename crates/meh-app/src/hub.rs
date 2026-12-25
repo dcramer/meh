@@ -12,7 +12,7 @@ use meh_client::{
     copies::Copies,
     crowd::Crowd,
     devices::{self, RESTARTS_WITHIN},
-    drafts::{self, Arrived, Brings, Of, Wrote},
+    drafts::{self, Arrived, Brings, Of},
     here::Here,
     link::{Link, Network, Told},
     look::Theme,
@@ -40,7 +40,6 @@ use meh_link::{
         notifications::{SayHere, SayWhatRings},
         settings::Change as Setting,
         sign_ins::SignInTo,
-        threads::AnswerQuestion,
         todos::What,
         views::BeingTried,
     },
@@ -1142,12 +1141,6 @@ impl Hub {
 
     pub fn detaches(&mut self, of: &Of, file: FileId, cx: &mut Context<Self>) {
         self.board.detaches(of, file);
-        cx.notify();
-    }
-
-    pub fn replies(&mut self, asked: AnswerQuestion, of: Of, cx: &mut Context<Self>) {
-        let typed = asked.answer.clone();
-        self.board.answer(asked, Some(Wrote::into(of, typed)));
         cx.notify();
     }
 

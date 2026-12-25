@@ -5,7 +5,7 @@ const set = JSON.parse(readFileSync(new URL('../crates/meh-extensions/parts.json
 const [page, density] = process.argv.slice(2);
 
 if (page === undefined) {
-  set.filter((its) => !its.draws).forEach((its) => console.log(its.page));
+  set.forEach((its) => console.log(its.page));
 } else {
   const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
   const drawn = readFileSync(0, 'utf8').replace(/&(#?\w+);/g, (whole, name) => entities[name] ?? (name[0] === '#' ? String.fromCodePoint(+name.slice(1)) : whole));

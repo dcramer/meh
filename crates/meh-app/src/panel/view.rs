@@ -112,7 +112,6 @@ impl Shell {
                     .when(none, |rows| rows.child(ui::quiet("Nothing matches.", cx)))
                     .into_any_element()
             }
-            View::Graph { boxes } => self.render_graph(boxes, &key, window, cx),
             View::Diff { path, text } => code::diff(path, text, &key, &look),
             View::Code {
                 path, text, line, ..
@@ -186,7 +185,7 @@ impl Shell {
                 div().into_any_element()
             }
             View::File { path } => self.render_file(path, cx),
-            View::Html(_) | View::Unknown => {
+            View::Graph { .. } | View::Html(_) | View::Unknown => {
                 ui::quiet("Update meh to see this.", cx).into_any_element()
             }
         }

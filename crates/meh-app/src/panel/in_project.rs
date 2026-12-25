@@ -19,7 +19,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 const AROUND: f32 = 20.;
-const SMALL: f32 = 8.;
 pub const WIDEST_TEXT: Pixels = px(748.);
 const WIDEST_PICK: Pixels = px(200.);
 
@@ -175,13 +174,6 @@ impl Shell {
         if trouble.is_none() && Self::is_in_html(shown.as_ref()) {
             return fills_a_page(back, self.render_html(cx));
         }
-        if let Some(view @ View::Graph { .. }) = view {
-            let graph = self.render_view(view, key, window, cx);
-            return fills_a_page(
-                back,
-                div().size_full().px(px(SMALL)).pb(px(SMALL)).child(graph),
-            );
-        }
         let body = match (view, trouble) {
             (_, Some(trouble)) => ui::quiet(trouble, cx).into_any_element(),
             (Some(view), None) => {
@@ -329,7 +321,7 @@ fn on_a_page(
 
 fn fills_the_page(view: &View) -> bool {
     match view {
-        View::Graph { .. } | View::Nothing { .. } => true,
+        View::Nothing { .. } => true,
         View::Column { children } => children.iter().any(fills_the_page),
         _ => false,
     }

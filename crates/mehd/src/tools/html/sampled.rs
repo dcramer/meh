@@ -485,6 +485,12 @@ mod tests {
         example!("hours");
     }
 
+    #[tokio::test]
+    async fn graph_is_drawn_with_the_work_its_samples_have() {
+        let test = include_str!("../../../../../extensions/graph/test/main.ts");
+        drawn_as_sampled("graph", &meh_bundle::package("graph"), test).await;
+    }
+
     #[test]
     fn each_look_has_the_styles_of_the_app() {
         for look in &LOOKS {

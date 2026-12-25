@@ -1,0 +1,108 @@
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  body { display: flex; flex-direction: column; box-sizing: border-box; padding: 0 8px 8px; font-size: 13px; line-height: 18px; -webkit-text-size-adjust: none; }
+  button { margin: 0; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--meh-focus); outline-offset: 1px; }
+  svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  #graph { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 8px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--meh-background), var(--meh-text) 13%) .6px, transparent 1.1px); }
+  #graph:focus-visible { outline-offset: -2px; }
+  #graph.is-held { cursor: grabbing; }
+  #lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+
+  .box { position: absolute; display: block; box-sizing: border-box; width: 224px; padding: 10px; border-radius: 12px; contain: layout style; --ground: var(--meh-raised); background: var(--ground); }
+  .box.is-thread { width: 258px; }
+  .box.is-quiet { --ground: color-mix(in srgb, var(--meh-background), var(--meh-raised) 45%); }
+  .box.asks { --ground: color-mix(in srgb, var(--meh-background), var(--meh-needs-you) 22%); }
+  .box.is-picked { background: color-mix(in srgb, var(--ground), var(--meh-text) 16%); }
+  @media (hover: hover) { .box:not(.is-picked):hover { background: color-mix(in srgb, var(--ground), var(--meh-text) 5%); } }
+
+  .head { display: flex; align-items: flex-start; gap: 9px; }
+  .names { flex: 1; min-width: 0; min-height: 30px; display: flex; flex-direction: column; justify-content: center; }
+  .title, .detail, .body, .question { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .title { -webkit-line-clamp: 2; font-size: 13.5px; font-weight: 600; }
+  .is-quiet .title { font-weight: 400; color: var(--meh-quiet); }
+  .detail { -webkit-line-clamp: 1; word-break: break-all; font-size: 12px; line-height: 16px; color: var(--meh-quiet); }
+  .tile { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--its); background: color-mix(in srgb, var(--meh-raised), var(--its) 20%); }
+  .tile svg { width: 15px; height: 15px; }
+  .is-quiet .tile { opacity: .6; }
+  .thread { --its: var(--meh-blue); }
+  .edits { --its: var(--meh-yellow); }
+  .runs { --its: var(--meh-green); }
+  .reads { --its: var(--meh-cyan); }
+  .helper { --its: var(--meh-magenta); }
+  .uses { --its: var(--meh-quiet); }
+  .mark { flex: none; display: grid; place-items: center; width: 12px; height: 12px; margin-top: 3px; color: var(--meh-quiet); }
+  .mark .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+  .mark.going { color: var(--meh-text); animation: flash 2.4s ease-in-out infinite alternate; }
+  .mark.going svg, .mark.waits svg { stroke-width: 3.2; }
+  .mark.asks { color: var(--meh-needs-you); }
+  .mark.failed { color: var(--meh-failed); }
+  .mark.news { color: var(--meh-news); }
+  @keyframes flash { to { opacity: .3; } }
+  .pr { flex: none; display: flex; align-items: center; gap: 4px; height: 12px; margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--meh-quiet); }
+  .pr svg { color: var(--tone); }
+
+  .question { -webkit-line-clamp: 7; margin-top: 9px; font-size: 13px; }
+  .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; font-size: 12px; line-height: 25px; }
+  .choices span { overflow: hidden; max-width: 100%; box-sizing: border-box; padding: 0 10px; border-radius: 7px; background: color-mix(in srgb, transparent, var(--meh-text) 15%); white-space: nowrap; text-overflow: ellipsis; }
+  .well { margin-top: 9px; padding: 7px 9px; border-radius: 8px; background: color-mix(in srgb, var(--meh-raised), var(--meh-text) 6%); }
+  .body { -webkit-line-clamp: 3; font-size: 12px; line-height: 17px; }
+  .file { display: flex; gap: 7px; font: 11px/17px var(--meh-mono); }
+  .file span { flex: 1; min-width: 0; overflow: hidden; color: var(--meh-quiet); white-space: nowrap; text-overflow: ellipsis; }
+  .added { color: var(--meh-added); }
+  .removed { color: var(--meh-removed); }
+  .plan { display: flex; gap: 3px; margin-top: 9px; }
+  .plan i { flex: 1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--meh-raised), var(--meh-quiet) 35%); }
+  .plan .done { background: var(--meh-quiet); }
+  .plan .doing { background: var(--meh-text); }
+
+  #tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--meh-raised-more); cursor: default; }
+  .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--meh-quiet); }
+  .tool svg { width: 16px; height: 16px; }
+  .tool[aria-pressed="true"] { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 10%); }
+  @media (hover: hover) { .tool:hover { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 8%); } }
+  @media (pointer: coarse) { .tool { width: 40px; height: 40px; } }
+
+  #details { position: absolute; inset: 8px 8px 8px auto; width: 300px; box-sizing: border-box; display: flex; flex-direction: column; padding: 12px; border-radius: 12px; background: var(--meh-raised-more); cursor: auto; }
+  #details[hidden] { display: none; }
+  .is-narrow #details { inset: auto 8px 8px; width: auto; height: min(300px, 55%); }
+  #details .head { flex: none; }
+  #details .title { display: block; font-size: 14px; font-weight: 600; user-select: text; -webkit-user-select: text; }
+  #details .took { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--meh-quiet); }
+  #details .mark { margin: 0; }
+  #details .tool { width: 24px; height: 24px; }
+  @media (pointer: coarse) { #details .tool { width: 40px; height: 40px; margin: -6px -4px; } }
+  .ways { display: flex; flex: none; }
+  .about { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
+  .about > * { margin: 10px 0 0; overflow-wrap: anywhere; }
+  .about .text { white-space: pre-wrap; }
+  .about .quiet { color: var(--meh-quiet); }
+  .about .bubble { width: fit-content; max-width: 90%; box-sizing: border-box; margin-left: auto; padding: 7px 12px; border-radius: 14px; background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 12%); white-space: pre-wrap; }
+  .about .todo { padding: 0; list-style: none; font-size: 12.5px; color: var(--meh-quiet); }
+  .todo li { padding: 3px 0; }
+  .todo .doing { color: var(--meh-text); }
+  .todo .done { text-decoration: line-through; }
+  .step { display: flex; align-items: center; gap: 8px; height: 26px; font-size: 12.5px; }
+  .step svg { width: 13px; height: 13px; color: var(--its); }
+  .step.has-failed svg { color: var(--meh-failed); }
+  .step span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .step i { font-style: normal; color: var(--meh-quiet); }
+
+  #time { position: relative; flex: none; height: 34px; margin-top: 8px; border-radius: 6px; cursor: ew-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #time[hidden] { display: none; }
+  #time canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #time span { position: absolute; top: 8px; width: 60px; border-radius: 5px; background: var(--meh-raised-more); color: var(--meh-quiet); font-size: 12px; text-align: center; }
+  #time span:empty { display: none; }
+  @media (prefers-reduced-motion: reduce) { .mark.going { animation: none; } }
+</style>
+<div id="graph" role="group" aria-label="Graph" tabindex="0">
+  <canvas id="lines" aria-hidden="true"></canvas>
+  <div id="world"></div>
+  <div id="tools" role="toolbar" aria-label="View"></div>
+  <section id="details" aria-label="Details" hidden></section>
+</div>
+<div id="time" role="slider" aria-label="When" aria-valuemin="0" aria-valuemax="100" tabindex="0" hidden><canvas aria-hidden="true"></canvas><span></span></div>

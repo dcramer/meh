@@ -87,11 +87,10 @@ final class PageTests: PhoneTests {
                 let in_one_line: [String]?
             }
             let page: String
-            let draws: [String]?
             let has: [Example]
         }
         let set = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../crates/meh-extensions/parts.json").standardized
-        let pages = try JSONDecoder().decode([Page].self, from: Data(contentsOf: set)).filter { $0.draws == nil }
+        let pages = try JSONDecoder().decode([Page].self, from: Data(contentsOf: set))
         let phone = Phone(paired: true, mock: "parts")
         phone.openThread("Fix the session timeout banner")
         phone.tap("Overview")

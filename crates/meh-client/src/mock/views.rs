@@ -15,16 +15,18 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod drawn;
+pub mod in_html;
 mod parts;
+
+use in_html::On;
 
 pub use drawn::{fails, fails_once, look as look_at_page, signs_in, signs_in_elsewhere, takes};
 pub use parts::{Page, adds as adds_every_part, pages};
 
-const THERE: [(&str, &str, &str, &str, &[&str]); 4] = [
-    ("changes", "Changes", "diff", CHANGE, &[]),
-    ("files", "Files", "folder", FILE, &[]),
-    ("graph", "Graph", "network", "", &["graph"]),
-    (SLOW, "Slow requests", "gauge", "", &[]),
+const THERE: [(&str, &str, &str, &str); 3] = [
+    ("changes", "Changes", "diff", CHANGE),
+    ("files", "Files", "folder", FILE),
+    (SLOW, "Slow requests", "gauge", ""),
 ];
 const OVER_TIME: &str = "sentry";
 const SLOW: &str = "own:slow-requests";
@@ -38,13 +40,18 @@ struct Changed {
 }
 
 pub fn adds(index: &mut Index) {
-    for (id, name, icon, opens, draws) in THERE {
+    for (id, name, icon, opens) in THERE {
         let opens = (!opens.is_empty()).then_some(opens);
         let manifest = json!({"name": id, "extensions": {"tools.meh": {
-            "api": 11, "panel": {"name": name, "icon": icon, "opens": opens, "draws": draws},
+            "api": 11, "panel": {"name": name, "icon": icon, "opens": opens},
         }}});
         keeps(index, id, &manifest);
     }
+    let graph = json!({"name": "Graph", "icon": "network"});
+    let graph = json!({"name": in_html::GRAPH, "extensions": {"tools.meh": {
+        "api": 17, "scopes": {"threads": true, "work": true}, "panel": graph, "page": graph,
+    }}});
+    keeps(index, in_html::GRAPH, &graph);
     let sentry = json!({"name": OVER_TIME, "extensions": {"tools.meh": {
         "api": 14, "name": "Sentry", "icon": "sentry",
         "page": {"name": "Over time", "icon": "chart-line", "of": "account"},
@@ -115,7 +122,7 @@ pub fn panels(index: &Index, log: &ThreadLog) -> Panels {
     }
 }
 
-pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel) -> Looked {
+pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel, now_ms: u64) -> Looked {
     let mut there = index.views.iter().flatten();
     let its = there.find(|its| its.extension == asked.panel && its.inside == Inside::Thread);
     let at = asked.at.clone().unwrap_or_default();
@@ -123,7 +130,14 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel) -> Looked {
         return parts::look(&at, its.from.clone());
     }
     let on = log.worker;
+    let in_html = its.and_then(|its| {
+        let of = (its.extension.as_str(), On::Thread(asked.thread));
+        in_html::look(index, of, asked.has.as_deref(), now_ms)
+    });
     let is_away = index.workers.get(&on).is_some_and(WorkerInfo::is_away);
+    if let Some(looked) = in_html.filter(|_| !is_away) {
+        return looked;
+    }
     let (view, around) = match its {
         _ if is_away => (None, Around::default()),
         Some(its) if its.opens == [CHANGE] => (changed(log, &at), Around::default()),

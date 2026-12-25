@@ -68,8 +68,8 @@ use meh_link::{
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
         views::{
-            ClickInPanel, Clicked, Did, GetPanels, LookAtPage, LookAtPanel, NoteOpened,
-            WaitForViews,
+            ClickInPanel, Clicked, Did, GetPanels, LookAtPage, LookAtPanel, LookAtThread,
+            NoteOpened, WaitForViews,
         },
         whats_new::SeeInPanel,
     },
@@ -841,7 +841,17 @@ impl Mock {
             | meh_link::api::notifications::SayWhatRings::NAME
             | meh_link::api::notifications::RegisterPush::NAME => reply(&()),
             LookAtPage::NAME => {
-                let LookAtPage { at, .. } = parse(body)?;
+                let LookAtPage {
+                    extension,
+                    of,
+                    at,
+                    has,
+                } = parse(body)?;
+                let on = (extension.as_str(), of.into());
+                let page = views::in_html::look(&world.index, on, has.as_deref(), world.clock_ms);
+                if let Some(looked) = page {
+                    return reply(&looked);
+                }
                 let at = at.as_ref();
                 if views::signs_in_elsewhere(at) {
                     let now_ms = self.advance_clock(&mut world);
@@ -886,7 +896,21 @@ impl Mock {
             LookAtPanel::NAME => {
                 let world = self.lock();
                 let asked: LookAtPanel = parse(body)?;
-                reply(&views::look(&world.index, world.log(thread)?, &asked))
+                reply(&views::look(
+                    &world.index,
+                    world.log(thread)?,
+                    &asked,
+                    world.clock_ms,
+                ))
+            }
+            LookAtThread::NAME => {
+                let world = self.lock();
+                let asked: LookAtThread = parse(body)?;
+                reply(&views::in_html::details(
+                    &world.index,
+                    &asked,
+                    world.clock_ms,
+                ))
             }
             ClickInPanel::NAME => {
                 let ClickInPanel { action, .. } = parse(body)?;

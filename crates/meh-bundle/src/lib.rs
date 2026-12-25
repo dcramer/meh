@@ -37,7 +37,7 @@ const ALL: &[Folder] = folders![
     "codex" with "icon.svg" [],
     "files" ["tools.meh/main.ts"],
     "github" with "icon.svg" [],
-    "graph" ["tools.meh/main.ts"],
+    "graph" ["tools.meh/main.ts", "tools.meh/view.html", "tools.meh/view.ts"],
     "ios-simulator" ["film.mjs", "idb.mjs", "mcp.json", "server.mjs"],
     "opencode-go" with "icon.svg" [],
     "openrouter" with "icon.svg" [],

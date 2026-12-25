@@ -300,7 +300,11 @@ pub fn signs_in_elsewhere(at: Option<&Value>) -> bool {
 }
 
 pub fn signs_in(index: &mut Index, now_ms: u64) {
-    let id = super::OVER_TIME.parse().expect("an extension's ID");
+    signs_in_to(index, super::OVER_TIME, now_ms);
+}
+
+pub(super) fn signs_in_to(index: &mut Index, extension: &str, now_ms: u64) {
+    let id = extension.parse().expect("an extension's ID");
     let its = SignedIn {
         since_ms: now_ms,
         ..SignedIn::default()
