@@ -7,22 +7,18 @@ use crate::{
     },
     log_error, repository,
     runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},
-    secrets::{
-        account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, is_provider_key,
-        key_name, key_of, provider_key,
-    },
+    secrets::{account_name, chatgpt_name, cloud_name, is_chatgpt, key_name, provider_key},
     store::tidying::OpenThread,
     words::say,
 };
 use meh_link::{
     api::{
-        AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, Report,
-        WorkerInfo, order::Lend,
+        AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, Report, WorkerInfo,
     },
     shared::{Profile, State},
 };
 use meh_proto::{
-    extension::{OfferedModel, Provider},
+    extension::Provider,
     id::{ProfileId, ProjectId},
     profile::{Account, Harness, Model, Organization},
 };
@@ -105,10 +101,6 @@ impl Place {
 pub(super) fn provider_of(state: &State, account: &Account) -> Option<Provider> {
     let kept = state.extensions.get(account.provider()?)?;
     kept.provider()
-}
-
-fn is_asked_for(name: &str) -> bool {
-    is_chatgpt(name) || is_provider_key(name)
 }
 
 fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
@@ -469,29 +461,6 @@ impl Desk {
         self.match_up(&mut held);
     }
 
-    pub(super) fn lent_to(&self, id: ProfileId, profile: &Profile) -> Option<String> {
-        let lent = &self.0.lent.lock().unwrap().lent.0;
-        let by_an_older_gateway = || {
-            let mut names = lent.keys();
-            let is_one = !names.any(|name| is_profile_key(name));
-            is_one.then(|| account_name(profile)).flatten()
-        };
-        let mut names = key_of(id, profile).into_iter();
-        let name = names.find(|name| lent.contains_key(name));
-        let name = name.or_else(by_an_older_gateway)?;
-        lent.get(&name).cloned()
-    }
-
-    fn offers_of(&self, key: &str, state: &State, of: Harness) -> Vec<OfferedModel> {
-        let Some(agent) = state.extensions.get(of.slug()) else {
-            return vec![];
-        };
-        let lent = self.0.lent.lock().unwrap();
-        let all = lent.offers.get(key).into_iter().flatten();
-        let its = all.filter(|its| agent.runs(&its.apis, its.maker()));
-        its.cloned().collect()
-    }
-
     pub(super) fn sign_in(
         &self,
         state: &State,
@@ -544,7 +513,7 @@ impl Desk {
     pub(super) fn is_refused(&self, held: &Held, id: ProfileId, profile: &Profile) -> bool {
         if profile.account.is_shared() {
             let lent = self.lent_to(id, profile);
-            return lent.is_some_and(|key| held.refused_keys.contains(&key));
+            return lent.is_some_and(|key| held.keys.are_refused(&key));
         }
         let place = held.places.iter().find(|place| place.is_for(profile));
         place.is_some_and(|place| place.refused)
@@ -557,10 +526,7 @@ impl Desk {
         };
         if profile.account.is_shared() {
             if let Some(key) = self.lent_to(id, &profile) {
-                match works {
-                    true => held.refused_keys.remove(&key),
-                    false => held.refused_keys.insert(key),
-                };
+                held.keys.works(key, works);
             }
         } else if let Some(place) = held.places.iter_mut().find(|place| place.is_for(&profile)) {
             place.refused = !works;
@@ -629,7 +595,7 @@ impl Desk {
             .collect();
         projects.extend(held.state.chats());
         let mut info = WorkerInfo {
-            is_getting_ready: !(held.has_heard_the_state && held.has_been_lent),
+            is_getting_ready: !(held.has_heard_the_state && held.keys.have_come()),
             projects: ProjectsThere {
                 has: projects,
                 remotes,
@@ -690,35 +656,6 @@ impl Desk {
         self.say_models(held);
     }
 
-    pub fn forget_lent(&self) {
-        self.0.held.lock().unwrap().has_been_lent = false;
-        self.lends(Lend::nothing());
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_lent(&self, keys: BTreeMap<String, String>) {
-        self.set_lent(Lend {
-            lent: Lent(keys),
-            ..Lend::nothing()
-        });
-    }
-
-    pub(super) fn set_lent(&self, lend: Lend) {
-        self.0.held.lock().unwrap().has_been_lent = true;
-        self.lends(lend);
-    }
-
-    fn lends(&self, lend: Lend) {
-        let mut held = self.0.held.lock().unwrap();
-        let is_lent = |key: &String| lend.lent.0.values().any(|lent| lent == key);
-        held.refused_keys.retain(is_lent);
-        *self.0.lent.lock().unwrap() = lend;
-        self.match_up(&mut held);
-        drop(held);
-        self.0.runtime.set_tokens(self.tokens());
-        self.0.agents.notify_one();
-    }
-
     async fn sign_in_of_its_own(&self, harness: Harness, name: &str) -> Result<SignInSpec, String> {
         self.need_agent(harness).await?;
         let home = self.0.home.accounts().join(name);
@@ -750,7 +687,7 @@ impl Desk {
         let (_, models) = self.0.catalog.inspect(harness, &sign_in).await?;
         let account = Account::key(key);
         let mut held = self.0.held.lock().unwrap();
-        held.refused_keys.remove(key);
+        held.keys.works(key.to_owned(), true);
         self.match_up(&mut held);
         Ok(FoundAccount {
             harness,
@@ -806,8 +743,7 @@ impl Desk {
             return Err("that isn't a ChatGPT plan".to_owned());
         };
         let name = chatgpt_name(id);
-        self.0.lent.lock().unwrap().lent.0.extend(lent.0);
-        self.0.runtime.set_tokens(self.tokens());
+        self.lends_more(lent);
         let harness = one_that_takes(AlsoTakes::ChatGptPlan);
         let sign_in = SignInSpec {
             plan: Some(self.0.catalog.plan(&name)),
@@ -819,18 +755,6 @@ impl Desk {
             account,
             models,
         })
-    }
-
-    pub fn token(&self, name: &str) -> Option<String> {
-        let lent = &self.0.lent.lock().unwrap().lent;
-        is_asked_for(name).then(|| lent.0.get(name).cloned())?
-    }
-
-    pub fn tokens(&self) -> BTreeMap<String, String> {
-        let lent = &self.0.lent.lock().unwrap().lent;
-        let its = lent.0.iter().filter(|(name, _)| is_asked_for(name));
-        its.map(|(name, token)| (name.clone(), token.clone()))
-            .collect()
     }
 
     pub fn model_name(&self, harness: Harness, id: &str) -> String {
@@ -868,7 +792,7 @@ mod tests {
         desk::{KNOWN_PROFILES, signing_in},
         no_agents,
     };
-    use meh_link::shared::ProviderKey;
+    use meh_link::{api::order::Lend, shared::ProviderKey};
     use meh_proto::{
         extension::{Kept, Package},
         id::KeyId,

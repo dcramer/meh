@@ -15,6 +15,7 @@ mod known_folders;
 pub mod landlord;
 pub(crate) mod last_used;
 mod left;
+mod lending;
 mod limits;
 mod links;
 mod load;
@@ -41,14 +42,14 @@ pub use crate::proxy::At;
 
 use crate::{
     adapter::Catalog,
-    connectors::{self, Connectors, Secrets, Serving, Source},
+    connectors::{self, Connectors, Serving, Source},
     doctor,
     files::CanSee,
     habitat::{self, LivesIn, NewSandbox, sandbox::room::Room},
     harness::{Described, has_an_adapter},
     home::Home,
     log_error, machine,
-    mcp::{Hidden, Refusal, Token},
+    mcp::{Hidden, Refusal},
     moving,
     one_at_a_time::OneAtATime,
     panels::{self, preview},
@@ -77,6 +78,7 @@ use guarded::Guard;
 use hardware::OwnHardware;
 pub use janitor::Tried;
 use known_folders::KnownFolders;
+use lending::{Keys, Lending, secrets_for};
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
@@ -153,7 +155,7 @@ struct Inner {
     catalog: Arc<dyn Catalog>,
     runtime: Arc<dyn Runtime>,
     updates: Updates,
-    lent: Mutex<order::Lend>,
+    lending: Lending,
     held: Mutex<Held>,
     measured: watch::Sender<load::Measured>,
     measures_from: Mutex<Option<Instant>>,
@@ -186,7 +188,6 @@ struct Inner {
 struct Held {
     state: State,
     has_heard_the_state: bool,
-    has_been_lent: bool,
     info: WorkerInfo,
     folders: Folders,
     load: Option<Load>,
@@ -199,7 +200,7 @@ struct Held {
     models: Option<models::Models>,
     chosen: WithLater<BTreeMap<Harness, bool>>,
     trouble: Vec<String>,
-    refused_keys: BTreeSet<String>,
+    keys: Keys,
     signing_in: WithLater<Vec<signing_in::SigningIn>>,
     begun: signing_in::Begun,
     checking: BTreeSet<u64>,
@@ -220,12 +221,6 @@ impl Held {
             })
         })
     }
-}
-
-type ForAServer = (BTreeMap<String, String>, Option<Token>, Option<u64>);
-
-fn secrets_for(serving: &Serving, lent: &Lent) -> Result<Secrets, Refusal> {
-    serving.secrets(|name| lent.0.get(name).cloned())
 }
 
 impl Desk {
@@ -312,7 +307,6 @@ impl Desk {
             folders: Folders::new(),
             state,
             has_heard_the_state: false,
-            has_been_lent: false,
             info,
             load: None,
             checkouts,
@@ -324,7 +318,7 @@ impl Desk {
             models: None,
             chosen: worker.setting("agents")?,
             trouble: vec![],
-            refused_keys: BTreeSet::new(),
+            keys: Keys::default(),
             signing_in: worker.setting(signing_in::KEPT)?,
             begun: signing_in::Begun::default(),
             checking: BTreeSet::new(),
@@ -345,7 +339,7 @@ impl Desk {
             catalog,
             runtime,
             updates,
-            lent: Mutex::new(order::Lend::nothing()),
+            lending: Lending::default(),
             held,
             measured: watch::Sender::default(),
             measures_from: Mutex::default(),
@@ -394,7 +388,7 @@ impl Desk {
         let own = &self.0;
         own.worker.is_broken()
             || own.held.is_poisoned()
-            || own.lent.is_poisoned()
+            || own.lending.is_broken()
             || own.asked.is_broken()
             || own.reporting.is_broken()
             || own.skills.is_broken()
@@ -1450,7 +1444,7 @@ impl Desk {
         if all.is_empty() {
             return;
         }
-        let lent = self.0.lent.lock().unwrap().lent.clone();
+        let lent = self.0.lending.all();
         let hidden = |serving: Serving| {
             let (secrets, token) = secrets_for(&serving, &lent).ok()?;
             let hidden = Hidden::new(secrets.values(), token.as_ref());
@@ -1562,17 +1556,6 @@ impl Desk {
             folder: self.0.worker.habitat_of(thread, &local).runs_in(),
             port: local.port,
         })
-    }
-
-    pub fn lent_for(&self, serving: &Serving) -> Result<ForAServer, Refusal> {
-        if serving.is_a_service() {
-            return Ok(ForAServer::default());
-        }
-        let lend = self.0.lent.lock().unwrap();
-        let (secrets, token) = secrets_for(serving, &lend.lent)?;
-        let signed_in_ms = serving.connector_id();
-        let signed_in_ms = signed_in_ms.and_then(|id| lend.signed_in_ms.get(&id).copied());
-        Ok((secrets, token, signed_in_ms))
     }
 
     pub fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
