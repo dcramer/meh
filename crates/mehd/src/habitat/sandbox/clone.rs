@@ -127,6 +127,16 @@ pub fn put_away(repo: &Path, tree: &Worktree) -> Result<Leaving> {
     })
 }
 
+pub fn is_back(repo: &Path, tree: &Worktree) -> Result<()> {
+    one_at_a_time(repo, || {
+        let own = own_branch(&tree.branch);
+        if commit_at(repo, &own).is_none() {
+            git(repo, ["update-ref", &own, &came_home(&tree.branch)])?;
+        }
+        git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
+    })
+}
+
 pub fn discard(repo: &Path, tree: &Worktree, has_folder: bool) -> Result<()> {
     for name in [kept(&tree.branch), came_home(&tree.branch)] {
         let _ = git_bytes(repo, ["update-ref", "-d", &name]);

@@ -134,6 +134,31 @@ async fn a_sandbox_that_came_back_may_have_new_commits() {
     assert_eq!(branches_with(&project, &head), its.tree.branch);
 }
 
+#[tokio::test]
+async fn the_name_of_a_branch_means_its_new_end_once_a_sandbox_came_back() {
+    for (was_moved, is_dropped) in [(false, false), (false, true), (true, true)] {
+        let project = Project::new();
+        let (repo, its) = (project.repo(), a_sandbox(&project));
+        commit(&its.tree.path, "before");
+        if was_moved {
+            commit(&repo, "by-the-person");
+            git(&repo, ["branch", "--force", &its.tree.branch]).unwrap();
+        }
+        let leaving = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
+        leaving.delete().unwrap();
+        if is_dropped {
+            git(&repo, ["branch", "--quiet", "-D", &its.tree.branch]).unwrap();
+        }
+        its.restore().await.unwrap();
+        its.for_agents().await.unwrap();
+        commit(&its.tree.path, "later");
+        its.comes_home().await.unwrap();
+        let head = git(&its.tree.path, ["rev-parse", "HEAD"]).unwrap();
+        let named = git(&repo, ["rev-parse", &its.tree.branch]).unwrap();
+        assert_eq!(named, head, "moved: {was_moved}, dropped: {is_dropped}");
+    }
+}
+
 async fn is_put_away_with(project: &Project, more: &[&[&str]]) -> (Sandbox, String) {
     let its = a_sandbox(project);
     commit(&its.tree.path, "made-there");

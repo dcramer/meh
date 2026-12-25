@@ -503,6 +503,10 @@ impl Habitat for Sandbox {
             remove(&self.lodging.room.has_nothing_else()).map_err(agent)?;
             let git = self.lodging.room.git();
             let () = self.inside(Inside::Restore { git }).await?;
+            let is_back = self.in_repo(|repo, its| clone::is_back(repo, &its.tree));
+            if let Err(error) = is_back.await {
+                tracing::warn!("exception.message" = %error, "a sandbox is back, but not all its refs are");
+            }
             Ok(Restored::AsItWas)
         })
     }
