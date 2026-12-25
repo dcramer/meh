@@ -56,7 +56,8 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
 
     private func badge() {
         guard let gateway else { return }
-        if gateway.standing == .online, !gateway.lock.isOffered, !asked, Shot.asked == nil, Drive.folder == nil {
+        let isPretend = Shot.asked != nil || Drive.folder != nil || Gateway.scenario != nil
+        if gateway.standing == .online, !gateway.lock.isOffered, !asked, !isPretend {
             asked = true
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { @Sendable [weak self] _, _ in
                 Task { @MainActor [weak self] in self?.sayIfAllowed() }

@@ -371,6 +371,8 @@ private let see: MehSee = { context, seen in
 @MainActor
 @Observable
 final class Gateway {
+    static let scenario = UserDefaults.standard.string(forKey: "MehMock").flatMap { $0.isEmpty ? nil : $0 }
+
     var standing: Standing = .starting
     var gatewayName: String?
     var gatewayKey: String?
@@ -471,7 +473,7 @@ final class Gateway {
         lock.start(gateway: self)
         looks.start(gateway: self)
         sayZone()
-        if let scenario = UserDefaults.standard.string(forKey: "MehMock"), !scenario.isEmpty {
+        if let scenario = Self.scenario {
             let instant = UserDefaults.standard.bool(forKey: "MehMockInstant")
             tell(["ask": "mock", "scenario": scenario, "instant": instant])
         }
