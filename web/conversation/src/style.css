@@ -276,27 +276,33 @@ strong { font-weight: 600; color: var(--text); }
 .md :is(h2, h3) { margin: 14px 0 -4px; font-size: 18px; line-height: 24px; }
 .md :is(h5, h6) { margin-bottom: -8px; font-size: var(--control); line-height: 20px; color: var(--quiet); }
 :is(.md, .md blockquote) > :first-child { margin-top: 0; }
-.md :is(ul, ol) { padding-left: var(--indent); display: flex; flex-direction: column; gap: 4px; }
+.md :is(ul, ol) { padding-inline-start: var(--indent); display: flex; flex-direction: column; gap: 4px; }
 .md li > :is(h2, h3, h4, h5, h6) { margin: 0; }
 .md li > :not(.mark) + * { margin-top: 8px; }
 .md li > p:not(.mark) + :is(ul, ol) { margin-top: 4px; }
 .md :is(ul, ol):has(> li > :not(.mark) + :not(ul, ol), > li > :not(.mark, p) + *) { gap: 8px; }
 .md li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
-.md li.task { list-style: none; margin-left: calc(-1 * var(--indent)); padding-left: var(--indent); position: relative; }
-.md li.task > .mark { position: absolute; left: 0; top: 5px; display: flex; }
+.md li.task { list-style: none; margin-inline-start: calc(-1 * var(--indent)); padding-inline-start: var(--indent); position: relative; }
+.md li.task > .mark { position: absolute; inset-inline-start: 0; top: 5px; display: flex; }
 .md blockquote > :is(h5, h6) { margin-bottom: -4px; }
-.md blockquote { padding-left: var(--indent); color: var(--quiet); display: flex; flex-direction: column; gap: 8px; }
+.md blockquote { padding-inline-start: var(--indent); color: var(--quiet); display: flex; flex-direction: column; gap: 8px; }
 .details > button { display: block; width: fit-content; max-width: 100%; color: var(--quiet); border-radius: 4px; }
 .details > button:hover { color: var(--text); }
 .details > button > span { padding-right: 18px; }
 .details > .md { margin: 8px 0 4px; padding-left: var(--indent); }
 .md :is(sub, sup) { font-size: 0.75em; line-height: 0; }
+.md > [dir="rtl"] { width: 100%; margin-left: auto; }
+.md li > :is(p, h2, h3, h4, h5, h6)[dir="rtl"] { text-align: left; }
+.md li > :is(p, h2, h3, h4, h5, h6)[dir="ltr"] { text-align: right; }
+[dir="rtl"] :not(pre) > code { direction: ltr; unicode-bidi: isolate; }
+[dir="rtl"] .link { unicode-bidi: plaintext; }
 .md kbd { display: inline-block; min-width: 20px; padding: 0 5px; }
 .md hr { width: 100%; border: 0; height: 1px; background: var(--line); margin: 8px 0; }
 
 .wide { overflow-x: auto; max-width: 100%; overflow-wrap: break-word; }
 table { border-collapse: collapse; font-size: var(--control); line-height: 20px; font-variant-numeric: tabular-nums; }
 th, td { padding: 5px 20px 5px 0; text-align: left; vertical-align: top; }
+[dir="rtl"] > table :is(th, td) { padding: 5px 0 5px 20px; text-align: right; }
 th { font-weight: 600; color: var(--quiet); }
 .number { text-align: right; }
 .more { padding: 6px 0 4px; font-size: 12px; color: var(--quiet); }

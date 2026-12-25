@@ -130,13 +130,13 @@ export class MessageView implements ItemView {
     what.style.width = "";
     if (this.#rest || what.querySelector(":scope > .card, :scope > .files, .md > :not(p)")) return;
     const range = document.createRange();
-    const { left } = this.#words.getBoundingClientRect();
+    const { left, right } = this.#words.getBoundingClientRect();
     const room = what.clientWidth - this.#words.clientWidth;
-    const rights = [...what.querySelectorAll("p")].flatMap((line) => {
+    const widths = [...what.querySelectorAll("p")].flatMap((line) => {
       range.selectNodeContents(line);
-      return [...range.getClientRects()].map(({ right }) => right);
+      return [...range.getClientRects()].map((part) => (line.dir === "rtl" ? right - part.left : part.right - left));
     });
-    const width = Math.ceil(Math.max(...rights, left) - left) + room;
+    const width = Math.ceil(Math.max(...widths, 0)) + room;
     if (width < what.clientWidth) what.style.width = `${width}px`;
   }
 

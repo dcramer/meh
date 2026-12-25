@@ -1753,6 +1753,30 @@ test("a list's indent has room for its longest number", async () => {
   assert.equal(inside, 22);
 });
 
+test("Arabic goes from right to left around code, and beside English that doesn't", async () => {
+  const { tab } = await host.open("finished", { width: 1000, edit: says("شغّل `cargo test` الآن.\n\nRun `it` نعم.\n\n- أولا `a`\n  ```\n  code\n  ```\n- English `b`\n\n- One\n- نعم `c`") });
+  const [column, ...found] = await tab.run<{ left: number; right: number; code: number; words: number }[]>(`
+    const box = (node) => { const { left, right } = node.getBoundingClientRect(); return { left, right }; };
+    const md = [...document.querySelectorAll('.agent .md')].at(-1);
+    const range = document.createRange();
+    return [box(md), ...[...md.querySelectorAll('p')].map((p) => {
+      range.selectNodeContents(p);
+      const code = p.querySelector('code').getBoundingClientRect();
+      range.setEnd(p.firstChild, p.firstChild.length);
+      return { ...box(p), code: code.left, words: range.getBoundingClientRect().left };
+    })];
+  `);
+  const [arabic, english, inArabic, englishInArabic, inEnglish] = found;
+  assert.equal(arabic!.right, column!.right);
+  assert.equal(english!.left, column!.left);
+  assert.ok(arabic!.code < arabic!.words && english!.code > english!.words, "code comes after the words before it");
+  assert.equal(inArabic!.right, column!.right - 22);
+  assert.equal(englishInArabic!.right, column!.right - 22);
+  assert.equal(inEnglish!.left, column!.left + 22);
+  assert.ok(inEnglish!.words < column!.left + 200, "beside its bullet");
+  assert.ok(await tab.run<number>("return document.querySelector('.agent .md li .codebox').clientWidth") > 600);
+});
+
 test("a long message of yours is cut", async () => {
   const { tab } = await host.open("finished", { edit: asksInFortyLines });
   await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
