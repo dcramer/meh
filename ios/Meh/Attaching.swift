@@ -260,6 +260,7 @@ private struct AttachedCard: View {
     @State private var picture: UIImage?
     @State private var hasLooked = false
     @Environment(Gateway.self) private var gateway
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     var body: some View {
@@ -281,7 +282,7 @@ private struct AttachedCard: View {
                 .foregroundStyle(look.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(maxWidth: 180)
+                .frame(maxWidth: scale.holds(180))
                 .fixedSize()
             IconButton(icon: "x", name: "Remove \(file.name)") { gateway.detach(file, from: draft) }
         }

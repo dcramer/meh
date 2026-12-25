@@ -136,22 +136,24 @@ struct UpdateRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Icon(name: update.logo).foregroundStyle(look.quiet)
-            NameAndVersion(name: update.name, version: update.version)
-                .font(.control)
-                .foregroundStyle(look.text)
-            Spacer(minLength: 0).layoutPriority(-1)
-            HStack(spacing: 8) {
-                Text(update.status).font(.note).monospacedDigit()
-                if update.stage == .done {
-                    Icon(name: "circle-check")
-                } else {
-                    UpdateRing(update: update)
+            BesideOrBelow(spacing: 10) {
+                NameAndVersion(name: update.name, version: update.version)
+                    .font(.control)
+                    .foregroundStyle(look.text)
+            } second: {
+                HStack(spacing: 8) {
+                    Text(update.status).font(.note).monospacedDigit()
+                    if update.stage == .done {
+                        Icon(name: "circle-check")
+                    } else {
+                        UpdateRing(update: update)
+                    }
                 }
             }
         }
-        .lineLimit(1)
+        .lineLimitIfUsual()
         .foregroundStyle(look.quiet)
-        .frame(minHeight: Size.row)
+        .holdsText()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(update.aloud)
         .named(update.name)

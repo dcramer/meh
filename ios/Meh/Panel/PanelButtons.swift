@@ -129,6 +129,7 @@ struct AsksPanelQuestion: ViewModifier {
 
 struct Wrapping: SwiftUI.Layout {
     let gap: CGFloat
+    var between: CGFloat?
     var isAtTheEnd = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -150,7 +151,7 @@ struct Wrapping: SwiftUI.Layout {
         return subviews.map { view in
             let ideal = view.sizeThatFits(.unspecified)
             let size = ideal.width > width ? view.sizeThatFits(.init(width: width, height: nil)) : ideal
-            if x > 0, x + size.width > width { (x, y, tallest) = (0, y + tallest + gap, 0) }
+            if x > 0, x + size.width > width { (x, y, tallest) = (0, y + tallest + (between ?? gap), 0) }
             defer { (x, tallest) = (x + size.width + gap, max(tallest, size.height)) }
             return CGRect(origin: CGPoint(x: x, y: y), size: size)
         }

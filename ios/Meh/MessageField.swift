@@ -3,7 +3,7 @@ import MehPhone
 import SwiftUI
 
 struct MessageField: View {
-    static let line = WritingView.face.lineHeight.rounded(.up)
+    static func line(at scale: TextScale) -> CGFloat { Lettering.reading.uiFont(at: scale).lineHeight.rounded(.up) }
 
     let draft: String
     let prompt: String
@@ -11,10 +11,11 @@ struct MessageField: View {
     let skills: SkillPicker
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+    @Environment(\.textScale) private var scale
 
     var body: some View {
         Writing(
-            words: gateway.drafts[draft, default: ""], prompt: prompt, most: most, look: look, skills: skills,
+            words: gateway.drafts[draft, default: ""], prompt: prompt, most: most, look: look, scale: scale, skills: skills,
             type: { gateway.type($0, in: draft) },
             attach: { gateway.attach($0, to: draft) { Brought.picture($0) } }
         )
@@ -27,6 +28,7 @@ private struct Writing: UIViewRepresentable {
     let prompt: String
     let most: Int?
     let look: Look
+    let scale: TextScale
     let skills: SkillPicker
     let type: (String) -> Void
     let attach: ([UIImage]) -> Void
@@ -34,7 +36,7 @@ private struct Writing: UIViewRepresentable {
     func makeCoordinator() -> Writer { Writer(skills: skills) }
 
     func makeUIView(context: Context) -> WritingView {
-        let view = WritingView()
+        let view = WritingView(scale: scale)
         view.delegate = context.coordinator
         (view.skills, skills.field) = (skills, view)
         return view
@@ -42,6 +44,7 @@ private struct Writing: UIViewRepresentable {
 
     func updateUIView(_ view: WritingView, context: Context) {
         (context.coordinator.type, view.attach) = (type, attach)
+        view.scale = scale
         view.paint(look)
         view.prompt = prompt
         guard view.text != words else { return }
@@ -88,9 +91,11 @@ private final class WritingView: UITextView {
         let label: String
     }
 
-    fileprivate static let face = UIFont.sans(Size.body)
-    private static let tabularFace = UIFont.figures(Size.body)
-    private static let spaceWidth = (" " as NSString).size(withAttributes: [.font: face]).width
+    var scale: TextScale {
+        didSet { if scale != oldValue { scaleChanged() } }
+    }
+    private var face: UIFont
+    private var tabularFace: UIFont
 
     private let asking = UILabel()
     private let fillLayer = CAShapeLayer()
@@ -111,11 +116,13 @@ private final class WritingView: UITextView {
     override var text: String! {
         didSet { wordsChanged() }
     }
-    var lineHeight: CGFloat { Self.face.lineHeight }
+    var lineHeight: CGFloat { face.lineHeight }
 
-    init() {
+    init(scale: TextScale) {
+        self.scale = scale
+        (face, tabularFace) = Self.faces(at: scale)
         super.init(frame: .zero, textContainer: nil)
-        font = Self.face
+        font = face
         backgroundColor = .clear
         textContainerInset = .zero
         textContainer.lineFragmentPadding = 0
@@ -124,7 +131,7 @@ private final class WritingView: UITextView {
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         accessibilityIdentifier = "Message"
         accessibilityLabel = "Message"
-        asking.font = Self.face
+        asking.font = face
         asking.isAccessibilityElement = false
         addSubview(asking)
         configureMarkerLayers()
@@ -132,6 +139,16 @@ private final class WritingView: UITextView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("it's only made in code") }
+
+    private static func faces(at scale: TextScale) -> (UIFont, UIFont) {
+        (Lettering.reading.uiFont(at: scale), Lettering.reading.monospacedDigit().uiFont(at: scale))
+    }
+
+    private func scaleChanged() {
+        (face, tabularFace) = Self.faces(at: scale)
+        asking.font = face
+        wordsChanged()
+    }
 
     private func configureMarkerLayers() {
         let instant: [String: any CAAction] = [
@@ -249,7 +266,7 @@ private final class WritingView: UITextView {
             cursor >= $0.line.location && cursor <= $0.line.upperBound
         })?.style ?? NSParagraphStyle.default
         typingAttributes = [
-            .font: Self.face,
+            .font: face,
             .foregroundColor: textInk,
             .paragraphStyle: style,
         ]
@@ -261,6 +278,7 @@ private final class WritingView: UITextView {
         let nsText = full as NSString
         let whole = NSRange(location: 0, length: textStorage.length)
         let parsed = Self.parseMarkers(in: full)
+        let spaceWidth = (" " as NSString).size(withAttributes: [.font: face]).width
         var styled: [StyledMarker] = []
         styled.reserveCapacity(parsed.count)
 
@@ -268,7 +286,7 @@ private final class WritingView: UITextView {
         if whole.length > 0 {
             textStorage.addAttributes(
                 [
-                    .font: Self.face,
+                    .font: face,
                     .foregroundColor: textInk,
                     .paragraphStyle: NSParagraphStyle.default,
                 ],
@@ -284,7 +302,7 @@ private final class WritingView: UITextView {
             else { continue }
             let indentRange = NSRange(location: item.line.location, length: item.marker.location - item.line.location)
             let indentWidth = indentRange.length > 0
-                ? (nsText.substring(with: indentRange) as NSString).size(withAttributes: [.font: Self.face]).width
+                ? (nsText.substring(with: indentRange) as NSString).size(withAttributes: [.font: face]).width
                 : 0
             let rawMarker = nsText.substring(with: item.marker)
             let endsWithSpace = rawMarker.hasSuffix(" ")
@@ -295,7 +313,7 @@ private final class WritingView: UITextView {
             case .bullet:
                 let leftPad: CGFloat = 8
                 let advance: CGFloat = 14
-                let rawWidth = (rawMarker as NSString).size(withAttributes: [.font: Self.face]).width
+                let rawWidth = (rawMarker as NSString).size(withAttributes: [.font: face]).width
                 style.firstLineHeadIndent = leftPad
                 style.headIndent = indentWidth + leftPad + advance
                 textStorage.addAttribute(.paragraphStyle, value: style, range: item.line)
@@ -307,7 +325,7 @@ private final class WritingView: UITextView {
                 let leftPad: CGFloat = 6
                 let minLabelWidth: CGFloat = 12
                 let rightPad: CGFloat = 6
-                let labelWidth = (label as NSString).size(withAttributes: [.font: Self.tabularFace]).width
+                let labelWidth = (label as NSString).size(withAttributes: [.font: tabularFace]).width
                 let labelSlot = max(labelWidth, minLabelWidth)
                 style.firstLineHeadIndent = leftPad + max(0, labelSlot - labelWidth)
                 style.headIndent = indentWidth + leftPad + labelSlot + rightPad
@@ -316,16 +334,16 @@ private final class WritingView: UITextView {
                     ? NSRange(location: item.marker.location, length: item.marker.length - 1)
                     : item.marker
                 textStorage.addAttributes(
-                    [.font: Self.tabularFace, .foregroundColor: quietInk],
+                    [.font: tabularFace, .foregroundColor: quietInk],
                     range: labelRange
                 )
                 if endsWithSpace {
-                    textStorage.addAttribute(.kern, value: rightPad - Self.spaceWidth, range: lastChar)
+                    textStorage.addAttribute(.kern, value: rightPad - spaceWidth, range: lastChar)
                 }
             case .task:
                 let leftPad: CGFloat = 6
                 let advance: CGFloat = 20
-                let rawWidth = (rawMarker as NSString).size(withAttributes: [.font: Self.face]).width
+                let rawWidth = (rawMarker as NSString).size(withAttributes: [.font: face]).width
                 style.firstLineHeadIndent = leftPad
                 style.headIndent = indentWidth + leftPad + advance
                 textStorage.addAttribute(.paragraphStyle, value: style, range: item.line)

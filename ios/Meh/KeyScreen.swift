@@ -106,11 +106,11 @@ struct KeySections: View {
                 if let credit = page.credit {
                     RowGroup(title: "Credit") {
                         Panel {
-                            HStack(spacing: 12) {
+                            BesideOrBelow(spacing: 12) {
                                 Text(credit)
                                     .font(.sans(Size.control, .medium))
                                     .foregroundStyle(look.text)
-                                Spacer(minLength: 0)
+                            } second: {
                                 if let url = page.addCredit.flatMap(URL.init(string:)) {
                                     PlainButton(words: "Add credit") { openURL(url) }
                                 }
@@ -142,13 +142,15 @@ struct KeySections: View {
                     } label: {
                         Panel {
                             HStack(spacing: 12) {
-                                Text("Models")
-                                    .font(.sans(Size.control, .semibold))
-                                    .foregroundStyle(look.text)
-                                Spacer(minLength: 0)
-                                Text(page.on)
-                                    .font(.control)
-                                    .foregroundStyle(look.quiet)
+                                BesideOrBelow(spacing: 12) {
+                                    Text("Models")
+                                        .font(.sans(Size.control, .semibold))
+                                        .foregroundStyle(look.text)
+                                } second: {
+                                    Text(page.on)
+                                        .font(.control)
+                                        .foregroundStyle(look.quiet)
+                                }
                                 if page.needsAModel { StateMark(state: .needsYou) }
                                 Icon(name: "chevron-right", size: 14)
                                     .foregroundStyle(look.quiet)
@@ -287,10 +289,10 @@ struct KeyModelsList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let page {
-                HStack(alignment: .top, spacing: 16) {
+                BesideOrBelow(alignment: .top, spacing: 16) {
                     Text(page.modelsAreFor)
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                } second: {
                     Text(page.on)
                         .fixedSize()
                 }
@@ -338,7 +340,7 @@ struct KeyModelsList: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .padding(.horizontal, 12)
-            .frame(height: Size.row)
+            .holdsText()
             .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
             .named("Search models")
     }
@@ -387,18 +389,20 @@ struct KeyModelsList: View {
                     fold(family.name)
                 } label: {
                     HStack(spacing: 12) {
-                        Text(family.name)
-                            .font(.sans(Size.control, .semibold))
-                            .foregroundStyle(look.text)
-                        Spacer(minLength: 0)
-                        if let says = family.says {
-                            Text(says)
-                                .font(.control)
-                                .foregroundStyle(look.quiet)
+                        BesideOrBelow(spacing: 12) {
+                            Text(family.name)
+                                .font(.sans(Size.control, .semibold))
+                                .foregroundStyle(look.text)
+                        } second: {
+                            if let says = family.says {
+                                Text(says)
+                                    .font(.control)
+                                    .foregroundStyle(look.quiet)
+                            }
                         }
                         chevron(isOpen)
                     }
-                    .frame(minHeight: Size.row)
+                    .holdsText()
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(Press())

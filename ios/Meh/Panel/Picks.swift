@@ -45,7 +45,7 @@ private struct PickButton: View {
             .padding(.leading, 14)
             .padding(.trailing, 10)
             .frame(maxWidth: .infinity)
-            .frame(height: Size.row)
+            .holdsText()
             .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
         }
         .buttonStyle(Press())
@@ -70,7 +70,7 @@ struct PickRow: View {
     let picks: [PanelPick]
 
     var body: some View {
-        HStack(spacing: 8) {
+        SideBySide(spacing: 8) {
             ForEach(Array(picks.enumerated()), id: \.offset) { _, pick in PickButton(on: on, pick: pick) }
         }
     }
@@ -129,6 +129,7 @@ private struct PickCard: View {
     let pick: PanelPick
     let room: CGRect
     @State private var typed = ""
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     private var shown: [PickLine] {
@@ -137,13 +138,13 @@ private struct PickCard: View {
     }
 
     private var height: CGFloat {
-        let search = pick.hasSearch ? Size.row + Self.around : 0
-        let all = CGFloat(max(shown.count, 1)) * ChoiceRow.height + search + Self.around * 2
-        return min(all, Self.most, max(room.height - Self.edge * 2, 0))
+        let search = pick.hasSearch ? scale.holds(Size.row) + Self.around : 0
+        let all = CGFloat(max(shown.count, 1)) * scale.holds(ChoiceRow.height) + search + Self.around * 2
+        return min(all, scale.holds(Self.most), max(room.height - Self.edge * 2, 0))
     }
 
     var body: some View {
-        let width = min(270, room.width - Self.edge * 2)
+        let width = min(scale.holds(270), room.width - Self.edge * 2)
         let left = max(min(menu.below.minX - room.minX, room.width - width - Self.edge), Self.edge)
         let top = max(min(menu.below.maxY - room.minY + Self.gap, room.height - height - Self.edge), Self.edge)
         VStack(spacing: Self.around) {
@@ -153,7 +154,8 @@ private struct PickCard: View {
                     .font(.threadTitle)
                     .foregroundStyle(look.quiet)
                     .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: ChoiceRow.height, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .holdsText(ChoiceRow.height)
             }
             ScrollView {
                 LazyVStack(spacing: 0) {

@@ -110,13 +110,14 @@ struct UnfoldingFiles: View {
                     .animation(Motion.quick, value: isUnfolded)
                 Text("\(Text(file.folder).foregroundStyle(look.quiet))\(Text(file.name).foregroundStyle(look.text))")
                     .font(.mono(13))
-                    .lineLimit(1)
+                    .multilineTextAlignment(.leading)
+                    .lineLimitIfUsual()
                     .truncationMode(.head)
                 Spacer(minLength: 0)
                 if let counts = file.counts { Counts(of: [counts]).font(.mono(Size.note)) }
             }
             .padding(.horizontal, 12)
-            .frame(minHeight: Size.row)
+            .holdsText()
             .background(look.raise, in: shape(top: true, bottom: !isUnfolded))
             .contentShape(Rectangle())
         }
@@ -183,7 +184,7 @@ struct FilterField: View {
                 .foregroundStyle(look.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .frame(height: Size.row)
+                .holdsText()
         }
         .padding(.horizontal, 12)
         .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))

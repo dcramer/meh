@@ -90,6 +90,7 @@ struct ChoiceLine: View {
     let says: String
     let inset: CGFloat
     let action: () -> Void
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     init(mark: ChoiceMark, name: String, says: String, inset: CGFloat = 12, action: @escaping () -> Void) {
@@ -104,14 +105,18 @@ struct ChoiceLine: View {
         Button(action: action) {
             HStack(spacing: 11) {
                 ChoiceMarkView(mark: mark).foregroundStyle(look.quiet)
-                Text(name).font(.threadTitle).foregroundStyle(look.text).fixedSize()
-                Text(says)
-                    .font(.reading)
-                    .foregroundStyle(look.quiet)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                if scale.isLarge {
+                    NameAndMore(name: name, says: says).foregroundStyle(look.text)
+                } else {
+                    Text(name).font(.threadTitle).foregroundStyle(look.text).fixedSize()
+                    Text(says)
+                        .font(.reading)
+                        .foregroundStyle(look.quiet)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 Icon(name: "chevron-right", size: 14).foregroundStyle(look.quiet)
             }
-            .lineLimit(1)
+            .lineLimitIfUsual()
             .inChoiceRow(inset: inset)
         }
         .buttonStyle(Press())
@@ -186,7 +191,8 @@ private struct NameAndMore: View {
                 }
             }
         }
-        .lineLimit(1)
+        .multilineTextAlignment(.leading)
+        .lineLimitIfUsual()
     }
 
     private var below: some View {
@@ -200,6 +206,6 @@ private struct NameAndMore: View {
 
 private extension View {
     func inChoiceRow(inset: CGFloat) -> some View {
-        padding(.horizontal, inset).frame(height: ChoiceRow.height).contentShape(Rectangle())
+        padding(.horizontal, inset).holdsText(ChoiceRow.height).contentShape(Rectangle())
     }
 }

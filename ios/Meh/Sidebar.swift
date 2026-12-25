@@ -52,6 +52,7 @@ struct Sidebar: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.bottomLine) private var bottomLine
+    @Environment(\.textScale) private var scale
 
     private var whenThreadsShow: String {
         if case .suspended = gateway.standing { return "Threads will show up once this \(Platform.device) is resumed." }
@@ -140,14 +141,14 @@ struct Sidebar: View {
                     Bell(isOn: place == .notifications) { go(.notifications) }
                         .padding(.trailing, Self.markColumn)
                 }
-                .frame(height: TalkSize.besideOthers.height)
+                .frame(minHeight: TalkSize.besideOthers.holding(scale).height)
                 .padding(.top, 4)
                 .padding(.bottom, bottomLine ?? 0)
                 .sheet(isPresented: $showsReachability) {
                     ReachabilitySheet()
                         .environment(gateway)
                         .environment(\.look, look)
-                        .presentationDetents([.height(290), .medium])
+                        .presentationDetents([.height(scale.holds(290)), .medium])
                         .presentationDragIndicator(.visible)
                 }
             }
@@ -195,7 +196,7 @@ struct Sidebar: View {
             .foregroundStyle(look.quiet)
             .lineLimit(1)
             .padding(.horizontal, Self.toIcon)
-            .frame(height: Size.project)
+            .holdsText(Size.project)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -281,12 +282,11 @@ struct Sidebar: View {
 
     private var head: some View {
         let size = isPage ? Size.nameByCamera : Size.name
-        let scale = size / Size.name
-        return HStack(spacing: (Self.toWords - Self.toIcon - Self.face) * scale) {
-            Icon(name: "meh-face", size: Self.face * scale).foregroundStyle(look.text)
+        let larger = size / Size.name
+        return HStack(spacing: (Self.toWords - Self.toIcon - Self.face) * larger) {
+            Icon(name: "meh-face", size: Self.face * larger).foregroundStyle(look.text)
             Text("meh")
-                .font(.name(size))
-                .kerning(-0.03 * size)
+                .font(.name(size, tight: 0.03))
                 .foregroundStyle(look.text)
                 .accessibilityAddTraits(.isHeader)
                 .named("Logo")
@@ -321,7 +321,7 @@ struct Sidebar: View {
                 .padding(.trailing, Self.markColumn)
         }
         .padding(.leading, Self.toIconAlone)
-        .frame(height: Size.row)
+        .holdsText()
         .background(look.isDark ? look.raise : look.ink, in: RoundedRectangle(cornerRadius: Rounded.card))
         .onTopLine(height: Size.bar)
         .onAppear { searching = Shot.asked == nil }
@@ -361,7 +361,8 @@ private struct ReachabilityButton: View {
                 }
             }
             .padding(.horizontal, waiting > 0 ? 8 : 0)
-            .frame(minWidth: Size.row, minHeight: Size.row)
+            .frame(minWidth: Size.row)
+            .holdsText()
             .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }
@@ -449,7 +450,7 @@ private struct ReachabilitySheet: View {
                     }
                     .foregroundStyle(look.ink)
                     .frame(maxWidth: .infinity)
-                    .frame(height: Size.row)
+                    .holdsText()
                     .background(look.text, in: RoundedRectangle(cornerRadius: Rounded.card))
                 }
                 .buttonStyle(Press())
@@ -468,11 +469,11 @@ private struct ReachabilitySheet: View {
     }
 
     private func detailRow(_ name: String, value: String, isMono: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        BesideOrBelow(alignment: .firstTextBaseline, spacing: 12) {
             Text(name)
                 .font(.note)
                 .foregroundStyle(look.quiet)
-            Spacer(minLength: 0)
+        } second: {
             Text(value)
                 .font(isMono ? .mono(Size.note) : .note)
                 .foregroundStyle(look.text)
@@ -514,7 +515,7 @@ private struct Line: View {
             }
             .padding(.leading, Sidebar.toIconAlone)
             .padding(.trailing, 7)
-            .frame(height: Size.thread)
+            .holdsText(Size.thread)
             .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }
@@ -532,6 +533,7 @@ private struct RowView: View {
     let isOpen: Bool
     let action: () -> Void
     let fold: () -> Void
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     private var isTop: Bool { row.depth == 0 }
@@ -558,7 +560,7 @@ private struct RowView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let project = row.beside {
-                    Beside(words: project).frame(maxWidth: 96, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
+                    Beside(words: project).frame(maxWidth: scale.holds(96), alignment: .trailing).fixedSize(horizontal: true, vertical: false)
                 }
                 if !row.detail.isEmpty {
                     HStack(spacing: 4) {
@@ -577,7 +579,7 @@ private struct RowView: View {
             }
             .padding(.leading, toWords)
             .padding(.trailing, 7)
-            .frame(height: height - around * 2)
+            .holdsText(height - around * 2)
             .background {
                 RoundedRectangle(cornerRadius: Rounded.control)
                     .fill(isOpen ? look.pick : .clear)
@@ -654,6 +656,7 @@ private struct Beside: View {
 private struct FoundRow: View {
     let found: Found
     let action: () -> Void
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     var body: some View {
@@ -671,13 +674,13 @@ private struct FoundRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !found.detail.isEmpty {
                     Beside(words: found.detail)
-                        .frame(maxWidth: 96, alignment: .trailing)
+                        .frame(maxWidth: scale.holds(96), alignment: .trailing)
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                if !found.age.isEmpty { Beside(words: found.age).frame(minWidth: 28, alignment: .trailing) }
+                if !found.age.isEmpty { Beside(words: found.age).frame(minWidth: scale.holds(28), alignment: .trailing) }
             }
             .padding(.horizontal, 7)
-            .frame(height: Size.thread)
+            .holdsText(Size.thread)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

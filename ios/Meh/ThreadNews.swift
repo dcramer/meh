@@ -33,17 +33,19 @@ private struct SavingBar: View {
     var body: some View {
         HStack(spacing: 8) {
             Icon(name: "download").foregroundStyle(look.quiet)
-            Text(saving.name)
-                .font(.control)
-                .foregroundStyle(look.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
-            Text(saving.words)
-                .font(.note)
-                .monospacedDigit()
-                .foregroundStyle(look.quiet)
-                .fixedSize()
+            BesideOrBelow(spacing: 8) {
+                Text(saving.name)
+                    .font(.control)
+                    .foregroundStyle(look.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } second: {
+                Text(saving.words)
+                    .font(.note)
+                    .monospacedDigit()
+                    .foregroundStyle(look.quiet)
+                    .fixedSize()
+            }
             IconButton(icon: "x", name: "Stop saving \(saving.name)", action: stop)
         }
         .padding(.leading, column.bleed)

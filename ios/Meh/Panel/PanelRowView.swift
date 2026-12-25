@@ -3,11 +3,12 @@ import SwiftUI
 struct PanelRowView: View {
     let on: OnPanel
     let row: PanelRow
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     var body: some View {
         let opens = on.follows(row)
-        WordsAndButtons {
+        WordsAndButtons(isBelow: scale.isLarge) {
             if let opens {
                 Button(action: opens) { inside(opens: true) }
                     .buttonStyle(Press())
@@ -41,11 +42,14 @@ struct PanelRowView: View {
                         .accessibilityHidden(icon.says == nil)
                         .accessibilityLabel(icon.says ?? "")
                 }
-                words
-                if let counts = row.counts { Counts(of: [counts]).font(.mono(Size.note)) }
-                if opens, !row.trend.isEmpty { SmallTrend(points: row.trend, last: row.last) }
-                if !row.says.isEmpty {
-                    Text(row.says).font(.control.monospacedDigit()).foregroundStyle(look.text).lineLimit(1).fixedSize()
+                BesideOrBelow(spacing: 12, isApart: false) {
+                    words
+                } second: {
+                    if let counts = row.counts { Counts(of: [counts]).font(.mono(Size.note)) }
+                    if opens, !row.trend.isEmpty { SmallTrend(points: row.trend, last: row.last) }
+                    if !row.says.isEmpty {
+                        Text(row.says).font(.control.monospacedDigit()).foregroundStyle(look.text).lineLimit(1).fixedSize()
+                    }
                 }
                 if opens { Icon(name: "chevron-right", size: 14).foregroundStyle(look.quiet) }
             }
@@ -63,10 +67,10 @@ struct PanelRowView: View {
             Text(row.title)
                 .font(row.mono ? .code : .sans(Size.control, .semibold))
                 .foregroundStyle(look.text)
-                .lineLimit(1)
+                .lineLimitIfUsual()
                 .truncationMode(row.mono ? .middle : .tail)
             if !row.detail.isEmpty {
-                Text(row.detail).font(.note).foregroundStyle(look.quiet).lineLimit(3)
+                Text(row.detail).font(.note).foregroundStyle(look.quiet).lineLimitIfUsual(3)
             }
             if let text = row.body, !text.isEmpty {
                 Text(text).font(.control).foregroundStyle(look.quiet)
@@ -87,20 +91,29 @@ struct PanelRowView: View {
 }
 
 private struct WordsAndButtons: SwiftUI.Layout {
+    let isBelow: Bool
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let all = sizes(of: subviews, within: proposal.width)
+        if isBelow { return CGSize(width: all.map(\.width).max() ?? 0, height: all.map(\.height).reduce(0, +)) }
         return CGSize(width: all.map(\.width).reduce(0, +), height: all.map(\.height).max() ?? 0)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
+        var (x, y) = (bounds.minX, bounds.minY)
         for (view, size) in zip(subviews, sizes(of: subviews, within: bounds.width)) {
-            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: .init(size))
-            x += size.width
+            if isBelow {
+                view.place(at: CGPoint(x: bounds.maxX, y: y), anchor: .topTrailing, proposal: .init(size))
+                y += size.height
+            } else {
+                view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: .init(size))
+                x += size.width
+            }
         }
     }
 
     private func sizes(of subviews: Subviews, within width: CGFloat?) -> [CGSize] {
+        if isBelow { return subviews.map { $0.sizeThatFits(.init(width: width, height: nil)) } }
         let most = width.map { $0 * 0.55 + 16 }
         let buttons = subviews.dropFirst().map { $0.sizeThatFits(.init(width: most, height: nil)) }
         let left = width.map { $0 - buttons.map(\.width).reduce(0, +) }

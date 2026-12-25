@@ -83,7 +83,7 @@ struct ProfileUsage: View {
                     Spacer(minLength: 0)
                     Icon(name: "chevron-right", size: 14).foregroundStyle(look.quiet)
                 }
-                .frame(minHeight: Size.row)
+                .holdsText()
                 .contentShape(Rectangle())
             }
             .buttonStyle(Press())

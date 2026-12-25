@@ -128,7 +128,7 @@ struct ProfileHead: View {
             Icon(name: profile.icon, size: 24).foregroundStyle(look.code)
             VStack(alignment: .leading, spacing: 1) {
                 Text(profile.name).font(.sans(Size.body, .semibold)).foregroundStyle(look.text)
-                Text(profile.account).font(.control).foregroundStyle(look.quiet).lineLimit(1)
+                Text(profile.account).font(.control).foregroundStyle(look.quiet).lineLimitIfUsual()
             }
         }
     }
@@ -136,10 +136,11 @@ struct ProfileHead: View {
 
 struct Meters: View {
     let windows: [Usage.Window]
+    @Environment(\.textScale) private var scale
 
     var body: some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 130), spacing: 20, alignment: .top)],
+            columns: [GridItem(.adaptive(minimum: scale.holds(130)), spacing: 20, alignment: .top)],
             alignment: .leading, spacing: 14
         ) {
             ForEach(windows, id: \.name) { Meter(window: $0) }
@@ -155,9 +156,9 @@ private struct Meter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(window.name).font(.control).foregroundStyle(look.quiet).lineLimit(1)
-                Spacer(minLength: 0)
+            BesideOrBelow(spacing: 8) {
+                Text(window.name).font(.control).foregroundStyle(look.quiet).lineLimitIfUsual()
+            } second: {
                 if let left {
                     Text(left).font(.sans(Size.control, .semibold)).foregroundStyle(look.text).fixedSize()
                 }
@@ -189,6 +190,7 @@ private struct Meter: View {
 private struct Total: View {
     let usage: Usage
     @Environment(\.look) private var look
+    @Environment(\.textScale) private var scale
 
     private static let tallest: CGFloat = 56
 
@@ -208,10 +210,11 @@ private struct Total: View {
 
     private var chart: some View {
         let peak = usage.days.firstIndex { $0.tokens == most }
+        let edge: HorizontalAlignment = !scale.isLarge ? .center : peak.map { $0 * 2 < usage.days.count } == true ? .leading : .trailing
         return VStack(spacing: 6) {
             HStack(alignment: .bottom, spacing: 4) {
                 ForEach(Array(usage.days.enumerated()), id: \.offset) { at, day in
-                    VStack(spacing: 2) {
+                    VStack(alignment: edge, spacing: 2) {
                         if at == peak {
                             Text(day.said).font(.note).foregroundStyle(look.quiet).fixedSize()
                         }
@@ -219,7 +222,7 @@ private struct Total: View {
                             .fill(look.bar)
                             .frame(height: max(Self.tallest * day.tokens / most, 2))
                     }
-                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))
                 }
             }
             HStack {

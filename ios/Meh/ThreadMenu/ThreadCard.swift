@@ -89,6 +89,7 @@ struct OpenThreadCard: View {
     let go: (Place) -> Void
     @AccessibilityFocusState private var focused: String?
     @Environment(Gateway.self) private var gateway
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     private var info: ThreadInfo? { card.thread.flatMap { gateway.threads[$0] } }
@@ -144,21 +145,21 @@ struct OpenThreadCard: View {
         let at = place(of: button, in: room)
         let isLeft = button.isBeside && button.frame.midX < room.midX
         return UnitPoint(
-            x: (at.x + (isLeft ? 0 : Self.width) - room.minX) / max(room.width, 1), y: (at.y - room.minY) / max(room.height, 1))
+            x: (at.minX + (isLeft ? 0 : at.width) - room.minX) / max(room.width, 1), y: (at.minY - room.minY) / max(room.height, 1))
     }
 
-    private func place(of button: ThreadCard.Anchor, in space: CGRect) -> CGPoint {
-        let (its, room) = (button.frame, space.insetBy(dx: Self.gap, dy: Self.gap))
-        let left = if !button.isBeside {
-            its.maxX - Self.width
-        } else if its.midX < space.midX {
-            its.maxX + Self.gap
-        } else {
-            its.minX - Self.gap - Self.width
+    private func place(of button: ThreadCard.Anchor, in space: CGRect) -> CGRect {
+        let its = button.frame
+        var room = space.insetBy(dx: Self.gap, dy: Self.gap)
+        if button.isBeside, its.midX < space.midX {
+            room = CGRect(x: its.maxX + Self.gap, y: room.minY, width: room.maxX - its.maxX - Self.gap, height: room.height)
+        } else if button.isBeside {
+            room.size.width = its.minX - Self.gap - room.minX
         }
-        return CGPoint(
-            x: max(min(left, room.maxX - Self.width), room.minX),
-            y: max(button.isBeside ? its.minY : its.maxY + Self.gap, room.minY))
+        let width = min(scale.holds(Self.width), room.width)
+        let left = button.isBeside && its.midX < space.midX ? room.minX : min(its.maxX, room.maxX) - width
+        let top = max(button.isBeside ? its.minY : its.maxY + Self.gap, room.minY)
+        return CGRect(x: max(left, room.minX), y: top, width: width, height: max(room.maxY - top, 0))
     }
 
     private func opened(_ thread: String, _ info: ThreadInfo, at button: ThreadCard.Anchor, in space: CGRect) -> some View {
@@ -178,14 +179,14 @@ struct OpenThreadCard: View {
             .transition(.opacity)
         }
         .padding(Self.around)
-        .frame(width: Self.width)
+        .frame(width: at.width)
         .background(look.pop)
         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-        .frame(maxHeight: max(space.maxY - Self.gap - at.y, 0), alignment: .top)
+        .frame(maxHeight: at.height, alignment: .top)
         .follows(card.path)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(card.path.last ?? info.title)
-        .offset(x: at.x - space.minX, y: at.y - space.minY)
+        .offset(x: at.minX - space.minX, y: at.minY - space.minY)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: card.path, initial: true) { was, now in
             let from = now.count < was.count ? was[now.count] : now.isEmpty ? "Model" : "Back"

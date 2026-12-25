@@ -49,6 +49,7 @@ struct TopBar<Trailing: View>: View {
     @Environment(\.look) private var look
     @Environment(\.column) private var column
     @Environment(\.hasSideButtons) private var hasSideButtons
+    @Environment(\.textScale) private var scale
 
     var body: some View {
         if hasSideButtons { oneLine } else { bar }
@@ -60,14 +61,15 @@ struct TopBar<Trailing: View>: View {
                 IconButton(icon: "chevron-left", name: "Back", action: back)
                     .padding(.leading, -IconButton.around)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            BesideOrBelow(alignment: .firstTextBaseline, spacing: 10, isApart: false) {
                 Text(title)
                     .font(.barTitle)
                     .foregroundStyle(look.text)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                     .named("Heading")
-                Group {
+            } second: {
+                InALine(spacing: 10) {
                     if let parent {
                         Button(action: parent.open) {
                             Within(title: parent.title)
@@ -75,7 +77,7 @@ struct TopBar<Trailing: View>: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(Press())
-                        .frame(height: Size.besideTitle)
+                        .frame(height: scale.holds(Size.besideTitle))
                         .accessibilityLabel("In \(parent.title)")
                         .accessibilityHint("Opens \(parent.title)")
                         .named("Back to \(parent.title)")
@@ -99,7 +101,7 @@ struct TopBar<Trailing: View>: View {
         Bar(back: back) {
             if let parent {
                 Button(action: parent.open) {
-                    words.frame(minHeight: Size.bar).contentShape(Rectangle())
+                    words.holdsText(Size.bar).contentShape(Rectangle())
                 }
                 .buttonStyle(Press())
                 .accessibilityLabel(
@@ -123,7 +125,7 @@ struct TopBar<Trailing: View>: View {
                 .foregroundStyle(look.text)
                 .lineLimit(1)
             if note != nil || parent != nil || profile != nil || device != nil {
-                HStack(spacing: 10) {
+                InALine(spacing: 10) {
                     if let parent {
                         Within(title: parent.title)
                     } else if let note {

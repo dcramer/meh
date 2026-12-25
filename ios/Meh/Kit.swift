@@ -523,7 +523,8 @@ struct WordSegments: View {
                     Text(words)
                         .font(.sans(Size.control, isOn ? .semibold : .regular))
                         .foregroundStyle(isOn ? look.text : look.quiet)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .frame(maxWidth: .infinity)
+                        .holdsText(40)
                         .background(
                             !isOn ? .clear : look.isDark ? look.raise3 : look.ink,
                             in: RoundedRectangle(cornerRadius: Rounded.control))

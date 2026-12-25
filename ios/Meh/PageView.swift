@@ -11,6 +11,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     private let of: String
     private var stopped: Set<ObjectIdentifier> = []
     private(set) var loaded = false
+    private var scale: CGFloat = 1
 
     static let bridge = "window.ipc = { postMessage: (said) => window.webkit.messageHandlers.ipc.postMessage(said) };"
 
@@ -159,6 +160,17 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             && frame.securityOrigin.host == address.host()
     }
 
+    func scales(by factor: CGFloat) {
+        guard scale != factor else { return }
+        scale = factor
+        if loaded { scalesPage() }
+    }
+
+    private func scalesPage() {
+        let same = "initial-scale=\(scale), minimum-scale=\(scale), maximum-scale=\(scale), user-scalable=no"
+        run("document.querySelector('meta[name=viewport]').content = '\(same)'")
+    }
+
     func setGround(_ look: Look) {
         webView.backgroundColor = UIColor(look.ink)
         webView.scrollView.backgroundColor = UIColor(look.ink)
@@ -168,6 +180,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         guard Self.isOwn(message.frameInfo), let raw = message.body as? String else { return }
         if raw.contains("\"ready\"") {
             loaded = true
+            if scale != 1 { scalesPage() }
             if !of.isEmpty { gateway.looks.drawn = of }
         }
         gateway.passOn(pageSaid: raw, of: of)
@@ -321,6 +334,7 @@ struct PageView: UIViewRepresentable {
     let host: PageHost
     @Environment(Choosing.self) private var choosing: Choosing?
     @Environment(ThreadCard.self) private var card: ThreadCard?
+    @Environment(\.textScale) private var scale
 
     private var isBehindAMenu: Bool { choosing?.isOpen == true || card?.isOpen == true }
 
@@ -330,6 +344,7 @@ struct PageView: UIViewRepresentable {
 
     func updateUIView(_ view: PageHolder, context: Context) {
         view.accessibilityElementsHidden = context.environment.isOutOfSight || isBehindAMenu
+        host.scales(by: scale.factor)
     }
 }
 

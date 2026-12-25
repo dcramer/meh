@@ -13,14 +13,16 @@ struct ThemeRow: View {
                 HStack(spacing: 14) {
                     ThemeMark(theme: chosen)
                         .frame(width: 24)
-                    Text("Theme")
-                        .font(.sans(Size.control, .semibold))
-                        .foregroundStyle(look.text)
-                    Spacer(minLength: 8)
-                    Text(chosen.name)
-                        .font(.control)
-                        .foregroundStyle(look.quiet)
-                        .lineLimit(1)
+                    BesideOrBelow(spacing: 14, least: 8) {
+                        Text("Theme")
+                            .font(.sans(Size.control, .semibold))
+                            .foregroundStyle(look.text)
+                    } second: {
+                        Text(chosen.name)
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
+                            .lineLimit(1)
+                    }
                     Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
                 }
@@ -62,7 +64,7 @@ private struct Themes: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)
-                .frame(height: Size.row)
+                .holdsText()
                 .background(look.raise3, in: RoundedRectangle(cornerRadius: Rounded.control))
                 .named("Search themes")
                 .padding(.horizontal, 16)
@@ -106,13 +108,14 @@ private struct Themes: View {
                 Text(theme.name)
                     .font(.sans(Size.control, isChosen ? .semibold : .regular))
                     .foregroundStyle(look.text)
-                    .lineLimit(1)
+                    .multilineTextAlignment(.leading)
+                    .lineLimitIfUsual()
                 Spacer(minLength: 0)
                 Dots(theme: theme, ground: isChosen ? look.raise3 : look.pop)
                 Icon(name: "check", size: 14).foregroundStyle(look.quiet).opacity(isChosen ? 1 : 0)
             }
             .padding(.horizontal, 8)
-            .frame(height: 52)
+            .holdsText(52)
             .background(isChosen ? look.raise3 : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }

@@ -194,20 +194,23 @@ private struct SkillList: View {
     static let widest: CGFloat = 520
     static let around: CGFloat = 5
     static let gap: CGFloat = 8
-    static let oneRow = Size.row + around * 2
 
     let menu: SkillMenu
     let typed: String?
     let chosen: Int?
     let room: CGFloat
     let pick: (SkillChoice) -> Void
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     private var hasMarks: Bool { menu.choices.contains { $0.review != nil } }
 
     private var height: CGFloat {
-        let rows = min(CGFloat(menu.choices.count), Self.mostRows) * Size.row + Self.around * 2
-        return min(rows, room)
+        min(Self.height(of: min(CGFloat(menu.choices.count), Self.mostRows), scale), room)
+    }
+
+    static func height(of rows: CGFloat, _ scale: TextScale) -> CGFloat {
+        rows * scale.holds(Size.row) + around * 2
     }
 
     var body: some View {
@@ -254,20 +257,23 @@ private struct SkillRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Text("\(Text(choice.from).foregroundStyle(look.quiet))\(choice.name.dropFirst(choice.from.count))")
-                    .font(.control)
-                    .foregroundStyle(look.text)
-                    .truncationMode(.middle)
-                    .layoutPriority(2)
-                Text(choice.about)
-                    .font(.note)
-                    .foregroundStyle(isChosen ? look.quiet : look.faint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                BesideOrBelow(spacing: 8, isApart: false) {
+                    Text("\(Text(choice.from).foregroundStyle(look.quiet))\(choice.name.dropFirst(choice.from.count))")
+                        .font(.control)
+                        .foregroundStyle(look.text)
+                        .truncationMode(.middle)
+                        .layoutPriority(2)
+                } second: {
+                    Text(choice.about)
+                        .font(.note)
+                        .foregroundStyle(isChosen ? look.quiet : look.faint)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if hasMarks { mark.frame(width: 14, height: 14).layoutPriority(2) }
             }
             .lineLimit(1)
             .padding(.horizontal, 9)
-            .frame(height: Size.row)
+            .holdsText()
             .background(isChosen ? look.raise3 : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }
@@ -283,6 +289,7 @@ private struct OffersSkills: ViewModifier {
     let draft: String
     let project: String?
     @Environment(Gateway.self) private var gateway
+    @Environment(\.textScale) private var scale
 
     nonisolated static let space = "skills"
 
@@ -300,7 +307,7 @@ private struct OffersSkills: ViewModifier {
         content
             .overlay(alignment: .topLeading) {
                 if picker.isTyping, let menu = picker.menu {
-                    let room = max(picker.composer.minY - SkillList.gap, SkillList.oneRow)
+                    let room = max(picker.composer.minY - SkillList.gap, SkillList.height(of: 1, scale))
                     SkillList(
                         menu: menu, typed: picker.typing?.text,
                         chosen: GCKeyboard.coalesced == nil ? nil : picker.chosen, room: room

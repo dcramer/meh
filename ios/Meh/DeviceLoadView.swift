@@ -100,12 +100,12 @@ struct DeviceLoadSection: View {
         if !load.meters.isEmpty {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    BesideOrBelow(alignment: .firstTextBaseline, spacing: 8, least: 8) {
                         Text("Load")
                             .font(.heading)
                             .foregroundStyle(look.text)
                             .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 8)
+                    } second: {
                         if let beside = load.beside {
                             Text(beside)
                                 .font(.control)
@@ -115,7 +115,7 @@ struct DeviceLoadSection: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 4) {
+                        SideBySide(spacing: 4) {
                             ForEach(load.meters) { meter in
                                 MeterSegment(
                                     meter: meter,
@@ -192,12 +192,12 @@ struct DeviceCleanedSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            BesideOrBelow(alignment: .firstTextBaseline, spacing: 8, least: 8) {
                 Text("Cleaned up")
                     .font(.heading)
                     .foregroundStyle(look.text)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
+            } second: {
                 Text(cleaned.freed)
                     .font(.control)
                     .foregroundStyle(look.quiet)
@@ -290,20 +290,21 @@ private struct MeterSegment: View {
 
 private struct DayPaneView: View {
     let pane: DeviceLoad.DayPane
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     private static let chartHeight: CGFloat = 104
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            BesideOrBelow(alignment: .firstTextBaseline, spacing: 8, least: 4) {
                 Text(pane.title)
                     .font(.note)
                     .foregroundStyle(look.quiet)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+                    .lineLimitIfUsual()
+            } second: {
                 if pane.hasSplit {
-                    HStack(spacing: 10) {
+                    InALine(spacing: 10) {
                         legendItem(colour: look.quiet, name: "Threads", value: pane.threadsLabel)
                         legendItem(colour: look.bar, name: "Other", value: pane.othersLabel)
                     }
@@ -326,7 +327,7 @@ private struct DayPaneView: View {
                     .font(.note)
                     .monospacedDigit()
                     .foregroundStyle(look.quiet)
-                    .frame(width: 40, height: Self.chartHeight, alignment: .trailing)
+                    .frame(width: scale.holds(40), height: Self.chartHeight, alignment: .trailing)
 
                     VStack(spacing: 6) {
                         Canvas { context, size in
@@ -401,15 +402,16 @@ private struct DayPaneView: View {
 
 private struct DiskPaneView: View {
     let pane: DeviceLoad.DiskPane
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            BesideOrBelow(alignment: .firstTextBaseline, spacing: 6, least: 4) {
                 Text(pane.title)
                     .font(.note)
                     .foregroundStyle(look.quiet)
-                Spacer(minLength: 4)
+            } second: {
                 HStack(spacing: 4) {
                     Text(pane.total)
                         .font(.sans(Size.note, .semibold))
@@ -429,26 +431,19 @@ private struct DiskPaneView: View {
             } else {
                 VStack(spacing: 6) {
                     ForEach(pane.parts) { part in
-                        HStack(spacing: 10) {
-                            Text(part.name)
-                                .font(.note)
-                                .foregroundStyle(look.text)
-                                .lineLimit(1)
-                                .frame(width: 92, alignment: .leading)
-                            GeometryReader { space in
-                                let width = max(3, space.size.width * part.share)
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(look.quiet)
-                                    .frame(width: width, height: 8)
-                                    .frame(maxHeight: .infinity, alignment: .center)
+                        Group {
+                            if scale.isLarge {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    BesideOrBelow(spacing: 10) { name(of: part) } second: { size(of: part) }
+                                    bar(of: part)
+                                }
+                            } else {
+                                HStack(spacing: 10) {
+                                    name(of: part).lineLimit(1).frame(width: 92, alignment: .leading)
+                                    bar(of: part)
+                                    size(of: part).lineLimit(1).frame(width: 56, alignment: .trailing)
+                                }
                             }
-                            .frame(height: 16)
-                            Text(part.size)
-                                .font(.note)
-                                .monospacedDigit()
-                                .foregroundStyle(look.quiet)
-                                .lineLimit(1)
-                                .frame(width: 56, alignment: .trailing)
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("\(part.name), \(part.size)")
@@ -457,6 +452,25 @@ private struct DiskPaneView: View {
                 .frame(minHeight: 126, alignment: .top)
             }
         }
+    }
+
+    private func name(of part: DeviceLoad.DiskPart) -> some View {
+        Text(part.name).font(.note).foregroundStyle(look.text)
+    }
+
+    private func size(of part: DeviceLoad.DiskPart) -> some View {
+        Text(part.size).font(.note).monospacedDigit().foregroundStyle(look.quiet)
+    }
+
+    private func bar(of part: DeviceLoad.DiskPart) -> some View {
+        GeometryReader { space in
+            let width = max(3, space.size.width * part.share)
+            RoundedRectangle(cornerRadius: 2)
+                .fill(look.quiet)
+                .frame(width: width, height: 8)
+                .frame(maxHeight: .infinity, alignment: .center)
+        }
+        .frame(height: 16)
     }
 }
 
@@ -469,22 +483,25 @@ private struct LoadThreadRow: View {
         Button(action: open) {
             Panel {
                 HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(line.title)
-                            .font(.sans(Size.control, .medium))
-                            .foregroundStyle(look.text)
-                            .lineLimit(1)
-                        Text(line.about)
-                            .font(.note)
+                    BesideOrBelow(spacing: 12, least: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(line.title)
+                                .font(.sans(Size.control, .medium))
+                                .foregroundStyle(look.text)
+                                .lineLimitIfUsual()
+                            Text(line.about)
+                                .font(.note)
+                                .foregroundStyle(look.quiet)
+                                .lineLimitIfUsual()
+                        }
+                        .multilineTextAlignment(.leading)
+                    } second: {
+                        Text(line.says)
+                            .font(.control)
+                            .monospacedDigit()
                             .foregroundStyle(look.quiet)
                             .lineLimit(1)
                     }
-                    Spacer(minLength: 8)
-                    Text(line.says)
-                        .font(.control)
-                        .monospacedDigit()
-                        .foregroundStyle(look.quiet)
-                        .lineLimit(1)
                     Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
                 }

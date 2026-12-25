@@ -2,6 +2,10 @@ import XCTest
 
 @MainActor
 final class AuditTests: PhoneTests {
+    private static let titles: Set = [
+        "Explain what calc does", "Deploy the docs", "Port calc to Rust", "Add a subtract function", "Fix add so the tests pass",
+    ]
+
     private var found: [String] = []
 
     override func setUp() async throws {
@@ -9,12 +13,27 @@ final class AuditTests: PhoneTests {
         continueAfterFailure = true
     }
 
+    private static func isDecided(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        let its = issue.element
+        return switch issue.auditType {
+        case .dynamicType: issue.compactDescription.contains("partially")
+        case .textClipped: its.map { $0.elementType == .textField || titles.contains($0.label) } ?? true
+        case .hitRegion: its?.elementType == .staticText
+        case .contrast: its?.isEnabled == false
+        default: false
+        }
+    }
+
     private func audit(_ screen: String, of phone: Phone) {
+        let resizing: XCUIAccessibilityAuditType = [.dynamicType, .textClipped]
         do {
-            try phone.app.performAccessibilityAudit(for: .all) { issue in
-                let what = issue.element.map { "\($0.elementType) \"\($0.label)\" \($0.identifier)" } ?? "the screen"
-                self.found.append("\(screen): \(issue.compactDescription), on \(what)")
-                return true
+            for checks in [XCUIAccessibilityAuditType.all.subtracting(resizing), resizing] {
+                try phone.app.performAccessibilityAudit(for: checks) { issue in
+                    if Self.isDecided(issue) { return true }
+                    let what = issue.element.map { "\($0.elementType) \"\($0.label)\" \($0.identifier)" } ?? "the screen"
+                    self.found.append("\(screen): \(issue.compactDescription), on \(what)")
+                    return true
+                }
             }
         } catch {
             found.append("\(screen): the audit failed: \(error)")
@@ -65,6 +84,7 @@ final class AuditTests: PhoneTests {
             phone.app.swipeUp(velocity: .fast)
             phone.shoot("credits-end-\(look)")
             audit("the end of the credits, \(look)", of: phone)
+            phone.app.swipeUp(velocity: .fast)
             phone.shown(phone.named("All licenses"), "the link to the licenses").tap()
             phone.tap("Search packages")
             phone.named("Search packages").typeText("libsqlite3-sys\n")

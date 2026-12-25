@@ -94,8 +94,9 @@ struct CodeLine: View {
     let text: String
     let colour: Color
     @Environment(\.look) private var look
+    @Environment(\.textScale) private var scale
 
-    private var digits: CGFloat { CGFloat(String(number ?? 0).count) * Self.digit + 8 }
+    private var digits: CGFloat { scale.holds(CGFloat(String(number ?? 0).count) * Self.digit) + 8 }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -107,7 +108,7 @@ struct CodeLine: View {
                 .frame(width: max(Self.numbers, digits), alignment: .trailing)
                 .accessibilityHidden(true)
             if let sign {
-                Text(sign).font(.mono(Self.size)).foregroundStyle(colour).frame(width: 14, alignment: .leading)
+                Text(sign).font(.mono(Self.size)).foregroundStyle(colour).frame(width: scale.holds(14), alignment: .leading)
             }
             Text(text.isEmpty ? " " : text)
                 .font(.mono(Self.size))

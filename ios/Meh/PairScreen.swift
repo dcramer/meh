@@ -13,8 +13,7 @@ struct PairScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("meh")
-                    .font(.custom(Face.slab, size: 44, relativeTo: .largeTitle).weight(.heavy))
-                    .kerning(-0.03 * 44)
+                    .font(.name(44, tight: 0.03))
                     .foregroundStyle(look.text)
                     .padding(.top, 40)
                     .accessibilityAddTraits(.isHeader)
@@ -160,7 +159,7 @@ struct QuietButton: View {
             Text(words)
                 .font(.control)
                 .foregroundStyle(look.quiet)
-                .frame(minHeight: 44)
+                .holdsText()
         }
         .buttonStyle(.plain)
         .named(words)
@@ -185,7 +184,7 @@ struct Field: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)
-                .frame(height: Size.row)
+                .holdsText()
                 .background(isTypedIn && look.isDark ? look.raise3 : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
                 .focused($isTypedIn)
                 .named(words)
@@ -205,7 +204,8 @@ struct MainButton: View {
             Text(words)
                 .font(.sans(Size.control, .semibold))
                 .foregroundStyle(isEnabled || busy ? look.ink : look.faint)
-                .frame(maxWidth: .infinity, minHeight: Size.row)
+                .frame(maxWidth: .infinity)
+                .holdsText()
                 .background(isEnabled || busy ? look.text : look.raise3, in: RoundedRectangle(cornerRadius: Rounded.control))
         }
         .buttonStyle(Press())
@@ -224,11 +224,13 @@ struct PlainButton: View {
     var body: some View {
         Button(action: action) {
             Text(words)
-                .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .lineLimitIfUsual()
                 .font(.sans(Size.control, isWide && isMain ? .semibold : .regular))
                 .foregroundStyle(isMain ? look.ink : look.text)
                 .padding(.horizontal, 14)
-                .frame(maxWidth: isWide ? .infinity : nil, minHeight: Size.row)
+                .frame(maxWidth: isWide ? .infinity : nil)
+                .holdsText()
                 .background(isMain ? look.text : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
         }
         .buttonStyle(Press(whenOff: 0.5))

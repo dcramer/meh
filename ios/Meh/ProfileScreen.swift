@@ -60,14 +60,16 @@ struct ProfileScreen: View {
                             Panel {
                                 HStack(spacing: 12) {
                                     StateMark(state: .needsYou)
-                                    Text(needs)
-                                        .font(.sans(Size.control, .medium))
-                                        .foregroundStyle(look.text)
-                                    Spacer(minLength: 0)
-                                    if let button = profile.signInButton {
-                                        PlainButton(words: button) {
-                                            signInDevice = profile.signInOn
-                                            signingInAgain = true
+                                    BesideOrBelow(spacing: 12) {
+                                        Text(needs)
+                                            .font(.sans(Size.control, .medium))
+                                            .foregroundStyle(look.text)
+                                    } second: {
+                                        if let button = profile.signInButton {
+                                            PlainButton(words: button) {
+                                                signInDevice = profile.signInOn
+                                                signingInAgain = true
+                                            }
                                         }
                                     }
                                 }
@@ -82,21 +84,23 @@ struct ProfileScreen: View {
                                             Icon(name: device.icon)
                                                 .foregroundStyle(look.quiet)
                                                 .frame(width: 20)
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(device.name)
-                                                    .font(.sans(Size.control, .semibold))
-                                                    .foregroundStyle(look.text)
-                                                Text(device.detail)
-                                                    .font(.control)
-                                                    .foregroundStyle(look.quiet)
-                                            }
-                                            Spacer(minLength: 0)
-                                            if device.signedIn {
-                                                Icon(name: "check")
-                                                    .foregroundStyle(look.open)
-                                            } else if device.canSignIn {
-                                                PlainButton(words: "Sign in", name: "Sign in on \(device.name)") {
-                                                    signInDevice = device.id
+                                            BesideOrBelow(spacing: 14) {
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text(device.name)
+                                                        .font(.sans(Size.control, .semibold))
+                                                        .foregroundStyle(look.text)
+                                                    Text(device.detail)
+                                                        .font(.control)
+                                                        .foregroundStyle(look.quiet)
+                                                }
+                                            } second: {
+                                                if device.signedIn {
+                                                    Icon(name: "check")
+                                                        .foregroundStyle(look.open)
+                                                } else if device.canSignIn {
+                                                    PlainButton(words: "Sign in", name: "Sign in on \(device.name)") {
+                                                        signInDevice = device.id
+                                                    }
                                                 }
                                             }
                                         }
@@ -147,7 +151,7 @@ struct ProfileScreen: View {
                                                 Icon(name: "chevron-down", size: 12)
                                                     .foregroundStyle(look.quiet)
                                             }
-                                            .frame(minHeight: Size.row)
+                                            .holdsText()
                                             .contentShape(Rectangle())
                                         }
                                         .named("Group")
@@ -159,7 +163,7 @@ struct ProfileScreen: View {
                         if let update = profile.agentUpdate {
                             RowGroup(title: update.name) {
                                 Panel {
-                                    HStack(spacing: 12) {
+                                    BesideOrBelow(spacing: 12) {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(update.title)
                                                 .font(.sans(Size.control, .semibold))
@@ -171,7 +175,7 @@ struct ProfileScreen: View {
                                                     .fixedSize(horizontal: false, vertical: true)
                                             }
                                         }
-                                        Spacer(minLength: 0)
+                                    } second: {
                                         if let act = update.act {
                                             HStack(spacing: 8) {
                                                 if updatingAgent {
@@ -189,7 +193,7 @@ struct ProfileScreen: View {
                                 }
                                 ForEach(update.behind) { behind in
                                     Panel {
-                                        HStack(spacing: 12) {
+                                        BesideOrBelow(spacing: 12) {
                                             VStack(alignment: .leading, spacing: 1) {
                                                 Text(behind.name)
                                                     .font(.sans(Size.control, .semibold))
@@ -201,7 +205,7 @@ struct ProfileScreen: View {
                                                         .fixedSize(horizontal: false, vertical: true)
                                                 }
                                             }
-                                            Spacer(minLength: 0)
+                                        } second: {
                                             if !behind.version.isEmpty {
                                                 Text(behind.version)
                                                     .font(.code)
@@ -578,7 +582,7 @@ struct AddProfileSheet: View {
                                     Icon(name: "chevron-down", size: 12)
                                         .foregroundStyle(look.quiet)
                                 }
-                                .frame(minHeight: Size.row)
+                                .holdsText()
                                 .contentShape(Rectangle())
                             }
                             .named("Switch device")
@@ -626,7 +630,7 @@ struct AddProfileSheet: View {
                                     Icon(name: "chevron-down", size: 12)
                                         .foregroundStyle(look.quiet)
                                 }
-                                .frame(minHeight: Size.row)
+                                .holdsText()
                                 .contentShape(Rectangle())
                             }
                         }
@@ -685,13 +689,13 @@ struct AddProfileSheet: View {
                         .foregroundStyle(look.quiet)
                         .fixedSize(horizontal: false, vertical: true)
                     Panel {
-                        HStack {
+                        BesideOrBelow(spacing: 8) {
                             Text(deviceCode)
                                 .font(.mono(22, .semibold))
                                 .kerning(3)
                                 .foregroundStyle(look.text)
                                 .textSelection(.enabled)
-                            Spacer(minLength: 0)
+                        } second: {
                             PlainButton(words: "Copy code") { UIPasteboard.general.string = deviceCode }
                         }
                     }
@@ -827,7 +831,7 @@ struct AddProfileSheet: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .padding(.horizontal, 12)
-            .frame(height: Size.row)
+            .holdsText()
             .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
             .accessibilityLabel("API key")
             .named("API key")

@@ -252,7 +252,7 @@ private struct UsageLine: View {
             }
             .foregroundStyle(look.quiet)
             .padding(.horizontal, column.margin)
-            .frame(minHeight: Size.row)
+            .holdsText()
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
@@ -282,7 +282,7 @@ private struct NextBar: View {
                 Icon(name: "arrow-right").foregroundStyle(look.quiet)
             }
             .padding(.horizontal, column.bleed)
-            .frame(minHeight: Size.row)
+            .holdsText()
             .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }

@@ -111,13 +111,13 @@ struct PanelNodeView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, pair in
                     if pair.count >= 2 {
                         Panel {
-                            HStack(spacing: 12) {
+                            BesideOrBelow(spacing: 12, least: 8) {
                                 Text(pair[0]).font(.control).foregroundStyle(look.quiet)
-                                Spacer(minLength: 8)
+                            } second: {
                                 Text(pair[1])
                                     .font(code.contains(pair[0]) ? .code : .control)
                                     .foregroundStyle(look.text)
-                                    .lineLimit(1)
+                                    .lineLimitIfUsual()
                                     .truncationMode(.middle)
                             }
                         }

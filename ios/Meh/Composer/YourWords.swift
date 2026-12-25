@@ -6,9 +6,10 @@ struct YourWords: View {
     let words: String
     let most: Int?
     let correct: () -> Void
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
-    private var highest: CGFloat { most.map { CGFloat($0) * Self.line + Bubble.over * 2 } ?? .infinity }
+    private var highest: CGFloat { most.map { CGFloat($0) * scale.holds(Self.line) + Bubble.over * 2 } ?? .infinity }
 
     var body: some View {
         Beside(highest: highest) {

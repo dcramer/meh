@@ -50,6 +50,7 @@ mise ios shot <screen> <look>   build it, render one screen to target/ios-shots 
   --opens Model/Effort          the thread's menu, open at this page. '' is the menu itself
   --name name                   the picture's name, instead of <screen>-<look>
   --size 890x626                the window's size in points, instead of an iPhone's. It must fit this screen
+  --text accessibility2         the text size of the system: xSmall, small, medium, large, xLarge, xxLarge, xxxLarge or accessibility1 to 5
   --mock [scenario]             use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins, accounts, parts), no gateway needed
 USAGE
 }
@@ -583,7 +584,7 @@ PLIST
           fi
           continue
           ;;
-        --thread | --typed | --say | --opens | --name | --size) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
+        --thread | --typed | --say | --opens | --name | --size | --text) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
         *) fail "don't know $1. mise ios says what there is" ;;
       esac
       flag=$1 value=$2
@@ -595,6 +596,7 @@ PLIST
         --typed) set -- "$@" -MehShotTyped "$value" ;;
         --say) set -- "$@" -MehShotSay "$value" ;;
         --size) set -- "$@" -MehShotSize "$value" ;;
+        --text) set -- "$@" -MehShotText "$value" ;;
         --name) name=$value ;;
       esac
     done

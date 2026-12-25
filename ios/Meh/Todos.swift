@@ -33,25 +33,28 @@ struct TodoRow: View {
     private var its: some View {
         HStack(spacing: 10) {
             Icon(name: row.icon).foregroundStyle(row.isWarning ? look.failed : look.quiet)
-            Text(row.words)
-                .font(.control)
-                .foregroundStyle(look.text)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if row.inBrowser {
-                ProgressView().controlSize(.small)
-                PlainButton(words: "Cancel") { gateway.stopSignIn() }
-            } else if let to = row.signIn {
-                PlainButton(words: "Sign in", name: "Sign in, \(row.words)") { gateway.signIn(to) }
-                    .accessibilityLabel("Sign in, \(row.words)")
-            } else {
-                Text("On desktop").font(.note).foregroundStyle(look.quiet)
+            BesideOrBelow(spacing: 10, isApart: false) {
+                Text(row.words)
+                    .font(.control)
+                    .foregroundStyle(look.text)
+                    .lineLimitIfUsual(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } second: {
+                if row.inBrowser {
+                    ProgressView().controlSize(.small)
+                    PlainButton(words: "Cancel") { gateway.stopSignIn() }
+                } else if let to = row.signIn {
+                    PlainButton(words: "Sign in", name: "Sign in, \(row.words)") { gateway.signIn(to) }
+                        .accessibilityLabel("Sign in, \(row.words)")
+                } else {
+                    Text("On desktop").font(.note).foregroundStyle(look.quiet)
+                }
             }
         }
         .padding(.leading, 12)
         .padding(.trailing, row.signIn == nil ? 12 : 4)
         .padding(.vertical, 4)
-        .frame(minHeight: Self.height)
+        .holdsText(Self.height)
         .background(look.raise, in: ground)
         .contentShape(.contextMenuPreview, ground)
         .swipeActions(edge: .trailing) { if row.canWait { notNow.tint(look.underWhite) } }

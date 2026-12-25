@@ -42,7 +42,8 @@ struct AllChoices: View {
                             Text("No matches.")
                                 .font(.threadTitle)
                                 .foregroundStyle(look.quiet)
-                                .frame(maxWidth: .infinity, minHeight: Size.row, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .holdsText()
                                 .padding(.horizontal, column.bleed)
                         }
                     }

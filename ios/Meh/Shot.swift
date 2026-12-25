@@ -55,6 +55,7 @@ struct Shot: Sendable {
     let taps: String?
     let opens: [String]?
     let size: CGSize?
+    let text: DynamicTypeSize?
 
     static let asked: Shot? = {
         #if DEBUG
@@ -73,11 +74,21 @@ struct Shot: Sendable {
                 say: said.string(forKey: "MehShotSay"), panel: said.string(forKey: "MehShotPanel"),
                 taps: said.string(forKey: "MehShotTaps"),
                 opens: said.string(forKey: "MehShotOpens").map { $0.split(separator: "/").map(String.init) },
-                size: said.string(forKey: "MehShotSize").flatMap(Self.size(from:)))
+                size: said.string(forKey: "MehShotSize").flatMap(Self.size(from:)),
+                text: said.string(forKey: "MehShotText").map(Self.text(from:)))
         #else
             return nil
         #endif
     }()
+
+    private static func text(from name: String) -> DynamicTypeSize {
+        guard let size = DynamicTypeSize.allCases.first(where: { "\($0)" == name }) else {
+            let all = DynamicTypeSize.allCases.map { "\($0)" }.joined(separator: ", ")
+            FileHandle.standardError.write(Data("no text size called \(name). There's \(all)\n".utf8))
+            exit(2)
+        }
+        return size
+    }
 
     private static func size(from text: String) -> CGSize? {
         let sides = text.split(separator: "x").compactMap { Double($0) }

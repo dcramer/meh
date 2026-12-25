@@ -66,45 +66,53 @@ extension [ChoiceList] {
 @MainActor
 private struct ChoiceCard: @MainActor Identifiable {
     static let width: CGFloat = 290
-    static let row = ChoiceRow.height
     static let line: CGFloat = 11
     static let around: CGFloat = 6
+    private static let first = "Start in"
 
     let name: String?
     let rows: [Choice]
     let all: AllOfThem?
     let lists: [ChoiceList]
     let isFirst: Bool
+    let row: CGFloat
+    let measured: CGFloat
     var id: String { name ?? "" }
 
-    static func all(of choosing: Choosing, _ gateway: Gateway) -> [ChoiceCard] {
+    static func all(of choosing: Choosing, _ gateway: Gateway, _ scale: TextScale, _ measured: [String: CGFloat]) -> [ChoiceCard] {
+        let row = scale.holds(ChoiceRow.height)
         var lists = choosing.lists(from: gateway)
         var cards: [ChoiceCard] = []
         if choosing.isOpen, !lists.isEmpty {
-            cards.append(ChoiceCard(name: "Start in", rows: [], all: nil, lists: lists, isFirst: true))
+            cards.append(
+                ChoiceCard(
+                    name: first, rows: [], all: nil, lists: lists, isFirst: true, row: row,
+                    measured: measured[first] ?? 0))
         }
         for name in choosing.path {
             guard let its = lists.first(where: { $0.name == name }) else { break }
             cards.append(
-                ChoiceCard(name: name, rows: its.rows, all: its.all, lists: its.lists, isFirst: cards.isEmpty))
+                ChoiceCard(
+                    name: name, rows: its.rows, all: its.all, lists: its.lists, isFirst: cards.isEmpty, row: row,
+                    measured: measured[name] ?? 0))
             lists = its.lists
         }
         return cards
     }
 
-    private var head: CGFloat { name == nil ? 0 : Self.row }
+    private var head: CGFloat { name == nil ? 0 : row }
     private var toLists: CGFloat {
-        let rows = CGFloat(rows.count + (all == nil ? 0 : 1)) * Self.row
+        let rows = CGFloat(self.rows.count + (all == nil ? 0 : 1)) * row
         let hasLine = !self.rows.isEmpty && !lists.isEmpty
         return rows + (all == nil ? 0 : Self.line) + (hasLine ? Self.line : 0)
     }
 
-    var scrolling: CGFloat { toLists + CGFloat(lists.count) * Self.row }
+    var scrolling: CGFloat { max(toLists + CGFloat(lists.count) * row, measured) }
     var height: CGFloat { head + scrolling + Self.around * 2 }
 
     func top(of list: String) -> CGFloat {
         let at = lists.firstIndex { $0.name == list } ?? 0
-        return head + toLists + CGFloat(at) * Self.row
+        return head + toLists + CGFloat(at) * row
     }
 }
 
@@ -112,9 +120,11 @@ struct ChoiceMenu: View {
     private static let gap: CGFloat = 8
 
     @Bindable var choosing: Choosing
+    @State private var measured: [String: CGFloat] = [:]
     @AccessibilityFocusState private var focused: String?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+    @Environment(\.textScale) private var scale
 
     private var isShown: Bool { choosing.isOpen && !choosing.showsAll }
 
@@ -153,14 +163,15 @@ struct ChoiceMenu: View {
     }
 
     private func cards(in space: CGRect) -> some View {
-        let all = ChoiceCard.all(of: choosing, gateway)
+        let all = ChoiceCard.all(of: choosing, gateway, scale, measured)
         let room = room(in: space)
         let tops = tops(of: all, in: room)
-        let left = left(in: room)
+        let width = min(scale.holds(ChoiceCard.width), room.width)
+        let left = max(min(choosing.title.minX - Self.gap, room.maxX - width), room.minX)
         return ZStack(alignment: .topLeading) {
             ForEach(Array(all.enumerated()), id: \.element.id) { at, card in
                 let behind = CGFloat(all.count - 1 - at)
-                self.card(card, height: min(card.height, room.height))
+                self.card(card, width: width, height: min(card.height, room.height))
                     .overlay { look.ink.opacity(min(behind * 0.3, 0.6)).allowsHitTesting(false) }
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                     .scaleEffect(1 - behind * 0.05)
@@ -177,7 +188,7 @@ struct ChoiceMenu: View {
         }
     }
 
-    private func card(_ card: ChoiceCard, height: CGFloat) -> some View {
+    private func card(_ card: ChoiceCard, width: CGFloat, height: CGFloat) -> some View {
         VStack(spacing: 0) {
             if let name = card.name {
                 ChoiceHead(name: name, closes: card.isFirst, action: choosing.back)
@@ -196,12 +207,13 @@ struct ChoiceMenu: View {
                         ChoiceLine(mark: list.mark, name: list.name, says: list.says) { choosing.go(into: list) }
                     }
                 }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { measured[card.id] = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.never)
         }
         .padding(ChoiceCard.around)
-        .frame(width: ChoiceCard.width, height: height)
+        .frame(width: width, height: height)
         .background(look.pop)
     }
 
@@ -219,10 +231,6 @@ struct ChoiceMenu: View {
             room = CGRect(x: left, y: room.minY, width: room.maxX - left, height: room.height)
         }
         return room
-    }
-
-    private func left(in room: CGRect) -> CGFloat {
-        max(min(choosing.title.minX - Self.gap, room.maxX - ChoiceCard.width), room.minX)
     }
 
     private func tops(of cards: [ChoiceCard], in room: CGRect) -> [CGFloat] {

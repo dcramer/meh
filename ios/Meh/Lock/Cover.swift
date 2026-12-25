@@ -4,11 +4,12 @@ import UIKit
 struct LockCover: UIViewRepresentable {
     let lock: Lock
     let look: Look
+    @Environment(\.textScale) private var scale
 
-    func makeUIView(context: Context) -> CoverAnchor { CoverAnchor(lock: lock, look: look) }
+    func makeUIView(context: Context) -> CoverAnchor { CoverAnchor(lock: lock, look: look, scale: scale) }
 
     func updateUIView(_ view: CoverAnchor, context: Context) {
-        view.look = look
+        (view.look, view.scale) = (look, scale)
         view.settle(isUp: lock.isUp)
     }
 }
@@ -17,13 +18,15 @@ final class CoverWindow: UIWindow {}
 
 final class CoverAnchor: UIView {
     var look: Look
+    var scale: TextScale
     private let lock: Lock
     private var cover: CoverWindow?
     private var isLeaving = false
 
-    init(lock: Lock, look: Look) {
+    init(lock: Lock, look: Look, scale: TextScale) {
         self.lock = lock
         self.look = look
+        self.scale = scale
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         let center = NotificationCenter.default
@@ -43,7 +46,7 @@ final class CoverAnchor: UIView {
         let covers = isUp || (isLeaving && lock.isOn && !Platform.isMac)
         guard covers else { return takeAway() }
         guard let scene = window?.windowScene else { return }
-        let screen = LockedScreen(lock: lock, look: look)
+        let screen = LockedScreen(lock: lock, look: look, scale: scale)
         if let shown = cover?.rootViewController as? UIHostingController<LockedScreen> {
             shown.rootView = screen
             return

@@ -10,8 +10,9 @@ struct EngineRow: View {
     var body: some View {
         if let fetch = engine.fetch {
             Panel {
-                HStack(spacing: 8) {
+                BesideOrBelow(spacing: 8, isApart: false) {
                     words(isFailed: fetch == .failed).accessibilityElement(children: .combine).named(engine.name)
+                } second: {
                     HStack(spacing: 8) {
                         controls(fetch)
                         IconButton(icon: "x", name: "Don't download \(engine.name)", action: speech.dontGet)
@@ -26,12 +27,14 @@ struct EngineRow: View {
             } label: {
                 Panel(isChosen: engine.isUsed) {
                     HStack(spacing: 12) {
-                        words(isFailed: false)
-                        if engine.isUsed {
-                            Icon(name: "check").foregroundStyle(look.text)
-                        } else if let size = engine.size {
-                            Text(size).font(.control).foregroundStyle(look.quiet).lineLimit(1).fixedSize()
+                        BesideOrBelow(spacing: 12, isApart: false) {
+                            words(isFailed: false)
+                        } second: {
+                            if !engine.isUsed, let size = engine.size {
+                                Text(size).font(.control).foregroundStyle(look.quiet).lineLimit(1).fixedSize()
+                            }
                         }
+                        if engine.isUsed { Icon(name: "check").foregroundStyle(look.text) }
                     }
                 }
             }

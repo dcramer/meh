@@ -86,6 +86,7 @@ struct Root: View {
     let shot: Shot?
     @Environment(Gateway.self) private var gateway
     @Environment(\.colorScheme) private var system
+    @Environment(\.dynamicTypeSize) private var systemText
     @Environment(\.scenePhase) private var phase
     @AppStorage("theme") private var chosen = Theme.system
     @State private var host: PageHost?
@@ -120,6 +121,7 @@ struct Root: View {
         .background { LockCover(lock: gateway.lock, look: look) }
         .environment(\.look, look)
         .environment(\.theme, theme)
+        .environment(\.textScale, TextScale(shot?.text ?? systemText))
         .environment(choosing)
         .tint(look.text)
         .preferredColorScheme(theme == .system ? shot?.scheme : look.isDark ? .dark : .light)

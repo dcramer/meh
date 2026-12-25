@@ -66,7 +66,7 @@ struct LicensesScreen: View {
                 .foregroundStyle(look.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .frame(height: Size.row)
+                .holdsText()
                 .named("Search packages")
         }
         .padding(.horizontal, 12)
@@ -126,17 +126,21 @@ private struct PackageRow: View {
     let package: Licenses.Package
     let isOpen: Bool
     let action: () -> Void
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Text("\(Text(package.name).font(.sans(Size.control, .semibold)).foregroundStyle(look.text))  \(package.version)")
-                    .font(.control)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                NoWider(than: 120) {
-                    Text(package.license).font(.note).multilineTextAlignment(.trailing)
+                BesideOrBelow(spacing: 10, isApart: false) {
+                    Text("\(Text(package.name).font(Lettering.sans(Size.control, .semibold).font(at: scale)).foregroundStyle(look.text))  \(package.version)")
+                        .font(.control)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } second: {
+                    NoWider(than: scale.holds(120)) {
+                        Text(package.license).font(.note).multilineTextAlignment(.trailing)
+                    }
                 }
                 Icon(name: "chevron-right", size: 14)
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
@@ -172,6 +176,7 @@ private struct LicenseText: View {
     private static let line: CGFloat = 18
 
     let license: License
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     var body: some View {
@@ -185,7 +190,7 @@ private struct LicenseText: View {
                     ForEach(paragraphs.indices, id: \.self) { Text(paragraphs[$0]) }
                 }
                 .font(.note)
-                .exactLineHeight(Self.line, font: UIFont(name: Face.sans, size: Size.note))
+                .exactLineHeight(Self.line * scale.factor, font: Lettering.note.uiFont(at: scale))
                 .foregroundStyle(look.quiet)
             }
         }

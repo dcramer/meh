@@ -8,9 +8,10 @@ struct TypeBox<Act: View>: View {
     @ViewBuilder let act: Act
     @Environment(\.look) private var look
     @Environment(\.talkSize) private var talkSize
+    @Environment(\.textScale) private var scale
 
     var body: some View {
-        OneOrMoreLines(line: MessageField.line, talkSize: talkSize) {
+        OneOrMoreLines(line: MessageField.line(at: scale), talkSize: talkSize) {
             MessageField(draft: draft, prompt: prompt, most: most, skills: skills)
             GoalButton(draft: draft)
             AttachButton(draft: draft)

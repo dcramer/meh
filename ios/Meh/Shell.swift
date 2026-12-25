@@ -69,9 +69,15 @@ extension EnvironmentValues {
 private struct OnTopLine: ViewModifier {
     let height: CGFloat
     @Environment(\.topLine) private var topLine
+    @Environment(\.textScale) private var scale
+
+    private func grown(_ height: CGFloat) -> CGFloat { scale.holds(height) - height }
 
     func body(content: Content) -> some View {
-        content.frame(height: height).padding(.top, topLine - height / 2)
+        content
+            .frame(height: scale.isLarge ? nil : height)
+            .holdsText(height)
+            .padding(.top, topLine + (grown(Size.bar) - grown(height) - height) / 2)
     }
 }
 
@@ -94,6 +100,7 @@ struct Shell: View {
     @State private var card = ThreadCard()
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+    @Environment(\.textScale) private var scale
 
     var body: some View {
         BarSide { edge in
@@ -130,7 +137,7 @@ struct Shell: View {
                     }
                 }
                 .environment(\.hasKeyboard, layout.isTyping)
-                .environment(\.talkSize, layout.arrangement.talkSize)
+                .environment(\.talkSize, layout.arrangement.talkSize.holding(scale))
                 .background { if layout.arrangement.isWide { Staying(trail: $trail) } }
                 .environment(\.isCovered, isCovered)
                 .onChange(of: isCovered, initial: true) { _, covered in

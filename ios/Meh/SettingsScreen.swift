@@ -348,17 +348,20 @@ struct HubRow: View {
                     Icon(name: icon)
                         .foregroundStyle(look.quiet)
                         .frame(width: 24)
-                    Text(title)
-                        .font(.sans(Size.control, .semibold))
-                        .foregroundStyle(look.text)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    if !value.isEmpty {
-                        Text(value)
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(1)
+                    BesideOrBelow(spacing: 14, least: 8) {
+                        Text(title)
+                            .font(.sans(Size.control, .semibold))
+                            .foregroundStyle(look.text)
+                            .lineLimitIfUsual()
+                    } second: {
+                        if !value.isEmpty {
+                            Text(value)
+                                .font(.control)
+                                .foregroundStyle(look.quiet)
+                                .lineLimitIfUsual()
+                        }
                     }
+                    .multilineTextAlignment(.leading)
                     Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
                 }
@@ -379,15 +382,15 @@ struct FactRow: View {
 
     var body: some View {
         Panel {
-            HStack(spacing: 12) {
+            BesideOrBelow(spacing: 12, least: 8) {
                 Text(label)
                     .font(.sans(Size.control, .medium))
                     .foregroundStyle(look.quiet)
-                Spacer(minLength: 8)
+            } second: {
                 Text(value)
                     .font(.control)
                     .foregroundStyle(look.text)
-                    .lineLimit(1)
+                    .lineLimitIfUsual()
                     .truncationMode(.middle)
             }
         }
@@ -407,24 +410,27 @@ private struct ProfileRow: View {
                     Icon(name: profile.icon, size: 22)
                         .foregroundStyle(look.code)
                         .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(profile.name)
-                            .font(.sans(Size.control, .semibold))
-                            .foregroundStyle(look.text)
-                            .lineLimit(1)
-                        Text(profile.account)
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    if let group = profile.group {
-                        Text(group)
-                            .font(.note)
-                            .foregroundStyle(look.quiet)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                    BesideOrBelow(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(profile.name)
+                                .font(.sans(Size.control, .semibold))
+                                .foregroundStyle(look.text)
+                                .lineLimitIfUsual()
+                            Text(profile.account)
+                                .font(.control)
+                                .foregroundStyle(look.quiet)
+                                .lineLimitIfUsual()
+                        }
+                        .multilineTextAlignment(.leading)
+                    } second: {
+                        if let group = profile.group {
+                            Text(group)
+                                .font(.note)
+                                .foregroundStyle(look.quiet)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                        }
                     }
                     if profile.needsYou {
                         StateMark(state: .needsYou)
@@ -452,15 +458,17 @@ private struct NeedRow: View {
         Panel {
             HStack(spacing: 12) {
                 StateMark(state: need.state)
-                Text(need.words)
-                    .font(.control)
-                    .foregroundStyle(look.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if let to = need.signIn, let button = need.button {
-                    PlainButton(words: button, name: "\(button), \(need.words)") { gateway.signIn(to) }
-                        .accessibilityLabel("\(button), \(need.words)")
-                        .disabled(gateway.devicesAreOld)
+                BesideOrBelow(spacing: 12) {
+                    Text(need.words)
+                        .font(.control)
+                        .foregroundStyle(look.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                } second: {
+                    if let to = need.signIn, let button = need.button {
+                        PlainButton(words: button, name: "\(button), \(need.words)") { gateway.signIn(to) }
+                            .accessibilityLabel("\(button), \(need.words)")
+                            .disabled(gateway.devicesAreOld)
+                    }
                 }
             }
         }
@@ -484,13 +492,14 @@ private struct DeviceRow: View {
                         Text(device.name)
                             .font(.sans(Size.control, .semibold))
                             .foregroundStyle(look.text)
-                            .lineLimit(1)
+                            .lineLimitIfUsual()
                         Text(detail)
                             .font(.control)
                             .foregroundStyle(look.quiet)
-                            .lineLimit(1)
+                            .lineLimitIfUsual()
                             .opacity(gateway.devicesAreOld && !device.you ? 0.6 : 1)
                     }
+                    .multilineTextAlignment(.leading)
                     Spacer(minLength: 8)
                     if let mark = device.mark {
                         StateMark(state: mark)

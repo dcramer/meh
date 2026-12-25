@@ -78,6 +78,8 @@ struct Bell: View {
                         .allowsHitTesting(false)
                 }
             }
+            .accessibilityElement(children: .combine)
+            .named(gateway.newsName)
     }
 }
 
@@ -308,28 +310,32 @@ private struct NotificationRow: View {
                 Icon(name: line.icon)
                     .foregroundStyle(line.tone.map(look.colour) ?? (line.isUnread ? look.text : look.faint))
             }
-            VStack(alignment: .leading, spacing: 2) {
-                NameAndVersion(name: line.title, version: line.version)
-                    .font(.sans(Size.control, line.isUnread ? .semibold : .regular))
-                    .foregroundStyle(line.isUnread ? look.text : look.thread)
-                    .lineLimit(line.security == nil ? 1 : 2)
-                if hasBelow { below.lineLimit(1) }
+            BesideOrBelow(spacing: 10, isApart: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    NameAndVersion(name: line.title, version: line.version)
+                        .font(.sans(Size.control, line.isUnread ? .semibold : .regular))
+                        .foregroundStyle(line.isUnread ? look.text : look.thread)
+                        .lineLimitIfUsual(line.security == nil ? 1 : 2)
+                    if hasBelow { below.lineLimitIfUsual() }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } second: {
+                HStack(spacing: 8) {
+                    if line.security == nil, !line.detail.isEmpty { Text(line.detail) }
+                    Text(line.when)
+                }
+                .font(.note)
+                .foregroundStyle(look.faint)
+                .fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 8) {
-                if line.security == nil, !line.detail.isEmpty { Text(line.detail) }
-                Text(line.when)
-            }
-            .font(.note)
-            .foregroundStyle(look.faint)
-            .fixedSize()
             if line.logo == nil {
                 StateMark(state: line.state)
             } else {
                 Icon(name: line.icon).foregroundStyle(look.faint)
             }
         }
-        .frame(minHeight: hasBelow ? 56 : 44)
+        .holdsText(hasBelow ? 56 : Size.row)
         .contentShape(Rectangle())
     }
 

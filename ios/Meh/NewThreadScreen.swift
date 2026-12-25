@@ -183,6 +183,7 @@ private struct StartingAt: View {
     let hasChoices: Bool
     @Environment(Choosing.self) private var choosing
     @Environment(\.hasSideButtons) private var hasSideButtons
+    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
     private var under: [StartUnder] { title?.under ?? [] }
@@ -196,7 +197,7 @@ private struct StartingAt: View {
                     heading
                 }
                 if !under.isEmpty {
-                    HStack(spacing: 10) {
+                    InALine(spacing: 10) {
                         ForEach(Array(under.enumerated()), id: \.offset) { _, one in
                             HStack(spacing: 5) {
                                 if let mark = one.mark { ChoiceMarkView(mark: mark, size: 12) }
@@ -206,11 +207,11 @@ private struct StartingAt: View {
                     }
                     .font(.besideTitle)
                     .foregroundStyle(look.quiet)
-                    .frame(height: hasSideButtons ? Self.under : nil)
+                    .frame(height: hasSideButtons && !scale.isLarge ? Self.under : nil)
                 }
             }
             .lineLimit(1)
-            .frame(minHeight: hasSideButtons ? nil : Size.bar)
+            .frame(minHeight: hasSideButtons ? nil : scale.holds(Size.bar))
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())

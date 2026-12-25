@@ -200,10 +200,12 @@ private struct ListRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
-                HStack(spacing: 12) {
-                    Text(name).font(.reading).foregroundStyle(look.text).lineLimit(1)
-                    if !about.isEmpty { Text(about).font(.besideTitle).foregroundStyle(look.quiet).lineLimit(1) }
+                BesideOrBelow(spacing: 12, isApart: false) {
+                    Text(name).font(.reading).foregroundStyle(look.text).lineLimitIfUsual()
+                } second: {
+                    if !about.isEmpty { Text(about).font(.besideTitle).foregroundStyle(look.quiet).lineLimitIfUsual() }
                 }
+                .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 12) {
                     if hasFailed { Circle().fill(look.failed).frame(width: 8, height: 8) }
@@ -214,7 +216,7 @@ private struct ListRow: View {
                 .fixedSize()
             }
             .padding(.horizontal, aroundARow)
-            .frame(minHeight: Self.height)
+            .holdsText(Self.height)
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())

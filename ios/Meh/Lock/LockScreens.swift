@@ -39,6 +39,7 @@ struct LockOffer: View {
 struct LockedScreen: View {
     let lock: Lock
     let look: Look
+    let scale: TextScale
 
     var body: some View {
         VStack {
@@ -54,6 +55,7 @@ struct LockedScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(look.ink.ignoresSafeArea())
         .environment(\.look, look)
+        .environment(\.textScale, scale)
     }
 }
 

@@ -71,7 +71,7 @@ struct BigTrend: View {
             Text(points[at].says)
                 .font(.besideTitle.monospacedDigit())
                 .foregroundStyle(look.quiet)
-                .lineLimit(1)
+                .lineLimitIfUsual()
                 .accessibilityHidden(true)
             DrawnTrend(points: points, dot: at, size: 9, colour: look.text)
                 .frame(height: 84)
@@ -138,39 +138,60 @@ struct PanelShares: View {
 
     let shares: [PanelShare]
     @Environment(\.look) private var look
+    @Environment(\.textScale) private var scale
 
     var body: some View {
+        Group { if scale.isLarge { below } else { beside } }
+            .font(.control)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.popup))
+    }
+
+    private var beside: some View {
         HStack(alignment: .top, spacing: 10) {
+            column { its in label(its).frame(width: 112, height: Self.row, alignment: .leading) }
+            column { its in bar(its).frame(height: Self.row) }
             column { its in
-                Text(its.label)
-                    .foregroundStyle(look.text)
-                    .frame(width: 112, height: Self.row, alignment: .leading)
-                    .accessibilityLabel("\(its.label), \(its.says)")
-            }
-            column { its in
-                GeometryReader { space in
-                    UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4)
-                        .fill(look.bar)
-                        .frame(width: max(space.size.width * (its.share ?? 0), 2))
-                }
-                .frame(height: 12)
-                .frame(height: Self.row)
-                .accessibilityHidden(true)
-            }
-            column { its in
-                Text(its.says)
-                    .monospacedDigit()
-                    .foregroundStyle(look.text)
-                    .frame(minWidth: 46, minHeight: Self.row, maxHeight: Self.row, alignment: .trailing)
-                    .accessibilityHidden(true)
+                says(its).frame(minWidth: 46, minHeight: Self.row, maxHeight: Self.row, alignment: .trailing)
             }
             .fixedSize(horizontal: true, vertical: false)
         }
-        .font(.control)
         .lineLimit(1)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.popup))
+    }
+
+    private var below: some View {
+        VStack(spacing: 14) {
+            ForEach(Array(shares.enumerated()), id: \.offset) { _, its in
+                VStack(alignment: .leading, spacing: 6) {
+                    BesideOrBelow(spacing: 10) { label(its) } second: { says(its) }
+                    bar(its)
+                }
+            }
+        }
+    }
+
+    private func label(_ its: PanelShare) -> some View {
+        Text(its.label)
+            .foregroundStyle(look.text)
+            .accessibilityLabel("\(its.label), \(its.says)")
+    }
+
+    private func bar(_ its: PanelShare) -> some View {
+        GeometryReader { space in
+            UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4)
+                .fill(look.bar)
+                .frame(width: max(space.size.width * (its.share ?? 0), 2))
+        }
+        .frame(height: 12)
+        .accessibilityHidden(true)
+    }
+
+    private func says(_ its: PanelShare) -> some View {
+        Text(its.says)
+            .monospacedDigit()
+            .foregroundStyle(look.text)
+            .accessibilityHidden(true)
     }
 
     private func column<Cell: View>(@ViewBuilder _ cell: @escaping (PanelShare) -> Cell) -> some View {
@@ -181,26 +202,37 @@ struct PanelShares: View {
 }
 
 struct PanelTable: View {
+    let head: [String]
+    let rows: [[String]]
+    @Environment(\.textScale) private var scale
+
+    var body: some View { MeasuredTable(head: head, rows: rows, scale: scale) }
+}
+
+private struct MeasuredTable: View {
     private static let inside: CGFloat = 16
     private static let beside: CGFloat = 10
     private static let besideWide: CGFloat = 24
     private static let belowHead: CGFloat = 6
-    private static let headFace = UIFont.sans(Size.note)
-    private static let cellFace = UIFont.figures(Size.control)
-    private static let row = cellFace.lineHeight.rounded(.up) + 16
+    private static let headLetters = Lettering.note
+    private static let cellLetters = Lettering.control.monospacedDigit()
 
     let head: [String]
     let rows: [[String]]
+    private let headFace: UIFont
+    private let row: CGFloat
     private let widths: [CGFloat]
     @State private var room = CGFloat.infinity
     @State private var isAtTheEnd = false
     @Environment(\.look) private var look
 
-    init(head: [String], rows: [[String]]) {
-        (self.head, self.rows) = (head, rows)
+    init(head: [String], rows: [[String]], scale: TextScale) {
+        let (headFace, cellFace) = (Self.headLetters.uiFont(at: scale), Self.cellLetters.uiFont(at: scale))
+        (self.head, self.rows, self.headFace) = (head, rows, headFace)
+        row = cellFace.lineHeight.rounded(.up) + 16
         widths = head.enumerated().map { column, name in
-            let words = name.split(separator: " ").map { Self.width(of: String($0), Self.headFace) }
-            let cells = rows.filter { $0.indices.contains(column) }.map { Self.width(of: $0[column], Self.cellFace) }
+            let words = name.split(separator: " ").map { Self.width(of: String($0), headFace) }
+            let cells = rows.filter { $0.indices.contains(column) }.map { Self.width(of: $0[column], cellFace) }
             return (words + cells).max() ?? 0
         }
     }
@@ -214,7 +246,7 @@ struct PanelTable: View {
         let heights = zip(head, shown).map { name, width in
             (name as NSString).boundingRect(
                 with: CGSize(width: width, height: .infinity), options: .usesLineFragmentOrigin,
-                attributes: [.font: Self.headFace], context: nil
+                attributes: [.font: headFace], context: nil
             ).height.rounded(.up)
         }
         return (heights.max() ?? 0) + Self.belowHead
@@ -238,7 +270,7 @@ struct PanelTable: View {
             }
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0 }
-        .frame(height: top + Self.row * CGFloat(rows.count))
+        .frame(height: top + row * CGFloat(rows.count))
         .padding(.vertical, 14)
         .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.popup))
     }
@@ -272,7 +304,7 @@ struct PanelTable: View {
     private func column(_ at: Int, width: CGFloat) -> some View {
         VStack(spacing: 0) {
             Text(head[at])
-                .font(.note)
+                .font(Self.headLetters)
                 .foregroundStyle(look.quiet)
                 .multilineTextAlignment(at == 0 ? .leading : .trailing)
                 .frame(width: width, height: top - Self.belowHead, alignment: at == 0 ? .bottomLeading : .bottomTrailing)
@@ -280,10 +312,10 @@ struct PanelTable: View {
                 .accessibilityHidden(true)
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 Text(row.indices.contains(at) ? row[at] : "")
-                    .font(.control.monospacedDigit())
+                    .font(Self.cellLetters)
                     .foregroundStyle(look.text)
                     .lineLimit(1)
-                    .frame(width: width, height: Self.row, alignment: at == 0 ? .leading : .trailing)
+                    .frame(width: width, height: self.row, alignment: at == 0 ? .leading : .trailing)
                     .accessibilityHidden(at > 0)
                     .accessibilityLabel(at == 0 ? says(row) : "")
             }

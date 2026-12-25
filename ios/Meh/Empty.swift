@@ -22,7 +22,7 @@ struct Empty: View {
                     }
                 } else {
                     Text(gateway.threads.isEmpty ? "No threads yet." : gateway.allQuiet)
-                        .font(.custom(Face.slab, fixedSize: Size.title).weight(.heavy))
+                        .font(.name(Size.title))
                         .foregroundStyle(look.text)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)

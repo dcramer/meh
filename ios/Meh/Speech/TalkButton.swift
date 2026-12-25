@@ -58,7 +58,7 @@ struct TalkButton: View {
         } else {
             HStack(spacing: 9) {
                 Icon(name: "mic", size: Size.iconAlone).overlay { ring }
-                Text("Talk").font(talkSize.font)
+                Text("Talk").font(talkSize.lettering)
             }
             .foregroundStyle(look.text)
         }
