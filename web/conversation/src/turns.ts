@@ -1011,9 +1011,8 @@ export class Turns {
 
 export function withoutIntroduction(content: Block[], sender: Sender | undefined): Block[] {
   if (!sender) return content;
-  const known = introduction(sender);
   const first = content.findIndex(({ type }) => type === "text");
-  return content.map((block, i) => (i === first && block.type === "text" && block.text.startsWith(known) ? { ...block, text: block.text.slice(known.length) } : block));
+  return content.map((block, i) => (i === first && block.type === "text" ? { ...block, text: block.text.slice(introduction(sender, block.text).length) } : block));
 }
 
 function lastPage({ items }: Turn): Placed | null {

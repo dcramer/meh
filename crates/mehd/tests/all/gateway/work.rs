@@ -50,6 +50,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
         desk.ask(ask::Threads {
             project,
             only: None,
+            in_its_group: false,
         })
         .await
     };

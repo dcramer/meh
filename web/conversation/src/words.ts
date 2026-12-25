@@ -363,8 +363,11 @@ export function asks(question: string): string {
   return all.findLast((one) => ENDS_IN_A_QUESTION.test(one)) ?? all[0] ?? "";
 }
 
-export function introduction({ title }: Sender): string {
-  return `From the thread "${title}", not the person:\n\n`;
+export function introduction({ title }: Sender, text: string): string {
+  const from = `From the thread "${title}"`;
+  const here = `${from}, not the person:\n\n`;
+  if (text.startsWith(here)) return here;
+  return text.startsWith(`${from} in `) ? text.slice(0, text.indexOf("\n\n") + 2) : "";
 }
 
 const MOST_QUOTED = 120;

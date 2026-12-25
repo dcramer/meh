@@ -616,7 +616,7 @@ fn a_wait_for_threads_ends_when_none_goes_on_or_one_needs_you() {
         ("one isn't known", vec![is_over(1)], vec![], None, 0),
         ("both are over", vec![is_over(1), is_over(2)], vec![], Some(finished), 0),
         ("one needs you", vec![needs_you(1), goes_on(2)], vec![], Some("\"1\" needs you."), 0),
-        ("one is gone", vec![gone(1), goes_on(2)], vec![], Some("\"One\" can't be waited for: it was deleted."), 0),
+        ("one is gone", vec![gone(1), goes_on(2)], vec![], Some("\"One\" can't be waited for: it was deleted, or moved out of reach."), 0),
         ("one asked before", vec![is_over(1), goes_on(2)], vec![news(1, Some(4), true, false)], Some("\"1\" needs you."), 1),
         ("one that asked goes on", vec![goes_on(1), goes_on(2)], vec![news(1, Some(4), true, false)], None, 0),
         ("one has answered since", vec![is_over(1), goes_on(2)], vec![news(1, Some(3), true, false), news(1, Some(4), false, false)], None, 0),

@@ -69,6 +69,10 @@ impl InProject {
 }
 
 impl Desk {
+    pub fn has_heard_nothing() -> Failure {
+        nobody()
+    }
+
     pub async fn hears_once(&self, thread: ThreadId, project: ProjectId) -> bool {
         let known = self.known_elsewhere(project, thread).await;
         known.is_ok_and(|its| its.is_some_and(|its| its.hears_once))
@@ -79,9 +83,29 @@ impl Desk {
         project: ProjectId,
         thread: ThreadId,
     ) -> Result<Option<KnownThread>, Failure> {
-        let only = Some([thread].into());
-        let mut known = self.ask(ask::Threads { project, only }).await?;
-        Ok(known.remove(&thread))
+        self.known(project, thread, false).await
+    }
+
+    pub async fn known_in_its_group(
+        &self,
+        project: ProjectId,
+        thread: ThreadId,
+    ) -> Result<Option<KnownThread>, Failure> {
+        self.known(project, thread, true).await
+    }
+
+    async fn known(
+        &self,
+        project: ProjectId,
+        thread: ThreadId,
+        in_its_group: bool,
+    ) -> Result<Option<KnownThread>, Failure> {
+        let asked = ask::Threads {
+            project,
+            only: Some([thread].into()),
+            in_its_group,
+        };
+        Ok(self.ask(asked).await?.remove(&thread))
     }
 
     pub async fn ask<R: Request + Into<Ask>>(&self, request: R) -> Result<R::Reply, Failure> {
@@ -142,6 +166,7 @@ impl Desk {
         let known = self.ask(ask::Threads {
             project,
             only: None,
+            in_its_group: false,
         });
         let elsewhere = known.await.map(|mut known| {
             known.retain(|id, its| its.listed.worker != self.own() && !here.contains_key(id));

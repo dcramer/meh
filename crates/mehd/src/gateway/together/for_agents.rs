@@ -314,7 +314,11 @@ fn known_computers(index: &Index, project: ProjectId) -> Vec<KnownComputer> {
 fn known_threads(index: &Index, asked: &ask::Threads) -> BTreeMap<ThreadId, KnownThread> {
     let is_asked = |id| asked.only.as_ref().is_none_or(|only| only.contains(id));
     let its = index.threads.iter();
-    let its = its.filter(|(id, listed)| listed.project == asked.project && is_asked(id));
+    let is_in_reach = |its: ProjectId| {
+        its == asked.project
+            || asked.in_its_group && place::shares_a_group(&index.state, asked.project, its)
+    };
+    let its = its.filter(|(id, listed)| is_in_reach(listed.project) && is_asked(id));
     let known = |(id, listed): (&ThreadId, &Listed)| {
         let worker = index.workers.get(&listed.worker);
         let known = KnownThread {
@@ -330,7 +334,7 @@ fn known_threads(index: &Index, asked: &ask::Threads) -> BTreeMap<ThreadId, Know
 mod tests {
     use super::*;
     use crate::gateway::bench::summary;
-    use meh_link::api::agents::ModelsOf;
+    use meh_link::{api::agents::ModelsOf, shared::Project};
 
     #[test]
     fn an_agents_default_is_a_model_that_its_own_device_has() {
@@ -377,11 +381,51 @@ mod tests {
         }
         let known = |project, only: Option<&[ThreadId]>| {
             let only = only.map(|only| only.iter().copied().collect());
-            let known = known_threads(&index, &ask::Threads { project, only });
+            let asked = ask::Threads {
+                project,
+                only,
+                in_its_group: false,
+            };
+            let known = known_threads(&index, &asked);
             known.into_keys().collect::<Vec<_>>()
         };
         assert_eq!(known(project, None).len(), 2);
         assert_eq!(known(project, Some(&all[1..])), all[1..]);
         assert_eq!(known(ProjectId::made_at(2), Some(&all)), []);
+    }
+
+    #[test]
+    fn a_thread_of_another_project_is_only_known_in_exactly_the_same_group() {
+        let mut index = Index::default();
+        let [api, web, work] = [1, 2, 3].map(ProjectId::made_at);
+        let [first, second, third] = [1, 2, 3].map(ThreadId::made_at);
+        let all = [
+            (first, api, None),
+            (second, web, None),
+            (third, work, Some("Work")),
+        ];
+        for (thread, project, group) in all {
+            let shared = Project {
+                group: group.map(str::to_owned),
+                ..Project::default()
+            };
+            index.state.projects.insert(project, shared);
+            let its = summary(ProfileId::made_at(1));
+            let its = Listed::new(DeviceId::made_at(1), project, its);
+            index.threads.insert(thread, its);
+        }
+        let known = |project, in_its_group| {
+            let asked = ask::Threads {
+                project,
+                only: None,
+                in_its_group,
+            };
+            let known = known_threads(&index, &asked).into_keys();
+            known.collect::<Vec<_>>()
+        };
+        assert_eq!(known(api, true), [first, second]);
+        assert_eq!(known(api, false), [first]);
+        assert_eq!(known(work, true), [third]);
+        assert_eq!(known(ProjectId::made_at(9), true), []);
     }
 }

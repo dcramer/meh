@@ -26,7 +26,7 @@ use crate::{
     store::SavedToolCall,
     traced,
     words::{self, say},
-    worker::Said,
+    worker::{Said, WorkerError},
 };
 use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions};
 use meh_link::{
@@ -44,7 +44,7 @@ use meh_proto::{
     event::{EventKind, FileChange, ModelChoice, SecretRequest, Sender},
     extension::Notes,
     gist,
-    id::{DeviceId, MessageId, QuestionId, ThreadId},
+    id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
     profile::Harness,
     thread::{Does, Needs, Status, WaitsForYou, Went},
 };
@@ -247,7 +247,14 @@ impl Tools {
         let desk = self.desk()?;
         let worker = desk.worker();
         let (name, mut arguments) = as_now(name, arguments).map_err(Problem::usage)?;
-        name_threads(desk, thread, &mut arguments).await?;
+        let wanted = arguments["project"].as_str();
+        let project = match name {
+            "thread_send" | "thread_read" | "thread_search" | "thread_list" => {
+                projects::looks_in(desk, thread, wanted)?
+            }
+            _ => worker.project(thread).map_err(say)?,
+        };
+        name_threads(desk, thread, project, &mut arguments).await?;
         match name {
             "thread_start" => start(desk, thread, read(arguments)?, call_id).await,
             "project_list" => projects::list(desk, thread).await,
@@ -259,14 +266,22 @@ impl Tools {
                     message,
                     files,
                 } = read(arguments)?;
-                let listed = find(desk, thread, to).await?;
+                let listed = find(desk, thread, project, to).await?;
                 let files = desk.find_files(thread, &files).await?;
                 let shown = links(&files)?;
                 let from = Sender {
                     thread,
                     title: worker.summary(thread).map_err(say)?.title,
                 };
-                let words = Block::text(from.introduces(&message));
+                let own = worker.project(thread).map_err(say)?;
+                let words = match listed.project == own {
+                    true => from.introduces(&message),
+                    false => {
+                        let can_answer = !listed.summary.is_sandboxed;
+                        from.introduces_from(&projects::name(desk, own), can_answer, &message)
+                    }
+                };
+                let words = Block::text(words);
                 let id = Some(
                     call_id
                         .and_then(|id| id.parse().ok())
@@ -388,13 +403,17 @@ impl Tools {
                     at,
                 } = read(arguments)?;
                 let limit = limit.unwrap_or(3).clamp(1, 20);
-                let listed = find(desk, thread, which).await?;
+                let listed = find(desk, thread, project, which).await?;
                 let said = if listed.worker == desk.own() {
                     log_error(
                         "couldn't bring a thread's commits to another",
                         worker.brings_commits(which, thread).await,
                     );
-                    describe(desk, which, limit, at).await?
+                    let said = describe(desk, which, limit, at).await?;
+                    match listed.project == worker.project(thread).map_err(say)? {
+                        true => said,
+                        false => format!("{said}\n\n{}", in_another(desk, &listed)),
+                    }
                 } else {
                     let what = order::Describe {
                         thread: which,
@@ -417,9 +436,9 @@ impl Tools {
             }
             "thread_search" => {
                 let Look { words, file } = read(arguments)?;
-                search(desk, thread, words, file).await
+                search(desk, thread, project, words, file).await
             }
-            "thread_list" => list(desk, thread, arguments["scope"] == "project").await,
+            "thread_list" => list(desk, thread, project, arguments["scope"] == "project").await,
             "thread_stop" => {
                 let One { thread: which, .. } = read(arguments)?;
                 let project = worker.project(thread).map_err(say)?;
@@ -844,7 +863,12 @@ fn is_a_thread(on: &Value) -> bool {
         .is_none_or(|on| matches!(On::from(on), On::Thread(_)))
 }
 
-async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> problem::Result<()> {
+async fn name_threads(
+    desk: &Desk,
+    own: ThreadId,
+    project: ProjectId,
+    arguments: &mut Value,
+) -> problem::Result<()> {
     let Some(arguments) = arguments.as_object_mut() else {
         return Ok(());
     };
@@ -871,25 +895,34 @@ async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> prob
     if names.is_empty() {
         return Ok(());
     }
-    let known = everyone(desk, own).await?;
+    let known = everyone(desk, own, project).await?;
+    let is_own = desk.worker().project(own).map_err(say)? == project;
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
         let found = names::find(&known.all, wanted).map_err(|problem| match &known.why_not_all {
             Some(why) if problem.exit != Exit::Usage => why.clone().into(),
-            _ => without_saying_if_another_project_has_it(problem, wanted),
+            _ => without_saying_if_another_project_has_it(problem, wanted, is_own),
         });
         *value = json!(found?.id);
     }
     Ok(())
 }
 
-fn without_saying_if_another_project_has_it(problem: Problem, wanted: &str) -> Problem {
+fn without_saying_if_another_project_has_it(
+    problem: Problem,
+    wanted: &str,
+    is_own: bool,
+) -> Problem {
+    let (its, hint) = match is_own {
+        true => ("this", "thread_list, with the scope project"),
+        false => ("that", "thread_list, with the same project"),
+    };
     match problem.exit {
         Exit::Usage => problem,
         _ => Problem {
             exit: Exit::Refused,
-            text: format!("no thread in this project is called {wanted}"),
-            hint: Some("thread_list, with the scope project".to_owned()),
+            text: format!("no thread in {its} project is called {wanted}"),
+            hint: Some(hint.to_owned()),
             ..problem
         },
     }
@@ -902,8 +935,7 @@ struct Everyone {
     why_not_all: Option<Failure>,
 }
 
-async fn everyone(desk: &Desk, own: ThreadId) -> problem::Result<Everyone> {
-    let project = desk.worker().project(own).map_err(say)?;
+async fn everyone(desk: &Desk, own: ThreadId, project: ProjectId) -> problem::Result<Everyone> {
     let known = desk.project_threads(project).await.map_err(say)?;
     let why_not_all = known.why_not_all().cloned();
     let name = |state: State| state.projects.get(&project).map(|it| it.name.clone());
@@ -1016,7 +1048,32 @@ async fn offer(
 }
 
 fn nothing() -> Failure {
-    Failure::new(FailureKind::NoThread, "no such thread in this project")
+    Failure::new(
+        FailureKind::NoThread,
+        "no such thread that this one can reach",
+    )
+}
+
+fn may_be_away() -> Failure {
+    let why = "a device that may have that thread is off, or hasn't linked yet";
+    Failure::new(FailureKind::Unreachable, why)
+}
+
+fn give_it_again(
+    desk: &Desk,
+    own: ThreadId,
+    project: ProjectId,
+) -> Result<Option<String>, WorkerError> {
+    let is_own = desk.worker().project(own)? == project;
+    Ok((!is_own).then(|| {
+        let place = projects::name(desk, project);
+        format!("\nThese are in {place}. Give the same project to read or message one.")
+    }))
+}
+
+fn in_another(desk: &Desk, listed: &Listed) -> String {
+    let place = projects::name(desk, listed.project);
+    format!("It's in {place}, so its branch and files aren't in your folder.")
 }
 
 pub fn find_here(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Option<Listed>, Failure> {
@@ -1025,22 +1082,32 @@ pub fn find_here(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Option<Lis
     if !worker.can_reach(from, to) {
         return Err(nothing());
     }
-    match worker.project(to) {
-        Err(_) => Ok(None),
-        Ok(its) if its != project => Err(nothing()),
-        Ok(_) => {
-            let summary = worker.summary(to).map_err(say)?;
-            Ok(Some(desk.listed(to, project, summary)))
+    let Ok(its) = worker.project(to) else {
+        return Ok(None);
+    };
+    if its != project {
+        if worker.is_sandboxed(from).map_err(say)? {
+            return Err(nothing());
+        }
+        let state = desk.heard_state().ok_or_else(Desk::has_heard_nothing)?;
+        if !place::shares_a_group(&state, project, its) {
+            return Err(nothing());
         }
     }
+    let summary = worker.summary(to).map_err(say)?;
+    Ok(Some(desk.listed(to, its, summary)))
 }
 
-pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, Failure> {
+pub async fn find(
+    desk: &Desk,
+    from: ThreadId,
+    project: ProjectId,
+    to: ThreadId,
+) -> Result<Listed, Failure> {
     if let Some(here) = find_here(desk, from, to)? {
         return Ok(here);
     }
-    let project = desk.worker().project(from).map_err(say)?;
-    if let Some(known) = desk.known_elsewhere(project, to).await? {
+    if let Some(known) = desk.known_in_its_group(project, to).await? {
         return Ok(known.listed);
     }
     let is_there = order::Describe {
@@ -1048,17 +1115,22 @@ pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, F
         limit: 1,
         at: None,
     };
-    match desk.ask(is_there).await {
-        Err(error) if error.kind != FailureKind::NoThread => return Err(error),
-        Err(_) => return Err(nothing()),
-        Ok(_) => {}
+    if let Err(error) = desk.ask(is_there).await {
+        return Err(match error.kind {
+            FailureKind::NoThread => nothing(),
+            FailureKind::Unreachable | FailureKind::TimedOut => may_be_away(),
+            _ => error,
+        });
     }
-    let known = desk.known_elsewhere(project, to).await?;
+    let known = desk.known_in_its_group(project, to).await?;
     known.map(|known| known.listed).ok_or_else(nothing)
 }
 
 pub async fn work(desk: &Desk, own: ThreadId, thread: ThreadId, listed: &Listed) -> String {
     let computer = desk.computer(listed);
+    if desk.worker().project(own).ok() != Some(listed.project) {
+        return format!("It runs on {computer}. {}", in_another(desk, listed));
+    }
     match desk.bring(own, thread, listed).await {
         Ok(branch) => format!("It runs on {computer}. Its commits are here as {branch}."),
         Err(error) => format!("It runs on {computer}. Its commits couldn't be fetched: {error}"),
@@ -1218,7 +1290,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
             return Err(nowhere(desk, parent, &on, wanted, why).await);
         }
     };
-    let all = everyone(desk, parent).await.unwrap_or_default().all;
+    let all = everyone(desk, parent, id).await.unwrap_or_default().all;
     let own = all.iter().find(|named| named.id == thread);
     let name = own.map_or_else(|| thread.to_string(), |own| names::name(&all, own));
     let devices = &state.devices;
@@ -1351,12 +1423,14 @@ fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)
     &messages[start..(start + limit).min(messages.len())]
 }
 
-async fn list(desk: &Desk, own: ThreadId, whole_project: bool) -> Answer {
+async fn list(desk: &Desk, own: ThreadId, project: ProjectId, whole_project: bool) -> Answer {
     let Everyone {
         all,
         family,
         why_not_all,
-    } = everyone(desk, own).await?;
+    } = everyone(desk, own, project).await?;
+    let again = give_it_again(desk, own, project).map_err(say)?;
+    let whole_project = whole_project || again.is_some();
     let is_wanted = |thread: &&Named| {
         let is_in_reach = if whole_project {
             thread.id != own
@@ -1378,7 +1452,11 @@ async fn list(desk: &Desk, own: ThreadId, whole_project: bool) -> Answer {
             state(&thread.listed.status)
         )
     };
-    let known = or_none(all.iter().filter(is_wanted).map(|it| line(&it)).collect());
+    let mut known: Vec<_> = all.iter().filter(is_wanted).map(|it| line(&it)).collect();
+    if !known.is_empty() {
+        known.extend(again);
+    }
+    let known = or_none(known);
     Ok(match why_not_all {
         Some(why) => format!("{known}\n\nOnly this device's threads: {why}."),
         None => known,
@@ -1400,7 +1478,7 @@ fn page_address(text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::id::{DeviceId, ProfileId, ProjectId};
+    use meh_proto::id::{DeviceId, ProfileId};
 
     #[test]
     fn only_subthreads_that_run_or_are_about_to_count_against_the_most() {

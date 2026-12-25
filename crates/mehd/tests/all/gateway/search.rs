@@ -34,10 +34,14 @@ async fn two() -> Two {
 
 impl Two {
     async fn start(&mut self, on: DeviceId, text: &str) -> ThreadId {
+        self.start_in(self.remote.project, on, text).await
+    }
+
+    async fn start_in(&mut self, project: ProjectId, on: DeviceId, text: &str) -> ThreadId {
         let start = StartThread {
             id: ThreadId::made_at(1),
             on: Where::Computer { id: on },
-            project: self.remote.project,
+            project,
             profile: self.remote.profile,
             choice: ModelChoice {
                 model: "m".into(),
@@ -142,4 +146,134 @@ async fn an_agent_finds_what_was_tried_and_reads_around_it() {
     let found = use_tool("thread_search", json!({"words": "sqlx"})).await;
     let expected = "Nothing found.\nNot searched, as they're offline or didn't answer: gpu-01";
     assert_eq!(found.unwrap(), expected, "{there} is off");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
+    let mut two = two().await;
+    let web = ProjectId::made_at(2);
+    let name = "web".to_owned();
+    change(&two.remote.app, [Asks::Project { id: web, name }]).await;
+    let (far, near) = (two.remote.worker, two.own.own());
+    let checkout = two.remote.net.dir.repository("web");
+    checks_out(&two.remote.app, far, web, &checkout).await;
+    let is_there = |index: &Index| index.workers[&far].projects.has.contains(&web);
+    until(&mut two.news, &mut two.index, is_there).await;
+    let there = two.start_in(web, far, "sqlx there").await;
+    let here = two.start(near, "sqlx here").await;
+    let tools = Tools::new();
+    tools.connect(two.own.clone());
+    let use_tool = |name: &'static str, arguments: Value| {
+        let tools = tools.clone();
+        async move { soon(tools.run(here, name, arguments)).await }
+    };
+    let refused = |answer: Result<String, Problem>| answer.unwrap_err().text;
+    let link = format!("meh://thread/{there}");
+
+    let projects = use_tool("project_list", json!({})).await.unwrap();
+    assert!(projects.contains("\nweb ("), "{projects}");
+    for (tool, asked) in [
+        ("thread_list", json!({"scope": "project"})),
+        ("thread_search", json!({"words": "sqlx there"})),
+    ] {
+        let own = use_tool(tool, asked.clone()).await.unwrap();
+        assert!(!own.contains("On sqlx there"), "only its own: {own}");
+        let mut its = asked;
+        its["project"] = json!("Web");
+        let its = use_tool(tool, its).await.unwrap();
+        assert!(its.contains("\"On sqlx there\""), "{its}");
+        assert!(
+            its.ends_with("Give the same project to read or message one."),
+            "{its}"
+        );
+    }
+    let listed = use_tool("thread_list", json!({"project": "web"})).await;
+    let listed = listed.unwrap();
+    let name = listed.split_once(' ').unwrap().0;
+
+    let unknown = use_tool("thread_read", json!({"thread": name})).await;
+    assert!(refused(unknown).starts_with("no thread in this project is called"));
+    let by_name = json!({"thread": name, "project": "web"});
+    for asked in [by_name, json!({"thread": link})] {
+        let read = use_tool("thread_read", asked).await.unwrap();
+        assert!(read.contains("Asked: sqlx there"), "{read}");
+        let place = "It runs on gpu-01. It's in the project web, so its branch and files aren't";
+        assert!(read.contains(place), "{read}");
+    }
+    let nowhere = json!({"thread": name, "project": "app"});
+    let nowhere = refused(use_tool("thread_read", nowhere).await);
+    assert_eq!(nowhere, "no project here is called app");
+
+    let asks = json!({"thread": link, "message": "Which port?"});
+    assert_eq!(
+        use_tool("thread_send", asks.clone()).await.unwrap(),
+        "Sent."
+    );
+    let its_worker = two.remote.desk.worker();
+    let answers = format!(
+        "in the project api, not the person. To answer, use thread_send with \
+         meh://thread/{here}.\n\nWhich port?"
+    );
+    let heard = async || {
+        let events = its_worker.after(there, 0, 1000).unwrap();
+        format!("{events:?}")
+    };
+    let answers = format!("{answers:?}");
+    let answers = answers.trim_matches('"').to_owned();
+    meh_testing::until(heard, |heard| heard.contains(&answers)).await;
+    settled(its_worker).await;
+
+    tokio::spawn(two.own.clone().bring_facts_to_threads());
+    let waits = use_tool("wait", json!({"on": [link]})).await.unwrap();
+    assert!(waits.contains("Waiting for \"On sqlx there\""), "{waits}");
+    let said = async || two.own.worker().last_message(here).unwrap().unwrap();
+    let was_told = |said: &String| said.contains("You were waiting for \"On sqlx there\".");
+    let waited = meh_testing::until(said, was_told).await;
+    assert!(waited.contains("It's in the project web"), "{waited}");
+    settled(two.own.worker()).await;
+
+    checks_out(&two.remote.app, near, web, &checkout).await;
+    let is_here = |index: &Index| index.workers[&near].projects.has.contains(&web);
+    until(&mut two.news, &mut two.index, is_here).await;
+    let beside = two.start_in(web, near, "sqlx beside").await;
+    let read = json!({"thread": beside});
+    let read = use_tool("thread_read", read).await.unwrap();
+    assert!(read.contains("It's in the project web"), "{read}");
+    let (home, worker) = (two.remote.net.dir.join("again"), two.own.worker().clone());
+    std::fs::create_dir_all(&home).unwrap();
+    let echoes = two.remote.net.echoes.clone();
+    let user = home.clone();
+    let started_again = Desk::new(near, Home(home), user, worker, echoes.clone(), echoes).unwrap();
+    let unsure = mehd::tools::find_here(&started_again, here, beside).unwrap_err();
+    assert_eq!(unsure.kind, FailureKind::Unreachable, "it isn't gone");
+
+    let group = Some("Work".to_owned());
+    let of = Grouped::Project(web);
+    change(&two.remote.app, [Asks::Set(Change::Group { of, group })]).await;
+    let own = two.own.clone();
+    let has_moved = async || own.state().projects[&web].group.is_some();
+    meh_testing::until(has_moved, |has_moved| *has_moved).await;
+    let gone = mehd::tools::find_here(&two.own, here, beside).unwrap_err();
+    assert_eq!(gone.kind, FailureKind::NoThread);
+    let read = json!({"thread": link});
+    let alike = "no such thread that this one can reach";
+    for (tool, asked) in [
+        ("thread_read", &read),
+        ("thread_send", &asks),
+        ("wait", &json!({"on": [link]})),
+    ] {
+        let gone = refused(use_tool(tool, asked.clone()).await);
+        assert_eq!(gone, alike, "{tool}");
+    }
+    let hidden = refused(use_tool("thread_list", json!({"project": "web"})).await);
+    assert_eq!(hidden, "no project here is called web");
+
+    two.remote.link.abort();
+    let is_off = |index: &Index| !index.workers[&far].online;
+    until(&mut two.news, &mut two.index, is_off).await;
+    let away = refused(use_tool("thread_read", read).await);
+    assert!(
+        !away.contains("gpu-01"),
+        "never which device has it: {away}"
+    );
 }

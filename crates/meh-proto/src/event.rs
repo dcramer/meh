@@ -3,7 +3,7 @@ use crate::{
     content::Block,
     id::{
         DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SecretRequestId, SuggestionId,
-        ThreadId, WaitId,
+        THREAD_LINK, ThreadId, WaitId,
     },
     outline::Skipped,
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrId, READ_THE_REVIEWS, RESOLVE},
@@ -216,6 +216,15 @@ impl Sender {
     pub fn introduces(&self, message: &str) -> String {
         let title = &self.title;
         format!("From the thread \"{title}\", not the person:\n\n{message}")
+    }
+
+    pub fn introduces_from(&self, place: &str, can_answer: bool, message: &str) -> String {
+        let Self { thread, title } = self;
+        let answers = match can_answer {
+            true => format!(" To answer, use thread_send with {THREAD_LINK}{thread}."),
+            false => String::new(),
+        };
+        format!("From the thread \"{title}\" in {place}, not the person.{answers}\n\n{message}")
     }
 }
 

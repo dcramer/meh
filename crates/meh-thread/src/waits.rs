@@ -393,7 +393,8 @@ fn about(
     let what = &wait.text;
     let note = match needs {
         _ if is_deleted => {
-            let gone = format!("{what} can't be waited for: it was deleted.");
+            let gone =
+                format!("{what} can't be waited for: it was deleted, or moved out of reach.");
             lines.push(gone.clone());
             gone
         }

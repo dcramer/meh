@@ -938,9 +938,31 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
     all
 }
 
-pub fn is_beside(state: &State, own: ProjectId, other: ProjectId) -> bool {
+pub fn shares_a_group(state: &State, own: ProjectId, other: ProjectId) -> bool {
     let both = state.projects.get(&own).zip(state.projects.get(&other));
-    both.is_some_and(|(own, other)| own.group == other.group && !other.is_for_chats)
+    both.is_some_and(|(own, other)| own.group == other.group)
+}
+
+pub fn is_beside(state: &State, own: ProjectId, other: ProjectId) -> bool {
+    let is_for_chats = |its: &Project| its.is_for_chats;
+    shares_a_group(state, own, other) && !state.projects.get(&other).is_some_and(is_for_chats)
+}
+
+impl ProjectBeside {
+    fn of(id: ProjectId, project: &Project) -> Self {
+        Self {
+            id,
+            name: project.name.clone(),
+            repository: project.repository(),
+        }
+    }
+}
+
+pub fn all_beside(state: &State, own: ProjectId) -> Vec<ProjectBeside> {
+    let its = state.real_projects();
+    let its = its.filter(|(id, _)| is_beside(state, own, **id));
+    its.map(|(id, project)| ProjectBeside::of(*id, project))
+        .collect()
 }
 
 pub fn projects_beside(index: &Index, device: DeviceId, own: ProjectId) -> Vec<ProjectBeside> {
@@ -950,12 +972,8 @@ pub fn projects_beside(index: &Index, device: DeviceId, own: ProjectId) -> Vec<P
         let runs_here = runs(index, device, **id).is_ok() && can_start(index, device, **id).is_ok();
         is_beside(state, own, **id) && (**id == own || runs_here)
     });
-    let known = its.map(|(id, project)| ProjectBeside {
-        id: *id,
-        name: project.name.clone(),
-        repository: project.repository(),
-    });
-    known.collect()
+    its.map(|(id, project)| ProjectBeside::of(*id, project))
+        .collect()
 }
 
 pub fn profiles(index: &Index, project: ProjectId) -> BTreeMap<ProfileId, Vec<DeviceId>> {
@@ -2107,6 +2125,11 @@ mod tests {
         assert_eq!(names(&bench, chats), is(&[("api", "acme/api"), web]));
         assert_eq!(names(&bench, work), is(&[("billing", "acme/pay")]));
         assert_eq!(names(&bench, ProjectId::made_at(9)), []);
+        let state = &bench.index.state;
+        let everywhere = all_beside(state, own).into_iter().map(|its| its.name);
+        assert_eq!(everywhere.collect::<Vec<_>>(), ["api", "web", "notes"]);
+        assert!(shares_a_group(state, own, chats) && !is_beside(state, own, chats));
+        assert!(!shares_a_group(state, own, work) && !shares_a_group(state, work, own));
         bench.info(here).projects.has.insert(elsewhere);
         let all = is(&[("api", "acme/api"), web, ("notes", "")]);
         assert_eq!(names(&bench, own), all);

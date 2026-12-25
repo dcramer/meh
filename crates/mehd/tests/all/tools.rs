@@ -414,7 +414,18 @@ async fn a_thread_in_a_sandbox_only_reaches_others_in_one() {
         ("wait", json!({"on": [race_id]})),
     ] {
         let said = place.use_tool(&own, tool, arguments);
-        assert_eq!(said, "no such thread in this project", "{tool}");
+        assert_eq!(said, "no such thread that this one can reach", "{tool}");
+    }
+    for (tool, arguments) in [
+        ("project_list", json!({})),
+        ("thread_list", json!({"project": "web"})),
+        ("thread_search", json!({"project": "web", "words": "race"})),
+    ] {
+        let said = place.use_tool(&own, tool, arguments);
+        assert!(
+            said.contains("a sandbox can't reach other projects"),
+            "{said}"
+        );
     }
     let elsewhere = json!({"prompt": "Run this", "title": "Out", "on": "anywhere"});
     let said = place.use_tool(&own, "thread_start", elsewhere);
@@ -434,6 +445,16 @@ async fn a_thread_in_a_sandbox_only_reaches_others_in_one() {
     is_in_one(race_id);
     let seen = place.use_tool(&own, "thread_list", everyone);
     assert!(seen.contains("\"Race\""), "{seen}");
+    let web = ProjectId::made_at(u64::from(u32::MAX));
+    let name = "web".to_owned();
+    change(place.person(), [Asks::Project { id: web, name }]).await;
+    let set = format!("UPDATE threads SET project = '{web}' WHERE id = '{race}'");
+    let db = rusqlite::Connection::open(place.folder.join("home/.meh/threads.db")).unwrap();
+    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert_eq!(db.execute(&set, ()).unwrap(), 1);
+    let link = json!({"thread": format!("meh://thread/{race}")});
+    let said = place.use_tool(&own, "thread_read", link);
+    assert_eq!(said, "no such thread that this one can reach");
 }
 
 #[tokio::test(flavor = "multi_thread")]

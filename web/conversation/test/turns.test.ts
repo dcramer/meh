@@ -352,6 +352,9 @@ test("a message from a thread names it, without the words that tell the agent so
   const words = 'From the thread "A "good" one", not the person:\n\nIs it ready?\n\nI need it.';
   const message = only(items(you("a", words, { device: null, from })), "message");
   assert.deepEqual([message.sender, message.content[0]!.block], [from, { type: "text", text: "Is it ready?\n\nI need it." }]);
+  const elsewhere = 'From the thread "A "good" one" in the project web, not the person. To answer, use thread_send with meh://thread/t.\n\nWhich port?\n\nI need it.';
+  const its = only(items(you("a", elsewhere, { device: null, from })), "message");
+  assert.deepEqual(its.content[0]!.block, { type: "text", text: "Which port?\n\nI need it." });
   const queue = turnsOf(started, you("a", words, { device: null, from, queued: true }), { kind: "message_edited", id: "a", content: [{ type: "text", text: "Is it?\n\nYes?" }] }).queue;
   assert.deepEqual(queue[0]!.content, [{ type: "text", text: "Is it?\n\nYes?" }]);
 });

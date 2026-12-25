@@ -117,6 +117,17 @@ const THREAD: Argument = text(
 )
 .required();
 
+const ITS_PROJECT: Argument = text(
+    "project",
+    "The project it's in, by name or repository from project_list, if not yours. A link or a whole \
+     ID doesn't need it",
+);
+
+const IN_PROJECT: Argument = text(
+    "project",
+    "Look in this project instead of yours, by name or repository from project_list",
+);
+
 const FILES: Argument = argument(
     "files",
     Kind::List,
@@ -286,8 +297,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "project_list",
-        about: "List the person's projects that a thread could be offered or suggested in, with \
-                their repositories. Check it when work seems to belong somewhere else than here.",
+        about: "List the person's projects and their repositories. Check it when work seems to \
+                belong somewhere else, or to find, read or message a thread there.",
         arguments: &[],
         before: &[],
     },
@@ -309,8 +320,13 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_send",
-        about: "Send a message to a thread in this project.",
-        arguments: &[THREAD, text("message", "What to say").required(), FILES],
+        about: "Send a message to a thread, also one in another project.",
+        arguments: &[
+            THREAD,
+            text("message", "What to say").required(),
+            FILES,
+            ITS_PROJECT,
+        ],
         before: &[],
     },
     Tool {
@@ -322,8 +338,8 @@ pub const TOOLS: &[Tool] = &[
             argument(
                 "on",
                 Kind::List,
-                "Names of threads, checks, review, or a link to a GitHub run, commit or pull \
-                 request. checks are your pull request's, or else your last push's. You hear of \
+                "Names of threads or links to them, checks, review, or a link to a GitHub run, commit \
+                 or pull request. checks are your pull request's, or else your last push's. You hear of \
                  each when it's over, of a run also when it stops for an approval, and of threads \
                  once all are. Leave it out to wait for some time",
             ),
@@ -341,8 +357,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_read",
-        about: "Read a thread's state, latest messages and changed files. If it runs on another \
-                device, its commits come here as a branch.",
+        about: "Read a thread's state, latest messages and changed files, also of one in another \
+                project. If one of yours runs on another device, its commits come here as a branch.",
         arguments: &[
             THREAD,
             argument("limit", Kind::Number, "How many messages. Default 3"),
@@ -351,12 +367,13 @@ pub const TOOLS: &[Tool] = &[
                 Kind::Number,
                 "Read around this number from thread_search, not the latest",
             ),
+            ITS_PROJECT,
         ],
         before: &[],
     },
     Tool {
         name: "thread_search",
-        about: "Find what was said and done before in this project's threads, archived ones too: \
+        about: "Find what was said and done before in a project's threads, archived ones too: \
                 messages, answers, commands, files and pull requests. Newest first.",
         arguments: &[
             text(
@@ -367,17 +384,22 @@ pub const TOOLS: &[Tool] = &[
                 "file",
                 "Only threads that changed a file with this in its path. Without words, all of those",
             ),
+            IN_PROJECT,
         ],
         before: &[],
     },
     Tool {
         name: "thread_list",
-        about: "List the threads you started, or every open thread in this project.",
-        arguments: &[argument(
-            "scope",
-            Kind::OneOf(&["children", "project"]),
-            "Defaults to children, the ones you started",
-        )],
+        about: "List the threads you started, or every open thread in a project.",
+        arguments: &[
+            argument(
+                "scope",
+                Kind::OneOf(&["children", "project"]),
+                "Defaults to children, the ones you started. With another project, it's always \
+                 all of them",
+            ),
+            IN_PROJECT,
+        ],
         before: &[],
     },
     Tool {

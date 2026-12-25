@@ -158,7 +158,7 @@
     },
     {
       "name": "project_list",
-      "about": "List the person's projects that a thread could be offered or suggested in, with their repositories. Check it when work seems to belong somewhere else than here.",
+      "about": "List the person's projects and their repositories. Check it when work seems to belong somewhere else, or to find, read or message a thread there.",
       "arguments": []
     },
     {
@@ -180,7 +180,7 @@
     },
     {
       "name": "thread_send",
-      "about": "Send a message to a thread in this project.",
+      "about": "Send a message to a thread, also one in another project.",
       "arguments": [
         {
           "name": "thread",
@@ -199,6 +199,12 @@
           "kind": "string[]",
           "required": false,
           "about": "Paths of files it needs that aren't in git, such as build output. It gets the path of each, also on another device"
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "about": "The project it's in, by name or repository from project_list, if not yours. A link or a whole ID doesn't need it"
         }
       ]
     },
@@ -210,7 +216,7 @@
           "name": "on",
           "kind": "string[]",
           "required": false,
-          "about": "Names of threads, checks, review, or a link to a GitHub run, commit or pull request. checks are your pull request's, or else your last push's. You hear of each when it's over, of a run also when it stops for an approval, and of threads once all are. Leave it out to wait for some time"
+          "about": "Names of threads or links to them, checks, review, or a link to a GitHub run, commit or pull request. checks are your pull request's, or else your last push's. You hear of each when it's over, of a run also when it stops for an approval, and of threads once all are. Leave it out to wait for some time"
         },
         {
           "name": "why",
@@ -228,7 +234,7 @@
     },
     {
       "name": "thread_read",
-      "about": "Read a thread's state, latest messages and changed files. If it runs on another device, its commits come here as a branch.",
+      "about": "Read a thread's state, latest messages and changed files, also of one in another project. If one of yours runs on another device, its commits come here as a branch.",
       "arguments": [
         {
           "name": "thread",
@@ -247,12 +253,18 @@
           "kind": "integer",
           "required": false,
           "about": "Read around this number from thread_search, not the latest"
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "about": "The project it's in, by name or repository from project_list, if not yours. A link or a whole ID doesn't need it"
         }
       ]
     },
     {
       "name": "thread_search",
-      "about": "Find what was said and done before in this project's threads, archived ones too: messages, answers, commands, files and pull requests. Newest first.",
+      "about": "Find what was said and done before in a project's threads, archived ones too: messages, answers, commands, files and pull requests. Newest first.",
       "arguments": [
         {
           "name": "words",
@@ -265,22 +277,34 @@
           "kind": "string",
           "required": false,
           "about": "Only threads that changed a file with this in its path. Without words, all of those"
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "about": "Look in this project instead of yours, by name or repository from project_list"
         }
       ]
     },
     {
       "name": "thread_list",
-      "about": "List the threads you started, or every open thread in this project.",
+      "about": "List the threads you started, or every open thread in a project.",
       "arguments": [
         {
           "name": "scope",
           "kind": "enum",
           "required": false,
-          "about": "Defaults to children, the ones you started",
+          "about": "Defaults to children, the ones you started. With another project, it's always all of them",
           "values": [
             "children",
             "project"
           ]
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "about": "Look in this project instead of yours, by name or repository from project_list"
         }
       ]
     },

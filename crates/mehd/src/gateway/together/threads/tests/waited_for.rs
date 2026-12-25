@@ -235,3 +235,31 @@ async fn an_older_device_isnt_told() {
     its.is(CHILD, false, 6);
     assert_eq!(its.heard(), []);
 }
+
+#[tokio::test]
+async fn it_hears_of_one_in_another_project_as_long_as_that_is_in_its_group() {
+    let mut its = Waiting::on(Home::new());
+    let web = ProjectId::made_at(2);
+    let adds = |group: Option<&str>| Project {
+        group: group.map(str::to_owned),
+        ..Project::default()
+    };
+    let has = |its: &Waiting, group| {
+        let project = adds(group);
+        its.home.bench.edits(|state| {
+            state.projects.insert(web, project);
+        })
+    };
+    has(&its, None).unwrap();
+    let report = Report::Thread {
+        thread: thread(CHILD),
+        project: web,
+        summary: Box::new(its.child(true, 5)),
+    };
+    its.home.far.reports(&its.home.gateway, report);
+    its.begins(1, &[CHILD]);
+    let far = its.far();
+    its.is_told(1, &[(CHILD, Some((far, true)))]);
+    has(&its, Some("Work")).unwrap();
+    its.is_told(1, &[(CHILD, None)]);
+}

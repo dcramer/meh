@@ -217,9 +217,10 @@ Built-in limits stop accidental mistakes:
 - Each thread can have up to **6 subthreads running at once** by default (configurable in **Settings > Advanced > Subthreads at
   once**), nested at most **2 levels deep** (fixed: a thread can start a subthread, and that subthread can start one more level
   beneath it).
-- All thread tools stay inside the thread's own project, or inside the same group's chats when running in a
-  [chat](/docs/new-thread/#without-a-project). Only a thread you start from an offer or a suggestion can be in another project of
-  the same group.
+- A thread looks in its own project, or among the same group's chats when running in a
+  [chat](/docs/new-thread/#without-a-project), unless its agent names another project of the same group or follows a link to a
+  thread there. It can list, search, read, message and wait for threads in that project, but only you can start one there, from
+  an offer or a suggestion.
 - A thread inside a [sandbox](/docs/sandbox/) can reach only other sandboxed threads in its project and can start subthreads only
   on its own device.
 - Every thread authenticates with its own per-thread key, messages from other threads identify their sender, and no built-in tool

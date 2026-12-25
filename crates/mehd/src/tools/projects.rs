@@ -1,19 +1,46 @@
 use super::{Answer, or_none};
 use crate::{desk::Desk, problem, problem::Problem, words::say};
-use meh_link::api::ask::{self, ProjectBeside};
+use meh_link::{
+    api::ask::{self, ProjectBeside},
+    place,
+};
 use meh_proto::{
     event::OtherProject,
     id::{ProjectId, ThreadId},
 };
 
-async fn known(desk: &Desk, thread: ThreadId) -> problem::Result<(ProjectId, Vec<ProjectBeside>)> {
+fn own_that_reaches_others(desk: &Desk, thread: ThreadId) -> problem::Result<ProjectId> {
     let worker = desk.worker();
     if worker.is_sandboxed(thread).map_err(say)? {
         let why = "a thread in a sandbox can't reach other projects";
         return Err(Problem::refused(why).hint("the same without a project"));
     }
-    let own = worker.project(thread).map_err(say)?;
+    Ok(worker.project(thread).map_err(say)?)
+}
+
+async fn known(desk: &Desk, thread: ThreadId) -> problem::Result<(ProjectId, Vec<ProjectBeside>)> {
+    let own = own_that_reaches_others(desk, thread)?;
     Ok((own, desk.ask(ask::Projects { project: own }).await?))
+}
+
+fn named(wanted: Option<&str>) -> Option<&str> {
+    wanted.map(str::trim).filter(|wanted| !wanted.is_empty())
+}
+
+pub fn looks_in(desk: &Desk, thread: ThreadId, wanted: Option<&str>) -> problem::Result<ProjectId> {
+    let Some(wanted) = named(wanted) else {
+        return Ok(desk.worker().project(thread).map_err(say)?);
+    };
+    let own = own_that_reaches_others(desk, thread)?;
+    Ok(called(&place::all_beside(&desk.state(), own), wanted)?.id)
+}
+
+pub fn name(desk: &Desk, project: ProjectId) -> String {
+    match desk.state().projects.get(&project) {
+        Some(its) if its.is_for_chats => "the person's chats".to_owned(),
+        Some(its) => format!("the project {}", its.name),
+        None => "another project".to_owned(),
+    }
 }
 
 fn line(its: &ProjectBeside, own: ProjectId) -> String {
@@ -24,8 +51,18 @@ fn line(its: &ProjectBeside, own: ProjectId) -> String {
 }
 
 pub async fn list(desk: &Desk, thread: ThreadId) -> Answer {
-    let (own, all) = known(desk, thread).await?;
-    Ok(or_none(all.iter().map(|its| line(its, own)).collect()))
+    let (own, here) = known(desk, thread).await?;
+    let mut all = place::all_beside(&desk.state(), own);
+    all.retain(|its| here.iter().all(|here| here.id != its.id));
+    let elsewhere = all.iter();
+    let elsewhere = elsewhere.map(|its| {
+        format!(
+            "{}, not on this device, so no thread can be offered there",
+            line(its, own)
+        )
+    });
+    let here = here.iter().map(|its| line(its, own));
+    Ok(or_none(here.chain(elsewhere).collect()))
 }
 
 pub async fn other(
@@ -33,7 +70,7 @@ pub async fn other(
     thread: ThreadId,
     wanted: Option<&str>,
 ) -> problem::Result<Option<OtherProject>> {
-    let Some(wanted) = wanted.map(str::trim).filter(|wanted| !wanted.is_empty()) else {
+    let Some(wanted) = named(wanted) else {
         return Ok(None);
     };
     let (own, all) = known(desk, thread).await?;

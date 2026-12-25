@@ -485,7 +485,7 @@ impl Desk {
         self.0.held.lock().unwrap().has_heard_the_state
     }
 
-    fn heard_state(&self) -> Option<State> {
+    pub fn heard_state(&self) -> Option<State> {
         let held = self.0.held.lock().unwrap();
         held.has_heard_the_state.then(|| held.state.clone())
     }

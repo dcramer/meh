@@ -63,6 +63,8 @@ requests! {
             project: ProjectId,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             only: Option<BTreeSet<ThreadId>>,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            in_its_group: bool,
         } => BTreeMap<ThreadId, KnownThread>;
         Start {
             start: Box<StartThread>,

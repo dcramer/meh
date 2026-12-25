@@ -158,9 +158,10 @@ impl Desk {
         if ids.contains(&thread) {
             return Err("a thread can't wait for itself".into());
         }
+        let project = self.worker().project(thread).map_err(say)?;
         let mut titles = vec![];
         for id in &ids {
-            titles.push(find(self, thread, *id).await?.summary.title);
+            titles.push(find(self, thread, project, *id).await?.summary.title);
         }
         Ok((Awaited::Threads { threads: ids }, quoted(&titles)))
     }

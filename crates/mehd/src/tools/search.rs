@@ -1,4 +1,4 @@
-use super::{Answer, everyone};
+use super::{Answer, everyone, give_it_again};
 use crate::{
     desk::Desk,
     names, now_ms,
@@ -9,21 +9,26 @@ use meh_link::{
     api::{ask, threads::SearchThreads},
     search::By,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::id::{ProjectId, ThreadId};
 
-pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<String>) -> Answer {
+pub async fn search(
+    desk: &Desk,
+    own: ThreadId,
+    project: ProjectId,
+    words: String,
+    file: Option<String>,
+) -> Answer {
     let has_file = file.as_ref().is_some_and(|file| !file.trim().is_empty());
     if !has_file && !words.contains(char::is_alphanumeric) {
         return Err(Problem::usage("give a word or a file to look for"));
     }
-    let project = desk.worker().project(own).map_err(say)?;
     let search = SearchThreads {
         words,
         project: Some(project),
         file,
     };
     let found = desk.ask(ask::Search { search }).await?;
-    let all = everyone(desk, own).await?.all;
+    let all = everyone(desk, own, project).await?.all;
     let hits = found.hits.iter().filter(|hit| hit.thread != own);
     let mut lines: Vec<_> = hits
         .filter_map(|hit| {
@@ -40,6 +45,8 @@ pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<Stri
         .collect();
     if lines.is_empty() {
         lines.push("Nothing found.".to_owned());
+    } else {
+        lines.extend(give_it_again(desk, own, project).map_err(say)?);
     }
     let devices = desk.state().devices;
     let silent = found.no_answer.iter().filter_map(|id| devices.get(id));
