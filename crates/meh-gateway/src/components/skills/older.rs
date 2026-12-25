@@ -429,8 +429,6 @@ mod tests {
     }
 
     fn whole(served: &Value, files: &Value) -> (String, Vec<u8>) {
-        let mut listed: Vec<_> = served["resources"].as_array().unwrap().clone();
-        listed.sort_by_key(|its| its["uri"].to_string());
         let its: Served = Served::read(served.clone()).unwrap();
         let Resources::Fixed(all) = &its.resources else {
             panic!("it lists its files");

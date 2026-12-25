@@ -195,9 +195,6 @@ pub fn hold_back(gateway: &Gateway, most: Most) {
         let mut view = core.view();
         let before = std::mem::replace(&mut view.mine_mut::<State>().most, most);
         let (state, settings) = (view.mine::<State>(), &view.index().state);
-        let commands = commands::followed(settings).into_values();
-        let agents = agents::used(&view).into_iter();
-        let agents = agents.filter_map(|of| agents::followed(settings, of));
         let is_free_again = |its: &Followed| {
             let now = state.most.of(&its.program);
             now.is_none() && before.of(&its.program).is_some()
@@ -207,7 +204,7 @@ pub fn hold_back(gateway: &Gateway, most: Most) {
             let is_past = || known.iter().any(|known| its.is_past(state, Some(*known)));
             its.from.since().is_some() && (is_free_again(its) || is_past())
         };
-        let again: Vec<_> = agents.chain(commands).filter(has_to_look).collect();
+        let again: Vec<_> = all(&view).into_iter().filter(has_to_look).collect();
         let past = commands::past(settings, &state.most.commands);
         if !past.is_empty() {
             let taken_back = core.save(While::ItsTheGateway, Keep::ForSure, |step| {

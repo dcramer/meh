@@ -121,9 +121,7 @@ pub fn spent(all: &Threads, thread: ThreadId, past: &[Past], now_ms: u64) -> Vec
         goes_on |= !matches!(status.does, Does::Nothing | Does::Archived);
     }
     let begins = spans.all.iter().map(|(_, from, _)| *from);
-    let Some(from_ms) = begins.chain([thread.created_ms()]).min() else {
-        return vec![];
-    };
+    let from_ms = begins.fold(thread.created_ms(), u64::min);
     let ends = spans.all.iter().map(|(_, _, to)| *to).max();
     let to_ms = if goes_on { Some(now_ms) } else { ends };
     let mut found = to_ms.map_or_else(Vec::new, |to_ms| spans.between(from_ms, to_ms));

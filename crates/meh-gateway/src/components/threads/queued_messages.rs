@@ -492,17 +492,11 @@ fn update_by_writers(
     writers: &[DeviceId],
     mutate: impl Fn(&mut HeldMessage),
 ) -> Result<()> {
-    let index = step.index();
-    let is_theirs = |msg: &&HeldMessage| msg.writer().is_some_and(|by| writers.contains(&by));
-    let theirs = index.held_messages.iter().map(|(thread, messages)| {
-        let ids = messages.iter().filter(is_theirs).map(|msg| msg.id);
-        (*thread, ids.collect())
-    });
-    let theirs: Vec<(ThreadId, BTreeSet<MessageId>)> = theirs.collect();
-    for (thread, ids) in theirs {
+    let is_theirs = |msg: &&mut HeldMessage| msg.writer().is_some_and(|by| writers.contains(&by));
+    let threads: Vec<_> = step.index().held_messages.keys().copied().collect();
+    for thread in threads {
         update_queue(step, thread, |messages| {
-            let matching = messages.iter_mut().filter(|msg| ids.contains(&msg.id));
-            matching.for_each(&mutate);
+            messages.iter_mut().filter(is_theirs).for_each(&mutate);
             Ok(())
         })?;
     }

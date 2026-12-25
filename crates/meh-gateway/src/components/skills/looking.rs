@@ -25,13 +25,10 @@ pub(super) fn key(from: &SkillOrigin) -> JobKey {
     JobKey::new(JobKind::Skills, from.to_string())
 }
 
-fn is_signed_in(view: &View) -> bool {
-    view.index().github.is_signed_in()
-}
-
 fn of_github(view: &View) -> Vec<Job> {
+    let is_signed_in = view.index().github.is_signed_in();
     let every = Every {
-        open: Some(if is_signed_in(view) { OPEN } else { CLOSED }),
+        open: Some(if is_signed_in { OPEN } else { CLOSED }),
         closed: Some(CLOSED),
     };
     let sources = &view.mine::<State>().sources;

@@ -194,7 +194,7 @@ impl Home {
     fn updates(&self) {
         let mut core = self.gateway().core();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let due = updating::due(step.mine(), step.settings(), Version::own());
+            let due = updating::due(step.mine(), step.settings());
             due.iter()
                 .try_for_each(|offer| keeping::keep_offered(step, offer))
         })

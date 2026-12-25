@@ -103,7 +103,7 @@ fn lacking(view: &View, from: &SkillOrigin) -> Vec<Lacks> {
     let lacks = lacks.map(|its| Lacks {
         id: its.id.to_owned(),
         is: its.is.clone(),
-        mark: its.mark.to_owned(),
+        mark: source.mark.clone(),
     });
     lacks.collect()
 }
@@ -376,13 +376,11 @@ async fn approves(
             let mut has_come = false;
             let mut unread = None;
             settle(step, |all| {
-                if all.contains_key(from) {
-                    change_one(all, from, |source| {
-                        let is_unread = source.comes_by_trust(&its.id);
-                        has_come = source.has_come(&its.id, &its.is, &its.mark);
-                        unread = (has_come && is_unread).then(|| source.clone());
-                    });
-                }
+                change_one(all, from, |source| {
+                    let is_unread = source.comes_by_trust(&its.id);
+                    has_come = source.has_come(&its.id, &its.is, &its.mark);
+                    unread = (has_come && is_unread).then(|| source.clone());
+                });
             })?;
             if let Some(source) = unread {
                 let of = name(step.settings(), from, &source);
@@ -413,11 +411,9 @@ fn gives_up(
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             settle(step, |all| {
-                if all.contains_key(from) {
-                    change_one(all, from, |source| {
-                        source.cant_come(&its.id, &its.is, &its.mark, why);
-                    });
-                }
+                change_one(all, from, |source| {
+                    source.cant_come(&its.id, &its.is, &its.mark, why);
+                });
             })
         })?;
         super::follow(&mut core.view());

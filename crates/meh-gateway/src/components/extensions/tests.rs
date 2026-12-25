@@ -240,7 +240,7 @@ impl Office {
     fn is_due(&self) -> bool {
         let mut core = self.bench.gateway.core();
         let view = core.view();
-        !updating::due(view.mine(), &view.index().state, Version::own()).is_empty()
+        !updating::due(view.mine(), &view.index().state).is_empty()
     }
 }
 

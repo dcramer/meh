@@ -1,10 +1,7 @@
 use super::repository_files::{self, Listing};
-use crate::{
-    base::work::{Failed, Next, Then},
-    shared::{
-        error::Error,
-        github::{CloneError, GitHub},
-    },
+use crate::shared::{
+    error::Error,
+    github::{CloneError, GitHub},
 };
 use meh_daemon_common::{
     git_credentials::CredentialSource,
@@ -34,18 +31,6 @@ pub(super) enum Unusable {
 impl From<Error> for Unusable {
     fn from(error: Error) -> Self {
         Self::ForNow(error)
-    }
-}
-
-impl From<Unusable> for Failed {
-    fn from(unusable: Unusable) -> Self {
-        match unusable {
-            Unusable::ForNow(error) | Unusable::CantSee(error) => error.into(),
-            Unusable::HasNone(why) | Unusable::AsLongAsItsThis(why) => Self {
-                why: why.into(),
-                then: Then::Next(Next::Usual),
-            },
-        }
     }
 }
 

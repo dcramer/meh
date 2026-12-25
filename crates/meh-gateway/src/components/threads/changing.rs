@@ -221,12 +221,8 @@ pub(super) fn owes(step: &mut Step, thread: ThreadId, to: ThreadCommand) -> Resu
 
 pub fn did_change(step: &mut Step, thread: ThreadId, changed: &Changed) -> Result<()> {
     let mut all = known(step, thread);
-    let before = all.len();
     all.retain(|its| its != changed);
-    match all.len() == before {
-        true => Ok(()),
-        false => keeps(step, thread, all),
-    }
+    keeps(step, thread, all)
 }
 
 pub(super) fn isnt_unread_anymore(step: &mut Step, thread: ThreadId) -> Result<()> {

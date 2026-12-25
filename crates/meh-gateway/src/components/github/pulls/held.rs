@@ -105,10 +105,6 @@ impl Pulls {
         is_met.then(|| its.held.known.clone())
     }
 
-    pub fn is_looked_at(&self, id: &PrId) -> bool {
-        self.looks_at.contains(id)
-    }
-
     pub fn went(&mut self, worker: DeviceId) {
         self.to_tell.retain(|(its, _)| *its != worker);
     }

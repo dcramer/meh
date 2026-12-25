@@ -82,7 +82,6 @@ pub(super) enum Waits {
 pub(super) struct Wanted<'a> {
     pub id: &'a str,
     pub is: &'a Version,
-    pub mark: &'a str,
 }
 
 pub(super) fn mark(id: u64, is_private: bool, github: &GitHub) -> Option<String> {
@@ -202,11 +201,7 @@ impl Source {
             let in_use = entry.in_use.as_ref();
             let in_use = in_use.filter(|its| entry.failed.is_none() || its.mark == self.mark);
             let is = coming.or(in_use.map(|in_use| &in_use.is))?;
-            Some(Wanted {
-                id,
-                is,
-                mark: &self.mark,
-            })
+            Some(Wanted { id, is })
         })
     }
 
@@ -288,18 +283,10 @@ impl Source {
         if !self.is_trusted {
             return;
         }
-        let ids: Vec<_> = self
-            .listed
-            .iter()
-            .flat_map(|its| its.skills.keys())
-            .collect();
-        let ids: Vec<_> = ids
-            .into_iter()
-            .filter(|id| self.goes_live_itself(id))
-            .cloned()
-            .collect();
-        for id in ids {
-            let is = self.now(&id).cloned().unwrap_or_default();
+        let listed = self.listed.iter().flat_map(|its| &its.skills);
+        let comes = listed.filter(|(id, _)| self.goes_live_itself(id));
+        let comes: Vec<_> = comes.map(|(id, is)| (id.clone(), is.clone())).collect();
+        for (id, is) in comes {
             let by = By::Trust;
             let entry = self.entries.entry(id).or_default();
             entry.coming = Some(Coming { is, by });
@@ -407,9 +394,7 @@ impl Source {
     }
 
     pub fn cant_come(&mut self, id: &str, is: &Version, mark: &str, why: String) -> bool {
-        let is_wanted = self
-            .wanted()
-            .any(|its| its.id == id && its.is == is && its.mark == mark);
+        let is_wanted = self.mark == mark && self.wanted().any(|its| its.id == id && its.is == is);
         if let Some(entry) = self.entries.get_mut(id).filter(|_| is_wanted) {
             if entry.coming.take().is_none() {
                 let lost = entry.in_use.as_mut().filter(|its| its.mark == mark);
@@ -457,10 +442,6 @@ mod tests {
         source.yes("ship", "1").unwrap();
         comes(&mut source);
         source
-    }
-
-    fn version_of(source: &Source, id: &str) -> Version {
-        source.now(id).unwrap().clone()
     }
 
     fn comes(source: &mut Source) {
@@ -730,9 +711,8 @@ mod tests {
     #[test]
     fn what_another_account_cant_get_is_still_there_for_the_one_that_had_it() {
         let mut source = source();
-        let its = version_of(&source, "ship");
         source.is_now_from("danas".into());
-        assert!(source.cant_come("ship", &its, "danas", "it's private".into()));
+        assert!(source.cant_come("ship", &version("1"), "danas", "it's private".into()));
         assert_eq!(source.wanted().count(), 0);
         source.is_now_from("mine".into());
         assert_eq!(on(&source), [("ship", "1")]);

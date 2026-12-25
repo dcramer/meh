@@ -17,7 +17,7 @@ use crate::{
     shared::error::{Error, Result as Asked},
 };
 use meh_link::{
-    api::{Hidden, News, Scope, background_jobs::JobKey},
+    api::{News, Scope, background_jobs::JobKey},
     rpc::RpcError,
 };
 use meh_proto::{cached::Cached, id::DeviceId};
@@ -47,7 +47,6 @@ pub struct State {
     builds: builds::Builds,
     repositories: Option<repositories::Listed>,
     clicks: clicks::Clicks,
-    in_use: Option<Asked<Hidden>>,
     looks: u64,
     is_news_to_others: bool,
 }

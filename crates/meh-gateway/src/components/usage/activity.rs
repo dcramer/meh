@@ -1,4 +1,4 @@
-use super::{Book, Parents, capped, id, latest_parents};
+use super::{Book, Parents, capped, count, id, latest_parents};
 use crate::base::db::{self, Stored as Kept};
 use meh_link::api::{
     activity::{Activity, Amounts, Details, GetActivity, MOST_PARTS, Part, PartCounts},
@@ -145,16 +145,12 @@ pub(super) fn keep(db: &Connection, turn: &TurnUsed, facts: &Facts) -> rusqlite:
     Ok(())
 }
 
-fn number(row: &Row, at: usize) -> rusqlite::Result<u64> {
-    row.get::<_, i64>(at).map(i64::cast_unsigned)
-}
-
 fn amounts(row: &Row, at: usize) -> rusqlite::Result<Amounts> {
     Ok(Amounts {
-        work_ms: number(row, at)?,
-        tokens: number(row, at + 1)?,
-        messages: number(row, at + 2)?,
-        commits: number(row, at + 3)?,
+        work_ms: count(row, at)?,
+        tokens: count(row, at + 1)?,
+        messages: count(row, at + 2)?,
+        commits: count(row, at + 3)?,
         threads: 0,
     })
 }
@@ -264,7 +260,7 @@ impl Book {
             for (from, to) in starts.iter().zip(ends) {
                 let its = query.query_row(&only.between(from, &to)[..], |row| {
                     Ok(Amounts {
-                        threads: number(row, 4)?,
+                        threads: count(row, 4)?,
                         ..amounts(row, 0)?
                     })
                 })?;
@@ -302,24 +298,24 @@ fn details(db: &Connection, whole: &[&dyn ToSql; 6]) -> Kept<Details> {
     ))?;
     Ok(query.query_row(&whole[..], |row| {
         Ok(Details {
-            input: number(row, 0)?,
-            output: number(row, 1)?,
-            cache_read: number(row, 2)?,
-            cache_write: number(row, 3)?,
-            turns: number(row, 4)?,
-            longest_ms: number(row, 5)?,
-            steps: number(row, 6)?,
-            failed: number(row, 7)?,
-            compacted: number(row, 8)?,
-            asked: number(row, 9)?,
-            added: number(row, 10)?,
-            removed: number(row, 11)?,
-            turns_counted: number(row, 12)?,
-            turns_with_commits_counted: number(row, 13)?,
+            input: count(row, 0)?,
+            output: count(row, 1)?,
+            cache_read: count(row, 2)?,
+            cache_write: count(row, 3)?,
+            turns: count(row, 4)?,
+            longest_ms: count(row, 5)?,
+            steps: count(row, 6)?,
+            failed: count(row, 7)?,
+            compacted: count(row, 8)?,
+            asked: count(row, 9)?,
+            added: count(row, 10)?,
+            removed: count(row, 11)?,
+            turns_counted: count(row, 12)?,
+            turns_with_commits_counted: count(row, 13)?,
             cost_micros: row.get::<_, Option<i64>>(14)?.map(i64::cast_unsigned),
-            turns_blocked: number(row, 15)?,
-            turns_with_blocks_counted: number(row, 16)?,
-            priced_tokens: number(row, 17)?,
+            turns_blocked: count(row, 15)?,
+            turns_with_blocks_counted: count(row, 16)?,
+            priced_tokens: count(row, 17)?,
             subthreads: 0,
         })
     })?)

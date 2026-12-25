@@ -273,43 +273,30 @@ impl Book {
     }
 
     pub fn past_turns(&self, threads: &[ThreadId]) -> Kept<Vec<Past>> {
-        self.reads.with(|db| {
-            let mut query = db.prepare_cached(
-                "SELECT thread, began_ms, ended_ms, by_itself, rests
-                 FROM used WHERE thread IN (SELECT value FROM json_each(?1))
-                 GROUP BY thread, seq ORDER BY ended_ms",
-            )?;
-            let mut rows = query.query([db::json(&threads)])?;
-            let mut found = vec![];
-            while let Some(row) = rows.next()? {
-                let past = || {
-                    Ok(Past {
-                        thread: id(row, 0)?,
-                        ended_ms: count(row, 2)?,
-                        turn: ActiveTurn {
-                            began_ms: count(row, 1)?,
-                            by_itself: row.get(3)?,
-                            rests: db::parse(&row.get::<_, String>(4)?)?,
-                        },
-                    })
-                };
-                found.extend(db::unless_unread("used", past())?);
-            }
-            Ok(found)
-        })
+        let turns = "SELECT thread, began_ms, ended_ms, by_itself, rests
+             FROM used WHERE thread IN (SELECT value FROM json_each(?1))
+             GROUP BY thread, seq ORDER BY ended_ms";
+        type Turn = (String, i64, i64, bool, String);
+        let past = |(thread, began_ms, ended_ms, by_itself, rests): Turn| {
+            Ok(Past {
+                thread: db::id(&thread)?,
+                ended_ms: ended_ms as u64,
+                turn: ActiveTurn {
+                    began_ms: began_ms as u64,
+                    by_itself,
+                    rests: db::parse(&rests)?,
+                },
+            })
+        };
+        self.reads
+            .with(|db| db::those_read(db, "used", turns, [db::json(&threads)], past))
     }
 
     pub fn devices(&self) -> Kept<BTreeSet<DeviceId>> {
-        self.reads.with(|db| {
-            let mut query = db.prepare_cached("SELECT DISTINCT worker FROM used_from")?;
-            let mut rows = query.query([])?;
-            let mut found = BTreeSet::new();
-            while let Some(row) = rows.next()? {
-                let device: Option<DeviceId> = db::unless_unread("used_from", id(row, 0))?;
-                found.extend(device);
-            }
-            Ok(found)
-        })
+        let devices = "SELECT DISTINCT worker FROM used_from";
+        let read = |(worker,): (String,)| db::id(&worker);
+        self.reads
+            .with(|db| db::those_read(db, "used_from", devices, [], read))
     }
 
     pub fn read(&self, profile: ProfileId, readings: &[Reading]) -> Kept<()> {

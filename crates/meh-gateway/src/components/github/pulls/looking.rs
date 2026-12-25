@@ -41,10 +41,6 @@ const TOGETHER: Duration = Duration::from_secs(30);
 const AT_ONCE: Duration = Duration::from_secs(30);
 const PUT_AWAY: Duration = Duration::from_secs(60 * 60);
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
-const EVERY: Every = Every {
-    open: Some(SOON),
-    closed: Some(SLOW),
-};
 
 type HowOften = BTreeMap<PrId, Duration>;
 
@@ -202,7 +198,7 @@ pub fn plan(view: &mut View) {
         Some(at) => view.work(|work| {
             let job = Job {
                 key: key(),
-                every: EVERY,
+                every: Every::ONLY_WHEN_ASKED,
                 last_ms: None,
                 limit: LONGEST_LOOK,
                 is_shown: false,
@@ -377,30 +373,22 @@ fn takes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bench::summary;
+    use crate::components::github::tests;
     use meh_link::api::Listed;
     use meh_proto::{
-        event::{Archived, Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
-        id::{DeviceId, ProfileId, ProjectId, ThreadId},
+        event::{Archived, Awaited, Checks, PrState, PrStatus},
+        id::{DeviceId, ProjectId, ThreadId},
     };
-    use serde_json::json;
 
     fn id(number: u64) -> PrId {
         PrId::new("acme/api", number).unwrap()
     }
 
     fn with(number: u64, state: PrState) -> Summary {
-        let mut summary = summary(ProfileId::made_at(1));
-        summary.pr = Some(PullRequest {
-            node: String::new(),
-            title: String::new(),
-            number,
-            url: format!("https://github.com/acme/api/pull/{number}"),
-            state,
-            checks: Checks::None,
-            changes_requested: false,
-            status: PrStatus::of(state, Checks::None, false),
-        });
+        let mut summary = tests::with(number, None);
+        let pr = summary.pr.as_mut().unwrap();
+        pr.state = state;
+        pr.status = PrStatus::of(state, Checks::None, false);
         summary
     }
 
@@ -410,9 +398,7 @@ mod tests {
     }
 
     fn waits(mut summary: Summary, what: Awaited) -> Summary {
-        let wait = json!({"id": meh_proto::id::WaitId::made_at(1), "for": what, "text": "", "until_ms": 0});
-        let wait: Wait = serde_json::from_value(wait).unwrap();
-        summary.waits = vec![wait];
+        summary.waits = tests::with(1, Some(what)).waits;
         summary
     }
 

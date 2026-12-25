@@ -52,7 +52,9 @@ pub async fn start_project(
     };
     let on = gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
-            is_still_wanted(step, project)?;
+            if step.is_gone(project) {
+                return Err(was_removed());
+            }
             let is_there = step.settings().projects.contains_key(&project);
             let on = (!is_there).then(|| is_a_worker(step.settings(), device));
             on.transpose()
@@ -94,13 +96,6 @@ pub async fn start_project(
     Ok(is)
 }
 
-fn is_still_wanted(step: &Step, project: ProjectId) -> Result<()> {
-    match step.is_gone(project) {
-        true => Err(was_removed()),
-        false => Ok(()),
-    }
-}
-
 fn start(
     step: &mut Step,
     project: ProjectId,
@@ -112,7 +107,6 @@ fn start(
     if step.settings().projects.contains_key(&project) {
         return Ok(());
     }
-    is_still_wanted(step, project)?;
     if !step.settings().devices.contains_key(&device) {
         return Err(device_was_removed());
     }

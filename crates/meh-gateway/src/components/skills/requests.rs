@@ -124,8 +124,7 @@ fn changes(
                     state.has_answered_for_skill(from, &id);
                 }
                 Ok(())
-            })?;
-            settle(step, |_| {})
+            })
         })?;
         super::follow(&mut core.view());
         Ok(())

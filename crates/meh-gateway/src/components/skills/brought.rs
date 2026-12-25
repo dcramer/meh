@@ -19,12 +19,6 @@ pub(super) struct By {
     pub profile: ProfileId,
 }
 
-impl fmt::Display for By {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.project, self.profile)
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Of {
     by: By,
@@ -33,7 +27,7 @@ struct Of {
 
 impl fmt::Display for Of {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.by)?;
+        write!(f, "{}/{}", self.by.project, self.by.profile)?;
         self.only_on.map_or(Ok(()), |device| write!(f, "/{device}"))
     }
 }

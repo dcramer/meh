@@ -137,7 +137,7 @@ pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Cach
         if let Some(known) = pulls.that_meets(id, wanted, now_ms()) {
             return Ok(Found::There(known));
         }
-        let is_looked_at = pulls.is_looked_at(id);
+        let is_looked_at = pulls.looks_at.contains(id);
         let under_way = view.work(|work| work.joins(&looking::key()));
         if let Some(asking) = under_way.filter(|_| is_looked_at) {
             return Ok(Found::Comes(asking));

@@ -82,7 +82,7 @@ impl Checked {
     pub fn keep(self, step: &mut Step, device: DeviceId) -> Result<()> {
         if let Some(held) = self.held {
             set(step.tx(), ValueKind::Receipt, &device, Some(&held))?;
-            step.change(move |its: &mut State| its.receipts.keep(device, held));
+            step.change(move |its: &mut State| drop(its.receipts.held.insert(device, held)));
         }
         Ok(())
     }
@@ -170,10 +170,6 @@ impl Receipts {
             .collect()
     }
 
-    fn keep(&mut self, device: DeviceId, held: Held) {
-        self.held.insert(device, held);
-    }
-
     fn odd(&self, device: DeviceId, before: &Held, shown: &str) -> Option<Odd> {
         if shown == before.given || before.shown.as_deref() == Some(shown) {
             return None;
@@ -243,7 +239,7 @@ mod tests {
                 self.store
                     .set_value(ValueKind::Receipt, &self.device, Some(&held))
                     .unwrap();
-                self.receipts.keep(self.device, held);
+                self.receipts.held.insert(self.device, held);
             }
             checked
         }

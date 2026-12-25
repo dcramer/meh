@@ -36,7 +36,9 @@ pub use files::get_blob;
 pub use files::{described, enclosed};
 #[cfg(test)]
 pub use following::follow_thread;
-pub use following::{EnrichFuture, WidgetBatch, WidgetEnricher, follow_thread_with, has_news};
+pub use following::{
+    EnrichFuture, WidgetBatch, WidgetEnricher, follow, follow_thread_with, has_news,
+};
 pub use listing::{
     Left, Listing, Said, device_is, folders_are, folders_on, forget, is_listed, is_read, is_seen,
     join, left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
@@ -115,10 +117,6 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     queued_messages::replace_writer(step, old, new)?;
     answers::replace_who_answered(step, old, new)?;
     listing::replace_device(step, old, new)
-}
-
-pub fn follow(view: &mut View) {
-    following::follow(view);
 }
 
 pub fn says_whats_there(view: &mut View, device: DeviceId) {

@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-use super::State as Mine;
 use crate::{
     Gateway, Result, View,
     shared::{
@@ -32,11 +31,7 @@ pub(super) fn is_used(view: &mut View) {
             .map(Hidden)
             .ok_or_else(|| why_not(view)),
     };
-    let is_new = view.mine::<Mine>().in_use.as_ref() != Some(&token);
-    if is_new {
-        view.github().use_token(token.clone());
-        view.mine_mut::<Mine>().in_use = Some(token);
-    }
+    view.github().use_token(token);
 }
 
 fn why_not(view: &View) -> Error {

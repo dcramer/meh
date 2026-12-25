@@ -681,11 +681,8 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-fn author(value: &Value) -> String {
-    value["author"]["login"]
-        .as_str()
-        .unwrap_or("ghost")
-        .to_owned()
+fn login(who: &Value) -> String {
+    who["login"].as_str().unwrap_or("ghost").to_owned()
 }
 
 fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
@@ -705,7 +702,7 @@ fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
         let (id, body) = (text(&review["id"]), text(&review["body"]));
         Some(Review {
             id,
-            author: author(review),
+            author: login(&review["author"]),
             verdict,
             body,
         })
@@ -714,7 +711,7 @@ fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
         let resolved = thread["isResolved"] == true;
         nodes(&thread["comments"]).map(move |comment| Comment {
             id: text(&comment["id"]),
-            author: author(comment),
+            author: login(&comment["author"]),
             body: text(&comment["body"]),
             path: comment["path"].as_str().map(str::to_owned),
             line: comment["line"].as_u64(),
@@ -723,7 +720,7 @@ fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
     });
     let on_the_whole = nodes(&pr["comments"]).map(|comment| Comment {
         id: text(&comment["id"]),
-        author: author(comment),
+        author: login(&comment["author"]),
         body: text(&comment["body"]),
         path: None,
         line: None,
@@ -763,7 +760,6 @@ fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
 }
 
 fn merging(pr: &Value) -> Merging {
-    let login = |who: &Value| who["login"].as_str().unwrap_or("ghost").to_owned();
     let set = &pr["autoMergeRequest"];
     let entry = &pr["mergeQueueEntry"];
     let last = nodes(&pr["timelineItems"]).last();
