@@ -679,7 +679,7 @@ async fn a_turn_that_runs_is_still_here_when_the_app_starts_again_without_a_gate
     let thread = threads.thread("a", |_| {});
     let mut bench = bench(threads);
     let local = LocalStore::open(&folder);
-    bench.page.copies = ThreadCache::on(&local);
+    bench.page.serves.copies = ThreadCache::on(&local);
     bench.ready();
     bench.lists(thread, |summary| {
         summary.patch("running", true);
@@ -717,9 +717,17 @@ async fn an_open_thread_is_saved_again_once_its_own_gateway_lets_the_device_back
     bench.ready();
     bench.lists(thread, |summary| summary.seq = 5);
     bench.shows(thread, vec![skips(1, 5)]);
-    let kept = |bench: &Bench| bench.page.copies.open(thread).0.map(|copy| copy.seq());
+    let kept = |bench: &Bench| {
+        bench
+            .page
+            .serves
+            .copies
+            .open(thread)
+            .0
+            .map(|copy| copy.seq())
+    };
     assert_eq!(kept(&bench), Some(5));
-    bench.page.copies.is_cleared();
+    bench.page.serves.copies.is_cleared();
     assert_eq!(kept(&bench), None);
 
     let own = bench.board.link.take();
@@ -824,7 +832,7 @@ async fn a_large_cached_thread_loads_only_its_tail_and_pages_older_from_local_th
     let summary = bench.board.index.threads[&thread].summary.clone();
     let mut cached = Copy::starting(summary);
     cached.events = cached_events;
-    bench.page.copies.saves(thread).closes(Some(cached));
+    bench.page.serves.copies.saves(thread).closes(Some(cached));
     bench.ready();
     bench.page.open(&bench.board, thread, None);
 
@@ -908,7 +916,7 @@ async fn event_at_need_older_until_stale_older_and_find_across_reload() {
     let summary = bench.board.index.threads[&thread].summary.clone();
     let mut cached = Copy::starting(summary);
     cached.events = cached_events;
-    bench.page.copies.saves(thread).closes(Some(cached));
+    bench.page.serves.copies.saves(thread).closes(Some(cached));
     bench.ready();
 
     bench.page.open(&bench.board, thread, None);
@@ -1002,7 +1010,7 @@ async fn need_turn_expands_cached_raw_turn_locally_and_offline_clears_finds() {
     summary.seq = 4;
     let mut cached = Copy::starting(summary);
     cached.events = cached_events;
-    bench.page.copies.saves(thread).closes(Some(cached));
+    bench.page.serves.copies.saves(thread).closes(Some(cached));
     bench.ready();
 
     bench.page.open(&bench.board, thread, None);
@@ -1038,7 +1046,7 @@ async fn a_thread_that_was_here_is_shown_before_the_gateway_answers() {
     let summary = bench.board.index.threads[&thread].summary.clone();
     let mut copy = Copy::starting(summary);
     copy.events.push(skips(1, 1));
-    bench.page.copies.open(thread).1.closes(Some(copy));
+    bench.page.serves.copies.open(thread).1.closes(Some(copy));
     bench.ready();
     bench.page.open(&bench.board, thread, None);
     assert_eq!(bench.told("load").len(), 1);
@@ -1350,7 +1358,7 @@ async fn a_picture_of_another_thread_is_never_asked_of_the_open_one() {
         });
         served.lock().expect("an answer").take()
     };
-    assert!(matches!(answer(other), Some(Err(NotShown::NotNow(_)))));
+    assert!(matches!(answer(other), Some(Err(NotShown::NotNow))));
     assert_eq!(answer(open), None, "it's asked of its device");
 }
 
@@ -2002,7 +2010,7 @@ async fn load_append_and_older_forward_widget_metadata_to_page() {
     assert_eq!(local_older[0]["widgets"]["2"]["title"], "MEH-2");
 
     bench.page.close();
-    let (reopened, _) = bench.page.copies.open(thread);
+    let (reopened, _) = bench.page.serves.copies.open(thread);
     let reopened = reopened.unwrap();
     assert_eq!(
         reopened.widgets.get(&2).map(|w| w.title.as_str()),

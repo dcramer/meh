@@ -535,10 +535,6 @@ impl Stores {
         }
     }
 
-    fn preview(&self, key: &(ThreadId, String)) -> Option<Picture> {
-        self.previews.get(key)
-    }
-
     fn whole(&self, which: Which) -> Option<Picture> {
         let light = || self.pictures.get(&which.key());
         let original = self.original(which.original());
@@ -881,7 +877,8 @@ impl ThreadCache {
         let original = || here().or_else(|| stores.pictures.get(&key));
         let looks_the_same = |its: &Picture| Kind::of_type(&its.mime) == Kind::Picture;
         stores
-            .preview(&key)
+            .previews
+            .get(&key)
             .or_else(|| original().filter(looks_the_same))
     }
 
@@ -1449,6 +1446,23 @@ mod tests {
             stores.keeps(which, &came);
             assert_eq!(stores.original(which), is_here.then_some(came.picture));
         }
+    }
+
+    #[test]
+    fn a_picture_kept_before_pictures_had_marks_is_found_by_its_mark() {
+        let stores = Stores::of(&LocalStore::memory());
+        let (unmarked, came) = small(None);
+        stores.pictures.put(&unmarked.key(), came.picture.clone());
+        let marked = Which {
+            mark: Mark::read(&sum_of(b"small")),
+            ..unmarked
+        };
+        assert_eq!(stores.original(marked), Some(came.picture));
+        let another = Which {
+            mark: Mark::read(&sum_of(b"a large one")),
+            ..unmarked
+        };
+        assert_eq!(stores.original(another), None);
     }
 
     #[test]

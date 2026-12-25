@@ -242,7 +242,6 @@ impl Mail {
 
 struct Open {
     addresses: Addresses<FrameOf>,
-    copies: ThreadCache,
     files: LinkedFiles,
     link: Option<Link>,
     thread: Option<ThreadId>,
@@ -266,6 +265,7 @@ impl Open {
 #[derive(Clone)]
 pub struct Serves {
     open: Arc<Mutex<Open>>,
+    copies: ThreadCache,
 }
 
 pub struct Framed {
@@ -279,7 +279,7 @@ const NOT_HERE: &str = "There's no such page here";
 pub enum NotShown {
     Cleared,
     NoPreview,
-    NotNow(String),
+    NotNow,
 }
 
 impl NotShown {
@@ -287,7 +287,7 @@ impl NotShown {
         match self {
             Self::Cleared => 410,
             Self::NoPreview => 422,
-            Self::NotNow(_) => 404,
+            Self::NotNow => 404,
         }
     }
 }
@@ -302,9 +302,8 @@ impl From<ClientError> for NotShown {
             ClientError::Refused {
                 code: ErrorCode::NoPreview | ErrorCode::DeviceTooOld | ErrorCode::UnknownRequest,
                 ..
-            }
-            | ClientError::OlderGateway { .. } => Self::NoPreview,
-            error => Self::NotNow(error.to_string()),
+            } => Self::NoPreview,
+            _ => Self::NotNow,
         }
     }
 }
@@ -319,7 +318,6 @@ impl Serves {
         path: &str,
         then: impl FnOnce(Result<(String, Vec<u8>), NotShown>) + Send + 'static,
     ) {
-        let not_here = || NotShown::NotNow(NOT_HERE.into());
         if let Some(linked) = parse_url(path) {
             let asked = {
                 let mut open = self.lock();
@@ -331,7 +329,7 @@ impl Serves {
                 })
             };
             let Some((link, rx)) = asked else {
-                return then(Err(not_here()));
+                return then(Err(NotShown::NotNow));
             };
             link.spawn(async move {
                 let asked = wait_for(rx).await.map(|it| (it.mime, it.bytes));
@@ -342,7 +340,7 @@ impl Serves {
         let preview = path.strip_prefix(PREVIEW).and_then(Which::read);
         let is_preview = preview.is_some();
         let Some(which) = preview.or_else(|| file_at(path)) else {
-            return then(Err(not_here()));
+            return then(Err(NotShown::NotNow));
         };
         enum AskedMedia {
             Blob(Link, Asked<Picture>),
@@ -373,7 +371,7 @@ impl Serves {
                             _ => Err(None),
                         }
                     }
-                    ReadBlob::Missing => Err(Some(not_here())),
+                    ReadBlob::Missing => Err(Some(NotShown::NotNow)),
                 };
                 if let Some(link) = link {
                     let serves_fallback = self.clone();
@@ -383,24 +381,21 @@ impl Serves {
                             Ok(Ok(bytes)) => then(Ok(bytes)),
                             Ok(Err(Some(err))) => then(Err(err)),
                             Ok(Err(None)) | Err(_) if which.mark.is_some() => {
-                                let asked = {
-                                    let open = serves_fallback.lock();
-                                    match is_preview {
-                                        true => open.copies.preview(&fetch_link, which),
-                                        false => open.copies.whole(&fetch_link, which),
-                                    }
+                                let asked = match is_preview {
+                                    true => serves_fallback.copies.preview(&fetch_link, which),
+                                    false => serves_fallback.copies.whole(&fetch_link, which),
                                 };
                                 let asked = asked.await.map(|it| (it.mime, it.bytes));
                                 then(asked.map_err(NotShown::from));
                             }
-                            Ok(Err(None)) | Err(_) => then(Err(not_here())),
+                            Ok(Err(None)) | Err(_) => then(Err(NotShown::NotNow)),
                         }
                     });
                 } else {
                     std::thread::spawn(move || match read() {
                         Ok(bytes) => then(Ok(bytes)),
                         Err(Some(err)) => then(Err(err)),
-                        Err(None) => then(Err(not_here())),
+                        Err(None) => then(Err(NotShown::NotNow)),
                     });
                 }
                 return;
@@ -426,15 +421,15 @@ impl Serves {
             } else {
                 link.map(|link| {
                     let asked = match is_preview {
-                        true => open.copies.preview(&link, which),
-                        false => open.copies.whole(&link, which),
+                        true => self.copies.preview(&link, which),
+                        false => self.copies.whole(&link, which),
                     };
                     AskedMedia::Blob(link, asked)
                 })
             }
         };
         match asked {
-            None => then(Err(not_here())),
+            None => then(Err(NotShown::NotNow)),
             Some(AskedMedia::Blob(link, asked)) => {
                 link.spawn(async move {
                     let asked = asked.await.map(|it| (it.mime, it.bytes));
@@ -497,7 +492,7 @@ impl Serves {
                                 mark: mark.as_deref().and_then(Mark::read),
                                 is_light: false,
                             };
-                            FrameBytes::Blob(open.copies.whole(&link, which))
+                            FrameBytes::Blob(self.copies.whole(&link, which))
                         }
                     },
                 };
@@ -550,7 +545,6 @@ pub struct Conversation<V> {
     crashes: Crashes,
     page_generation: u64,
     serves: Serves,
-    copies: ThreadCache,
     shown: bool,
     waiting: Waiting,
     place: Option<Place>,
@@ -646,7 +640,6 @@ impl<V: View> Conversation<V> {
         let (comes, came) = unbounded_channel();
         let open = Open {
             addresses: Addresses::new(own.gates.clone()),
-            copies: copies.clone(),
             files: LinkedFiles::default(),
             link: None,
             thread: None,
@@ -656,6 +649,7 @@ impl<V: View> Conversation<V> {
         };
         let serves = Serves {
             open: Arc::new(Mutex::new(open)),
+            copies,
         };
         let conversation = Self {
             view,
@@ -665,7 +659,6 @@ impl<V: View> Conversation<V> {
             crashes: Crashes::default(),
             page_generation: 0,
             serves,
-            copies,
             shown: false,
             waiting: Waiting::No,
             place: None,
@@ -1199,15 +1192,13 @@ impl<V: View> Conversation<V> {
     }
 
     fn goes_by_the_list(&mut self) {
-        let Some(listed) = self.listed.take() else {
-            return;
-        };
-        self.change(|copy| {
-            if copy.summary.seq == listed.summary.seq {
-                copy.summary = listed.summary.clone();
-            }
-        });
-        self.listed = Some(listed);
+        if let Some(listed) = &self.listed {
+            self.change(|copy| {
+                if copy.summary.seq == listed.summary.seq {
+                    copy.summary = listed.summary.clone();
+                }
+            });
+        }
     }
 
     fn tell_summary(&mut self) {
@@ -1235,7 +1226,7 @@ impl<V: View> Conversation<V> {
         let listed = board.index.threads.get(&thread);
         let starting = listed.filter(|listed| is_starting(listed));
         if let Some(listed) = starting {
-            self.saves = Some(self.copies.saves(thread));
+            self.saves = Some(self.serves.copies.saves(thread));
             self.starts = true;
             let copy = Copy::starting(listed.summary.clone());
             self.serve(link, thread, Some(copy));
@@ -1248,7 +1239,7 @@ impl<V: View> Conversation<V> {
             .opening
             .as_ref()
             .map(|opening| opening.step("read copy"));
-        let (kept, saves) = self.copies.open(thread);
+        let (kept, saves) = self.serves.copies.open(thread);
         drop(reading);
         self.saves = Some(saves);
         let after = kept.as_ref().map_or(0, Copy::goes_on_from);
@@ -1576,7 +1567,7 @@ impl<V: View> Conversation<V> {
         })
         .or_else(|| {
             self.thread()
-                .and_then(|thread| self.copies.event_at(thread, seq))
+                .and_then(|thread| self.serves.copies.event_at(thread, seq))
         })
     }
 
@@ -1726,7 +1717,7 @@ impl<V: View> Conversation<V> {
         let handing_over = step("hand over");
         let here = self
             .thread()
-            .map(|thread| self.copies.pictures_here(thread))
+            .map(|thread| self.serves.copies.pictures_here(thread))
             .unwrap_or_default();
         let handed_over = {
             let open = self.lock();
@@ -2028,7 +2019,7 @@ impl<V: View> Conversation<V> {
         let gateway = |link: &Link| link.paired().gateway;
         let is_same = board.link.as_ref().map(gateway) == Some(gateway(&link));
         if is_same && self.saves.as_ref().is_some_and(Saves::are_past) {
-            self.saves = Some(self.copies.saves(thread));
+            self.saves = Some(self.serves.copies.saves(thread));
             self.saves(Saves::starts_over);
         }
     }
@@ -2137,7 +2128,7 @@ impl<V: View> Conversation<V> {
             limit: Some(OLDER_TURNS),
             widgets: true,
         };
-        let (copies, asks, mail) = (self.copies.clone(), link.clone(), self.mail());
+        let (copies, asks, mail) = (self.serves.copies.clone(), link.clone(), self.mail());
         self.brings_older = Some(link.following(|_| async move {
             let local = meh_telemetry::blocking(move || copies.older(thread, before_seq, until))
                 .await
@@ -2395,7 +2386,7 @@ impl<V: View> Conversation<V> {
                 return None;
             }
             WebviewCall::NeedTurn { seq } => {
-                let (copies, asks, mail) = (self.copies.clone(), link.clone(), self.mail());
+                let (copies, asks, mail) = (self.serves.copies.clone(), link.clone(), self.mail());
                 link.spawn(async move {
                     let local = meh_telemetry::blocking(move || copies.turn_at(thread, seq))
                         .await
@@ -2582,8 +2573,8 @@ impl<V: View> Conversation<V> {
             match linked {
                 Some(linked) => MediaFeed::File(self.lock().files.hold(link, linked, again)),
                 None => MediaFeed::Blob(match again {
-                    true => self.copies.holds_again(link, which),
-                    false => self.copies.hold(link, which),
+                    true => self.serves.copies.holds_again(link, which),
+                    false => self.serves.copies.hold(link, which),
                 }),
             }
         };
@@ -2784,12 +2775,9 @@ impl<V: View> Conversation<V> {
             listed.summary.question
         });
         let is_here = self.read(|copy| copy.summary.question).flatten();
-        let Some(question) = asked.filter(|asked| is_here == Some(*asked)) else {
+        let Some(question) = asked.filter(|it| self.is_shown() && is_here == Some(*it)) else {
             return Err("This thread is still loading. Try again in a moment".into());
         };
-        if !self.is_shown() {
-            return Err("This thread is still loading. Try again in a moment".into());
-        }
         if board.answers().is_going(question) {
             return Err("Your answer is on its way".into());
         }
@@ -2901,6 +2889,6 @@ impl<V: View> Conversation<V> {
             let rx = self.lock().files.hold(&link, linked, false);
             return Some(link.run(async move { Ok(wait_for(rx).await?.bytes) }));
         }
-        Some(blocks::bytes(whole, &self.copies, &link, thread))
+        Some(blocks::bytes(whole, &self.serves.copies, &link, thread))
     }
 }

@@ -43,8 +43,7 @@ impl InParts for GetBlob {
 
 pub struct Part {
     path: PathBuf,
-    file: Arc<File>,
-    one_at_a_time: Arc<Mutex<()>>,
+    file: Arc<Mutex<File>>,
     at: u64,
     mark: String,
 }
@@ -78,14 +77,11 @@ impl Part {
         on_disk(move || {
             let mut asked = File::options();
             let file = asked.read(true).write(true).create_new(true).open(&path)?;
-            let file = file.into();
-            let mark = String::new();
             Ok(Self {
                 path,
-                file,
-                one_at_a_time: Arc::default(),
+                file: Arc::new(Mutex::new(file)),
                 at: 0,
-                mark,
+                mark: String::new(),
             })
         })
         .await
@@ -95,13 +91,8 @@ impl Part {
         &self,
         does: impl FnOnce(&File) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
-        let turn = self.one_at_a_time.clone().lock_owned().await;
-        let file = self.file.clone();
-        on_disk(move || {
-            let _until_its_done = turn;
-            does(&file)
-        })
-        .await
+        let file = self.file.clone().lock_owned().await;
+        on_disk(move || does(&file)).await
     }
 
     pub fn so_far(&self) -> u64 {
@@ -226,7 +217,7 @@ mod tests {
         let home = meh_testing::TestDir::new();
         let mut part = Part::beside(&home.join("picture")).await.unwrap();
         part.takes(b"what it had".into()).await.unwrap();
-        let a_write_that_was_left = part.one_at_a_time.clone().lock_owned().await;
+        let a_write_that_was_left = part.file.clone().lock_owned().await;
         {
             let mut anew = pin!(part.starts_over());
             let is_waiting =

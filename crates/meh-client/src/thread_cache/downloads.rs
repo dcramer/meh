@@ -334,10 +334,9 @@ async fn asks(
 fn doesnt_know_it(why: &ClientError) -> bool {
     matches!(
         why,
-        ClientError::OlderGateway { .. }
-            | ClientError::Refused {
-                code: ErrorCode::UnknownRequest,
-                ..
-            }
+        ClientError::Refused {
+            code: ErrorCode::UnknownRequest,
+            ..
+        }
     )
 }
