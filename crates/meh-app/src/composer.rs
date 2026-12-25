@@ -931,7 +931,7 @@ impl Shell {
                 .or_else(|| self.why_no_agent_is_ready(cx)),
             _ => left
                 .as_ref()
-                .and_then(|(name, room)| limits::notice(name, room, false, now)),
+                .and_then(|(name, room)| limits::thread_notice(name, room, now)),
         };
         self.can_join = notice.is_none();
         let joined = self.can_join && self.has_a_queue(cx);

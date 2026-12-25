@@ -151,13 +151,6 @@ pub fn beside_its_name(name: &str, room: &Room, now: u64) -> String {
     }
 }
 
-pub fn above_the_message_box(name: &str, room: &Room, now: u64) -> Option<String> {
-    match room {
-        Room::Left { percent, .. } if *percent < LOW => Some(words::room(room, now)),
-        _ => limits::notice(name, room, false, now),
-    }
-}
-
 pub fn windows(limits: &Limits) -> Vec<Value> {
     let windows = limits.windows.iter().map(|window| {
         json!({
@@ -270,7 +263,7 @@ mod tests {
         let until = words::when(until_ms, NOW);
         let said = |room| {
             let menu = beside_its_name("Work", &room, NOW);
-            (menu, above_the_message_box("Work", &room, NOW))
+            (menu, limits::thread_notice("Work", &room, NOW))
         };
         assert_eq!(said(left(62.0)), ("Work, 62% left".to_owned(), None));
         assert_eq!(said(left(25.0)).1, None);

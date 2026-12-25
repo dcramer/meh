@@ -4,6 +4,7 @@ use meh_client::{
     compose,
     devices::{self, Shows},
     extensions::Pages,
+    limits,
     notifications::{self, History, Line, Security},
     now_ms,
     overview::icon_or_puzzle,
@@ -238,7 +239,7 @@ pub fn build(
             let listed_as = profiles::listed_as(&index.state, summary.profile);
             let opens = profile.filter(|_| can_open.contains(&listed_as));
             let of_profile = profile.map(|it| usage::beside_its_name(&it.name, room, now));
-            let low = opens.and_then(|it| usage::above_the_message_box(&it.name, room, now));
+            let low = opens.and_then(|it| limits::thread_notice(&it.name, room, now));
             (
                 id.to_string(),
                 json!({

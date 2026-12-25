@@ -166,6 +166,14 @@ pub fn notice(name: &str, room: &Room, others: bool, now: u64) -> Option<String>
     })
 }
 
+pub fn thread_notice(name: &str, room: &Room, now: u64) -> Option<String> {
+    match room {
+        _ if room.has_reset(now) => None,
+        Room::Left { percent, .. } if *percent < LOW => Some(words::room(room, now)),
+        _ => notice(name, room, false, now),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,5 +347,23 @@ mod tests {
             resets_at_ms: None,
         };
         assert_eq!(notice("Work", &little, true, NOW), None);
+    }
+
+    #[test]
+    fn a_thread_warns_when_its_limit_is_low_until_it_resets() {
+        let left = |percent, resets_at_ms| Room::Left {
+            percent,
+            window: "5-hour".into(),
+            as_of_ms: NOW,
+            resets_at_ms: Some(resets_at_ms),
+        };
+        let said = |room| thread_notice("Work", &room, NOW);
+        assert_eq!(said(left(LOW, NOW + HOUR)), None);
+        assert_eq!(said(left(9.0, NOW + HOUR)).unwrap(), "9% of 5-hour left");
+        assert_eq!(said(left(9.0, NOW)), None);
+        let until_ms = NOW + HOUR;
+        let out = Room::Out { until_ms };
+        assert_eq!(said(out.clone()), notice("Work", &out, false, NOW));
+        assert_eq!(said(Room::Out { until_ms: NOW }), None);
     }
 }
