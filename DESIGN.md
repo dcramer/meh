@@ -198,7 +198,8 @@ corporate. It's stiff, or it explains the plumbing:
 - **Use the word everyone uses.** Updating, checking, expired, no matches, rolled back. A fresh way to say an old thing
   reads like a bad translation.
 - **Name it before you call it “it”.** A tooltip or a toast has nothing above it to point back to.
-- **Say it once.** A spinner beside “Updating” is the whole story. Add a second sentence only for what they'd ask next.
+- **Say it once.** A spinner beside “Updating” is the whole story. A name, an icon or a lit button has said it too. Add a second
+  line only for what they'd ask next. If there's nothing, leave it out, don't reword it.
 - **Two short sentences beat a clever one.** Don't leave out so many words that it turns into a riddle.
 
 | We'd say | Not |
@@ -207,6 +208,8 @@ corporate. It's stiff, or it explains the plumbing:
 | A meta-harness, named accordingly. It turns your computers into one private cloud for coding agents. | The next-generation agent platform |
 | Nothing needs you. Meh. | You're all caught up! 🎉 |
 | Updating | Updating. This app is sending it. |
+| Live | Live. What the agent sees |
+| No changes yet | No changes yet. Files the agent edits show up here. |
 | 0.4.4 crashed, so meh rolled it back. | 0.4.4 crashed, so it went back. |
 | Its sign-in expired | Its sign-in ran out |
 | atlas is offline, and this conversation lives there. | atlas is offline, and its threads' conversations stay there. |

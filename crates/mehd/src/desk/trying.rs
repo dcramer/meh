@@ -48,6 +48,7 @@ and works once it's kept. A program runs as them, so nothing of it starts before
 beside this thread, and again each time you change it.
 - Once kept it's in every thread, also of other projects, and a page is for every project. Reading a file that isn't there throws: \
 catch that, and say what's missing with ui.nothing.
+- Leave out text that repeats a name, or says what the panel is for or that things will show up in it.
 - Call extension_try again after each change, to see what it drew or what's wrong.
 - When they like it, they click Keep it beside this thread. Then this \
 folder isn't needed. Don't commit it unless they ask you to.";
