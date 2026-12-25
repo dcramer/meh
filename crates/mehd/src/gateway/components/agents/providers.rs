@@ -56,10 +56,7 @@ use tokio::time::timeout;
 use url::Url;
 
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
-const EVERY: Every = Every {
-    open: Some(DAILY),
-    closed: Some(DAILY),
-};
+const EVERY: Every = Every::always(DAILY);
 const FRESH_MS: u64 = 10 * 60 * 1000;
 const LONGEST: Duration = Duration::from_secs(30);
 const LARGEST: usize = 8 * 1024 * 1024;
@@ -106,8 +103,7 @@ fn provider_of(settings: &Settings, id: &str) -> Result<(Provider, String)> {
 }
 
 fn guarded(view: &View) -> Result<Sender> {
-    let http = sign_ins::guarded(view);
-    http.ok_or_else(|| refused("meh can't reach the internet from here"))
+    sign_ins::guarded(view).map_err(refused)
 }
 
 fn asking(view: &View, key: KeyId) -> Result<Asking> {

@@ -89,8 +89,7 @@ fn asking(view: &View, id: ExtensionId, drawn_for: &str, at: &Url) -> Result<Ask
     is_still(settings, id, drawn_for)?;
     let value = sign_ins::token(settings, view.secrets(), Whose::Extension(id));
     let value = value.ok_or_else(|| refused("sign in again"))?;
-    let http = sign_ins::guarded(view);
-    let http = http.ok_or_else(|| refused("meh can't reach the internet from here"))?;
+    let http = sign_ins::guarded(view).map_err(refused)?;
     let word = word.to_owned();
     let token = Token { word, value };
     let keyed = http.with(at, [(AUTHORIZATION, token.header())]);

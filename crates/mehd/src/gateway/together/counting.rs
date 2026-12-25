@@ -25,10 +25,7 @@ pub fn follow(view: &mut View) {
     let is_off = view.index().state.telemetry() == Telemetry::Off;
     let job = Job {
         key: key(),
-        every: Every {
-            open: Some(HOURLY),
-            closed: Some(HOURLY),
-        },
+        every: Every::always(HOURLY),
         last_ms: None,
         limit: LONGEST,
         is_shown: false,

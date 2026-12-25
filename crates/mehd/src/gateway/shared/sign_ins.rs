@@ -64,11 +64,7 @@ const SIGNED_OUT: Kinds = Kinds {
 const STAYS_OPEN: Duration = Duration::from_secs(10 * 60);
 const LONGEST: Duration = Duration::from_secs(2 * 60);
 const AT_MOST: Duration = Duration::from_secs(4 * 60);
-const HOURLY: Option<Duration> = Some(Duration::from_secs(60 * 60));
-const EVERY: Every = Every {
-    open: HOURLY,
-    closed: HOURLY,
-};
+const EVERY: Every = Every::always(Duration::from_secs(60 * 60));
 
 type By = (Whose, DeviceId);
 type Then = fn(&mut View, &Caller, Whose);
@@ -249,8 +245,9 @@ pub fn user_id(view: &View, whose: Whose) -> Option<String> {
     session.user_id.filter(|_| is_its)
 }
 
-pub fn guarded(view: &View) -> Option<Sender> {
-    view.mine::<State>().services.guarded().cloned()
+pub fn guarded(view: &View) -> std::result::Result<Sender, &'static str> {
+    let http = view.mine::<State>().services.guarded().cloned();
+    http.ok_or("meh can't reach the internet from here")
 }
 
 pub fn may_want_one(server: &McpServer) -> bool {

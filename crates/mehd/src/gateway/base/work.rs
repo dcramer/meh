@@ -29,7 +29,6 @@ const STOPPED: &str = "the gateway stopped looking at that";
 fn most(of: Kind) -> Option<usize> {
     match of {
         Kind::Skills
-        | Kind::ConnectorSkills
         | Kind::SignIns
         | Kind::Programs
         | Kind::ProviderModels
@@ -77,6 +76,13 @@ impl Every {
         open: None,
         closed: None,
     };
+
+    pub const fn always(every: Duration) -> Self {
+        Self {
+            open: Some(every),
+            closed: Some(every),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

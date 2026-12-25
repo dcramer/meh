@@ -52,7 +52,7 @@ async fn a_stop_at_any_write_leaves_all_of_a_device_or_nothing() {
         assert!(refused >= 10, "{refused}");
         let mut named_in = home.tables_that_name(old);
         named_in.remove("audit");
-        assert_eq!(named_in, ["gone", "kept"].map(str::to_owned).into());
+        assert_eq!(named_in, ["gone".to_owned()].into());
         let core = home.gateway().core();
         assert!(
             have_some_leftover(&core.parts.agents).is_empty()

@@ -57,7 +57,6 @@ const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const LISTED_WITHIN: Duration = Duration::from_secs(10);
 const ANOTHER_SIGN_IN: &str = "somebody signed in to it again. Try again";
 const IS_OFF: &str = "it was removed";
-const NO_WAY_THERE: &str = "meh can't reach the internet from here";
 pub(super) const NOBODY_LOOKED: &str = "nobody has looked at its tools yet";
 const ANOTHER_VERSION: &str = "its connector has another version now";
 const NOT_SAID: &str = "its connector didn't say if it still has that skill";
@@ -393,7 +392,7 @@ impl<'a> Reached<'a> {
             let services = &view.mine::<State>().services;
             let key = serving.key();
             let through = match serving.source {
-                Source::Service { .. } => Some(sign_ins::guarded(&view).ok_or(NO_WAY_THERE)?),
+                Source::Service { .. } => Some(sign_ins::guarded(&view)?),
                 _ => None,
             };
             Ok(Self {

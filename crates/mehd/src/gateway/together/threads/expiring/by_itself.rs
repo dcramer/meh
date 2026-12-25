@@ -33,10 +33,7 @@ const DELETES_AT_ONCE: usize = 50;
 pub fn follow(view: &mut View) {
     let job = Job {
         key: Key::new(Kind::ExpiringThreads, ""),
-        every: Every {
-            open: Some(LOOKS_EVERY),
-            closed: Some(LOOKS_EVERY),
-        },
+        every: Every::always(LOOKS_EVERY),
         last_ms: None,
         limit: LONGEST,
         is_shown: false,

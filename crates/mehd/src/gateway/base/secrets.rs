@@ -284,8 +284,8 @@ impl<'a> StagedSecrets<'a> {
         id
     }
 
-    pub fn must_end(&mut self, id: &SecretId, value: String) -> EndingId {
-        self.ends(id.to_string(), Secret(value))
+    pub fn must_end(&mut self, id: &SecretId, value: String) {
+        self.ends(id.to_string(), Secret(value));
     }
 
     pub fn renew_to_end(&mut self, id: EndingId, value: String) {

@@ -46,7 +46,7 @@ fn keeps(step: &mut Step, whose: Whose, it: &Unsaved) -> Result<()> {
         Some(is) if is_yours => secrets.renew(&id.to_string(), is),
         Some(is) => match to_end {
             Some(ending) => secrets.renew_to_end(ending, is),
-            None => drop(secrets.must_end(&id, is)),
+            None => secrets.must_end(&id, is),
         },
         None => {}
     }

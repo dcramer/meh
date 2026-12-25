@@ -91,10 +91,7 @@ pub fn follow(view: &mut View) {
     }
     let job = Job {
         key: Key::new(Kind::ExtensionUpdates, ""),
-        every: Every {
-            open: Some(AGAIN),
-            closed: Some(AGAIN),
-        },
+        every: Every::always(AGAIN),
         last_ms: None,
         limit: LONGEST,
         is_shown: false,

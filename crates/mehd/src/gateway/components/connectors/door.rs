@@ -79,7 +79,7 @@ fn signs(view: &View, worker: DeviceId, asked: &AskThroughDoor, at: &Url) -> All
         true => format!("meh couldn't renew your sign-in to {host}. Run it again"),
         false => format!("{host} wants you to sign in to it again in meh"),
     })?;
-    let http = sign_ins::guarded(view).ok_or("meh can't reach the internet from here")?;
+    let http = sign_ins::guarded(view)?;
     let token = Token { word, value };
     Ok(Signed { http, token })
 }

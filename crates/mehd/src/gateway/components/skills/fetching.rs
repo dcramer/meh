@@ -115,17 +115,13 @@ pub(super) fn follow(view: &mut View) {
     let before = std::mem::replace(&mut view.mine_mut::<State>().lacked, lacked.clone());
     let mut wanted: BTreeSet<_> = lacked.keys().map(key).collect();
     wanted.insert(tidying());
-    let every = |time| Every {
-        open: Some(time),
-        closed: Some(time),
-    };
     let now_ms = now_ms();
     view.work(|work| {
         work.keep_only(Kind::SkillPacks, &wanted);
         for (from, lacks) in &lacked {
             let job = Job {
                 key: key(from),
-                every: every(HOURLY),
+                every: Every::always(HOURLY),
                 last_ms: Some(now_ms),
                 limit: LONGEST_LOOK,
                 is_shown: false,
@@ -137,7 +133,7 @@ pub(super) fn follow(view: &mut View) {
         }
         let tidy = Job {
             key: tidying(),
-            every: every(DAILY),
+            every: Every::always(DAILY),
             last_ms: Some(now_ms),
             limit: LONGEST_TIDY,
             is_shown: false,

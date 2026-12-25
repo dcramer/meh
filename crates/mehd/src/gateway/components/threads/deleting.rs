@@ -42,8 +42,7 @@ pub fn each_with_all_below(
 
 pub fn delete(step: &mut Step, all: &[(ThreadId, DeviceId)]) -> Result<BTreeSet<DeviceId>> {
     let mut owe_it = BTreeSet::new();
-    let its = all.iter().map(|(thread, on)| (*thread, Some(*on)));
-    starts::are_deleted(step, its)?;
+    starts::are_deleted(step, all.iter().map(|(thread, _)| *thread))?;
     for (thread, on) in all.iter().copied() {
         let copies = step.mine::<State>().listing.copies.of(thread);
         let copied_on: Vec<_> = copies.map(|its| its.worker).collect();
@@ -71,7 +70,7 @@ pub fn forget_start(
     match on {
         Some(on) => delete(step, &[(thread, on)]),
         None => {
-            starts::are_deleted(step, [(thread, None)])?;
+            starts::are_deleted(step, [thread])?;
             forget(step, thread)?;
             Ok(BTreeSet::new())
         }

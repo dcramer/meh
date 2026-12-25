@@ -21,11 +21,7 @@ use std::{
 
 const LONGEST: Duration = Duration::from_secs(2 * 60);
 const SAVES_AGAIN_AFTER: Duration = Duration::from_secs(60);
-const HOURLY: Option<Duration> = Some(Duration::from_secs(60 * 60));
-const EVERY: Every = Every {
-    open: HOURLY,
-    closed: HOURLY,
-};
+const EVERY: Every = Every::always(Duration::from_secs(60 * 60));
 
 pub(super) type All = BTreeMap<String, Unsaved>;
 
@@ -150,7 +146,7 @@ fn keeps(step: &mut Step, account: &str, Unsaved { was, is }: &Unsaved) {
     match secrets.get(&id) {
         Some(held) if held == was => secrets.renew(&id.to_string(), is.reveal().to_owned()),
         Some(_) => {}
-        None => drop(secrets.must_end(&id, is.reveal().to_owned())),
+        None => secrets.must_end(&id, is.reveal().to_owned()),
     }
 }
 

@@ -131,15 +131,12 @@ pub fn didnt_start(step: &mut Step, thread: ThreadId) -> Result<()> {
     drop_those(step, |id, its| *id == thread && !its.is_deleted)
 }
 
-pub fn are_deleted(
-    step: &mut Step,
-    all: impl IntoIterator<Item = (ThreadId, Option<DeviceId>)>,
-) -> Result<()> {
+pub fn are_deleted(step: &mut Step, all: impl IntoIterator<Item = ThreadId>) -> Result<()> {
     drop_old_ones(step)?;
     let (at_ms, is_deleted) = (step.now_ms(), true);
-    for (thread, on) in all {
+    for thread in all {
         let its = Placed {
-            on,
+            on: None,
             at_ms,
             is_deleted,
             parent: None,

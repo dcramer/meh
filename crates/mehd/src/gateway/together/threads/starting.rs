@@ -175,7 +175,7 @@ fn has_answered(core: &mut Core, placed: &Goes, passed: Passed) -> Result<Device
     };
     if is_deleted {
         let noted = core.save(While::ItMoves, Keep::ForSure, |step| {
-            threads::are_deleted(step, [(thread, Some(device))])
+            threads::are_deleted(step, [thread])
         });
         log_error("couldn't note that a thread was deleted", noted);
     }

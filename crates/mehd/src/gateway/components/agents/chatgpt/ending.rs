@@ -18,11 +18,7 @@ use std::time::Duration;
 
 const GIVES_UP_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const LONGEST: Duration = Duration::from_secs(2 * 60);
-const HOURLY: Option<Duration> = Some(Duration::from_secs(60 * 60));
-const EVERY: Every = Every {
-    open: HOURLY,
-    closed: HOURLY,
-};
+const EVERY: Every = Every::always(Duration::from_secs(60 * 60));
 
 pub(super) fn want(view: &mut View) {
     let all = view.secrets().to_end().iter();

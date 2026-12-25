@@ -16,10 +16,7 @@ const REST_MS: u64 = 1000;
 pub fn follow(view: &mut View) {
     let job = Job {
         key: Key::new(Kind::Tidying, "what's old"),
-        every: Every {
-            open: Some(HOURLY),
-            closed: Some(HOURLY),
-        },
+        every: Every::always(HOURLY),
         last_ms: None,
         limit: LONGEST,
         is_shown: false,

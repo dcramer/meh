@@ -6,7 +6,6 @@ use strum::VariantArray;
 pub enum Kind {
     Skills,
     SkillPacks,
-    ConnectorSkills,
     AgentSkills,
     SignIns,
     FinishedSignIns,
@@ -42,7 +41,6 @@ impl Kind {
         match self {
             Self::Skills => "skills",
             Self::SkillPacks => "skill_packs",
-            Self::ConnectorSkills => "connector_skills",
             Self::AgentSkills => "agent_skills",
             Self::SignIns => "sign_ins",
             Self::FinishedSignIns => "finished_sign_ins",

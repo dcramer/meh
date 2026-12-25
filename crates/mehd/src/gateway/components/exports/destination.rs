@@ -72,8 +72,9 @@ impl Sender {
         let to = goes_to.to();
         let http = match goes_to {
             GoesTo::Yours(_) => view.mine::<State>().http.clone(),
-            GoesTo::Extension { .. } => sign_ins::guarded(view)
-                .ok_or_else(|| for_now("meh can't reach the internet from here".to_owned()))?,
+            GoesTo::Extension { .. } => {
+                sign_ins::guarded(view).map_err(|why| for_now(why.to_owned()))?
+            }
         };
         let its = to
             .destination()
