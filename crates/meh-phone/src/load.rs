@@ -1,7 +1,6 @@
 use meh_client::{
     board::Board,
-    disk,
-    load::{self, ThreadLine},
+    disk, load,
     query::{LiveQuery, Shows},
     words::{bytes, clock, count},
 };
@@ -129,20 +128,6 @@ fn scale(what: Short, load: &Load) -> [String; 3] {
     }
 }
 
-fn thread_rows(lines: Vec<ThreadLine>) -> Vec<Value> {
-    lines
-        .into_iter()
-        .map(|line| {
-            json!({
-                "thread": line.thread,
-                "title": line.title,
-                "about": line.about,
-                "says": line.says,
-            })
-        })
-        .collect()
-}
-
 fn day_pane(
     index: &Index,
     report: &LoadReport,
@@ -176,7 +161,7 @@ fn day_pane(
         "steps": steps,
         "heading": load::heading(what),
         "none": load::says_none(report, what),
-        "threads": thread_rows(load::lines(index, report, what, now_ms)),
+        "threads": load::lines(index, report, what, now_ms),
     })
 }
 
@@ -202,7 +187,7 @@ fn disk_pane(index: &Index, report: &LoadReport, now_ms: u64) -> Value {
         "parts": parts,
         "heading": load::heading(Short::Disk),
         "none": load::says_none(report, Short::Disk),
-        "threads": thread_rows(load::lines(index, report, Short::Disk, now_ms)),
+        "threads": load::lines(index, report, Short::Disk, now_ms),
     })
 }
 
@@ -240,7 +225,7 @@ fn said(
             let cleaned = disk::cleaned_up(index, report, now_ms).map(|it| {
                 json!({
                     "freed": it.freed,
-                    "threads": thread_rows(it.newest),
+                    "threads": it.newest,
                 })
             });
             (

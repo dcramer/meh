@@ -71,19 +71,16 @@ pub fn found(index: &Index, typed: &str, looking: &search::Looking, now: u64) ->
         true => Pages::default(),
         false => Pages::of(index, None),
     };
-    let opens = |of| place(of, &pages).is_some();
+    let opens = |of| place(of).is_some();
     let groups = search::groups_of(index, typed, looking, &pages, now, opens);
     let groups = groups.into_iter().map(|group| {
-        let found = group
-            .found
-            .into_iter()
-            .map(|found| one_found(found, &pages));
+        let found = group.found.into_iter().map(one_found);
         json!({"name": group.name, "found": found.collect::<Vec<_>>()})
     });
     groups.collect()
 }
 
-fn place(of: sidebar::Place, pages: &Pages) -> Option<Value> {
+fn place(of: sidebar::Place) -> Option<Value> {
     use sidebar::Page;
     Some(match of {
         sidebar::Place::Thread(thread) => json!({"thread": thread}),
@@ -95,16 +92,14 @@ fn place(of: sidebar::Place, pages: &Pages) -> Option<Value> {
         }
         sidebar::Place::Profile(id) => json!({"profile": id}),
         sidebar::Place::Notifications => json!({"notifications": true}),
-        sidebar::Place::Extension(project, id) => {
-            json!({"page": pages.get(id)?.extension, "project": project})
-        }
+        sidebar::Place::Extension(project, id) => json!({"page": id, "project": project}),
         sidebar::Place::PageOfAccount(id) => json!({"page": id}),
         _ => return None,
     })
 }
 
-fn one_found(found: search::Found, pages: &Pages) -> Value {
-    let place = place(found.place, pages);
+fn one_found(found: search::Found) -> Value {
+    let place = place(found.place);
     let icon = found.icon.as_deref().map(icon_or_puzzle);
     let title = found.title;
     match found.is {
@@ -221,7 +216,6 @@ pub fn build(
                 "name": section.name,
                 "group": group,
                 "project": project,
-                "folded": section.is_folded,
                 "rows": rows,
             })
         })

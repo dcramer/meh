@@ -42,7 +42,6 @@ struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
     let name: String
     let group: String
     let project: String?
-    let folded: Bool
     let rows: [SidebarRow]
 }
 

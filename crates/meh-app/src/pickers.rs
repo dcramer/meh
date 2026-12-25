@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Place, ProjectChoice},
-    extensions, harness, limits,
+    harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
     provider_keys::no_model_is_on,
     sidebar::Page,
@@ -22,10 +22,10 @@ use meh_link::{
     place::needs_a_model,
     shared::Where,
 };
-use meh_proto::{event::ModelChoice, id::ProjectId};
+use meh_proto::{event::ModelChoice, extension::ExtensionId, id::ProjectId};
 
 impl Shell {
-    fn projects_of_a_page(&self, chosen: ProjectId, id: extensions::Id, cx: &App) -> Vec<Line> {
+    fn projects_of_a_page(&self, chosen: ProjectId, id: ExtensionId, cx: &App) -> Vec<Line> {
         let projects = compose::projects(&self.hub.read(cx).index).into_iter();
         let line = |project: ProjectChoice| Line {
             icon: Some("folder"),

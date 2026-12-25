@@ -218,7 +218,7 @@ fn elsewhere(index: &Index, place: Place, kind: &str) -> Found {
 
 fn of_a_project(index: &Index, project: ProjectId, page: &Page) -> Found {
     Found {
-        place: Place::Extension(project, page.id),
+        place: Place::Extension(project, page.extension),
         title: page.name.clone(),
         icon: Some(page.icon.clone()),
         is: Is::Elsewhere {

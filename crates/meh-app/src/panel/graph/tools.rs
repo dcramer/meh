@@ -5,9 +5,9 @@ use crate::{
     ui,
 };
 use gpui_kit::*;
-use meh_client::{extensions::Id, graph::Kind, views::place};
+use meh_client::{graph::Kind, views::place};
 use meh_link::api::views::Inside;
-use meh_proto::id::ProjectId;
+use meh_proto::{extension::ExtensionId, id::ProjectId};
 
 const EDGE: f32 = 10.;
 
@@ -105,7 +105,7 @@ impl Shell {
         })
     }
 
-    fn its_page(&self, cx: &App) -> Option<(ProjectId, Id)> {
+    fn its_page(&self, cx: &App) -> Option<(ProjectId, ExtensionId)> {
         let At::Thread(thread) = self.at else {
             return None;
         };
@@ -113,6 +113,6 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         place(index, &tool, Inside::Project)?;
         let project = index.threads.get(&thread)?.project;
-        Some((project, Id::of(&tool)))
+        Some((project, tool.parse().ok()?))
     }
 }

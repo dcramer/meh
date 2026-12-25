@@ -9,14 +9,11 @@ use crate::{
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    extensions::{Id, Pages},
+    extensions::Pages,
     query::{LiveQuery, Shows},
-    views::{Pick, places},
+    views::{Pick, place},
 };
-use meh_link::api::{
-    Index,
-    views::{Inside, LookAtPage, Looked, PageOf, Place, Saw},
-};
+use meh_link::api::views::{Inside, LookAtPage, Looked, PageOf, Saw};
 use meh_proto::{extension::ExtensionId, id::ProjectId, ui::View};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -34,7 +31,7 @@ struct Left {
 
 #[derive(Default)]
 pub struct InProjects {
-    left: BTreeMap<(ProjectId, Id), Left>,
+    left: BTreeMap<(ProjectId, ExtensionId), Left>,
     look: Option<LiveQuery<LookAtPage>>,
 }
 
@@ -43,10 +40,6 @@ impl InProjects {
         let nothing = Shows::NotYet { is_slow: false };
         self.look.as_ref().map_or(nothing, LiveQuery::now)
     }
-}
-
-fn page_of(index: &Index, id: Id) -> Option<&Place> {
-    places(index, Inside::Project).find(|its| Id::of(&its.extension) == id)
 }
 
 impl Shell {
@@ -85,7 +78,7 @@ impl Shell {
         };
         let hub = self.hub.read(cx);
         let is_there = hub.index.state.projects.contains_key(&project);
-        let its = page_of(&hub.index, id).filter(|_| is_there);
+        let its = place(&hub.index, id.as_str(), Inside::Project).filter(|_| is_there);
         let Some(its) = its else {
             return self.leaves_a_page_thats_gone(window, cx);
         };
@@ -131,7 +124,7 @@ impl Shell {
     pub fn render_in_project(
         &mut self,
         project: ProjectId,
-        id: Id,
+        id: ExtensionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {

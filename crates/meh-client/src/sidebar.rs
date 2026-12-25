@@ -1,5 +1,5 @@
 use crate::{
-    extensions, project_name,
+    project_name,
     pull_request::Together,
     subthreads,
     system::{System, device_icon},
@@ -505,7 +505,7 @@ pub enum Place {
     Skills(SourceMark),
     Device(DeviceId),
     ProjectSettings(ProjectId),
-    Extension(ProjectId, extensions::Id),
+    Extension(ProjectId, ExtensionId),
     PageOfAccount(ExtensionId),
 }
 

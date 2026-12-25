@@ -4,22 +4,9 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{extension::ExtensionId, id::ProjectId};
-use std::hash::{DefaultHasher, Hash, Hasher};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Id(u64);
-
-impl Id {
-    pub fn of(extension: &str) -> Self {
-        let mut hasher = DefaultHasher::new();
-        extension.hash(&mut hasher);
-        Self(hasher.finish())
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
-    pub id: Id,
     pub extension: ExtensionId,
     pub name: String,
     pub icon: String,
@@ -52,7 +39,6 @@ impl Pages {
         });
         let all = places(index, Inside::Project).filter_map(|its| {
             Some(Page {
-                id: Id::of(&its.extension),
                 extension: its.extension.parse().ok()?,
                 name: its.name.clone(),
                 icon: its.icon.clone(),
@@ -65,8 +51,8 @@ impl Pages {
         }
     }
 
-    pub fn get(&self, id: Id) -> Option<&Page> {
-        self.all.iter().find(|page| page.id == id)
+    pub fn get(&self, id: ExtensionId) -> Option<&Page> {
+        self.all.iter().find(|page| page.extension == id)
     }
 
     pub fn of_account(&self, id: ExtensionId) -> Option<&PageOfAccount> {
@@ -115,7 +101,7 @@ impl InSidebar {
             .map(|its| listed(its.id, Place::PageOfAccount(its.id), &its.name, &its.icon));
         let of_a_project = project.into_iter().flat_map(|project| {
             let all = pages.all.iter();
-            all.map(move |its| (its, Place::Extension(project, its.id)))
+            all.map(move |its| (its, Place::Extension(project, its.extension)))
         });
         let of_a_project =
             of_a_project.map(|(its, place)| listed(its.extension, place, &its.name, &its.icon));
@@ -264,7 +250,6 @@ mod tests {
         let (graph, errors) = ("graph".parse().unwrap(), "errors".parse().unwrap());
         let pages = |here| Pages {
             all: vec![Page {
-                id: Id::of("graph"),
                 extension: graph,
                 name: "Graph".to_owned(),
                 icon: "network".to_owned(),
@@ -281,7 +266,7 @@ mod tests {
             let all = InSidebar::new(index, &pages(here), last);
             all.all().map(|its| its.place).collect::<Vec<_>>()
         };
-        let of = |project| Place::Extension(project, Id::of("graph"));
+        let of = |project| Place::Extension(project, graph);
         assert_eq!(shown(&bench.index, Some(web), Some(api)), [of(web)]);
         assert_eq!(shown(&bench.index, None, Some(api)), [of(api)]);
         assert_eq!(shown(&bench.index, None, Some(web)), [of(web)]);

@@ -4,6 +4,7 @@ use meh_link::{
     load::{Load, LoadReport, MOMENT_MS, MOMENTS, Moment, Short, ThreadLoad, memory_size},
 };
 use meh_proto::id::{DeviceId, ThreadId};
+use serde::Serialize;
 use std::cmp::Reverse;
 
 const MEMORY_WORTH_SAYING: u64 = 100_000_000;
@@ -24,7 +25,7 @@ pub struct Step {
     pub moment: Option<Moment>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ThreadLine {
     pub thread: ThreadId,
     pub title: String,
