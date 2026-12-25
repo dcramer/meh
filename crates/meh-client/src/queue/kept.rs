@@ -1,8 +1,8 @@
 use super::Waiting;
-use meh_link::keys::replace_private;
+use meh_link::keys::{remove, replace_private};
 use serde_json::Value;
 use std::{
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender, channel},
     thread,
@@ -42,10 +42,7 @@ fn write(file: &Path, jobs: &Receiver<Job>) {
             }
         }
         let kept = match newest {
-            Some(bytes) if bytes == b"[]" => match fs::remove_file(file) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-                _ => Ok(()),
-            },
+            Some(bytes) if bytes == b"[]" => remove(file),
             Some(bytes) => replace_private(file, &bytes),
             None => Ok(()),
         };

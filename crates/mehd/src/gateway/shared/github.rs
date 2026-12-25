@@ -10,7 +10,7 @@ use meh_link::{
     shared::{GITHUB, GITHUB_IS_OFF, Whose},
 };
 use meh_proto::extension::ExtensionId;
-use reqwest::{Method, RequestBuilder, Response, StatusCode, header::HeaderMap};
+use reqwest::{RequestBuilder, Response, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -284,12 +284,9 @@ impl GitHub {
         points.map(|points| points.until_ms)
     }
 
-    pub fn rest(&self, method: Method, path: &str) -> Asks {
-        let ask = self
-            .0
-            .http
-            .client()
-            .request(method, format!("{}{path}", self.0.places.api));
+    pub fn rest(&self, path: &str) -> Asks {
+        let its = &self.0;
+        let ask = its.http.client().get(format!("{}{path}", its.places.api));
         let token = self.token();
         Asks { ask, token }
     }
@@ -428,7 +425,7 @@ mod tests {
         for is_let_in in [false, true] {
             lets_in.store(is_let_in, Ordering::Relaxed);
             let asked = github.ask("query { a }", json!({})).await;
-            let read = github.answered(github.rest(Method::GET, "/a")).await;
+            let read = github.answered(github.rest("/a")).await;
             assert_eq!((asked.is_ok(), read.is_ok()), (is_let_in, is_let_in));
             let said = (mark_of("gho-1"), is_let_in);
             assert_eq!(

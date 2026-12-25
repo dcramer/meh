@@ -4,6 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use meh_link::keys::remove;
+
 const ONLY_YOU: u32 = 0o600;
 const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
 
@@ -16,13 +18,6 @@ fn make(file: &Path) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true).mode(ONLY_YOU);
     options.open(file).map(drop)
-}
-
-pub fn remove(file: &Path) -> io::Result<()> {
-    match fs::remove_file(file) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
 }
 
 pub fn remove_or_report(file: &Path) {

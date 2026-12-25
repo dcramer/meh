@@ -1,3 +1,4 @@
+use meh_link::keys::remove;
 use std::{
     fs::{File, TryLockError},
     io,
@@ -27,10 +28,7 @@ impl Door {
             Err(TryLockError::Error(error)) => return Err(error),
         }
         let socket = socket(folder);
-        match std::fs::remove_file(&socket) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
+        remove(&socket)?;
         Ok(Some(Self {
             listener: UnixListener::bind(socket)?,
             _lock: lock,

@@ -31,4 +31,3 @@ rustix.workspace = true
 
 [dev-dependencies]
 meh-testing.workspace = true
-mehd = { path = "../mehd" }

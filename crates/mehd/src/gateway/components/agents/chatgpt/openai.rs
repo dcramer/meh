@@ -1,5 +1,7 @@
 use crate::{
-    gateway::shared::signing_in::comes_back_to_this_device, internet::at_most, now_ms,
+    gateway::shared::signing_in::{comes_back_to_this_device, form},
+    internet::at_most,
+    now_ms,
     random_token::random_token,
 };
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
@@ -155,11 +157,6 @@ impl PartialEq for OpenAi {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
-}
-
-fn form(fields: &[(&str, &str)]) -> String {
-    let mut all = url::form_urlencoded::Serializer::new(String::new());
-    all.extend_pairs(fields).finish()
 }
 
 impl OpenAi {

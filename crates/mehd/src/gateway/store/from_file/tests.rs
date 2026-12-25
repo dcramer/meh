@@ -11,7 +11,6 @@ use super::{
 };
 use crate::{
     home::Home,
-    migrate,
     update::rollback::{self, Trial},
 };
 use meh_link::{
@@ -241,11 +240,7 @@ fn each_stop() -> Vec<(&'static str, House)> {
     stop("between the steps");
     step(&tx).unwrap();
     for later in &STEPS[WITH_IT..] {
-        match later {
-            migrate::Step::Sql(sql) => tx.execute_batch(sql).unwrap(),
-            migrate::Step::Saves(_) => {}
-            migrate::Step::Code(_, step) | migrate::Step::Rewrite(_, step) => step(&tx).unwrap(),
-        }
+        later.take(&tx).unwrap();
     }
     tx.pragma_update(None, "user_version", STEPS.len() as i64)
         .unwrap();

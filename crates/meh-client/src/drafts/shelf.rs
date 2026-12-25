@@ -1,6 +1,9 @@
 use super::{Attached, Brings, Draft, Kept, Of};
 use crate::attached;
-use meh_link::{build::hex, keys::write_private};
+use meh_link::{
+    build::hex,
+    keys::{self, write_private},
+};
 use meh_proto::id::FileId;
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -63,11 +66,8 @@ fn make(folder: &Path) -> io::Result<()> {
 }
 
 fn delete(file: &Path) {
-    match fs::remove_file(file) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            tracing::warn!("exception.message" = %error, "couldn't delete a draft");
-        }
-        _ => {}
+    if let Err(error) = keys::remove(file) {
+        tracing::warn!("exception.message" = %error, "couldn't delete a draft");
     }
 }
 

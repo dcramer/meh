@@ -1,4 +1,7 @@
-use crate::shared::{Diagnostics, State};
+use crate::{
+    keys::remove,
+    shared::{Diagnostics, State},
+};
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,10 +34,7 @@ pub fn resume(home: &Path) {
 
 pub fn forget(home: &Path) -> io::Result<()> {
     Diagnostics::default().apply(None);
-    match std::fs::remove_file(file(home)) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
+    remove(&file(home))
 }
 
 pub fn save(home: &Path, state: &State) -> io::Result<()> {

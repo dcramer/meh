@@ -316,6 +316,20 @@ fn a_mock_deletes_the_file_it_was_brought_once_its_gone() {
 }
 
 #[test]
+fn a_folder_that_took_the_place_of_a_file_is_never_deleted() {
+    let home = Folder::new();
+    let brought = home.join("picked");
+    fs::write(&brought, b"1").unwrap();
+    let brings = Brings::File(brought.clone());
+    let file = Drafts::memory().keeper().keep("picked", brings, NOW);
+    fs::remove_file(&brought).unwrap();
+    fs::create_dir(&brought).unwrap();
+    fs::write(brought.join("theirs.txt"), b"2").unwrap();
+    drop(file.unwrap());
+    assert!(brought.join("theirs.txt").exists());
+}
+
+#[test]
 fn a_crash_halfway_through_sending_doubles_nothing() {
     for is_kept in [true, false] {
         let home = Folder::new();

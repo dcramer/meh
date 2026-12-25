@@ -4,6 +4,7 @@ use meh_link::{
     api::updates::{GetBuildPart, GetBuildsToJoin},
     build::{Build, PART, sum_of},
     client::ClientError,
+    keys::remove,
     release::{Feed, Keys, ReleaseError, Version},
 };
 use std::{
@@ -262,10 +263,7 @@ impl OfGateway {
             error,
         };
         std::fs::create_dir_all(self.folder.join(&carried.build.sum)).map_err(failed)?;
-        match std::fs::remove_file(&carried.path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(failed(error)),
-            _ => {}
-        }
+        remove(&carried.path).map_err(failed)?;
         let (gateway, wanted) = (self.clone(), carried.clone());
         let mut coming = JoinSet::new();
         coming.spawn(async move {

@@ -132,17 +132,7 @@ pub enum Known {
 }
 
 pub fn new_uuid() -> String {
-    let bits =
-        rand::random::<u128>() & !(0xF000 << 64 | 0xC000 << 48) | 0x4000 << 64 | 0x8000 << 48;
-    let hex = format!("{bits:032x}");
-    [
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..],
-    ]
-    .join("-")
+    meh_telemetry::Uuid::new_v4().to_string()
 }
 
 pub fn retrying(company: &str, status: Option<u64>) -> String {

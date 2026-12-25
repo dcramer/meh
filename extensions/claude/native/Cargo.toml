@@ -11,7 +11,6 @@ workspace = true
 
 [dependencies]
 meh-harness.workspace = true
-meh-link.workspace = true
 meh-proto.workspace = true
 axum.workspace = true
 reqwest.workspace = true

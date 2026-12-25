@@ -1,4 +1,5 @@
 use crate::{
+    keys::remove,
     pretend,
     set::{LARGEST_LIST, Set},
 };
@@ -17,8 +18,7 @@ use url::Url;
 
 pub use crate::set::Keys;
 pub use meh_version::{
-    BuildNumber, Channel, VERSION, Version, cant_run_here, name, name_and_commit, title,
-    title_and_build,
+    BuildNumber, Channel, VERSION, Version, cant_run_here, name, name_and_commit, title_and_build,
 };
 
 const RELEASES: &str = "https://meh.tools/releases";
@@ -206,10 +206,7 @@ async fn download_with(
     to: &Path,
 ) -> Result<(), FetchError> {
     let mut response = get(http, url).await.map_err(failed(url))?;
-    match std::fs::remove_file(to) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-        _ => {}
-    }
+    remove(to)?;
     let mut file = std::fs::File::create_new(to)?;
     let begun = Begun(Some(to.to_owned()));
     let mut left = most;

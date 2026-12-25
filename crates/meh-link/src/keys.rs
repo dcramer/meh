@@ -140,10 +140,8 @@ impl DeviceKey {
     }
 
     pub fn renew(path: &Path) -> io::Result<Self> {
-        match fs::remove_file(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Self::load_or_create(path),
-        }
+        remove(path)?;
+        Self::load_or_create(path)
     }
 
     pub fn replace(&self, path: &Path) -> io::Result<Self> {
@@ -164,12 +162,16 @@ impl DeviceKey {
     }
 }
 
+pub fn remove(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let new = path.with_extension("new");
-    match fs::remove_file(&new) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
+    remove(&new)?;
     let replaced = write_private(&new, bytes).and_then(|()| fs::rename(&new, path));
     if replaced.is_err() {
         let _ = fs::remove_file(&new);

@@ -34,7 +34,7 @@ impl Step {
         }
     }
 
-    fn take(&self, tx: &Transaction) -> Result<(), Failure> {
+    pub fn take(&self, tx: &Transaction) -> Result<(), Failure> {
         match self {
             Self::Sql(sql) => tx.execute_batch(sql)?,
             Self::Code(_, does) | Self::Rewrite(_, does) => does(tx)?,

@@ -1,5 +1,5 @@
 use super::Unsent;
-use meh_link::keys::replace_private;
+use meh_link::keys::{remove, replace_private};
 use meh_proto::id::MessageId;
 use std::{
     collections::BTreeSet,
@@ -19,11 +19,8 @@ fn is_past(file: &Path, how_long: Duration) -> bool {
 }
 
 fn forget(file: &Path) {
-    match fs::remove_file(file) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            tracing::warn!("exception.message" = %error, "couldn't delete an unsent message");
-        }
-        _ => {}
+    if let Err(error) = remove(file) {
+        tracing::warn!("exception.message" = %error, "couldn't delete an unsent message");
     }
 }
 

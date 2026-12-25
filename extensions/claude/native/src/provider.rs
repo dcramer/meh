@@ -1,5 +1,4 @@
-use meh_harness::{SignInSpec, processes::Environment};
-use meh_link::api::agents::EVERY_DEVICE_TAKES;
+use meh_harness::{SignInSpec, models::chosen, processes::Environment};
 use meh_proto::extension::version_in;
 use std::{cmp::Reverse, collections::BTreeSet};
 
@@ -12,8 +11,7 @@ pub fn variables(sign_in: &SignInSpec, picked: Option<&str>) -> Option<Environme
     let its = sign_in.provider.as_ref()?;
     let newest = SMALLEST_FIRST.map(|family| (family, newest_of(family, &its.models)));
     let smallest = newest.iter().find_map(|(_, model)| *model);
-    let picked = picked.filter(|id| !id.trim().is_empty() && *id != EVERY_DEVICE_TAKES);
-    let otherwise = picked.or(smallest);
+    let otherwise = picked.and_then(chosen).or(smallest);
     let models = newest.into_iter().filter_map(|(family, model)| {
         let name = format!("ANTHROPIC_DEFAULT_{}_MODEL", family.to_uppercase());
         Some((name, model.or(otherwise)?.to_owned()))

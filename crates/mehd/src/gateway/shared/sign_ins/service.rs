@@ -3,7 +3,7 @@ use super::{
     place::Place,
 };
 use crate::{
-    gateway::shared::signing_in::comes_back_to_this_device,
+    gateway::shared::signing_in::{comes_back_to_this_device, form},
     internet::{Internet, at_most},
     mcp::Token,
     now_ms,
@@ -1012,11 +1012,6 @@ async fn post(
 
 async fn read<T: DeserializeOwned>(reply: reqwest::Response) -> Option<T> {
     serde_json::from_slice(&at_most(LARGEST, reply).await?).ok()
-}
-
-fn form(fields: &[(&str, &str)]) -> String {
-    let mut all = url::form_urlencoded::Serializer::new(String::new());
-    all.extend_pairs(fields).finish()
 }
 
 fn about_meh(redirects: &[&str]) -> Value {

@@ -13,7 +13,6 @@ use crate::{
 };
 use meh_link::api::github::GitHub as SignedIn;
 use meh_proto::skills::repository_of;
-use reqwest::Method;
 use serde_json::Value;
 use std::{collections::BTreeMap, io, io::Write, path::Path, time::Duration};
 use tokio::time::timeout;
@@ -82,7 +81,7 @@ pub(super) async fn head(github: &GitHub, repository: &str) -> Result<Head> {
         return Err(Trouble::Refused("that isn't a GitHub repository".into()));
     }
     let unreachable = |_| Trouble::Unreachable("GitHub");
-    let ask = github.rest(Method::GET, &format!("/repos/{repository}"));
+    let ask = github.rest(&format!("/repos/{repository}"));
     let said = github.answered(ask.header("accept", JSON)).await?;
     let said = said.bytes().await.map_err(unreachable)?;
     let said: Value = serde_json::from_slice(&said).map_err(|_| Trouble::Unreachable("GitHub"))?;
@@ -90,7 +89,7 @@ pub(super) async fn head(github: &GitHub, repository: &str) -> Result<Head> {
     let branch = said["default_branch"].as_str().unwrap_or("HEAD");
     let branch: String = url::form_urlencoded::byte_serialize(branch.as_bytes()).collect();
     let path = format!("/repos/{repository}/commits/{branch}");
-    let ask = github.rest(Method::GET, &path);
+    let ask = github.rest(&path);
     let commit = github
         .answered(ask.header("accept", ONLY_THE_COMMIT))
         .await?;
@@ -154,7 +153,7 @@ async fn download(
     to: &Coming,
 ) -> std::result::Result<(), Unusable> {
     let path = format!("/repos/{repository}/tarball/{commit}");
-    let ask = github.rest(Method::GET, &path).timeout(LONGEST_LOOK);
+    let ask = github.rest(&path).timeout(LONGEST_LOOK);
     let coming = github.answered(ask.header("accept", JSON)).await;
     let mut coming = coming.map_err(|why| match why {
         Trouble::NotFound(_) => Unusable::CantSee(why),

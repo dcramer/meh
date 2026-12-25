@@ -884,17 +884,6 @@ mod tests {
         assert!(paid_by_another(KEY).len() < SHOWN_AS_WORDS);
     }
 
-    #[test]
-    fn session_ids_are_valid_uuids() {
-        for _ in 0..100 {
-            let id = new_uuid();
-            let parts: Vec<_> = id.split('-').map(str::len).collect();
-            assert_eq!(parts, [8, 4, 4, 4, 12]);
-            assert_eq!(&id[14..15], "4");
-            assert!("89ab".contains(&id[19..20]), "{id}");
-        }
-    }
-
     mod stories;
 
     struct Told(mpsc::UnboundedSender<String>);

@@ -12,7 +12,6 @@ use meh_proto::{
     remote::Repository,
     watched::{Built, Ended, Watched},
 };
-use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -661,7 +660,7 @@ fn failed_job(job: &Value) -> Check {
 }
 
 async fn read_json(github: &GitHub, path: &str) -> Result<Value> {
-    let reply = github.answered(github.rest(Method::GET, path)).await?;
+    let reply = github.answered(github.rest(path)).await?;
     let bytes = reply.bytes().await;
     let bytes = bytes.map_err(|_| Trouble::Unreachable("GitHub"))?;
     serde_json::from_slice(&bytes).map_err(|_| Trouble::Unreachable("GitHub"))

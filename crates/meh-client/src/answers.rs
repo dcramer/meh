@@ -5,7 +5,7 @@ use crate::{
 use meh_link::{
     api::{Index, threads::AnswerQuestion},
     client::ClientError,
-    keys::replace_private,
+    keys::{remove, replace_private},
 };
 use meh_proto::id::{DeviceId, QuestionId, ThreadId};
 use serde::{Deserialize, Serialize};
@@ -300,10 +300,7 @@ impl Answers {
         let its = self.all.iter();
         let its: Vec<_> = its.filter(|answer| answer.now != Now::Arrived).collect();
         let kept = if its.is_empty() {
-            match fs::remove_file(file) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-                _ => Ok(()),
-            }
+            remove(file)
         } else {
             let bytes = serde_json::to_vec(&its).map_err(std::io::Error::other);
             bytes.and_then(|bytes| replace_private(file, &bytes))

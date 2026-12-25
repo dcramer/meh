@@ -1051,7 +1051,7 @@ impl<'de> Deserialize<'de> for MadeProject {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LooseFiles {
     pub count: usize,
     pub bytes: u64,

@@ -111,7 +111,7 @@ pub async fn loose_files(
     ]);
     git.env("LC_ALL", "C").env("GIT_OPTIONAL_LOCKS", "0");
     let Some(listed) = answer_within(LOOK_LIMIT, git).await else {
-        return Ok(FoundInFolder::Files(too_many(0, 0)));
+        return Ok(FoundInFolder::Files(LooseFiles::default()));
     };
     let listed = listed.map_err(|error| unreadable(&error))?;
     if !listed.status.success() {
@@ -120,15 +120,6 @@ pub async fn loose_files(
     let folder = folder.to_owned();
     let counted = meh_telemetry::blocking(move || count(&folder, &listed.stdout)).await;
     counted.map_err(|error| unreadable(&error))
-}
-
-fn too_many(count: usize, bytes: u64) -> LooseFiles {
-    LooseFiles {
-        count,
-        bytes,
-        worth_a_look: vec![],
-        mark: None,
-    }
 }
 
 fn count(folder: &Path, listed: &[u8]) -> FoundInFolder {
@@ -141,12 +132,15 @@ fn count(folder: &Path, listed: &[u8]) -> FoundInFolder {
         return FoundInFolder::Empty;
     }
     if names.len() > MOST_FILES {
-        return FoundInFolder::Files(too_many(names.len(), 0));
+        return FoundInFolder::Files(LooseFiles {
+            count: names.len(),
+            ..LooseFiles::default()
+        });
     }
     let mut mark = Sha256::new();
     let mut all = LooseFiles {
         count: names.len(),
-        ..too_many(0, 0)
+        ..LooseFiles::default()
     };
     for name in names {
         let path = String::from_utf8_lossy(name).into_owned();
