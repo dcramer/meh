@@ -61,6 +61,7 @@ pub fn move_to(from: &Path, to: &Path) -> Result<()> {
 }
 
 pub fn was_moved(from: &Path, to: &Path) {
+    let from = &really(from);
     Moved { from, to }.link_repository(&from.join(".git"), &to.join(".git"));
 }
 
@@ -105,6 +106,16 @@ fn folders_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
         }
     }
     Ok(all)
+}
+
+fn really(path: &Path) -> PathBuf {
+    let path = plain(path);
+    let resolved = path.ancestors().find_map(|above| {
+        let rest = path.strip_prefix(above).ok()?;
+        let above = above.canonicalize().ok()?;
+        Some(above.components().chain(rest.components()).collect())
+    });
+    resolved.unwrap_or(path)
 }
 
 fn plain(path: &Path) -> PathBuf {
@@ -157,7 +168,7 @@ impl Moved<'_> {
         let Ok(said) = fs::read_to_string(&file) else {
             return Ok(());
         };
-        let link_before = plain(&before.join(said.trim_end()));
+        let link_before = really(&before.join(said.trim_end()));
         let link = self.now(&link_before);
         replace(&file, &format!("{}\n", link.display()))?;
         Ok(self.link_back(&link_before, &link, before, now)?)
@@ -177,7 +188,7 @@ impl Moved<'_> {
             return Ok(());
         };
         let folder = link_before.parent().unwrap_or(link_before);
-        if plain(&folder.join(its)) != before {
+        if really(&folder.join(its)) != before {
             return Ok(());
         }
         replace(link, &format!("gitdir: {}\n", now.display()))
@@ -205,7 +216,7 @@ impl Moved<'_> {
         let Ok(said) = git(Path::new("/"), its) else {
             return Ok(());
         };
-        let tree_before = plain(&before.join(&said));
+        let tree_before = really(&before.join(&said));
         if Path::new(&said).is_relative() && tree_before.starts_with(self.from) {
             return Ok(());
         }

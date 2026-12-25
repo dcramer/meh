@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
-    habitat::{OnUnsaved, Project, has_any_of, look, put_away, restore},
+    habitat::{OnUnsaved, Project, create, has_any_of, look, put_away, restore},
     repository::fixture::Repo,
 };
+use std::os::unix::fs::symlink;
 
 fn says(dir: &Path, line: &str) -> String {
     git(dir, line.split(' ')).unwrap()
@@ -36,6 +37,24 @@ fn a_repository_moves_with_its_worktrees_and_what_was_saved() {
     assert!(!says(&to, "worktree list --porcelain").contains("prunable"));
     assert!(has_any_of(&to, &[live]).unwrap());
     assert!(!has_any_of(&to, &[]).unwrap());
+}
+
+#[test]
+fn a_repository_behind_a_link_moves_with_its_worktrees_more_than_once() {
+    let repo = Repo::new();
+    let linked = repo.dir.join("linked");
+    symlink(&*repo.dir, &linked).unwrap();
+    let mut from = linked.join("repo");
+    let live = create(&from, &repo.dir.join("trees"), "Live", "main").unwrap();
+    says(&from, "worktree add --quiet --detach .inside");
+    for name in ["one", "two"] {
+        let to = linked.join(name);
+        move_to(&from, &to).unwrap();
+        for tree in [live.folder(), &to.join(".inside")] {
+            assert_eq!(says(tree, "status --porcelain"), "");
+        }
+        from = to;
+    }
 }
 
 #[test]
