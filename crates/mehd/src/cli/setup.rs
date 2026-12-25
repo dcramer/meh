@@ -306,7 +306,7 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
         kind: DeviceKind::Script,
     };
     let device = introduction.id;
-    let joined = client::pair(address, &code, false, introduction).await;
+    let joined = client::pair(address, &code, introduction).await;
     let (paired, another_name) = joined.map_err(|error| super::reach::problem(error, false))?;
     let gateway = paired.gateway_name.clone();
     let settings_text = serde_json::to_vec_pretty(&json!({"device": device, "paired": paired}));

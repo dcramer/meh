@@ -158,7 +158,7 @@ mod tests {
             name: "gpu-01".into(),
             kind: DeviceKind::Computer,
         };
-        let paired = pair(&address, &code, false, introduction).await.unwrap().0;
+        let paired = pair(&address, &code, introduction).await.unwrap().0;
         let gateway_client = GatewayClient::Remote(Client::new(paired, key).unwrap());
         let remote = Remote {
             written: "https://github.com/acme/api.git".into(),

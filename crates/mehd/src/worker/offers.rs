@@ -1,5 +1,5 @@
 use super::{Command, Result, Shared, Worker};
-use crate::{now_ms, store::SavedToolCall};
+use crate::store::SavedToolCall;
 use meh_proto::{
     event::{Event, EventKind, Offer, Suggestion, SuggestionEnd},
     id::{QuestionId, SuggestionId, ThreadId},
@@ -53,10 +53,6 @@ impl Shared {
 }
 
 impl Worker {
-    pub async fn offer(&self, thread: ThreadId, offer: Offer) -> Result<()> {
-        self.offer_tool(thread, offer, None).await
-    }
-
     pub async fn offer_tool(
         &self,
         thread: ThreadId,
@@ -111,23 +107,6 @@ impl Worker {
         })?;
         let began = began.map_or(0, |Event { seq, .. }| seq);
         Ok(open.iter().filter(|(seq, _)| *seq > began).count())
-    }
-
-    pub async fn suggest(
-        &self,
-        thread: ThreadId,
-        title: String,
-        why: String,
-        prompt: String,
-    ) -> Result<()> {
-        let suggestion = Suggestion {
-            id: SuggestionId::made_at(now_ms()),
-            title,
-            why,
-            prompt,
-            project: None,
-        };
-        self.suggest_tool(thread, suggestion, None).await
     }
 
     pub async fn suggest_tool(

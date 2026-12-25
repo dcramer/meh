@@ -62,7 +62,7 @@ pub trait Keeper: Send + Sync {
         None
     }
     fn branch(&self, room: ThreadId) -> Option<String>;
-    fn model_key(&self, room: ThreadId, profile: ProfileId) -> Reply<'_, String>;
+    fn model_key(&self, profile: ProfileId) -> Reply<'_, String>;
     fn refused(&self, room: ThreadId, refused: Refused);
     fn pushed(&self, room: ThreadId);
 

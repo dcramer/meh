@@ -22,8 +22,8 @@ impl Keeper for Serves {
         Owner.branch(room)
     }
 
-    fn model_key(&self, room: ThreadId, profile: ProfileId) -> Reply<'_, String> {
-        Owner.model_key(room, profile)
+    fn model_key(&self, profile: ProfileId) -> Reply<'_, String> {
+        Owner.model_key(profile)
     }
 
     fn refused(&self, _: ThreadId, _: Refused) {}

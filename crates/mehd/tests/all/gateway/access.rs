@@ -91,7 +91,7 @@ async fn a_code_for_one_kind_of_device_lets_nothing_else_in() {
                 name: "thief".into(),
                 kind,
             };
-            let refused = client::pair(&net.address, &code, false, introduction).await;
+            let refused = client::pair(&net.address, &code, introduction).await;
             let why = refusal(refused.map(|_| ()));
             assert!(why.contains("another kind of device"), "{why}");
         }

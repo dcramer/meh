@@ -89,7 +89,7 @@ async fn pair(folder: &Path, invitation: &str) -> Result<()> {
         name: "verify".into(),
         kind: DeviceKind::Script,
     };
-    let (paired, _) = client::pair(address, &code, false, introduction).await?;
+    let (paired, _) = client::pair(address, &code, introduction).await?;
     Ok(fs::write(
         folder.join("paired.json"),
         serde_json::to_vec(&paired)?,

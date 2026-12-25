@@ -116,7 +116,7 @@ impl Keeper for Outposts {
         Some(local.worktree.branch)
     }
 
-    fn model_key(&self, _: ThreadId, profile: ProfileId) -> Reply<'_, String> {
+    fn model_key(&self, profile: ProfileId) -> Reply<'_, String> {
         let outpost = self.outpost.get().ok_or_else(|| NOT_STARTED.to_owned());
         let key = outpost.and_then(|outpost| outpost.model_key(profile));
         Box::pin(async { key })

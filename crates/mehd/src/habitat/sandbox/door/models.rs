@@ -48,8 +48,7 @@ impl Inside {
             let why = "this sandbox has another key for its models";
             return text_response(StatusCode::UNAUTHORIZED, why);
         }
-        let (thread, profile) = (self.lodger.thread, self.lodger.profile);
-        let key = match self.keeper.model_key(thread, profile).await {
+        let key = match self.keeper.model_key(self.lodger.profile).await {
             Ok(key) => key,
             Err(why) => return failed(&why),
         };

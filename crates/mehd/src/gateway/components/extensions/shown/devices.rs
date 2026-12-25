@@ -9,12 +9,12 @@ use meh_link::{
             shown::{self, Button, OnceAdded, OneDevice, Says, Tone},
         },
     },
-    place::{self, could_be_picked_by_tag},
+    place,
     servers::host_alone,
     shared::McpServer,
 };
 use meh_proto::{
-    extension::{ExtensionId, Needs, ours_in},
+    extension::{ExtensionId, Needs, is_from_an_extension, ours_in},
     id::{ConnectorId, DeviceId, ThreadId},
     profile::Harness,
 };
@@ -144,7 +144,7 @@ impl Where {
         let state = index.extension(id.as_str());
         let runs_on = state.runs_on.clone()?;
         let mut tags = tags_to_pick(index, &state);
-        tags.retain(|tag| could_be_picked_by_tag(tag));
+        tags.retain(|tag| !is_from_an_extension(tag));
         let is_on = index.state.has_on(id.as_str());
         let all = state.on.iter().map(|(device, its)| {
             let is_away = !index.device(*device).is_there();

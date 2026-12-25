@@ -18,7 +18,7 @@ use meh_link::{
         ErrorCode, Problem,
         agents::{AgentFile, AskForAgent},
         door::FROM_THE_SERVICE,
-        files::{About, GetEnclosed},
+        files::GetEnclosed,
         mcp::AskConnector,
         moving::DATABASE,
     },
@@ -65,8 +65,7 @@ impl GatewayClient {
                 .map_err(|error| error.to_string()),
             Self::Remote(client) => {
                 let sent = client.bytes(&format!("/link/skills/{sum}")).await;
-                sent.map(|(_, pack)| pack)
-                    .map_err(|error| error.to_string())
+                sent.map_err(|error| error.to_string())
             }
         }
     }
@@ -147,14 +146,11 @@ impl GatewayClient {
         }
     }
 
-    pub async fn download_attachment(
-        &self,
-        asked: GetEnclosed,
-    ) -> Result<(About, Body), DownloadError> {
+    pub async fn download_attachment(&self, asked: GetEnclosed) -> Result<Body, DownloadError> {
         match self {
             Self::Local(gateway) => {
                 let sent = enclosed(gateway, gateway.id(), asked).await;
-                sent.map_err(|error| {
+                sent.map(|(_, body)| body).map_err(|error| {
                     let failure = Failure::from(error);
                     let kinds = [FailureKind::Unreachable, FailureKind::TimedOut];
                     let retryable = kinds.contains(&failure.kind);
@@ -168,9 +164,8 @@ impl GatewayClient {
                     retryable: error.is_no_answer(),
                     message: error.to_string(),
                 })?;
-                let about = coming.about.clone();
                 let bytes = coming.into_response().bytes_stream();
-                Ok((about, Body::from_stream(bytes)))
+                Ok(Body::from_stream(bytes))
             }
         }
     }

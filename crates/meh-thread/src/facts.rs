@@ -181,7 +181,7 @@ impl Decided {
 
     fn starts_no_fix(&mut self, thread: &Known<'_>) {
         for item in thread.unheard.iter().filter(|item| item.is_a_try()) {
-            self.only_go_along.extend(item.id.clone());
+            self.only_go_along.push(item.id.clone());
             let is_about = |its: &&ItsPullRequest| {
                 let short = its.known.short();
                 item.of_its_own(|news| thread.is_its(news, &short))
@@ -216,13 +216,11 @@ impl Decided {
         let is_over = |wait: &Wait| self.over.iter().any(|over| over.waits.contains(wait));
         let waits = thread.waits.iter();
         let waits = waits.filter(|wait| waits_for(&wait.what, &short, summary) && !is_over(wait));
-        let unheard = thread.unheard.iter().filter(|item| {
-            let mut withdrawn = self.withdraws.iter();
-            withdrawn.all(|id| item.id.as_ref() != Some(id))
-        });
+        let unheard = thread.unheard.iter();
+        let unheard = unheard.filter(|item| !self.withdraws.contains(&item.id));
         let unheard = unheard.filter_map(|item| {
             let its = item.of_its_own(|news| thread.is_its(news, &short))?;
-            Some((item.id.clone(), its))
+            Some((Some(item.id.clone()), its))
         });
         let unheard = unheard.chain(news.into_iter().map(|news| (None, vec![news])));
         over_for_its(waits, unheard.collect(), seen, is_settled)
@@ -273,7 +271,7 @@ impl Known<'_> {
         unheard.find_map(|item| {
             let its = item.of_its_own(|news| news.is_for_the_agent() && self.is_its(news, pr))?;
             Some(UnheardReport {
-                id: item.id.clone()?,
+                id: item.id.clone(),
                 is_a_try: self.fixes_itself && its.iter().any(|news| news.is_a_try),
             })
         })

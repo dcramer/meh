@@ -13,8 +13,8 @@ use crate::{
         },
     },
     secrets::{
-        EXPORT_KEY, chatgpt_name, connector_secrets, is_of_a_known_kind, key_ending, key_of,
-        may_be_a_profiles, provider_key, sign_in,
+        EXPORT_KEY, chatgpt_name, connector_secrets, is_of_a_known_kind, key_of, may_be_a_profiles,
+        provider_key, sign_in,
     },
 };
 use meh_link::{
@@ -220,11 +220,11 @@ impl MayName {
             return Self::Nothing;
         };
         match profile::Account::deserialize(account.take()) {
-            Ok(profile::Account::ApiKey { ends, .. }) => Self::WhatEndsWith(key_ending(&ends)),
             Ok(profile::Account::Provider { key, .. }) => Self::WhatEndsWith(provider_key(key)),
             Ok(profile::Account::ChatGpt { id, .. }) => Self::WhatEndsWith(chatgpt_name(&id)),
             Ok(
-                profile::Account::Subscription { .. }
+                profile::Account::ApiKey { .. }
+                | profile::Account::Subscription { .. }
                 | profile::Account::AgentPlatform { .. }
                 | profile::Account::OnDevice { .. },
             ) => Self::Nothing,

@@ -253,9 +253,7 @@ async fn a_gateway(name: &str) -> (Computer, String, Client, DeviceKey) {
         kind: DeviceKind::App,
     };
     let code = code.parse().unwrap();
-    let (paired, _) = client::pair(&address, &code, false, introduction)
-        .await
-        .unwrap();
+    let (paired, _) = client::pair(&address, &code, introduction).await.unwrap();
     let app = Client::new(paired, key.clone()).unwrap();
     (computer, address, app, key)
 }

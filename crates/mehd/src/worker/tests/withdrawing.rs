@@ -182,7 +182,7 @@ async fn an_offer_that_came_too_early_is_made_again_with_its_own_tool() {
         prompt: "Fix it".into(),
         project: None,
     };
-    bench.worker.offer(thread, offer).await.unwrap();
+    bench.worker.offer_tool(thread, offer, None).await.unwrap();
     bench.finish().await;
     bench
         .until(|kind| matches!(kind, EventKind::QuestionWithdrawn { .. }))

@@ -123,8 +123,6 @@ pub enum ClientError {
     Pairing(#[from] PairError),
     #[error("the gateway sent something this version can't read: {0}")]
     Unreadable(String),
-    #[error("couldn't read the mehd this app has: {0}")]
-    NoBuild(Arc<std::io::Error>),
     #[error("couldn't set up a secure connection: {0}")]
     Tls(String),
 }
@@ -524,10 +522,9 @@ pub fn read_invitation(text: &str) -> Option<(Vec<String>, Option<Code>)> {
 pub async fn pair(
     address: &str,
     code: &Code,
-    own_code: bool,
     introduction: Introduction,
 ) -> Result<(Paired, Option<String>)> {
-    pair_machine(address, code, own_code, introduction, None).await
+    pair_machine(address, code, false, introduction, None).await
 }
 
 pub async fn pair_machine(
@@ -751,9 +748,9 @@ impl Client {
         self.ask(asked.clone()).await
     }
 
-    pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>)> {
+    pub async fn bytes(&self, path: &str) -> Result<Vec<u8>> {
         let answer = check(self.request(&Asks::new(Method::GET, path), None).await?.0).await?;
-        Ok((mime_of(&answer), answer.body().await?))
+        answer.body().await
     }
 
     pub async fn carry(

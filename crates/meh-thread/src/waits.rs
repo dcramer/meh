@@ -60,7 +60,7 @@ impl Seen {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unheard {
-    pub id: Option<String>,
+    pub id: String,
     pub ends_a_wait: bool,
     pub is: News,
 }
@@ -422,7 +422,7 @@ impl Over {
         if line.is_some_and(|line| line > seen.line) {
             return false;
         }
-        self.takes_in.extend(item.id.clone());
+        self.takes_in.push(item.id.clone());
         if *seen != Seen::DELETED || !was_stopped {
             self.detail.push('\n');
             self.detail.push_str(words);

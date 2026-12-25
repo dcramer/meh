@@ -117,7 +117,7 @@ fn its(known: PrDetail) -> ItsPullRequest {
 
 fn unheard(news: &str, is_a_review: bool, is_a_result: bool) -> Unheard {
     Unheard {
-        id: Some("pr:1".into()),
+        id: "pr:1".into(),
         ends_a_wait: false,
         is: News::ItsPullRequest(vec![PrNews {
             pr: None,
@@ -127,7 +127,7 @@ fn unheard(news: &str, is_a_review: bool, is_a_result: bool) -> Unheard {
             was_dropped: false,
             is_a_review,
             is_a_result,
-            is_a_try: false,
+            ..PrNews::default()
         }]),
     }
 }
@@ -598,7 +598,7 @@ fn told_of(
 
 fn news(at: u64, line: Option<u64>, needs_you: bool, was_stopped: bool) -> Unheard {
     Unheard {
-        id: Some(format!("over:{at}")),
+        id: format!("over:{at}"),
         ends_a_wait: false,
         is: News::Another {
             thread: thread(at),

@@ -402,11 +402,7 @@ fn what_was_taken_over_as_yours_goes_only_once_you_send_it() {
         gateway: trial.gateway(),
         id,
         at_ms: WRITTEN,
-        to: To::Thread {
-            thread,
-            after: 4,
-            seen: 4,
-        },
+        to: To::Thread { thread, seen: 4 },
         content: said("Go on"),
         is_yours_to_send: true,
     };
@@ -1275,7 +1271,7 @@ fn the_version_before_can_read_what_waits() {
     let id = trial.say(thread, "Go on");
     let file = folder(&trial.home).join(format!("{id}.json"));
     let kept: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    let to = serde_json::json!({"thread": {"thread": thread, "after": 4, "seen": 4}});
+    let to = serde_json::json!({"thread": {"thread": thread, "seen": 4}});
     assert_eq!(kept["to"], to);
 }
 

@@ -313,7 +313,7 @@ impl Keeper for Owner {
         None
     }
 
-    fn model_key(&self, _: ThreadId, _: ProfileId) -> Reply<'_, String> {
+    fn model_key(&self, _: ProfileId) -> Reply<'_, String> {
         Box::pin(async { Ok(REAL.to_owned()) })
     }
 

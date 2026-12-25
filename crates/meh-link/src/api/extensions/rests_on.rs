@@ -11,7 +11,6 @@ use crate::{
     },
     hardware::Hardware,
     icons::sum_of,
-    place::could_be_picked_by_tag,
     release::Version,
     shared::{Connector, Device, McpServer, Project, ProviderKey, State},
 };
@@ -141,7 +140,7 @@ impl Said<'_> {
             (*id, is)
         });
         let tags = self.states.tags.iter().flatten();
-        let tags = tags.filter(|(tag, _)| could_be_picked_by_tag(tag));
+        let tags = tags.filter(|(tag, _)| !is_from_an_extension(tag));
         let tags = tags.map(|(tag, its)| {
             let on = TagState {
                 on: its.on.clone(),

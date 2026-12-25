@@ -16,7 +16,7 @@ async fn an_app_pairs_and_signs_in() {
     let net = Net::new().await;
     let (key, code) = (DeviceKey::generate(), net.gateway.new_code());
     let code = code.code.0.parse().unwrap();
-    let (paired, _) = client::pair(&net.address, &code, false, introduces(&key))
+    let (paired, _) = client::pair(&net.address, &code, introduces(&key))
         .await
         .unwrap();
     assert_eq!(paired.addresses, std::slice::from_ref(&net.address));

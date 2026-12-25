@@ -68,7 +68,7 @@ async fn main() -> Result<()> {
         name: "pretend script".into(),
         kind: DeviceKind::Script,
     };
-    let (paired, _) = client::pair(address, &code, false, introduction).await?;
+    let (paired, _) = client::pair(address, &code, introduction).await?;
     let link = Link::new(paired, key, Handle::current())?;
     let index = link.index().await?;
     let gateway = index
@@ -203,7 +203,7 @@ async fn add_second_device(link: &Link, home: &Path) -> Result<()> {
         name: SECOND_DEVICE.into(),
         kind: DeviceKind::Computer,
     };
-    let (paired, _) = client::pair(address, &code, false, introduction).await?;
+    let (paired, _) = client::pair(address, &code, introduction).await?;
     let role = json!({"role": "worker", "paired": paired});
     let config = json!({"device": device, "name": SECOND_DEVICE, "role": role});
     Ok(fs::write(home.join("meh.json"), config.to_string())?)

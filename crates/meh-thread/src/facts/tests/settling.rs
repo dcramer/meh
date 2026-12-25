@@ -107,17 +107,11 @@ impl Thread {
             }
         }
         self.tries = decided.tries.unwrap_or_else(|| self.tries.clone());
-        let is_withdrawn = |item: &Unheard| {
-            let mut all = decided.withdraws.iter();
-            all.any(|id| item.id.as_ref() == Some(id))
-        };
-        self.waiting.retain(|(item, _)| !is_withdrawn(item));
+        let withdraws = &decided.withdraws;
+        self.waiting
+            .retain(|(item, _)| !withdraws.contains(&item.id));
         for (item, starts) in &mut self.waiting {
-            if item
-                .id
-                .as_ref()
-                .is_some_and(|id| decided.only_go_along.contains(id))
-            {
+            if decided.only_go_along.contains(&item.id) {
                 *starts = false;
                 let News::ItsPullRequest(news) = &mut item.is else {
                     continue;
@@ -132,7 +126,7 @@ impl Thread {
             };
             assert!(!is_told || *note == told.news.news, "{note}");
             let item = Unheard {
-                id: Some(format!("pr:{now_ms}:{}", told.shown_by)),
+                id: format!("pr:{now_ms}:{}", told.shown_by),
                 ends_a_wait: false,
                 is: News::ItsPullRequest(vec![told.news.clone()]),
             };

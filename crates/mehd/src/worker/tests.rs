@@ -27,7 +27,7 @@ use meh_proto::{
     content::{Data, Looks},
     event::{
         Awaited, BackgroundTask, Blocked, Checks, PlanItem, PlanStatus, PrState, PrStatus,
-        PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, WakeUp,
+        PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, Suggestion, TurnEnd, WakeUp,
     },
     extension::Notes,
     profile::Harness,
@@ -757,12 +757,7 @@ impl Worker {
         let body = Body::PullRequest(PrNews {
             pr: None,
             news,
-            fails: false,
-            conflicts: false,
-            was_dropped: false,
-            is_a_review: false,
-            is_a_result: false,
-            is_a_try: false,
+            ..PrNews::default()
         });
         let id = Id::Is(format!("pr:{}", MessageId::made_at(now_ms())));
         let item = NewItem { id, body, starts };
@@ -4406,7 +4401,7 @@ async fn offered(bench: &mut Bench) -> (ThreadId, QuestionId) {
         prompt: "Fix it".into(),
         project: None,
     };
-    bench.worker.offer(thread, offer).await.unwrap();
+    bench.worker.offer_tool(thread, offer, None).await.unwrap();
     let asked = bench.finish().await;
     assert_eq!(asked.mark(), Mark::NeedsYou);
     (thread, asked.question.unwrap())
@@ -4537,8 +4532,14 @@ async fn a_suggestion_ends_once_and_is_counted_by_turn() {
     let thread = bench.thread("one").await;
     bench.started().await;
     let suggest = |title: &str| {
-        let (why, prompt) = ("It's broken".to_owned(), "Fix it".to_owned());
-        bench.worker.suggest(thread, title.into(), why, prompt)
+        let suggestion = Suggestion {
+            id: SuggestionId::made_at(now_ms()),
+            title: title.into(),
+            why: "It's broken".into(),
+            prompt: "Fix it".into(),
+            project: None,
+        };
+        bench.worker.suggest_tool(thread, suggestion, None)
     };
     suggest("Fix the footer").await.unwrap();
     suggest("Fix the header").await.unwrap();

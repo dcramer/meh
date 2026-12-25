@@ -3,7 +3,7 @@ use meh_proto::thread::{Doing, OnItsDevice, Status, Summary};
 pub const STAYS_ARCHIVED_MS: u64 = 60 * 60 * 1000;
 const MAY_STILL_BE_USED_MS: u64 = 60 * 60 * 1000;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Goes {
     pub at_ms: Option<u64>,
     pub for_room_at_ms: Option<u64>,

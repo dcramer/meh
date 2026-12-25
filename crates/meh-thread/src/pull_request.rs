@@ -19,7 +19,7 @@ pub struct ItsPullRequest {
     pub fixing: Fixing,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct PrNews {
     #[serde(default)]
@@ -44,12 +44,7 @@ impl PrNews {
         Self {
             pr: pr.id(),
             news,
-            fails: false,
-            conflicts: false,
-            was_dropped: false,
-            is_a_review: false,
-            is_a_result: false,
-            is_a_try: false,
+            ..Self::default()
         }
     }
 

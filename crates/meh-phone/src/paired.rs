@@ -104,7 +104,7 @@ pub async fn pairs(
             name: name.clone(),
             kind: DeviceKind::Phone,
         };
-        match client::pair(address, &code, false, introduction).await {
+        match client::pair(address, &code, introduction).await {
             Ok((paired, _)) => return Ok(Box::new((paired, key))),
             Err(ClientError::Unreachable { .. }) => {}
             Err(error) => return Err(words(&error)),

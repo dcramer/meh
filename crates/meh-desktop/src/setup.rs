@@ -54,7 +54,7 @@ pub async fn pair(
     name: String,
 ) -> Result<Paired, ClientError> {
     let introduction = introduce(device, key, name);
-    let paired = client::pair(&client::read_address(link), code, false, introduction).await?;
+    let paired = client::pair(&client::read_address(link), code, introduction).await?;
     Ok(paired.0)
 }
 

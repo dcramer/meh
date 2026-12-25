@@ -91,10 +91,6 @@ pub fn tag(text: &str) -> Result<String, String> {
     Ok(tag)
 }
 
-pub fn could_be_picked_by_tag(tag: &str) -> bool {
-    !is_from_an_extension(tag)
-}
-
 pub fn is_chosen(index: &Index, extension: &str, id: DeviceId) -> bool {
     is_chosen_as(&index.state, index.workers.get(&id), extension, id)
 }

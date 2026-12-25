@@ -43,12 +43,7 @@ pub fn folder(home: &Path) -> PathBuf {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum To {
-    Thread {
-        thread: ThreadId,
-        #[serde(default)]
-        after: u64,
-        seen: u64,
-    },
+    Thread { thread: ThreadId, seen: u64 },
     NewThread(Box<StartThread>),
 }
 
@@ -274,12 +269,8 @@ impl Outbox {
         now_ms: u64,
     ) -> MessageId {
         let queued = will_queue(&listed.status);
-        let seq = listed.summary.seq;
-        let to = To::Thread {
-            thread,
-            after: seq,
-            seen: seq,
-        };
+        let seen = listed.summary.seq;
+        let to = To::Thread { thread, seen };
         self.add(gateway, to, written.into(), queued, now_ms)
     }
 

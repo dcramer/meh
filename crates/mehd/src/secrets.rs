@@ -38,12 +38,8 @@ pub fn is_provider_key(name: &str) -> bool {
 }
 
 pub fn key_name(harness: Harness, ends: &str) -> String {
-    format!("{}{}", harness.slug(), key_ending(ends))
-}
-
-pub fn key_ending(ends: &str) -> String {
     let ends: String = ends.chars().filter(char::is_ascii_alphanumeric).collect();
-    format!("-key-{ends}")
+    format!("{}-key-{ends}", harness.slug())
 }
 
 pub fn cloud_name(cloud: &Cloud) -> String {

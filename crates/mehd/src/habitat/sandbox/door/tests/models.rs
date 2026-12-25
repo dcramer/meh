@@ -131,10 +131,7 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
         }
         assert!(!format!("{headers:?}").contains(opened.door.placeholder()));
         let asked = opened.kept.asked_for_a_key.lock().unwrap().clone();
-        let Lodger {
-            thread, profile, ..
-        } = &opened.door.inside.lodger;
-        assert_eq!(asked, [(*thread, *profile)]);
+        assert_eq!(asked, [opened.door.inside.lodger.profile]);
     }
 }
 

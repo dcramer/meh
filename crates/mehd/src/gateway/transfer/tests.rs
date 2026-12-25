@@ -304,7 +304,7 @@ async fn it_answers_what_it_was_asked_before_it_stops() {
         kind: DeviceKind::App,
     };
     let address = listening[0].to_string();
-    let paired = client::pair(&address, &code, false, introduction);
+    let paired = client::pair(&address, &code, introduction);
     let app = Client::new(paired.await.unwrap().0, key).unwrap();
     let mut news = app.follow(FollowNews::OURS).await.unwrap();
     news.next().await.unwrap();

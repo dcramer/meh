@@ -300,10 +300,6 @@ fn a_row_that_cant_be_read_is_left_alone_with_its_secrets() {
 #[test]
 fn a_profile_that_cant_be_read_keeps_the_key_it_names() {
     let names = |json: &str, secret: &str| MayName::read(PROFILE, json).names(secret);
-    let key = r#"{"harness":"a newer one","account":{"type":"api_key","ends":"4f2a"}}"#;
-    assert!(names(key, "codex-key-4f2a"));
-    assert!(names(key, "later-key-4f2a"));
-    assert!(!names(key, "codex-key-9c1d"));
     let chatgpt = r#"{"harness":"codex","account":{"type":"chat_gpt","id":"one","email":null}}"#;
     assert!(names(chatgpt, &chatgpt_name("one")));
     assert!(!names(chatgpt, &chatgpt_name("two")));

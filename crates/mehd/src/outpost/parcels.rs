@@ -314,7 +314,7 @@ impl Outpost {
                 mark: file.sum.clone(),
             };
             let broke_off = match gateway_client.download_attachment(asked).await {
-                Ok((_, body)) => takes(&mut incoming, body).await?,
+                Ok(body) => takes(&mut incoming, body).await?,
                 Err(DownloadError {
                     message,
                     retryable: false,

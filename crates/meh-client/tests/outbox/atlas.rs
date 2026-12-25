@@ -264,7 +264,7 @@ impl Atlas {
                 kind: DeviceKind::App,
             };
             let code = gateway.new_code().code.0.parse().unwrap();
-            let paired = client::pair(&direct, &code, false, introduction).await;
+            let paired = client::pair(&direct, &code, introduction).await;
             let app = Client::new(paired.unwrap().0, key).unwrap();
             let from = ProfileSource::Found {
                 harness: Harness::Codex,
@@ -361,7 +361,7 @@ impl Atlas {
         };
         let code = self.gateway.new_code().code.0.parse().unwrap();
         let direct = self.direct.clone();
-        let pairs = async { client::pair(&direct, &code, false, device).await };
+        let pairs = async { client::pair(&direct, &code, device).await };
         self.time.block_on(pairs).unwrap();
         id
     }
@@ -409,7 +409,7 @@ impl Atlas {
         };
         let code = self.gateway.new_code().code.0.parse().unwrap();
         let pairing = async {
-            let paired = client::pair(&self.direct, &code, false, introduction).await;
+            let paired = client::pair(&self.direct, &code, introduction).await;
             paired
                 .map(|(paired, _)| paired)
                 .map_err(|error| error.to_string())
@@ -432,7 +432,7 @@ impl Atlas {
             kind: DeviceKind::App,
         };
         let code = self.gateway.new_code().code.0.parse().unwrap();
-        let pairing = client::pair(&self.address, &code, false, introduction);
+        let pairing = client::pair(&self.address, &code, introduction);
         let (paired, _) = self.time.block_on(pairing).unwrap();
         self.link_to(paired, key)
     }

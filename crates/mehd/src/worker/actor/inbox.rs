@@ -236,7 +236,7 @@ impl Item {
             | Body::Past { .. } => return None,
         };
         Some(Unheard {
-            id: Some(self.id.clone()),
+            id: self.id.clone(),
             ends_a_wait,
             is,
         })

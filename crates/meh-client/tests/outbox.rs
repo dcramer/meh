@@ -994,11 +994,7 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
             gateway,
             id,
             at_ms: now_ms(),
-            to: To::Thread {
-                thread,
-                after: seen,
-                seen,
-            },
+            to: To::Thread { thread, seen },
             content: vec![Block::text(text)],
             is_yours_to_send,
         };

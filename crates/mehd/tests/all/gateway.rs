@@ -35,10 +35,10 @@ use meh_proto::{
     content::Block,
     event::{
         Archived, Awaited, Checks, Event, EventKind, ModelChoice, PrState, PrStatus, Sender, Step,
-        StepKind, StepStatus, TurnEnd, Usage, Wait,
+        StepKind, StepStatus, Suggestion, TurnEnd, Usage, Wait,
     },
     extension::Works,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId, WaitId},
+    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, SuggestionId, ThreadId, WaitId},
     known::Known,
     pr::{Check, CheckState, MergeMethod, Mergeable, Merging, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
@@ -701,7 +701,7 @@ impl Net {
             name: name.into(),
             kind,
         };
-        let (paired, _) = client::pair(&self.address, &code, false, introduction)
+        let (paired, _) = client::pair(&self.address, &code, introduction)
             .await
             .unwrap();
         (paired, key)
@@ -1397,7 +1397,14 @@ async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
     let worker = remote.outpost.worker();
     for title in ["Fix the footer", "Fix the header", "Fix the menu"] {
         let prompt = format!("{title} on phones");
-        let suggested = worker.suggest(thread, title.into(), "It's broken.".into(), prompt);
+        let suggestion = Suggestion {
+            id: SuggestionId::made_at(1),
+            title: title.into(),
+            why: "It's broken.".into(),
+            prompt,
+            project: None,
+        };
+        let suggested = worker.suggest_tool(thread, suggestion, None);
         suggested.await.unwrap();
     }
     let open = || worker.suggestions(thread).unwrap();
@@ -1532,7 +1539,7 @@ async fn a_gateway_that_moves_is_found_again() {
         name: "gpu-01".into(),
         kind: DeviceKind::Computer,
     };
-    let (paired, _) = client::pair(&net.address, &code, false, introduction)
+    let (paired, _) = client::pair(&net.address, &code, introduction)
         .await
         .unwrap();
     let client = Client::new(paired.clone(), key.clone()).unwrap();
@@ -1816,19 +1823,13 @@ async fn strangers_get_nothing() {
         kind: DeviceKind::App,
     };
     let wrong = if code == "AAAAAA" { "BBBBBB" } else { "AAAAAA" };
-    let refused = client::pair(
-        &net.address,
-        &wrong.parse().unwrap(),
-        false,
-        introduction("x"),
-    )
-    .await;
+    let refused = client::pair(&net.address, &wrong.parse().unwrap(), introduction("x")).await;
     assert!(refused.is_err());
     let right = code.parse().unwrap();
-    let (paired, _) = client::pair(&net.address, &right, false, introduction("y"))
+    let (paired, _) = client::pair(&net.address, &right, introduction("y"))
         .await
         .unwrap();
-    let again = client::pair(&net.address, &right, false, introduction("z")).await;
+    let again = client::pair(&net.address, &right, introduction("z")).await;
     assert!(again.is_err(), "a code works once");
 
     let thief = Client::new(paired.clone(), DeviceKey::generate()).unwrap();
@@ -3789,7 +3790,7 @@ async fn a_removed_device_cant_use_a_code_it_asked_for() {
         kind: DeviceKind::App,
     };
     let code = made.code.0.parse().unwrap();
-    let again = client::pair(&net.address, &code, false, introduction).await;
+    let again = client::pair(&net.address, &code, introduction).await;
     assert!(again.is_err());
     assert_eq!(net.gateway.index().state.devices.len(), 1);
 }

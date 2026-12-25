@@ -79,7 +79,7 @@ impl Keeper for Owner {
         Some("meh/own".to_owned())
     }
 
-    fn model_key(&self, _: ThreadId, _: ProfileId) -> Reply<'_, String> {
+    fn model_key(&self, _: ProfileId) -> Reply<'_, String> {
         Box::pin(async { Ok(REAL.to_owned()) })
     }
 
@@ -113,7 +113,7 @@ impl Keeper for OnAPlan {
         Owner.branch(room)
     }
 
-    fn model_key(&self, _: ThreadId, _: ProfileId) -> Reply<'_, String> {
+    fn model_key(&self, _: ProfileId) -> Reply<'_, String> {
         Box::pin(async { Err("it signs in itself".to_owned()) })
     }
 
@@ -146,8 +146,8 @@ impl Keeper for WithExtensions {
         Owner.branch(room)
     }
 
-    fn model_key(&self, room: ThreadId, profile: ProfileId) -> Reply<'_, String> {
-        Owner.model_key(room, profile)
+    fn model_key(&self, profile: ProfileId) -> Reply<'_, String> {
+        Owner.model_key(profile)
     }
 
     fn refused(&self, _: ThreadId, _: Refused) {}

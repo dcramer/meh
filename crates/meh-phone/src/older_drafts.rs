@@ -55,7 +55,6 @@ impl Outgoing {
             at_ms: self.since_ms.unwrap_or_else(|| self.message.created_ms()),
             to: To::Thread {
                 thread: self.thread,
-                after: self.after,
                 seen: self.after,
             },
             content: vec![Block::text(&*self.text)],

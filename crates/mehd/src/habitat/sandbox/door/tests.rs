@@ -17,7 +17,7 @@ const REAL: &str = "sk-the-real-one";
 struct Kept {
     branch: Mutex<Option<String>>,
     key: Mutex<Result<String, String>>,
-    asked_for_a_key: Mutex<Vec<(ThreadId, ProfileId)>>,
+    asked_for_a_key: Mutex<Vec<ProfileId>>,
     refused: Mutex<Vec<(ThreadId, Refused)>>,
     pushed: Mutex<Vec<ThreadId>>,
     github: Option<git::GitHub>,
@@ -45,8 +45,8 @@ impl Keeper for Kept {
         self.branch.lock().unwrap().clone()
     }
 
-    fn model_key(&self, room: ThreadId, profile: ProfileId) -> Reply<'_, String> {
-        self.asked_for_a_key.lock().unwrap().push((room, profile));
+    fn model_key(&self, profile: ProfileId) -> Reply<'_, String> {
+        self.asked_for_a_key.lock().unwrap().push(profile);
         let key = self.key.lock().unwrap().clone();
         Box::pin(async move { key })
     }

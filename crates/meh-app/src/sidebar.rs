@@ -703,7 +703,7 @@ impl Shell {
             listed.summary.archived.is_some(),
             listed.summary.has_expired(),
         );
-        let online = sidebar::is_online(&hub.index, listed);
+        let online = hub.index.device(listed.worker).is_online();
         let worker = hub.device_name(listed.worker);
         let rename = title.clone();
         let marks = Marks::of(listed).map(|marks| {
