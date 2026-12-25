@@ -98,8 +98,11 @@ pub fn changes(tree: &Worktree) -> Result<Vec<FileChange>> {
 }
 
 fn lines_in(file: &Path) -> io::Result<u32> {
+    if file.is_symlink() {
+        return Ok(1);
+    }
     let mut file = BufReader::new(File::open(file)?);
-    let (mut ended, mut last) = (0, 0);
+    let (mut ended, mut last) = (0, b'\n');
     loop {
         let read = file.fill_buf()?;
         let Some(end) = read.last() else {
@@ -229,11 +232,27 @@ mod tests {
         let bigger_than_memory = 8 << 40;
         let model = fs::File::create(at("model")).unwrap();
         model.set_len(bigger_than_memory).unwrap();
+        fs::write(at("nothing"), "").unwrap();
         fs::write(at("rows"), "a row\n".repeat(50_000)).unwrap();
         fs::write(at("rows and a bit"), "a row\n".repeat(50_000) + "a").unwrap();
         let changes = changes(&tree).unwrap();
         let added: Vec<_> = changes.iter().map(|change| change.added).collect();
-        assert_eq!(added, [0, 50_000, 50_001]);
+        assert_eq!(added, [0, 0, 50_000, 50_001]);
+    }
+
+    #[test]
+    fn a_new_link_counts_as_the_one_line_git_keeps() {
+        let repo = Repo::new();
+        let tree = repo.thread("Links");
+        let elsewhere = repo.dir.join("elsewhere");
+        fs::write(&elsewhere, "").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, tree.path.join("link")).unwrap();
+        let added = || changes(&tree).unwrap()[0].added;
+        assert_eq!(added(), 1);
+        fs::write(&elsewhere, "one\ntwo\n").unwrap();
+        assert_eq!(added(), 1);
+        git(&tree.path, ["add", "link"]).unwrap();
+        assert_eq!(added(), 1, "as git counts it");
     }
 
     #[test]
