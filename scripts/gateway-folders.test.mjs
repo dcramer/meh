@@ -253,6 +253,8 @@ test('the gateway and a worker use nothing of each other', () => {
       ['together/threads/sending.rs', 'use crate::worker::WorkerError;'],
       ['../gateway.rs', 'use crate::worker::Worker;'],
       ['transfer/send.rs', 'use crate::{now_ms, worker::Worker};'],
+      [COMPONENT, 'use crate::install::ReleaseSources;'],
+      [COMPONENT, 'use crate::{connector_cache::ConnectorCache, now_ms};'],
     ],
     ['gateway-asks-its-devices'],
   );
@@ -267,9 +269,8 @@ test('the gateway and a worker use nothing of each other', () => {
       ['../worker.rs', 'fn a() { assert!(crate::gateway::is_on()) }'],
       ['../worker.rs', 'fn a() { vec![super::gateway::random()] }'],
       ['../doctor.rs', 'use crate::gateway::Gateway;'],
-      ['../refuses.rs', 'use crate::gateway::Gateway;'],
-      ['../database_copy.rs', 'use crate::gateway::Gateway;'],
-      ['../operation_lock.rs', 'use crate::{gateway::GatewayError, now_ms};'],
+      ['../install.rs', 'use crate::gateway::Gateway;'],
+      ['../connector_cache/statuses.rs', 'use crate::gateway::Gateway;'],
     ],
     ['workers-leave-the-gateway-alone'],
   );
@@ -278,12 +279,10 @@ test('the gateway and a worker use nothing of each other', () => {
       [COMPONENT, 'use crate::{gateway_client::GatewayClient, now_ms};'],
       ['http.rs', 'use crate::git_proxy::GitProxy;'],
       ['../gateway.rs', 'fn a(client: &crate::gateway_client::GatewayClient) {}'],
-      ['../git_request.rs', 'use crate::{git_proxy, now_ms};'],
-      ['../git_request/push.rs', 'fn a() { assert!(crate::gateway_client::is_on()) }'],
       ['store.rs', 'use crate::gateway_transfer::request_restart;'],
       ['http.rs', 'use crate::{gateway_server, ports};'],
-      ['../config.rs', 'use crate::{gateway_transfer, pc};'],
-      ['../update/rollback.rs', 'fn a() { crate::gateway_transfer::restart(own) }'],
+      ['../store/news.rs', 'use crate::{gateway_client::GatewayClient, now_ms};'],
+      ['../store/news.rs', 'fn a() { assert!(crate::gateway_client::is_on()) }'],
     ],
     ['gateway-uses-nothing-built-on-it'],
   );
@@ -302,6 +301,47 @@ test('the gateway and a worker use nothing of each other', () => {
   );
 });
 
+test('what the gateway and a worker share uses neither of them', () => {
+  each(
+    [
+      ['../refuses.rs', 'use crate::gateway::Gateway;'],
+      ['../database_copy.rs', 'use crate::gateway::Gateway;'],
+      ['../operation_lock.rs', 'use crate::{gateway::GatewayError, now_ms};'],
+      ['../git_request.rs', 'use crate::{git_proxy, now_ms};'],
+      ['../git_request/push.rs', 'fn a() { assert!(crate::gateway_client::is_on()) }'],
+      ['../config.rs', 'use crate::{gateway_transfer, pc};'],
+      ['../update/rollback.rs', 'fn a() { crate::gateway_transfer::restart(own) }'],
+      ['../update.rs', 'use crate::outpost::Outpost;'],
+      ['../update/rollback.rs', 'use crate::{home::Home, worker::Worker};'],
+      ['../migrate.rs', 'use crate::{now_ms, steps::list};'],
+      ['../mcp_servers/server_names.rs', 'use crate::store::connector_names::Names;'],
+      ['../mcp_servers.rs', 'use crate::{mcp::Refusal, proxy::names};'],
+      ['../mcp_servers/connection_status.rs', 'use crate::connector_cache::ConnectorCache;'],
+      ['../agent_releases.rs', 'use super::install::InstallError;'],
+      ['../agent_releases/npm_registry.rs', 'use super::super::{install, now_ms};'],
+      ['../native_agents.rs', 'use crate::harness::on_device;'],
+      ['../secrets.rs', 'use crate::{now_ms, runner::Cloud};'],
+      ['../packs.rs', 'fn a(from: &crate::repository::Head) {}'],
+      ['../words.rs', 'fn a() { vec![crate::cli::devices::say()] }'],
+      ['../agent_releases.rs', 'use crate::link::Here;'],
+      ['../words.rs', 'use crate::{now_ms, post::Post};'],
+      ['../migrate.rs', 'use super::steps::list;'],
+      ['../mcp_servers/server_names.rs', 'use super::super::store::connector_names::Names;'],
+      ['../update.rs', 'use self::super::gateway_client::GatewayClient;'],
+    ],
+    ['shared-modules-use-nothing-above'],
+  );
+  each(
+    [
+      ['../update/rollback.rs', '#[cfg(test)] mod tests { use crate::gateway::STEPS; }'],
+      ['../mcp_servers.rs', 'use crate::secrets::sign_in; use meh_link::api::connectors; fn a(tools: &Tools) { tools.install() }'],
+      ['../mcp/skills.rs', 'use super::hidden::Hidden; use crate::packs::copy;'],
+      ['../agent_releases/google.rs', 'use super::release_policy::ReleasePolicy;'],
+    ],
+    [],
+  );
+});
+
 test('the store uses nothing of what is built on it', () => {
   each(
     [
@@ -312,9 +352,6 @@ test('the store uses nothing of what is built on it', () => {
       ['../store/news.rs', 'fn a(over: &super::super::worker::Over) {}'],
       ['../store.rs', 'use crate::worker as above;'],
       ['../store/inbox.rs', 'use crate::harness::on_device;'],
-      ['../update.rs', 'use crate::outpost::Outpost;'],
-      ['../update/rollback.rs', 'use crate::{home::Home, worker::Worker};'],
-      ['../migrate.rs', 'use crate::{now_ms, steps::list};'],
     ],
     ['store-uses-nothing-above'],
   );
@@ -322,7 +359,6 @@ test('the store uses nothing of what is built on it', () => {
     [
       ['../store/inbox.rs', 'use super::news; use crate::now_ms; fn a(worker: &str) { news::of(worker) }'],
       ['../worker/actor/words.rs', 'use crate::worker::offers;'],
-      ['../update/rollback.rs', '#[cfg(test)] mod tests { use crate::gateway::STEPS; }'],
     ],
     [],
   );

@@ -7,10 +7,10 @@ message: >-
 files:
   - 'crates/mehd/src/gateway.rs'
   - 'crates/mehd/src/gateway/**'
-ignores: ['**/tests.rs', '**/tests/**', 'crates/mehd/src/gateway/bench.rs', 'crates/mehd/src/gateway/together/alike.rs']
+ignores: ['**/tests.rs', '**/tests/**', 'crates/mehd/src/gateway/bench.rs']
 utils:
   a-device-is-made-of-it:
-    regex: '^(adapter|cli|commands|daemon|doctor|door|git|habitat|let_in|link|load|outpost|panels|pc|post|programs|proxy|repository|runner|search_path|service|store|terminal|tools|worker)\b'
+    regex: '^(adapter|cli|commands|connector_cache|daemon|doctor|door|git|habitat|harness|install|let_in|link|load|outpost|panels|pc|post|programs|proxy|repository|runner|search_path|service|store|terminal|tools|worker)\b'
 rule:
   any:
     - matches: a-device-is-made-of-it
@@ -41,8 +41,8 @@ message: >-
   A worker may run where no gateway is, so it uses nothing of it. It asks through its link, and reports what it knows. What
   both sides say goes beside them, such as refuses.rs.
 files:
-  - 'crates/mehd/src/{adapter,cli,commands,config,database_copy,disk_reserve,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,migrate,names,open_files,operation_lock,outpost,panels,pc,post,private,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,stored_secrets,terminal,tools,traced,update,worker}.rs'
-  - 'crates/mehd/src/{adapter,cli,commands,config,database_copy,disk_reserve,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,migrate,names,open_files,operation_lock,outpost,panels,pc,post,private,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,stored_secrets,terminal,tools,traced,update,worker}/**'
+  - 'crates/mehd/src/{adapter,cli,commands,connector_cache,doctor,door,git,git_proxy,habitat,harness,install,load,names,open_files,outpost,panels,post,programs,proxied,proxy,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}.rs'
+  - 'crates/mehd/src/{adapter,cli,commands,connector_cache,doctor,door,git,git_proxy,habitat,harness,install,load,names,open_files,outpost,panels,post,programs,proxied,proxy,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   any:
@@ -71,14 +71,48 @@ id: gateway-uses-nothing-built-on-it
 language: rust
 severity: error
 message: >-
-  gateway_client, gateway_server, gateway_transfer and git_proxy use the gateway, so neither it nor what it shares with them
-  may use them. Put what both need in a module beside them, such as git_request.rs.
-files:
-  - 'crates/mehd/src/{config,database_copy,disk_reserve,gateway,git_request,http_response,migrate,operation_lock,private,random_token,service_request,store,stored_secrets,update}.rs'
-  - 'crates/mehd/src/{gateway,git_request,store,update}/**'
+  gateway_client, gateway_server, gateway_transfer and git_proxy use the gateway, so neither it nor the store may use them. Put what both need
+  in a module below it, such as git_request.rs.
+files: ['crates/mehd/src/{gateway,store}.rs', 'crates/mehd/src/{gateway,store}/**']
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   kind: identifier
   regex: '^(gateway_(client|server|transfer)|git_proxy)$'
+  not:
+    inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
+---
+id: shared-modules-use-nothing-above
+language: rust
+severity: error
+message: >-
+  Both the gateway and a worker use this module, so it uses neither of them, nor what is built on them. Take what it needs as
+  an argument, or put it in a module beside this one.
+files:
+  - 'crates/mehd/src/{agent_releases,arriving,aside,config,database_copy,disk_reserve,files,git_request,home,http_response,internet,let_in,lifted,machine,mcp,mcp_servers,media,migrate,native_agents,one_at_a_time,operation_lock,packs,pc,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}.rs'
+  - 'crates/mehd/src/{agent_releases,arriving,aside,config,database_copy,disk_reserve,files,git_request,home,http_response,internet,let_in,lifted,machine,mcp,mcp_servers,media,migrate,native_agents,one_at_a_time,operation_lock,packs,pc,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}/**'
+ignores: ['**/tests.rs', '**/tests/**']
+utils:
+  is-above:
+    regex: '^(adapter|cli|commands|connector_cache|daemon|doctor|door|gateway|gateway_client|gateway_server|gateway_transfer|git|git_proxy|habitat|harness|install|link|load|outpost|panels|post|programs|proxy|repository|runner|search_path|service|steps|store|terminal|tools|worker)\b'
+rule:
+  any:
+    - matches: is-above
+      kind: identifier
+      all:
+        - inside: { kind: token_tree }
+        - follows: { regex: '^::$', follows: { regex: '^(crate|super)$' } }
+    - matches: is-above
+      any: [kind: identifier, kind: scoped_identifier, kind: scoped_use_list, kind: use_as_clause, kind: use_wildcard]
+      inside:
+        any: [kind: scoped_identifier, kind: scoped_type_identifier]
+        field: name
+        has: { field: path, regex: '^(crate|(self::)?(super::)*super)$' }
+    - matches: is-above
+      any: [kind: identifier, kind: scoped_identifier, kind: scoped_use_list, kind: use_as_clause, kind: use_wildcard]
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has: { field: path, regex: '^(crate|(self::)?(super::)*super)$' }
   not:
     inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
