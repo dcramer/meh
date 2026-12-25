@@ -184,12 +184,20 @@ pub unsafe extern "C" fn meh_phone_hear(
     clippy::missing_safety_doc,
     reason = "the mobile apps call it, with a function and what that function gets back"
 )]
-pub unsafe extern "C" fn meh_phone_write(asked: *const c_char, hear: Hear, context: *mut c_void) {
+pub unsafe extern "C" fn meh_phone_write(
+    phone: *const Phone,
+    asked: *const c_char,
+    hear: Hear,
+    context: *mut c_void,
+) {
+    let Some(phone) = (unsafe { phone.as_ref() }) else {
+        return;
+    };
     let caller = Caller {
         hear,
         context: context as usize,
     };
-    if let Some(wrote) = text(asked).and_then(|asked| speech::write(&asked)) {
+    if let Some(wrote) = text(asked).and_then(|asked| phone.speech().write(&asked)) {
         caller.tell(wrote);
     }
 }

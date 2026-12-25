@@ -1,3 +1,4 @@
+use super::Words;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -25,7 +26,7 @@ impl Written {
         }
     }
 
-    pub fn write(&mut self, said: &str, field: &str, cursor: usize) -> Edit {
+    pub fn write(&mut self, said: &str, words: &Words, field: &str, cursor: usize) -> Edit {
         let replace = self.find(field).unwrap_or_else(|| {
             self.yours_now = self.words;
             cursor..cursor
@@ -38,6 +39,7 @@ impl Written {
                 rest.join(" ")
             }
         };
+        let with = words.correct(&with);
         let with = between(&field[..replace.start], &with, &field[replace.end..]);
         self.at = replace.start..replace.start + with.len();
         self.text.clone_from(&with);
@@ -92,7 +94,7 @@ mod tests {
     use super::*;
 
     fn say(written: &mut Written, field: &mut String, said: &str) {
-        let edit = written.write(said, field, field.len());
+        let edit = written.write(said, &Words::default(), field, field.len());
         *field = edit.apply(field);
     }
 
@@ -149,6 +151,25 @@ mod tests {
         assert_eq!(field, "open tokio now then test");
         say(&mut written, &mut field, "Open Tokyo now, then test it.");
         assert_eq!(field, "open tokio now then test it.");
+    }
+
+    #[test]
+    fn what_is_replaced_by_fewer_words_is_not_skipped() {
+        let mut state = meh_link::shared::State::default();
+        let heard_as = ["get hub".to_owned()].into();
+        let word = meh_link::shared::words::Word { heard_as };
+        state.words.insert("GitHub".into(), word);
+        let words = Words::of(&state);
+        let mut field = String::new();
+        let mut written = Written::over(0..0, &field);
+        for (said, now) in [
+            ("ask get hub", "Ask GitHub"),
+            ("ask get hub and get hub", "Ask GitHub and GitHub"),
+        ] {
+            let edit = written.write(said, &words, &field, field.len());
+            field = edit.apply(&field).replacen("ask", "Ask", 1);
+            assert_eq!(field, now);
+        }
     }
 
     #[test]

@@ -1,6 +1,8 @@
 mod neural;
+mod words;
 mod written;
 
+pub use words::Words;
 pub use written::Written;
 
 use meh_link::{

@@ -41,18 +41,24 @@ impl Hears for Pretends {
         None
     }
 
-    fn hear(&mut self, samples: &[f32]) -> Result<String, String> {
+    fn hear(&mut self, samples: &[f32], words: &[String]) -> Result<String, String> {
         let mut seen = self.0.lock().unwrap();
         seen.heard += 1;
         if seen.fails > 0 {
             seen.fails -= 1;
             return Err("the GPU said no".into());
         }
-        Ok(format!("{} in all", samples.len()))
+        let hints = words.iter().map(|word| format!(", hoping for {word}"));
+        Ok(format!(
+            "{} in all{}",
+            samples.len(),
+            hints.collect::<String>()
+        ))
     }
 }
 
 struct Trial {
+    words: YourWords,
     speech: Speech,
     told: UnboundedReceiver<String>,
     seen: Seen,
@@ -89,9 +95,10 @@ fn trial_in(home: meh_testing::Folder, limits: Limits) -> Trial {
     let seen = Seen::default();
     let (tells, told) = unbounded_channel();
     let sees = seen.clone();
+    let words = YourWords::default();
     let speech = Speech::with(
         &home,
-        Arc::new(move |said| drop(tells.send(said))),
+        (Arc::new(move |said| drop(tells.send(said))), words.clone()),
         &Handle::current(),
         Box::new(move |_| {
             sees.lock().unwrap().open_now += 1;
@@ -100,6 +107,7 @@ fn trial_in(home: meh_testing::Folder, limits: Limits) -> Trial {
         limits,
     );
     Trial {
+        words,
         speech,
         told,
         seen,
@@ -189,6 +197,24 @@ async fn it_writes_while_you_talk_and_all_of_it_when_you_stop() {
     it.does(&json!({"does": "stop"}));
     let text = it.hear("text").await;
     assert!(text.as_str().unwrap().ends_with("in all"), "{text}");
+}
+
+#[tokio::test]
+async fn it_listens_for_your_words_and_writes_what_you_meant() {
+    let mut state = meh_link::shared::State::default();
+    let heard_as = ["Kramer".to_owned()].into();
+    let word = meh_link::shared::words::Word { heard_as };
+    state.words.insert("Cramer".into(), word);
+    let mut it = trial(true, USUAL);
+    *it.words.lock().unwrap() = Words::of(&state);
+    it.does(&json!({"does": "start", "talk": 1}));
+    it.talks_until("so_far", 0.5).await;
+    it.does(&json!({"does": "stop"}));
+    let text = it.hear("text").await;
+    assert!(text.as_str().unwrap().ends_with("hoping for Cramer"));
+    let asked = json!({"said": "Ask Kramer", "field": ""}).to_string();
+    let wrote: Value = serde_json::from_str(&it.speech.write(&asked).unwrap()).unwrap();
+    assert_eq!(wrote["field"], "Ask Cramer");
 }
 
 #[tokio::test]

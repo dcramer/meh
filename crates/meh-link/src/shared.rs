@@ -10,6 +10,7 @@ pub mod setting;
 mod used_by;
 pub(crate) mod used_in;
 mod whose;
+pub mod words;
 
 use crate::{
     api::{Scope, extensions::RunsOn},
@@ -657,6 +658,12 @@ pub struct State {
     pub asked_skills: AskedSkills,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub newer_commands: NewerCommands,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub words: BTreeMap<String, words::Word>,
     #[serde(default)]
     pub install: Option<Uuid>,
     #[serde(default, skip_serializing_if = "HabitatKind::is_the_usual")]

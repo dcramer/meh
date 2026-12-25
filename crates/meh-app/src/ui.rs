@@ -950,6 +950,34 @@ pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
         .child(div().min_w_0().truncate().child(word.into()))
 }
 
+pub fn tag_off(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    let look = look(cx);
+    let pointed_at = button_ground(&look);
+    div()
+        .id(id.into())
+        .role(Role::Button)
+        .named(name.into())
+        .tab_index(0)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(15.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(move |style| style.bg(pointed_at))
+        .ring(look.focus)
+        .child(icon("x").size(px(11.)).text_color(look.quiet))
+}
+
+pub fn add_tag(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    button_named(id, name, "Add", Weight::Quiet, cx)
+        .h(px(20.))
+        .px(px(7.))
+        .rounded(px(5.))
+        .text_size(px(12.))
+        .text_color(look(cx).faint)
+}
+
 pub fn experimental(cx: &App) -> Div {
     tag("Experimental", false, cx)
 }

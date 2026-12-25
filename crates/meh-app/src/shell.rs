@@ -99,6 +99,7 @@ pub enum At {
     PageOfAccount(ExtensionId),
     Notifications,
     Activity,
+    Words,
     Credits,
     Licenses,
 }
@@ -154,7 +155,7 @@ impl At {
             }
             Self::Skills(_) => Some(Page::Skills),
             Self::Device(_) | Self::ThreadsOn(_) => Some(Page::Devices),
-            Self::Credits | Self::Licenses => Some(Page::General),
+            Self::Words | Self::Credits | Self::Licenses => Some(Page::General),
             _ => None,
         }
     }

@@ -7,7 +7,7 @@ use crate::phone::Ear;
 use choice::{Choice, Fetch, Pick, Row, has_the_neural_engine_for_it};
 use engine::{Engine, Listens, Opens, Order, opens_the_model};
 use gate::Gate;
-use meh_client::speech::{Listener, Models, why_not};
+use meh_client::speech::{Listener, Models, Words, why_not};
 use meh_link::release::FetchError;
 use meh_proto::speech::{Heard, Trouble};
 use meh_speech::{Picked, Sound, pass_on};
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -33,11 +33,13 @@ const LISTENER: Listener = Listener::NemotronUnified;
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 const RESTS_AFTER: Duration = Duration::from_secs(60);
 
+pub type YourWords = Arc<Mutex<Words>>;
 type Microphone = Arc<Mutex<Option<mpsc::Sender<Picked>>>>;
 
 pub struct Speech {
     tells: UnboundedSender<News>,
     microphone: Microphone,
+    words: YourWords,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,15 +116,21 @@ struct Limits {
 }
 
 impl Speech {
-    pub fn start(home: &Path, ear: Ear, runtime: &Handle) -> Self {
+    pub fn start(home: &Path, ear: Ear, runtime: &Handle, words: YourWords) -> Self {
         let limits = Limits {
             longest: LONGEST,
             rests_after: RESTS_AFTER,
         };
-        Self::with(home, ear, runtime, opens_the_model(), limits)
+        Self::with(home, (ear, words), runtime, opens_the_model(), limits)
     }
 
-    fn with(home: &Path, ear: Ear, runtime: &Handle, opens: Opens, limits: Limits) -> Self {
+    fn with(
+        home: &Path,
+        (ear, words): (Ear, YourWords),
+        runtime: &Handle,
+        opens: Opens,
+        limits: Limits,
+    ) -> Self {
         let models = Models::new(home);
         let (tells, news) = unbounded_channel();
         let gate = Arc::new(Gate::default());
@@ -151,6 +159,7 @@ impl Speech {
             orders,
             gate,
             microphone: microphone.clone(),
+            words: words.clone(),
             talk: None,
             longest: limits.longest,
             network_costs: true,
@@ -158,7 +167,11 @@ impl Speech {
             downloads: 0,
         };
         runtime.spawn(actor.run(news));
-        Self { tells, microphone }
+        Self {
+            tells,
+            microphone,
+            words,
+        }
     }
 
     pub fn ask(&self, asked: &str) {
@@ -182,11 +195,15 @@ impl Speech {
             });
         }
     }
+
+    pub fn write(&self, asked: &str) -> Option<String> {
+        let write: write::Write = serde_json::from_str(asked).ok()?;
+        serde_json::to_string(&write.down(&locked(&self.words))).ok()
+    }
 }
 
-pub fn write(asked: &str) -> Option<String> {
-    let write: write::Write = serde_json::from_str(asked).ok()?;
-    serde_json::to_string(&write.down()).ok()
+fn locked(words: &YourWords) -> MutexGuard<'_, Words> {
+    words.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct Actor {
@@ -204,6 +221,7 @@ struct Actor {
     orders: mpsc::Sender<Order>,
     gate: Arc<Gate>,
     microphone: Microphone,
+    words: YourWords,
     talk: Option<Talk>,
     longest: Duration,
     network_costs: bool,
@@ -567,6 +585,7 @@ impl Actor {
         });
         let loads = tells.clone();
         let _ = self.orders.send(Order::Listen(Listens {
+            words: locked(&self.words).hints(),
             sounds,
             is_given_up: is_given_up.clone(),
             loaded: Box::new(move |took| drop(loads.send(News::Loaded(number, took)))),

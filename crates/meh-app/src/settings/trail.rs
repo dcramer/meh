@@ -101,6 +101,7 @@ mod tests {
         let adding = At::AddConnector(ProjectId::made_at(1));
         assert_eq!(names(adding), ["Projects"]);
         assert_eq!(names(At::Credits), ["General"]);
+        assert_eq!(names(At::Words), ["General"]);
         assert_eq!(names(At::Licenses), ["General", "Credits"]);
     }
 

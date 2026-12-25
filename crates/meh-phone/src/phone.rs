@@ -26,7 +26,7 @@ use crate::{
     },
     sign_ins::{self, Goes, ISNT_OPEN, SignIns},
     skills,
-    speech::Speech,
+    speech::{Speech, YourWords},
     starting::Starting,
     todos,
     usage::Usage,
@@ -61,6 +61,7 @@ use meh_client::{
     search::{Looking, Typed},
     sidebar,
     skills::Offers,
+    speech::Words,
     tabs::Key,
     tells::{Host, Platform},
     to_thread::ToThread,
@@ -176,9 +177,11 @@ impl Phone {
         let stores = paired::stores_in(&home)?;
         let glass = Arc::<Mutex<Glass>>::default();
         let screens = Screens::seen_through(glass.clone());
-        let speech = Speech::start(&home, ear.clone(), &network.handle());
+        let words = YourWords::default();
+        let speech = Speech::start(&home, ear.clone(), &network.handle(), words.clone());
         let runtime = network.handle();
-        let (actor, outcomes) = Actor::new(home, (ear.clone(), eye), runtime, stores, screens);
+        let (mut actor, outcomes) = Actor::new(home, (ear.clone(), eye), runtime, stores, screens);
+        actor.words = words;
         let fence = actor.fence.clone();
         network.handle().spawn(actor.run(heard, outcomes));
         Ok(Self {
@@ -308,6 +311,7 @@ fn around(look: Look) -> Around {
 }
 
 struct Actor {
+    words: YourWords,
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
     folded: Folded,
@@ -406,6 +410,7 @@ impl Actor {
         let (page, came) = conversation(ear.clone(), copies.clone());
         let (done, finished) = unbounded_channel();
         let actor = Self {
+            words: YourWords::default(),
             fence: Arc::new(Mutex::new(Fence::raise())),
             lock: Lock::load(lock::file(&home)),
             folded: Folded::load(folded::file(&home)),
@@ -833,6 +838,8 @@ impl Actor {
 
     fn flush(&mut self) {
         self.dirty = false;
+        *self.words.lock().unwrap_or_else(PoisonError::into_inner) =
+            Words::of(&self.board.index.state);
         if self.board.waiting() != self.told_outbox {
             self.tell_standing();
         }

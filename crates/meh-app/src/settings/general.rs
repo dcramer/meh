@@ -49,7 +49,8 @@ impl Shell {
         let rows = rows
             .into_iter()
             .chain(self.tray_row(cx))
-            .chain(self.speech_row(cx));
+            .chain(self.speech_row(cx))
+            .chain([self.words_row(cx)]);
         section("This app", rows.map(|row| row.render(cx)))
     }
 

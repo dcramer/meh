@@ -102,6 +102,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         skills,
         asked_skills,
         newer_commands,
+        words,
         install,
         habitat,
         keys,
@@ -118,7 +119,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
             && channel.is_none()
     );
     assert_eq!(*advanced, Advanced::USUAL);
-    assert!(newer_commands.is_empty() && keys.is_empty());
+    assert!(newer_commands.is_empty() && keys.is_empty() && words.is_empty());
     assert_eq!(extensions_off.iter().collect::<Vec<_>>(), ["own:quiet"]);
     assert!(off_only_here.is_empty() && agents_wanted.is_empty());
     assert_eq!(extensions.keys().collect::<Vec<_>>(), ["own:notes"]);
