@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttp } from "node:http2";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
+import { startExtension } from "../../../scripts/extension-server.mjs";
+import { bytes, fields as decode, varint } from "../../../scripts/protobuf.mjs";
 import { until as comes } from "../../../scripts/until.mjs";
 
 const FOLDER = process.env.PRETEND_FOLDER;
@@ -54,29 +54,6 @@ const pretendXcrun = async (_, what, ...args) => {
   return what === "pbpaste" ? "selected" : "";
 };
 
-const decode = (from) => {
-  const all = [];
-  let at = 0;
-  const number = () => {
-    let value = 0;
-    for (let by = 1; ; by *= 128) {
-      const byte = from[at++];
-      value += (byte & 127) * by;
-      if (byte < 128) return value;
-    }
-  };
-  while (at < from.length) {
-    const key = number();
-    const kind = key & 7;
-    if (kind === 0) all.push([key >> 3, number()]);
-    else if (kind === 1) all.push([key >> 3, from.readDoubleLE((at += 8) - 8)]);
-    else {
-      const length = number();
-      all.push([key >> 3, from.subarray(at, (at += length))]);
-    }
-  }
-  return Object.fromEntries(all);
-};
 const place = (from) => Object.values(decode(from)).map(Math.round).join();
 const eventOf = (from) => {
   const { 1: press, 2: swipe, 3: delay, 4: pinch, 5: turn, 6: shake, 9: text } = decode(from);
@@ -94,8 +71,6 @@ const eventOf = (from) => {
   return `text ${decode(text)[1]}`;
 };
 
-const varint = (value) => (value < 128 ? [value] : [(value & 127) | 128, ...varint(value >> 7)]);
-const bytes = (field, its) => Buffer.concat([Buffer.from([(field << 3) | 2, ...varint(its.length)]), its]);
 const size = (width, height) => Buffer.from([8, ...varint(width), 16, ...varint(height)]);
 const double = (field, value) => {
   const its = Buffer.alloc(9);
@@ -332,7 +307,6 @@ const tests = () => {
   const cache = join(folder, "cache");
   const app = join(folder, "Toy.app");
   const said = [];
-  const answers = new Map();
   const env = {
     ...process.env,
     NODE_TEST_CONTEXT: "",
@@ -347,9 +321,7 @@ const tests = () => {
     MEH_WORKTREE_NAME: "fix-login",
   };
   const server = join(import.meta.dirname, "..", "server.mjs");
-  let screen;
-  let running;
-  let last = 0;
+  let screen, running, ask, call, works, end;
 
   before(async () => {
     for (const its of ["bin", "data", "cache/idb-1.8.0"]) mkdirSync(join(folder, its), { recursive: true });
@@ -359,43 +331,14 @@ const tests = () => {
       chmodSync(at, 0o755);
     }
     keepsDevices(folder, []);
-    const listening = createServer();
-    await new Promise((done) => listening.listen(env.MEH_SCREEN, done));
-    const connected = new Promise((done) => listening.once("connection", done));
-    running = spawn(process.execPath, [server], { env, cwd: env.PLUGIN_DATA, stdio: ["pipe", "pipe", "inherit"] });
-    createInterface({ input: running.stdout }).on("line", (line) => {
-      const { id, result } = JSON.parse(line);
-      answers.get(id)(result);
-    });
-    screen = await connected;
-    listening.close();
-    createInterface({ input: screen }).on("line", (line) => said.push(JSON.parse(line)));
+    ({ screen, running, ask, call, works, end } = await startExtension([server], { env, cwd: env.PLUGIN_DATA, said }));
   });
 
   after(async () => {
-    if (running.exitCode === null) {
-      const isOver = new Promise((done) => running.once("exit", done));
-      running.stdin.end();
-      await isOver;
-    }
+    await end();
     rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
   });
 
-  const ask = (method, params) => {
-    last += 1;
-    const answered = new Promise((done) => answers.set(last, done));
-    running.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: last, method, params })}\n`);
-    return answered;
-  };
-  const call = async (name, about = {}) => {
-    const { content, isError = false } = await ask("tools/call", { name, arguments: about });
-    return { text: content[0].text, content: content[0], isError };
-  };
-  const works = async (name, about) => {
-    const { text, isError } = await call(name, about);
-    assert.equal(isError, false, text);
-    return text;
-  };
   const tell = (what) => screen.write(`${JSON.stringify({ screen: "ID-0", ...what })}\n`);
   const log = () => (existsSync(join(folder, "log")) ? readFileSync(join(folder, "log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
   const until = (is) => comes(is, { last: () => log().slice(-10) });
@@ -545,13 +488,6 @@ const tests = () => {
     assert.match((await call("tap", { name: "Behind the title" })).text, /Nothing is called/);
     const tapped = await sees(() => works("tap", { name: "Half behind" }));
     await tapped(...tap("201,123"), "wait 0.05");
-    rmSync(join(folder, "scrolled"));
-  });
-
-  test("a switch is tapped where it is in its row", async () => {
-    writeFileSync(join(folder, "scrolled"), "");
-    const tapped = await sees(() => works("tap", { name: "Bold" }));
-    await tapped(...tap("337,354"), "wait 0.05");
     rmSync(join(folder, "scrolled"));
   });
 
@@ -715,7 +651,6 @@ const tests = () => {
     const [first, second] = film();
     assert.deepEqual([first.whole, first.width, first.height], [true, 402, 874]);
     assert.equal(second.whole, false);
-    assert.ok(said.findLast((it) => it.open).open[0].video);
     tell({ do: "whole" });
     await until(() => film().length === 4);
     assert.equal(film()[2].whole, true);

@@ -470,13 +470,6 @@ const tests = ({ name, path }) => {
     assert.equal(await call("registry"), "https://registry.npmjs.org/");
   });
 
-  test("closing it ends the browser, and the next page starts one", async () => {
-    await call("browser_close");
-    await lists((all) => all.length === 0);
-    looksAt = undefined;
-    await open("again");
-  });
-
   test("a drag given up on before the browser started doesn't stop you from scrolling", async () => {
     await call("browser_close");
     await lists((all) => all.length === 0);

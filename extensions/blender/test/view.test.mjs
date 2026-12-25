@@ -60,7 +60,6 @@ const ask = async (what, more) => {
 const runs = async (code, changes = true) => {
   const fresh = await ask("fresh", { changes });
   await new Promise((done) => connect(port, "127.0.0.1").on("data", done).write(`${`import bpy\n${code}`.replaceAll("\n", "\\n")}\n`));
-  await until(() => said.findLast((it) => it.about));
   return fresh;
 };
 const about = () => said.findLast((it) => it.about)?.about;

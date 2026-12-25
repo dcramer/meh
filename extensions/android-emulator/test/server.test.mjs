@@ -1,48 +1,20 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttp } from "node:http2";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
-import { crc32, deflateSync } from "node:zlib";
+import { startExtension } from "../../../scripts/extension-server.mjs";
+import { png } from "../../../scripts/look/png.mjs";
+import { bytes, decode, fields, varint } from "../../../scripts/protobuf.mjs";
 import { until as comes } from "../../../scripts/until.mjs";
 import { films } from "../video_stream.mjs";
 
 const FOLDER = process.env.PRETEND_FOLDER;
 const notes = (what) => appendFileSync(join(FOLDER, "log"), `${JSON.stringify(what)}\n`);
 
-const decode = (from) => {
-  const all = [];
-  let at = 0;
-  const number = () => {
-    let value = 0;
-    for (let by = 1; ; by *= 128) {
-      const byte = from[at++];
-      value += (byte & 127) * by;
-      if (byte < 128) return value;
-    }
-  };
-  while (at < from.length) {
-    const key = number();
-    const kind = key & 7;
-    if (kind === 0) all.push([key >> 3, number()]);
-    else if (kind === 1) all.push([key >> 3, from.readDoubleLE((at += 8) - 8)]);
-    else if (kind === 5) all.push([key >> 3, from.readFloatLE((at += 4) - 4)]);
-    else {
-      const length = number();
-      all.push([key >> 3, from.subarray(at, (at += length))]);
-    }
-  }
-  return all;
-};
-const fields = (from) => Object.fromEntries(decode(from));
-
-const varint = (value) => (value < 128 ? [value] : [(value & 127) | 128, ...varint(value >> 7)]);
 const whole = (field, value) => Buffer.from([field << 3, ...varint(value)]);
-const bytes = (field, its) => Buffer.concat([Buffer.from([(field << 3) | 2, ...varint(its.length)]), its]);
 const msg = (field, ...parts) => bytes(field, Buffer.concat(parts));
 const framed = (its) => {
   const head = Buffer.alloc(5);
@@ -61,20 +33,9 @@ const solidRgb = (w, h, r, g, b) => {
 };
 
 const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const word = (it) => {
-  const buf = Buffer.alloc(4);
-  buf.writeUInt32BE(it);
-  return buf;
-};
 const solidPng = (w, h, ...color) => {
-  const chunk = (name, its) => {
-    const named = Buffer.concat([Buffer.from(name), its]);
-    return Buffer.concat([word(its.length), named, word(crc32(named))]);
-  };
   const row = Buffer.concat([Buffer.alloc(1), solidRgb(w, 1, ...color)]);
-  const rows = deflateSync(Buffer.concat(Array(h).fill(row)));
-  const about = Buffer.concat([word(w), word(h), Buffer.from([8, 2, 0, 0, 0])]);
-  return Buffer.concat([PNG_START, chunk("IHDR", about), chunk("IDAT", rows), chunk("IEND", Buffer.alloc(0))]);
+  return png(w, h, Buffer.concat(Array(h).fill(row)));
 };
 
 const isPng = (picture) => Buffer.from(picture, "base64").subarray(0, 8).equals(PNG_START);
@@ -101,12 +62,9 @@ const XML_MAIN = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 const XML_LANDSCAPE = XML_MAIN.replace('rotation="0"', 'rotation="1"');
 
 const pretendEmulator = (...args) => {
-  const flag = (name) => {
-    const at = args.indexOf(name);
-    return at >= 0 ? args[at + 1] : undefined;
-  };
-  const port = Number(flag("-port") ?? 5554);
-  const grpcPort = Number(flag("-grpc") ?? 8554);
+  const flag = (name) => args[args.indexOf(name) + 1];
+  const port = Number(flag("-port"));
+  const grpcPort = Number(flag("-grpc"));
   const token = "test-secret-token";
   const iniPath = join(FOLDER, `pid_${process.pid}.ini`);
   writeFileSync(iniPath, `grpc.port=${grpcPort}\ngrpc.token=${token}\nport.serial=${port}\n`);
@@ -116,7 +74,6 @@ const pretendEmulator = (...args) => {
   let color = [20, 40, 60];
   let rotation = 0;
   let clipboard = "";
-  const streamListeners = new Set();
   const bumpColor = () => {
     color = [(color[0] + 37) % 250, (color[1] + 53) % 250, (color[2] + 71) % 250];
   };
@@ -138,12 +95,7 @@ const pretendEmulator = (...args) => {
     let payload = Buffer.alloc(0);
     const ok = auth === `Bearer ${token}`;
     stream.respond({ ":status": 200, "content-type": "application/grpc" }, { waitForTrailers: true });
-    let closed = false;
     stream.on("wantTrailers", () => stream.sendTrailers({ "grpc-status": ok ? "0" : "16" }));
-    stream.on("close", () => {
-      closed = true;
-      streamListeners.delete(stream);
-    });
     stream.on("data", (more) => {
       waiting = Buffer.concat([waiting, more]);
       while (waiting.length >= 5 && waiting.length >= 5 + waiting.readUInt32BE(1)) {
@@ -164,13 +116,11 @@ const pretendEmulator = (...args) => {
         notes({ stream: "on" });
         stream.write(framed(imageReply(payload)));
         stream.write(framed(imageReply(payload)));
-        const reqCopy = Buffer.from(payload);
         setTimeout(() => {
-          if (closed) return;
+          if (stream.closed) return;
           bumpColor();
-          stream.write(framed(imageReply(reqCopy)));
+          stream.write(framed(imageReply(payload)));
         }, 40);
-        streamListeners.add(stream);
       } else if (method === "sendTouch") {
         const touches = decode(payload)
           .filter(([f]) => f === 1)
@@ -200,15 +150,10 @@ const pretendEmulator = (...args) => {
         stream.write(framed(bytes(1, Buffer.from(clipboard))));
         stream.end();
       } else if (method === "setPhysicalModel") {
-        const m = fields(payload);
-        const vals = m[3] ? fields(m[3])[1] : undefined;
-        const z = vals && vals.length >= 12 ? Math.round(vals.readFloatLE(8)) : 0;
+        const z = Math.round(fields(fields(payload)[3])[1].readFloatLE(8));
         rotation = z === 90 ? 1 : 0;
         notes({ rotate: z });
         bumpColor();
-        stream.end();
-      } else if (method === "setVmState") {
-        notes({ vmState: fields(payload)[1] });
         stream.end();
       } else {
         stream.end();
@@ -218,8 +163,6 @@ const pretendEmulator = (...args) => {
 
   const stop = () => {
     rmSync(join(FOLDER, "running"), { force: true });
-    for (const s of streamListeners) s.close();
-    server.close();
     process.exit(0);
   };
   process.on("SIGTERM", stop);
@@ -245,10 +188,6 @@ const pretendAdb = (...args) => {
     rmSync(join(FOLDER, "running"), { force: true });
     return;
   }
-  if (cmd === "install") {
-    process.stdout.write("Success\n");
-    return;
-  }
   if (cmd === "exec-out" && more[0] === "screenrecord") {
     if (existsSync(join(FOLDER, "no-film"))) return void setInterval(() => {}, 1000);
     process.stdout.write(Buffer.concat([H264_SPS, H264_PPS, H264_IDR, H264_SLICE]));
@@ -264,10 +203,6 @@ const pretendAdb = (...args) => {
     if (joined.includes("uiautomator dump")) {
       const xml = existsSync(join(FOLDER, "landscape")) ? XML_LANDSCAPE : XML_MAIN;
       process.stdout.write(xml);
-      return;
-    }
-    if (joined.includes("pm list packages")) {
-      process.stdout.write("package:com.example.toy\n");
       return;
     }
     if (joined.includes("user_rotation 1")) {
@@ -293,7 +228,6 @@ const tests = () => {
   const cache = join(folder, "cache");
   const kvm = join(folder, "kvm");
   const said = [];
-  const answers = new Map();
   const abi = process.arch === "arm64" ? "arm64-v8a" : "x86_64";
   const imageDir = join(sdk, "system-images/android-36/google_apis", abi);
   const env = {
@@ -311,9 +245,7 @@ const tests = () => {
     MEH_WORKTREE_NAME: "fix-login",
   };
   const server = join(import.meta.dirname, "..", "server.mjs");
-  let screen;
-  let running;
-  let last = 0;
+  let screen, ask, call, works, end;
 
   before(async () => {
     for (const its of ["data", "cache", "sdk/emulator", "sdk/platform-tools", "sdk/build-tools/36.1.0"]) {
@@ -335,43 +267,14 @@ const tests = () => {
       chmodSync(at, 0o755);
     }
 
-    const listening = createServer();
-    await new Promise((done) => listening.listen(env.MEH_SCREEN, done));
-    const connected = new Promise((done) => listening.once("connection", done));
-    running = spawn(process.execPath, [server], { env, cwd: env.PLUGIN_DATA, stdio: ["pipe", "pipe", "inherit"] });
-    createInterface({ input: running.stdout }).on("line", (line) => {
-      const { id, result } = JSON.parse(line);
-      answers.get(id)(result);
-    });
-    screen = await connected;
-    listening.close();
-    createInterface({ input: screen }).on("line", (line) => said.push(JSON.parse(line)));
+    ({ screen, ask, call, works, end } = await startExtension([server], { env, cwd: env.PLUGIN_DATA, said }));
   });
 
   after(async () => {
-    if (running.exitCode === null) {
-      const isOver = new Promise((done) => running.once("exit", done));
-      running.stdin.end();
-      await isOver;
-    }
+    await end();
     rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
   });
 
-  const ask = (method, params) => {
-    last += 1;
-    const answered = new Promise((done) => answers.set(last, done));
-    running.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: last, method, params })}\n`);
-    return answered;
-  };
-  const call = async (name, about = {}) => {
-    const { content, isError = false } = await ask("tools/call", { name, arguments: about });
-    return { text: content[0].text, content: content[0], isError };
-  };
-  const works = async (name, about) => {
-    const { text, isError } = await call(name, about);
-    assert.equal(isError, false, text);
-    return text;
-  };
   const log = () => (existsSync(join(folder, "log")) ? readFileSync(join(folder, "log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
   const until = (is) => comes(is, { last: () => log().slice(-10) });
   const alone = (more = {}) => spawnSync(process.execPath, [server], { env: { ...env, ...more }, cwd: folder, encoding: "utf8" });
@@ -657,7 +560,7 @@ const tests = () => {
     const data = join(folder, "ended");
     mkdirSync(data);
     const running = readFileSync(join(folder, "running"), "utf8");
-    writeFileSync(join(data, "phones.json"), JSON.stringify({ old: { serial: running, avdId: "old" } }));
+    writeFileSync(join(data, "phones.json"), JSON.stringify({ old: { serial: running } }));
     assert.equal(alone({ MEH_CLEAN_UP: "1", PLUGIN_DATA: data }).status, 0);
     assert.equal(readFileSync(join(folder, "running"), "utf8"), running);
     assert.ok(existsSync(join(folder, "data/clean-up")));

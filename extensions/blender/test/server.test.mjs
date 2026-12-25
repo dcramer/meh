@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
+import { startExtension } from "../../../scripts/extension-server.mjs";
 import { until as comes } from "../../../scripts/until.mjs";
 
 const FOLDER = process.env.PRETEND_FOLDER;
@@ -13,7 +14,6 @@ const notes = (what) => appendFileSync(join(FOLDER, "log"), `${what}\n`);
 const PLACE = { at: [1, 2, 3], turn: [90, 0, 45], sees: 40 };
 
 const pretendBlender = (...args) => {
-  if (args[0] === "--version") return console.log("Blender 5.2.6 LTS");
   if (args.includes("--python-expr") && process.env.PRETEND_CARD === "broken") process.exit(1);
   if (args.includes("--python-expr")) return console.log(`DRAWS WITH ${process.env.PRETEND_CARD ?? "SOFTWARE"}`);
   notes("blender");
@@ -75,18 +75,17 @@ const pretendUv = (...args) => {
 
 const pretendTools = () => {
   notes("tools");
-  const runs = (code) =>
-    new Promise((done) => {
-      const link = spawnSync(process.execPath, ["-e", `const s = require("net").connect(${process.env.BLENDER_MCP_PORT}, "127.0.0.1", () => s.write(${JSON.stringify(code)})); s.on("error", () => {}).pipe(process.stdout)`]);
-      done(`${link.stdout}` || "Empty response from Blender");
-    });
+  const runs = (code) => {
+    const link = spawnSync(process.execPath, ["-e", `const s = require("net").connect(${process.env.BLENDER_MCP_PORT}, "127.0.0.1", () => s.write(${JSON.stringify(code)})); s.on("error", () => {}).pipe(process.stdout)`]);
+    return `${link.stdout}` || "Empty response from Blender";
+  };
   createInterface({ input: process.stdin }).on("line", async (line) => {
     const { id, method, params } = JSON.parse(line);
     if (!id) return;
     const answers = {
       initialize: () => ({}),
-      "tools/call": async ({ name, arguments: { code = name } }) => ({
-        content: [{ type: "text", text: name.startsWith("search") ? "found in the manual" : await runs(code) }],
+      "tools/call": ({ name, arguments: { code = name } }) => ({
+        content: [{ type: "text", text: name.startsWith("search") ? "found in the manual" : runs(code) }],
       }),
     };
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: await answers[method](params) })}\n`);
@@ -102,10 +101,7 @@ const tests = () => {
   const programs = join(folder, "bin");
   const work = join(folder, "work");
   const said = [];
-  const answers = new Map();
-  let screen;
-  let server;
-  let last = 0;
+  let screen, ask, end;
   const environment = {
     ...process.env,
     PATH: [programs, process.env.PATH].join(delimiter),
@@ -124,32 +120,14 @@ const tests = () => {
   before(async () => {
     for (const made of [programs, work, join(folder, "data")]) mkdirSync(made);
     for (const name of ["blender", "git", "uv"]) writesProgram(join(programs, name), name);
-    const listening = createServer();
-    await new Promise((done) => listening.listen(join(folder, "screen"), done));
-    const connected = new Promise((done) => listening.once("connection", done));
-    server = spawn(process.execPath, command, { cwd: work, env: environment, stdio: ["pipe", "pipe", "inherit"] });
-    createInterface({ input: server.stdout }).on("line", (line) => {
-      const { id, result, error } = JSON.parse(line);
-      answers.get(id)(result ?? error);
-    });
-    screen = await connected;
-    listening.close();
-    createInterface({ input: screen }).on("line", (line) => said.push(JSON.parse(line)));
+    ({ screen, ask, end } = await startExtension(command, { env: environment, cwd: work, said }));
   });
 
   after(async () => {
-    const isOver = new Promise((done) => server.once("exit", done));
-    server.stdin.end();
-    await isOver;
+    await end();
     rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
   });
 
-  const ask = (method, params) => {
-    last += 1;
-    const answered = new Promise((done) => answers.set(last, done));
-    server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: last, method, params })}\n`);
-    return answered;
-  };
   const call = async (name, its = {}) => {
     const { content, isError } = await ask("tools/call", { name, arguments: its });
     return { said: content.map(({ text, data }) => text ?? data), isError: isError ?? false };
