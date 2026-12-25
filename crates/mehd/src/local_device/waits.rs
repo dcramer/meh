@@ -1,8 +1,7 @@
 use crate::{
     local_device::LocalDevice,
     log_error, now_ms,
-    store::SavedToolCall,
-    tools::{find_here, find_raw, in_another, ok_answer, state, work},
+    tools::{find_here, find_raw, in_another, saved_call, state, work},
     worker::{Update, WorkerError},
 };
 use meh_daemon_common::formatting::error_string;
@@ -177,10 +176,7 @@ impl LocalDevice {
             auto_track: Default::default(),
         });
         let waits = waits.collect();
-        let tool_call = call_id.map(|id| SavedToolCall {
-            id: id.to_owned(),
-            answer: ok_answer(&ends),
-        });
+        let tool_call = saved_call(call_id, &ends);
         self.worker()
             .wait_tool(thread, waits, tool_call)
             .await

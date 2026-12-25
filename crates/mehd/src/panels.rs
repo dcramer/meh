@@ -88,7 +88,3 @@ pub async fn act(
 fn show(view: View) -> Shown {
     Shown { view, toast: None }
 }
-
-fn plural(count: usize, thing: &str) -> String {
-    format!("{count} {thing}{}", if count == 1 { "" } else { "s" })
-}

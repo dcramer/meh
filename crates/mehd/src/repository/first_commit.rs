@@ -2,6 +2,7 @@ use crate::{
     git::{self as program, Result, git},
     timed_command::answer_within,
 };
+use meh_daemon_common::formatting::error_string;
 use meh_daemon_common::temp_dir::TempDir;
 use meh_link::{
     api::{LooseFile, LooseFiles},
@@ -82,20 +83,18 @@ pub async fn loose_files(
     folder: &Path,
     is_a_repository: bool,
 ) -> std::result::Result<FoundInFolder, String> {
-    let unreadable = |error: &dyn std::fmt::Display| error.to_string();
     if !is_a_repository {
         let at = folder.to_owned();
         if meh_telemetry::blocking(move || has_child_repository(&at))
             .await
-            .map_err(|error| unreadable(&error))?
+            .map_err(error_string)?
         {
             return Ok(FoundInFolder::HasRepositories);
         }
     }
     let temp_dir = move || (!is_a_repository).then(empty_repository).transpose();
     let temp_dir = meh_telemetry::blocking(temp_dir).await;
-    let temp_dir = temp_dir.map_err(|error| unreadable(&error))?;
-    let temp_dir = temp_dir.map_err(|error| unreadable(&error))?;
+    let temp_dir = temp_dir.map_err(error_string)?.map_err(error_string)?;
     let mut git = program::command();
     git.arg("-C").arg(folder);
     if let Some(at) = &temp_dir {
@@ -113,13 +112,13 @@ pub async fn loose_files(
     let Some(listed) = answer_within(LOOK_LIMIT, git).await else {
         return Ok(FoundInFolder::Files(LooseFiles::default()));
     };
-    let listed = listed.map_err(|error| unreadable(&error))?;
+    let listed = listed.map_err(error_string)?;
     if !listed.status.success() {
-        return Err(unreadable(&String::from_utf8_lossy(&listed.stderr).trim()));
+        return Err(error_string(String::from_utf8_lossy(&listed.stderr).trim()));
     }
     let folder = folder.to_owned();
     let counted = meh_telemetry::blocking(move || count(&folder, &listed.stdout)).await;
-    counted.map_err(|error| unreadable(&error))
+    counted.map_err(error_string)
 }
 
 fn count(folder: &Path, listed: &[u8]) -> FoundInFolder {

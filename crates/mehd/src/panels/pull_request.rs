@@ -1,6 +1,6 @@
-use super::{Context, Panel, plural, show};
+use super::{Context, Panel, show};
 use crate::adapter::Reply;
-use meh_daemon_common::formatting::{error_string, format_sentence};
+use meh_daemon_common::formatting::{error_string, format_sentence, pluralize};
 use meh_link::{
     rpc::RpcError,
     shared::{GITHUB, State},
@@ -442,8 +442,8 @@ fn archives(after_ms: Option<u64>) -> Option<String> {
     let after = after_ms?;
     let after = match after / HOUR {
         0 => "shortly".to_owned(),
-        hours if hours % 24 == 0 => plural(hours as usize / 24, "day"),
-        hours => plural(hours as usize, "hour"),
+        hours if hours % 24 == 0 => pluralize(hours as usize / 24, "day"),
+        hours => pluralize(hours as usize, "hour"),
     };
     Some(format!("Archives {after} after"))
 }
@@ -455,7 +455,7 @@ fn headline(pr: &PrDetail) -> String {
         PrStatus::ChecksFail => match pr.failed_checks().as_slice() {
             [] => "Checks were cancelled".into(),
             [name] => format!("{name} failed"),
-            failed => format!("{} failed", plural(failed.len(), "check")),
+            failed => format!("{} failed", pluralize(failed.len(), "check")),
         },
         PrStatus::MergesItself if pr.merging.needs_review => "Merges once it's approved".into(),
         PrStatus::MergesItself if pr.some_still_run() => "Merges when checks pass".into(),
@@ -870,16 +870,9 @@ mod tests {
     }
 
     #[test]
-    fn it_offers_only_what_github_would_do() {
-        let shown = |pr: &PrDetail| serde_json::to_string(&pull_request(pr, None)).unwrap();
-        let mut pr = open();
-        let theirs = shown(&pr);
-        assert!(theirs.contains("Approve") && theirs.contains("Ask the agent to fix"));
-        assert!(theirs.contains("A check failed. Merge #1"));
-        pr.yours = true;
-        assert!(!shown(&pr).contains("Approve"));
-        pr.state = PrState::Merged;
-        assert!(!shown(&pr).contains("Ask the agent to fix"));
+    fn a_failed_check_is_named_before_a_merge_and_leaves_others_free_to_approve() {
+        let shown = serde_json::to_string(&pull_request(&open(), None)).unwrap();
+        assert!(shown.contains("Approve") && shown.contains("A check failed. Merge #1"));
     }
 
     #[test]

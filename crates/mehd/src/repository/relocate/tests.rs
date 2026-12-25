@@ -31,10 +31,9 @@ fn a_repository_moves_with_its_worktrees_and_what_was_saved() {
     );
     assert_eq!(Path::new(&common), to.canonicalize().unwrap().join(".git"));
     assert_eq!(says(&to.join(".inside"), "status --porcelain"), "");
+    assert!(!says(&to, "worktree list --porcelain").contains("prunable"));
     restore(&to, &archived).unwrap();
     assert!(archived.folder().join("work").exists());
-    says(&to, "worktree prune");
-    assert!(!says(&to, "worktree list --porcelain").contains("prunable"));
     assert!(has_any_of(&to, &[live]).unwrap());
     assert!(!has_any_of(&to, &[]).unwrap());
 }

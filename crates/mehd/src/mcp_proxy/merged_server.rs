@@ -435,16 +435,19 @@ impl McpProxy {
             .find(|(name, ..)| *name == method)
         {
             let merged = merged().await;
-            let prefix =
-                |backend: &Backend, item: &mut Value| backend.prefix_uri(&mut item[uri_field]);
-            let items = self.collect_and_transform(
+            let grouped = self.list_from_backends(
                 (local_device, thread),
                 &merged,
                 "resources",
                 (method, key),
-                prefix,
             );
-            return Ok(json!({key: items.await}));
+            let items = grouped.await.into_iter().flat_map(|(backend, items)| {
+                items.into_iter().map(move |mut item| {
+                    backend.prefix_uri(&mut item[uri_field]);
+                    item
+                })
+            });
+            return Ok(json!({key: items.collect::<Vec<_>>()}));
         }
         match method {
             "initialize" => Ok(agents_side::greeting(
@@ -542,27 +545,6 @@ impl McpProxy {
             }
             _ => Err(super::unsupported_method(method)),
         }
-    }
-
-    async fn collect_and_transform(
-        &self,
-        (local_device, thread): (&LocalDevice, ThreadId),
-        merged: &MergedServer,
-        capability: &str,
-        (method, key): (&'static str, &'static str),
-        transform: impl Fn(&Backend, &mut Value),
-    ) -> Vec<Value> {
-        let grouped = self
-            .list_from_backends((local_device, thread), merged, capability, (method, key))
-            .await;
-        let items = grouped.into_iter().flat_map(|(backend, items)| {
-            let transform = &transform;
-            items.into_iter().map(move |mut item| {
-                transform(backend, &mut item);
-                item
-            })
-        });
-        items.collect()
     }
 
     async fn list_from_backends<'a>(
@@ -679,29 +661,32 @@ mod tests {
     };
     use meh_proto::id::ConnectorId;
 
+    fn test_server(id: u64, name: &str, tools: Vec<Value>) -> (ServerTarget, ServerCapabilities) {
+        let connector = Connector {
+            name: name.to_owned(),
+            server: McpServer::Command {
+                command: "notes".into(),
+                args: vec![],
+                secrets: vec![],
+            },
+            used_in: ProjectScope::default(),
+        };
+        let config = ServerConfig::from_connector(ConnectorId::made_at(id), &connector);
+        let listed = Listed {
+            tools,
+            fresh_for_ms: None,
+            skills: None,
+        };
+        let hello = json!({"capabilities": {"prompts": {}, "tools": {}}});
+        (
+            ServerTarget::for_config(&config),
+            ServerCapabilities::new(&config, &hello, listed, None),
+        )
+    }
+
     fn test_merged(names: [&str; 2]) -> MergedServer {
-        let servers = [1, 2].into_iter().zip(names).map(|(id, name)| {
-            let connector = Connector {
-                name: name.to_owned(),
-                server: McpServer::Command {
-                    command: "notes".into(),
-                    args: vec![],
-                    secrets: vec![],
-                },
-                used_in: ProjectScope::default(),
-            };
-            let config = ServerConfig::from_connector(ConnectorId::made_at(id), &connector);
-            let listed = Listed {
-                tools: vec![],
-                fresh_for_ms: None,
-                skills: None,
-            };
-            let hello = json!({"capabilities": {"prompts": {}}});
-            (
-                ServerTarget::for_config(&config),
-                ServerCapabilities::new(&config, &hello, listed, None),
-            )
-        });
+        let servers = [1, 2].into_iter().zip(names);
+        let servers = servers.map(|(id, name)| test_server(id, name, vec![]));
         let collected = CollectedServers {
             servers: servers.collect(),
             ..CollectedServers::default()
@@ -711,27 +696,12 @@ mod tests {
 
     #[test]
     fn a_running_agent_finds_each_tool_by_the_name_it_was_given() {
-        let connector = Connector {
-            name: "Skill".into(),
-            server: McpServer::Command {
-                command: "skill".into(),
-                args: vec![],
-                secrets: vec![],
-            },
-            used_in: ProjectScope::default(),
-        };
-        let config = ServerConfig::from_connector(ConnectorId::made_at(1), &connector);
         let long = "finds_everything_there_is_to_find_out";
+        let tools = vec![json!({"name": "load"}), json!({"name": long})];
+        let skill = test_server(1, "Skill", tools);
         let tool_names = |server: &str, mut assigned_names: Names| {
-            let listed = Listed {
-                tools: vec![json!({"name": "load"}), json!({"name": long})],
-                fresh_for_ms: None,
-                skills: None,
-            };
-            let hello = json!({"capabilities": {"tools": {}}});
-            let caps = ServerCapabilities::new(&config, &hello, listed, None);
             let collected = CollectedServers {
-                servers: vec![(ServerTarget::for_config(&config), caps)],
+                servers: vec![skill.clone()],
                 ..CollectedServers::default()
             };
             let merged = MergedServer::build(server, collected, &mut assigned_names);
@@ -745,7 +715,7 @@ mod tests {
         assert_eq!(full.len(), 43);
         let current = tool_names(CONNECTORS, Names::new());
         assert_eq!((&*current[0], current[1].len()), ("skill_load", 39));
-        let saved = || Names::from([("skill".to_owned(), config.leads())]);
+        let saved = || Names::from([("skill".to_owned(), skill.0.route_key.clone().unwrap())]);
         let legacy = tool_names(CONNECTORS_BEFORE, saved());
         assert!(
             legacy[0].starts_with("skill_load_"),

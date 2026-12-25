@@ -106,7 +106,7 @@ fn main_branch(repo: &Path) -> Option<String> {
         ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
     )
     .ok()?;
-    let name = named.trim().strip_prefix("refs/remotes/origin/")?;
+    let name = named.strip_prefix("refs/remotes/origin/")?;
     Some(name.to_owned())
 }
 

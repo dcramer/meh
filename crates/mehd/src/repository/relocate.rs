@@ -1,7 +1,6 @@
 use super::one_at_a_time;
 use crate::git::{GitError, Result, git};
 use std::{
-    ffi::OsStr,
     fs, io,
     os::unix::fs::MetadataExt as _,
     path::{Component, Path, PathBuf},
@@ -133,8 +132,7 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 }
 
 fn atomic_write(file: &Path, content: &str) -> io::Result<()> {
-    let name = file.file_name().unwrap_or(OsStr::new("file"));
-    let temp = file.with_file_name(format!("{}.meh-new", name.to_string_lossy()));
+    let temp = file.with_extension("meh-new");
     fs::write(&temp, content)?;
     fs::rename(temp, file)
 }

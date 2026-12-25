@@ -17,6 +17,7 @@ use crate::{
     git_proxy::GitProxy,
     remote_git::Read,
 };
+use meh_daemon_common::packs::stays_inside;
 use meh_proto::remote::github_repository;
 use std::{
     collections::HashMap,
@@ -31,7 +32,7 @@ pub use first_commit::{FoundInFolder, has_no_commits, init, loose_files, make_th
 pub use for_agents::{ForAgents, for_agents};
 pub use pushes::{PUSHED, last_push, pushed_branches};
 pub use relocate::{check_relocate, is_empty_or_absent, move_repository, update_relocated_links};
-pub use shared_skills::shared_skills;
+pub use shared_skills::{is_not_there, shared_skills};
 pub use uncommitted::uncommitted_skills;
 pub use worktree_include::{
     agent_worktree_include_files, agent_worktree_include_files_at_start, has_worktree_includes,
@@ -278,15 +279,11 @@ pub fn without_a_name(remote: String) -> String {
 
 pub fn copy(repo: &Path, to: &Path, files: &[String]) -> std::io::Result<()> {
     for file in files {
-        let relative = Path::new(file);
-        let inside = relative
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)));
-        if !inside {
+        if !stays_inside(file) {
             let error = format!("{file} isn't inside the project");
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error));
         }
-        let (from, to) = (repo.join(relative), to.join(relative));
+        let (from, to) = (repo.join(file), to.join(file));
         if !from.is_file() || to.symlink_metadata().is_ok() {
             continue;
         }
@@ -316,12 +313,7 @@ mod tests {
     fn a_commit_is_replaced_only_by_a_newer_push_from_here() {
         let repo = Repo::new();
         let tree = repo.thread("Fix it");
-        let head = || {
-            git(tree.folder(), ["rev-parse", "HEAD"])
-                .unwrap()
-                .trim()
-                .to_owned()
-        };
+        let head = || git(tree.folder(), ["rev-parse", "HEAD"]).unwrap();
         let push = |more: &str| {
             let to = format!("HEAD:refs/heads/{}", tree.branch);
             git(tree.folder(), ["push", "--quiet", more, "origin", &to]).unwrap();

@@ -1,4 +1,4 @@
-use crate::habitat::delete;
+use crate::{habitat::delete, repository::is_not_there};
 use meh_daemon_common::packs::{Saved, copy::Copy};
 use meh_link::api::mismatches::{MOST_FILES, Was};
 use similar::{ChangeTag, TextDiff};
@@ -226,7 +226,7 @@ fn verify_skill_dir(root: &Path, files: &[SkillFile]) -> DirCheck {
     };
     verifier.check_dirs();
     verifier.check_files();
-    match verifier.is_right && verifier.differs.files.is_empty() {
+    match verifier.is_right {
         true => DirCheck::Matches,
         false => DirCheck::Differs(verifier.differs),
     }
@@ -326,16 +326,11 @@ impl DirVerifier<'_> {
                     }
                 }
                 Ok(_) if is_in_one => self.record_diff(path, Was::Changed),
-                Err(error) if !is_not_found_error(&error) => self.is_right = false,
+                Err(error) if !is_not_there(&error) => self.is_right = false,
                 _ => self.record_diff(path, Was::Missing),
             }
         }
     }
-}
-
-fn is_not_found_error(error: &io::Error) -> bool {
-    use io::ErrorKind::{NotADirectory, NotFound};
-    matches!(error.kind(), NotFound | NotADirectory)
 }
 
 fn permission_bits(about: &fs::Metadata) -> u32 {
@@ -471,10 +466,9 @@ mod tests {
                 (READ_EXEC_MODE, READ_EXEC_MODE)
             );
         }
-        assert!(Path::new("/etc").exists());
         let beside = fs::read_dir(folder.join("skills")).unwrap().count();
         assert_eq!(beside, 1, "nothing half done is left");
-        fs::remove_dir_all(&place).unwrap_or_else(|_| delete(&place).unwrap());
+        delete(&place).unwrap();
         assert!(lays().1.is_empty(), "it was tidied");
     }
 

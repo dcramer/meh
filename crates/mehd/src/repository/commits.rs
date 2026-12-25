@@ -1,6 +1,6 @@
 use super::{fetch, has_commit};
 use crate::{
-    git::{GitError, Result, git, git_bytes},
+    git::{GitError, Result, commit_at, git, git_bytes},
     git_proxy::GitProxy,
     habitat::where_it_ended,
 };
@@ -12,11 +12,8 @@ const MOST_PACKED: usize = 32 * 1024 * 1024;
 
 pub fn pack(repo: &Path, branch: &str) -> Result<Commits> {
     let own = where_it_ended(repo, branch);
-    let own = own.ok_or_else(|| GitError::Git(format!("{branch} is gone")))?;
-    let commit = git(
-        repo,
-        ["rev-parse", "--verify", &format!("{own}^{{commit}}")],
-    )?;
+    let own = own.and_then(|own| Some((commit_at(repo, &own)?, own)));
+    let (commit, own) = own.ok_or_else(|| GitError::Git(format!("{branch} is gone")))?;
     let theirs = "--remotes=origin";
     let new = git(repo, ["rev-list", "--count", &own, "--not", theirs])?;
     let bundle = if new == "0" {
@@ -92,7 +89,6 @@ fn take_in(repo: &Path, commit: &str, bundle: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::{
-        git::commit_at,
         habitat::{OnUnsaved, create, restore},
         repository::{
             DEVICES, clone,
@@ -197,6 +193,7 @@ mod tests {
             commit: "--upload-pack=x".into(),
             ..lost
         };
-        assert!(receive(&there, &odd, None, None).is_err());
+        let why = receive(&there, &odd, None, None).unwrap_err();
+        assert_eq!(why.to_string(), "that isn't a commit");
     }
 }

@@ -30,7 +30,7 @@ fn lacked(folder: &Path, place: &str) -> io::Result<BTreeMap<OsString, PathBuf>>
     Ok(lacks)
 }
 
-fn is_not_there(error: &io::Error) -> bool {
+pub fn is_not_there(error: &io::Error) -> bool {
     use io::ErrorKind::{NotADirectory, NotFound};
     matches!(error.kind(), NotFound | NotADirectory)
 }

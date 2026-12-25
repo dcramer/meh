@@ -55,22 +55,19 @@ impl Offered {
     }
 
     pub fn from(&self) -> String {
-        match (&self.is.from, &self.serving) {
-            (SkillOrigin::Repository(repository), _) => format!("{REPOSITORY}{repository}"),
-            (_, Some(serving)) => format!("{CONNECTOR}{}", serving.name),
-            (_, None) => format!("{CONNECTOR}{}", self.label),
+        match &self.serving {
+            Some(serving) => format!("{CONNECTOR}{}", serving.name),
+            None => format!("{REPOSITORY}{}", self.is.from),
         }
     }
 
     pub(super) fn folder(&self) -> String {
-        let named = match (&self.is.from, &self.serving) {
-            (SkillOrigin::Repository(repository), _) => pack_name(repository),
-            (_, serving) => {
-                let name = serving.as_ref().map_or(&self.label, |its| &its.name);
-                as_agents_know(name)
-            }
+        let from = self.is.from.to_string();
+        let named = match &self.serving {
+            Some(serving) => as_agents_know(&serving.name),
+            None => pack_name(&from),
         };
-        let sum = sum_of(self.is.from.to_string().as_bytes());
+        let sum = sum_of(from.as_bytes());
         format!("{named}-{}", &sum[..SUM])
     }
 
@@ -129,7 +126,7 @@ impl Offered {
     }
 }
 
-fn put_stand_ins(all: &[&Offered], label: &str, sum: &str, folder: &Path) -> io::Result<()> {
+fn put_stand_ins(all: &[&Offered], sum: &str, folder: &Path) -> io::Result<()> {
     for its in all {
         for (root, stand_in) in its.stand_ins() {
             let skill = folder.join(root).join(&its.is.name);
@@ -138,7 +135,7 @@ fn put_stand_ins(all: &[&Offered], label: &str, sum: &str, folder: &Path) -> io:
         }
     }
     let about = format!("Skills from {}", all[0].from());
-    make_a_plugin(folder, label, &about, sum)
+    make_a_plugin(folder, &all[0].label, &about, sum)
 }
 
 fn first_of_each_name(mut all: Vec<Offered>) -> Vec<Offered> {
@@ -230,9 +227,7 @@ impl LocalDevice {
             let texts: Vec<_> = all.iter().map(|its| its.stand_ins()).collect();
             let sum = sum_of(json!([label, texts]).to_string().as_bytes());
             let name = format!("{label}-{}", &sum[..SUM]);
-            let put = async |folder: &Path| {
-                put_stand_ins(&all, &label, &sum, folder).map_err(error_string)
-            };
+            let put = async |folder: &Path| put_stand_ins(&all, &sum, folder).map_err(error_string);
             ready.push(self.0.skills.materialized(&name, put).await);
         }
         ready
@@ -364,7 +359,7 @@ mod tests {
             (of_a_repository(), "acme-skills:ship", "acme/skills:ship"),
         ] {
             let folder = meh_testing::TestDir::new();
-            put_stand_ins(&[&its], &its.label, &sum_of(b"it"), &folder).unwrap();
+            put_stand_ins(&[&its], &sum_of(b"it"), &folder).unwrap();
             let listed = in_packs(&[folder.join("")]);
             assert_eq!(listed[0].name, called);
             let by_itself = own_names(&[folder.join("")]);
