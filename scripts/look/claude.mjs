@@ -106,6 +106,15 @@ async function turn(run, words, handover) {
     message({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } } });
     await wait(ms);
   };
+  const note = async (text) => {
+    const id = `msg_${++made}`;
+    const [first] = text.split(' ');
+    message({ type: 'stream_event', event: { type: 'message_start', message: { id } } });
+    await think(600);
+    message({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: first } } });
+    await wait(1200);
+    message({ type: 'assistant', message: { id, content: [{ type: 'thinking', thinking: text, signature: 'pretend' }] } });
+  };
   const wait = async (ms) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (stopped.delete(run)) throw 'stopped';
   };
@@ -125,9 +134,10 @@ async function turn(run, words, handover) {
     for (const late of heard.get(run)?.splice(0) ?? []) {
       read.push(late);
       saveHeard(sessions.get(run), late);
-      await say('Noted. I\'ll keep that in mind.');
+      await hears(late);
     }
   };
+  let hears = () => say('Noted. I\'ll keep that in mind.');
   const end = (more) => {
     turns += 1;
     const modelUsage = { 'claude-pretend': { inputTokens: 1200 * turns, outputTokens: 340 * turns, cacheReadInputTokens: 41_000 * turns, costUSD: 0.04 * turns } };
@@ -248,6 +258,36 @@ async function turn(run, words, handover) {
       const forget = () => [clearTimeout(timer), clearInterval(tests), left.delete(run)];
       left.set(run, { forget, stopped: () => [forget(), runs()] });
       await say("The tests are running. I'll carry on when they finish.");
+      return end();
+    }
+    if (what === 'notes') {
+      const [, asked] = /\bnotes (\d+)/i.exec(words) ?? [];
+      const isShort = /\bnotes short\b/i.test(words);
+      hears = async (late) => {
+        message({ type: 'user', uuid: late, isReplay: true });
+        await note('`add` takes `b` away from `a`, so every total in the basket is too small. I\'m fixing that line, and adding a test for numbers below zero. Two of the 43 tests still fail.');
+      };
+      if (asked) {
+        for (let at = 1; at <= Number(asked); at++) {
+          await note(`Part ${at} of ${asked} is moved to the new totals. Its tests pass, so I'm going on with the next one.`);
+          await step('Edit', { file_path: `part_${at}.py`, old_string: 'a - b', new_string: 'a + b' }, 'The file has been updated.', 200);
+        }
+        await say(`All ${asked} parts use the new totals, and the tests pass.`);
+        return end();
+      }
+      await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 400);
+      await step('Bash', { command: 'python3 -m unittest' }, 'FAILED (failures=2)', 800);
+      await note('Two tests fail, both about totals. I\'m looking at who calls `add` before I change it, since the basket may count on how it works now.');
+      await step('Grep', { pattern: 'add\\(' }, 'basket.py:12\nreceipt.py:8', 600);
+      await step('Read', { file_path: 'basket.py' }, 'from calc import add\n', isShort ? 400 : 20_000);
+      await note('Only the basket and the receipt call it, and both expect a sum. It\'s safe to fix it in one place.');
+      fix(folders.get(run));
+      await step('Edit', { file_path: 'calc.py', old_string: 'a - b', new_string: 'a + b' }, 'The file calc.py has been updated.', 600);
+      await step('Bash', { command: 'python3 -m unittest --verbose' }, 'OK', isShort ? 600 : 25_000);
+      await note('All 43 tests pass now. Last, I\'m checking that a receipt shows the right total.');
+      await step('Bash', { command: 'python3 receipt.py' }, 'Total 7', 900);
+      if (/\bnotes reply\b/i.test(words)) await tool('user_reply', { message: '`add` **adds** now, and all 43 tests pass.' });
+      await say('`add` adds now, and all 43 tests pass. The basket and the receipt show the right totals.\n\nI also added a test for numbers below zero, which nothing covered before.');
       return end();
     }
     if (what === 'reply') {
