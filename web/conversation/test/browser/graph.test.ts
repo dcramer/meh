@@ -164,3 +164,28 @@ test("what somebody looks at stays there when there's news, and when the page co
   await page.tab.untilInFrame(isThere);
   assert.match(await detailsText(page), /Cart API/);
 });
+
+test("a picked box that was dragged under its details is still there when the page comes back", async () => {
+  const page = await open(threads, { width: 400, height: 700 });
+  await page.tab.clickInFrame(box(PAGE));
+  await page.tab.until("return posted.some((it) => it.message?.includes('\"selected\"'))");
+  const { x, y, zoom } = await view(page);
+  const dragged = { x, y: y + 60, zoom };
+  await page.tab.clickInFrame(box(PAGE), { x: 0, y: 60 });
+  await untilAt(page, dragged);
+  await page.tab.until(`return posted.some((it) => it.message?.startsWith("{") && Math.abs(JSON.parse(it.message).value?.view?.y - ${dragged.y}) < 0.1)`);
+  const states = (await page.requests()).filter((it) => it.type === "set_state");
+  await page.load({ code, html, threads, state: states.at(-1)!.value });
+  await page.tab.untilInFrame(isDrawn);
+  await page.tab.inFrame(TWO_FRAMES);
+  const back = await view(page);
+  assert.ok(Math.hypot(back.x - dragged.x, back.y - dragged.y) < 1, `${back.y} isn't ${dragged.y}`);
+});
+
+test("a picked box stays in view when the page gets smaller", async () => {
+  const page = await open(threads, { width: 400, height: 700 });
+  await page.tab.clickInFrame(box(PAGE));
+  await page.tab.until("return posted.some((it) => it.message?.includes('\"selected\"'))");
+  await page.tab.size(400, 560);
+  await page.tab.untilInFrame(`const r = document.querySelector('${box(PAGE)}')?.getBoundingClientRect(); return innerHeight === 560 && r.bottom <= document.querySelector("#details").getBoundingClientRect().top`);
+});

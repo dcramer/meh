@@ -571,9 +571,9 @@ const updateView = (anchor?: Anchor) => {
 };
 
 const isNarrow = () => canvasSize.width < NARROW_WIDTH!;
-const scrollIntoView = (id: string) => {
+const offsetIntoView = (id: string): Point | undefined => {
   const rect = rects[boxes.findIndex((it) => it.id === id)];
-  if (!rect || !canvasSize.width) return;
+  if (!rect || !canvasSize.width) return undefined;
   const covered = selected === undefined ? 0 : isNarrow() ? details.offsetHeight + 8 : DETAILS_WIDTH!;
   const [width, height] = isNarrow() ? [canvasSize.width, canvasSize.height - covered] : [canvasSize.width - covered, canvasSize.height];
   const from = toScreen({ x: rect.left, y: rect.top });
@@ -582,9 +582,15 @@ const scrollIntoView = (id: string) => {
     return from + size > max ? max - from - size : 0;
   };
   const top = isNarrow() ? MARGIN! : MARGIN_TOP!;
-  const x = view.x + offsetInside(from.x, rect.width * view.zoom, MARGIN!, width - MARGIN!);
-  const y = view.y + offsetInside(from.y, rect.height * view.zoom, top, height - MARGIN!);
-  if (x !== view.x || y !== view.y) animateTo({ x, y, zoom: view.zoom });
+  return { x: offsetInside(from.x, rect.width * view.zoom, MARGIN!, width - MARGIN!), y: offsetInside(from.y, rect.height * view.zoom, top, height - MARGIN!) };
+};
+const scrollIntoView = (id: string) => {
+  const by = offsetIntoView(id);
+  if (by && (by.x || by.y)) animateTo({ x: view.x + by.x, y: view.y + by.y, zoom: view.zoom });
+};
+const isInView = (id: string) => {
+  const by = offsetIntoView(id);
+  return !!by && Math.hypot(by.x, by.y) < 1;
 };
 
 let colors = { text: "", line: "", quiet: "", failed: "", needsYou: "" };
@@ -1009,16 +1015,19 @@ time.addEventListener("pointermove", (event) => time.hasPointerCapture(event.poi
 
 tools.append(...TOOLS.map(([name, label, onClick]) => button("tool", label, onClick, icon(name))));
 tools.firstElementChild!.setAttribute("aria-pressed", `${activeOnly}`);
+let pageSize = { width: innerWidth, height: innerHeight };
 new ResizeObserver(([entry]) => {
   const { width, height } = entry!.contentRect;
   if (width === canvasSize.width && height === canvasSize.height) return;
+  const keepsInView = selected !== undefined && (innerWidth !== pageSize.width || innerHeight !== pageSize.height) && isInView(selected);
+  pageSize = { width: innerWidth, height: innerHeight };
   canvasSize = { width, height };
   document.body.classList.toggle("is-narrow", isNarrow());
   if (!items.length) return;
   drawTimeline();
   if (follow !== "none") view = INITIAL_VIEW;
   updateView();
-  if (selected) scrollIntoView(selected);
+  if (selected && keepsInView) scrollIntoView(selected);
 }).observe(graph);
 
 meh.on_render(({ threads }) => {
