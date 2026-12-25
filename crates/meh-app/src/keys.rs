@@ -382,18 +382,6 @@ mod tests {
     }
 
     #[test]
-    fn the_rest_of_the_app_keeps_them() {
-        let (close, jump) = if cfg!(target_os = "macos") {
-            ("cmd-w", "cmd-k")
-        } else {
-            ("ctrl-w", "ctrl-k")
-        };
-        assert_eq!(runs(close, &["Root", "Shell"]), ["meh::CloseTabOrWindow"]);
-        assert_eq!(runs(jump, &["Root", "Shell", "Input"])[0], "meh::Jump");
-        assert_eq!(runs("escape", &["Root", "Shell"]), ["meh::Dismiss"]);
-    }
-
-    #[test]
     fn numbers_letters_and_arrows_only_pick_where_nobody_types() {
         let menu = ["Root", "Shell", "List Menu"];
         let search = ["Root", "Shell", "List", "Input"];

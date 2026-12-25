@@ -124,7 +124,7 @@ mod tests {
             let path = format!("icons/{name}.svg");
             assert!(LOGOS.into_iter().any(|(logo, _)| logo == path), "{name}");
         }
-        assert!(Assets.load("icons/server.svg").unwrap().is_some());
+        assert!(is_in_the_app("server"));
     }
 
     #[test]
