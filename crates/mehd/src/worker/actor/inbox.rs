@@ -13,7 +13,7 @@ use meh_proto::{
     id::WaitId,
 };
 use meh_thread::{
-    ExternalUpdate, Looked, News, Over, PrNotification, PrSnapshot, ReconcileResult, ThreadContext,
+    ExternalUpdate, News, Over, PrNotification, PrSnapshot, ReconcileResult, ThreadContext,
     Unheard, begins, reconcile,
 };
 
@@ -177,15 +177,11 @@ impl Actor {
             let store = &self.shared.store;
             for its in store.with(|store| store.pull_requests(self.thread))? {
                 let outdated = outdated(self.local.repo.clone(), &its.known).await?;
-                let looked = Some(Looked {
-                    at_ms: 0,
-                    waits: vec![],
-                });
                 seen.push(PrSnapshot {
                     pr: Box::new(its.known),
                     outdated,
                     at_ms: None,
-                    looked,
+                    looked: None,
                 });
             }
         }

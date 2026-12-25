@@ -59,7 +59,7 @@ pub(super) type CleaningRun = Beside<(Option<ScriptId>, std::result::Result<(), 
 pub(super) type Unpacking = Beside<Result<Restored>>;
 
 pub(super) struct Cleaning {
-    script: Option<String>,
+    script: String,
     pub(super) running: CleaningRun,
     on_unsaved: OnUnsaved,
     done: Option<oneshot::Sender<Result<Cleanup>>>,
@@ -86,10 +86,9 @@ impl Actor {
 
     pub(in crate::worker) fn attach_cleanup_script(&mut self, attached: AttachedScript) {
         let script_id = attached.script_id;
-        let script = (!attached.script.is_empty()).then_some(attached.script);
         let mut running = attached.running;
         self.cleaning = Some(Cleaning {
-            script,
+            script: attached.script,
             running: Box::pin(async move {
                 let done = (&mut running.done).await;
                 running.disarm();
@@ -109,7 +108,7 @@ impl Actor {
         if let Some(cleaning) = self.cleaning.as_mut()
             && cleaning.done.is_none()
         {
-            cleaning.script = cleanup.or_else(|| cleaning.script.take());
+            cleaning.script = cleanup.unwrap_or_else(|| std::mem::take(&mut cleaning.script));
             cleaning.on_unsaved = on_unsaved;
             cleaning.done = Some(done);
             return;
@@ -129,7 +128,7 @@ impl Actor {
         let runs = script.clone();
         let runtime = self.shared.runtime.clone();
         self.cleaning = Some(Cleaning {
-            script: Some(script),
+            script,
             running: Box::pin(async move {
                 let path = search_path::to_start(thread).await.map(|(_, value)| value);
                 let mut running = match runtime
@@ -170,7 +169,7 @@ impl Actor {
             return Ok(Some(Cleanup::Removed));
         }
         let ran = [&self.local.cleanup_failed, &self.local.cleaned_in_vain];
-        let archived_at_ms = self.summary.archived.and(self.summary.archived_at_ms);
+        let archived_at_ms = self.summary.archived_at_ms;
         let just_failed = ran.into_iter().flatten().any(|(at_ms, script)| {
             cleanup == Some(script)
                 && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
@@ -206,8 +205,7 @@ impl Actor {
             let is_used = self.is_used(cleaning.on_unsaved);
             let mut local = self.next_local();
             local.cleanup_failed = None;
-            let ran = cleaning.script.filter(|_| !is_used);
-            local.cleaned_in_vain = ran.map(|script| (now_ms(), script));
+            local.cleaned_in_vain = (!is_used).then(|| (now_ms(), cleaning.script));
             self.keep(local);
             if !is_used {
                 self.remove_folder(cleaning.on_unsaved, cleaning.done).await;
@@ -222,17 +220,8 @@ impl Actor {
         let before = local.cleanup_failed.take();
         let is_archived = self.summary.archived.is_some();
         let mut change = Change::default();
-        let should_note = match &cleaning.script {
-            Some(script) => {
-                let changed = before.is_none_or(|(_, prev)| prev != *script);
-                local.cleanup_failed = Some((now_ms(), script.clone()));
-                changed
-            }
-            None => {
-                local.cleanup_failed = before;
-                local.cleanup_failed.is_none()
-            }
-        };
+        let should_note = before.is_none_or(|(_, script)| script != cleaning.script);
+        local.cleanup_failed = Some((now_ms(), cleaning.script));
         if should_note && !goes_without_it {
             let then = match is_archived {
                 true => "meh tries again in a day, and then deletes it anyway.",
@@ -281,8 +270,7 @@ impl Actor {
     }
 
     fn gives_up(&mut self) -> bool {
-        let archived_at_ms = self.summary.archived.and(self.summary.archived_at_ms);
-        let Some(archived_at_ms) = archived_at_ms else {
+        let Some(archived_at_ms) = self.summary.archived_at_ms else {
             return false;
         };
         let since_ms = self.local.stuck_since_ms;

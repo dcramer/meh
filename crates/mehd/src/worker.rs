@@ -404,10 +404,7 @@ impl Command {
             | Self::Clean { .. }
             | Self::Forget
             | Self::Delete
-            | Self::Quit
-            | Self::Detach
-            | Self::Settle
-            | Self::WaitSaved { .. } => None,
+            | Self::Quit => None,
             Self::Know(_)
             | Self::ToolDone
             | Self::Ready

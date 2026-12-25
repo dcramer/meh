@@ -21,7 +21,6 @@ mod writing;
 
 use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slot};
 use crate::{
-    habitat::LivesIn,
     log_error, now_ms,
     panics::{Panics, panicked},
     runner::{
@@ -334,21 +333,12 @@ impl Actor {
         self.waiting_saved = remaining;
     }
 
-    pub(super) fn wake_all_waiting_saved(&mut self) {
-        for waiting in self.waiting_saved.drain(..) {
-            let _ = waiting.done.send(());
-        }
-    }
-
     async fn maybe_finish_reconcile(&mut self) {
         let ready = self
             .reconcile
             .as_ref()
             .is_some_and(|rec| self.has_saved(&rec.run_id, rec.target_seq));
-        if !ready {
-            return;
-        }
-        let Some(rec) = self.reconcile.take() else {
+        let Some(rec) = self.reconcile.take_if(|_| ready) else {
             return;
         };
         let is_missing = |handover: &&String| {
@@ -701,7 +691,6 @@ impl Actor {
                 offer,
                 tool_call,
             } => {
-                self.write_unsaved()?;
                 self.may_ask()?;
                 let mut local = self.next_local();
                 let question = Question {
@@ -725,7 +714,6 @@ impl Actor {
                 minutes,
                 tool_call,
             } => {
-                self.write_unsaved()?;
                 self.may_ask()?;
                 let id = SecretRequestId::made_at(now_ms());
                 let request = SecretRequest {
@@ -1319,7 +1307,7 @@ impl Actor {
         }
         let mut local = self.next_local();
         (local.titled, local.agents_may_rename) = (true, true);
-        local.names_its_branch = self.local.lives_in != LivesIn::Folder;
+        local.names_its_branch = true;
         let is_new = title != self.summary.title;
         let renamed = is_new.then_some(EventKind::Renamed { title });
         Change {
@@ -1560,15 +1548,11 @@ impl Actor {
                 | EventKind::TurnFinished { .. }
                 | EventKind::Background { .. }
                 | EventKind::Paused { .. }
-                | EventKind::SignInNeeded { .. }
         );
         if changes_what_comes_next {
             self.look_soon(false);
         }
-        if matches!(
-            kind,
-            EventKind::Paused { .. } | EventKind::SignInNeeded { .. }
-        ) {
+        if matches!(kind, EventKind::Paused { .. }) {
             local.hold.next_turn_is_free = self.is_running() && !local.hold.is_stopping();
             change.items = self.drops_its_interrupt(&mut local);
         }

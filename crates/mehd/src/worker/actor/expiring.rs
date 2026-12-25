@@ -7,8 +7,7 @@ use meh_proto::event::EventKind;
 
 impl Actor {
     pub(super) async fn expire(&mut self, archived_at_ms: u64) -> Result<()> {
-        let is_that_archive =
-            self.summary.archived.is_some() && self.summary.archived_at_ms == Some(archived_at_ms);
+        let is_that_archive = self.summary.archived_at_ms == Some(archived_at_ms);
         if !is_that_archive || self.unpacking.is_some() {
             return Err(WorkerError::ArchivedAgain);
         }

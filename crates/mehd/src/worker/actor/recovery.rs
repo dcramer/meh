@@ -70,7 +70,6 @@ impl Actor {
         if let Err(error) = self.write_unsaved() {
             self.report(&error);
         }
-        self.wake_all_waiting_saved();
     }
 
     pub(super) async fn stop_for_shutdown(&mut self) {

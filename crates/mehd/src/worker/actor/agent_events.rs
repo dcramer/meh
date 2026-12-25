@@ -17,7 +17,6 @@ pub(super) fn is_allowed_agent_event(kind: &EventKind) -> bool {
         }
         | EventKind::Asked { .. }
         | EventKind::Paused { .. }
-        | EventKind::SignInNeeded { .. }
         | EventKind::Unknown => true,
         EventKind::Note {
             permission: Some(_),
@@ -35,6 +34,7 @@ pub(super) fn is_allowed_agent_event(kind: &EventKind) -> bool {
         | EventKind::Waiting(_)
         | EventKind::WaitOver { .. }
         | EventKind::Shown { .. }
+        | EventKind::SignInNeeded { .. }
         | EventKind::Answered { .. }
         | EventKind::ScreenUsed { .. }
         | EventKind::QuestionWithdrawn { .. }
