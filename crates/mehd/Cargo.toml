@@ -66,7 +66,6 @@ jiff.workspace = true
 meh-client.workspace = true
 meh-harness = { workspace = true, features = ["test"] }
 meh-link = { workspace = true, features = ["typescript"] }
-meh-proto = { workspace = true, features = ["typescript"] }
 meh-thread = { workspace = true, features = ["typescript"] }
 ts-rs.workspace = true
 meh-testing.workspace = true

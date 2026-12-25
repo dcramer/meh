@@ -37,7 +37,6 @@ meh-testing.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 meh-link = { workspace = true, features = ["typescript"] }
-meh-proto = { workspace = true, features = ["typescript"] }
 ts-rs.workspace = true
 futures-core.workspace = true
 mehd = { path = "../mehd" }
