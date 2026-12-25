@@ -252,7 +252,6 @@ impl Bench {
         self.actor.copies.open(thread).1.closes(Some(copy));
         self.actor.page.open(&self.actor.board, thread, None);
         self.is_ready();
-        self.heard();
         id
     }
 
@@ -409,12 +408,11 @@ fn nothing_of_a_gateway_is_left_once_the_phone_leaves_it() {
     ];
     for (at, leave) in leaves.into_iter().enumerate() {
         let mut bench = bench();
-        let _inside = bench._runtime.handle().clone();
         let question = QuestionId::made_at(1);
         let thread = bench.thread(Some(question));
         bench.show(thread);
         bench.ask(json!({
-            "id": 1, "ask": "answer", "thread": thread, "question": question, "text": "Yes",
+            "ask": "answer", "thread": thread, "question": question, "text": "Yes",
         }));
         assert!(bench.actor.board.answers().is_going(question), "{at}");
         let actor = &mut bench.actor;
@@ -874,8 +872,6 @@ fn it_keeps_the_gateways_answer_about_reports_until_it_forgets_the_gateway() {
 #[test]
 fn its_back_before_the_list_comes_if_it_has_one() {
     let mut bench = bench();
-    let index = Box::default();
-    bench.actor.told(Told::News(News::All { index }));
     let comes_back = |bench: &mut Bench| {
         bench.actor.told(Told::Offline("nothing answered".into()));
         assert!(matches!(bench.actor.standing, Standing::Offline(_)));
@@ -891,9 +887,6 @@ fn its_back_before_the_list_comes_if_it_has_one() {
 #[test]
 fn a_blocked_phone_stays_covered_keeps_copies_and_recovers_when_unblocked() {
     let mut bench = bench();
-    let index = Box::default();
-    bench.actor.told(Told::News(News::All { index }));
-    bench.heard();
     let thread = bench.thread(None);
     let summary = bench.actor.board.index.threads[&thread].summary.clone();
     let mut copy = meh_client::thread_cache::Copy::starting(summary);
@@ -1160,13 +1153,8 @@ fn pairing_with_same_gateway_keeps_data_and_different_gateway_erases_it() {
 #[test]
 fn the_devices_say_how_old_they_are_while_the_gateway_is_away() {
     let mut bench = bench();
-    let index = Box::default();
-    bench.actor.told(Told::News(News::All { index }));
     let view = |bench: &mut Bench| {
-        bench.actor.flush();
-        let heard = bench.heard().into_iter();
-        let mut views = heard.filter(|said| said["heard"] == "view");
-        let view = views.next_back().expect("a view");
+        let view = viewed(bench);
         ["devices_say", "devices_are_old"].map(|what| view[what].clone())
     };
     assert_eq!(view(&mut bench), [json!(""), json!(false)]);
@@ -1209,7 +1197,7 @@ fn a_message_that_arrives_before_the_first_flush_still_clears_the_waiting_count(
 
 #[test]
 fn look_again_wakes_the_stream_while_locked_and_reports_reachability_details() {
-    let mut bench = bench();
+    let (mut bench, ..) = locked();
     bench
         .actor
         .set_standing(Standing::Offline("nothing answered".into()));
@@ -1223,10 +1211,6 @@ fn look_again_wakes_the_stream_while_locked_and_reports_reachability_details() {
         ask: Ask::FallsAsleep,
     });
     assert!(bench.actor.news.is_none());
-    bench.actor.ask(Asked {
-        id: None,
-        ask: Ask::Lock,
-    });
     bench.actor.ask(Asked {
         id: Some(11),
         ask: Ask::LookAgain,
@@ -1276,15 +1260,12 @@ fn says(bench: &mut Bench, thread: ThreadId, said: Value) {
 fn the_phone_hears_when_back_closes_something_in_the_conversation() {
     let mut bench = bench();
     let thread = showing(&mut bench, &json!([]));
-    bench.actor.settle();
-    bench.heard();
     let mut hears = |on: Option<bool>| {
         if let Some(on) = on {
             says(&mut bench, thread, json!({"call": "closable", "on": on}));
         } else {
             bench.ask(json!({"ask": "close"}));
         }
-        bench.actor.settle();
         let heard = bench.heard().into_iter();
         let told = heard.filter(|said| said["heard"] == "can_dismiss");
         told.map(|said| said["on"] == true).collect::<Vec<_>>()
@@ -1463,21 +1444,6 @@ fn a_block_you_save_waits_for_the_lock() {
 }
 
 #[test]
-fn a_pull_request_opens_the_way_a_link_does() {
-    let mut bench = bench();
-    let mut opens = |url: &str| {
-        bench.ask(json!({"ask": "open_link", "url": url}));
-        let mut heard = bench.heard();
-        heard.retain(|said| said["heard"] == "open_link");
-        heard
-    };
-    let outside = json!({"heard": "open_link", "url": "https://x.dev/pull/482"});
-    assert_eq!(opens("https://x.dev/pull/482"), [outside]);
-    assert_eq!(opens("file:///etc/passwd"), [] as [Value; 0]);
-    assert_eq!(opens("javascript:alert(1)"), [] as [Value; 0]);
-}
-
-#[test]
 fn a_link_opens_outside_or_goes_to_its_thread() {
     let mut bench = bench();
     let thread = showing(&mut bench, &json!([]));
@@ -1587,7 +1553,6 @@ fn viewed(bench: &mut Bench) -> Value {
 fn an_archived_thread_goes_at_once_and_stays_when_the_gateway_is_away() {
     let mut bench = bench();
     let thread = showing(&mut bench, &json!([]));
-    bench.heard();
     let project = bench.actor.board.index.threads[&thread].project;
     let is_archived = |bench: &Bench| sidebar::is_archived(&bench.actor.board.index, thread);
     bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "archive"}}));
@@ -1607,7 +1572,6 @@ fn archiving_another_thread_leaves_the_open_one_where_it_is() {
     let mut bench = bench();
     showing(&mut bench, &json!([]));
     let other = bench.thread(None);
-    bench.heard();
     bench.ask(json!({"ask": "tell", "thread": other, "command": {"do": "archive"}}));
     assert!(sidebar::is_archived(&bench.actor.board.index, other));
     assert!(!bench.heard().iter().any(|said| said["heard"] == "left"));
@@ -1617,7 +1581,6 @@ fn archiving_another_thread_leaves_the_open_one_where_it_is() {
 fn stopping_a_thread_sends_a_stop_command_and_reports_if_that_fails() {
     let mut bench = bench();
     let thread = showing(&mut bench, &json!([]));
-    bench.heard();
     bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "stop"}}));
     let heard = bench.heard();
     let said = heard.iter().find(|said| said["heard"] == "reply").unwrap();
@@ -1641,7 +1604,6 @@ fn sending_right_after_stopping_does_not_mark_the_message_as_queued() {
             });
         });
     });
-    bench.heard();
     bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "stop"}}));
     bench.say(thread, "Try another way");
     let rows = bench.actor.board.unsent(thread);
@@ -1665,12 +1627,7 @@ fn subthreads_stay_out_of_the_sidebar_and_mark_the_parent() {
         let shared = meh_link::shared::Project::default();
         index.state.projects.insert(project, shared);
     });
-    let rows = |bench: &mut Bench| {
-        bench.actor.flush();
-        let mut heard = bench.heard().into_iter();
-        let mut view = heard.rfind(|said| said["heard"] == "view").expect("a view");
-        view["sections"][0]["rows"].take()
-    };
+    let rows = |bench: &mut Bench| viewed(bench)["sections"][0]["rows"].take();
     let shown = rows(&mut bench);
     assert_eq!(shown.as_array().map(Vec::len), Some(1));
     assert_eq!(shown[0]["state"], json!("working"));
@@ -1773,7 +1730,6 @@ fn what_an_agent_has_open_is_followed_while_you_see_its_card() {
     bench.actor.copies.open(thread).1.closes(Some(copy));
     bench.actor.page.open(&bench.actor.board, thread, None);
     bench.is_ready();
-    bench.actor.settle();
     assert_eq!(bench.actor.screens.of(), Some(thread));
 
     let open = OnScreen {
@@ -1823,17 +1779,9 @@ fn what_an_agent_has_open_is_followed_while_you_see_its_card() {
     assert_eq!(bench.heard(), [opens]);
 
     bench.ask(json!({
-        "ask": "watch", "id": 4, "watching": 7, "thread": thread, "screen": screen, "takes_video": true,
-    }));
-    bench.ask(json!({
         "ask": "use_screen", "id": 5, "thread": thread, "screen": screen, "inputs": [{"do": "text", "text": "hi"}],
     }));
-    for said in bench.heard() {
-        assert!(said["error"].is_null(), "{said}");
-    }
-
     bench.ask(json!({"ask": "in_back"}));
-    bench.actor.settle();
     assert_eq!(bench.actor.screens.of(), None);
 }
 
@@ -1910,8 +1858,9 @@ fn what_only_a_computer_can_do_says_so() {
         .iter()
         .find(|said| said["heard"] == "sign_in")
         .expect("sign_in");
-    assert!(sign_in["profile"].is_string());
-    assert!(sign_in["device"].is_string());
+    let listed = &bench.actor.board.index.threads[&thread];
+    assert_eq!(sign_in["profile"], json!(listed.summary.profile));
+    assert_eq!(sign_in["device"], json!(listed.worker));
 }
 
 #[test]

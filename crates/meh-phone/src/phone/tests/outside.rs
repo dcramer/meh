@@ -45,7 +45,6 @@ fn an_answer_from_a_notification_leaves_what_you_were_writing() {
 #[test]
 fn an_answer_to_a_phone_that_sleeps_wakes_it_and_waits_until_its_back() {
     let mut bench = bench();
-    let _inside = bench._runtime.handle().clone();
     let question = QuestionId::made_at(1);
     let thread = bench.thread(Some(question));
     bench.ask(json!({"ask": "in_back"}));

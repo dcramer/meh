@@ -74,10 +74,8 @@ fn a_page_thats_open_says_so_when_the_gateway_goes_away() {
     bench.heard();
     bench.actor.told(Told::Offline("nothing answered".into()));
     assert!(bench.actor.dirty);
-    bench.actor.flush();
-    let heard = bench.heard();
-    let view = heard.iter().find(|said| said["heard"] == "view");
-    let words = view.expect("a view")["history"]["ends_with"].as_str();
+    let view = viewed(&mut bench);
+    let words = view["history"]["ends_with"].as_str();
     assert!(words.is_some_and(|words| words.starts_with("Can't reach ")));
 }
 

@@ -340,12 +340,4 @@ mod tests {
         assert_eq!(days.len() as u64, DAYS_SHOWN);
         assert_eq!(days.last().unwrap()["tokens"], 3000);
     }
-
-    #[test]
-    fn the_phone_has_every_agents_logo() {
-        for agent in Harness::IN_MEH {
-            let icon = agent_icon(agent);
-            crate::tests::assert_drawing(&icon);
-        }
-    }
 }

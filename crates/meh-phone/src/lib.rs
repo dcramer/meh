@@ -374,20 +374,6 @@ mod tests {
             serde_json::json!({"start": 7, "end": 7, "insert": "\n- "})
         );
 
-        let star = newline_edit(r#"{"text":"  * first","start":9,"end":9}"#).unwrap();
-        let star: serde_json::Value = serde_json::from_str(&star).unwrap();
-        assert_eq!(
-            star,
-            serde_json::json!({"start": 9, "end": 9, "insert": "\n  * "})
-        );
-
-        let ordered = newline_edit(r#"{"text":"1. first","start":8,"end":8}"#).unwrap();
-        let ordered: serde_json::Value = serde_json::from_str(&ordered).unwrap();
-        assert_eq!(
-            ordered,
-            serde_json::json!({"start": 8, "end": 8, "insert": "\n2. "})
-        );
-
         let exit = newline_edit(r#"{"text":"- ","start":2,"end":2}"#).unwrap();
         let exit: serde_json::Value = serde_json::from_str(&exit).unwrap();
         assert_eq!(

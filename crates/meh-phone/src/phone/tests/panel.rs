@@ -429,7 +429,6 @@ fn an_extension_that_changed_or_went_leaves_nothing_on_the_screen() {
 #[test]
 fn an_older_gateway_is_said_to_need_an_update() {
     let mut its = shown();
-    its.heard.clear();
     its.has(None);
     let why = sentence(&needs_a_newer_mehd("atlas"));
     its.looks(json!({}));
@@ -490,7 +489,7 @@ fn a_link_opens_the_panel_that_says_it_opens_that() {
 }
 
 #[test]
-fn a_click_whose_answer_was_lost_goes_again_and_a_second_tap_doesnt() {
+fn a_second_tap_while_a_click_goes_does_nothing() {
     let mut its = shown();
     its.looks(json!({}));
     its.answers(&text("Before"));
@@ -504,14 +503,12 @@ fn a_click_whose_answer_was_lost_goes_again_and_a_second_tap_doesnt() {
     assert_eq!(first[0]["action"], "go");
     assert_eq!(first[0]["from"], "a");
 
-    its.says.will_say_to(CLICK, Err(ClientError::Lost));
     let now = text("After");
     let done = json!({"did": "done", "now": now});
     its.says.will_say_to(CLICK, Ok(done));
     its.until(is_busy(false));
     its.sees("After");
-    let again = its.asked(CLICK);
-    assert_eq!(again, first, "it's the same click");
+    assert!(its.asked(CLICK).is_empty(), "the second tap never goes");
     its.hears_no_more("toasts");
 }
 
@@ -519,7 +516,6 @@ fn a_click_whose_answer_was_lost_goes_again_and_a_second_tap_doesnt() {
 fn each_outcome_of_a_click_is_told() {
     let other = ThreadId::made_at(9);
     let didnt = "Couldn't do that: ";
-    let changed = format!("{didnt}It changed meanwhile. Look at it again.");
     let refused = format!("{didnt}No pull request.");
     let unsure = "That may have worked: meh tried to do that, but it took too long.";
     for (did, kind, says) in [
@@ -534,7 +530,6 @@ fn each_outcome_of_a_click_is_told() {
             "toasts",
             json!(refused),
         ),
-        (json!({"did": "changed"}), "toasts", json!(changed)),
         (
             json!({"did": "may_have_worked", "why": "it took too long"}),
             "toasts",

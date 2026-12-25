@@ -176,11 +176,7 @@ fn a_phone_that_was_closed_opens_the_thread_it_had() {
         .actor
         .you
         .remembers(Last::load(last::file(&bench.home)));
-    let last = |bench: &mut Bench| {
-        bench.flush();
-        let mut heard = bench.heard().into_iter();
-        heard.find(|said| said["heard"] == "view").expect("a view")["last"].clone()
-    };
+    let last = |bench: &mut Bench| viewed(bench)["last"].clone();
     let is = json!({"thread": thread, "covered": false});
     assert_eq!(last(&mut bench), is);
     bench
@@ -345,7 +341,6 @@ fn a_thread_you_marked_as_unread_stays_so_when_you_choose_another() {
 fn an_open_thread_you_mark_as_unread_stays_so_until_you_come_back_to_it() {
     let mut bench = bench();
     let thread = showing(&mut bench, &json!([]));
-    bench.actor.standing = Standing::Online;
     bench.ask(json!({"ask": "in_front"}));
     let marks = |bench: &mut Bench, what: &str| {
         bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": what}}));

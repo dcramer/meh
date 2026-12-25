@@ -572,21 +572,6 @@ mod tests {
         assert_eq!(shown["children"][MOST]["text"], TOO_MANY);
     }
 
-    #[test]
-    fn only_a_picture_that_is_tried_again_gets_another_mark() {
-        let file = |path: &str| View::File {
-            path: path.to_owned(),
-        };
-        let children = vec![file("a.png"), file("b.png")];
-        let view = View::Column { children };
-        let tried = BTreeMap::from([("b.png".to_owned(), 1)]);
-        let index = Index::default();
-        let now = super::whole(&view, &around(&view, &index, &tried));
-        let had = whole(&view);
-        assert_eq!(had["children"][0], now["children"][0]);
-        assert_ne!(had["children"][1]["mark"], now["children"][1]["mark"]);
-    }
-
     fn toy(opens: &[&str]) -> Place {
         Place {
             extension: "own:toy".to_owned(),

@@ -124,14 +124,6 @@ fn a_choice_leaves_what_was_typed_in_the_composer() {
 #[test]
 fn a_file_picked_before_the_words_were_replaced_never_gets_in() {
     let mut bench = bench();
-    let picks = |bench: &mut Bench, set: u64| {
-        let path = bench.home.join("picked.txt");
-        std::fs::write(&path, b"private").expect("a file");
-        bench.ask(json!({
-            "ask": "attach", "key": "new", "name": "picked.txt", "path": path, "set": set
-        }));
-        path
-    };
     bench.actor.tell_drafts();
     let set = bench.actor.writing.set();
     bench.ask(json!({"ask": "draft", "key": "new", "text": "Private"}));
@@ -141,7 +133,11 @@ fn a_file_picked_before_the_words_were_replaced_never_gets_in() {
     let drafts = drafts.expect("the app hears that they're gone");
     assert_eq!(drafts["drafts"], json!({}));
     assert_eq!(drafts["set"], json!(set + 1));
-    let path = picks(&mut bench, set);
+    let path = bench.home.join("picked.txt");
+    std::fs::write(&path, b"private").expect("a file");
+    bench.ask(json!({
+        "ask": "attach", "key": "new", "name": "picked.txt", "path": path, "set": set
+    }));
     assert!(!path.exists());
     bench.ask(json!({"ask": "draft", "key": "new", "text": "Private", "set": set}));
     assert!(bench.actor.board.drafts().of(&Of::New).is_none());

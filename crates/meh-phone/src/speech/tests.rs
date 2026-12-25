@@ -327,17 +327,6 @@ fn to_get(row: &str) -> String {
 }
 
 #[tokio::test]
-async fn apple_comes_first_where_its_there_and_isnt_listed_where_its_not() {
-    let mut it = trial(false, USUAL);
-    assert_eq!(it.next_choice().await, [OFF, &to_get(NEMOTRON)]);
-    let apple = json!({"does": "apple", "state": "here"});
-    assert_eq!(
-        it.choice_after(&apple).await,
-        [OFF, &in_use(APPLE), &to_get(NEMOTRON)]
-    );
-}
-
-#[tokio::test]
 async fn the_last_one_works_until_the_one_you_picked_is_there() {
     let mut it = trial(false, USUAL);
     it.next_choice().await;

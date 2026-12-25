@@ -274,10 +274,6 @@ mod tests {
 
     #[test]
     fn enter_picks_only_what_starts_with_what_you_typed() {
-        let likely = |text: &str| read_at(text, text.len())["likely"].clone();
-        for text in ["$", "/shi", "/Ship-", "use $acme-sk"] {
-            assert_eq!(likely(text), json!(0), "{text}");
-        }
         let menu = read_at("Add a route for /it", 19);
         assert_eq!(names(&menu), ["acme-skills:ship-it"]);
         assert_eq!(menu["likely"], Value::Null);

@@ -20,7 +20,6 @@ fn an_account_set_up_on_its_device_is_looked_for_there_and_never_opens_the_sheet
         let its = serde_json::from_value(its).expect("a profile");
         index.state.profiles.insert(profile, its);
     });
-    bench.heard();
     says(&mut bench, thread, json!({"call": "signIn"}));
     let done = bench
         .actor

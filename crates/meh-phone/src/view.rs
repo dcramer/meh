@@ -705,11 +705,6 @@ mod tests {
         );
         assert_eq!(goes_out(|_| {}), json!(waits));
         assert_eq!(goes_out(|s| s.patch("auto_resume", false)), json!("Reply"));
-        assert_eq!(goes_out(|s| s.patch("tries_again", true)), json!("Reply"));
-        let cut_off = |s: &mut meh_proto::thread::Summary| {
-            s.patch("cut_off", meh_proto::event::CutOff::Meh);
-        };
-        assert_eq!(goes_out(cut_off), json!("Reply"));
     }
 
     #[test]

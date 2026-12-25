@@ -583,10 +583,7 @@ mod tests {
             let (name, _) = after.trim_start().strip_prefix('"')?.split_once('"')?;
             Some(name.to_owned())
         };
-        after
-            .filter_map(name)
-            .filter(|name| name != "ask")
-            .collect()
+        after.filter_map(name).collect()
     }
 
     #[test]
