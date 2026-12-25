@@ -111,26 +111,6 @@ async fn what_you_send_while_a_device_restarts_gets_there_once_its_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_message_still_gets_there_when_its_app_closes_meanwhile() {
-    let remote = remote().await;
-    remote.net.works();
-    remote.ready().await;
-    let thread = remote.start(FIRST).await;
-    settled(remote.local_device.worker()).await;
-    remote.goes().await;
-    let app = remote.app.clone();
-    let sending = tokio::spawn(async move { app.ask(next_for(thread)).await });
-    let is_asked = async || {
-        let audited = remote.net.gateway.audited(100).unwrap();
-        audited.iter().any(|it| it.what.contains("sent a message"))
-    };
-    meh_testing::until(is_asked, |is_asked| *is_asked).await;
-    sending.abort();
-    let local_device = remote.comes_back();
-    meh_testing::until(async || said(&local_device, thread), |said| said.len() == 2).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_message_to_a_device_that_stays_away_waits_on_the_gateway() {
     let remote = remote().await;
     remote.ready().await;

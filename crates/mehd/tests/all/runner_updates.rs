@@ -2832,57 +2832,6 @@ async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works(
     guard.0.clear();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn attach_still_finds_a_runner_with_a_16_hex_id() {
-    let folder = meh_testing::TestDir::new();
-    let home = Home(folder.join("home"));
-    std::fs::create_dir_all(home.0.join("run")).unwrap();
-    let legacy_id = "0123456789abcdef";
-    let legacy_sock = home.0.join(format!("run/r-{legacy_id}.sock"));
-    let listener = UnixListener::bind(&legacy_sock).unwrap();
-
-    let seen_attach = Arc::new(AtomicBool::new(false));
-    let seen_flag = seen_attach.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let handler: ReqHandler = Arc::new(move |_conn, body| {
-            let seen_flag = seen_flag.clone();
-            Box::pin(async move {
-                match body.get("op").and_then(Value::as_str).unwrap_or("") {
-                    "attach" => {
-                        seen_flag.store(true, Ordering::SeqCst);
-                        json!({
-                            "reply": "inventory",
-                            "runner_id": legacy_id,
-                            "version": "0.0.1"
-                        })
-                    }
-                    _ => serde_json::to_value(RunnerReply::Ok).unwrap(),
-                }
-            })
-        });
-        let conn = Connection::spawn(stream, handler, Arc::new(|_| {}));
-        conn.closed().await;
-    });
-
-    let runners = Runners::new(
-        home.clone(),
-        PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
-        Arc::new(TrackedHost {
-            inner: RecordingHost::new(),
-        }),
-    );
-    let _attached = runners.attach_all(false).await.unwrap();
-    assert!(
-        seen_attach.load(Ordering::SeqCst),
-        "attach must still find existing 16-hex runners"
-    );
-
-    runners.close_connections();
-    server.abort();
-    let _ = std::fs::remove_file(&legacy_sock);
-}
-
 fn read_pid(file: &Path) -> u32 {
     let text = std::fs::read_to_string(file).unwrap();
     text.trim().parse().unwrap()

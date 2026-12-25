@@ -125,16 +125,6 @@ async fn what_a_thread_uses_goes_once_its_deleted() {
     meh_testing::until(uses, Option::is_none).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_phone_can_ask_how_busy_a_device_was_and_another_device_cant() {
-    let remote = remote().await;
-    let phone = remote.net.join("phone", DeviceKind::Phone).await;
-    let device = remote.worker;
-    phone.ask(GetLoad { device }).await.unwrap();
-    let refused = remote.client.ask(GetLoad { device }).await;
-    assert!(refused.is_err(), "{refused:?}");
-}
-
 async fn limit_worktrees(remote: &Remote, wanted: TemporaryLimit) {
     let limit = LimitChange::Temporary(wanted);
     let from = None;

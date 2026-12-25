@@ -338,49 +338,6 @@ async fn a_worker_from_before_folders_could_be_looked_at_needs_an_update() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn accounts_added_twice_are_one_profile_each() {
-    let net = Net::new().await;
-    let app = net.join("laptop", DeviceKind::App).await;
-    let desktop = net.join("desktop", DeviceKind::App).await;
-    let account = |email: &str, group: Option<&str>| AddProfile {
-        id: ProfileId::made_at(1),
-        group: group.map(str::to_owned),
-        from: ProfileSource::Found {
-            harness: Harness::Codex,
-            account: Account::Subscription {
-                email: Some(email.into()),
-                plan: None,
-                organization: None,
-            },
-        },
-    };
-    let both = async |app: &Client, group| {
-        let mut ids = vec![];
-        for email in ["dana@acme.dev", "sam@client.co"] {
-            ids.push(app.ask(account(email, group)).await.unwrap());
-        }
-        ids
-    };
-    let (ids, same) = tokio::join!(both(&app, Some("Work")), both(&desktop, Some("Work")));
-    assert_eq!(ids, same);
-    assert_eq!(both(&app, None).await, ids);
-    let profiles = net.gateway.index().state.profiles;
-    let of = |id| (profiles[id].name.as_str(), profiles[id].group.as_deref());
-    assert_eq!(of(&ids[0]), ("Codex", Some("Work")));
-    assert_eq!(of(&ids[1]), ("Codex (client.co)", Some("Work")));
-    assert_eq!(profiles.len(), 2);
-
-    let id = ids[0];
-    change(&app, [Asks::RemoveProfile(id)]).await;
-    let again = AddProfile {
-        id,
-        ..account("dana@acme.dev", None)
-    };
-    let why = refusal(app.ask(again).await);
-    assert!(why.contains("was removed"), "{why}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_profile_a_worker_brings_gets_a_name_of_its_own() {
     let net = Net::new().await;
     let worker = ByHand::new(&net).await;

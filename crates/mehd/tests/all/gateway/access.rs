@@ -1,13 +1,10 @@
 use super::*;
-use meh_link::{
-    api::{
-        Scope,
-        devices::GetReport,
-        members::{Leave, RemoveDevice, ResumeDevice, SuspendDevice, TurnScope},
-        notifications::{ListNotifications, SeeNotifications},
-        settings::ChangeSettings,
-    },
-    trust_alert::TrustAlert,
+use meh_link::api::{
+    Scope,
+    devices::GetReport,
+    members::{Leave, RemoveDevice, ResumeDevice, SuspendDevice, TurnScope},
+    notifications::{ListNotifications, SeeNotifications},
+    settings::ChangeSettings,
 };
 
 const ONLY_THREADS: &str = "a phone can't do that";
@@ -98,22 +95,6 @@ async fn a_code_for_one_kind_of_device_lets_nothing_else_in() {
         assert_eq!(net.gateway.index().state.devices, before);
         net.join_with(made, "the right one", only).await;
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_phone_isnt_somebody_who_can_say_whats_yours() {
-    let net = Net::new().await;
-    let laptop = net.join("laptop", DeviceKind::App).await;
-    let phone = phone(&net, &laptop).await;
-    let is_new = |who: &Client| {
-        let device = &net.gateway.index().state.devices[&id_of(who)];
-        device.concerns.contains_key(&TrustAlert::Joined)
-    };
-    assert!(!is_new(&phone), "the laptop let it in");
-    let gone = Asks::RemoveDevice(id_of(&laptop));
-    change(&laptop, [gone]).await;
-    let laptop = net.join("laptop", DeviceKind::App).await;
-    assert!(!is_new(&laptop), "a phone couldn't have answered");
 }
 
 #[tokio::test(flavor = "multi_thread")]

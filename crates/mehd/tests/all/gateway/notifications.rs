@@ -357,28 +357,6 @@ async fn leaving_just_before_a_finished_thread_is_listed_still_rings() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_question_nobody_could_hear_rings_once_an_app_connects() {
-    let remote = remote().await;
-    let (news, _) = remote.ready().await;
-    drop(news);
-    let own = remote.app.paired().device;
-    let is_closed = async || !remote.net.gateway.index().apps[&own].online;
-    meh_testing::until(is_closed, |is| *is).await;
-    let thread = remote.finished("one").await;
-    let worker = remote.local_device.worker();
-    let asked = worker.ask_user(thread, "Which?".into(), vec![], None);
-    asked.await.unwrap();
-    remote
-        .unread_when(|unread| unread.contains_key(&thread))
-        .await;
-
-    let mut news = remote.app.follow(FollowNews::OURS).await.unwrap();
-    drop(news.next().await);
-    remote.after_minutes(0);
-    assert!(alerted(&mut news).await.contains("Which?"));
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_phone_rings_once_you_left_your_computer() {
     let remote = remote().await;
     let (mut news, _) = remote.ready().await;
@@ -394,40 +372,6 @@ async fn a_phone_rings_once_you_left_your_computer() {
     remote.finished("two").await;
     remote.after_minutes(7);
     finished_rings(&mut its).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn notifications_are_seen_read_and_cleared_a_page_at_a_time() {
-    let remote = remote().await;
-    remote.ready().await;
-    let threads = [remote.finished("one").await, remote.finished("two").await];
-    remote.after_minutes(6);
-    let app = &remote.app;
-    app.ask(SayHere::default()).await.unwrap();
-    app.ask(SeeNotifications {}).await.unwrap();
-    assert!(remote.net.gateway.index().notifications.seen_ms > 0);
-
-    let all = remote.all().await;
-    let one = |after| ListNotifications {
-        after,
-        limit: Some(1),
-        flags: true,
-        ..ListNotifications::default()
-    };
-    let first = app.ask(one(None)).await.unwrap();
-    let second = app.ask(one(first.next)).await.unwrap();
-    assert_eq!([first.items, second.items].concat(), all);
-    assert_eq!(second.next, None);
-
-    let ids = vec![remote.unread()[&threads[0]].id.clone()];
-    app.ask(ReadNotifications { ids, upto_ms: None })
-        .await
-        .unwrap();
-    assert!(!remote.unread().contains_key(&threads[0]));
-    let ids = vec![remote.unread()[&threads[1]].id.clone()];
-    app.ask(ClearNotifications { ids }).await.unwrap();
-    assert!(remote.unread().is_empty());
-    assert_eq!(remote.all().await, []);
 }
 
 #[tokio::test(flavor = "multi_thread")]

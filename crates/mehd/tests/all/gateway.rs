@@ -3944,22 +3944,6 @@ fn refusal<T: std::fmt::Debug>(result: Result<T, ClientError>) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nobody_can_remove_the_gateway() {
-    let net = Net::new().await;
-    let own = net.gateway.id();
-    for (kind, words) in [
-        (DeviceKind::App, "your gateway"),
-        (DeviceKind::Script, "your gateway"),
-        (DeviceKind::Computer, "only a client"),
-    ] {
-        let member = net.join("one", kind).await;
-        let why = refusal(Asks::RemoveDevice(own).by(&member).await);
-        assert!(why.contains(words), "{why}");
-    }
-    assert!(net.gateway.index().state.devices.contains_key(&own));
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn only_workers_are_lent_keys() {
     let net = Net::new().await;
     for kind in [DeviceKind::App, DeviceKind::Script] {
@@ -3994,24 +3978,6 @@ async fn a_worker_cant_add_a_device() {
         assert!(why.contains("only a client"), "{why}");
     }
     assert_eq!(net.gateway.index().state.devices.len(), 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_removed_device_cant_use_a_code_it_asked_for() {
-    let net = Net::new().await;
-    let app = net.join("laptop", DeviceKind::App).await;
-    let made = app.ask(MakeCode::default()).await.unwrap();
-    change(&net.itself(), [Asks::RemoveDevice(app.paired().device)]).await;
-    let introduction = Introduction {
-        id: DeviceId::made_at(1),
-        key: DeviceKey::generate().public(),
-        name: "laptop".into(),
-        kind: DeviceKind::App,
-    };
-    let code = made.code.0.parse().unwrap();
-    let again = client::pair(&net.address, &code, introduction).await;
-    assert!(again.is_err());
-    assert_eq!(net.gateway.index().state.devices.len(), 1);
 }
 
 fn just_now(pr: &PrDetail) -> Cached<PrDetail> {

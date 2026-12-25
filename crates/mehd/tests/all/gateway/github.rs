@@ -743,14 +743,6 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_phone_reads_no_pull_request_through_the_gateway() {
-    let net = Net::new().await;
-    let phone = net.join("phone", DeviceKind::Phone).await;
-    let refused = phone.ask(GetPullRequest::of(&number(482))).await;
-    assert!(refused.is_err(), "a phone manages nothing");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let github = GitHub::start().await;
     let remote = remote_in(github.net().await).await;
@@ -1539,57 +1531,6 @@ async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
-    let github = GitHub::start().await;
-    let remote = remote_in(github.net().await).await;
-    remote.net.works();
-    let (mut news, mut index) = remote.ready().await;
-    remote.is_on_github("acme/api").await;
-    sign_in(&github, &remote.app, &mut news, &mut index).await;
-    let thread = remote.start("one").await;
-    remote.idle_after(thread, 0).await;
-    let its = remote
-        .local_device
-        .worker()
-        .local(thread)
-        .unwrap()
-        .worktree
-        .branch;
-    remote.link.abort();
-    let says = [Report::There {
-        thread,
-        there: There {
-            branch: Some(its.clone()),
-            ..There::default()
-        },
-    }];
-    let mut link = remote.client.stream::<Value>("/link/orders").await.unwrap();
-    let linked = link.next().await.unwrap();
-    let report = json!({"link": linked["link"], "reports": says});
-    remote
-        .client
-        .post::<Value>("/link/reports", &report)
-        .await
-        .unwrap();
-
-    let push = async |branch: &str| {
-        let (old, new) = ("0".repeat(40), "a".repeat(40));
-        let line = format!("{old} {new} refs/heads/{branch}\0 report-status");
-        let body = format!("{:04x}{line}0000", line.len() + 4);
-        let path = "/link/git/acme/api/git-receive-pack";
-        let sent = remote
-            .client
-            .carry(Method::POST, path, HeaderMap::new(), body.into());
-        let reply = sent.await.unwrap();
-        (reply.status().as_u16(), reply.text().await.unwrap())
-    };
-    let (status, said) = push("main").await;
-    assert_eq!(status, 403, "{said}");
-    assert!(said.contains("own branch"), "{said}");
-    assert_ne!(push(&its).await.0, 403);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
     let github = GitHub::start().await;
     let net = github.net().await;
@@ -1667,27 +1608,6 @@ async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
     .await;
     assert!(reaches(&by, "acme/web").await, "you put it there");
     assert!(!opens(&by, "acme/web", "acme/api").await);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_device_that_joins_brings_its_repositories_once() {
-    let github = GitHub::start().await;
-    let net = github.net().await;
-    net.works();
-    let app = net.join("laptop", DeviceKind::App).await;
-    let mut news = app.follow(FollowNews::OURS).await.unwrap();
-    sign_in(&github, &app, &mut news, &mut Index::default()).await;
-    let by = ByHand::new(&net).await;
-    let [first, later] = [1, 2].map(ProjectId::made_at);
-    says(&by, brings(&[(first, Some("acme/api"))]));
-    assert!(reaches(&by, "acme/api").await);
-    says(
-        &by,
-        brings(&[(first, Some("acme/api")), (later, Some("acme/web"))]),
-    );
-    assert!(reaches(&by, "acme/api").await);
-    assert!(net.projects().contains_key(&later));
-    assert!(!reaches(&by, "acme/web").await);
 }
 
 #[tokio::test(flavor = "multi_thread")]

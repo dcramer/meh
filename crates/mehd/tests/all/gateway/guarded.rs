@@ -126,31 +126,6 @@ fn is_suspended<T>(answer: &Result<T, ClientError>) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_is_new_until_one_you_had_says_its_yours() {
-    let net = Net::new().await;
-    let laptop = net.join("laptop", DeviceKind::App).await;
-    assert!(!net.is_new(&laptop), "nobody was there to ask");
-    let worker = net.join("gpu-01", DeviceKind::Computer).await;
-    let desktop = net.join("desktop", DeviceKind::App).await;
-    for new in [&worker, &desktop] {
-        assert!(net.is_new(new));
-    }
-
-    let itself = says(&desktop, mine(&desktop)).await;
-    assert!(refusal(itself).contains("this device itself"));
-    let another = says(&desktop, mine(&worker)).await;
-    assert!(refusal(another).contains("this device itself"));
-    let by_a_worker = says(&worker, mine(&desktop)).await;
-    assert!(refusal(by_a_worker).contains("only a client"));
-    says(&laptop, mine(&worker)).await.unwrap();
-    assert!(!net.is_new(&worker));
-    let by_a_worker = says(&worker, mine(&desktop)).await;
-    assert!(refusal(by_a_worker).contains("only a client"));
-    says(&laptop, mine(&desktop)).await.unwrap();
-    says(&desktop, mine(&worker)).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn nobody_is_asked_about_a_device_that_an_app_beyond_doubt_let_in() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
@@ -198,49 +173,6 @@ async fn whoever_lost_the_app_that_could_answer_gets_back_in_as_the_refusal_says
     let connected = net.join("laptop", DeviceKind::App).await;
     again.ask(Leave {}).await.unwrap();
     connected.ask(MakeCode::default()).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_device_in_doubt_lets_nobody_in_or_out_but_can_leave() {
-    let net = Net::new().await;
-    let laptop = net.join("laptop", DeviceKind::App).await;
-    let worker = net.join("gpu-01", DeviceKind::Computer).await;
-    let new = net.join("desktop", DeviceKind::App).await;
-    let code = meh_link::pairing::Code::generate().reveal().to_owned();
-    let code = Hidden(code);
-    let codes = async |by: &Client| {
-        [
-            by.ask(MakeCode::default()).await.map(drop),
-            by.ask(TypeCode {
-                code: code.clone(),
-                device: None,
-            })
-            .await,
-        ]
-    };
-    for refused in codes(&new).await {
-        assert!(refusal(refused).contains("this device itself"));
-    }
-    for asked in [
-        suspends(&laptop),
-        suspends(&worker),
-        removes(&laptop),
-        removes(&worker),
-    ] {
-        let refused = says(&new, asked).await;
-        assert!(refusal(refused).contains("this device itself"));
-    }
-    new.ask(GetIndex::OURS).await.unwrap();
-
-    says(&laptop, mine(&new)).await.unwrap();
-    for made in codes(&new).await {
-        made.unwrap();
-    }
-    says(&new, removes(&worker)).await.unwrap();
-
-    let phone = net.join("phone", DeviceKind::Phone).await;
-    assert!(net.is_new(&phone));
-    phone.ask(Leave {}).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

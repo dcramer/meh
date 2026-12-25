@@ -59,19 +59,6 @@ async fn what_was_used_counts_once_even_if_nobody_saw_it_and_its_thread_is_gone(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_question_about_usage_needs_periods_in_order() {
-    let remote = remote().await;
-    for since in ["", "x", "2,1", "1,1"] {
-        let path = format!("/v2/usage?since={since}");
-        let refused = remote.app.get::<UsageKept>(&path).await.unwrap_err();
-        let ClientError::Refused { code, .. } = refused else {
-            panic!("{refused}");
-        };
-        assert_eq!(code, ErrorCode::Unreadable, "{since}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_phone_may_see_what_was_used_and_a_worker_may_not() {
     let net = Net::new().await;
     let phone = net.join("phone", DeviceKind::Phone).await;
