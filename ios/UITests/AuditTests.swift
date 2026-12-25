@@ -2,8 +2,27 @@ import XCTest
 
 @MainActor
 final class AuditTests: PhoneTests {
-    private static let titles: Set = [
-        "Explain what calc does", "Deploy the docs", "Port calc to Rust", "Add a subtract function", "Fix add so the tests pass",
+    private struct Exemption: Hashable {
+        let screen: String
+        let audit: XCUIAccessibilityAuditType.RawValue
+        let element: String
+
+        init(_ screen: String, _ audit: XCUIAccessibilityAuditType, _ element: String) {
+            self.screen = screen
+            self.audit = audit.rawValue
+            self.element = element
+        }
+    }
+
+    private static let exemptions: Set = [
+        Exemption("pair", .contrast, "Pair"),
+        Exemption("pair", .textClipped, "Link"),
+        Exemption("sidebar", .textClipped, "Fix add so the tests pass"),
+        Exemption("sidebar", .textClipped, "Add a subtract function"),
+        Exemption("thread", .textClipped, "Explain what calc does"),
+        Exemption("thread", .hitRegion, "quick: explain what calc.py does"),
+        Exemption("thread", .hitRegion, "I'll look at how it's done now."),
+        Exemption("live", .textClipped, "Address"),
     ]
 
     private var found: [String] = []
@@ -13,30 +32,27 @@ final class AuditTests: PhoneTests {
         continueAfterFailure = true
     }
 
-    private static func isDecided(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
-        let its = issue.element
-        return switch issue.auditType {
-        case .dynamicType: issue.compactDescription.contains("partially")
-        case .textClipped: its.map { $0.elementType == .textField || titles.contains($0.label) } ?? true
-        case .hitRegion: its?.elementType == .staticText
-        case .contrast: its?.isEnabled == false
-        default: false
+    private static func isExempt(_ issue: XCUIAccessibilityAuditIssue, on screen: String) -> Bool {
+        if issue.auditType == .dynamicType { return issue.compactDescription.contains("partially") }
+        guard let element = issue.element else { return false }
+        return [element.identifier, element.label].contains {
+            exemptions.contains(Exemption(screen, issue.auditType, $0))
         }
     }
 
-    private func audit(_ screen: String, of phone: Phone) {
+    private func audit(_ screen: String, in look: String = "light", of phone: Phone) {
         let resizing: XCUIAccessibilityAuditType = [.dynamicType, .textClipped]
         do {
             for checks in [XCUIAccessibilityAuditType.all.subtracting(resizing), resizing] {
                 try phone.app.performAccessibilityAudit(for: checks) { issue in
-                    if Self.isDecided(issue) { return true }
+                    if Self.isExempt(issue, on: screen) { return true }
                     let what = issue.element.map { "\($0.elementType) \"\($0.label)\" \($0.identifier)" } ?? "the screen"
-                    self.found.append("\(screen): \(issue.compactDescription), on \(what)")
+                    self.found.append("\(screen), \(look): \(issue.compactDescription), on \(what)")
                     return true
                 }
             }
         } catch {
-            found.append("\(screen): the audit failed: \(error)")
+            found.append("\(screen), \(look): the audit failed: \(error)")
         }
     }
 
@@ -47,22 +63,22 @@ final class AuditTests: PhoneTests {
         unpaired.app.terminate()
         for look in ["light", "dark"] {
             let phone = Phone(paired: true, look: look)
-            audit("sidebar, \(look)", of: phone)
+            audit("sidebar", in: look, of: phone)
             phone.openThread("Explain what calc does")
-            audit("thread, \(look)", of: phone)
+            audit("thread", in: look, of: phone)
             phone.showSidebar()
             phone.openPage()
             phone.shoot("live-\(look)")
-            audit("live, \(look)", of: phone)
+            audit("live", in: look, of: phone)
             phone.closePanel()
             phone.showSidebar()
             phone.tap("New thread")
             phone.see(phone.named("Project"), "a new thread")
-            audit("new thread, \(look)", of: phone)
+            audit("new thread", in: look, of: phone)
             phone.showSidebar()
             phone.tap("Settings")
             phone.see(phone.named("Devices"), "settings")
-            audit("settings, \(look)", of: phone)
+            audit("settings", in: look, of: phone)
             phone.app.terminate()
         }
         XCTAssertTrue(found.isEmpty, "\n" + found.joined(separator: "\n"))
@@ -75,15 +91,15 @@ final class AuditTests: PhoneTests {
             phone.tap("Settings")
             phone.tap("About meh")
             phone.see(phone.named("Changelog"), "about")
-            audit("about, \(look)", of: phone)
+            audit("about", in: look, of: phone)
             phone.tap("Credits")
             phone.see(phone.named("All licenses"), "the credits")
             phone.shoot("credits-\(look)")
-            audit("credits, \(look)", of: phone)
+            audit("credits", in: look, of: phone)
             phone.app.swipeUp(velocity: .fast)
             phone.app.swipeUp(velocity: .fast)
             phone.shoot("credits-end-\(look)")
-            audit("the end of the credits, \(look)", of: phone)
+            audit("the end of the credits", in: look, of: phone)
             phone.app.swipeUp(velocity: .fast)
             phone.shown(phone.named("All licenses"), "the link to the licenses").tap()
             phone.tap("Search packages")
@@ -91,7 +107,7 @@ final class AuditTests: PhoneTests {
             phone.shown(phone.row("libsqlite3-sys"), "the package").tap()
             phone.see(phone.text(saying: "Permission is hereby granted"), "its license")
             phone.shoot("license-\(look)")
-            audit("licenses, \(look)", of: phone)
+            audit("licenses", in: look, of: phone)
             phone.tap("Back")
             phone.shown(phone.named("All licenses"), "the credits again")
             phone.tap("Back")
