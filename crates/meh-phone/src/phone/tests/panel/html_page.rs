@@ -264,6 +264,18 @@ fn an_action_no_click_led_to_says_so() {
 }
 
 #[test]
+fn a_page_that_crashed_is_loaded_again() {
+    let mut page = TestPage::open(&rendered("all"));
+    page.its.ask(json!({"ask": "page_crashed", "of": "html"}));
+    assert_eq!(page.its.hears("reload_page")["of"], "html");
+    let ready = json!({"ask": "page_said", "of": "html", "said": {"type": "ready"}});
+    page.its.ask(ready);
+    page.document = page.its.receives("load")["document"].clone();
+    page.receive(json!({"type": "loaded"}));
+    page.its.receives("post");
+}
+
+#[test]
 fn a_page_that_keeps_leaving_is_closed_and_says_why() {
     let mut page = TestPage::open(&rendered("all"));
     page.receive(json!({"type": "navigated_away"}));

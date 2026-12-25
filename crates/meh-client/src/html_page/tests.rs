@@ -414,6 +414,32 @@ fn a_page_that_leaves_comes_back_once_and_then_says_why_until_its_opened_again()
     assert_eq!(leave(&mut harness)[0]["type"], "load", "it starts afresh");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_page_that_crashes_loads_again_until_it_keeps_crashing() {
+    let mut harness = Harness::with(in_a_panel("crashes"));
+    for _ in 0..2 {
+        harness.host.crashed();
+        assert!(!harness.host.is_visible());
+        harness.receive(json!({"type": "ready"}));
+        assert_eq!(harness.commands().last().unwrap()["type"], "load");
+        let document = harness.document();
+        harness.receive(json!({"type": "loaded", "document": document}));
+        assert_eq!(harness.events().last().unwrap()["type"], "render");
+    }
+    tokio::time::advance(std::time::Duration::from_secs(61)).await;
+    for _ in 0..3 {
+        assert_eq!(harness.host.problem(), None);
+        harness.host.crashed();
+    }
+    assert_eq!(harness.host.problem(), Some(KEEPS_CRASHING));
+    harness.receive(json!({"type": "ready"}));
+    let commands = harness.commands();
+    assert!(commands.iter().all(|its| its["type"] != "load"));
+    harness.host.unload();
+    harness.host.show(in_a_panel("crashes"));
+    assert_eq!(harness.commands()[0]["type"], "load", "it starts afresh");
+}
+
 #[test]
 fn another_look_doesnt_load_it_again() {
     let mut harness = Harness::with(in_a_panel("looks"));

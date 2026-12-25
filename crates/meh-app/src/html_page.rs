@@ -93,9 +93,6 @@ impl Frame {
                     return;
                 }
                 while let Some(message) = posts.recv().await {
-                    let WebMessage::Posted(message) = message else {
-                        continue;
-                    };
                     let heard = receiver.update(cx, |frame, cx| frame.receive(&message, cx));
                     if heard.is_err() {
                         return;
@@ -106,9 +103,17 @@ impl Frame {
         frame
     }
 
-    fn receive(&mut self, message: &Value, cx: &mut Context<Self>) {
-        if let Some(action) = self.host.handle_message(message) {
-            cx.emit(HostEvent::Action(action));
+    fn receive(&mut self, message: &WebMessage, cx: &mut Context<Self>) {
+        match message {
+            WebMessage::Posted(message) => {
+                if let Some(action) = self.host.handle_message(message) {
+                    cx.emit(HostEvent::Action(action));
+                }
+            }
+            WebMessage::Crashed => {
+                tracing::error!("an extension's page crashed");
+                self.host.crashed();
+            }
         }
         cx.notify();
     }

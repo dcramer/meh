@@ -26,6 +26,8 @@ class HtmlPageController(private val gateway: Gateway) {
     var openThread by mutableStateOf<String?>(null)
     var confirmation by mutableStateOf<JSONObject?>(null)
         private set
+    var crashes by mutableIntStateOf(0)
+        private set
     private var page: WebPage? = null
     private var closing: Job? = null
 
@@ -45,9 +47,16 @@ class HtmlPageController(private val gateway: Gateway) {
     fun attach(container: ViewGroup): WebPage {
         closing?.cancel()
         val its = page?.takeIf { it.context === container.context }
-            ?: WebPage(container.context, gateway, HTML, "Page", {}) {}.also { page?.release(); page = it }
+            ?: WebPage(container.context, gateway, HTML, "Page", {}, ::crashed).also { page?.release(); page = it }
         (its.parent as? ViewGroup)?.removeView(its)
         return its
+    }
+
+    private fun crashed() {
+        val its = page ?: return
+        page = null
+        crashes += 1
+        gateway.scope.launch { its.release() }
     }
 
     fun detach(container: ViewGroup) {
@@ -74,15 +83,17 @@ fun HtmlPage(gateway: Gateway, isSeen: Boolean) {
     val look = LocalLook.current
     val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isInFront = state.isAtLeast(Lifecycle.State.STARTED)
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { HtmlPageContainer(it, gateway.html) },
-        update = {
-            it.page.setBackgroundColor(look.ink.toArgb())
-            it.page.isSeen(isSeen && isInFront)
-        },
-        onRelease = { it.detach() }
-    )
+    key(gateway.html.crashes) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { HtmlPageContainer(it, gateway.html) },
+            update = {
+                it.page.setBackgroundColor(look.ink.toArgb())
+                it.page.isSeen(isSeen && isInFront)
+            },
+            onRelease = { it.detach() }
+        )
+    }
 }
 
 @Composable

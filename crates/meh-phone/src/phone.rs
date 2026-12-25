@@ -1545,7 +1545,11 @@ impl Actor {
                     self.page.crashed();
                     self.tell(json!({"heard": "queues", "on": false}));
                 }
-                Some(thing) => {
+                Some(PageOf::Html) => {
+                    self.html.crashed();
+                    self.dirty = true;
+                }
+                Some(PageOf::Thing(thing)) => {
                     if let Some(large) = self.large.as_mut().filter(|large| large.is(thing)) {
                         large.page.crashed();
                         self.dirty = true;

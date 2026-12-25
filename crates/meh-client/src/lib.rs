@@ -19,6 +19,7 @@ pub mod connectors;
 pub mod conversation;
 pub mod copies;
 pub mod corners;
+mod crashes;
 pub mod credits;
 pub mod crowd;
 pub mod devices;

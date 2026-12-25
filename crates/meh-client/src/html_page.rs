@@ -6,6 +6,7 @@ use crate::{
     addresses::{Addresses, LEFT},
     board::Board,
     conversation::{Framed, View},
+    crashes::Crashes,
     fence::Gates,
     look::Look,
     read_extension_page, read_link,
@@ -39,6 +40,7 @@ pub const PAGE_IS_GONE: &str = "That page isn't open any more";
 pub const GATEWAY_IS_AWAY: &str = "The gateway is away";
 const MAX_SAVED_STATES: usize = 64;
 const MAX_RELOADS: u8 = 1;
+const KEEPS_CRASHING: &str = "It keeps crashing";
 const KEEPS_LEAVING: &str = "It went to another address, so meh closed it";
 const INVALID_THREAD: &str = "There's no such thread";
 const INVALID_LINK: &str = "That isn't an address meh opens";
@@ -278,7 +280,8 @@ pub struct PageHost<V> {
     is_ready: bool,
     look: Option<Look>,
     loaded: Option<LoadedPage>,
-    closed: Option<PageKey>,
+    closed: Option<(PageKey, &'static str)>,
+    crashes: Crashes,
     last_document: u64,
 }
 
@@ -294,6 +297,7 @@ impl<V: View> PageHost<V> {
             look: None,
             loaded: None,
             closed: None,
+            crashes: Crashes::default(),
             last_document: 0,
         }
     }
@@ -311,12 +315,12 @@ impl<V: View> PageHost<V> {
     }
 
     pub fn problem(&self) -> Option<&'static str> {
-        self.closed.as_ref().map(|_| KEEPS_LEAVING)
+        self.closed.as_ref().map(|(_, why)| *why)
     }
 
     pub fn key(&self) -> Option<&PageKey> {
         let loaded = self.loaded.as_ref().map(|its| &its.page.key);
-        loaded.or(self.closed.as_ref())
+        loaded.or(self.closed.as_ref().map(|(key, _)| key))
     }
 
     fn send(&self, command: &FrameCommand) {
@@ -360,7 +364,11 @@ impl<V: View> PageHost<V> {
     }
 
     pub fn show(&mut self, page: Page) {
-        if self.closed.as_ref() == Some(&page.key) {
+        if self
+            .closed
+            .as_ref()
+            .is_some_and(|(key, _)| *key == page.key)
+        {
             return;
         }
         match &mut self.loaded {
@@ -419,8 +427,27 @@ impl<V: View> PageHost<V> {
         });
     }
 
+    fn close(&mut self, why: &'static str) {
+        let key = self.loaded.as_ref().map(|its| its.page.key.clone());
+        self.unload();
+        self.closed = key.map(|key| (key, why));
+    }
+
+    pub fn crashed(&mut self) {
+        self.is_ready = false;
+        self.crashes.add();
+        if let Some(loaded) = &mut self.loaded {
+            (loaded.has_loaded, loaded.loads) = (false, 0);
+        }
+        if self.crashes.are_too_many() {
+            self.close(KEEPS_CRASHING);
+        }
+        self.view.reload();
+    }
+
     pub fn unload(&mut self) {
         self.closed = None;
+        self.crashes.clear();
         if self.loaded.take().is_some() {
             let mut addresses = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
             addresses.clear();
@@ -470,9 +497,7 @@ impl<V: View> PageHost<V> {
             }
             FrameEvent::NavigatedAway { document } if document == loaded.document => {
                 if loaded.loads > MAX_RELOADS {
-                    let key = loaded.page.key.clone();
-                    self.unload();
-                    self.closed = Some(key);
+                    self.close(KEEPS_LEAVING);
                 } else {
                     self.load();
                 }

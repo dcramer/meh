@@ -114,7 +114,7 @@ pub enum Ask {
     },
     PageCrashed {
         #[serde(default)]
-        of: Option<At>,
+        of: Option<PageOf>,
     },
     CopyMessage,
     Dismiss,

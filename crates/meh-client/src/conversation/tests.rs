@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     board::{Happened, Stores, tests::board},
+    crashes::{CRASH_WINDOW, MAX_CRASHES},
     link::says::Says,
     local::LocalStore,
     look::Theme,

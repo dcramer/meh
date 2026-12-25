@@ -5,6 +5,7 @@ use crate::{
     blocks::{self, decode},
     board::{Board, Changed, Ended},
     copies::{Copies, Copy, Mark, Now, OLDER_TURNS, Saves, Which},
+    crashes::Crashes,
     drafts::{Of, Origin, Written, Wrote},
     fence::Gates,
     frames,
@@ -55,10 +56,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use tokio::{
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    time::Instant,
-};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::Span;
 
 fn step_at(events: EventList, seq: u64) -> Option<Step> {
@@ -81,8 +79,6 @@ mod tests;
 const DRAW: &str = "draw";
 const GONE: &str = "it isn't there anymore";
 const KEEPS_CRASHING: &str = "it keeps crashing";
-const MAX_CRASHES: usize = 3;
-const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const OLDER_AGAIN_AFTER: [Duration; 4] = [
     Duration::from_secs(1),
     Duration::from_secs(5),
@@ -396,7 +392,7 @@ pub struct Conversation<V> {
     own: Own,
     token: String,
     ready: bool,
-    crashes: Vec<Instant>,
+    crashes: Crashes,
     page_generation: u64,
     serves: Serves,
     copies: Copies,
@@ -498,7 +494,7 @@ impl<V: View> Conversation<V> {
             own,
             token: format!("{:032x}", rand::rng().random::<u128>()),
             ready: false,
-            crashes: Vec::new(),
+            crashes: Crashes::default(),
             page_generation: 0,
             serves,
             copies,
@@ -574,15 +570,14 @@ impl<V: View> Conversation<V> {
         self.ready = false;
         self.reset_page_state();
         self.opening_failed("the page crashed");
-        self.crashes.retain(|at| at.elapsed() < CRASH_WINDOW);
-        self.crashes.push(Instant::now());
+        self.crashes.add();
         if !self.keeps_crashing() {
             self.view.reload();
         }
     }
 
     fn keeps_crashing(&self) -> bool {
-        self.crashes.len() >= MAX_CRASHES
+        self.crashes.are_too_many()
     }
 
     fn reset_crashes(&mut self) {
