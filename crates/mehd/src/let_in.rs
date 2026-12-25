@@ -119,7 +119,6 @@ fn way_in(gid: u32, mode: u32, groups: &str, user: Option<&str>) -> WayIn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
 
     const ALL: &str = "root:x:0:\nkvm:x:108:other,sam\nrender:x:992:other\nodd;name:x:7:sam\n";
 
@@ -146,10 +145,8 @@ mod tests {
     #[test]
     fn what_starts_through_a_group_gets_its_words_and_what_sg_drops() {
         let folder = meh_testing::Folder::new();
-        let sg = folder.join(SG);
-        let pretends = "#!/bin/sh\nunset TMPDIR\necho \"$1\"\nexec /bin/sh -c \"$3\"\n";
-        fs::write(&sg, pretends).unwrap();
-        fs::set_permissions(&sg, fs::Permissions::from_mode(0o755)).unwrap();
+        let pretends = "unset TMPDIR\necho \"$1\"\nexec /bin/sh -c \"$3\"";
+        meh_testing::pretend(&folder, SG, pretends);
         let through = Through {
             group: "render".to_owned(),
             own: "sam".to_owned(),

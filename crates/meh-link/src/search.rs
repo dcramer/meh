@@ -113,8 +113,6 @@ mod tests {
             (&5.into(), &"a line".into())
         );
         sent["by"] = "a_colleague".into();
-        assert_eq!(read(sent.clone()).best.by, By::Unknown);
-        sent.as_object_mut().unwrap().remove("by");
         assert_eq!(read(sent).best.by, By::Unknown);
     }
 

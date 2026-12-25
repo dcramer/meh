@@ -20,7 +20,7 @@ use crate::{
 };
 use meh_proto::id::ThreadId;
 use serde_json::Value;
-use std::{fs, os::unix::fs::PermissionsExt as _, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 pub type Lies = Box<dyn Fn(&mut Value) + Send + Sync>;
 
@@ -145,12 +145,8 @@ impl Room {
 
     pub fn plants_programs(&self, leaves: &str) -> PathBuf {
         let (program, ran) = (self.git.join("planted"), self.git.join(leaves));
-        fs::write(
-            &program,
-            format!("#!/bin/sh\ntouch '{}'\ncat\n", ran.display()),
-        )
-        .unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let script = format!("touch '{}'\ncat", ran.display());
+        meh_testing::pretend(&self.git, "planted", &script);
         let program = program.to_str().unwrap();
         for name in [
             "core.fsmonitor",

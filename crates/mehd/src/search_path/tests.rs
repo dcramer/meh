@@ -23,14 +23,8 @@ impl Folder {
     }
 
     fn runs(&self, script: &str) {
-        let text = format!(
-            "#!/bin/sh\necho >> '{}/asked'\n{script}\n",
-            self.0.display()
-        );
-        let new = self.0.join("new");
-        std::fs::write(&new, text).unwrap();
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::rename(new, self.program()).unwrap();
+        let text = format!("echo >> '{}/asked'\n{script}", self.0.display());
+        meh_testing::pretend(&self.0, "mehd", &text);
     }
 
     fn program(&self) -> PathBuf {

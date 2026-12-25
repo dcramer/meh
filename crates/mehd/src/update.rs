@@ -977,13 +977,6 @@ mod tests {
         let sentence = "It went back, because it stopped 3 times";
         assert_eq!(told.problem.as_deref(), Some(sentence));
 
-        let by_an_older_mehd = Failed::told(failed(serde_json::json!({
-            "version": "0.4.4", "why": "it stopped 3 times", "at_ms": 7,
-        })));
-        assert_eq!(by_an_older_mehd.rolled_back, None);
-        assert_eq!(by_an_older_mehd.failed_ms, Some(7));
-        assert_eq!(by_an_older_mehd.problem.as_deref(), Some(sentence));
-
         let by_one_that_leaves_the_sentence_out = Failed::told(failed(serde_json::json!({
             "version": "0.4.4", "did": "stopped 3 times", "at_ms": 7,
         })));

@@ -8,12 +8,11 @@ use gtk::{
     gdk::{SELECTION_CLIPBOARD, SELECTION_PRIMARY},
     gdk_pixbuf::{Colorspace, Pixbuf},
 };
-use meh_testing::{Folder, blocks_until};
+use meh_testing::{Folder, blocks_until, pretend};
 use raw_window_handle::{RawWindowHandle, XcbWindowHandle};
 use std::{
     fs::{self, OpenOptions},
     io::Write as _,
-    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -49,10 +48,9 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
     }
     let folder = Folder::new();
     let tells = folder.write("told", "");
-    let opener = "#!/bin/sh\necho \"opened ${OPEN_RS_TARGET:-$1} on $WAYLAND_DISPLAY, GDK_BACKEND=$GDK_BACKEND\" >> \"$MEH_TEST_TELLS\"\n";
+    let opener = "echo \"opened ${OPEN_RS_TARGET:-$1} on $WAYLAND_DISPLAY, GDK_BACKEND=$GDK_BACKEND\" >> \"$MEH_TEST_TELLS\"";
     for name in ["xdg-open", "powershell.exe"] {
-        let opener = folder.write(Path::new("bin").join(name), opener);
-        fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+        pretend(&folder.join("bin"), name, opener);
     }
     let (_screen, display) = screen_at_192_dpi();
     let path = std::env::var("PATH").unwrap();

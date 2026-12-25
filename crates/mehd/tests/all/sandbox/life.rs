@@ -13,8 +13,8 @@ use mehd::{
     worker::WorkerError,
 };
 use std::{
-    fs::{self, Permissions},
-    os::unix::fs::{PermissionsExt as _, symlink},
+    fs,
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, RwLock},
 };
@@ -188,9 +188,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
         assert_eq!(taken(hidden).await, Err(NotTaken::IsMissing), "{hidden}");
     }
     fs::remove_file(its.at().join("planted")).unwrap();
-    let tool = its.at().join("some/tool");
-    fs::write(&tool, "#!/bin/sh\necho runs").unwrap();
-    fs::set_permissions(&tool, Permissions::from_mode(0o755)).unwrap();
+    meh_testing::pretend(&its.at().join("some"), "tool", "echo runs");
     let app = habitat.take_out("some".to_owned(), Wants::AN_APP).await;
     let app = app.unwrap().unwrap();
     let ran = std::process::Command::new(app.path().join("tool")).output();

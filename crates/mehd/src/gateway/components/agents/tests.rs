@@ -1,18 +1,14 @@
 use super::*;
 use crate::gateway::bench::{Adds, Bench, Worker, allow, project, summary};
 use crate::gateway::components::usage::Book;
-use meh_link::{
-    api::{
-        AgentVersion, AgentsThere, Report, What, WorkerCommand, WorkerInfo,
-        agents::{self, Models},
-        members::RemoveDevice,
-        order,
-        profiles::RemoveProfile,
-        settings::{Change, Grouped},
-        work::{Key, Kind},
-    },
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
+use meh_link::api::{
+    AgentVersion, AgentsThere, Report, What, WorkerCommand, WorkerInfo,
+    agents::{self, Models},
+    members::RemoveDevice,
+    order,
+    profiles::RemoveProfile,
+    settings::{Change, Grouped},
+    work::{Key, Kind},
 };
 use meh_proto::{
     id::{ProjectId, ThreadId},
@@ -155,16 +151,9 @@ impl Office {
             .unwrap();
         let mut links = BTreeMap::new();
         let workers = [2, 3].map(|at| {
-            let id = device(at);
-            let device = Introduction {
-                id,
-                key: DeviceKey::generate().public(),
-                name: format!("gpu-0{at}"),
-                kind: DeviceKind::Computer,
-            };
-            bench.gateway.set(Adds::Device { device }).unwrap();
-            links.insert(id, bench.gateway.link(id).0);
-            id
+            let worker = Worker::joins(&bench.gateway, at);
+            links.insert(worker.id, worker.link);
+            worker.id
         });
         Self {
             bench,

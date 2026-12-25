@@ -82,10 +82,7 @@ pub fn read_by(found: &FoundPrograms) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::{
-        fs,
-        os::unix::fs::{PermissionsExt as _, symlink},
-    };
+    use std::{fs, os::unix::fs::symlink};
 
     fn needs(version: &str) -> Vec<Needed> {
         let from = "https://acme.dev";
@@ -98,16 +95,8 @@ mod tests {
     async fn whats_there_has_to_be_new_enough_and_brings_its_own_folder() {
         let all = meh_testing::Folder::new();
         let [bin, own] = ["bin", "toy-5.2.6"].map(|name| all.join(name));
-        for folder in [&bin, &own] {
-            fs::create_dir(folder).unwrap();
-        }
-        for (program, says) in [
-            (own.join("toy"), "Toy 5.2.6 LTS"),
-            (bin.join("wheel-of-a-toy"), ""),
-        ] {
-            fs::write(&program, format!("#!/bin/sh\necho '{says}'\n")).unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        meh_testing::pretend(&own, "toy", "echo 'Toy 5.2.6 LTS'");
+        meh_testing::pretend(&bin, "wheel-of-a-toy", "echo");
         symlink(own.join("toy"), bin.join("toy")).unwrap();
         let path = bin.display().to_string();
         let lacking = async |version: &str| {

@@ -4,7 +4,7 @@ use crate::{
     repository::fixture::{Repo, commit, give_identity},
 };
 use meh_testing::Folder;
-use std::{fs, os::unix::fs::PermissionsExt as _};
+use std::fs;
 
 pub(crate) struct Project {
     pub repo: Repo,
@@ -351,9 +351,8 @@ fn a_link_to_the_worktree_itself_doesnt_make_git_go_round_forever() {
     let asked = Folder::new();
     let hook = asked.join("hook");
     let times = asked.join("times");
-    let script = format!("#!/bin/sh\necho once >> {}\nexit 1\n", times.display());
-    fs::write(&hook, script).unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let script = format!("echo once >> {}\nexit 1", times.display());
+    meh_testing::pretend(&asked, "hook", &script);
     let monitor = format!("config core.fsmonitor {}", hook.display());
     run(&thread.tree.path, &monitor);
 

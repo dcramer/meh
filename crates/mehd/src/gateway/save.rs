@@ -846,7 +846,7 @@ mod tests {
     use crate::gateway::{
         Gateway, GatewayError,
         base::secrets::{Given, SecretId},
-        bench::{self, Adds, Bench},
+        bench::{self, Adds, Bench, Worker},
         shared::access::Moving,
         together::{removal, reports},
     };
@@ -859,8 +859,6 @@ mod tests {
             profiles::RemoveProfile,
             settings::{Change, Grouped},
         },
-        keys::DeviceKey,
-        pairing::{DeviceKind, Introduction},
         shared::{Connector, McpServer, UsedIn},
     };
     use meh_proto::{
@@ -901,18 +899,7 @@ mod tests {
     impl Office {
         fn new() -> Self {
             let bench = Bench::new();
-            let workers = [2, 3].map(|at| {
-                let id = DeviceId::made_at(at);
-                let device = Introduction {
-                    id,
-                    key: DeviceKey::generate().public(),
-                    name: format!("gpu-0{at}"),
-                    kind: DeviceKind::Computer,
-                };
-                bench.gateway.set(Adds::Device { device }).unwrap();
-                bench.gateway.link(id);
-                id
-            });
+            let workers = [2, 3].map(|at| Worker::joins(&bench.gateway, at).id);
             let profiles = ["dana@acme.dev", "kim@acme.dev"].map(|email| {
                 let id = ProfileId::made_at(1);
                 let account = Account::Subscription {

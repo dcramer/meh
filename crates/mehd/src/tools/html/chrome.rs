@@ -491,10 +491,7 @@ mod tests {
     async fn a_browser_that_stops_says_why() {
         let folder = meh_testing::Folder::new();
         let program = folder.join("chrome");
-        let script = "#!/bin/sh\necho 'no room to draw' >&2\n";
-        std::fs::write(&program, script).unwrap();
-        let can_run = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(&program, can_run).unwrap();
+        meh_testing::pretend(&folder, "chrome", "echo 'no room to draw' >&2");
         let page = Page {
             html: "<p>Hi".to_owned(),
             width: 700,

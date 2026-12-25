@@ -278,17 +278,14 @@ mod tests {
 
     #[test]
     fn listing_runs_nothing_of_the_repositorys() {
-        use std::os::unix::fs::PermissionsExt;
         let repo = Repo::new();
         let own = repo.repo();
         create_dir_all(own.join(".agents")).unwrap();
         commit(&own, ".agents/note.md");
         let ran = repo.dir.join("ran");
-        let program = own.join(".git/hooks/post-index-change");
-        create_dir_all(program.parent().unwrap()).unwrap();
-        write(&program, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
-        let may_run = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&program, may_run).unwrap();
+        let (hooks, name) = (own.join(".git/hooks"), "post-index-change");
+        meh_testing::pretend(&hooks, name, &format!("touch '{}'", ran.display()));
+        let program = hooks.join(name);
         git(
             &own,
             ["config", "core.fsmonitor", program.to_str().unwrap()],

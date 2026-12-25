@@ -602,9 +602,7 @@ mod tests {
         state.extensions_used_in.extend([turned_on("own:git")]);
         is(&state, &["acme", "git"], &[]);
         for name in ["acme", "git"] {
-            let theirs = folder.join(name);
-            fs::write(&theirs, "").unwrap();
-            fs::set_permissions(&theirs, fs::Permissions::from_mode(0o755)).unwrap();
+            meh_testing::pretend(&folder, name, "");
         }
         is(&state, &[], &["acme", "git"]);
         for id in ["acme", "own:git"] {

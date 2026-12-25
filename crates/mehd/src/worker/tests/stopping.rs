@@ -1,7 +1,7 @@
 use super::*;
 use WaitsForYou::YouStoppedIt;
 use meh_proto::thread::{Does, OnItsDevice, Status};
-use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+use std::os::unix::process::CommandExt;
 
 struct Checkout {
     goes_on: PathBuf,
@@ -11,15 +11,12 @@ struct Checkout {
 impl Checkout {
     fn waits_in(bench: &Bench) -> Self {
         let [goes_on, began] = ["goes-on", "began"].map(|name| bench.dir.join(name));
-        let hook = bench.dir.join("repo/.git/hooks/post-checkout");
-        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         let script = format!(
-            "#!/bin/sh\ntouch {}\nwhile [ ! -e {} ]; do sleep 0.02; done\n",
+            "touch {}\nwhile [ ! -e {} ]; do sleep 0.02; done",
             began.display(),
             goes_on.display()
         );
-        std::fs::write(&hook, script).unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        meh_testing::pretend(&bench.dir.join("repo/.git/hooks"), "post-checkout", &script);
         Self { goes_on, began }
     }
 
