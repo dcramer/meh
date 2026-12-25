@@ -5823,7 +5823,6 @@ dependencies = [
  "meh-testing",
  "mehd",
  "rand 0.10.5",
- "regex",
  "rusqlite",
  "serde",
  "serde_json",
