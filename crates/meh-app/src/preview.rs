@@ -1,4 +1,4 @@
-use crate::{fence, page::origin, panel::Region, shell::Shell, ui, web::Web};
+use crate::{fence, panel::Region, shell::Shell, ui, web::Web};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
@@ -20,10 +20,11 @@ use std::{
 };
 use wry::{
     PageLoadEvent, RequestAsyncResponder,
-    http::{HeaderMap, Response},
+    http::{HeaderMap, Response, Uri},
 };
 
 const SCHEME: &str = "meh-preview";
+const BY_HTTP: bool = cfg!(windows);
 
 type Loading = Arc<Mutex<Option<Opening>>>;
 
@@ -195,28 +196,36 @@ fn inside(url: &str) -> String {
     let rest = url.trim_start_matches("http://");
     let path = &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..];
     let slash = if path.starts_with('/') { "" } else { "/" };
-    if cfg!(any(windows, target_os = "android")) {
-        format!("{}/{port}{slash}{path}", origin(SCHEME, ""))
+    format!("{}{slash}{path}", page_origin(port, BY_HTTP))
+}
+
+fn page_origin(port: u16, by_http: bool) -> String {
+    if by_http {
+        format!("http://{SCHEME}.{port}.localhost")
     } else {
-        format!("{SCHEME}://{port}{slash}{path}")
+        format!("{SCHEME}://{port}")
     }
 }
 
 fn is_page(url: &str, port: Option<u16>, only_leads_out: bool) -> bool {
+    let web = ["http://", "https://"].map(|web| url.strip_prefix(web));
+    let host = web.into_iter().flatten().next();
+    let host = host.and_then(|rest| rest.split(['/', '?', '#', ':']).next());
     let is_mehs = |scheme: &str| {
-        let on_windows = |web: &str| url.starts_with(&format!("{web}://{scheme}.localhost"));
-        url.starts_with(&format!("{scheme}:")) || on_windows("http") || on_windows("https")
+        let on_windows =
+            |host: &str| host.ends_with(".localhost") && host.starts_with(&format!("{scheme}."));
+        url.starts_with(&format!("{scheme}:")) || host.is_some_and(on_windows)
     };
     if is_mehs(SCHEME) {
         return port.is_some();
     }
-    let is_web = url.starts_with("http://") || url.starts_with("https://");
     let is_too_near = only_leads_out && leads_near(url);
-    url == "about:blank" || (is_web && !is_too_near && !is_mehs("meh") && !is_mehs("meh-app"))
+    url == "about:blank"
+        || (host.is_some() && !is_too_near && !is_mehs("meh") && !is_mehs("meh-app"))
 }
 
 fn comes_from_elsewhere(headers: &HeaderMap, port: u16) -> bool {
-    let own = origin(SCHEME, &port.to_string());
+    let own = page_origin(port, BY_HTTP);
     let is_own = |from: &str| {
         let rest = from.strip_prefix(&own);
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -224,6 +233,11 @@ fn comes_from_elsewhere(headers: &HeaderMap, port: u16) -> bool {
     let said = ["origin", "referer"].map(|name| headers.get(name));
     let mut said = said.into_iter().flatten().filter(|from| *from != "null");
     said.any(|from| !from.to_str().is_ok_and(is_own))
+}
+
+fn port_of(uri: &Uri) -> Option<u16> {
+    let host = uri.host()?;
+    host.strip_suffix(".localhost").unwrap_or(host).parse().ok()
 }
 
 fn serve(
@@ -245,19 +259,8 @@ fn serve(
                 .unwrap_or_default()
         };
         let uri = request.uri().clone();
-        let whole = uri.path_and_query().map_or("/", |path| path.as_str());
-        let host_is_port = uri.host().and_then(|host| host.parse::<u16>().ok());
-        let (port, path) = match host_is_port {
-            Some(port) => (Some(port), whole.to_owned()),
-            None => {
-                let (port, rest) = whole
-                    .trim_start_matches('/')
-                    .split_once('/')
-                    .unwrap_or_default();
-                (port.parse().ok(), format!("/{rest}"))
-            }
-        };
-        let Some(port) = port else {
+        let path = uri.path_and_query().map_or("/", |path| path.as_str());
+        let Some(port) = port_of(&uri) else {
             return responder.respond(say(404, "Nothing to show here.".into()));
         };
         if comes_from_elsewhere(request.headers(), own) {
@@ -279,7 +282,7 @@ fn serve(
         let fetch = Fetch {
             port,
             method,
-            path,
+            path: path.to_owned(),
             headers,
             body: Bytes(request.into_body()),
         };
@@ -315,20 +318,29 @@ mod tests {
 
     #[test]
     fn local_pages_come_through_the_gateway_and_others_do_not() {
-        if !cfg!(windows) {
-            assert_eq!(
-                inside("http://localhost:5173/a?b"),
-                "meh-preview://5173/a?b"
-            );
-            assert_eq!(inside("http://localhost:5173"), "meh-preview://5173/");
-            assert_eq!(inside("http://localhost/"), "meh-preview://80/");
-            assert_eq!(inside("http://[::1]:80?a"), "meh-preview://80/?a");
+        let at = |port| page_origin(port, BY_HTTP);
+        for (url, port, path) in [
+            ("http://localhost:5173/a?b", 5173, "/a?b"),
+            ("http://localhost:5173", 5173, "/"),
+            ("http://localhost/", 80, "/"),
+            ("http://[::1]:80?a", 80, "/?a"),
+        ] {
+            assert_eq!(inside(url), format!("{}{path}", at(port)));
         }
         assert_eq!(inside("https://example.com/"), "https://example.com/");
         assert_eq!(
             inside("http://localhost.evil.dev/"),
             "http://localhost.evil.dev/"
         );
+    }
+
+    #[test]
+    fn a_path_from_the_root_stays_on_its_port() {
+        for by_http in [false, true] {
+            let asked = format!("{}/2024/main.js", page_origin(5173, by_http));
+            let asked = asked.replace("http://meh-preview.", "meh-preview://");
+            assert_eq!(port_of(&asked.parse().unwrap()), Some(5173), "{asked}");
+        }
     }
 
     #[test]
@@ -363,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_website_cannot_reach_the_ports_of_a_device() {
-        for url in ["meh-preview://5173/", "http://meh-preview.localhost/5173/"] {
+        for url in ["meh-preview://5173/", "http://meh-preview.5173.localhost/"] {
             assert!(
                 is_page(url, Some(5173), false) && !is_page(url, None, false),
                 "{url}"
