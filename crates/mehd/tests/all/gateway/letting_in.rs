@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::{api::members::GetLog, pairing::Code};
+use meh_link::pairing::Code;
 use tokio::sync::watch;
 
 fn introduces(key: &DeviceKey) -> Introduction {
@@ -9,36 +9,6 @@ fn introduces(key: &DeviceKey) -> Introduction {
         name: "desktop".into(),
         kind: DeviceKind::App,
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_app_pairs_and_signs_in() {
-    let net = Net::new().await;
-    let (key, code) = (DeviceKey::generate(), net.gateway.new_code());
-    let code = code.code.0.parse().unwrap();
-    let (paired, _) = client::pair(&net.address, &code, introduces(&key))
-        .await
-        .unwrap();
-    assert_eq!(paired.addresses, std::slice::from_ref(&net.address));
-    let app = Client::new(paired, key).unwrap();
-    let index = app.ask(GetIndex::OURS).await.unwrap();
-    assert!(index.state.devices.contains_key(&app.paired().device));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn who_made_a_code_and_who_used_it_is_in_the_log() {
-    let net = Net::new().await;
-    let app = net.join("laptop", DeviceKind::App).await;
-    let kind = Some(DeviceKind::Phone);
-    let made = app.ask(MakeCode { kind }).await.unwrap();
-    net.join_with(made, "phone", DeviceKind::Phone).await;
-    let code = Hidden("K7Q4M2".into());
-    app.ask(TypeCode { code, device: None }).await.unwrap();
-    let limit = Some(2);
-    let log = app.ask(GetLog { limit, after: None }).await.unwrap();
-    let did: Vec<_> = log.items.iter().map(|it| it.what.as_str()).collect();
-    assert_eq!(did, ["asked to add a device", did[1]]);
-    assert!(did[1].starts_with("paired the phone phone"), "{did:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

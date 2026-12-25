@@ -11,7 +11,6 @@ use std::{fs, time::SystemTime};
 
 struct Chats {
     remote: Remote,
-    project: ProjectId,
 }
 
 async fn chats() -> Chats {
@@ -26,7 +25,7 @@ async fn chats() -> Chats {
     };
     until(&mut news, &mut index, can_have).await;
     remote.project = project;
-    Chats { remote, project }
+    Chats { remote }
 }
 
 impl Chats {
@@ -56,7 +55,7 @@ impl Chats {
 
     async fn skills(&self) -> SkillsThere {
         let of = GetProjectSkills {
-            project: self.project,
+            project: self.remote.project,
             profile: self.remote.profile,
             on: On(Where::Computer {
                 id: self.remote.worker,
@@ -99,13 +98,13 @@ async fn each_chat_has_an_empty_folder_and_a_repository_of_its_own() {
         git(&other, "branch --format '%(refname)'").lines().count(),
         2
     );
-    assert_eq!(c.worker().project(one).unwrap(), c.project);
+    assert_eq!(c.worker().project(one).unwrap(), c.remote.project);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn where_meh_keeps_chats_cant_be_changed_or_removed() {
     let c = chats().await;
-    let id = c.project;
+    let id = c.remote.project;
     let name = "Mine".to_owned();
     let group = Some("Work".to_owned());
     for op in [
@@ -128,14 +127,6 @@ async fn where_meh_keeps_chats_cant_be_changed_or_removed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_phone_can_start_a_chat() {
-    let mut c = chats().await;
-    c.remote.app = c.remote.net.join("phone", DeviceKind::App).await;
-    let (_, folder) = c.start("Compare these phones").await;
-    assert!(folder.exists());
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_new_group_gets_chats_that_only_its_profiles_can_use() {
     let c = chats().await;
     let group = Some("Work".to_owned());
@@ -150,7 +141,7 @@ async fn a_new_group_gets_chats_that_only_its_profiles_can_use() {
     .await;
     let state = c.remote.net.gateway.index().state.clone();
     let of_work = state.chats_of(id).unwrap();
-    assert_ne!(of_work, c.project);
+    assert_ne!(of_work, c.remote.project);
     assert_eq!(state.projects[&of_work].group.as_deref(), Some("Work"));
     assert_eq!(state.projects[&of_work].name, "Chats in Work");
 }

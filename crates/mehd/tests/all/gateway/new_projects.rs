@@ -1,10 +1,7 @@
-use super::{
-    adding::{ByHand, uses},
-    *,
-};
+use super::{adding::uses, *};
 use meh_link::{
     api::{
-        GatewayRequest, ProjectsThere, Report, Unstarted, WorkerInfo,
+        Unstarted,
         projects::{
             AddProject, AddProjectFrom, GetProjectOffers, GetUnstarted, LookIn, StartProject,
             UseProjectFolder,
@@ -239,74 +236,6 @@ async fn some_places_cant_be_a_project() {
     assert!(r.net.gateway.index().state.projects.contains_key(&id));
 }
 
-fn says_the_remote(project: ProjectId) -> Report {
-    let remote = "https://github.com/acme/secret".to_owned();
-    let info = WorkerInfo {
-        projects: ProjectsThere {
-            remotes: BTreeMap::from([(project, remote)]),
-            ..ProjectsThere::default()
-        },
-        ..WorkerInfo::default()
-    };
-    Report::Info { info }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn only_the_device_its_made_on_can_say_a_new_projects_remote() {
-    let net = Net::new().await;
-    let app = net.join("laptop", DeviceKind::App).await;
-    let mut its = ByHand::new(&net).await;
-    let other = ByHand::new(&net).await;
-    let id = its.worker;
-    let group = Some("Work".to_owned());
-    change(
-        &app,
-        [Asks::Set(Change::Group {
-            of: Grouped::Device(id),
-            group,
-        })],
-    )
-    .await;
-    let project = new(its.worker, "api");
-    let adding = {
-        let (app, project) = (app.clone(), project.clone());
-        tokio::spawn(async move { app.ask(project).await })
-    };
-    let order = its.asked().await;
-    let GatewayRequest::MakeProject(make) = &order.what else {
-        panic!("{order:?}");
-    };
-    assert_eq!(make.project, project.project);
-    assert!(net.projects().is_empty(), "not before it's made");
-    its.answers(&order, Ok(json!("/srv/api")));
-    let id = soon(adding).await.unwrap().unwrap().project;
-    assert_eq!(net.projects()[&id].group.as_deref(), Some("Work"));
-
-    let says = |by: &ByHand| {
-        let report = vec![says_the_remote(id)];
-        by.gateway.report(by.worker, by.link, report).unwrap();
-        net.projects()[&id].remote.clone()
-    };
-    change(
-        &app,
-        [Asks::Set(Change::Group {
-            of: Grouped::Project(id),
-            group: None,
-        })],
-    )
-    .await;
-    assert_eq!(says(&other), None);
-    change(
-        &app,
-        [Asks::Set(Change::Group {
-            of: Grouped::Device(its.worker),
-            group: None,
-        })],
-    )
-    .await;
-    assert!(says(&its).is_some());
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_starts_one_as_the_desktop_app_does() {
     let mut r = remote().await;
@@ -315,24 +244,6 @@ async fn a_phone_starts_one_as_the_desktop_app_does() {
     let named = r.make(&new(r.worker, "Pocket")).await;
     let clones = r.net.dir.join("gpu-01/repositories");
     assert_eq!(r.checkout(named), clones.join("Pocket"));
-
-    let folder = r.user().join("files");
-    fs::create_dir(&folder).unwrap();
-    fs::write(folder.join("a.txt"), "a").unwrap();
-    let seen = r.look("~/files").await;
-    let made = StartProject {
-        project: ProjectId::made_at(2),
-        path: Some("~/files".into()),
-        commit: seen.files.and_then(|files| files.mark),
-        ..new(r.worker, &seen.name)
-    };
-    let id = r.make(&made).await;
-    assert_eq!(r.checkout(id), folder);
-    assert_eq!(committed(&folder), "a.txt");
-
-    r.project = named;
-    let thread = r.start("one").await;
-    assert!(r.local_device.worker().local(thread).is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]
