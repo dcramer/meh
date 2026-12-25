@@ -69,12 +69,11 @@ export class Session {
     this.#pi.on('error', (error) => gone.reject(error));
     this.#pi.on('exit', () => {
       rmSync(this.#settings, { recursive: true, force: true });
-      gone.reject(new Error('Pi stopped'));
       process.exit(1);
     });
     await Promise.race([this.#ask('get_state'), gone.promise]);
     await this.#choose(choice);
-    this.#rests(true);
+    this.#rests();
     return { session: id, can: CAN };
   }
 
@@ -110,12 +109,6 @@ export class Session {
     await this.#ask('abort');
     return {};
   }
-
-  stop_task() {
-    throw new Refused(-1, 'Pi runs nothing in the background');
-  }
-
-  answer() {}
 
   close() {
     this.#pi?.stdin.end();
@@ -172,8 +165,8 @@ export class Session {
     this.#say('dropped', { message });
   }
 
-  #rests(can) {
-    this.#say('rests', { can, may_begin: false });
+  #rests() {
+    this.#say('rests', { can: true, may_begin: false });
   }
 
   #begins() {
@@ -187,7 +180,7 @@ export class Session {
     if (!this.#inTurn) return;
     this.#inTurn = false;
     this.#say('turn_ended', how);
-    this.#rests(true);
+    this.#rests();
   }
 
   #minds(work) {

@@ -6,7 +6,7 @@ import { Session } from './session.mjs';
 const NO_METHOD = -32601;
 const INTERNAL = -32603;
 const FOR = {
-  session: { it: Session, answers: ['start', 'say', 'steer', 'give_back', 'stop', 'stop_task', 'answer'] },
+  session: { it: Session, answers: ['start', 'say', 'steer', 'give_back', 'stop'] },
   probe: { it: Probe, answers: ['open', 'models', 'ask', 'what_it_heard', 'files'] },
 };
 

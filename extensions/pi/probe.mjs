@@ -41,8 +41,18 @@ export class Probe {
 
   async ask({ text, choice }) {
     const thinks = choice.effort ? ['--thinking', choice.effort] : [];
-    const said = await this.#pi(['--print', ...PLAIN, '--model', `meh/${choice.model}`, ...thinks], { cwd: tmpdir(), input: text });
-    return { text: said.trim() };
+    const { program, provider } = this.#at;
+    const settings = settingsFor(`probe-${randomUUID()}`, this.#at);
+    const args = ['--agent-dir', settings, '--print', ...PLAIN, '--model', `meh/${choice.model}`, ...thinks];
+    try {
+      const running = runs(program, args, { cwd: tmpdir(), env: environmentFor(provider), maxBuffer: LARGEST });
+      running.child.stdin.end(text);
+      return { text: (await running).stdout.trim() };
+    } catch (error) {
+      throw new Error(error.stderr?.trim().split('\n').at(-1) || error.message);
+    } finally {
+      rmSync(settings, { recursive: true, force: true });
+    }
   }
 
   what_it_heard({ session, messages }) {
@@ -62,19 +72,5 @@ export class Probe {
 
   close() {
     process.exit(0);
-  }
-
-  async #pi(args, { cwd, input }) {
-    const { program, provider } = this.#at;
-    const settings = settingsFor(`probe-${randomUUID()}`, this.#at);
-    try {
-      const running = runs(program, ['--agent-dir', settings, ...args], { cwd, env: environmentFor(provider), maxBuffer: LARGEST });
-      running.child.stdin.end(input);
-      return (await running).stdout;
-    } catch (error) {
-      throw new Error(error.stderr?.trim().split('\n').at(-1) || error.message);
-    } finally {
-      rmSync(settings, { recursive: true, force: true });
-    }
   }
 }

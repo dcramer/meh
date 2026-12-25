@@ -6,7 +6,7 @@ const PROVIDER_FILE = 'MEH_PROVIDER';
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 16_384;
-const APIS = { messages: 'anthropic-messages', responses: 'openai-responses', gemini: 'google-generative-ai', chat_completions: 'openai-completions', pi_messages: 'pi-messages' };
+const APIS = { messages: 'anthropic-messages', responses: 'openai-responses', chat_completions: 'openai-completions', pi_messages: 'pi-messages' };
 export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export const providerIdOf = (provider) => provider?.id || 'meh';

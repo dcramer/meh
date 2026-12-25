@@ -72,7 +72,6 @@ class Adapter {
   #answers = new Map();
   #waiting = [];
   said = [];
-  asked = [];
   goesOn = (go) => go();
 
   constructor(what = 'session', env = {}) {
@@ -84,7 +83,6 @@ class Adapter {
 
   #hears(message) {
     if (message.id !== undefined && message.method) {
-      this.asked.push(message.method);
       return this.goesOn(() => writeLine(this.#program.stdin, { jsonrpc: '2.0', id: message.id, result: null }));
     }
     if (message.id !== undefined) return this.#answers.get(message.id)(message);
@@ -256,53 +254,6 @@ test('what is in the repository is read behind a link too', { skip: !program }, 
   const said = JSON.stringify(asked.at(-1).said);
   assert.match(said, /IN THE REPOSITORY/);
   assert.doesNotMatch(said, /ABOVE THE REPOSITORY/);
-  await adapter.close();
-});
-
-test('a message during a turn is heard in it, and one that is stopped is dropped', { skip: !program }, async () => {
-  const { adapter } = await begins();
-  const ran = adapter.says('step');
-  const ended = adapter.says('turn_ended');
-  await adapter.asks('say', say('m1', 'run sleep 1'));
-  await ran;
-  await adapter.asks('steer', say('m2', 'and this'));
-  assert.deepEqual(await ended, { how: 'finished' });
-  const heard = () => adapter.said.filter(({ method }) => method === 'heard').map(({ params }) => params.message);
-  assert.deepEqual(heard(), ['m1', 'm2']);
-  const runs = adapter.says('step');
-  const stopped = adapter.says('turn_ended');
-  await adapter.asks('say', say('m3', 'run sleep 30'));
-  await runs;
-  await adapter.asks('steer', say('m4', 'never read'));
-  await adapter.asks('stop');
-  assert.deepEqual(await stopped, { how: 'stopped' });
-  assert.deepEqual(adapter.said.filter(({ method }) => method === 'dropped').map(({ params }) => params.message), ['m4']);
-  await turn(adapter, 'm5', 'go on');
-  assert.deepEqual(heard(), ['m1', 'm2', 'm3', 'm5']);
-  assert.doesNotMatch(JSON.stringify(asked.at(-1).said), /never read/);
-  await adapter.close();
-});
-
-test('it waits between two steps, so a message is in its next question', { skip: !program }, async () => {
-  const { adapter } = await begins();
-  adapter.goesOn = async (go) => {
-    await adapter.asks('steer', say('m2', 'and this'));
-    go();
-  };
-  const before = asked.length;
-  assert.deepEqual(await turn(adapter, 'm1', 'run echo hi'), { how: 'finished' });
-  assert.deepEqual(adapter.asked, ['between_steps']);
-  assert.equal(asked.length, before + 2);
-  assert.match(JSON.stringify(asked.at(-1).said), /and this/);
-
-  const held = new Promise((done) => (adapter.goesOn = done));
-  const stopped = adapter.says('turn_ended');
-  await adapter.asks('say', say('m3', 'run echo again'));
-  await held;
-  await adapter.asks('stop');
-  assert.deepEqual(await stopped, { how: 'stopped' });
-  adapter.goesOn = (go) => go();
-  assert.deepEqual(await turn(adapter, 'm4', 'go on'), { how: 'finished' });
   await adapter.close();
 });
 

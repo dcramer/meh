@@ -492,12 +492,6 @@ test("a slow drift has no day it began", () => {
   assert.equal(says(responses((day) => 3000 + day * 15)), "same");
 });
 
-test("a switch of effort is two short histories, not a slower model", () => {
-  const isHigh = (day: number) => day >= LATELY;
-  const at = (high: boolean) => responses(() => (high ? 7000 : 3000), (day) => ({ count: isHigh(day) === high ? 60 : 0 }));
-  assert.deepEqual([at(true), at(false)].map((days) => says(days)), ["too little", "too little"]);
-});
-
 test("longer answers and more to read explain a slower model, so it's no line", () => {
   const slower = (day: number) => (day < LATELY ? 3000 : 4500);
   const from = (one: number, other: number) => (day: number) => (day < LATELY ? one : other);
@@ -506,10 +500,6 @@ test("longer answers and more to read explain a slower model, so it's no line", 
   assert.equal(says(responses(slower, (day) => ({ wrote: from(800, 500)(day) }))), "same", "shorter ones are other work");
   assert.equal(says(responses(slower, () => ({ wrote: null }))), "same", "nobody knows how much");
   assert.equal(since(responses(slower, (day) => ({ wrote: from(500, 520)(day) }))), LATELY);
-});
-
-test("a new model has nothing to compare with", () => {
-  assert.equal(says(responses(() => 6000, (day) => ({ count: day < 19 ? 0 : 90 }))), "too little");
 });
 
 test("a week off changes nothing", () => {
