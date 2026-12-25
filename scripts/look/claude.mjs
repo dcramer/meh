@@ -377,7 +377,7 @@ async function turn(run, words, handover) {
     }
     if (what === 'panel') {
       const here = folders.get(run);
-      const which = ['leftovers', 'progress'].find((name) => words.toLowerCase().includes(name)) ?? 'coverage';
+      const which = ['leftovers', 'progress', 'hours'].find((name) => words.toLowerCase().includes(name)) ?? 'coverage';
       const told = async () => {
         const { content, isError } = await tool('extension_try', { folder: `panels/${which}` });
         return `${isError ? 'It said this is wrong' : 'It said'}:\n\n\`\`\`\n${content.map(({ text }) => text).join('\n')}\n\`\`\``;

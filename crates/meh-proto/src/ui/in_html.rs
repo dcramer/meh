@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 pub const LONGEST_MESSAGE: usize = 64 * 1024;
 pub const LARGEST_KEPT: usize = 4 * 1024;
 pub const MOST_CALLS: usize = 16;
+pub const NO_ACTIONS: &str = "Only a thread's panel has actions";
+pub const NOT_OURS: &str = "This page wasn't given that thread";
+pub const NO_THREADS: &str = "This page wasn't given any threads";
 
 fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(from).map(Some)

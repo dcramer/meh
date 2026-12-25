@@ -15,7 +15,7 @@ use crate::{
     names::{self, Named},
     new_thread, now_ms,
     outpost::{
-        On, Opened, Outpost,
+        Heard, On, Opened, Outpost,
         parcels::{Found, Sending, links},
     },
     panels::reading,
@@ -651,17 +651,6 @@ impl Tools {
                 Ok(Box::pin(loads).await?)
             }
             "skill_list" => Ok(Proxy::list_skills(outpost, thread, &arguments)?),
-            "extension_try" => {
-                if replayed {
-                    return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
-                }
-                let folder = arguments["folder"].as_str().ok_or("folder is missing")?;
-                let reply = outpost.try_extension(thread, folder).await?;
-                if let Some(saved) = saved_call(call_id, &reply) {
-                    let _ = worker.save_tool_call(thread, saved).await;
-                }
-                Ok(reply)
-            }
             "pr_open" if worker.is_chat(thread) => Err(Problem::refused(
                 "a chat has no repository to open a pull request in",
             )),
@@ -705,6 +694,21 @@ impl Tools {
         }
     }
 
+    async fn tries_extension(
+        &self,
+        thread: ThreadId,
+        replayed: bool,
+        arguments: &Value,
+    ) -> problem::Result<Vec<Value>> {
+        if replayed {
+            return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
+        }
+        let folder = arguments["folder"].as_str().ok_or("folder is missing")?;
+        let Heard { text, pictures } = self.outpost()?.try_extension(thread, folder).await?;
+        let pictures = pictures.iter().map(|its| in_picture("image/png", its));
+        Ok([in_text(&text)].into_iter().chain(pictures).collect())
+    }
+
     async fn run_traced(
         &self,
         thread: ThreadId,
@@ -722,6 +726,17 @@ impl Tools {
             }
             if name == "html_check" {
                 return html::check(self.outpost()?, thread, read(arguments)?).await;
+            }
+            if name == "extension_try" {
+                let tried = self.tries_extension(thread, replayed, &arguments).await?;
+                if let Some(call_id) = call_id {
+                    let saved = SavedToolCall {
+                        id: call_id.to_owned(),
+                        answer: json!({"content": tried, "isError": false}),
+                    };
+                    let _ = self.outpost()?.worker().save_tool_call(thread, saved).await;
+                }
+                return Ok(tried);
             }
             let run = self.run_with_call(thread, call_id, replayed, name, arguments);
             Ok(vec![in_text(&run.await?)])

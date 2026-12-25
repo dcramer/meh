@@ -90,6 +90,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{Notify, watch};
+pub use trying::Heard;
 use trying::Trials;
 pub use waits::On;
 

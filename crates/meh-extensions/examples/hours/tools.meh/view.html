@@ -1,0 +1,14 @@
+<style>
+  body { max-width: 720px; padding: 16px; }
+  header { display: flex; gap: 8px; margin-bottom: 16px; }
+  button { padding: 6px 12px; border: 0; border-radius: 8px; background: var(--meh-raised); color: inherit; font: inherit; }
+  button[aria-pressed="true"] { background: var(--meh-raised-more); }
+  #open { margin-left: auto; }
+  #hours { display: grid; grid-template-columns: 36px repeat(24, 1fr); gap: 2px; align-items: center; }
+  #hours span { color: var(--meh-quiet); font-size: 12px; }
+  #hours button { height: 26px; padding: 0; border-radius: 4px; background: color-mix(in srgb, var(--meh-raised), var(--meh-blue) calc(var(--busy) * 100%)); }
+  #says { color: var(--meh-quiet); }
+</style>
+<header></header>
+<div id="hours"></div>
+<p id="says" role="status">Tap an hour</p>

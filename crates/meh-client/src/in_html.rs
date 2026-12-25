@@ -19,7 +19,9 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
-    ui::in_html::{Leads, MOST_CALLS, Theme, ViewHears, ViewSays},
+    ui::in_html::{
+        Leads, MOST_CALLS, NO_ACTIONS, NO_THREADS, NOT_OURS, Theme, ViewHears, ViewSays,
+    },
 };
 use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
@@ -32,9 +34,6 @@ use std::{
 pub const CONTINUE: &str = "Continue";
 const MOST_KEPT: usize = 64;
 const COMES_BACK: u8 = 1;
-const NO_ACTIONS: &str = "Only a thread's panel has actions";
-const NOT_OURS: &str = "This page wasn't given that thread";
-const NO_THREADS: &str = "This page wasn't given any threads";
 const NO_THREAD: &str = "There's no such thread";
 const NO_LINK: &str = "That isn't an address meh opens";
 const TOO_MANY: &str = "It already waits for too much";
@@ -162,6 +161,11 @@ pub enum FrameSays {
         #[cfg_attr(test, ts(type = "number"))]
         number: u64,
     },
+}
+
+pub fn acts(message: &Value) -> bool {
+    let said = message["said"].as_str().map(ViewSays::read);
+    matches!(said, Some(Ok(ViewSays::Act { .. })))
 }
 
 static KEPT: Mutex<Vec<(Key, Value)>> = Mutex::new(vec![]);

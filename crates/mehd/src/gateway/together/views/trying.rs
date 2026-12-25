@@ -16,7 +16,7 @@ use crate::gateway::{
     },
 };
 use crate::log_error;
-use meh_extensions::{Extension, Glance, LONGEST_OF_ALL, checks};
+use meh_extensions::{Checked, Extension, Glance, LONGEST_OF_ALL, checks};
 use meh_link::api::{
     extensions::shown::Another,
     threads::StopTrial,
@@ -233,15 +233,25 @@ impl Beside {
     }
 
     fn report(&self) -> Vec<Reported> {
-        let says = |drew: Value| shortened(&drew.to_string(), MOST_DRAWN);
+        let says = |drew: &Drawn, around: &dyn Fn(Value) -> Value| {
+            let words = match drew {
+                Drawn::Html(its) => its.text.clone(),
+                view => around(json!(view)).to_string(),
+            };
+            shortened(&words, MOST_DRAWN)
+        };
         let panel = self.panel.as_ref();
-        let panel =
-            panel.map(|its| says(json!({"overview": self.glance, "panel": to_an_agent(its)})));
+        let panel = panel.map(|its| {
+            let overview = self.glance.as_ref().filter(|_| its.html().is_some());
+            let overview = overview.map(|its| format!("Its overview: {}\n", json!(its)));
+            let drew = says(its, &|drew| json!({"overview": self.glance, "panel": drew}));
+            format!("{}{drew}", overview.unwrap_or_default())
+        });
         let panel = self
             .has_a_panel
             .then_some(("Its panel, in this thread", panel));
         let page = self.page.as_ref().map(|page| {
-            let page = page.as_ref().map(|its| says(to_an_agent(its)));
+            let page = page.as_ref().map(|its| says(its, &|drew| drew));
             ("Its page, for this project", page)
         });
         let all = panel.into_iter().chain(page);
@@ -403,7 +413,7 @@ pub async fn tries_extension(
         mut report,
         ..
     } = beside?;
-    report.extend(alone);
+    report.extend(alone.report);
     let (drew, problem) = match drew {
         Ok(drew) => (Some(drew), None),
         Err(why) => (None, Some(why)),
@@ -414,6 +424,7 @@ pub async fn tries_extension(
         drew,
         report,
         has_checks: true,
+        pages: alone.pages,
     })
 }
 
@@ -435,11 +446,11 @@ async fn reads_its_tests(
     })
 }
 
-async fn runs_alone(package: Option<Package>, test: Said<Option<String>>) -> Vec<Reported> {
+async fn runs_alone(package: Option<Package>, test: Said<Option<String>>) -> Checked {
     let Some(package) = package else {
-        return vec![];
+        return Checked::default();
     };
-    let busy = |why: &str| vec![Reported::found("Its tests", Err(why.to_owned()))];
+    let busy = |why: &str| vec![Reported::found("Its tests", Err(why.to_owned()))].into();
     let Ok(Ok(turn)) = timeout(*LONGEST_OF_ALL * MOST_BEFORE_IT, ONE_AT_A_TIME.acquire()).await
     else {
         return busy("The gateway was busy with others. Try again.");

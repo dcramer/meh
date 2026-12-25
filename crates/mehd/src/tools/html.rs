@@ -1,4 +1,5 @@
 pub mod chrome;
+mod sampled;
 
 use super::{in_picture, in_text};
 use crate::{
@@ -10,6 +11,7 @@ use meh_proto::{
     content::{Block, Data, Looks},
     id::ThreadId,
 };
+pub use sampled::{Pictured, pictures};
 use serde::Deserialize;
 use serde_json::Value;
 

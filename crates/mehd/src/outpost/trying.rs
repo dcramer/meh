@@ -5,6 +5,7 @@ use crate::{
     mcp_servers::{self, ServerConfig},
     panels::extension::not_from_the_gateway,
     problem::{self, Problem},
+    tools::html::{self, Pictured},
     words::say,
     worker::WorkerError,
 };
@@ -59,6 +60,7 @@ const HOW: &str = r##"- `tools.meh/meh.d.ts` has everything it can use: read it 
 - Only a panel and settings have `actions`. A panel's can send, start or save something, once somebody clicks. A page only shows things: what they open or pick draws it again with that as `at`.
 - `ui.pick` without `does` draws it again with the choice's `value` as `at`. With `does`, the action gets the whole choice, or nothing for `none`. `ui.button(label, does, { ask })` asks for text first, and the action gets `{ text, about }` with 1 to 80 characters. After a click it's drawn again, and an `Error` that an action throws is shown as you wrote it.
 - `ui.rows(rows, { find: "Find files" })` has a search box in which meh finds rows that are there. `ui.search` is only for a panel, to look for more: it draws it again with its `open` and what they typed in `at.typed`. `ui.under(at, view)` draws the view with a way back to that `at`, not in settings.
+- What rows, tables and charts can't show, it draws itself: `tools.meh/view.html` has the markup and CSS, `tools.meh/view.ts` the code, and `render` returns `ui.html({ data, threads, text })`. You read `text` in place of the page, so say there what matters. With `"work": true` in `scopes`, the page gets what each of `threads` did, and `main.ts` doesn't. In `view.ts`, `meh.draws` is called whenever something is different, `meh.open` and `meh.act` work right after a tap, and nothing loads from an address. In a sample, `work` is what threads did, and `taps` has the names to tap before the pictures you get.
 - To read from a service they sign in to, give `plugin.json` an `account` as its schema has it, with the hosts that get the sign-in. They sign in with OAuth and PKCE. `client` is the ID of an app at the service that has no secret and allows http://127.0.0.1/auth/callback with any port. Only they can make one: ask for its ID, and never for a key.
 - Only two views can use the account. A page of all they have there is `extension<Account>({ page: { render({ account, get }, at) {…} } })`, with `"page": {"of": "account"}`. What they set up there is `settings`, with `"settings": {"writes": true}` so that a click can change something with `its.post`. meh keeps no choice from either. When the service refuses, `get(url)` throws an `Error` with its `status`. Both have to say something while `account.signed_in` is false: meh has the button for that, in Settings > Extensions.
 - `test/main.ts` has its tests, and in `samples` what each part is drawn with here: pretend threads, projects, accounts and what a service answers. Write a test for each thing somebody can click, pick or look for. Tests see only what they pretend, and aren't kept with it. In `answers`, an address answers every method, and `"POST https://…"` wins over it for that one. On what a test drew, `requests` has what the last drawing read, and what was sent is in `effects.posted`.
@@ -152,6 +154,11 @@ fn in_words(report: &[Reported]) -> String {
     shortened(&all.join("\n\n"), LONGEST_REPORT)
 }
 
+pub struct Heard {
+    pub text: String,
+    pub pictures: Vec<String>,
+}
+
 fn what_it_hears(tried: Tried) -> problem::Result<String> {
     let report = (!tried.report.is_empty()).then(|| in_words(&tried.report));
     if let Some(problem) = tried.problem {
@@ -168,7 +175,7 @@ fn what_it_hears(tried: Tried) -> problem::Result<String> {
 }
 
 impl Outpost {
-    pub async fn try_extension(&self, thread: ThreadId, folder: &str) -> problem::Result<String> {
+    pub async fn try_extension(&self, thread: ThreadId, folder: &str) -> problem::Result<Heard> {
         let folder = folder.trim().trim_start_matches("./").trim_end_matches('/');
         let name = folder.rsplit('/').next().unwrap_or_default();
         if !is_name(name) {
@@ -199,10 +206,10 @@ impl Outpost {
             self.0.proxy.end_replaced_servers(self);
         }
         drop(changing);
-        let ran = self.how_it_went(thread, folder).await?;
+        let (ran, pictures) = self.how_it_went(thread, folder).await?;
         let tools = self.what_becomes_of_its_tools(thread, folder).await?;
         let ran = format!("{ran}{tools}");
-        Ok(match made {
+        let text = match made {
             Made::Already => ran,
             Made::New => {
                 format!("Made {folder}, which works already. Now change it:\n{HOW}\n\n{ran}")
@@ -211,17 +218,28 @@ impl Outpost {
                 "They have an extension called {name} already, so {folder} now has a copy of it. \
                  If they keep this one, it takes the other's place.\n{shape}{HOW}\n\n{ran}"
             ),
-        })
+        };
+        Ok(Heard { text, pictures })
     }
 
-    async fn how_it_went(&self, thread: ThreadId, folder: &str) -> problem::Result<String> {
+    async fn how_it_went(
+        &self,
+        thread: ThreadId,
+        folder: &str,
+    ) -> problem::Result<(String, Vec<String>)> {
         let folder = folder.to_owned();
         let tried = self.ask(ask::TryExtension { thread, folder }).await;
-        let tried = tried.map_err(|why| {
+        let mut tried = tried.map_err(|why| {
             let why = not_from_the_gateway(why).words;
             Problem::from(format!("it hasn't run: {why}"))
         })?;
-        what_it_hears(tried)
+        let mut all = vec![];
+        for page in std::mem::take(&mut tried.pages) {
+            let Pictured { report, pictures } = html::pictures(&page).await;
+            tried.report.push(report);
+            all.extend(pictures);
+        }
+        Ok((what_it_hears(tried)?, all))
     }
 
     pub async fn stop_trying(&self, thread: ThreadId) -> Result<(), WorkerError> {

@@ -1,5 +1,6 @@
 mod names;
 pub mod odd;
+mod page;
 pub mod pretend;
 pub mod report;
 mod steps;

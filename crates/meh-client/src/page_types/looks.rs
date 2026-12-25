@@ -1,5 +1,6 @@
 use super::{is_up_to_date, kotlin_is_up_to_date};
 use crate::look::{Look, Theme};
+use serde_json::json;
 use std::collections::BTreeMap;
 
 const FOR_THE_PAGE: &str = "../../web/conversation/dev/looks.ts";
@@ -31,8 +32,9 @@ fn looks_for_the_page() -> String {
 fn looks_for_a_check() -> String {
     let looks = [("dark", true), ("light", false)]
         .map(|(name, is_dark)| (name, Look::of(Theme::System, is_dark)));
-    let looks = serde_json::to_string_pretty(&BTreeMap::from(looks)).unwrap();
-    looks + "\n"
+    let styles = looks.map(|(name, look)| (name, look.style_of_a_page()));
+    let all = json!({"looks": BTreeMap::from(looks), "styles": BTreeMap::from(styles)});
+    serde_json::to_string_pretty(&all).unwrap() + "\n"
 }
 
 fn camel_case(name: &str) -> String {

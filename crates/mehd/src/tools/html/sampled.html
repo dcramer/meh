@@ -1,0 +1,10 @@
+<!doctype html><link rel="icon" href="data:,"><style>html, body, iframe { width: 100%; height: 100%; margin: 0; border: 0; display: block }</style><script>
+let port;
+const said = [];
+const hears = (it) => port.postMessage(it);
+addEventListener("message", ({ data, ports }) => {
+  if (port || !data?.view) return;
+  [port] = ports;
+  port.onmessage = ({ data }) => said.push(data);
+});
+</script><iframe sandbox="allow-scripts" src="http://page.meh.localhost/"></iframe>

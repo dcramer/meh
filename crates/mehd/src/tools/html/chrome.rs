@@ -12,6 +12,7 @@ use meh_proto::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs::File,
     path::{Path, PathBuf},
     process::Stdio,
@@ -28,7 +29,7 @@ use tokio::{
 const BEFORE: &str = include_str!("../../../../meh-pages/shown.html");
 const LOOKS: &str = include_str!("../../../../meh-pages/looks.json");
 const ADDRESS: &str = "http://page.meh.localhost/";
-const DRAWS_WITHIN: Duration = Duration::from_secs(20);
+pub const DRAWS_WITHIN: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 2;
 const FIRST_HEIGHT: u32 = 240;
 const PICTURE_HEIGHT: u32 = 1400;
@@ -39,7 +40,7 @@ const ERRORS: &str = "errors";
 const SOCKET: &str = "SingletonSocket";
 const COOKIE: &str = "SingletonCookie";
 const STOPPED: &str = "Chrome stopped before the page was drawn";
-const OPTIONS: [&str; 13] = [
+const OPTIONS: [&str; 15] = [
     "--headless",
     "--remote-debugging-pipe",
     "--no-first-run",
@@ -48,14 +49,16 @@ const OPTIONS: [&str; 13] = [
     "--disable-component-update",
     "--disable-default-apps",
     "--disable-extensions",
-    "--disable-features=MacAppCodeSignClone",
+    "--disable-features=MacAppCodeSignClone,IsolateSandboxedIframes",
     "--disable-sync",
     "--hide-scrollbars",
     "--password-store=basic",
+    "--proxy-bypass-list=<-loopback>",
+    "--proxy-server=http://127.0.0.1:9",
     "--use-mock-keychain",
 ];
 const WITH_ITS_PIPES: &str = r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null"#;
-const IS_DRAWN: &str = "document.fonts.ready.then(() => \
+pub const IS_DRAWN: &str = "document.fonts.ready.then(() => \
     new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))";
 const ON_ITS_CARD: &str = "(card) => { const root = document.documentElement; \
     const isClear = (part) => { const its = getComputedStyle(part); \
@@ -69,7 +72,8 @@ static DRAWING: Semaphore = Semaphore::const_new(AT_ONCE);
 static BROWSERS: LazyLock<Vec<Needed>> = LazyLock::new(|| {
     ours_in(meh_bundle::manifest("browser")).map_or_else(|_| vec![], |ours| ours.server.requires)
 });
-static LOOK: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(LOOKS).unwrap_or_default());
+pub static LOOK: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(LOOKS).unwrap_or_default());
 
 pub struct Page {
     pub html: String,
@@ -93,65 +97,77 @@ impl Page {
     }
 
     async fn draw_with(&self, program: &Path, within: Duration) -> problem::Result<Drawn> {
-        let _turn = DRAWING.acquire().await.map_err(say)?;
-        let profile = Profile(Scratch::new().map_err(say)?);
-        let errors = File::create(profile.0.join(ERRORS)).map_err(say)?;
-        let mut child = Command::new("sh")
-            .args(["-c", WITH_ITS_PIPES])
-            .arg(program)
-            .args(OPTIONS)
-            .arg(format!("--user-data-dir={}", profile.0.display()))
-            .arg("about:blank")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(errors)
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(say)?;
-        let (output, input) = pipes(&mut child)?;
-        let process = Process::new(child);
-        let mut chrome = Chrome {
-            input,
-            output: BufReader::new(output),
-            last: 0,
-            started_in: None,
-            waits_for: "Chrome to get ready",
-            session: None,
-            page: self.answer(),
-            is_loaded: false,
-            said: vec![],
-        };
-        let drawn = timeout(within, chrome.draw(self)).await;
-        process.kill().await;
-        let why = match drawn {
-            Ok(Ok(drawn)) => return Ok(drawn),
-            Ok(Err(why)) if why != STOPPED => return Err(why.into()),
-            Ok(Err(why)) => why,
-            Err(_) => late(within, chrome.started_in, chrome.waits_for),
-        };
-        Err(match last_words(&profile.0) {
-            Some(said) => format!("{why}. The last error Chrome wrote: {said}").into(),
-            None => why.into(),
-        })
+        within_chrome(program, within, async |chrome| chrome.draw(self).await).await
     }
 
     fn look(&self) -> &Value {
-        &LOOK[if self.is_dark { "dark" } else { "light" }]
+        &LOOK["looks"][if self.is_dark { "dark" } else { "light" }]
     }
 
     fn answer(&self) -> Value {
-        use base64::{Engine, engine::general_purpose::STANDARD};
-        let header = |name: &str, value: String| json!({"name": name, "value": value});
-        json!({
-            "responseCode": 200,
-            "responseHeaders": [
-                header("Content-Type", "text/html; charset=utf-8".to_owned()),
-                header("Content-Security-Policy", policy(&Hosts::default())),
-            ],
-            "body": STANDARD.encode([BEFORE, &self.html].concat()),
-        })
+        answers(&policy(&Hosts::default()), &[BEFORE, &self.html].concat())
     }
+}
+
+pub fn answers(policy: &str, html: &str) -> Value {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let header = |name: &str, value: &str| json!({"name": name, "value": value});
+    json!({
+        "responseCode": 200,
+        "responseHeaders": [
+            header("Content-Type", "text/html; charset=utf-8"),
+            header("Content-Security-Policy", policy),
+        ],
+        "body": STANDARD.encode(html),
+    })
+}
+
+pub async fn within_chrome<T>(
+    program: &Path,
+    within: Duration,
+    does: impl AsyncFnOnce(&mut Chrome) -> Result<T, String>,
+) -> problem::Result<T> {
+    let _turn = DRAWING.acquire().await.map_err(say)?;
+    let profile = Profile(Scratch::new().map_err(say)?);
+    let errors = File::create(profile.0.join(ERRORS)).map_err(say)?;
+    let mut child = Command::new("sh")
+        .args(["-c", WITH_ITS_PIPES])
+        .arg(program)
+        .args(OPTIONS)
+        .arg(format!("--user-data-dir={}", profile.0.display()))
+        .arg("about:blank")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(errors)
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(say)?;
+    let (output, input) = pipes(&mut child)?;
+    let process = Process::new(child);
+    let mut chrome = Chrome {
+        input,
+        output: BufReader::new(output),
+        last: 0,
+        started_in: None,
+        waits_for: "Chrome to get ready",
+        session: None,
+        pages: BTreeMap::new(),
+        is_loaded: false,
+        said: vec![],
+    };
+    let done = timeout(within, does(&mut chrome)).await;
+    process.kill().await;
+    let why = match done {
+        Ok(Ok(done)) => return Ok(done),
+        Ok(Err(why)) if why != STOPPED => return Err(why.into()),
+        Ok(Err(why)) => why,
+        Err(_) => late(within, chrome.started_in, chrome.waits_for),
+    };
+    Err(match last_words(&profile.0) {
+        Some(said) => format!("{why}. The last error Chrome wrote: {said}").into(),
+        None => why.into(),
+    })
 }
 
 fn no_chrome() -> Problem {
@@ -202,24 +218,32 @@ impl Drop for Profile {
     }
 }
 
-struct Chrome {
+pub struct Chrome {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     last: u64,
     started_in: Option<Duration>,
-    waits_for: &'static str,
+    pub waits_for: &'static str,
     session: Option<String>,
-    page: Value,
+    pages: BTreeMap<String, Value>,
     is_loaded: bool,
-    said: Vec<String>,
+    pub said: Vec<String>,
 }
 
 impl Chrome {
-    async fn draw(&mut self, page: &Page) -> Result<Drawn, String> {
+    pub async fn opens(
+        &mut self,
+        address: &str,
+        pages: BTreeMap<String, Value>,
+        (size, is_dark): ((u32, u32), bool),
+    ) -> Result<Value, String> {
+        self.pages = pages;
+        self.session = None;
+        self.is_loaded = false;
         let begun = Instant::now();
         let blank = json!({"url": "about:blank"});
         let target = self.ask("Target.createTarget", blank).await?["targetId"].take();
-        self.started_in = Some(begun.elapsed());
+        self.started_in.get_or_insert_with(|| begun.elapsed());
         let attach = json!({"targetId": target, "flatten": true});
         let attached = self.ask("Target.attachToTarget", attach).await?;
         self.session = attached["sessionId"].as_str().map(str::to_owned);
@@ -228,23 +252,31 @@ impl Chrome {
         }
         let everything = json!({"patterns": [{"urlPattern": "*"}]});
         self.ask("Fetch.enable", everything).await?;
-        let look = page.look();
-        let scheme = if page.is_dark { "dark" } else { "light" };
-        let media = json!({"features": [{"name": "prefers-color-scheme", "value": scheme}]});
+        let scheme = if is_dark { "dark" } else { "light" };
+        let media = json!({"features": [
+            {"name": "prefers-color-scheme", "value": scheme},
+            {"name": "prefers-reduced-motion", "value": "reduce"},
+        ]});
         self.ask("Emulation.setEmulatedMedia", media).await?;
-        self.resize(page.width, FIRST_HEIGHT).await?;
+        self.resize(size.0, size.1).await?;
         self.waits_for = "the page to load";
-        let mut address = url::Url::parse(ADDRESS).map_err(say)?;
-        address.set_fragment(Some(&encoded(&look.to_string())));
-        let opened = self
-            .ask("Page.navigate", json!({"url": address.as_str()}))
-            .await?;
+        let opened = self.ask("Page.navigate", json!({"url": address})).await?;
         if let Some(why) = opened["errorText"].as_str() {
             return Err(format!("the page didn't open: {why}"));
         }
         while !self.is_loaded {
             self.hear().await?;
         }
+        Ok(target)
+    }
+
+    async fn draw(&mut self, page: &Page) -> Result<Drawn, String> {
+        let look = page.look();
+        let mut address = url::Url::parse(ADDRESS).map_err(say)?;
+        address.set_fragment(Some(&encoded(&look.to_string())));
+        let pages = BTreeMap::from([(ADDRESS.to_owned(), page.answer())]);
+        let sized = ((page.width, FIRST_HEIGHT), page.is_dark);
+        self.opens(address.as_str(), pages, sized).await?;
         self.waits_for = "its fonts and its first frame";
         let card = &look["colours"]["raise"];
         self.evaluate(&format!("({ON_ITS_CARD})({card})")).await?;
@@ -261,10 +293,7 @@ impl Chrome {
         let mut pictures = vec![];
         for top in (0..pictured).step_by(PICTURE_HEIGHT as usize) {
             let tall = PICTURE_HEIGHT.min(pictured - top);
-            let clip = json!({"x": 0, "y": top, "width": page.width, "height": tall, "scale": 1});
-            let asked = json!({"format": "png", "clip": clip});
-            let picture = self.ask("Page.captureScreenshot", asked).await?;
-            pictures.extend(picture["data"].as_str().map(str::to_owned));
+            pictures.push(self.pictures((top, page.width, tall)).await?);
         }
         Ok(Drawn {
             width: page.width,
@@ -276,6 +305,19 @@ impl Chrome {
         })
     }
 
+    pub async fn pictures(
+        &mut self,
+        (top, width, tall): (u32, u32, u32),
+    ) -> Result<String, String> {
+        let clip = json!({"x": 0, "y": top, "width": width, "height": tall, "scale": 1});
+        let asked = json!({"format": "png", "clip": clip});
+        let mut picture = self.ask("Page.captureScreenshot", asked).await?;
+        match picture["data"].take() {
+            Value::String(data) => Ok(data),
+            _ => Err("Chrome gave no picture".to_owned()),
+        }
+    }
+
     async fn resize(&mut self, width: u32, height: u32) -> Result<Value, String> {
         let size =
             json!({"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false});
@@ -283,12 +325,19 @@ impl Chrome {
     }
 
     async fn evaluate(&mut self, script: &str) -> Result<Value, String> {
-        let asked = json!({"expression": script, "awaitPromise": true, "returnByValue": true});
+        self.evaluate_in(None, script).await
+    }
+
+    pub async fn evaluate_in(&mut self, of: Option<&Value>, script: &str) -> Result<Value, String> {
+        let mut asked = json!({"expression": script, "awaitPromise": true, "returnByValue": true});
+        if let Some(context) = of {
+            asked["contextId"] = context.clone();
+        }
         let mut answer = self.ask("Runtime.evaluate", asked).await?;
         Ok(answer["result"]["value"].take())
     }
 
-    async fn ask(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    pub async fn ask(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.send(method, params).await?;
         loop {
             let mut message = self.hear().await?;
@@ -354,9 +403,8 @@ impl Chrome {
     async fn answer(&mut self, paused: &Value) -> Result<(), String> {
         let id = &paused["requestId"];
         let url = paused["request"]["url"].as_str().unwrap_or_default();
-        let is_the_page = url == ADDRESS && paused["resourceType"] == "Document";
-        if is_the_page {
-            let mut page = self.page.clone();
+        let is_a_page = paused["resourceType"] == "Document";
+        if let Some(mut page) = self.pages.remove(url).filter(|_| is_a_page) {
             page["requestId"] = id.clone();
             self.send("Fetch.fulfillRequest", page).await?;
         } else {
@@ -475,7 +523,7 @@ mod tests {
         for (at, name) in [(11, "raise"), (12, "news"), (600, "raise")] {
             let [red, green, blue] = picture.get_pixel(at, 20).0;
             let drawn = format!("#{red:02x}{green:02x}{blue:02x}");
-            assert_eq!(LOOK["dark"]["colours"][name], drawn, "{name}");
+            assert_eq!(LOOK["looks"]["dark"]["colours"][name], drawn, "{name}");
         }
     }
 

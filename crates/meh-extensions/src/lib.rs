@@ -5,7 +5,10 @@ mod strip;
 mod together;
 mod wall;
 
-pub use kit::{Kit, Part, Ran, Sample, report::checks};
+pub use kit::{
+    Kit, Part, Ran, Sample,
+    report::{Checked, checks},
+};
 use meh_link::api::views::PageFiles;
 use meh_proto::{
     event::PullRequest,

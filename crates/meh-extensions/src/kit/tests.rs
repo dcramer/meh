@@ -458,7 +458,7 @@ test(\"is fine\", () => {});";
 
 fn reported(package: &Package, test: Option<&str>) -> Vec<(String, bool, String)> {
     let all = report::checks(package, Ok(test.map(str::to_owned)));
-    let all = all.into_iter();
+    let all = all.report.into_iter();
     all.map(|its| (its.what, its.is_fine, its.says)).collect()
 }
 
@@ -620,7 +620,7 @@ fn a_file_that_isnt_as_usual_is_tried_only_if_it_reads_any() {
 fn a_kit_that_cant_load_says_why_instead_of_nothing() {
     let of = |it: &Package, budget: Budget| {
         let all = report::reports(it, (None, None), Arc::new(budget));
-        let all = all.into_iter();
+        let all = all.report.into_iter();
         all.map(|its| (its.what, its.is_fine, its.says))
             .collect::<Vec<_>>()
     };
@@ -655,4 +655,53 @@ test(\"one\", () => assert.equal(1, 1));";
     assert_eq!(said[1], fine("Odd situations", "Fine in all 4."));
     assert_eq!(said.len(), 3, "{said:?}");
     assert!(said[2].0 == "Its tests" && said[2].1, "{said:?}");
+}
+
+#[test]
+fn a_sample_in_html_has_its_pretend_work_whole() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/progress");
+    let package = crate::api::package(&folder);
+    let test = std::fs::read_to_string(folder.join(TEST)).unwrap();
+    let pages = |test: &str| {
+        let report::Checked { report, pages } = report::checks(&package, Ok(Some(test.to_owned())));
+        (report[0].clone(), pages)
+    };
+    let (drew, all) = pages(&test);
+    assert!(
+        drew.is_fine && drew.says.contains("Cart page: working"),
+        "{drew:?}"
+    );
+    let [page] = &all[..] else { panic!("{all:?}") };
+    assert_eq!(
+        (&*page.of, &page.taps[..]),
+        ("panel", &["Cart page".to_owned()][..])
+    );
+    assert!(!page.code.contains("import type"), "{}", page.code);
+    let items = &page.threads.as_ref().unwrap()["items"];
+    let cart = "00000000020000000000000002";
+    assert_eq!(
+        (&items[0]["thread"], &items[0]["title"]),
+        (&json!(cart), &json!("Cart page"))
+    );
+    assert_eq!(
+        (&items[0]["state"], &items[0]["spans"]),
+        (&json!("working"), &json!([]))
+    );
+    assert_eq!(
+        (&items[1]["title"], &items[1]["parts"]),
+        (&json!("Docs"), &json!([]))
+    );
+    assert_eq!(page.details[cart]["parts"][0]["title"], "Lay it out");
+    let odd = test.replace(
+        "title: \"Lay it out\", state: \"going\"",
+        "title: \"Lay it out\", state: \"odd\"",
+    );
+    let (drew, none) = pages(&odd);
+    assert!(!drew.is_fine && none.is_empty());
+    assert!(
+        drew.says
+            .starts_with("samples.panel.work in test/main.ts: unknown variant `odd`"),
+        "{}",
+        drew.says
+    );
 }

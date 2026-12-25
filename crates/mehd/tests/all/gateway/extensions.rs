@@ -1092,7 +1092,7 @@ impl Trial {
 
     async fn says_it_works(&self) -> String {
         let tried = self.remote.outpost.try_extension(self.thread, "panels/toy");
-        tried.await.unwrap()
+        tried.await.unwrap().text
     }
 
     async fn agrees_as(&self, client: &Client, mark: String) -> Result<(), String> {

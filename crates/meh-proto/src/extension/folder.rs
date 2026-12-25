@@ -1,6 +1,7 @@
 use super::{CODE, InHtml, MANIFEST, Package, SERVERS, Server, VIEW, VIEW_CODE, ours_in};
 use crate::folder::{Found, Look, Seen, Watched};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::Arc};
 
 fn needs_code(manifest: &str) -> bool {
@@ -110,6 +111,57 @@ pub struct Tried {
     pub report: Vec<Reported>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_checks: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<Sampled>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sampled {
+    pub of: String,
+    pub html: Arc<str>,
+    pub code: Arc<str>,
+    pub data: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Value>,
+    #[serde(default)]
+    pub details: Map<String, Value>,
+    #[serde(default)]
+    pub taps: Vec<String>,
+}
+
+impl Sampled {
+    pub fn ends_at(mut self, now_ms: u64) -> Self {
+        let mut all: Vec<_> = self.threads.iter_mut().collect();
+        all.extend(self.details.values_mut());
+        let mut newest = 0;
+        for its in &mut all {
+            each_time(its, &mut |name, ms| {
+                if name != "until_ms" {
+                    newest = newest.max(ms);
+                }
+                ms
+            });
+        }
+        for its in all {
+            each_time(its, &mut |_, ms| (now_ms + ms).saturating_sub(newest));
+        }
+        self
+    }
+}
+
+fn each_time(its: &mut Value, is: &mut dyn FnMut(&str, u64) -> u64) {
+    match its {
+        Value::Array(all) => all.iter_mut().for_each(|its| each_time(its, is)),
+        Value::Object(all) => {
+            for (name, its) in all {
+                match its.as_u64().filter(|_| name.ends_with("_ms")) {
+                    Some(ms) => *its = is(name, ms).into(),
+                    None => each_time(its, is),
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

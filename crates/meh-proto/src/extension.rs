@@ -37,7 +37,7 @@ pub use brings::{Brings, Tools};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::{display, is_experimental};
-pub use folder::{InFolder, Reported, Tried, shortened};
+pub use folder::{InFolder, Reported, Sampled, Tried, shortened};
 pub use github::{AtGitHub, version_of};
 pub use id::{
     ExtensionId, NotAnExtension, is_from_an_extension, is_name, is_own, name_of, own_id, ready_tag,
