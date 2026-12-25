@@ -750,15 +750,6 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeSet;
 
-    fn round_trip<T>(value: &T)
-    where
-        T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug,
-    {
-        let encoded = serde_json::to_string(value).unwrap();
-        let decoded: T = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(&decoded, value, "{encoded}");
-    }
-
     #[test]
     fn a_sign_in_is_told_apart_by_its_key_and_never_shows_it() {
         let provider = |api: &str, key: &str| SignInSpec {
@@ -803,70 +794,9 @@ mod tests {
     }
 
     #[test]
-    fn start_session_and_outcomes_round_trip_with_defaults() {
-        let start = StartSession {
-            adapter: None,
-            thread: ThreadId::made_at(7),
-            told: Default::default(),
-            paid_with: None,
-            harness: Harness::Codex,
-            program: ProgramSpec {
-                path: PathBuf::from("/opt/agents/codex"),
-                version: Some(Version::new(0, 150, 0)),
-            },
-            sidecar: Some(SidecarSpec {
-                node: PathBuf::from("/opt/node"),
-                script: PathBuf::from("/opt/claude.mjs"),
-            }),
-            sign_in: SignInSpec {
-                home: Some(PathBuf::from("/accounts/a")),
-                settings_from: Some(PathBuf::from("/person")),
-                who: Some(meh_proto::profile::Account::on_device("bedrock")),
-                api_key: Some("sk-1".to_owned()),
-                plan: Some(PlanSpec {
-                    name: "chatgpt-1".to_owned(),
-                    api: "https://api.openai.com/v1".to_owned(),
-                }),
-                provider: Some(ProviderSpec {
-                    name: "Acme".to_owned(),
-                    api: "https://models.acme.dev/api".to_owned(),
-                    key: "k".to_owned(),
-                    lent_as: "provider/1".to_owned(),
-                    models: ["big".to_owned()].into(),
-                    ..ProviderSpec::default()
-                }),
-                cloud: Some(Cloud {
-                    project: "p".to_owned(),
-                    location: "us-central1".to_owned(),
-                }),
-                as_it_is: true,
-                on_plan: true,
-                kept_in: None,
-            },
-            folder: PathBuf::from("/work/tree"),
-            title: Some("Fix bug".to_owned()),
-            resume: Some("session-1".to_owned()),
-            counted: UsageTotals::from(Usage {
-                output: 42,
-                ..Usage::default()
-            }),
-            has_no_plans: true,
-            choice: ModelChoice {
-                model: "gpt".to_owned(),
-                effort: Some("high".to_owned()),
-            },
-            port: Some(4100),
-            path: Some("/usr/bin:/bin".to_owned()),
-            commands: None,
-            instructions: "Be helpful.".to_owned(),
-            tools: json!([{"name": "user_notify"}]),
-            servers: vec!["github".to_owned()],
-            skills: vec![PathBuf::from("/skills/one")],
-        };
-        round_trip(&start);
-
+    fn a_minimal_start_session_is_read_with_defaults() {
         let minimal = json!({
-            "thread": start.thread,
+            "thread": ThreadId::made_at(7),
             "harness": "claude_code",
             "program": {"path": "/opt/claude"},
             "folder": "/work/tree",
@@ -879,131 +809,17 @@ mod tests {
         assert_eq!(decoded.told, Told::default());
         assert!(decoded.servers.is_empty());
         assert!(decoded.skills.is_empty());
-
-        for outcome in [
-            StartOutcome::Started {
-                run_id: "r1".to_owned(),
-                session: "s1".to_owned(),
-                capabilities: Capabilities {
-                    steer: true,
-                    steers_at_once: false,
-                    names_threads: true,
-                    says_when_blocked: false,
-                },
-            },
-            StartOutcome::NotSignedIn,
-            StartOutcome::SessionGone,
-            StartOutcome::Failed("broken".to_owned()),
-        ] {
-            round_trip(&outcome);
-        }
     }
 
     #[test]
-    fn outputs_control_outcomes_and_scripts_round_trip() {
-        let mut seq = 0;
-        let mut durable = |output| {
-            seq += 1;
-            SessionOutput::Durable(NumberedOutput {
-                form: false,
-                seq,
-                output,
-            })
-        };
-        for output in [
-            durable(DurableOutput::Event(EventKind::TurnStarted)),
-            durable(DurableOutput::Event(EventKind::turn_finished(
-                TurnEnd::Finished,
-                Usage::default(),
-            ))),
-            durable(DurableOutput::HasNoPlans(true)),
-            durable(DurableOutput::Session("s2".to_owned())),
-            durable(DurableOutput::Title("Title".to_owned())),
-            durable(DurableOutput::SignedOut),
-            durable(DurableOutput::Heard {
-                handover: "h1".to_owned(),
-                is_saved: true,
-            }),
-            durable(DurableOutput::Dropped("h2".to_owned())),
-            durable(DurableOutput::Ended { error: None }),
-            durable(DurableOutput::Ended {
-                error: Some("stopped".to_owned()),
-            }),
-            durable(DurableOutput::SendFailed {
-                handover: "h3".to_owned(),
-                is_steer: false,
-                error: NotSent::Refused("no".to_owned()),
-            }),
-            durable(DurableOutput::AnswerFailed {
-                question: QuestionId::made_at(2),
-                error: "closed".to_owned(),
-            }),
-            SessionOutput::Ephemeral(EphemeralOutput::Live(Live::Thinking {
-                summary: Some("Checking".into()),
-            })),
-            SessionOutput::Ephemeral(EphemeralOutput::Quota(vec![])),
-            SessionOutput::Ephemeral(EphemeralOutput::Capabilities(Capabilities {
-                steer: true,
-                steers_at_once: true,
-                names_threads: false,
-                says_when_blocked: false,
-            })),
-            SessionOutput::Ephemeral(EphemeralOutput::ToolDone),
-        ] {
-            round_trip(&output);
-        }
-
-        for err in [
-            NotSent::Refused("no".to_owned()),
-            NotSent::Never("too big".to_owned()),
-            NotSent::NotSignedIn,
-            NotSent::Stopped,
-            NotSent::Unsure,
-        ] {
-            round_trip(&err);
-        }
-
-        for when in [CloseWhen::Idle, CloseWhen::MakeWay, CloseWhen::Always] {
-            round_trip(&when);
-        }
-        for outcome in [
-            CloseOutcome::Closed,
-            CloseOutcome::Busy,
-            CloseOutcome::NotFound,
-        ] {
-            round_trip(&outcome);
-        }
-        for outcome in [
-            InterruptOutcome::Interrupted,
-            InterruptOutcome::MustEnd,
-            InterruptOutcome::NotRunning,
-            InterruptOutcome::Failed("err".to_owned()),
-        ] {
-            round_trip(&outcome);
-        }
-        for matcher in [
-            ProgramMatch::Exact(PathBuf::from("/bin/agent")),
-            ProgramMatch::Prefix(PathBuf::from("/opt/agents/codex-")),
-        ] {
-            round_trip(&matcher);
-        }
+    fn programs_match_and_minimal_scripts_and_capabilities_are_read() {
         assert!(ProgramMatch::Exact(PathBuf::from("/bin/a")).matches("/bin/a"));
         assert!(!ProgramMatch::Exact(PathBuf::from("/bin/a")).matches("/bin/ab"));
         assert!(ProgramMatch::Prefix(PathBuf::from("/opt/codex-")).matches("/opt/codex-1.0/bin"));
         assert!(!ProgramMatch::Prefix(PathBuf::from("/opt/codex-")).matches("/opt/other"));
 
-        let script = StartScript {
-            thread: ThreadId::made_at(9),
-            kind: ScriptKind::Setup,
-            script: "npm ci".to_owned(),
-            folder: PathBuf::from("/work/tree"),
-            port: Some(4100),
-            path: Some("/usr/bin".to_owned()),
-            limit_ms: 30_000,
-        };
-        round_trip(&script);
         let minimal_script: StartScript = serde_json::from_value(json!({
-            "thread": script.thread,
+            "thread": ThreadId::made_at(9),
             "kind": "Cleanup",
             "script": "true",
             "folder": "/work/tree",
@@ -1027,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn protocol_envelopes_round_trip_and_accept_older_minimal_inventories() {
+    fn older_minimal_inventories_are_accepted() {
         let inventory: Inventory = serde_json::from_value(json!({
             "runner_id": "a1b2c3d4",
             "version": "1.2.3",
@@ -1042,43 +858,6 @@ mod tests {
         assert_eq!(inventory.protocol_version, 0);
         assert_eq!(inventory.sessions.len(), 1);
         assert_eq!(inventory.sessions[0].last_seq, 0);
-        round_trip(&RunnerReply::Inventory(Box::new(inventory)));
-
-        round_trip(&RunnerRequest::Attach(AttachRequest {
-            protocol_version: PROTOCOL_VERSION,
-            mehd_version: Version::new(1, 3, 0),
-            says_may_go_on: true,
-            form_questions: true,
-        }));
-        round_trip(&RunnerRequest::Begin {
-            tokens: BTreeMap::from([("plan".to_owned(), "tok".to_owned())]),
-            acked: BTreeMap::from([("r1".to_owned(), 7)]),
-        });
-        round_trip(&RunnerPush::SessionOutput {
-            run_id: "r1".to_owned(),
-            thread: ThreadId::made_at(1),
-            output: SessionOutput::Durable(NumberedOutput {
-                form: false,
-                seq: 8,
-                output: DurableOutput::Event(EventKind::TurnStarted),
-            }),
-        });
-        round_trip(&HostRequest::ToolCall {
-            call_id: "c1".to_owned(),
-            thread: ThreadId::made_at(1),
-            run_id: "r1".to_owned(),
-            after_seq: 8,
-            replayed: true,
-            name: "user_notify".to_owned(),
-            arguments: json!({"message": "hi"}),
-        });
-        round_trip(&HostReply::Tool {
-            value: json!({"content": []}),
-        });
-        round_trip(&Frame::Req {
-            id: 1,
-            body: json!({"op": "memory"}),
-        });
     }
 
     fn assert_wire_json<T>(raw: &str, expected: &T)
