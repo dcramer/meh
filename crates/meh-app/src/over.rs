@@ -392,8 +392,7 @@ impl Over {
 
 impl Shell {
     pub fn show_list(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_over(window, cx);
-        self.let_go_of_page(cx);
+        self.make_way(window, cx);
         let search = kind.search(&self.all_lines(&kind, "", cx));
         let field = search.map(|placeholder| self.new_field(placeholder, "", window, cx));
         self.focus_list(field.as_ref(), window, cx);
@@ -414,6 +413,23 @@ impl Shell {
         match field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
             None => self.list_focus.focus(window, cx),
+        }
+    }
+
+    pub fn make_way(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.over.is_none() {
+            let by_keyboard = window.last_input_was_keyboard();
+            let focused = window.focused(cx).filter(|_| by_keyboard);
+            self.opener = focused.filter(|it| *it != self.focus);
+        }
+        self.leave_over(window, cx);
+        self.let_go_of_page(cx);
+    }
+
+    fn focus_opener(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_main(window, cx);
+        if let Some(opener) = self.opener.as_ref().filter(|it| it.is_rendered(window)) {
+            opener.focus(window, cx);
         }
     }
 
@@ -726,9 +742,13 @@ impl Shell {
             }
             return run(self, window, cx);
         }
+        let opener = self.opener.clone();
         self.over = None;
-        self.focus_main(window, cx);
+        self.focus_opener(window, cx);
         run(self, window, cx);
+        if self.over.is_some() {
+            self.opener = opener;
+        }
         cx.notify();
     }
 
@@ -760,8 +780,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.leave_over(window, cx);
-        self.let_go_of_page(cx);
+        self.make_way(window, cx);
         self.list_focus.focus(window, cx);
         self.over = Some(Over::Dialog(Dialog {
             opened: self.next_opened(),
@@ -872,8 +891,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.leave_over(window, cx);
-        self.let_go_of_page(cx);
+        self.make_way(window, cx);
         let field = self.new_field("", value, window, cx);
         field.update(cx, |field, cx| {
             field.focus(window, cx);
@@ -902,7 +920,7 @@ impl Shell {
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_skills(cx);
         if self.over.is_some() {
-            self.focus_main(window, cx);
+            self.focus_opener(window, cx);
             self.leave_over(window, cx);
             cx.notify();
         } else if self.is_side_wide() {
@@ -1061,7 +1079,7 @@ impl Shell {
         let Some(Over::Dialog(mut dialog)) = self.over.take() else {
             return;
         };
-        self.focus_main(window, cx);
+        self.focus_opener(window, cx);
         let run = dialog.then.clone();
         match run(self, typed.unwrap_or_default(), window, cx) {
             Answer::Done => {}

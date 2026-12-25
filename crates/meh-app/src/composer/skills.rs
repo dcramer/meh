@@ -178,6 +178,7 @@ impl Shell {
             && self.composer.skills.left.is_none()
             && is_typing;
         if may_open && self.has_a_skill_menu(cx) {
+            self.opener = None;
             self.put_over(Kind::Skills, None);
             cx.notify();
         }

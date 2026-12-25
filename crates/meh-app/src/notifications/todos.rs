@@ -162,7 +162,6 @@ impl Shell {
             What::Skills { skills_from } => {
                 let its = skills::marked(&self.hub.read(cx).index, skills_from);
                 if let Some(first) = its.and_then(|its| its.first()) {
-                    self.over = None;
                     self.show_skill(first, None, window, cx);
                 }
             }

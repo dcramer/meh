@@ -220,6 +220,7 @@ pub struct Shell {
     pub kept: prefs::Window,
     pub focus: FocusHandle,
     pub list_focus: FocusHandle,
+    pub opener: Option<FocusHandle>,
     region: Region,
     under: Rc<Cell<Pixels>>,
     pub can_join: bool,
@@ -373,6 +374,9 @@ impl Shell {
                 },
             ),
             cx.on_focus_lost(window, |shell, window, cx| {
+                if shell.opener.is_some() && shell.opener == window.focused(cx) {
+                    return shell.focus_main(window, cx);
+                }
                 let next = window
                     .focus_lost_restore_target(cx)
                     .unwrap_or_else(|| shell.focus.clone());
@@ -478,6 +482,7 @@ impl Shell {
             kept,
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
+            opener: None,
             region: Rc::default(),
             under: Rc::default(),
             can_join: false,

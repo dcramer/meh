@@ -98,8 +98,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
-        self.leave_over(window, cx);
-        self.let_go_of_page(cx);
+        self.make_way(window, cx);
         self.list_focus.focus(window, cx);
         let opened = self.next_opened();
         let asked = of.reads(&link);
