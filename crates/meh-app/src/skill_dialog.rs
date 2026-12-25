@@ -102,9 +102,11 @@ impl Shell {
         self.list_focus.focus(window, cx);
         let opened = self.next_opened();
         let asked = of.reads(&link);
+        let name = of.name().to_owned();
         let asked = cx.background_spawn(async move {
             let whole = asked.await?;
-            Ok((as_markdown(SHEET, &whole.sheet), whole))
+            let text = as_markdown(SHEET, &whole.sheet, [&name, &whole.about]);
+            Ok((text, whole))
         });
         let listed = of.listed(&self.hub.read(cx).index);
         let asks = listed.and_then(|(its, id)| Asks::about(its.is.skill(id)?));
@@ -163,9 +165,10 @@ impl Shell {
         let asked = dialog.of.reads_file(&link, &whole.sum, path);
         let (opened, path) = (dialog.opened, path.to_owned());
         let its = path.clone();
+        let (name, about) = (dialog.of.name().to_owned(), whole.about.clone());
         let asked = cx.background_spawn(async move {
             let file = asked.await?;
-            Ok(as_markdown(&its, &file.text))
+            Ok(as_markdown(&its, &file.text, [&name, &about]))
         });
         self.ask_either(asked, window, cx, move |shell, read, _, _| {
             if let Some(dialog) = shell.skill_dialog(opened) {

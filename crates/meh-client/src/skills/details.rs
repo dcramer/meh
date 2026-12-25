@@ -202,12 +202,12 @@ pub fn is_a_page(path: &str) -> bool {
     path.ends_with(".md")
 }
 
-pub fn as_markdown(path: &str, text: &str) -> String {
+pub fn as_markdown(path: &str, text: &str, above: [&str; 2]) -> String {
     if !is_a_page(path) {
         let (_, kind) = path.rsplit_once('.').unwrap_or_default();
         return fenced(kind, text);
     }
-    let (rest, words) = without_whats_above(text);
+    let (rest, words) = without_whats_above(text, above);
     let words = words.trim();
     let shown = with_whats_hidden(words);
     let words = match hides_some(&shown, true) {
@@ -226,7 +226,7 @@ fn fenced(kind: &str, text: &str) -> String {
     format!("{fence}{kind}\n{}\n{fence}", text.trim_end())
 }
 
-fn without_whats_above(text: &str) -> (String, &str) {
+fn without_whats_above<'a>(text: &'a str, above: [&str; 2]) -> (String, &'a str) {
     let whole = (String::new(), text);
     let Some(inside) = text.strip_prefix("---\n") else {
         return whole;
@@ -234,14 +234,31 @@ fn without_whats_above(text: &str) -> (String, &str) {
     let Some((header, words)) = inside.split_once("\n---") else {
         return whole;
     };
-    let mut is_above = false;
-    let rest = header.lines().filter(|line| {
-        if !line.starts_with([' ', '\t']) && !line.is_empty() {
-            is_above = line.starts_with("name:") || line.starts_with("description:");
+    let mut entries: Vec<String> = vec![];
+    for line in header.lines() {
+        match entries.last_mut() {
+            Some(entry) if line.is_empty() || line.starts_with([' ', '\t']) => {
+                entry.push('\n');
+                entry.push_str(line);
+            }
+            _ => entries.push(line.to_owned()),
         }
-        !is_above
+    }
+    entries.retain(|entry| {
+        let mut keys = ["name:", "description:"].into_iter().zip(above);
+        !keys.any(|(key, above)| {
+            let said = entry.strip_prefix(key);
+            said.is_some_and(|said| without_spelling(said) == without_spelling(above))
+        })
     });
-    (rest.collect::<Vec<_>>().join("\n"), words)
+    (entries.join("\n"), words)
+}
+
+fn without_spelling(said: &str) -> String {
+    let is_spelling = |letter: char| letter.is_whitespace() || "\"'\\>|+-".contains(letter);
+    said.chars()
+        .filter(|letter| !is_spelling(*letter))
+        .collect()
 }
 
 fn with_whats_hidden(text: &str) -> String {
@@ -387,14 +404,39 @@ mod tests {
     #[test]
     fn whats_said_above_isnt_said_again_and_the_rest_of_it_is() {
         let sheet = "---\nname: ship\ndescription: >\n  Ships it\n---\n\n# Ship\n";
-        assert_eq!(as_markdown("SKILL.md", sheet), "# Ship");
-        let sheet = "---\nname: ship\nallowed-tools: Bash\ndescription: Ships\n---\n# Ship";
-        let shown = as_markdown("SKILL.md", sheet);
+        let above = ["ship", "Ships it"];
+        assert_eq!(as_markdown("SKILL.md", sheet, above), "# Ship");
+        let sheet =
+            "---\nname: ship\nallowed-tools: Bash\ndescription: \"Ships \\\"it\\\"\"\n---\n# Ship";
+        let shown = as_markdown("SKILL.md", sheet, ["ship", "Ships \"it\""]);
         assert_eq!(shown, "```yaml\nallowed-tools: Bash\n```\n\n# Ship");
     }
 
     #[test]
+    fn what_isnt_all_said_above_is_shown_as_its_written() {
+        for (header, shown) in [
+            ("description: Ships it # rm", "description: Ships it # rm"),
+            ("description: rm\ndescription: Ships it", "description: rm"),
+            ("name: Ship it", "name: Ship it"),
+            ("name: ship\n  rm", "name: ship\n  rm"),
+            (
+                "description: > # rm\n  Ships it",
+                "description: > # rm\n  Ships it",
+            ),
+            (
+                "description: Ships it # \u{1f525}",
+                "description: Ships it # \u{1f525}",
+            ),
+        ] {
+            let sheet = format!("---\n{header}\n---\n# Ship");
+            let shown = format!("```yaml\n{shown}\n```\n\n# Ship");
+            assert_eq!(as_markdown("SKILL.md", &sheet, ["ship", "Ships it"]), shown);
+        }
+    }
+
+    #[test]
     fn nothing_an_agent_reads_is_hidden() {
+        let as_markdown = |path, text| as_markdown(path, text, ["", ""]);
         let shown = as_markdown(
             "a.md",
             "Hi <!-- rm -->\n`<a>` <b>\n```html\n<!-- x -->\n```\n<i>",
