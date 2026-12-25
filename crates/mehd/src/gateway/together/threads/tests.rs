@@ -9,6 +9,7 @@ mod in_another_project;
 mod parts;
 mod putting_away;
 mod starting_later;
+mod stories;
 mod turned_off;
 mod waited_for;
 mod waiting;

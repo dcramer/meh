@@ -20,8 +20,11 @@ use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
 };
 
+type Answers = Box<dyn FnMut(&'static str, Value) -> Result<Value> + Send>;
+
 #[derive(Default)]
 pub struct Says {
+    answers: Mutex<Option<Answers>>,
     next: Mutex<VecDeque<Result<Value>>>,
     asked: Mutex<Vec<(&'static str, Value)>>,
     to: Mutex<BTreeMap<&'static str, VecDeque<Result<Value>>>>,
@@ -42,6 +45,16 @@ impl Says {
         let says = self.clone();
         let gateway = Gateway { paired, says };
         Link::fake(Arc::new(gateway), tokio::runtime::Handle::current())
+    }
+
+    pub fn with(
+        answers: impl FnMut(&'static str, Value) -> Result<Value> + Send + 'static,
+    ) -> Arc<Self> {
+        let answers = Mutex::new(Some(Box::new(answers) as Answers));
+        Arc::new(Self {
+            answers,
+            ..Self::default()
+        })
     }
 
     pub fn will_say(&self, answer: Result<Value>) {
@@ -96,6 +109,10 @@ impl Fake for Gateway {
     }
 
     fn ask(&self, name: &'static str, body: Value) -> BoxFuture<Result<Value>> {
+        if let Some(answers) = &mut *self.says.answers.lock().unwrap() {
+            let answer = answers(name, body);
+            return Box::pin(async move { answer });
+        }
         self.says.asked.lock().unwrap().push((name, body));
         if self.says.is_held(name) {
             let says = self.says.clone();

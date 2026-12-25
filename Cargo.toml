@@ -131,6 +131,7 @@ hyper-util = { version = "0.1", default-features = false, features = ["client-le
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 portable-pty = "0.9"
 alacritty_terminal = "0.26"

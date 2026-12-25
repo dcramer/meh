@@ -33,6 +33,7 @@ flate2.workspace = true
 [dev-dependencies]
 meh-bundle.workspace = true
 meh-testing.workspace = true
+proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 meh-link = { workspace = true, features = ["typescript"] }
 meh-proto = { workspace = true, features = ["typescript"] }

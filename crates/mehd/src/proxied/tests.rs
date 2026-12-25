@@ -34,6 +34,8 @@ enum How {
 }
 
 proptest! {
+    #![proptest_config(meh_testing::alike(256))]
+
     #[test]
     fn a_request_leads_to_the_one_host_that_all_of_it_names(
         how in select(vec![How::OfAProxy, How::Within, How::OverASocket]),

@@ -1,10 +1,10 @@
 use super::*;
 use meh_proto::{extension::Notes, id::ThreadId};
+use meh_testing::alike;
 use proptest::{
     collection::{btree_map, vec},
     prelude::*,
     sample::select,
-    test_runner::{Config, RngSeed},
 };
 use serde_json::{Map, json};
 use std::{
@@ -62,22 +62,6 @@ const METHODS: [&str; 17] = [
     "find",
     "ask",
 ];
-
-fn alike(cases: u32) -> Config {
-    let usual = Config::default();
-    let asked = std::env::var_os("PROPTEST_CASES").map(|_| usual.cases);
-    let cases = asked.unwrap_or(cases);
-    let rng_seed = match usual.rng_seed {
-        RngSeed::Random => RngSeed::Fixed(515),
-        chosen @ RngSeed::Fixed(_) => chosen,
-    };
-    Config {
-        cases,
-        rng_seed,
-        failure_persistence: None,
-        ..usual
-    }
-}
 
 fn words() -> impl Strategy<Value = String> {
     prop_oneof![

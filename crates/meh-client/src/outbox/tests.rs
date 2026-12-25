@@ -1,3 +1,5 @@
+mod stories;
+
 use super::*;
 use crate::sidebar::tests::Bench;
 use errand::why_not;

@@ -34,8 +34,11 @@ Answer these yourself first. A review of the wrong change finds only details.
 
 ## Ask for it
 
-Commit on your branch, with only the tests around it run. The reviewer starts without your conversation, on another model than
-yours if you have one. Give it:
+Commit on your branch, with only the tests around it run. If it changes how messages get from an app to an agent, in the outbox,
+the gateway or the worker, also run `mise stories`: it plays new random ones, which `mise test` doesn't. Keep each that finds a bug
+as a test of its own.
+
+The reviewer starts without your conversation, on another model than yours if you have one. Give it:
 
 - **The commit and its parent,** and how to get them.
 - **What people should notice,** and what's decided and by whom, so it doesn't argue with that.

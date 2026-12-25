@@ -78,6 +78,15 @@ flag "--clean" help="What a release checks first, for the last commit, as on Git
 '''
 run = "scripts/test.sh"
 
+[tasks.stories]
+description = "Play new random stories of what happens to messages, to see if any is lost, repeated or out of order"
+run = '''
+export PROPTEST_RNG_SEED="${PROPTEST_RNG_SEED:-$(date +%s)}"
+echo "The same again: PROPTEST_RNG_SEED=$PROPTEST_RNG_SEED mise stories"
+first=$((PROPTEST_RNG_SEED * 1000))
+STORIES="${STORIES:-$first-$((first + 100))}" cargo nextest run --locked --no-fail-fast --workspace -E 'test(no_story_loses)'
+'''
+
 [tasks.lint]
 description = "Lint all Rust"
 run = "cargo clippy --locked --workspace --all-targets"

@@ -1,3 +1,4 @@
+mod alike;
 mod disk;
 mod folder;
 pub mod media;
@@ -7,6 +8,7 @@ mod programs;
 mod signer;
 mod timeline;
 
+pub use alike::alike;
 pub use disk::{Disk, on_a_disk_that_stalls};
 pub use folder::{Folder, Within};
 pub use needs::{Need, needs};

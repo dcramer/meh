@@ -27,5 +27,6 @@ wasmtime = { version = "51", default-features = false, features = ["all-arch", "
 
 [dev-dependencies]
 meh-bundle.workspace = true
+meh-testing.workspace = true
 tokio.workspace = true
-proptest = { version = "1.12", default-features = false, features = ["std"] }
+proptest.workspace = true
