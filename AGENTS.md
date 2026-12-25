@@ -61,6 +61,10 @@ Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lac
   first. Never only file it. No retries, longer limits or `#[ignore]`.
 - When a test fails, read the logs it prints before you guess or repeat it. Never run tests in a loop: others share this computer.
 - To search another repository, clone it with `--depth 1` to a temporary directory. Never use GitHub's code search.
+- **Backward compatibility: an interface only grows.** Once a release has part of one, never remove it, rename it or change what
+  it means. That's the gateway's API, the extensions' and adapters', and whatever else runs or is stored in another version. Add
+  beside it, and keep the old way working by translating it to the new one in one place. Our own code moves at once. What you add
+  stays, so think all of it through first.
 - The app and `mehd` can be different versions: a new field between them needs `#[serde(default)]`. Say so when a change
   needs both updated.
 - Never change a database step that's on `main`. Add one to the end of `STEPS`, and test it with old data.
