@@ -38,7 +38,7 @@ impl Shell {
             .clone()
             .run(async move { files::whole(&link, linked).await });
         self.ask_either(asked, window, cx, move |shell, picture, window, cx| {
-            let picture = picture.and_then(|(_, bytes)| {
+            let picture = picture.and_then(|bytes| {
                 let format = image_format(&bytes).ok_or("that isn't a picture")?;
                 Ok(Arc::new(Image::from_bytes(format, bytes)))
             });

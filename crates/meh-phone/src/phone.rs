@@ -49,7 +49,6 @@ use meh_client::{
     drafts::{self, Brings, Of, Written},
     fence::{Fence, Gates},
     files::{self, Linked, Opened},
-    frames,
     link::{Following, Link, Network, Told, forget_this_app, needs_a_newer_mehd},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
@@ -1221,8 +1220,8 @@ impl Actor {
                 self.tell_drafts();
                 self.set_standing(Standing::Removed(why));
             }
-            Told::Suspended(_) if self.standing == Standing::Suspended => {}
-            Told::Suspended(_) => {
+            Told::Suspended if self.standing == Standing::Suspended => {}
+            Told::Suspended => {
                 self.board.forgets_what_it_knew();
                 self.copies.forget();
                 self.handed.forgets();
@@ -1942,7 +1941,6 @@ impl Actor {
     }
 
     fn picture(&self, id: Option<u64>, linked: Linked) {
-        let mime = files::picture(&linked.path);
         let (turns, done) = (self.panel.takes_turns(), self.done.clone());
         let handed = self.handed.to_a_panel.clone();
         self.asking(id, |link| async move {
@@ -1951,11 +1949,11 @@ impl Actor {
             if whole.is_err() {
                 let _ = done.send(Done::PictureFailed(linked.thread, linked.path));
             }
-            let (_, bytes) = whole?;
+            let bytes = whole?;
             let picture = meh_telemetry::blocking(move || handed.over(&bytes)).await;
             let picture = picture.map_err(io::Error::other).flatten();
             let picture = picture.map_err(|it| ClientError::GaveUp(it.to_string()))?;
-            Ok(json!({"picture": picture, "mime": mime}))
+            Ok(json!({"picture": picture}))
         });
     }
 
@@ -2055,7 +2053,7 @@ impl Actor {
             return;
         };
         let (at, event) = (At { seq, index }, self.page.event_at(seq));
-        let block = event.as_ref().and_then(|it| frames::blocks(it).get(index));
+        let block = event.as_ref().and_then(|it| it.kind.content().get(index));
         let row = block.map(|block| Row::thing(&Thing::shown(at, 0, block), str::to_owned));
         self.tell(json!({
             "heard": "open_panel",

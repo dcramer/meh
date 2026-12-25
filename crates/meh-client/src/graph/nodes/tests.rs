@@ -190,7 +190,7 @@ fn nothing_is_left_out_and_what_runs_is_read_first() {
     let trail = asked(vec![ask(1, "Build it", parts.collect())]);
     canvas.trails.insert(top, trail.into());
     assert_eq!(canvas.nodes().len(), 1 + 32 + 1 + 60);
-    let wants = canvas.seen(|seen| wants(seen, &canvas.boxes, None));
+    let wants = canvas.seen(|seen| wants(seen, &canvas.boxes));
     assert_eq!((wants.len(), wants[0]), (33, last));
 }
 

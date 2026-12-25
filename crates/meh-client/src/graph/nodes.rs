@@ -34,14 +34,14 @@ pub fn ran(seen: &Seen, thread: ThreadId) -> Option<(u64, Option<u64>)> {
     Some((thread.created_ms(), to_ms))
 }
 
-pub fn wants(seen: &Seen, boxes: &[GraphBox], also: Option<ThreadId>) -> Vec<ThreadId> {
+pub fn wants(seen: &Seen, boxes: &[GraphBox]) -> Vec<ThreadId> {
     let shown = boxes.iter().filter_map(|it| it.thread);
     let is_old = |thread: &ThreadId| {
         let newest = seen.index.threads.get(thread).map(|it| it.summary.seq);
         let known = seen.trails.get(thread).map(|trail| trail.seq);
         newest.is_some_and(|newest| known.is_none_or(|known| known < newest))
     };
-    let mut wants: Vec<_> = shown.chain(also).filter(is_old).collect();
+    let mut wants: Vec<_> = shown.filter(is_old).collect();
     let is_over = |thread: &ThreadId| {
         let listed = &seen.index.threads[thread];
         !stands(listed, listed.status.is).is_open()

@@ -5,7 +5,7 @@ use meh_proto::{
         Block, Card, Data, Drawn, MODEL,
         frame::{Hosts, is_domain},
     },
-    event::{Event, EventKind},
+    event::Event,
 };
 
 #[derive(Debug, PartialEq)]
@@ -36,22 +36,9 @@ pub fn reaches(domain: &str, host: &str, port: u16) -> bool {
     is_it && its_port.parse() == Ok(port)
 }
 
-pub fn blocks(event: &Event) -> &[Block] {
-    match &event.kind {
-        EventKind::UserMessage { content, .. }
-        | EventKind::MessageEdited { content, .. }
-        | EventKind::AgentMessage { content, .. }
-        | EventKind::Replied { content, .. }
-        | EventKind::Shown { content, .. }
-        | EventKind::ScreenUsed { content, .. } => content,
-        EventKind::Step(step) => &step.result,
-        _ => &[],
-    }
-}
-
 pub fn block(events: &[Event], seq: u64, index: usize) -> Option<&Block> {
     let at = events.binary_search_by_key(&seq, |event| event.seq).ok()?;
-    blocks(&events[at]).get(index)
+    events[at].kind.content().get(index)
 }
 
 fn frame(block: &Block) -> Option<Frame<'_>> {
@@ -166,6 +153,7 @@ pub fn file_name(block: &Block) -> String {
 mod tests {
     use super::*;
     use meh_proto::content::{File, Looks};
+    use meh_proto::event::EventKind;
     use meh_proto::id::MessageId;
 
     #[test]

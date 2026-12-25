@@ -6,6 +6,7 @@ mod words;
 pub use layout::{Arranged, Line, Placed, Size, arrange};
 pub use moments::{Bar, Moments, moments};
 pub use nodes::{Seen, nodes, wants};
+pub use words::name_of;
 
 use crate::pull_request::Together;
 use meh_proto::{

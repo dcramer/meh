@@ -81,7 +81,7 @@ pub enum Told {
     News(News),
     Offline(String),
     Refused(String),
-    Suspended(String),
+    Suspended,
     TooOld,
     Moved(Box<Paired>),
 }
@@ -696,9 +696,9 @@ async fn stay(client: &Client, out: &UnboundedSender<Told>) {
             } => Told::Refused(message),
             ClientError::Refused {
                 code: ErrorCode::Suspended,
-                message,
+                ..
             } => {
-                absence.gives_way_to(Told::Suspended(message));
+                absence.gives_way_to(Told::Suspended);
                 tokio::time::sleep(SUSPENDED_RETRY).await;
                 continue;
             }

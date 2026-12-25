@@ -1,11 +1,8 @@
 pub mod in_view;
 
-use crate::link::Link;
+use crate::{attached::picture, link::Link};
 use meh_link::{
-    api::{
-        files::{About, GetFile},
-        threads::LookInFolder,
-    },
+    api::{files::GetFile, threads::LookInFolder},
     client::ClientError,
 };
 use meh_proto::{
@@ -63,17 +60,6 @@ pub fn safe(name: &str) -> String {
     }
 }
 
-pub fn picture(path: &str) -> Option<&'static str> {
-    let (_, ending) = path.rsplit_once('.')?;
-    Some(match ending.to_ascii_lowercase().as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        _ => return None,
-    })
-}
-
 fn opened(Place { path, line, saves }: Place) -> Opened {
     let Some(size) = saves else {
         return Opened::Text { path, line };
@@ -101,7 +87,7 @@ pub async fn open(link: &Link, linked: Linked) -> Result<Opened, ClientError> {
     Ok(opened(place.ok_or_else(gone)?))
 }
 
-pub async fn whole(link: &Link, linked: Linked) -> Result<(About, Vec<u8>), ClientError> {
+pub async fn whole(link: &Link, linked: Linked) -> Result<Vec<u8>, ClientError> {
     let mut coming = link.passed(&linked.asked()).await?;
     let about = coming.about().clone();
     if about.size > LARGEST_PICTURE {
@@ -112,7 +98,7 @@ pub async fn whole(link: &Link, linked: Linked) -> Result<(About, Vec<u8>), Clie
         all.extend(more);
     }
     match all.len() as u64 == about.left() {
-        true => Ok((about, all)),
+        true => Ok(all),
         false => Err(ClientError::Lost),
     }
 }

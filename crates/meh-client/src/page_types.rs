@@ -850,7 +850,7 @@ fn corners_for_kotlin() -> String {
         control,
         card,
         popup,
-        frame,
+        frame: _,
     } = Corners::PHONE;
     let Bubble { corner, side, over } = Bubble::PHONE;
     format!(
@@ -860,7 +860,6 @@ object Rounded {{
     val control = {control}.dp
     val card = {card}.dp
     val popup = {popup}.dp
-    val frame = {frame}.dp
 }}
 
 object Bubble {{

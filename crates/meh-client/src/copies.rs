@@ -399,11 +399,6 @@ impl Copies {
         (copy, saves)
     }
 
-    pub fn keep(&self, thread: ThreadId, copy: Copy) {
-        let (_, saves) = self.open(thread);
-        saves.closes(Some(copy));
-    }
-
     pub fn hold(&self, link: &Link, which: Which) -> Holds {
         let kept = self.lock();
         let folder = kept.local.folder_for_parts();
@@ -834,7 +829,7 @@ mod tests {
     #[test]
     fn what_the_janitor_let_go_is_fetched_again_once_the_gateway_is_back() {
         let copies = Copies::default();
-        copies.keep(thread(1), talk(1..=5));
+        copies.open(thread(1)).1.closes(Some(talk(1..=5)));
         let index = threads(&[(1, 5, false)]);
         assert_eq!(copies.lock().wanted(&index), []);
         copies.local().threads_are(BTreeSet::new());
@@ -946,7 +941,7 @@ mod tests {
         let copies = Copies::default();
         let mut copy = talk(1..=9);
         copy.is_another_apps = true;
-        copies.keep(thread(1), copy);
+        copies.open(thread(1)).1.closes(Some(copy));
         let index = threads(&[(1, 9, false)]);
         let (copy, saves) = copies.open(thread(1));
         let mut copy = copy.unwrap();
@@ -961,7 +956,7 @@ mod tests {
     #[test]
     fn a_thread_that_was_open_when_the_gateway_was_left_isnt_kept_again() {
         let copies = Copies::default();
-        copies.keep(thread(1), talk(1..=3));
+        copies.open(thread(1)).1.closes(Some(talk(1..=3)));
         let (copy, saves) = copies.open(thread(1));
         copies.local().clear();
         copies.forget();

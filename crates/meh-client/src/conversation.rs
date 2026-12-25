@@ -1017,7 +1017,7 @@ impl<V: View> Conversation<V> {
 
     fn shows_only(&mut self, at: BlockRef, event: Event) {
         let block = Some(&event).filter(|event| event.seq == at.seq);
-        let block = block.and_then(|event| frames::blocks(event).get(at.index));
+        let block = block.and_then(|event| event.kind.content().get(at.index));
         let Some(block) = block.cloned() else {
             self.cant_show = Some(GONE.to_owned());
             return;

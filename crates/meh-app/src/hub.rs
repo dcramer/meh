@@ -683,8 +683,8 @@ impl Hub {
                 self.save(cx);
                 self.board.was_refused();
             }
-            Told::Suspended(_) if self.status == Status::Suspended => {}
-            Told::Suspended(_) => {
+            Told::Suspended if self.status == Status::Suspended => {}
+            Told::Suspended => {
                 self.status = Status::Suspended;
                 self.board.forgets_what_it_knew();
                 self.forget_copies();

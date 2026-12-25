@@ -180,8 +180,7 @@ impl Shell {
     }
 
     fn brings_trails(&mut self, boxes: &[GraphBox], key: &str, cx: &mut Context<Self>) {
-        let picked = self.canvas(key).picked().and_then(|node| node.thread);
-        for thread in self.with_seen(key, cx, |seen| wants(seen, boxes, picked)) {
+        for thread in self.with_seen(key, cx, |seen| wants(seen, boxes)) {
             let board = &self.hub.read(cx).board;
             let shown = self.side.trails.entry(thread);
             let shown = shown.or_insert_with(|| board.shows(ReadTrail { thread }));

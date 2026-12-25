@@ -133,7 +133,7 @@ impl Shown {
         let mut copy = meh_client::copies::Copy::starting(summary);
         copy.events.push(event);
         self.bench.actor.page.close();
-        self.bench.actor.copies.keep(thread, copy);
+        self.bench.actor.copies.open(thread).1.closes(Some(copy));
         let actor = &mut self.bench.actor;
         actor.page.open(&actor.board, thread, None);
     }
@@ -737,10 +737,7 @@ fn a_gateway_that_removed_this_phone_leaves_no_list_and_nothing_open() {
 
 #[test]
 fn a_gateway_that_shut_this_phone_out_leaves_nothing_of_whats_new() {
-    for shuts_out in [
-        Told::Refused("it was removed".to_owned()),
-        Told::Suspended("it was suspended".to_owned()),
-    ] {
+    for shuts_out in [Told::Refused("it was removed".to_owned()), Told::Suspended] {
         let mut its = listing();
         its.is_shown_in_the_conversation(drawn_at(2));
         its.news(true);

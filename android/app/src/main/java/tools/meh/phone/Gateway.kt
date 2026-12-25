@@ -171,8 +171,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             standing = "unpaired"
             trouble = "This phone couldn't start its connection."
         } else if (mock != null && shot != "pair") {
-            val instant = extras?.getBoolean("MehMockInstant", shot != null) == true
-            demo(mock, instant)
+            demo(mock, instant = shot != null)
         }
         watchNetwork()
     }

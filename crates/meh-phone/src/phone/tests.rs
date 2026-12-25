@@ -242,7 +242,7 @@ impl Bench {
         }));
         let mut copy = meh_client::copies::Copy::starting(summary);
         copy.events.push(event.expect("an event"));
-        self.actor.copies.keep(thread, copy);
+        self.actor.copies.open(thread).1.closes(Some(copy));
         self.actor.page.open(&self.actor.board, thread, None);
         self.is_ready();
         self.heard();
@@ -857,9 +857,9 @@ fn a_suspended_phone_says_so_and_not_that_the_gateway_is_away() {
         at_ms: 1,
         kind: meh_proto::event::EventKind::note("For its eyes only".to_owned()),
     });
-    bench.actor.copies.keep(thread, copy);
+    bench.actor.copies.open(thread).1.closes(Some(copy));
     assert!(bench.actor.copies.open(thread).0.is_some());
-    bench.actor.told(Told::Suspended("it's suspended".into()));
+    bench.actor.told(Told::Suspended);
     assert!(bench.actor.copies.open(thread).0.is_none());
     let heard = bench.heard();
     let said = heard.iter().find(|said| said["heard"] == "standing");
@@ -1114,7 +1114,6 @@ fn a_file_shows_or_comes_to_the_phone_to_be_saved() {
     );
     assert_eq!(looks(3, "banner.jpg")["view"], "picture");
     let shown = &asks(5, "picture", "banner.jpg")["ok"];
-    assert_eq!(shown["mime"], "image/jpeg");
     assert!(Path::new(shown["picture"].as_str().unwrap()).exists());
 
     assert_eq!(asks(6, "save_file", "banner.jpg")["ok"], Value::Null);
@@ -1459,7 +1458,7 @@ fn what_an_agent_has_open_is_followed_while_you_see_its_card() {
     });
     copy.events
         .push(serde_json::from_value(used).expect("an event"));
-    bench.actor.copies.keep(thread, copy);
+    bench.actor.copies.open(thread).1.closes(Some(copy));
     bench.actor.page.open(&bench.actor.board, thread, None);
     bench.is_ready();
     bench.actor.settle();

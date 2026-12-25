@@ -160,7 +160,7 @@ impl World {
             return Told::Refused(why);
         }
         if self.is_suspended {
-            return Told::Suspended("this device is suspended".into());
+            return Told::Suspended;
         }
         if let Some(why) = self.offline.clone() {
             return Told::Offline(why);
@@ -230,7 +230,7 @@ impl World {
             Told::News(news) => tx.send(Told::News(news.clone())).is_ok(),
             Told::Offline(why) => tx.send(Told::Offline(why.clone())).is_ok(),
             Told::Refused(why) => tx.send(Told::Refused(why.clone())).is_ok(),
-            Told::Suspended(why) => tx.send(Told::Suspended(why.clone())).is_ok(),
+            Told::Suspended => tx.send(Told::Suspended).is_ok(),
             Told::TooOld => tx.send(Told::TooOld).is_ok(),
             Told::Moved(paired) => tx.send(Told::Moved(paired.clone())).is_ok(),
         });

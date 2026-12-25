@@ -114,7 +114,7 @@ capture() {
   if [ "$look" = dark ]; then night=yes; else night=no; fi
   device shell cmd uimode night "$night" >/dev/null
   device shell am start -S -W -n "$app/tools.meh.phone.MainActivity" --es MehShot "$shown" --es MehLook "$look" \
-    --es MehMock "$(quoted "$scenario")" --ez MehMockInstant true "$@"
+    --es MehMock "$(quoted "$scenario")" "$@"
   if ! device logcat -e ready -m 1 -s MehShot; then
     device logcat -d -s MehShot AndroidRuntime chromium libc >&2
     device exec-out screencap -p > "$file" || true

@@ -147,8 +147,8 @@ mod tests {
         absence.is_over();
         assert!(matches!(told.try_recv(), Ok(Told::Reached)));
         absence.goes_on(&ClientError::Lost);
-        absence.gives_way_to(Told::Suspended("suspended".into()));
-        assert!(matches!(told.try_recv(), Ok(Told::Suspended(_))));
+        absence.gives_way_to(Told::Suspended);
+        assert!(matches!(told.try_recv(), Ok(Told::Suspended)));
         absence
             .during(pretend_it_takes(Duration::from_secs(60)))
             .await;
@@ -156,8 +156,8 @@ mod tests {
 
         away_for(&mut absence, 60).await;
         assert!(matches!(told.try_recv(), Ok(Told::Offline(_))));
-        absence.gives_way_to(Told::Suspended("suspended".into()));
-        assert!(matches!(told.try_recv(), Ok(Told::Suspended(_))));
+        absence.gives_way_to(Told::Suspended);
+        assert!(matches!(told.try_recv(), Ok(Told::Suspended)));
         away_for(&mut absence, 60).await;
         assert!(matches!(told.try_recv(), Ok(Told::Offline(_))), "again");
     }

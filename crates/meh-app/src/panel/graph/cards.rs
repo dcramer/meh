@@ -9,7 +9,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    graph::{Asks, FILES_SHOWN, Is, Kind, Node, Size as Sized},
+    graph::{Asks, FILES_SHOWN, Is, Kind, Node, Size as Sized, name_of},
     pull_request::Together,
 };
 use meh_link::api::threads::AnswerQuestion;
@@ -225,13 +225,8 @@ impl Card {
             let room = room - 2. * WELL_SIDES;
             let files = node.files.iter().rev().take(FILES_SHOWN);
             let files = files.map(|file| {
-                let name = file.path.rsplit(['/', '\\']).next();
-                FILE.cut(
-                    name.unwrap_or(&file.path),
-                    room - AMOUNTS,
-                    (MONO, normal),
-                    window,
-                )
+                let name = name_of(&file.path);
+                FILE.cut(name, room - AMOUNTS, (MONO, normal), window)
             });
             card.files = files.collect();
             if !node.body.is_empty() {

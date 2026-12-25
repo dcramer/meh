@@ -660,7 +660,7 @@ async fn a_thread_that_was_here_is_shown_before_the_gateway_answers() {
     let summary = bench.board.index.threads[&thread].summary.clone();
     let mut copy = Copy::starting(summary);
     copy.events.push(skips(1, 1));
-    bench.page.copies.keep(thread, copy);
+    bench.page.copies.open(thread).1.closes(Some(copy));
     bench.ready();
     bench.page.open(&bench.board, thread, None);
     assert_eq!(bench.told("load").len(), 1);
