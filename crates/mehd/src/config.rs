@@ -384,13 +384,14 @@ mod tests {
         let mut config = Config::load(&home).unwrap();
         config.hold_its_port().unwrap();
         let here = std::net::Ipv4Addr::LOCALHOST;
-        config
-            .become_gateway(&home, Some(vec![here.into()]))
-            .unwrap();
-        let Role::Gateway { port, .. } = config.role else {
-            panic!("{:?}", config.role);
+        let other = std::net::TcpListener::bind((here, 0)).unwrap();
+        let port = other.local_addr().unwrap().port();
+        config.role = Role::Gateway {
+            listen: vec![here.into()],
+            port,
+            from: None,
+            to: None,
         };
-        let other = std::net::TcpListener::bind((here, port)).unwrap();
         assert!(config.hold_its_port().is_err());
         drop(other);
         config.hold_its_port().unwrap();
