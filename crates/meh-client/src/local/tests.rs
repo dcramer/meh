@@ -89,7 +89,8 @@ impl Place {
 
     fn bytes(&self) -> u64 {
         let files = fs::read_dir(self.0.join("2")).unwrap().flatten();
-        files.map(|file| file.metadata().unwrap().len()).sum()
+        let there = files.filter_map(|file| file.metadata().ok());
+        there.map(|file| file.len()).sum()
     }
 }
 
