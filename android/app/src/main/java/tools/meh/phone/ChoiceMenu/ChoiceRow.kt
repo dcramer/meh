@@ -79,7 +79,9 @@ private fun ChoiceButton(
 }
 
 @Composable
-fun ChoiceRow(choice: JSONObject, ground: Color, inset: Dp = besideRow, action: () -> Unit) {
+fun ChoiceRow(
+    choice: JSONObject, ground: Color, inset: Dp = besideRow, keepsMark: Boolean = false, action: () -> Unit
+) {
     val look = LocalLook.current
     val name = choice.str("name")
     val says = choice.str("says")
@@ -91,7 +93,7 @@ fun ChoiceRow(choice: JSONObject, ground: Color, inset: Dp = besideRow, action: 
     ) {
         val mark = if (isChosen) look.text else look.quiet
         val its = choice.obj("mark")
-        if (its != null && (its.has("of") || !its.isNull("icon"))) {
+        if (its != null && (keepsMark || its.has("of") || !its.isNull("icon"))) {
             ChoiceMarkView(its, color = if (isRefused) mark.copy(alpha = 0.6f) else mark)
         }
         NameAndMore(name, says, if (isRefused) look.quiet else look.text, Modifier.weight(1f))
@@ -100,7 +102,7 @@ fun ChoiceRow(choice: JSONObject, ground: Color, inset: Dp = besideRow, action: 
 }
 
 @Composable
-private fun NameAndMore(name: String, says: String, color: Color, modifier: Modifier) {
+private fun NameAndMore(name: String, says: String, color: Color, modifier: Modifier, isBelow: Boolean = false) {
     val quiet = LocalLook.current.quiet
     Layout({
         Text(name, style = Type.threadTitle, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -109,7 +111,7 @@ private fun NameAndMore(name: String, says: String, color: Color, modifier: Modi
     }, modifier) { (title, beside, below), space ->
         val width = space.maxWidth
         val wide = title.maxIntrinsicWidth(Constraints.Infinity) + beside.maxIntrinsicWidth(Constraints.Infinity)
-        val isBeside = says.isEmpty() || wide + between.roundToPx() <= width
+        val isBeside = says.isEmpty() || !isBelow && wide + between.roundToPx() <= width
         val loose = Constraints(maxWidth = width)
         val top = title.measure(loose)
         val more = (if (isBeside) beside else below).measure(loose)
@@ -133,6 +135,18 @@ fun ChoiceLine(mark: JSONObject?, name: String, says: String, inset: Dp = beside
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         Icon("chevron-right", 14.dp)
+    }
+}
+
+@Composable
+fun CardLine(
+    name: String, says: String = "", opens: Boolean = false, isBelow: Boolean = false, enabled: Boolean = true,
+    mark: @Composable () -> Unit, action: () -> Unit
+) {
+    ChoiceButton(listOf(name, says).filter { it.isNotEmpty() }.joinToString(), besideRow, enabled = enabled, action = action) {
+        mark()
+        NameAndMore(name, says, LocalLook.current.text, Modifier.weight(1f), isBelow)
+        if (opens) Icon("chevron-right", 14.dp)
     }
 }
 

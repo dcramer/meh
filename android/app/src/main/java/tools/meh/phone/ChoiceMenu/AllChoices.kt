@@ -1,6 +1,10 @@
 package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -28,13 +32,32 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
-fun AllChoices(gateway: Gateway, choosing: Choosing, list: JSONObject, column: ReadingColumn) {
+fun OpenAllChoices(
+    gateway: Gateway, list: JSONObject?, column: ReadingColumn, thread: String?,
+    pick: (JSONObject) -> Unit, back: () -> Unit
+) {
+    val focus = LocalFocusManager.current
+    val moves = tween<IntOffset>(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
+    var last by remember { mutableStateOf<JSONObject?>(null) }
+    if (list != null) SideEffect { last = list }
+    LaunchedEffect(list != null) { if (list != null) focus.clearFocus() }
+    AnimatedVisibility(list != null, enter = slideInVertically(moves) { it }, exit = slideOutVertically(moves) { it }) {
+        (list ?: last)?.let { AllChoices(gateway, it, column, thread, pick, back) }
+    }
+}
+
+@Composable
+private fun AllChoices(
+    gateway: Gateway, list: JSONObject, column: ReadingColumn, thread: String?,
+    pick: (JSONObject) -> Unit, back: () -> Unit
+) {
     val look = LocalLook.current
     val all = list.obj("all") ?: return
     val name = list.str("name")
@@ -45,13 +68,15 @@ fun AllChoices(gateway: Gateway, choosing: Choosing, list: JSONObject, column: R
     val rows = if (typed.isBlank()) everything else found ?: everything
     val scroll = rememberLazyListState()
     val isDragged by scroll.interactionSource.collectIsDraggedAsState()
-    BackHandler(onBack = choosing::back)
+    BackHandler(onBack = back)
     DisposableEffect(keyboard) { onDispose { keyboard.clearFocus() } }
     LaunchedEffect(isDragged) { if (isDragged) keyboard.clearFocus() }
     LaunchedEffect(found) { scroll.scrollToItem(0) }
     LaunchedEffect(typed, everything) {
         found = if (typed.isBlank()) null else try {
-            val answer = gateway.request(json("ask" to "find_choices", "list" to name, "typed" to typed)) as? JSONArray
+            val answer = gateway.request(
+                json("ask" to "find_choices", "thread" to thread, "list" to name, "typed" to typed)
+            ) as? JSONArray
             answer?.let { its -> List(its.length()) { its.getJSONObject(it) } } ?: found
         } catch (error: CancellationException) {
             throw error
@@ -74,7 +99,7 @@ fun AllChoices(gateway: Gateway, choosing: Choosing, list: JSONObject, column: R
         ) {
             LazyColumn(Modifier.fillMaxWidth().weight(1f), scroll) {
                 items(rows, { it.str("pick") }) { choice ->
-                    ChoiceRow(choice, look.raise2, column.bleed) { choosing.pick(choice) }
+                    ChoiceRow(choice, look.raise2, column.bleed) { pick(choice) }
                 }
                 if (rows.isEmpty()) item {
                     Box(Modifier.height(Size.row).padding(horizontal = column.bleed), Alignment.CenterStart) {
@@ -83,7 +108,7 @@ fun AllChoices(gateway: Gateway, choosing: Choosing, list: JSONObject, column: R
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoundButton("x", "Back", action = choosing::back)
+                RoundButton("x", "Back", action = back)
                 Search(typed, all.str("search"), Modifier.weight(1f)) { typed = it }
             }
         }

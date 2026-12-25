@@ -226,6 +226,7 @@ struct Press: ButtonStyle {
 final class Drawings {
     static let shared = Drawings()
     private static let pixelsToAPoint: CGFloat = 4
+    private static let menuSize: CGFloat = 18
     private static let unknown = "puzzle"
     private var brought: [String: UIImage] = [:]
 
@@ -236,6 +237,13 @@ final class Drawings {
                 .flatMap { UIImage(data: $0, scale: Self.pixelsToAPoint) }?
                 .withRenderingMode(.alwaysTemplate)
         }
+    }
+
+    func inMenu(_ name: String) -> Image {
+        guard let its = brought[name] ?? UIImage(named: name) ?? UIImage(named: Self.unknown) else { return image(name) }
+        let size = CGSize(width: Self.menuSize, height: Self.menuSize)
+        let drawn = UIGraphicsImageRenderer(size: size).image { _ in its.draw(in: CGRect(origin: .zero, size: size)) }
+        return Image(uiImage: drawn.withRenderingMode(.alwaysTemplate))
     }
 
     func image(_ name: String) -> Image {

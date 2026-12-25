@@ -2,149 +2,47 @@ import SwiftUI
 
 struct ThreadMenu: View {
     let thread: String
-    var hasOnlyPull = false
     @Environment(Gateway.self) private var gateway
 
     var body: some View {
         if let info = gateway.threads[thread] {
-            let canOpen = gateway.profiles.contains { $0.id == info.profile }
-            ThreadChoices(
-                thread: thread,
-                shows: ThreadChoices.Shown(
-                    info, hasOnlyPull: hasOnlyPull, model: gateway.models[thread], canOpenProfile: canOpen)
-            )
-            .equatable()
+            ThreadChoices(thread: thread, pulls: info.pr.flatMap { $0.each.count > 1 ? $0 : nil }, its: Acts.About(info))
+                .equatable()
         }
     }
 }
 
 private struct ThreadChoices: View, Equatable {
-    struct Model: Equatable, Sendable {
-        let name: String
-        let says: String
-    }
-
-    struct Shown: Equatable, Sendable {
-        let onlyPull: PullRequest?
-        let pulls: PullRequests?
-        let canStop: Bool
-        let pinned: Bool
-        let marks: Marks?
-        let profile: String
-        let profileSays: String?
-        let profileIcon: String?
-        let canOpenProfile: Bool
-        let model: Model?
-        let modelName: String
-        let archived: Bool
-        let expired: Bool
-        let asksToArchive: Bool
-
-        init(_ info: ThreadInfo, hasOnlyPull: Bool, model: ChoiceList?, canOpenProfile: Bool) {
-            let each = info.pr?.each ?? []
-            onlyPull = hasOnlyPull && each.count == 1 ? each.first : nil
-            pulls = each.count > 1 ? info.pr : nil
-            canStop = info.stoppable
-            pinned = info.pinned
-            marks = info.marks
-            profile = info.profile
-            profileSays = info.profileSays
-            profileIcon = info.profileIcon
-            self.canOpenProfile = canOpenProfile
-            self.model = model.map { Model(name: $0.name, says: $0.says) }
-            modelName = info.modelName
-            archived = info.archived
-            expired = info.expired
-            asksToArchive = info.asksToArchive != nil
-        }
-    }
-
     let thread: String
-    let shows: Shown
-    @Environment(Gateway.self) private var gateway
+    let pulls: PullRequests?
+    let its: Acts.About
     @Environment(Acts.self) private var acts
-    @Environment(Choosing.self) private var choosing
 
     nonisolated static func == (one: Self, other: Self) -> Bool {
-        one.thread == other.thread && one.shows == other.shows
+        one.thread == other.thread && one.pulls == other.pulls && one.its == other.its
     }
 
     var body: some View {
-        if let pull = shows.onlyPull {
-            Button { gateway.open(pull) } label: { Label(pull.says, image: pull.icon) }
-            Divider()
-        }
-        if let pulls = shows.pulls {
-            if pulls.isMany {
-                Menu {
-                    PullRequestChoices(pr: pulls)
-                } label: {
-                    Text(pulls.says)
-                    Image(pulls.icon)
-                }
-                .named("Pull requests")
-            } else {
+        if let pulls {
+            Menu {
                 PullRequestChoices(pr: pulls)
-            }
-            Divider()
-        }
-        if shows.canStop {
-            Button("Stop") { acts.stop(thread) }
-                .named("Stop")
-        }
-        Button(shows.pinned ? "Unpin" : "Pin") { acts.pin(thread, !shows.pinned) }
-            .named(shows.pinned ? "Unpin" : "Pin")
-        if let marks = shows.marks {
-            Button(marks.words) { acts.mark(thread, marks) }
-                .named(marks.words)
-        }
-        Button("Rename") { acts.askToRename(thread) }
-            .named("Rename")
-        if shows.profileSays != nil || shows.model != nil || !shows.modelName.isEmpty {
-            Divider()
-        }
-        if let says = shows.profileSays {
-            Button {
-                gateway.showsUsage = shows.profile
             } label: {
-                Text("Profile")
-                Text(says)
-                if let icon = shows.profileIcon { Drawings.shared.image(icon) }
+                Text(pulls.says)
+                Drawings.shared.inMenu(pulls.icon)
             }
-            .disabled(!shows.canOpenProfile)
-            .named("Profile")
-        }
-        if let model = shows.model {
-            Button {
-                if let its = gateway.models[thread] { choosing.open(its, of: thread) }
-            } label: {
-                Text(model.name)
-                Text(model.says)
-            }
-            .named(model.name)
-        } else if !shows.modelName.isEmpty {
-            Button {} label: {
-                Text("Model")
-                Text(shows.modelName)
-            }
-            .disabled(true)
-            .named("Model")
-        }
-        if !shows.expired {
+            .named("Pull requests")
             Divider()
-            putAway
         }
-    }
-
-    @ViewBuilder
-    private var putAway: some View {
-        if shows.archived {
-            Button("Restore") { acts.restore(thread) }
-                .named("Restore")
-        } else {
-            let archive = shows.asksToArchive ? "Archive…" : "Archive"
-            Button(archive) { acts.askToArchive(thread) }
-                .named(archive)
+        let groups = acts.on(thread, its)
+        ForEach(Array(groups.enumerated()), id: \.offset) { at, group in
+            if at > 0 { Divider() }
+            ForEach(group) { one in
+                Button(action: one.act) {
+                    Text(one.name)
+                    Drawings.shared.inMenu(one.icon)
+                }
+                .named(one.name)
+            }
         }
     }
 }
@@ -157,12 +55,16 @@ struct PullRequestChoices: View {
         ForEach(pr.each, id: \.url) { one in
             Button { gateway.open(one) } label: {
                 Text(one.title)
-                Text("#\(String(one.number)) · \(one.status)")
-                Image(one.icon)
+                Text(one.about)
+                Drawings.shared.inMenu(one.icon)
             }
             .named("\(one.title), \(one.says)")
         }
     }
+}
+
+extension PullRequest {
+    var about: String { "#\(String(number)) · \(status)" }
 }
 
 struct PullRequestButton<Words: View>: View {
@@ -186,6 +88,27 @@ struct PullRequestButton<Words: View>: View {
 @MainActor
 @Observable
 final class Acts {
+    struct Act: Identifiable {
+        let name: String
+        let icon: String
+        let act: () -> Void
+        var id: String { name }
+    }
+
+    struct About: Equatable, Sendable {
+        let canStop: Bool
+        let pinned: Bool
+        let marks: Marks?
+        let archived: Bool
+        let expired: Bool
+        let asksToArchive: Bool
+
+        init(_ info: ThreadInfo) {
+            (canStop, pinned, marks) = (info.stoppable, info.pinned, info.marks)
+            (archived, expired, asksToArchive) = (info.archived, info.expired, info.asksToArchive != nil)
+        }
+    }
+
     struct Archiving {
         let thread: String
         let asks: Question
@@ -198,6 +121,18 @@ final class Acts {
 
     init(gateway: Gateway) {
         self.gateway = gateway
+    }
+
+    func on(_ thread: String, _ its: About) -> [[Act]] {
+        var often: [Act] = []
+        if its.canStop { often.append(Act(name: "Stop", icon: "stop") { self.stop(thread) }) }
+        often.append(Act(name: its.pinned ? "Unpin" : "Pin", icon: "pin") { self.pin(thread, !its.pinned) })
+        if let marks = its.marks { often.append(Act(name: marks.words, icon: marks.icon) { self.mark(thread, marks) }) }
+        often.append(Act(name: "Rename", icon: "pencil") { self.askToRename(thread) })
+        if its.expired { return [often] }
+        if its.archived { return [often, [Act(name: "Restore", icon: "archive-restore") { self.restore(thread) }]] }
+        let archive = its.asksToArchive ? "Archive…" : "Archive"
+        return [often, [Act(name: archive, icon: "archive") { self.askToArchive(thread) }]]
     }
 
     func stop(_ thread: String) {

@@ -16,8 +16,10 @@ struct SideButtons: View {
     let act: (Act) -> Void
     @Environment(Gateway.self) private var gateway
     @Environment(Choosing.self) private var choosing
+    @Environment(ThreadCard.self) private var card
     @Environment(\.look) private var look
 
+    private var isCovered: Bool { choosing.showsAll || card.showsAll }
     private var isList: Bool { side.shown == [.threads] }
     private var hasList: Bool { side.shown.contains(.threads) }
     private var thread: String? {
@@ -62,10 +64,10 @@ struct SideButtons: View {
             }
         }
         .frame(width: Self.slot, height: height)
-        .opacity(choosing.showsAll ? 0 : 1)
-        .allowsHitTesting(!choosing.showsAll)
-        .accessibilityHidden(choosing.showsAll)
-        .follows(choosing.showsAll)
+        .opacity(isCovered ? 0 : 1)
+        .allowsHitTesting(!isCovered)
+        .accessibilityHidden(isCovered)
+        .follows(isCovered)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { choosing.sideButtons = $0 }
         .onDisappear { choosing.sideButtons = nil }
     }
@@ -99,16 +101,8 @@ struct SideButtons: View {
             .accessibilityLabel(pr.says)
             .named("Pull request")
         }
-        Menu {
-            ThreadMenu(thread: thread, hasOnlyPull: !hasPullRequest)
-        } label: {
-            Slot(icon: "ellipsis", colour: look.quiet)
-        }
-        .menuIndicator(.hidden)
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .accessibilityLabel("More")
-        .named("More")
+        button("ellipsis", "More", isOn: card.isOpen) { card.open(thread, hasOnlyPull: !hasPullRequest) }
+            .opensCard(card, isBeside: true)
     }
 
     private func group<Slots: View>(@ViewBuilder _ slots: () -> Slots) -> some View {

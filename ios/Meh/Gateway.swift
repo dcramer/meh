@@ -62,7 +62,6 @@ struct PullRequests: Codable, Hashable, Sendable {
     let words: String
     let says: String
     let each: [PullRequest]
-    let isMany: Bool
 }
 
 extension Gateway {
@@ -110,6 +109,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
 
 struct Marks: Codable, Equatable, Sendable {
     let `do`: String
+    let icon: String
     let words: String
 }
 

@@ -332,8 +332,8 @@ fun Within(title: String) {
 }
 
 @Composable
-fun PullRequestIcon(pr: JSONObject) {
-    Icon(pr.getString("icon"), 12.dp, LocalLook.current.colour(pr.getString("tone")))
+fun PullRequestIcon(pr: JSONObject, size: Dp = 12.dp) {
+    Icon(pr.getString("icon"), size, LocalLook.current.colour(pr.getString("tone")))
 }
 
 @Composable

@@ -91,6 +91,7 @@ struct Shell: View {
     @State private var isLooking = false
     @State private var reserved: EdgeInsets?
     @State private var keyboard = KeyboardWatch()
+    @State private var card = ThreadCard()
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -103,7 +104,8 @@ struct Shell: View {
                     size: space.size, reserved: reserved, isTyping: all.bottom > reserved.bottom + 1,
                     arrangement: Arrangement(
                         width: space.size.width, buttonsOn: edge, crease: Platform.crease(in: space)))
-                let isCovered = gateway.showsUsage != nil || !seen(in: layout).contains(.place)
+                let isAway = !seen(in: layout).contains(.place)
+                let isCovered = gateway.showsUsage != nil || card.showsAll || isAway
                 Group {
                     switch layout.arrangement {
                     case .drawer:
@@ -134,6 +136,9 @@ struct Shell: View {
                 .onChange(of: isCovered, initial: true) { _, covered in
                     gateway.tell(["ask": "covered", "on": covered])
                 }
+                .onChange(of: card.showsAll && isAway) { _, isHidden in
+                    if isHidden { bringThread(in: layout) }
+                }
             }
             .ignoresSafeArea(keyboard.isShown && !keyboard.isOnASheet ? [] : .keyboard, edges: .bottom)
         }
@@ -142,9 +147,11 @@ struct Shell: View {
                 .onGeometryChange(for: EdgeInsets.self, of: \.safeAreaInsets) { reserved = $0 }
                 .ignoresSafeArea(.keyboard)
         }
+        .overlay { OpenThreadCard(card: card, acts: acts, go: go) }
         .modifier(Asking(acts: acts))
         .modifier(ShowsUsage { go(to: .profile($0)) })
         .environment(acts)
+        .environment(card)
         .onChange(of: gateway.panelOpen) { _, incoming in
             guard let incoming else { return }
             gateway.panelOpen = nil
@@ -180,6 +187,7 @@ struct Shell: View {
         .animation(Motion.usual, value: listHidden)
         .animation(Motion.usual, value: trail.last)
         .onChange(of: trail.place, initial: true) { _, now in
+            card.close()
             gateway.open = now.thread
             if let thread = now.thread {
                 gateway.tell(["ask": "open", "thread": thread])
@@ -225,6 +233,12 @@ struct Shell: View {
     private func showMessage(in layout: Layout) {
         let isBeside = layout.seen(of: trail, listHidden: listHidden, panelWide: false).contains(.place)
         if isBeside { panelWide = false } else { trail.back() }
+    }
+
+    private func bringThread(in layout: Layout) {
+        panelWide = false
+        trail.stay()
+        if !layout.seen(of: trail, listHidden: listHidden, panelWide: false).contains(.place) { trail.panel = nil }
     }
 
     private func popNav() {

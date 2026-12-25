@@ -3,28 +3,15 @@ import SwiftUI
 @MainActor
 @Observable
 final class Choosing {
-    enum Source: Equatable {
-        case newThread
-        case thread(String)
-    }
-
-    private(set) var source: Source?
+    private(set) var isOpen = false
     private(set) var path: [String] = []
     private(set) var showsAll = false
     private(set) var picked = 0
     var turnsOn: TurnsOn?
     var title = CGRect.zero
-    var pane: CGRect?
     var sideButtons: CGRect?
 
-    var isOpen: Bool { source != nil }
-
-    func open() { (source, path, showsAll) = (.newThread, [], false) }
-
-    func open(_ model: ChoiceList, of thread: String) {
-        if let its = model.turnsOn { return turnsOn = its }
-        (source, path, showsAll) = (.thread(thread), [model.name], false)
-    }
+    func open() { (isOpen, path, showsAll) = (true, [], false) }
 
     func go(into list: ChoiceList) {
         guard let its = list.turnsOn else { return path.append(list.name) }
@@ -40,53 +27,40 @@ final class Choosing {
     func back() {
         if showsAll {
             showsAll = false
-        } else if path.count > first {
+        } else if !path.isEmpty {
             path.removeLast()
         } else {
             close()
         }
     }
 
-    func close() { (source, path, showsAll) = (nil, [], false) }
+    func close() { (isOpen, path, showsAll) = (false, [], false) }
 
-    func pick(_ choice: Choice, _ gateway: Gateway, _ acts: Acts) {
-        switch source {
-        case .newThread:
-            gateway.tell(["ask": "pick", "pick": choice.pick.said])
-            picked += 1
-            showsAll = false
-            if lists(from: gateway).count > 1 {
-                path = []
-            } else {
-                close()
-            }
-        case .thread(let thread):
-            if let its = choice.pick.choice { acts.choose(its, in: thread) }
-            picked += 1
-            close()
-        case nil:
-            return
-        }
+    func pick(_ choice: Choice, _ gateway: Gateway) {
+        gateway.tell(["ask": "pick", "pick": choice.pick.said])
+        picked += 1
+        showsAll = false
+        if lists(from: gateway).count > 1 { path = [] } else { close() }
     }
 
     func lists(from gateway: Gateway) -> [ChoiceList] {
-        switch source {
-        case .newThread: gateway.start?.lists ?? []
-        case .thread(let thread): gateway.models[thread].map { [$0] } ?? []
-        case nil: []
-        }
+        isOpen ? gateway.start?.lists ?? [] : []
     }
 
     func current(from gateway: Gateway) -> ChoiceList? {
-        var (lists, its) = (lists(from: gateway), ChoiceList?.none)
+        lists(from: gateway).list(at: path)
+    }
+}
+
+extension [ChoiceList] {
+    func list(at path: [String]) -> ChoiceList? {
+        var (lists, its) = (self, ChoiceList?.none)
         for name in path {
             its = lists.first { $0.name == name }
             lists = its?.lists ?? []
         }
         return its
     }
-
-    fileprivate var first: Int { source == .newThread ? 0 : 1 }
 }
 
 @MainActor
@@ -106,7 +80,7 @@ private struct ChoiceCard: @MainActor Identifiable {
     static func all(of choosing: Choosing, _ gateway: Gateway) -> [ChoiceCard] {
         var lists = choosing.lists(from: gateway)
         var cards: [ChoiceCard] = []
-        if choosing.first == 0, !lists.isEmpty {
+        if choosing.isOpen, !lists.isEmpty {
             cards.append(ChoiceCard(name: "Start in", rows: [], all: nil, lists: lists, isFirst: true))
         }
         for name in choosing.path {
@@ -138,7 +112,6 @@ struct ChoiceMenu: View {
     private static let gap: CGFloat = 8
 
     @Bindable var choosing: Choosing
-    let acts: Acts
     @AccessibilityFocusState private var focused: String?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -151,10 +124,7 @@ struct ChoiceMenu: View {
         }
         .follows(isShown)
         .follows(choosing.path)
-        .sheet(item: $choosing.turnsOn) { its in
-            KeyModelsSheet(key: its.key, name: its.name) { choosing.turnsOn = nil }
-                .onDisappear { gateway.tell(["ask": "look_at_key", "key": NSNull()]) }
-        }
+        .modifier(TurnsOnModels(its: $choosing.turnsOn))
     }
 
     private var menu: some View {
@@ -179,8 +149,7 @@ struct ChoiceMenu: View {
     }
 
     private func title(in space: CGRect) -> CGRect {
-        guard choosing.source == .newThread else { return .zero }
-        return choosing.title.offsetBy(dx: -space.minX, dy: -space.minY)
+        choosing.title.offsetBy(dx: -space.minX, dy: -space.minY)
     }
 
     private func cards(in space: CGRect) -> some View {
@@ -216,7 +185,7 @@ struct ChoiceMenu: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(card.rows) { choice in
-                        ChoiceRow(choice: choice, ground: look.raise3) { choosing.pick(choice, gateway, acts) }
+                        ChoiceRow(choice: choice, ground: look.raise3) { choosing.pick(choice, gateway) }
                     }
                     if let all = card.all {
                         line
@@ -253,17 +222,12 @@ struct ChoiceMenu: View {
     }
 
     private func left(in room: CGRect) -> CGFloat {
-        let wanted: CGFloat
-        switch choosing.source {
-        case .thread: wanted = (choosing.pane ?? room).maxX - Self.gap - ChoiceCard.width
-        default: wanted = choosing.title.minX - Self.gap
-        }
-        return max(min(wanted, room.maxX - ChoiceCard.width), room.minX)
+        max(min(choosing.title.minX - Self.gap, room.maxX - ChoiceCard.width), room.minX)
     }
 
     private func tops(of cards: [ChoiceCard], in room: CGRect) -> [CGFloat] {
         var tops: [CGFloat] = []
-        var from = choosing.source == .newThread ? choosing.title.maxY + Self.gap : (choosing.pane ?? room).minY + Size.bar
+        var from = choosing.title.maxY + Self.gap
         for (at, card) in cards.enumerated() {
             if at > 0, let name = card.name { from = tops[at - 1] + cards[at - 1].top(of: name) }
             tops.append(max(min(from, room.maxY - card.height), room.minY))
@@ -272,12 +236,25 @@ struct ChoiceMenu: View {
     }
 }
 
-private struct Veil: Shape {
+struct TurnsOnModels: ViewModifier {
+    @Binding var its: TurnsOn?
+    @Environment(Gateway.self) private var gateway
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $its) { key in
+            KeyModelsSheet(key: key.key, name: key.name) { its = nil }
+                .onDisappear { gateway.tell(["ask": "look_at_key", "key": NSNull()]) }
+        }
+    }
+}
+
+struct Veil: Shape {
     let around: CGRect
+    var corner: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
         var path = Path(rect)
-        path.addRect(around)
+        path.addRoundedRect(in: around, cornerSize: CGSize(width: corner, height: corner))
         return path
     }
 }

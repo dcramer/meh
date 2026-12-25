@@ -9,6 +9,8 @@ struct ChoiceMarkView: View {
             Icon(name: icon, size: size)
         } else if let full = mark.full, let of = mark.of {
             Bars(full: full, of: of).frame(width: size, height: size)
+        } else {
+            Color.clear.frame(width: size, height: size)
         }
     }
 }
@@ -44,24 +46,25 @@ struct ChoiceRow: View {
     let isRefused: Bool
     let ground: Color
     let inset: CGFloat
+    let keepsMark: Bool
     let action: () -> Void
     @Environment(\.look) private var look
 
-    init(choice: Choice, ground: Color, inset: CGFloat = 12, action: @escaping () -> Void) {
+    init(choice: Choice, ground: Color, inset: CGFloat = 12, keepsMark: Bool = false, action: @escaping () -> Void) {
         (mark, name, says) = (choice.mark, choice.name, choice.says)
         (isChosen, isRefused) = (choice.isChosen, choice.isRefused)
-        (self.ground, self.inset, self.action) = (ground, inset, action)
+        (self.ground, self.inset, self.keepsMark, self.action) = (ground, inset, keepsMark, action)
     }
 
     init(line: PickLine, ground: Color, action: @escaping () -> Void) {
         (mark, name, says, isChosen, isRefused) = (line.mark, line.name, "", line.isChosen, false)
-        (self.ground, inset, self.action) = (ground, 12, action)
+        (self.ground, inset, keepsMark, self.action) = (ground, 12, false, action)
     }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 11) {
-                if mark.icon != nil || mark.full != nil {
+                if keepsMark || mark.icon != nil || mark.full != nil {
                     ChoiceMarkView(mark: mark)
                         .foregroundStyle(isChosen ? look.text : look.quiet)
                         .opacity(isRefused ? 0.6 : 1)
@@ -117,6 +120,30 @@ struct ChoiceLine: View {
     }
 }
 
+struct CardLine<Mark: View>: View {
+    let name: String
+    var says = ""
+    var opens = false
+    var isBelow = false
+    let action: () -> Void
+    @ViewBuilder let mark: Mark
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                mark.foregroundStyle(look.quiet)
+                NameAndMore(name: name, says: says, isBelow: isBelow).foregroundStyle(look.text)
+                if opens { Icon(name: "chevron-right", size: 14).foregroundStyle(look.quiet) }
+            }
+            .inChoiceRow(inset: 12)
+        }
+        .buttonStyle(Press())
+        .accessibilityLabel([name, says].filter { !$0.isEmpty }.joined(separator: ", "))
+        .named(name)
+    }
+}
+
 struct ChoiceHead: View {
     let name: String
     let closes: Bool
@@ -141,22 +168,33 @@ struct ChoiceHead: View {
 private struct NameAndMore: View {
     let name: String
     let says: String
+    var isBelow = false
     @Environment(\.look) private var look
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 11) {
-                Text(name).font(.threadTitle)
-                Spacer(minLength: 0)
-                if !says.isEmpty { Text(says).font(.reading).foregroundStyle(look.quiet) }
+        Group {
+            if isBelow {
+                below
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 11) {
+                        Text(name).font(.threadTitle)
+                        Spacer(minLength: 0)
+                        if !says.isEmpty { Text(says).font(.reading).foregroundStyle(look.quiet) }
+                    }
+                    below
+                }
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.threadTitle)
-                if !says.isEmpty { Text(says).font(.note).foregroundStyle(look.quiet) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .lineLimit(1)
+    }
+
+    private var below: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(name).font(.threadTitle)
+            if !says.isEmpty { Text(says).font(.note).foregroundStyle(look.quiet) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

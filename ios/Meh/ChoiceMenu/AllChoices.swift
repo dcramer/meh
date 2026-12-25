@@ -8,6 +8,7 @@ struct AllChoices: View {
 
     let list: String
     let all: AllOfThem
+    var thread: String?
     let pick: (Choice) -> Void
     let back: () -> Void
     @State private var typed = ""
@@ -86,7 +87,9 @@ struct AllChoices: View {
 
     private func find() async {
         guard !isBlank else { return found = nil }
-        let answer = try? await gateway.ask(["ask": "find_choices", "list": list, "typed": typed])
+        var asks: [String: Any] = ["ask": "find_choices", "list": list, "typed": typed]
+        asks["thread"] = thread
+        let answer = try? await gateway.ask(asks)
         guard !Task.isCancelled, let answer else { return }
         found = Gateway.read([Choice].self, from: answer)
     }

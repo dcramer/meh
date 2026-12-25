@@ -10,10 +10,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 
 @Composable
 fun UsageSheet(gateway: Gateway, profile: String, openProfile: (String) -> Unit, dismiss: () -> Unit) {
-    val look = LocalLook.current
     fun open(id: String) {
         dismiss()
         openProfile(id)
@@ -26,21 +26,9 @@ fun UsageSheet(gateway: Gateway, profile: String, openProfile: (String) -> Unit,
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            its.firstOrNull()?.let {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = Size.row).press { open(profile) },
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ProfileHead(it, Modifier.weight(1f))
-                    Icon("chevron-right", 14.dp)
-                }
-                val windows = it.rows("windows")
-                if (windows.isNotEmpty()) Meters(windows)
-                if (!it.isNull("note")) Text(it.str("note"), style = Type.control, color = look.quiet)
-            }
+            its.firstOrNull()?.let { ProfileUsage(it) { open(profile) } }
             if (others.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Other profiles", Modifier.semantics { heading() }, style = Type.heading, color = look.text)
+                OtherProfiles()
                 for (other in others) {
                     ChoiceLine(json("icon" to other.str("icon")), other.str("name"), other.str("left"), 0.dp) {
                         open(other.str("id"))
@@ -48,5 +36,28 @@ fun UsageSheet(gateway: Gateway, profile: String, openProfile: (String) -> Unit,
                 }
             }
         }
+    }
+}
+
+@Composable
+fun OtherProfiles(modifier: Modifier = Modifier) {
+    Text("Other profiles", modifier.semantics { heading() }, style = Type.heading, color = LocalLook.current.text)
+}
+
+@Composable
+fun ProfileUsage(profile: JSONObject, open: () -> Unit) {
+    val look = LocalLook.current
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = Size.row).press(action = open),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ProfileHead(profile, Modifier.weight(1f))
+            Icon("chevron-right", 14.dp)
+        }
+        val windows = profile.rows("windows")
+        if (windows.isNotEmpty()) Meters(windows)
+        if (!profile.isNull("note")) Text(profile.str("note"), style = Type.control, color = look.quiet)
     }
 }

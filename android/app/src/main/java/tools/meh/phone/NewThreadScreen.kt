@@ -21,7 +21,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -32,22 +31,13 @@ private const val draft = "new"
 @Composable
 fun NewThreadScreen(gateway: Gateway, choosing: Choosing, showSidebar: (() -> Unit)?, started: (String) -> Unit) {
     val look = LocalLook.current
-    val focus = LocalFocusManager.current
-    val moves = if (LocalStill.current) 0 else Motion.usual
     BoxWithConstraints(Modifier.fillMaxSize().background(look.ink)) {
         val column = ReadingColumn.within(maxWidth)
         val hidden = if (choosing.showsAll) Modifier.clearAndSetSemantics {} else Modifier
         Box(hidden) { NewThread(gateway, choosing, column, showSidebar, started) }
-        var all by remember { mutableStateOf<JSONObject?>(null) }
-        if (choosing.showsAll) choosing.current?.let { SideEffect { all = it } }
-        LaunchedEffect(choosing.showsAll) { if (choosing.showsAll) focus.clearFocus() }
-        AnimatedVisibility(
-            choosing.showsAll,
-            enter = slideInVertically(tween<IntOffset>(moves, easing = Motion.curve)) { it },
-            exit = slideOutVertically(tween<IntOffset>(moves, easing = Motion.curve)) { it }
-        ) {
-            (choosing.current ?: all)?.let { AllChoices(gateway, choosing, it, column) }
-        }
+        OpenAllChoices(
+            gateway, choosing.current.takeIf { choosing.showsAll }, column, null, choosing::pick, choosing::back
+        )
     }
 }
 

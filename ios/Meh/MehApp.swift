@@ -109,7 +109,7 @@ struct Root: View {
                     LockOffer()
                 } else if let host, let acts, placed, gateway.lock.hasOpened {
                     Shell(host: host, acts: acts, listHidden: !(shot?.screen.sidebarOut ?? true), trail: $trail)
-                        .overlay { ChoiceMenu(choosing: choosing, acts: acts) }
+                        .overlay { ChoiceMenu(choosing: choosing) }
                 } else {
                     look.ink.ignoresSafeArea()
                 }

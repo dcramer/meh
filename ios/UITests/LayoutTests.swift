@@ -307,8 +307,8 @@ final class LayoutTests: PhoneTests {
         phone.gone(pull, "the pull request, while typing")
         XCTAssertEqual(phone.named("Threads").frame, top, "the top ones never move")
         phone.tap("More")
-        let its = NSPredicate(format: "label BEGINSWITH 'Pull request #482'")
-        phone.see(phone.app.collectionViews.buttons.matching(its).firstMatch, "the pull request, in More")
+        let its = NSPredicate(format: "identifier BEGINSWITH 'Pull request #482'")
+        phone.see(phone.app.buttons.matching(its).firstMatch, "the pull request, in More")
         phone.shoot("closed-typing-more")
     }
 

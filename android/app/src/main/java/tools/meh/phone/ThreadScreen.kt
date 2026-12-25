@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Trail, showSidebar: (() -> Unit)?) {
+fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trail, showSidebar: (() -> Unit)?) {
     val look = LocalLook.current
     val info = gateway.info(thread)
     val waiting = gateway.pageWaiting[thread] ?: "loading"
@@ -37,15 +37,13 @@ fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Tr
     val livesAway = if (info != null && !info.bool("is_there")) {
         "${info.str("worker_name")} is ${info.str("worker_state").lowercase()}, and this conversation lives there"
     } else null
-    DisposableEffect(choosing) { onDispose { choosing.pane = null } }
     BackHandler(gateway.canDismiss && !LocalCovered.current) { gateway.ask("dismiss") }
 
-    BoxWithConstraints(
-        Modifier.fillMaxSize().background(look.ink).onGloballyPositioned { choosing.pane = it.boundsInRoot() }
-    ) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(look.ink)) {
         val column = ReadingColumn.within(maxWidth)
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            TopBar(gateway, choosing, thread, trail, column, showSidebar)
+        val hidden = if (card.showsAll) Modifier.clearAndSetSemantics {} else Modifier
+        Column(hidden.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            TopBar(gateway, card, thread, trail, column, showSidebar)
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 PageView(gateway)
                 when (waiting) {
@@ -75,6 +73,9 @@ fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Tr
                 } else key(thread) { ThreadComposer(gateway, thread, column) }
             }
         }
+        OpenAllChoices(
+            gateway, card.list(gateway).takeIf { card.showsAll }, column, thread, { card.pick(gateway, it) }, card::back
+        )
     }
 }
 
@@ -142,7 +143,7 @@ private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColu
 @Composable
 private fun TopBar(
     gateway: Gateway,
-    choosing: Choosing,
+    card: ThreadCard,
     thread: String,
     trail: Trail,
     column: ReadingColumn,
@@ -201,10 +202,11 @@ private fun TopBar(
             }
             if (isNew) Dot(look.news, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp))
         }
-        Box {
-            var expanded by remember(thread) { mutableStateOf(false) }
-            IconButton("ellipsis", "More") { expanded = true }
-            ThreadMenu(gateway, choosing, thread, expanded) { expanded = false }
+        Box(Modifier.onGloballyPositioned { card.button = it.boundsInRoot() }) {
+            IconButton("ellipsis", "More", card.isOpen) {
+                focus.clearFocus()
+                card.open(thread)
+            }
         }
     }
 }

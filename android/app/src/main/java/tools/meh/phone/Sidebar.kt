@@ -45,7 +45,7 @@ private object Edge {
 }
 
 @Composable
-fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Unit)? = null) {
+fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = null) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
     val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
@@ -137,7 +137,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                     items(section.rows("rows"), key = { section.str("id") + it.str("thread") }) { row ->
                         val place = Place.Thread(row.str("thread"))
                         ThreadRow(
-                            gateway, choosing, row, pins, trail.place == place
+                            gateway, acts, row, pins, trail.place == place
                         ) { go(place) }
                     }
                 } else {
@@ -206,7 +206,7 @@ private fun Modifier.pick(active: Boolean, look: Look, corner: Dp = Rounded.card
 @Composable
 private fun ThreadRow(
     gateway: Gateway,
-    choosing: Choosing,
+    acts: Acts,
     row: JSONObject,
     pins: Boolean,
     active: Boolean,
@@ -256,7 +256,7 @@ private fun ThreadRow(
             "bent-line", color = look.branch,
             modifier = Modifier.padding(start = Edge.icon + Edge.indent * (depth - 1) + 1.dp, top = (height - Size.icon) / 2)
         )
-        ThreadMenu(gateway, choosing, row.str("thread"), menu) { menu = false }
+        ThreadMenu(gateway, acts, row.str("thread"), menu) { menu = false }
     }
 }
 

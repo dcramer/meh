@@ -34,6 +34,8 @@ fun Shell(gateway: Gateway) {
         }
     }
     val choosing = remember { Choosing(gateway) }
+    val acts = remember { Acts(gateway) }
+    val card = remember { ThreadCard() }
     val focus = LocalFocusManager.current
     LaunchedEffect(gateway.state, trail.place) {
         if (trail.place == Place.Empty) {
@@ -83,6 +85,7 @@ fun Shell(gateway: Gateway) {
             trail.place != Place.Empty -> gateway.ask("close")
         }
         choosing.close()
+        card.close()
         val draft = if (trail.place == Place.New) "new" else id
         if (draft != null && gateway.shot in listOf("new", "thread")) {
             val typed = gateway.typed.takeIf { gateway.shotOpens == null }
@@ -102,7 +105,9 @@ fun Shell(gateway: Gateway) {
         }
     }
     val canOpen = if (trail.place == Place.New) gateway.start != null else gateway.models.obj(trail.thread.orEmpty()) != null
-    if (gateway.shotOpens != null && canOpen) LaunchedEffect(Unit) { choosing.openForShot(gateway.shotOpens, trail.thread) }
+    if (gateway.shotOpens != null && canOpen) LaunchedEffect(Unit) {
+        trail.thread?.let { card.openForShot(gateway, it) } ?: choosing.openForShot(gateway.shotOpens)
+    }
     gateway.signIn?.let { signIn ->
         val profile = gateway.state.rows("profiles").find { it.str("id") == signIn.str("profile") }
         if (profile != null) AddProfileSheet(gateway, profile, signIn.str("device").ifEmpty { null },
@@ -120,8 +125,15 @@ fun Shell(gateway: Gateway) {
         val phone = maxWidth < 600.dp
         val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
         val three = maxWidth >= 1080.dp
-        val covered = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded ||
-            gateway.showsUsage != null
+        val isAway = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
+        val covered = isAway || card.showsAll || gateway.showsUsage != null
+        LaunchedEffect(card.showsAll && isAway) {
+            if (card.showsAll && isAway) {
+                trail.expanded = false
+                trail.atThreads = false
+                if (phone) trail.closePanel()
+            }
+        }
         DisposableEffect(covered, trail.thread) {
             gateway.notifications.visible = trail.thread.takeUnless { covered }
             onDispose { gateway.notifications.visible = null }
@@ -133,12 +145,17 @@ fun Shell(gateway: Gateway) {
         BackHandler(phone && !trail.atThreads) { trail.atThreads = true }
         BackHandler(trail.hasPageBehind && !(phone && trail.atThreads)) { trail.backToPage() }
         CompositionLocalProvider(LocalCovered provides covered, LocalTalkSize provides talkSize) {
-            val isBehind = if (choosing.isOpen && !choosing.showsAll) Modifier.clearAndSetSemantics {} else Modifier
+            val isBehind = if (choosing.isOpen && !choosing.showsAll || card.isOpen && !card.showsAll) Modifier.clearAndSetSemantics {} else Modifier
             Box(isBehind.fillMaxSize()) {
-                if (phone) Drawer(gateway, choosing, trail, kept) else Columns(gateway, choosing, trail, kept, three)
+                if (phone) Drawer(gateway, choosing, card, acts, trail, kept)
+                else Columns(gateway, choosing, card, acts, trail, kept, three)
             }
         }
-        CompositionLocalProvider(LocalTalkSize provides talkSize) { ChoiceMenu(gateway, choosing) }
+        CompositionLocalProvider(LocalTalkSize provides talkSize) {
+            ChoiceMenu(gateway, choosing)
+            ThreadCardOver(gateway, card, acts) { trail.go(Place.Settings(it)) }
+        }
+        Asking(gateway, acts)
     }
 
     val ready = when (gateway.shot) {
@@ -154,14 +171,16 @@ fun Shell(gateway: Gateway) {
         else -> true
     }
     val offline = gateway.hasReachabilityIssue && gateway.shot in listOf("sidebar", "reachability")
-    val isAsShot = (gateway.shotOpens == null || choosing.isOpen) &&
+    val isAsShot = (gateway.shotOpens == null || choosing.isOpen || card.isOpen) &&
         (gateway.shotTypes == null || WindowInsets.ime.getBottom(LocalDensity.current) > 0) &&
         (gateway.says == null || gateway.speech.pretended?.isHeard == true)
     ShotReady(gateway, offline || ready && isAsShot && gateway.standing == "online")
 }
 
 @Composable
-private fun Drawer(gateway: Gateway, choosing: Choosing, trail: Trail, kept: SaveableStateHolder) {
+private fun Drawer(
+    gateway: Gateway, choosing: Choosing, card: ThreadCard, acts: Acts, trail: Trail, kept: SaveableStateHolder
+) {
     val look = LocalLook.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val pixels = with(LocalDensity.current) { maxWidth.toPx().coerceAtLeast(1f) }
@@ -184,7 +203,7 @@ private fun Drawer(gateway: Gateway, choosing: Choosing, trail: Trail, kept: Sav
         )
         val hidden = if (out || trail.panel != null) Modifier.clearAndSetSemantics {} else Modifier
         Box(hidden.fillMaxSize().safeDrawingPadding()) {
-            MainPane(gateway, choosing, trail, kept) { trail.atThreads = true }
+            MainPane(gateway, choosing, card, trail, kept) { trail.atThreads = true }
         }
         if (shown > 0f) {
             Spacer(Modifier.fillMaxSize().background(look.deep.copy(alpha = shown * if (look.isDark) 0.6f else 0.4f)))
@@ -193,7 +212,7 @@ private fun Drawer(gateway: Gateway, choosing: Choosing, trail: Trail, kept: Sav
                     .fillMaxSize().background(look.rail).then(drag)
                     .safeDrawingPadding().padding(horizontal = 8.dp)
             ) {
-                Sidebar(gateway, choosing, trail)
+                Sidebar(gateway, acts, trail)
             }
         } else {
             Spacer(Modifier.fillMaxHeight().width(16.dp).then(drag))
@@ -208,7 +227,8 @@ private fun Drawer(gateway: Gateway, choosing: Choosing, trail: Trail, kept: Sav
 
 @Composable
 private fun Columns(
-    gateway: Gateway, choosing: Choosing, trail: Trail, kept: SaveableStateHolder, three: Boolean
+    gateway: Gateway, choosing: Choosing, card: ThreadCard, acts: Acts, trail: Trail, kept: SaveableStateHolder,
+    three: Boolean
 ) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
@@ -223,7 +243,7 @@ private fun Columns(
         ) {
             if (hasList) {
                 Box(Modifier.width(width).padding(bottom = column.besideGround)) {
-                    Sidebar(gateway, choosing, trail) {
+                    Sidebar(gateway, acts, trail) {
                         focus.clearFocus()
                         trail.listHidden = true
                     }
@@ -231,7 +251,7 @@ private fun Columns(
             }
             val pane = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Rounded.popup)).background(look.ink)
             if (!trail.expanded) Box(pane) {
-                MainPane(gateway, choosing, trail, kept, if (hasList) null else {
+                MainPane(gateway, choosing, card, trail, kept, if (hasList) null else {
                     {
                         if (!three) trail.closePanel()
                         trail.listHidden = false
@@ -253,11 +273,11 @@ private fun SidePanel(gateway: Gateway, trail: Trail, wide: Boolean) {
 
 @Composable
 private fun MainPane(
-    gateway: Gateway, choosing: Choosing, trail: Trail, kept: SaveableStateHolder, showSidebar: (() -> Unit)?
+    gateway: Gateway, choosing: Choosing, card: ThreadCard, trail: Trail, kept: SaveableStateHolder, showSidebar: (() -> Unit)?
 ) {
     val look = LocalLook.current
     when (val place = trail.place) {
-        is Place.Thread -> ThreadScreen(gateway, choosing, place.id, trail, showSidebar)
+        is Place.Thread -> ThreadScreen(gateway, card, place.id, trail, showSidebar)
         Place.New -> NewThreadScreen(gateway, choosing, showSidebar, trail::open)
         is Place.Settings -> SettingsScreen(gateway, showSidebar, place.route, trail::open)
         Place.Notifications -> NotificationsScreen(gateway, showSidebar, trail::open)

@@ -117,6 +117,11 @@ final class Phone {
         leaves(named("Close the menu"), "the menu, \(when),", file: file, line: line)
     }
 
+    func closeTheMenu(file: StaticString = #filePath, line: UInt = #line) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.92)).tap()
+        menuCloses("once you tap beside it", file: file, line: line)
+    }
+
     func startThread(in project: String, file: StaticString = #filePath, line: UInt = #line) {
         tap("New thread", file: file, line: line)
         tap("Project", file: file, line: line)

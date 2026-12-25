@@ -124,11 +124,11 @@ fn one_found(found: search::Found, pages: &Pages) -> Value {
 }
 
 fn marks(marks: sidebar::Marks) -> Value {
-    let does = match marks {
-        sidebar::Marks::Read => "read",
-        sidebar::Marks::Unread => "unread",
+    let (does, icon) = match marks {
+        sidebar::Marks::Read => ("read", "check-check"),
+        sidebar::Marks::Unread => ("unread", "circle-dot"),
     };
-    json!({"do": does, "words": marks.words()})
+    json!({"do": does, "icon": icon, "words": marks.words()})
 }
 
 fn lines(index: &Index, all: Vec<Line>) -> Vec<Value> {

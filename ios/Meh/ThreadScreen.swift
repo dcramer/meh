@@ -13,7 +13,7 @@ struct ThreadScreen: View {
     @State private var skills = SkillPicker()
     @Environment(Gateway.self) private var gateway
     @Environment(Acts.self) private var acts
-    @Environment(Choosing.self) private var choosing
+    @Environment(ThreadCard.self) private var card
     @Environment(\.column) private var column
     @Environment(\.bottomLine) private var bottomLine
     @Environment(\.talkSize) private var talkSize
@@ -23,6 +23,17 @@ struct ThreadScreen: View {
     private var info: ThreadInfo? { gateway.threads[thread] }
 
     var body: some View {
+        ZStack {
+            page
+            if card.showsAll, let list = card.list(from: gateway), let all = list.all {
+                AllChoices(list: list.name, all: all, thread: thread, pick: { card.pick($0, acts) }, back: card.back)
+                    .transition(.move(edge: .bottom))
+            }
+        }
+        .follows(card.showsAll)
+    }
+
+    private var page: some View {
         VStack(spacing: 0) {
             TopBar(
                 title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
@@ -51,8 +62,6 @@ struct ThreadScreen: View {
             .offersSkills(skills, in: thread)
         }
         .background(look.ink)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { choosing.pane = $0 }
-        .onDisappear { choosing.pane = nil }
         .onAppear { host.setGround(look) }
         .task(id: thread) {
             await sayForShot()
@@ -81,19 +90,8 @@ struct ThreadScreen: View {
                 IconButton(
                     icon: "file", name: "Overview", says: isNew ? "Overview, something new" : nil, isOn: showsPanel,
                     hasNews: isNew, action: turnPanel)
-                Menu {
-                    ThreadMenu(thread: thread)
-                } label: {
-                    Icon(name: "ellipsis", size: Size.iconAlone)
-                        .foregroundStyle(look.quiet)
-                        .frame(width: Size.row, height: Size.row)
-                        .contentShape(Rectangle())
-                }
-                .menuIndicator(.hidden)
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .accessibilityLabel("More")
-                .named("More")
+                IconButton(icon: "ellipsis", name: "More", isOn: card.isOpen) { card.open(thread) }
+                    .opensCard(card, isBeside: false)
             }
         }
     }
@@ -159,6 +157,10 @@ struct ThreadScreen: View {
 
     private func openForShot() async {
         if Shot.asked?.screen == .limits { gateway.showsUsage = info?.profile }
+        if let pages = Shot.asked?.opens {
+            while gateway.models[thread] == nil || card.button == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            card.openForShot(thread, pages)
+        }
         guard let shot = Shot.asked, [.live, .panel].contains(shot.screen) else { return }
         if shot.screen == .panel, !showsPanel { turnPanel() }
         var shown: Overview? { gateway.looks.overview(of: thread) }

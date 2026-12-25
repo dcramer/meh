@@ -6,7 +6,7 @@ use crate::{
     last::{self, Last},
     load::DeviceLoad,
     lock::{self, Lock, Moment},
-    models::Models,
+    models::{self, Models},
     naming::name_to_pair_with,
     notifications::{self, Notifications},
     older_drafts,
@@ -1647,8 +1647,16 @@ impl Actor {
                 self.starting.pick(&self.board.index, pick);
                 self.dirty = true;
             }
-            Ask::FindChoices { list, typed } => {
-                let found = self.starting.find(&self.board.index, &list, &typed);
+            Ask::FindChoices {
+                thread,
+                list,
+                typed,
+            } => {
+                let index = &self.board.index;
+                let found = match thread {
+                    Some(thread) => models::find(index, thread, &list, &typed),
+                    None => self.starting.find(index, &list, &typed),
+                };
                 return self.reply(id, Ok(json!(found)));
             }
             Ask::Answer {

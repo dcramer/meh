@@ -40,28 +40,16 @@ private val lineHeight = 11.dp
 private val aroundRows = 6.dp
 
 class Choosing(private val gateway: Gateway) {
-    sealed interface Source {
-        data object NewThread : Source
-        data class Thread(val id: String) : Source
-    }
-
-    var source by mutableStateOf<Source?>(null)
+    var isOpen by mutableStateOf(false)
         private set
     var path by mutableStateOf(emptyList<String>())
         private set
     var showsAll by mutableStateOf(false)
         private set
     var title by mutableStateOf(Rect.Zero)
-    var pane by mutableStateOf<Rect?>(null)
     var turnsOn by mutableStateOf<JSONObject?>(null)
-    val isOpen get() = source != null
 
-    val lists: List<JSONObject>
-        get() = when (val from = source) {
-            Source.NewThread -> gateway.start?.rows("lists").orEmpty()
-            is Source.Thread -> listOfNotNull(gateway.models.obj(from.id))
-            null -> emptyList()
-        }
+    val lists: List<JSONObject> get() = if (isOpen) gateway.start?.rows("lists").orEmpty() else emptyList()
 
     val current: JSONObject?
         get() {
@@ -70,16 +58,11 @@ class Choosing(private val gateway: Gateway) {
             return its
         }
 
-    fun open() = show(Source.NewThread, emptyList())
+    fun open() = show(true)
 
-    fun openModel(thread: String) {
-        show(Source.Thread(thread), emptyList())
-        lists.firstOrNull()?.let(::go) ?: close()
-    }
-
-    private fun show(from: Source?, first: List<String>) {
-        source = from
-        path = first
+    private fun show(opens: Boolean) {
+        isOpen = opens
+        path = emptyList()
         showsAll = false
     }
 
@@ -96,38 +79,28 @@ class Choosing(private val gateway: Gateway) {
     }
 
     fun back() {
-        val first = if (source == Source.NewThread) 0 else 1
         when {
             showsAll -> showsAll = false
-            path.size > first -> path = path.dropLast(1)
+            path.isNotEmpty() -> path = path.dropLast(1)
             else -> close()
         }
     }
 
-    fun openForShot(lists: List<String>, thread: String?) {
-        if (thread == null) open() else openModel(thread)
+    fun openForShot(lists: List<String>) {
+        open()
         for (name in lists) {
-            if (current?.obj("all")?.str("name") == name) showAll() else if (name.isNotEmpty() && name !in path) path = path + name
+            if (current?.obj("all")?.str("name") == name) showAll() else if (name.isNotEmpty()) path = path + name
         }
     }
 
-    fun close() = show(null, emptyList())
+    fun close() = show(false)
 
     fun pick(choice: JSONObject) {
         val pick = choice.obj("pick") ?: return
-        when (val from = source) {
-            Source.NewThread -> {
-                gateway.trouble = null
-                gateway.ask("pick", "pick" to pick)
-                showsAll = false
-                if (lists.size > 1) path = emptyList() else close()
-            }
-            is Source.Thread -> {
-                pick.obj("choice")?.let { gateway.act(from.id, "choose", "choice" to it) }
-                close()
-            }
-            null -> return
-        }
+        gateway.trouble = null
+        gateway.ask("pick", "pick" to pick)
+        showsAll = false
+        if (lists.size > 1) path = emptyList() else close()
     }
 }
 
@@ -147,7 +120,7 @@ private class ChoiceCard(val list: JSONObject?, val lists: List<JSONObject>, val
 private fun Choosing.cards(row: Dp): List<ChoiceCard> {
     var within = lists
     val cards = mutableListOf<ChoiceCard>()
-    if (source == Choosing.Source.NewThread && within.isNotEmpty()) cards += ChoiceCard(null, within, true, row)
+    if (isOpen && within.isNotEmpty()) cards += ChoiceCard(null, within, true, row)
     for (name in path) {
         val its = within.find { it.str("name") == name } ?: break
         within = its.rows("lists")
@@ -157,12 +130,10 @@ private fun Choosing.cards(row: Dp): List<ChoiceCard> {
 }
 
 private class LastShown {
-    var source: Choosing.Source? = null
     var depth = 0
     val cards = mutableListOf<ChoiceCard>()
 
-    fun see(source: Choosing.Source?, now: List<ChoiceCard>) {
-        this.source = source
+    fun see(now: List<ChoiceCard>) {
         depth = now.size
         now.forEachIndexed { at, card -> if (at < cards.size) cards[at] = card else cards += card }
     }
@@ -175,21 +146,16 @@ fun ChoiceMenu(gateway: Gateway, choosing: Choosing) {
     val moves = tween<Float>(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
     val row = choiceRowHeight()
     BackHandler(isShown, choosing::back)
-    choosing.turnsOn?.let { its ->
-        val done = { choosing.turnsOn = null }
-        DisposableEffect(its.str("key")) { onDispose { gateway.ask("look_at_key", "key" to JSONObject.NULL) } }
-        Sheet(done, large = true) { ModelsPage(gateway, its.str("key"), its.str("name"), done) }
-    }
+    choosing.turnsOn?.let { TurnsOn(gateway, it) { choosing.turnsOn = null } }
     AnimatedVisibility(isShown, enter = fadeIn(moves), exit = fadeOut(moves)) {
         val last = remember { LastShown() }
         val now = if (isShown) choosing.cards(row) else emptyList()
-        if (isShown) last.see(choosing.source, now)
-        val isNew = last.source == Choosing.Source.NewThread
+        if (isShown) last.see(now)
         Canvas(
             Modifier.fillMaxSize().clickable(null, null, onClick = choosing::close)
                 .semantics { contentDescription = "Close the menu" }
         ) {
-            val lit = if (isNew) choosing.title else Rect.Zero
+            val lit = choosing.title
             clipRect(lit.left, lit.top, lit.right, lit.bottom, ClipOp.Difference) { drawRect(look.ink, alpha = 0.6f) }
         }
         val density = LocalDensity.current
@@ -198,18 +164,8 @@ fun ChoiceMenu(gateway: Gateway, choosing: Choosing) {
             DpOffset(insets.getLeft(this, LocalLayoutDirection.current).toDp() + gap, insets.getTop(this).toDp() + gap)
         }
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(gap)) {
-            val pane = choosing.pane
-            val left = with(density) {
-                when {
-                    isNew -> choosing.title.left.toDp() - gap - corner.x
-                    pane == null -> maxWidth - cardWidth
-                    else -> pane.right.toDp() - gap - cardWidth - corner.x
-                }
-            }
-            var from = with(density) {
-                if (isNew) choosing.title.bottom.toDp() + gap - corner.y
-                else (pane?.top?.toDp() ?: corner.y) + Size.bar - corner.y
-            }
+            val left = with(density) { choosing.title.left.toDp() } - gap - corner.x
+            var from = with(density) { choosing.title.bottom.toDp() } + gap - corner.y
             last.cards.forEachIndexed { at, card ->
                 val top = from.coerceAtMost(maxHeight - card.height).coerceAtLeast(0.dp)
                 last.cards.getOrNull(at + 1)?.let { from = top + card.top(it.name) }
@@ -228,6 +184,12 @@ fun ChoiceMenu(gateway: Gateway, choosing: Choosing) {
             }
         }
     }
+}
+
+@Composable
+fun TurnsOn(gateway: Gateway, its: JSONObject, done: () -> Unit) {
+    DisposableEffect(its.str("key")) { onDispose { gateway.ask("look_at_key", "key" to JSONObject.NULL) } }
+    Sheet(done, large = true) { ModelsPage(gateway, its.str("key"), its.str("name"), done) }
 }
 
 @Composable

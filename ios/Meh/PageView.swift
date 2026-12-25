@@ -316,13 +316,16 @@ private final class HeldPage: WKWebView {
 struct PageView: UIViewRepresentable {
     let host: PageHost
     @Environment(Choosing.self) private var choosing: Choosing?
+    @Environment(ThreadCard.self) private var card: ThreadCard?
+
+    private var isBehindAMenu: Bool { choosing?.isOpen == true || card?.isOpen == true }
 
     func makeUIView(context: Context) -> PageHolder {
         PageHolder(host.webView)
     }
 
     func updateUIView(_ view: PageHolder, context: Context) {
-        view.accessibilityElementsHidden = context.environment.isOutOfSight || choosing?.isOpen == true
+        view.accessibilityElementsHidden = context.environment.isOutOfSight || isBehindAMenu
     }
 }
 

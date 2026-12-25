@@ -13,7 +13,6 @@ struct NewThreadScreen: View {
     @Environment(\.hasSideButtons) private var hasSideButtons
     @Environment(\.hasKeyboard) private var hasKeyboard
     @Environment(Gateway.self) private var gateway
-    @Environment(Acts.self) private var acts
     @Environment(Choosing.self) private var choosing
     @Environment(\.look) private var look
 
@@ -21,7 +20,7 @@ struct NewThreadScreen: View {
         ZStack {
             page
             if choosing.showsAll, let list = choosing.current(from: gateway), let all = list.all {
-                AllChoices(list: list.name, all: all, pick: { choosing.pick($0, gateway, acts) }, back: choosing.back)
+                AllChoices(list: list.name, all: all, pick: { choosing.pick($0, gateway) }, back: choosing.back)
                     .transition(.move(edge: .bottom))
             }
         }

@@ -14,6 +14,7 @@ const FRONT: usize = 5;
 pub enum Mark {
     Icon { icon: String },
     Bars { full: usize, of: usize },
+    Nothing {},
 }
 
 impl Mark {

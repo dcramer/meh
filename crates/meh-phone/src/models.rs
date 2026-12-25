@@ -1,4 +1,4 @@
-use crate::menu::{List, Mark, Pick, Row, TurnsOn};
+use crate::menu::{self, List, Many, Mark, Pick, Row, TurnsOn};
 use meh_client::{
     harness::agent_icon,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
@@ -8,7 +8,10 @@ use meh_link::{
     api::{Index, Listed, agents},
     place::needs_a_model,
 };
-use meh_proto::{event::ModelChoice, id::ProfileId};
+use meh_proto::{
+    event::ModelChoice,
+    id::{ProfileId, ThreadId},
+};
 use serde_json::{Map, Value, json};
 
 #[derive(Default)]
@@ -28,6 +31,7 @@ impl Models {
 }
 
 pub const MODEL: &str = "Model";
+const MORE: &str = "More models";
 
 pub fn says(index: &Index, profile: ProfileId, chosen: &ModelChoice) -> String {
     let name = words::model(index, profile, &chosen.model);
@@ -88,7 +92,7 @@ pub fn list(
     if !more.is_empty() {
         let says = more.iter().find(|row| row.is_chosen);
         let says = says.map_or_else(String::new, |row| row.name.clone());
-        let more = List::new("More models", logo, says, more);
+        let more = List::new(MORE, logo, says, more);
         model.lists.push(more);
     }
     let efforts = efforts(menu.efforts, pick);
@@ -118,6 +122,49 @@ fn efforts(all: Vec<Effort>, pick: impl Fn(ModelChoice) -> Pick) -> Option<List>
     Some(List::new("Effort", mark, says, rows))
 }
 
+pub fn find(index: &Index, thread: ThreadId, list: &str, typed: &str) -> Vec<Row> {
+    let listed = index.threads.get(&thread);
+    let its = listed.map(|listed| of_thread(index, listed));
+    menu::find(its.into_iter().collect(), list, typed)
+}
+
+fn of_thread(index: &Index, listed: &Listed) -> List {
+    let (profile, choice) = (listed.summary.profile, &listed.summary.choice);
+    let offered = agents::offered_on(index, listed.worker, profile);
+    let mut its = list(index, profile, choice, offered);
+    its.mark = Mark::icon("cpu");
+    without_marks(&mut its.rows);
+    let mut every = its.rows.clone();
+    let (more, mut lists): (Vec<_>, Vec<_>) = its.lists.into_iter().partition(|it| it.name == MORE);
+    for mut more in more {
+        more.mark = Mark::Nothing {};
+        without_marks(&mut more.rows);
+        every.extend(more.rows.iter().cloned());
+        let mut more = shortened(more);
+        if let Some(all) = &mut more.all {
+            all.count = every.len();
+            all.rows.clone_from(&every);
+        }
+        lists.push(more);
+    }
+    shortened(List { lists, ..its })
+}
+
+fn without_marks(rows: &mut [Row]) {
+    for row in rows {
+        row.mark = Mark::Nothing {};
+    }
+}
+
+fn shortened(list: List) -> List {
+    let many = Many {
+        title: "Models",
+        count: list.rows.len(),
+        last_used: vec![],
+    };
+    list.shortened(&many)
+}
+
 fn of_threads(index: &Index) -> Value {
     let mut menus: Vec<List> = vec![];
     let mut known: Vec<(&Listed, usize)> = vec![];
@@ -131,9 +178,7 @@ fn of_threads(index: &Index) -> Value {
         };
         let same = known.iter().find(|(other, _)| has_same(other));
         let at = same.map(|(_, at)| *at).unwrap_or_else(|| {
-            let (profile, choice) = (listed.summary.profile, &listed.summary.choice);
-            let offered = agents::offered_on(index, listed.worker, profile);
-            menus.push(list(index, profile, choice, offered));
+            menus.push(of_thread(index, listed));
             known.push((listed, menus.len() - 1));
             menus.len() - 1
         });
@@ -238,5 +283,45 @@ mod tests {
             (&json!("Default"), &json!(false))
         );
         assert_eq!(effort["rows"][1]["is_chosen"], true);
+        assert_eq!(menu["mark"], json!({"icon": "cpu"}));
+        assert_eq!(menu["rows"][0]["mark"], json!({}));
+    }
+
+    #[test]
+    fn a_threads_many_older_models_have_a_search_through_all_of_them() {
+        let (device, profile, id) = (
+            DeviceId::made_at(1),
+            ProfileId::made_at(1),
+            ThreadId::made_at(1),
+        );
+        let mut index = Index::default();
+        index.threads.insert(id, thread(device, profile, false));
+        let older = |at: usize| {
+            let mut its = offered(&format!("old-{at}"), &format!("Old {at}"), None);
+            its.model.is_older = true;
+            its
+        };
+        let its = ModelsOf {
+            said_by: [device].into(),
+            all: std::iter::once(offered("opus", "Opus 5.5", None))
+                .chain((1..=9).map(older))
+                .collect(),
+        };
+        index.models.insert(profile, its);
+        let said = Models::default().news(&index).expect("it's new");
+        let lists = &said["menus"][0]["lists"];
+        assert_eq!(lists[0]["name"], "Effort", "the usual change comes first");
+        let more = &lists[1];
+        assert_eq!((&more["name"], &more["mark"]), (&json!(MORE), &json!({})));
+        assert_eq!(more["rows"].as_array().expect("rows").len(), 5);
+        assert_eq!(more["all"]["name"], "All models");
+        assert_eq!(more["all"]["count"], 10);
+        let found = |typed| {
+            let rows = find(&index, id, MORE, typed).into_iter();
+            rows.map(|row| row.name).collect::<Vec<_>>()
+        };
+        assert_eq!(found("opus"), ["Opus 5.5"]);
+        assert_eq!(found("old 7"), ["Old 7"]);
+        assert_eq!(find(&index, ThreadId::made_at(9), MORE, ""), []);
     }
 }

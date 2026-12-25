@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 pub enum ShownBy {
     Page,
     Sheet,
+    Menu,
 }
 
 #[derive(Default)]

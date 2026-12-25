@@ -277,7 +277,7 @@ fn an_open_thread_you_mark_as_unread_stays_so_until_you_come_back_to_it() {
     let shown = &viewed(&mut bench)["threads"][thread.to_string()];
     assert_eq!(
         shown["marks"],
-        json!({"do": "read", "words": "Mark as read"})
+        json!({"do": "read", "icon": "check-check", "words": "Mark as read"})
     );
     marks(&mut bench, "read");
     assert!(!bench.is_unread(thread));

@@ -47,6 +47,7 @@ mise ios shot <screen> <look>   build it, render one screen to target/ios-shots 
   --thread words                the thread whose title has these words, for thread, live, overview, things, thing, changes and files
   --typed words                 what's typed in Jump to anything, in a new thread or in licenses
   --say words                   send these in the thread first, as if typed, then take the shot
+  --opens Model/Effort          the thread's menu, open at this page. '' is the menu itself
   --name name                   the picture's name, instead of <screen>-<look>
   --size 890x626                the window's size in points, instead of an iPhone's. It must fit this screen
   --mock [scenario]             use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins, accounts), no gateway needed
@@ -582,7 +583,7 @@ PLIST
           fi
           continue
           ;;
-        --thread | --typed | --say | --name | --size) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
+        --thread | --typed | --say | --opens | --name | --size) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
         *) fail "don't know $1. mise ios says what there is" ;;
       esac
       flag=$1 value=$2
@@ -590,6 +591,7 @@ PLIST
       count=$((count - 2))
       case "$flag" in
         --thread) set -- "$@" -MehShotThread "$value" ;;
+        --opens) set -- "$@" -MehShotOpens "$value" ;;
         --typed) set -- "$@" -MehShotTyped "$value" ;;
         --say) set -- "$@" -MehShotSay "$value" ;;
         --size) set -- "$@" -MehShotSize "$value" ;;

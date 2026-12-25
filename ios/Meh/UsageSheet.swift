@@ -29,33 +29,10 @@ private struct UsageSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let its {
-                    Button { open(its.id) } label: {
-                        HStack(spacing: 12) {
-                            ProfileHead(profile: its)
-                            Spacer(minLength: 0)
-                            Icon(name: "chevron-right", size: 14).foregroundStyle(look.quiet)
-                        }
-                        .frame(minHeight: Size.row)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(Press())
-                    .accessibilityElement(children: .combine)
-                    .named(its.name)
-                    if !its.windows.isEmpty { Meters(windows: its.windows) }
-                    if let note = its.note {
-                        Text(note)
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                if let its { ProfileUsage(profile: its) { open(its.id) } }
                 if !others.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Other profiles")
-                            .font(.heading)
-                            .foregroundStyle(look.text)
-                            .accessibilityAddTraits(.isHeader)
+                        OtherProfiles()
                         ForEach(others) { other in
                             ChoiceLine(icon: other.icon, name: other.name, says: other.left, inset: 0) { open(other.id) }
                         }
@@ -79,5 +56,46 @@ private struct UsageSheet: View {
     private func open(_ id: String) {
         dismiss()
         openProfile(id)
+    }
+}
+
+struct OtherProfiles: View {
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Text("Other profiles")
+            .font(.heading)
+            .foregroundStyle(look.text)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct ProfileUsage: View {
+    let profile: Usage.Profile
+    let open: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    ProfileHead(profile: profile)
+                    Spacer(minLength: 0)
+                    Icon(name: "chevron-right", size: 14).foregroundStyle(look.quiet)
+                }
+                .frame(minHeight: Size.row)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(Press())
+            .accessibilityElement(children: .combine)
+            .named(profile.name)
+            if !profile.windows.isEmpty { Meters(windows: profile.windows) }
+            if let note = profile.note {
+                Text(note)
+                    .font(.control)
+                    .foregroundStyle(look.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

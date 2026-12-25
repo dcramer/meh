@@ -53,6 +53,7 @@ struct Shot: Sendable {
     let say: String?
     let panel: String?
     let taps: String?
+    let opens: [String]?
     let size: CGSize?
 
     static let asked: Shot? = {
@@ -71,6 +72,7 @@ struct Shot: Sendable {
                 thread: said.string(forKey: "MehShotThread"), typed: said.string(forKey: "MehShotTyped"),
                 say: said.string(forKey: "MehShotSay"), panel: said.string(forKey: "MehShotPanel"),
                 taps: said.string(forKey: "MehShotTaps"),
+                opens: said.string(forKey: "MehShotOpens").map { $0.split(separator: "/").map(String.init) },
                 size: said.string(forKey: "MehShotSize").flatMap(Self.size(from:)))
         #else
             return nil

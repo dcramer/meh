@@ -125,6 +125,8 @@ pub enum Ask {
         pick: Pick,
     },
     FindChoices {
+        #[serde(default)]
+        thread: Option<ThreadId>,
         list: String,
         typed: String,
     },
