@@ -17,6 +17,9 @@ packages:
   - gir1.2-atspi-2.0
   - python3-pyatspi
 write_files:
+  - path: /etc/needrestart/conf.d/list-only.conf
+    content: |
+      $nrconf{restart} = 'l';
   - path: /opt/distros/oldest/Dockerfile
     content: |
       FROM ubuntu:22.04
