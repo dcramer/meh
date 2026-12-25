@@ -194,6 +194,17 @@ async fn it_shows_its_thread_and_those_below_and_no_other_that_it_names() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn it_needs_the_scope_for_html_and_no_data() {
+    let draws = "render() { return ui.html({ text: \"One\" }); }";
+    let desk = Desk::with(toy(&json!({"api": 17}), draws));
+    let said = desk.says().await;
+    assert!(said.contains("ui.html needs \"html\": true"), "{said}");
+    let desk = Desk::with(drawn(|_| {}, draws));
+    let page = desk.draws(Value::Null, None).await.page.unwrap();
+    assert_eq!((page.data, page.threads), (Value::Null, None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn it_needs_the_scope_for_what_threads_did() {
     let draws = "render(thread) { return ui.html({ data: 1, threads: [{ thread: thread.id }], text: \"One\" }); }";
     let desk = Desk::with(drawn(

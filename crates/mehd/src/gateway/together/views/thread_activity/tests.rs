@@ -2,8 +2,8 @@ use super::*;
 use crate::gateway::bench::summary;
 use meh_link::api::thread_activity::{ActivityGroup, IntervalState, MergeStatus};
 use meh_proto::{
-    event::{Awaited, Checks, FileChange, PrState, PrStatus, PullRequest, Wait},
-    id::{DeviceId, ProfileId, ProjectId, WaitId},
+    event::{Archived, Awaited, Checks, FileChange, PrState, PrStatus, PullRequest, Wait},
+    id::{DeviceId, ProfileId, ProjectId, QuestionId, WaitId},
     thread::{Ask, Spent, Status},
 };
 
@@ -323,14 +323,17 @@ fn spans_that_are_joined_still_say_what_it_does_now() {
     assert_eq!(merge_intervals(&all, 100), whole);
 }
 
-#[test]
-fn it_says_what_a_thread_waits_for_also_when_that_isnt_on_the_page() {
-    let wait = |what, text: &str| Wait {
+fn wait(what: Awaited, text: &str) -> Wait {
+    Wait {
         id: WaitId::made_at(1),
         what,
         text: text.to_owned(),
         until_ms: 60_000,
-    };
+    }
+}
+
+#[test]
+fn it_says_what_a_thread_waits_for_also_when_that_isnt_on_the_page() {
     let threads = |all: &[usize]| Awaited::Threads {
         threads: all.iter().map(|at| id(*at)).collect(),
     };
@@ -368,9 +371,8 @@ fn it_says_what_a_thread_waits_for_also_when_that_isnt_on_the_page() {
     assert_eq!(activities.items[0].resumes_ms, Some(9));
 }
 
-#[test]
-fn the_most_urgent_pull_requests_come_first_and_the_rest_are_counted() {
-    let pr = |number, state, checks| PullRequest {
+fn pr(number: u64, state: PrState, checks: Checks) -> PullRequest {
+    PullRequest {
         node: String::new(),
         title: String::new(),
         number,
@@ -379,7 +381,11 @@ fn the_most_urgent_pull_requests_come_first_and_the_rest_are_counted() {
         checks,
         changes_requested: false,
         status: PrStatus::of(state, checks, false),
-    };
+    }
+}
+
+#[test]
+fn the_most_urgent_pull_requests_come_first_and_the_rest_are_counted() {
     let mut its = listed(1, State::Quiet);
     its.summary.pr = Some(pr(9, PrState::Merged, Checks::Passing));
     let open = (1..=6).map(|number| pr(number, PrState::Open, Checks::Passing));
@@ -410,13 +416,32 @@ fn an_answer_a_problem_and_a_question_are_each_a_fact_of_their_own() {
 #[test]
 fn a_revision_is_another_once_anything_that_nodes_is_different() {
     let mut index = index((1..=2).map(|at| (at, listed(at, State::Quiet))));
+    let its = index.threads.get_mut(&id(1)).unwrap();
+    its.summary.pr = Some(pr(1, PrState::Open, Checks::Passing));
     let of = |index: &Index, seq| revision(index, |_| Some(seq), &[id(1)]);
     let before = of(&index, 1);
     assert_ne!(of(&index, 2), before, "its trail");
-    let changes: [fn(&mut Listed); 3] = [
+    let changes: [fn(&mut Listed); 9] = [
         |its| its.summary.title.push('!'),
         |its| its.status.is_away = true,
         |its| its.summary.seq += 1,
+        |its| its.summary.archived = Some(Archived::ByHand),
+        |its| its.project = ProjectId::made_at(9),
+        |its| {
+            its.summary
+                .waits
+                .push(wait(Awaited::Checks { pr: None }, ""))
+        },
+        |its| {
+            its.status.needs = Some(Needs::Answer);
+            its.summary.question = Some(QuestionId::made_at(1));
+            its.summary.asked = "Which one?".to_owned();
+        },
+        |its| {
+            its.status.went = Went::Failed;
+            its.summary.said = Some("The disk is full".to_owned());
+        },
+        |its| its.summary.pr.as_mut().unwrap().state = PrState::Merged,
     ];
     for change in changes {
         let mut other = index.clone();

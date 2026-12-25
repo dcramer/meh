@@ -12,6 +12,7 @@ use meh_proto::{
     thread::{Did, Does, Helper, Needs, Part, Span, State, Summary, Trail, Went},
 };
 use serde::Serialize;
+use serde_json::json;
 use std::{
     borrow::Cow,
     cmp::Reverse,
@@ -401,21 +402,29 @@ pub fn revision<'a>(
     newest: impl Fn(ThreadId) -> Option<u64>,
     threads: impl IntoIterator<Item = &'a ThreadId>,
 ) -> u64 {
+    let included: BTreeSet<_> = threads.into_iter().copied().collect();
     let mut all = DefaultHasher::new();
-    for thread in threads {
-        (thread, newest(*thread)).hash(&mut all);
-        let Some(listed) = index.threads.get(thread) else {
+    for &thread in &included {
+        (thread, newest(thread)).hash(&mut all);
+        let Some(Listed {
+            summary, project, ..
+        }) = index.threads.get(&thread)
+        else {
             continue;
         };
-        let Listed {
-            summary, status, ..
-        } = listed;
-        (summary.seq, summary.last_active_ms, &summary.title).hash(&mut all);
-        format!("{status:?}").hash(&mut all);
-        for pr in summary.pull_requests() {
-            (pr.number, &pr.url).hash(&mut all);
-            format!("{:?}", pr.status).hash(&mut all);
-        }
+        (
+            summary.seq,
+            summary.last_active_ms,
+            summary.archived.is_some(),
+            project,
+        )
+            .hash(&mut all);
+        let node = ThreadNode {
+            thread,
+            parent: None,
+        };
+        let head = activity_head(index, &node, &included);
+        json!(head).to_string().hash(&mut all);
     }
     all.finish()
 }

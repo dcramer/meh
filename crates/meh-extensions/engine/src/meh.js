@@ -43,7 +43,7 @@ export const ui = {
   facts: (facts) => view("facts")({ rows: Object.entries(facts) }),
   rows: (rows, { find } = {}) => view("rows")({ rows, find }),
   graph: (boxes) => view("graph")({ boxes }),
-  html: ({ data, threads, text } = {}) => view("html")({ data, threads, text }),
+  html: ({ data = null, threads, text } = {}) => view("html")({ data, threads, text }),
   diff: (path, text) => view("diff")({ path, text }),
   code: (path, text, { line, saves } = {}) => view("code")({ path, text, line, saves }),
   file: (path) => view("file")({ path }),
