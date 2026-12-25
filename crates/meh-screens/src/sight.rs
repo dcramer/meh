@@ -227,7 +227,7 @@ impl AgentsHand {
     pub fn ripple(&self, now: Instant, pace: f32) -> Option<f32> {
         let since = now.checked_duration_since(self.clicked?)?;
         let lasts = RIPPLES_FOR.mul_f32(pace);
-        (since < lasts).then(|| since.as_secs_f32() / lasts.as_secs_f32())
+        (since < lasts).then_some(since.as_secs_f32() / lasts.as_secs_f32())
     }
 
     pub fn goes_on(&self, now: Instant, pace: f32) -> bool {

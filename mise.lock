@@ -202,9 +202,9 @@ specifiers = ["4.9.0"]
 repository = "github.com/getsentry/toolkit"
 
 [[tools.rust]]
-version = "1.100.1"
+version = "1.101.0"
 backend = "core:rust"
-specifiers = ["1.100.1"]
+specifiers = ["1.101.0"]
 
 [tools.rust.options]
 components = "clippy,rustfmt"

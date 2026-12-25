@@ -15,6 +15,7 @@ case "$triple" in
     command -v x86_64-w64-mingw32-g++ > /dev/null || fail "this needs a C++ compiler for Windows. Run: mise setup"
     runtime='-static-libgcc -static-libstdc++ -Wl,--exclude-libs,libgcc_eh.a:libgcc.a:libstdc++.a:libsupc++.a'
     export TRANSCRIBE_CMAKE_ARGS="-DCMAKE_SHARED_LINKER_FLAGS=\"$runtime\" -DCMAKE_MODULE_LINKER_FLAGS=\"$runtime\""
+    export PATH="$PWD/scripts:$PATH"
     strip=x86_64-w64-mingw32-strip program=meh-speech.exe
     ;;
   aarch64-*-linux-gnu)

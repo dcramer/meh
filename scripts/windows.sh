@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 TARGET=x86_64-pc-windows-gnu
+export PATH="$PWD/scripts:$PATH"
 SHADERS=crates/meh-app/windows/shaders
 SYSTEM32=$(wslpath 'C:\Windows\System32' 2> /dev/null || true)
 
@@ -70,6 +71,7 @@ done
 
 rustup target list --installed | grep -qx "$TARGET" || fail "Rust can't build for Windows yet. Run: mise install"
 command -v x86_64-w64-mingw32-gcc > /dev/null || fail "this needs a C compiler for Windows. Run: mise setup"
+command -v clang > /dev/null || fail "this needs Clang to link for Windows. Run: mise setup"
 [ "$(checksum "$(shaders_source)")" = "$(cat "$SHADERS/source.sha256")" ] ||
   fail "GPUI's shaders have changed. In WSL, run: scripts/windows.sh --shaders"
 

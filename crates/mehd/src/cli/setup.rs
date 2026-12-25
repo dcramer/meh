@@ -378,7 +378,7 @@ fn reset(home: &Home, yes: bool, out: Out) -> Result<()> {
 }
 
 fn uninstall(home: &Home, yes: bool, delete_threads: bool, out: Out) -> Result<()> {
-    let role = Config::load(home).map_or_else(|_| Role::Undecided, |config| config.role);
+    let role = Config::load(home).map_or(Role::Undecided, |config| config.role);
     if !confirm(&before_uninstalling(&role, now_ms()), yes)? {
         return Ok(());
     }
