@@ -65,10 +65,10 @@ fn keep(repo: &Path, tree: &Worktree, staged: Option<&str>, files: &str) -> Resu
     let committed = git(&tree.path, ["rev-parse", "HEAD^{tree}"])?;
     let commit = match staged.filter(|staged| *staged != committed) {
         Some(staged) => {
-            let staged = commit_of(tree, staged, &["HEAD"], WHY)?;
-            commit_of(tree, files, &["HEAD", &staged], WHY)?
+            let staged = commit_of(&tree.path, staged, &["HEAD"], WHY)?;
+            commit_of(&tree.path, files, &["HEAD", &staged], WHY)?
         }
-        None if files != committed => commit_of(tree, files, &["HEAD"], WHY)?,
+        None if files != committed => commit_of(&tree.path, files, &["HEAD"], WHY)?,
         None => return Ok(()),
     };
     git(repo, ["update-ref", &uncommitted(&tree.branch), &commit]).map(drop)
@@ -103,11 +103,11 @@ impl<'a> IndexCopy<'a> {
     }
 }
 
-pub fn commit_of(tree: &Worktree, files: &str, parents: &[&str], why: &str) -> Result<String> {
+pub fn commit_of(folder: &Path, files: &str, parents: &[&str], why: &str) -> Result<String> {
     let user = ["-c", "user.name=meh", "-c", "user.email=meh@localhost"];
     let parents = parents.iter().flat_map(|parent| ["-p", parent]);
     let commit = user.into_iter().chain(["commit-tree", files, "-m", why]);
-    git(&tree.path, commit.chain(parents))
+    git(folder, commit.chain(parents))
 }
 
 pub fn bring_back(repo: &Path, tree: &Worktree) -> Result<()> {

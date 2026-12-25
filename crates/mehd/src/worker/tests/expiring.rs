@@ -182,6 +182,25 @@ async fn someone_elses_worktree_where_an_archives_was_stays() {
 }
 
 #[tokio::test]
+async fn a_worktree_that_came_back_just_before_meh_stopped_isnt_left_behind() {
+    let mut bench = Bench::new();
+    let (thread, folder) = archived(&mut bench).await;
+    git(&folder, ["switch", "--quiet", "-c", "fix/x"]).unwrap();
+    let clean = bench.worker.clean(thread, None, OnUnsaved::SaveSome).await;
+    assert_eq!(clean.unwrap(), Cleanup::Removed);
+    bench.worker.stop().await;
+    let mut local = bench.worker.local(thread).unwrap();
+    habitat::restore(&local.repo, &local.worktree).unwrap();
+    local.is_wanted_back = true;
+    bench.restart_with_its(thread, local);
+    bench.expires(thread).await;
+    assert!(!bench.worker.local(thread).unwrap().removed);
+    let clean = bench.worker.clean(thread, None, OnUnsaved::SaveSome).await;
+    assert_eq!(clean.unwrap(), Cleanup::Removed);
+    assert!(!folder.exists());
+}
+
+#[tokio::test]
 async fn an_expired_thread_is_deleted_with_all_thats_left() {
     let mut bench = Bench::new();
     let (thread, folder) = archived(&mut bench).await;

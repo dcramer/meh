@@ -514,6 +514,13 @@ impl Habitat for Sandbox {
         })
     }
 
+    fn has_come_back(&self) -> Reply<'_, bool> {
+        Box::pin(async move {
+            let its = (self as &dyn Habitat).checked_out().await?;
+            Ok(its.is_some_and(|(_, on)| on.as_ref() == Some(&self.tree.branch)))
+        })
+    }
+
     fn expire(&self) -> Reply<'_, ()> {
         Box::pin(async move {
             self.brings_home_whats_left(false).await?;

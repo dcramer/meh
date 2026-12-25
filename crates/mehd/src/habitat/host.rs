@@ -182,6 +182,10 @@ impl Habitat for Host {
         })
     }
 
+    fn has_come_back(&self) -> Reply<'_, bool> {
+        self.in_repo(|repo, host| worktree::is_back(repo, &host.tree))
+    }
+
     fn expire(&self) -> Reply<'_, ()> {
         self.in_repo(|repo, host| worktree::forget(repo, &host.tree))
     }

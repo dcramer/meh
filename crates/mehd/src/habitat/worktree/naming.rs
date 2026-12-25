@@ -1,4 +1,4 @@
-use super::{Worktree, came_home, checked_out, has_commits, kept, own_branch, uncommitted};
+use super::{Worktree, came_home, checked_out, has_commits, kept, own_branch, uncommitted, was_on};
 use crate::{
     git::{Result, git},
     repository::one_at_a_time,
@@ -58,7 +58,7 @@ pub(super) fn is_taken(repo: &Path, name: &str) -> Result<bool> {
 }
 
 fn was_put_away(repo: &Path, name: &str) -> Result<bool> {
-    is_there(repo, &[&kept(name), &uncommitted(name)])
+    is_there(repo, &[&kept(name), &uncommitted(name), &was_on(name)])
 }
 
 fn is_there(repo: &Path, refs: &[&str]) -> Result<bool> {

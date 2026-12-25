@@ -38,12 +38,6 @@ impl Actor {
 
     async fn has_its_folder(&mut self) -> bool {
         let habitat = self.habitat();
-        let own = self.local.worktree.branch.clone();
-        let is_own = |(_, branch): (String, Option<String>)| branch == Some(own);
-        habitat.is_there()
-            && habitat
-                .checked_out()
-                .await
-                .is_ok_and(|its| its.is_some_and(is_own))
+        habitat.is_there() && habitat.has_come_back().await.is_ok_and(|is_back| is_back)
     }
 }

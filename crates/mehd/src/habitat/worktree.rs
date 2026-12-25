@@ -38,7 +38,8 @@ pub use made::{Counted, MadeSince, made_since};
 pub use naming::{free_name, is_named_after, name_branch, slug};
 pub use pushing::{Within, is_on_its_own, push, why_not, why_off_its_own};
 pub use put_away::{
-    LEAVING, Leaving, comes_back_at, delete, delete_whats_left, discard, forget, put_away, restore,
+    LEAVING, Leaving, comes_back_at, delete, delete_whats_left, discard, forget, is_back, put_away,
+    restore,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -133,6 +134,10 @@ pub(super) fn own_branch(branch: &str) -> String {
 
 pub(super) fn kept(branch: &str) -> String {
     format!("refs/meh/{}", own_name(branch))
+}
+
+fn was_on(branch: &str) -> String {
+    format!("refs/meh-on/{}", own_name(branch))
 }
 
 pub fn where_it_ended(repo: &Path, branch: &str) -> Option<String> {

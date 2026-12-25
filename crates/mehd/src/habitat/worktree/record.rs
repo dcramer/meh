@@ -39,10 +39,6 @@ impl Record {
         submodules::ask_in(&self.0, args.iter().copied())
     }
 
-    pub fn head(&self) -> Result<String> {
-        submodules::ask_in(&self.0, ["rev-parse", "--verify", "HEAD"])
-    }
-
     pub fn has_work(&self, tree: &Worktree) -> Result<bool> {
         Ok(self.0.join("locked").exists()
             || self.0.join("modules").exists()

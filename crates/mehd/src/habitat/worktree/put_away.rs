@@ -1,6 +1,6 @@
 use super::{
     OnUnsaved, Worktree, checked_out, kept, look, look::is_there, off_branch, own_branch,
-    record::Record, snapshot, submodules, uncommitted, where_it_ended,
+    record::Record, snapshot, submodules, uncommitted, was_on, where_it_ended,
 };
 use crate::{
     git::{GitError, Result, commit_at, git},
@@ -100,18 +100,45 @@ fn give_branches(repo: &Path, tree: &Worktree) -> Result<()> {
 }
 
 fn keep_where_it_ended(repo: &Path, tree: &Worktree) -> Result<()> {
-    let ended = match submodules::folder_of(&tree.path) {
-        Ok(_) => Some(git(&tree.path, ["rev-parse", "--verify", "HEAD"])?),
+    let ask = ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"];
+    let head = match submodules::folder_of(&tree.path) {
+        Ok(_) => Some(git(&tree.path, ask)?),
         Err(GitError::Git(_)) => match Record::of(repo, tree)? {
-            Some(record) => Some(record.head()?),
-            None => commit_at(repo, &own_branch(&tree.branch)),
+            Some(record) => Some(record.ask(&ask)?),
+            None => None,
         },
         Err(error) => return Err(error),
     };
-    match ended {
-        Some(commit) => keep(repo, tree, &commit),
-        None => Ok(()),
+    let Some(head) = head else {
+        let known = [kept(&tree.branch), own_branch(&tree.branch)];
+        let ended = known.iter().find_map(|its| commit_at(repo, its));
+        return ended.map_or(Ok(()), |commit| keep(repo, tree, &commit));
+    };
+    let (commit, on) = head.split_once('\n').unwrap_or((&head, ""));
+    match on.strip_prefix("refs/heads/") {
+        Some(on) if on != tree.branch => keep_branch(repo, tree, on, commit)?,
+        _ => forget_branch(repo, tree)?,
     }
+    keep(repo, tree, commit)
+}
+
+fn keep_branch(repo: &Path, tree: &Worktree, on: &str, commit: &str) -> Result<()> {
+    let files = format!("{commit}^{{tree}}");
+    let named = snapshot::commit_of(repo, &files, &[commit], on)?;
+    git(repo, ["update-ref", &was_on(&tree.branch), &named]).map(drop)
+}
+
+fn forget_branch(repo: &Path, tree: &Worktree) -> Result<()> {
+    git(repo, ["update-ref", "-d", &was_on(&tree.branch)]).map(drop)
+}
+
+fn kept_branch(repo: &Path, tree: &Worktree) -> Result<Option<String>> {
+    let named = was_on(&tree.branch);
+    let on = git(
+        repo,
+        ["for-each-ref", "--format=%(contents:subject)", &named],
+    )?;
+    Ok(Some(on).filter(|on| !on.is_empty()))
 }
 
 pub fn keep(repo: &Path, tree: &Worktree, commit: &str) -> Result<()> {
@@ -189,6 +216,7 @@ pub fn forget(repo: &Path, tree: &Worktree) -> Result<()> {
         return Ok(());
     }
     git(repo, ["update-ref", "-d", &uncommitted(&tree.branch)])?;
+    forget_branch(repo, tree)?;
     git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
 }
 
@@ -230,27 +258,53 @@ fn was_added_again(repo: &Path, tree: &Worktree) -> Result<bool> {
         take_out(repo, tree)?.delete_or_leave();
         return Ok(false);
     }
-    Ok(checked_out(tree)?.as_ref() == Some(&tree.branch))
+    is_back(repo, tree)
+}
+
+pub fn is_back(repo: &Path, tree: &Worktree) -> Result<bool> {
+    let Some(on) = checked_out(tree)? else {
+        return Ok(false);
+    };
+    Ok(on == tree.branch || Some(on) == kept_branch(repo, tree)?)
 }
 
 pub fn comes_back_at(repo: &Path, tree: &Worktree) -> Result<String> {
     let ended = where_it_ended(repo, &tree.branch);
-    ended.and_then(|its| commit_at(repo, &its)).ok_or_else(|| {
-        let why = "its worktree was cleaned up and its branch is gone, so it can't go on";
-        GitError::Git(why.to_owned())
-    })
+    ended
+        .and_then(|its| commit_at(repo, &its))
+        .ok_or_else(is_gone)
+}
+
+fn is_gone() -> GitError {
+    let why = "its worktree was cleaned up and its branch is gone, so it can't go on";
+    GitError::Git(why.to_owned())
 }
 
 fn add_again(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, ["worktree", "prune"])?;
-    let at = comes_back_at(repo, tree)?;
+    let mut branch = kept_branch(repo, tree)?.unwrap_or_else(|| tree.branch.clone());
+    let own = own_branch(&branch);
+    let at = [kept(&tree.branch), own.clone()];
+    let at = at.iter().find_map(|its| commit_at(repo, its));
+    let at = at.ok_or_else(is_gone)?;
+    let is_elsewhere = ["for-each-ref", "--format=%(worktreepath)", &own];
+    if !git(repo, is_elsewhere)?.is_empty() {
+        branch = free_branch(repo, tree);
+        keep_branch(repo, tree, &branch, &at)?;
+    }
     let path: &OsStr = tree.path.as_ref();
     let add = ["worktree", "add", "--quiet"].map(OsStr::new).into_iter();
-    let branch: &OsStr = tree.branch.as_ref();
-    if commit_at(repo, &own_branch(&tree.branch)).is_some() {
-        return git(repo, add.chain([path, branch])).map(drop);
+    if commit_at(repo, &own_branch(&branch)).is_some() {
+        return git(repo, add.chain([path, branch.as_ref()])).map(drop);
     }
-    git(repo, add.chain(["-b".as_ref(), branch, path, at.as_ref()])).map(drop)
+    let again = ["-b".as_ref(), branch.as_ref(), path, at.as_ref()];
+    git(repo, add.chain(again)).map(drop)
+}
+
+fn free_branch(repo: &Path, tree: &Worktree) -> String {
+    let mut names = (2..).map(|at| format!("{}-{at}", tree.branch));
+    let is_free = |name: &String| commit_at(repo, &own_branch(name)).is_none();
+    names.find(is_free).expect("some number is free")
 }
 
 #[cfg(test)]
@@ -359,6 +413,142 @@ mod tests {
             restore(&repo.repo(), &tree).unwrap();
             assert!(tree.path.join("work.txt").exists());
         }
+    }
+
+    fn goes_to_another_branch(repo: &Repo, title: &str) -> (Worktree, String) {
+        let tree = repo.thread(title);
+        commit(&tree.path, "first");
+        let other = format!("fix/{title}");
+        let switch = ["switch", "--quiet", "-c", &other, "main"];
+        git(&tree.path, switch).unwrap();
+        (tree, other)
+    }
+
+    fn head(tree: &Worktree) -> String {
+        git(&tree.path, ["rev-parse", "HEAD"]).unwrap()
+    }
+
+    fn refs_of_meh(repo: &Repo) -> String {
+        let all = ["for-each-ref", "--format=%(refname)"];
+        let all = git(&repo.repo(), all).unwrap();
+        let its = all.lines().filter(|name| name.starts_with("refs/meh"));
+        its.collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn a_worktree_comes_back_on_the_branch_it_was_on() {
+        let repo = Repo::new();
+        let main = repo.repo();
+        for has_commits in [false, true] {
+            let title = format!("other-{has_commits}");
+            let (tree, other) = goes_to_another_branch(&repo, &title);
+            if has_commits {
+                commit(&tree.path, "second");
+            }
+            fs::write(tree.path.join("staged"), "x").unwrap();
+            git(&tree.path, ["add", "staged"]).unwrap();
+            fs::write(tree.path.join("README.md"), "changed").unwrap();
+            let status = || git(&tree.path, ["status", "--porcelain"]).unwrap();
+            let before = (head(&tree), status());
+            assert!(repo.puts_away(&tree, OnUnsaved::Save));
+            for _ in 0..2 {
+                restore(&main, &tree).unwrap();
+                assert_eq!(checked_out(&tree).unwrap().as_ref(), Some(&other));
+                assert_eq!((head(&tree), status()), before);
+                assert!(!tree.path.join("first").exists());
+            }
+            assert!(commit_at(&main, &own_branch(&tree.branch)).is_some());
+            forget(&main, &tree).unwrap();
+            assert_eq!(refs_of_meh(&repo), "");
+        }
+    }
+
+    #[test]
+    fn a_worktree_comes_back_on_its_own_branch_once_it_left_the_other() {
+        let repo = Repo::new();
+        let (tree, _) = goes_to_another_branch(&repo, "back");
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        restore(&repo.repo(), &tree).unwrap();
+        git(&tree.path, ["switch", "--quiet", &tree.branch]).unwrap();
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        restore(&repo.repo(), &tree).unwrap();
+        assert_eq!(checked_out(&tree).unwrap().as_ref(), Some(&tree.branch));
+    }
+
+    #[test]
+    fn the_branch_a_worktree_was_on_comes_back_if_it_was_deleted() {
+        let repo = Repo::new();
+        let (tree, other) = goes_to_another_branch(&repo, "deleted");
+        commit(&tree.path, "second");
+        let ended = head(&tree);
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        git(&repo.repo(), ["branch", "--quiet", "-D", &other]).unwrap();
+        restore(&repo.repo(), &tree).unwrap();
+        assert_eq!(checked_out(&tree).unwrap(), Some(other));
+        assert_eq!(head(&tree), ended);
+    }
+
+    #[test]
+    fn a_worktree_comes_back_on_a_new_branch_while_its_own_is_checked_out_elsewhere() {
+        let repo = Repo::new();
+        let main = repo.repo();
+        let (tree, other) = goes_to_another_branch(&repo, "busy");
+        commit(&tree.path, "second");
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        let ended = commit_at(&main, &own_branch(&other));
+        git(&main, ["switch", "--quiet", &other]).unwrap();
+        commit(&main, "theirs");
+        let new = format!("{}-2", tree.branch);
+        for _ in 0..2 {
+            restore(&main, &tree).unwrap();
+            assert_eq!(checked_out(&tree).unwrap().as_ref(), Some(&new));
+            assert_eq!(Some(head(&tree)), ended);
+        }
+        commit(&tree.path, "third");
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        restore(&main, &tree).unwrap();
+        assert_eq!(checked_out(&tree).unwrap(), Some(new));
+        assert!(tree.path.join("third").exists());
+    }
+
+    #[test]
+    fn git_finds_nothing_wrong_once_the_branch_a_worktree_was_on_is_deleted() {
+        let repo = Repo::new();
+        let (tree, other) = goes_to_another_branch(&repo, "merged");
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        git(&repo.repo(), ["branch", "--quiet", "-D", &other]).unwrap();
+        git(&repo.repo(), ["fsck"]).unwrap();
+    }
+
+    #[test]
+    fn a_removal_nobody_noted_doesnt_change_where_it_ended() {
+        let repo = Repo::new();
+        let main = repo.repo();
+        let (tree, other) = goes_to_another_branch(&repo, "noted");
+        commit(&tree.path, "second");
+        let ended = head(&tree);
+        for _ in 0..2 {
+            assert!(repo.puts_away(&tree, OnUnsaved::Save));
+            assert_eq!(commit_at(&main, &kept(&tree.branch)).as_ref(), Some(&ended));
+        }
+        restore(&main, &tree).unwrap();
+        assert_eq!(checked_out(&tree).unwrap().as_ref(), Some(&other));
+
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        discard(&main, &tree, false).unwrap();
+        assert_eq!(commit_at(&main, &own_branch(&other)), Some(ended));
+        assert_eq!(refs_of_meh(&repo), "");
+    }
+
+    #[test]
+    fn a_removal_cut_short_remembers_the_branch_it_was_on() {
+        let repo = Repo::new();
+        let (tree, other) = goes_to_another_branch(&repo, "short");
+        commit(&tree.path, "second");
+        move_aside(&tree).unwrap().delete().unwrap();
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        restore(&repo.repo(), &tree).unwrap();
+        assert_eq!(checked_out(&tree).unwrap(), Some(other));
     }
 
     #[test]

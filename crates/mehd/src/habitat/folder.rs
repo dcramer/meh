@@ -133,6 +133,10 @@ impl Habitat for Folder {
         Box::pin(async { Ok(Restored::AsItWas) })
     }
 
+    fn has_come_back(&self) -> Reply<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn expire(&self) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }

@@ -59,6 +59,7 @@ pub trait Habitat: Send + Sync {
     fn rests(&self) -> Reply<'_, bool>;
     fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>>;
     fn restore(&self) -> Reply<'_, Restored>;
+    fn has_come_back(&self) -> Reply<'_, bool>;
     fn expire(&self) -> Reply<'_, ()>;
     fn discard(&self, has_folder: bool) -> Reply<'_, ()>;
 }
