@@ -363,10 +363,10 @@ impl Runtime for Echoes {
     }
     fn see_screens(&self, thread: ThreadId, after: u64) -> Reply<'_, Open> {
         let services = self.services().services.clone();
-        Box::pin(async move { Ok(services.see_screens(thread, after).await) })
+        Box::pin(async move { Ok(services.screens.open(thread, after).await) })
     }
     fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {
-        self.services().services.has_screen(thread, by, id)
+        self.services().services.screens.has(thread, by, id)
     }
     fn follow_screen<'a>(
         &'a self,
@@ -377,7 +377,7 @@ impl Runtime for Echoes {
     ) -> Reply<'a, mehd::runner::ScreenStream> {
         let services = self.services().services.clone();
         Box::pin(async move {
-            let (lines, sending) = services.follow_screen(thread, by, id, takes)?;
+            let (lines, sending) = services.screens.follow(thread, by, id, takes)?;
             Ok(mehd::runner::ScreenStream::from_lines(lines, sending))
         })
     }
@@ -389,7 +389,7 @@ impl Runtime for Echoes {
         drew: Drew,
     ) -> Reply<'a, ()> {
         let services = self.services().services.clone();
-        Box::pin(async move { services.drew_screen(thread, by, id, drew) })
+        Box::pin(async move { services.screens.drew(thread, by, id, drew) })
     }
     fn look_at_screen<'a>(
         &'a self,
@@ -398,7 +398,7 @@ impl Runtime for Echoes {
         id: &'a str,
     ) -> Reply<'a, Option<Bytes>> {
         let services = self.services().services.clone();
-        Box::pin(async move { services.look_at_screen(thread, by, id).await })
+        Box::pin(async move { services.screens.looks(thread, by, id).await })
     }
     fn use_screen<'a>(
         &'a self,
@@ -409,34 +409,34 @@ impl Runtime for Echoes {
         in_turn: Option<InTurn>,
     ) -> Reply<'a, Option<Said>> {
         let services = self.services().services.clone();
-        Box::pin(async move { services.use_screen(thread, by, id, inputs, in_turn).await })
+        Box::pin(async move { services.screens.uses(thread, by, id, inputs, in_turn).await })
     }
     fn start_terminal(&self, spec: TerminalSpec) -> Reply<'_, ()> {
         let services = self.services().services.clone();
-        Box::pin(async move { services.start_terminal(&spec) })
+        Box::pin(async move { services.terminals.start(&spec) })
     }
     fn is_terminal_open(&self, id: &str) -> bool {
-        self.services().services.is_terminal_open(id)
+        self.services().services.terminals.is_open(id)
     }
     fn has_terminal_succeeded(&self, id: &str) -> bool {
-        self.services().services.has_terminal_succeeded(id)
+        self.services().services.terminals.has_succeeded(id)
     }
     fn take_terminal_success(&self, id: &str) -> bool {
-        self.services().services.take_terminal_success(id)
+        self.services().services.terminals.take_success(id)
     }
     fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<mehd::runner::Replay>> {
         let services = self.services().services.clone();
-        Box::pin(async move { Ok(services.replay_terminal(id)) })
+        Box::pin(async move { Ok(services.terminals.replay(id)) })
     }
     fn write_terminal<'a>(&'a self, id: &'a str, bytes: Vec<u8>) -> Reply<'a, ()> {
         let services = self.services().services.clone();
-        Box::pin(async move { services.write_terminal(id, bytes) })
+        Box::pin(async move { services.terminals.write(id, bytes) })
     }
     fn resize_terminal(&self, id: &str, rows: u16, columns: u16) {
-        self.services().services.resize_terminal(id, rows, columns);
+        self.services().services.terminals.resize(id, rows, columns);
     }
     fn close_terminal(&self, id: &str) {
-        self.services().services.close_terminal(id);
+        self.services().services.terminals.close(id);
     }
     fn terminal_output(&self) -> Option<broadcast::Receiver<(String, u64, Bytes)>> {
         Some(self.services().tx.subscribe())

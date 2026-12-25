@@ -748,7 +748,7 @@ impl Engine {
                 takes_video: video,
                 takes_agent: agent,
                 watch,
-            } => match self.services.follow_screen(
+            } => match self.services.screens.follow(
                 thread,
                 &by,
                 &id,
@@ -810,12 +810,12 @@ impl Engine {
                 by,
                 id,
                 drew,
-            } => match self.services.drew_screen(thread, &by, &id, drew) {
+            } => match self.services.screens.drew(thread, &by, &id, drew) {
                 Ok(()) => RunnerReply::Ok,
                 Err(message) => RunnerReply::Error { message },
             },
             RunnerRequest::LookAtScreen { thread, by, id } => {
-                match self.services.look_at_screen(thread, &by, &id).await {
+                match self.services.screens.looks(thread, &by, &id).await {
                     Ok(picture) => RunnerReply::Shows { picture },
                     Err(message) => RunnerReply::Error { message },
                 }
@@ -828,39 +828,40 @@ impl Engine {
                 in_turn,
             } => match self
                 .services
-                .use_screen(thread, &by, &id, inputs, in_turn)
+                .screens
+                .uses(thread, &by, &id, inputs, in_turn)
                 .await
             {
                 Ok(text) => RunnerReply::Copied { text },
                 Err(message) => RunnerReply::Error { message },
             },
-            RunnerRequest::StartTerminal { spec } => match self.services.start_terminal(&spec) {
+            RunnerRequest::StartTerminal { spec } => match self.services.terminals.start(&spec) {
                 Ok(()) => RunnerReply::Ok,
                 Err(message) => RunnerReply::Error { message },
             },
             RunnerRequest::ReplayTerminal { id } => {
-                let its = self.services.replay_terminal(&id);
+                let its = self.services.terminals.replay(&id);
                 RunnerReply::TerminalReplay {
                     size: its.as_ref().and_then(|its| its.size),
                     replay: its.map(|its| (meh_link::pairing::Bytes(its.bytes), its.end)),
                 }
             }
             RunnerRequest::WriteTerminal { id, bytes } => {
-                match self.services.write_terminal(&id, bytes.0) {
+                match self.services.terminals.write(&id, bytes.0) {
                     Ok(()) => RunnerReply::Ok,
                     Err(message) => RunnerReply::Error { message },
                 }
             }
             RunnerRequest::ResizeTerminal { id, rows, columns } => {
-                self.services.resize_terminal(&id, rows, columns);
+                self.services.terminals.resize(&id, rows, columns);
                 RunnerReply::Ok
             }
             RunnerRequest::CloseTerminal { id } => {
-                self.services.close_terminal(&id);
+                self.services.terminals.close(&id);
                 RunnerReply::Ok
             }
             RunnerRequest::TakeTerminalSuccess { id } => RunnerReply::Bool {
-                value: self.services.take_terminal_success(&id),
+                value: self.services.terminals.take_success(&id),
             },
         }
     }
@@ -2253,7 +2254,7 @@ mod tests {
         for (exits, succeeds) in [("read x", true), ("read x; exit 1", false)] {
             let bench = Bench::new();
             let services = &bench.engine.services;
-            let ran = services.start_terminal(&super::super::TerminalSpec {
+            let ran = services.terminals.start(&super::super::TerminalSpec {
                 id: "t".to_owned(),
                 command: ["sh", "-c", exits].map(str::to_owned).to_vec(),
                 folder: std::env::temp_dir(),
@@ -2265,8 +2266,8 @@ mod tests {
                 || Value::Null,
                 move |body| push.send(serde_json::from_value(body).unwrap()).unwrap(),
             );
-            services.write_terminal("t", b"\n".to_vec()).unwrap();
-            meh_testing::until(async || services.is_terminal_open("t"), |is_open| !is_open).await;
+            services.terminals.write("t", b"\n".to_vec()).unwrap();
+            meh_testing::until(async || services.terminals.is_open("t"), |is_open| !is_open).await;
             bench.begins();
             if succeeds {
                 let id = "t".to_owned();

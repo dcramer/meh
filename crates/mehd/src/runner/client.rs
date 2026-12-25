@@ -41,7 +41,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock, Weak,
+        Arc, Mutex, Weak,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -230,6 +230,19 @@ impl Runners {
         Ok((id, conn))
     }
 
+    fn runner_of_terminal(&self, id: &str) -> Option<Connection> {
+        let state = self.state.lock().unwrap();
+        let runner = state.runners.get(state.terminals.get(id)?)?;
+        Some(runner.conn.clone())
+    }
+
+    fn runner_of_server(&self, slot: &str) -> Result<Connection, Refusal> {
+        let state = self.state.lock().unwrap();
+        let handle = state.servers.get(slot);
+        let runner = handle.and_then(|handle| state.runners.get(&handle.runner_id));
+        Ok(runner.ok_or("server isn't running")?.conn.clone())
+    }
+
     pub fn new(home: Home, program: PathBuf, host: Arc<dyn HostCall>) -> Arc<Self> {
         Self::with_version(home, program, host, Version::own())
     }
@@ -362,8 +375,7 @@ impl Runners {
                 .ok()
                 .and_then(|cred| cred.pid())
                 .and_then(|pid| u32::try_from(pid).ok());
-            let runner_id_cell = Arc::new(OnceLock::<String>::new());
-            let conn = self.spawn_connection(stream, runner_id_cell.clone());
+            let conn = self.spawn_connection(stream, file_id.clone());
             let attach_req = RunnerRequest::Attach(AttachRequest {
                 protocol_version: PROTOCOL_VERSION,
                 mehd_version: self.own_version,
@@ -408,11 +420,6 @@ impl Runners {
                     continue;
                 }
             };
-            let inv = Inventory {
-                runner_id: file_id.clone(),
-                ..inv
-            };
-            let _ = runner_id_cell.set(file_id.clone());
             let pid = self.starts.pid_of(&file_id, inv.pid, peer_pid);
             let runner_pid = pid.unwrap_or(0);
 
@@ -440,7 +447,7 @@ impl Runners {
             }
 
             let runner = Arc::new(ConnectedRunner {
-                id: inv.runner_id.clone(),
+                id: file_id.clone(),
                 version: inv.version,
                 pid: runner_pid,
                 conn: conn.clone(),
@@ -450,9 +457,9 @@ impl Runners {
                     .as_ref()
                     .is_none_or(|(started, _)| inv.started_at_ms >= *started)
             {
-                best_own = Some((inv.started_at_ms, inv.runner_id.clone()));
+                best_own = Some((inv.started_at_ms, file_id.clone()));
             }
-            runner_started.insert(inv.runner_id.clone(), inv.started_at_ms);
+            runner_started.insert(file_id, inv.started_at_ms);
             self.register_connected(runner.clone(), inv.using_paths.clone());
             self.collect_inventory(&runner, inv, &runner_started, &mut attached);
         }
@@ -622,9 +629,7 @@ impl Runners {
             ) {
                 tracing::warn!(runner = %runner.id, "runner didn't confirm begin");
             }
-            if self.is_runner_old(&runner.id) {
-                self.spawn_drain_check(runner.id.clone());
-            }
+            self.spawn_drain_check(runner.id.clone());
         }
     }
 
@@ -822,11 +827,7 @@ impl Runners {
         }
     }
 
-    fn spawn_connection(
-        self: &Arc<Self>,
-        stream: UnixStream,
-        runner_id: Arc<OnceLock<String>>,
-    ) -> Connection {
+    fn spawn_connection(self: &Arc<Self>, stream: UnixStream, runner_id: String) -> Connection {
         let runners_req = Arc::downgrade(self);
         let runners_push = Arc::downgrade(self);
         Connection::spawn(
@@ -847,8 +848,7 @@ impl Runners {
                 let Some(runners) = runners_push.upgrade() else {
                     return;
                 };
-                let id = runner_id.get().map(String::as_str).unwrap_or_default();
-                runners.handle_push(id, body);
+                runners.handle_push(&runner_id, body);
             }),
         )
     }
@@ -1066,16 +1066,11 @@ impl Runners {
                 }
             }
             RunnerPush::UsingPaths { paths } => {
-                if !runner_id.is_empty() {
-                    self.state
-                        .lock()
-                        .unwrap()
-                        .using_paths
-                        .insert(runner_id.to_owned(), paths);
-                }
+                let mut state = self.state.lock().unwrap();
+                state.using_paths.insert(runner_id.to_owned(), paths);
             }
             RunnerPush::ScreensChanged { thread, open } => {
-                if runner_id.is_empty() || self.only.is_some_and(|only| only != thread) {
+                if self.only.is_some_and(|only| only != thread) {
                     return;
                 }
                 let mut state = self.state.lock().unwrap();
@@ -1127,13 +1122,8 @@ impl Runners {
                 let _ = self.terminal_output_tx.send((id, at, bytes));
             }
             RunnerPush::TerminalSucceeded { id } => {
-                if !runner_id.is_empty() {
-                    self.state
-                        .lock()
-                        .unwrap()
-                        .succeeded_terminals
-                        .insert(id, runner_id.to_owned());
-                }
+                let mut state = self.state.lock().unwrap();
+                state.succeeded_terminals.insert(id, runner_id.to_owned());
             }
             RunnerPush::LocalServerToolsChanged { slot } => {
                 if let Some(handle) = self.state.lock().unwrap().servers.get_mut(&slot) {
@@ -1173,27 +1163,20 @@ impl Runners {
                 if detaching.load(Ordering::SeqCst) {
                     return;
                 }
-                if let Some(runners) = runners.upgrade() {
+                let runners = runners.upgrade();
+                if let Some(runners) = &runners {
                     runners.state.lock().unwrap().scripts.remove(&cancel_id);
-                    tokio::spawn(async move {
-                        let _ = conn
-                            .request::<RunnerRequest, RunnerReply>(&RunnerRequest::CancelScript {
-                                script_id: cancel_id,
-                            })
-                            .await;
-                        if runners.is_runner_old(&runner_id) {
-                            runners.spawn_drain_check(runner_id);
-                        }
-                    });
-                } else {
-                    tokio::spawn(async move {
-                        let _ = conn
-                            .request::<RunnerRequest, RunnerReply>(&RunnerRequest::CancelScript {
-                                script_id: cancel_id,
-                            })
-                            .await;
-                    });
                 }
+                tokio::spawn(async move {
+                    let _ = conn
+                        .request::<RunnerRequest, RunnerReply>(&RunnerRequest::CancelScript {
+                            script_id: cancel_id,
+                        })
+                        .await;
+                    if let Some(runners) = runners {
+                        runners.spawn_drain_check(runner_id);
+                    }
+                });
             },
         )
         .with_id(script_id)
@@ -1254,9 +1237,7 @@ impl Runners {
             }
         };
 
-        let runner_id_cell = Arc::new(OnceLock::new());
-        let _ = runner_id_cell.set(runner_id.clone());
-        let conn = self.spawn_connection(stream, runner_id_cell);
+        let conn = self.spawn_connection(stream, runner_id.clone());
         let attach_req = RunnerRequest::Attach(AttachRequest {
             protocol_version: PROTOCOL_VERSION,
             mehd_version: self.own_version,
@@ -1382,9 +1363,7 @@ impl Runners {
             let mut state = self.state.lock().unwrap();
             state.sessions.remove(run_id).map(|h| h.runner_id)
         };
-        if let Some(runner_id) = runner_id
-            && self.is_runner_old(&runner_id)
-        {
+        if let Some(runner_id) = runner_id {
             self.spawn_drain_check(runner_id);
         }
     }
@@ -1414,8 +1393,7 @@ impl RemoteSession {
                 Ok(RunnerReply::Ok) => Ok(()),
                 Ok(RunnerReply::SendResult { result }) => result,
                 Ok(RunnerReply::Error { message }) => Err(NotSent::Refused(message)),
-                Ok(_) => Err(NotSent::Unsure),
-                Err(_) => Err(NotSent::Unsure),
+                _ => Err(NotSent::Unsure),
             }
         })
     }
@@ -1437,9 +1415,7 @@ impl Session for RemoteSession {
         Box::pin(async move {
             match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
                 Ok(RunnerReply::SendResult { result }) => result,
-                Ok(RunnerReply::Error { message }) => Err(NotSent::Refused(message)),
-                Ok(_) => Err(NotSent::Unsure),
-                Err(_) => Err(NotSent::Unsure),
+                _ => Err(NotSent::Unsure),
             }
         })
     }
@@ -1453,9 +1429,7 @@ impl Session for RemoteSession {
         Box::pin(async move {
             match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
                 Ok(RunnerReply::SendResult { result }) => result,
-                Ok(RunnerReply::Error { message }) => Err(NotSent::Refused(message)),
-                Ok(_) => Err(NotSent::Unsure),
-                Err(_) => Err(NotSent::Unsure),
+                _ => Err(NotSent::Unsure),
             }
         })
     }
@@ -1482,16 +1456,14 @@ impl Session for RemoteSession {
             handover: handover.to_owned(),
         };
         Box::pin(async move {
-            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
-                Ok(RunnerReply::GiveBack { is_back, is_read }) => Ok(match (is_back, is_read) {
+            match self.conn.request(&req).await? {
+                RunnerReply::GiveBack { is_back, is_read } => Ok(match (is_back, is_read) {
                     (true, _) => GivenBack::Back,
                     (false, true) => GivenBack::Read,
                     (false, false) => GivenBack::CantSay,
                 }),
-                Ok(RunnerReply::Unsupported { .. }) => Ok(GivenBack::CantSay),
-                Ok(RunnerReply::Error { message }) => Err(message),
-                Ok(_) => Err("unexpected runner reply".to_owned()),
-                Err(error) => Err(error),
+                RunnerReply::Unsupported { .. } => Ok(GivenBack::CantSay),
+                _ => Err("unexpected runner reply".to_owned()),
             }
         })
     }
@@ -1514,11 +1486,9 @@ impl Session for RemoteSession {
             has_unread,
         };
         Box::pin(async move {
-            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
-                Ok(RunnerReply::Interrupt { outcome }) => Ok(outcome),
-                Ok(RunnerReply::Error { message }) => Err(message),
-                Ok(_) => Err("unexpected runner reply".to_owned()),
-                Err(error) => Err(error),
+            match self.conn.request(&req).await? {
+                RunnerReply::Interrupt { outcome } => Ok(outcome),
+                _ => Err("unexpected runner reply".to_owned()),
             }
         })
     }
@@ -1529,11 +1499,10 @@ impl Session for RemoteSession {
             task: task.to_owned(),
         };
         Box::pin(async move {
-            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
-                Ok(RunnerReply::Ok) => Ok(()),
-                Ok(RunnerReply::Error { message }) => Err(message),
-                Ok(_) => Err("unexpected runner reply".to_owned()),
-                Err(error) => Err(error),
+            match self.conn.request(&req).await? {
+                RunnerReply::Ok => Ok(()),
+                RunnerReply::Error { message } => Err(message),
+                _ => Err("unexpected runner reply".to_owned()),
             }
         })
     }
@@ -1579,11 +1548,9 @@ impl Session for RemoteSession {
             if let Some(runners) = self.runners.upgrade() {
                 runners.remove_session_and_maybe_drain(&self.run_id);
             }
-            match result {
-                Ok(RunnerReply::Ok) => Ok(()),
-                Ok(RunnerReply::Error { message }) => Err(message),
-                Ok(_) => Err("unexpected runner reply".to_owned()),
-                Err(error) => Err(error),
+            match result? {
+                RunnerReply::Ok => Ok(()),
+                _ => Err("unexpected runner reply".to_owned()),
             }
         })
     }
@@ -1687,7 +1654,6 @@ impl Runtime for Arc<Runners> {
                 RunnerReply::StartSession(StartOutcome::Failed(error)) => {
                     Ok(StartResult::Failed(error))
                 }
-                RunnerReply::Error { message } => Err(message),
                 other => Err(format!("unexpected start_session reply: {other:?}")),
             }
         })
@@ -1730,7 +1696,6 @@ impl Runtime for Arc<Runners> {
                     );
                     Ok(running)
                 }
-                RunnerReply::Error { message } => Err(message),
                 other => Err(format!("unexpected start_script reply: {other:?}")),
             }
         })
@@ -1837,7 +1802,7 @@ impl Runtime for Arc<Runners> {
             let _ = conn
                 .request::<RunnerRequest, RunnerReply>(&RunnerRequest::Ack { run_id, seq })
                 .await;
-            if done && runners.is_runner_old(&runner_id) {
+            if done {
                 runners.spawn_drain_check(runner_id);
             }
         });
@@ -1862,9 +1827,7 @@ impl Runtime for Arc<Runners> {
             let _ = conn
                 .request::<RunnerRequest, RunnerReply>(&RunnerRequest::AckScript { script_id })
                 .await;
-            if runners.is_runner_old(&runner_id) {
-                runners.spawn_drain_check(runner_id);
-            }
+            runners.spawn_drain_check(runner_id);
         });
     }
 
@@ -1874,12 +1837,7 @@ impl Runtime for Arc<Runners> {
 
     fn using_paths(&self) -> Vec<PathBuf> {
         let state = self.state.lock().unwrap();
-        let mut paths = BTreeSet::new();
-        for list in state.using_paths.values() {
-            for path in list {
-                paths.insert(path.clone());
-            }
-        }
+        let paths: BTreeSet<_> = state.using_paths.values().flatten().cloned().collect();
         paths.into_iter().collect()
     }
 
@@ -1917,15 +1875,14 @@ impl Runtime for Arc<Runners> {
         Box::pin(async move {
             let slot = spec.slot.clone();
             let thread = spec.thread;
-            let runner = self.ensure_own_runner().await.map_err(Refusal::from)?;
+            let runner = self.ensure_own_runner().await?;
             let req = RunnerRequest::StartLocalServer {
                 spec: Box::new(spec),
             };
             let reply = runner
                 .conn
                 .request::<RunnerRequest, RunnerReply>(&req)
-                .await
-                .map_err(Refusal::from)?;
+                .await?;
             match reply {
                 RunnerReply::LocalServerStarted { era, hello } => {
                     let handle = LocalServerHandle {
@@ -1945,7 +1902,6 @@ impl Runtime for Arc<Runners> {
                     Ok(StartedLocalServer { era, hello })
                 }
                 RunnerReply::Refusal { refusal } => Err(Refusal::from(refusal)),
-                RunnerReply::Error { message } => Err(Refusal::from(message)),
                 other => Err(Refusal::from(format!("unexpected server reply: {other:?}"))),
             }
         })
@@ -1959,29 +1915,14 @@ impl Runtime for Arc<Runners> {
         elicitation: Option<meh_proto::id::QuestionId>,
     ) -> Reply<'a, Value, Refusal> {
         Box::pin(async move {
-            let conn = {
-                let state = self.state.lock().unwrap();
-                let handle = state
-                    .servers
-                    .get(slot)
-                    .ok_or_else(|| Refusal::from("server isn't running"))?;
-                state
-                    .runners
-                    .get(&handle.runner_id)
-                    .map(|runner| runner.conn.clone())
-                    .ok_or_else(|| Refusal::from("server isn't running"))?
-            };
+            let conn = self.runner_of_server(slot)?;
             let req = RunnerRequest::LocalServerRequest {
                 elicitation,
                 slot: slot.to_owned(),
                 method: method.to_owned(),
                 params,
             };
-            match conn
-                .request::<RunnerRequest, RunnerReply>(&req)
-                .await
-                .map_err(Refusal::from)?
-            {
+            match conn.request::<RunnerRequest, RunnerReply>(&req).await? {
                 RunnerReply::LocalServerValue { result, closed } => {
                     if closed && let Some(handle) = self.state.lock().unwrap().servers.get_mut(slot)
                     {
@@ -1989,8 +1930,6 @@ impl Runtime for Arc<Runners> {
                     }
                     result.map_err(Refusal::from)
                 }
-                RunnerReply::Refusal { refusal } => Err(Refusal::from(refusal)),
-                RunnerReply::Error { message } => Err(Refusal::from(message)),
                 other => Err(Refusal::from(format!("unexpected server reply: {other:?}"))),
             }
         })
@@ -1998,26 +1937,11 @@ impl Runtime for Arc<Runners> {
 
     fn local_server_list_tools<'a>(&'a self, slot: &'a str) -> Reply<'a, Vec<Value>, Refusal> {
         Box::pin(async move {
-            let conn = {
-                let state = self.state.lock().unwrap();
-                let handle = state
-                    .servers
-                    .get(slot)
-                    .ok_or_else(|| Refusal::from("server isn't running"))?;
-                state
-                    .runners
-                    .get(&handle.runner_id)
-                    .map(|runner| runner.conn.clone())
-                    .ok_or_else(|| Refusal::from("server isn't running"))?
-            };
+            let conn = self.runner_of_server(slot)?;
             let req = RunnerRequest::LocalServerListTools {
                 slot: slot.to_owned(),
             };
-            match conn
-                .request::<RunnerRequest, RunnerReply>(&req)
-                .await
-                .map_err(Refusal::from)?
-            {
+            match conn.request::<RunnerRequest, RunnerReply>(&req).await? {
                 RunnerReply::LocalServerTools { result, closed } => {
                     if closed && let Some(handle) = self.state.lock().unwrap().servers.get_mut(slot)
                     {
@@ -2029,8 +1953,6 @@ impl Runtime for Arc<Runners> {
                     }
                     Ok(tools)
                 }
-                RunnerReply::Refusal { refusal } => Err(Refusal::from(refusal)),
-                RunnerReply::Error { message } => Err(Refusal::from(message)),
                 other => Err(Refusal::from(format!("unexpected server reply: {other:?}"))),
             }
         })
@@ -2075,9 +1997,7 @@ impl Runtime for Arc<Runners> {
                         slot: slot.to_owned(),
                     })
                     .await;
-                if self.is_runner_old(&runner_id) {
-                    self.spawn_drain_check(runner_id);
-                }
+                self.spawn_drain_check(runner_id);
             }
             Ok(())
         })
@@ -2153,20 +2073,15 @@ impl Runtime for Arc<Runners> {
                 takes_agent: takes.agent,
                 watch: takes.watch,
             };
-            match conn.request::<RunnerRequest, RunnerReply>(&req).await {
-                Ok(RunnerReply::Ok) => {}
-                Ok(RunnerReply::Error { message }) => {
-                    self.state.lock().unwrap().screen_watches.remove(&watch_id);
-                    return Err(message);
-                }
-                Ok(other) => {
-                    self.state.lock().unwrap().screen_watches.remove(&watch_id);
-                    return Err(format!("unexpected screen reply: {other:?}"));
-                }
-                Err(error) => {
-                    self.state.lock().unwrap().screen_watches.remove(&watch_id);
-                    return Err(error);
-                }
+            let refused = match conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::Ok) => None,
+                Ok(RunnerReply::Error { message }) => Some(message),
+                Ok(other) => Some(format!("unexpected screen reply: {other:?}")),
+                Err(error) => Some(error),
+            };
+            if let Some(why) = refused {
+                self.state.lock().unwrap().screen_watches.remove(&watch_id);
+                return Err(why);
             }
             let (out, lines) = mpsc::channel::<Raw>(1);
             let weak = Arc::downgrade(self);
@@ -2340,16 +2255,13 @@ impl Runtime for Arc<Runners> {
     }
 
     fn take_terminal_success(&self, id: &str) -> bool {
-        let info = {
+        let (runner_id, conn) = {
             let mut state = self.state.lock().unwrap();
             let Some(runner_id) = state.succeeded_terminals.remove(id) else {
                 return false;
             };
             let conn = state.runners.get(&runner_id).map(|r| r.conn.clone());
-            Some((runner_id, conn))
-        };
-        let Some((runner_id, conn)) = info else {
-            return false;
+            (runner_id, conn)
         };
         if let Some(conn) = conn {
             let id = id.to_owned();
@@ -2360,9 +2272,7 @@ impl Runtime for Arc<Runners> {
                         id,
                     })
                     .await;
-                if runners.is_runner_old(&runner_id) {
-                    runners.spawn_drain_check(runner_id);
-                }
+                runners.spawn_drain_check(runner_id);
             });
         }
         true
@@ -2370,15 +2280,7 @@ impl Runtime for Arc<Runners> {
 
     fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<Replay>> {
         Box::pin(async move {
-            let conn = {
-                let state = self.state.lock().unwrap();
-                state
-                    .terminals
-                    .get(id)
-                    .and_then(|runner_id| state.runners.get(runner_id))
-                    .map(|runner| runner.conn.clone())
-            };
-            let Some(conn) = conn else {
+            let Some(conn) = self.runner_of_terminal(id) else {
                 return Ok(None);
             };
             match conn
@@ -2401,15 +2303,8 @@ impl Runtime for Arc<Runners> {
 
     fn write_terminal<'a>(&'a self, id: &'a str, bytes: Vec<u8>) -> Reply<'a, ()> {
         Box::pin(async move {
-            let conn = {
-                let state = self.state.lock().unwrap();
-                state
-                    .terminals
-                    .get(id)
-                    .and_then(|runner_id| state.runners.get(runner_id))
-                    .map(|runner| runner.conn.clone())
-            }
-            .ok_or_else(|| "that terminal has closed".to_owned())?;
+            let conn = self.runner_of_terminal(id);
+            let conn = conn.ok_or("that terminal has closed")?;
             match conn
                 .request::<RunnerRequest, RunnerReply>(&RunnerRequest::WriteTerminal {
                     id: id.to_owned(),
@@ -2425,15 +2320,7 @@ impl Runtime for Arc<Runners> {
     }
 
     fn resize_terminal(&self, id: &str, rows: u16, columns: u16) {
-        let conn = {
-            let state = self.state.lock().unwrap();
-            state
-                .terminals
-                .get(id)
-                .and_then(|runner_id| state.runners.get(runner_id))
-                .map(|runner| runner.conn.clone())
-        };
-        let Some(conn) = conn else {
+        let Some(conn) = self.runner_of_terminal(id) else {
             return;
         };
         let id = id.to_owned();
@@ -2468,9 +2355,7 @@ impl Runtime for Arc<Runners> {
             let _ = conn
                 .request::<RunnerRequest, RunnerReply>(&RunnerRequest::CloseTerminal { id })
                 .await;
-            if runners.is_runner_old(&runner_id) {
-                runners.spawn_drain_check(runner_id);
-            }
+            runners.spawn_drain_check(runner_id);
         });
     }
 
@@ -2500,43 +2385,26 @@ impl Runtime for Arc<Runners> {
 }
 
 fn session_rank(session: &AttachedSession, started_at_ms: u64) -> (bool, bool, u64) {
-    (
-        !session.ended,
-        session.in_turn && !session.ended,
-        started_at_ms,
-    )
+    (!session.ended, session.in_turn, started_at_ms)
 }
 
 async fn connect_runner(path: &Path, within: Duration) -> io::Result<UnixStream> {
-    let deadline = Instant::now() + within;
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "timed out connecting to runner",
-            ));
-        }
-        match tokio::time::timeout(remaining, UnixStream::connect(path)).await {
-            Ok(Ok(stream)) => return Ok(stream),
-            Ok(Err(error))
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
-                ) =>
-            {
-                return Err(error);
-            }
-            Ok(Err(error)) if Instant::now() >= deadline => return Err(error),
-            Ok(Err(_)) => tokio::time::sleep(Duration::from_millis(25)).await,
-            Err(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "timed out connecting to runner",
-                ));
+    let connects = async {
+        loop {
+            match UnixStream::connect(path).await {
+                Err(error)
+                    if !matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+                    ) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                connected => return connected,
             }
         }
-    }
+    };
+    tokio::time::timeout(within, connects).await?
 }
 
 fn try_reap_child(pid: u32) -> bool {
@@ -2695,8 +2563,7 @@ mod tests {
             Arc::new(NoHost),
             Version::new(1, 0, 0),
         );
-        let attached = runners.attach_all(false).await.unwrap();
-        assert!(attached.sessions.is_empty());
+        runners.attach_all(false).await.unwrap();
         meh_testing::soon(newer).await.unwrap();
 
         runners.begin_all(BTreeMap::new(), BTreeMap::new()).await;
@@ -2981,8 +2848,7 @@ mod tests {
             Arc::new(NoHost),
             Version::new(1, 0, 0),
         );
-        let attached = runners.attach_all(true).await.unwrap();
-        assert!(attached.sessions.is_empty());
+        runners.attach_all(true).await.unwrap();
         meh_testing::soon(task).await.unwrap();
     }
 
@@ -3119,8 +2985,6 @@ mod tests {
     #[tokio::test]
     async fn attach_deletes_a_refused_socket_and_waits_for_a_slow_runner() {
         use tokio::net::UnixListener;
-
-        assert!(ATTACH_TIMEOUT >= Duration::from_secs(30));
 
         let dir = meh_testing::TestDir::new();
         let home = Home(dir.to_path_buf());

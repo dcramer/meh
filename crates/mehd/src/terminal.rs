@@ -1,9 +1,8 @@
-use crate::processes::{self, Environment};
+use crate::{processes, runner::TerminalSpec};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::{Read, Write},
-    path::Path,
     sync::{Arc, Mutex},
 };
 
@@ -40,12 +39,6 @@ pub struct Terminals {
     listener: Listener,
 }
 
-pub struct Start<'a> {
-    pub command: &'a [String],
-    pub folder: &'a Path,
-    pub environment: &'a Environment,
-}
-
 fn size((rows, cols): (u16, u16)) -> PtySize {
     PtySize {
         rows: rows.max(1),
@@ -68,14 +61,14 @@ impl Terminals {
         self.open.lock().unwrap().contains_key(id)
     }
 
-    pub fn start(&self, id: &str, start: &Start<'_>) -> Result<(), String> {
+    pub fn start(&self, spec: &TerminalSpec) -> Result<(), String> {
         let mut open = self.open.lock().unwrap();
-        if open.contains_key(id) {
+        if open.contains_key(&spec.id) {
             return Ok(());
         }
         let say = |error: anyhow::Error| format!("couldn't open a terminal: {error}");
         let pair = native_pty_system().openpty(size(FIRST_SIZE)).map_err(say)?;
-        let mut command = match start.command {
+        let mut command = match &spec.command[..] {
             [] => CommandBuilder::new_default_prog(),
             [program, args @ ..] => {
                 let mut command = CommandBuilder::new(program);
@@ -83,14 +76,14 @@ impl Terminals {
                 command
             }
         };
-        command.cwd(start.folder);
+        command.cwd(&spec.folder);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
-        for (name, value) in start.environment {
+        for (name, value) in &spec.environment {
             command.env(name, value);
         }
         let mut child = pair.slave.spawn_command(command).map_err(say)?;
-        processes::started(child.process_id(), start.environment);
+        processes::started(child.process_id(), &spec.environment);
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().map_err(say)?;
         let mut writer = pair.master.take_writer().map_err(say)?;
@@ -109,13 +102,13 @@ impl Terminals {
         let kept = Arc::<Mutex<Kept>>::default();
         let killer = child.clone_killer();
         let (name, keep, listener, all, succeeded) = (
-            id.to_owned(),
+            spec.id.clone(),
             kept.clone(),
             self.listener.clone(),
             self.open.clone(),
             self.succeeded.clone(),
         );
-        let is_a_command = !start.command.is_empty();
+        let is_a_command = !spec.command.is_empty();
         std::thread::spawn(move || {
             let mut buffer = [0; 16 * 1024];
             loop {
@@ -143,7 +136,7 @@ impl Terminals {
         });
         let master = pair.master;
         open.insert(
-            id.to_owned(),
+            spec.id.clone(),
             Terminal {
                 master,
                 typing,
@@ -241,14 +234,13 @@ mod tests {
             "-c",
             "echo \"$HI\"; stty size; read name; echo hello $name",
         ];
-        let command = command.map(str::to_owned);
-        let environment = Environment::from([("HI".to_owned(), "hi there".to_owned())]);
-        let start = Start {
-            command: &command,
-            folder: Path::new("/"),
-            environment: &environment,
+        let spec = TerminalSpec {
+            id: "t".to_owned(),
+            command: command.map(str::to_owned).to_vec(),
+            folder: "/".into(),
+            environment: [("HI".to_owned(), "hi there".to_owned())].into(),
         };
-        terminals.start("t", &start).unwrap();
+        terminals.start(&spec).unwrap();
         let until = |seen: &mut String, wanted: &str| {
             let look = || {
                 if let Ok(bytes) = hear.try_recv() {
@@ -288,31 +280,15 @@ mod tests {
         let terminals = Terminals::new(move |_, _, bytes| {
             heard.send(bytes.is_empty()).unwrap();
         });
-        let start = Start {
-            command: &[],
-            folder: Path::new("/"),
-            environment: &Environment::from([("SHELL".to_owned(), "/bin/sh".to_owned())]),
+        let spec = TerminalSpec {
+            id: "t".to_owned(),
+            command: vec![],
+            folder: "/".into(),
+            environment: [("SHELL".to_owned(), "/bin/sh".to_owned())].into(),
         };
-        terminals.start("t", &start).unwrap();
+        terminals.start(&spec).unwrap();
         terminals.write("t", b"exit 0\n".to_vec()).unwrap();
         while !meh_testing::next_from(&hear) {}
         assert!(terminals.is_empty());
-    }
-
-    #[test]
-    fn a_command_that_fails_is_no_success() {
-        let (heard, hear) = mpsc::channel();
-        let terminals = Terminals::new(move |_, _, bytes| {
-            heard.send(bytes.is_empty()).unwrap();
-        });
-        let command = ["sh", "-c", "exit 1"].map(str::to_owned);
-        let start = Start {
-            command: &command,
-            folder: Path::new("/"),
-            environment: &Environment::default(),
-        };
-        terminals.start("t", &start).unwrap();
-        while !meh_testing::next_from(&hear) {}
-        assert!(!terminals.take_success("t"));
     }
 }

@@ -102,19 +102,8 @@ impl Connection {
 
         let writer_inner = inner.clone();
         tokio::spawn(async move {
-            while let Some(mut line) = rx.recv().await {
+            while let Some(line) = rx.recv().await {
                 if write_half.write_all(&line).await.is_err() {
-                    writer_inner.mark_closed();
-                    return;
-                }
-                while let Ok(more) = rx.try_recv() {
-                    line = more;
-                    if write_half.write_all(&line).await.is_err() {
-                        writer_inner.mark_closed();
-                        return;
-                    }
-                }
-                if write_half.flush().await.is_err() {
                     writer_inner.mark_closed();
                     return;
                 }
@@ -187,18 +176,9 @@ impl Connection {
     }
 
     pub async fn request_value(&self, body: Value) -> Result<Value, String> {
-        if self.0.is_closed.load(Ordering::SeqCst) {
-            return Err("runner connection closed".to_owned());
-        }
         let id = self.0.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = oneshot::channel();
-        {
-            let mut pending = self.0.pending.lock().unwrap();
-            if self.0.is_closed.load(Ordering::SeqCst) {
-                return Err("runner connection closed".to_owned());
-            }
-            pending.insert(id, tx);
-        }
+        self.0.pending.lock().unwrap().insert(id, tx);
         let guard = PendingGuard { inner: &self.0, id };
         self.0.send_frame(&Frame::Req { id, body })?;
         let value = rx

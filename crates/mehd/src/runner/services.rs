@@ -1,20 +1,9 @@
-use super::wire::{
-    LocalServerSpec, ScreenInventory, ServerInventory, TerminalInventory, TerminalSpec,
-};
-use crate::{
-    agent_socket::bind_unix,
-    terminal::{Replay, Start as TerminalStart, Terminals},
-};
-use axum::body::Bytes as Raw;
+use super::wire::{LocalServerSpec, ScreenInventory, ServerInventory, TerminalInventory};
+use crate::{agent_socket::bind_unix, terminal::Terminals};
 use meh_daemon_common::mcp::{self, Era, Hidden, Place, Refusal, Run, Words};
-use meh_link::{
-    api::{Drew, InTurn, Input, Open, Said, Takes},
-    pairing::Bytes,
-};
+use meh_link::pairing::Bytes;
 use meh_proto::id::ThreadId;
-use meh_screens::host::{
-    Listening, SCREEN, ScreenChange, Screens, Sending, UsedReport, WorksReport,
-};
+use meh_screens::host::{Listening, SCREEN, ScreenChange, Screens, UsedReport, WorksReport};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -24,7 +13,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use tokio::sync::mpsc;
 
 pub type TerminalOutputCallback = Arc<dyn Fn(String, u64, Bytes) + Send + Sync>;
 pub type TerminalSucceededCallback = Arc<dyn Fn(String) + Send + Sync>;
@@ -32,7 +20,6 @@ pub type ToolsChangedCallback = Arc<dyn Fn(String) + Send + Sync>;
 pub type ServerClosedCallback = Arc<dyn Fn(String) + Send + Sync>;
 
 struct ManagedServer {
-    slot: String,
     thread: ThreadId,
     config_hash: String,
     client: mcp::Client,
@@ -50,8 +37,8 @@ impl Drop for ActiveRequestGuard<'_> {
 
 pub struct LocalServices {
     servers: Mutex<HashMap<String, Arc<ManagedServer>>>,
-    screens: Arc<Screens>,
-    terminals: Arc<Terminals>,
+    pub screens: Arc<Screens>,
+    pub terminals: Arc<Terminals>,
     active_requests: AtomicUsize,
     on_tools_changed: Option<ToolsChangedCallback>,
     on_server_closed: Option<ServerClosedCallback>,
@@ -162,7 +149,6 @@ impl LocalServices {
         let hello = client.hello().clone();
         let has_screen = screen.is_some();
         let managed = Arc::new(ManagedServer {
-            slot: spec.slot.clone(),
             thread: spec.thread,
             config_hash: spec.config_hash,
             client,
@@ -243,117 +229,24 @@ impl LocalServices {
     }
 
     pub async fn stop_thread_servers(&self, thread: ThreadId) {
-        let removed: Vec<Arc<ManagedServer>> = {
-            let mut servers = self.servers.lock().unwrap();
-            let slots: Vec<String> = servers
-                .iter()
-                .filter(|(_, s)| s.thread == thread)
-                .map(|(k, _)| k.clone())
-                .collect();
-            slots
-                .into_iter()
-                .filter_map(|slot| servers.remove(&slot))
-                .collect()
-        };
-        for server in removed {
+        let removed: Vec<_> = self
+            .servers
+            .lock()
+            .unwrap()
+            .extract_if(|_, server| server.thread == thread)
+            .collect();
+        for (_, server) in removed {
             server.client.end().await;
         }
-    }
-
-    pub async fn see_screens(&self, thread: ThreadId, after: u64) -> Open {
-        self.screens.open(thread, after).await
-    }
-
-    pub fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {
-        self.screens.has(thread, by, id)
-    }
-
-    pub fn follow_screen(
-        &self,
-        thread: ThreadId,
-        by: &str,
-        id: &str,
-        takes: Takes,
-    ) -> Result<(mpsc::Receiver<Raw>, Sending), String> {
-        self.screens.follow(thread, by, id, takes)
-    }
-
-    pub fn drew_screen(
-        &self,
-        thread: ThreadId,
-        by: &str,
-        id: &str,
-        drew: Drew,
-    ) -> Result<(), String> {
-        self.screens.drew(thread, by, id, drew)
-    }
-
-    pub async fn look_at_screen(
-        &self,
-        thread: ThreadId,
-        by: &str,
-        id: &str,
-    ) -> Result<Option<Bytes>, String> {
-        self.screens.looks(thread, by, id).await
-    }
-
-    pub async fn use_screen(
-        &self,
-        thread: ThreadId,
-        by: &str,
-        id: &str,
-        inputs: Vec<Input>,
-        in_turn: Option<InTurn>,
-    ) -> Result<Option<Said>, String> {
-        self.screens.uses(thread, by, id, inputs, in_turn).await
-    }
-
-    pub fn start_terminal(&self, spec: &TerminalSpec) -> Result<(), String> {
-        self.terminals.start(
-            &spec.id,
-            &TerminalStart {
-                command: &spec.command,
-                folder: &spec.folder,
-                environment: &spec.environment,
-            },
-        )
-    }
-
-    pub fn is_terminal_open(&self, id: &str) -> bool {
-        self.terminals.is_open(id)
-    }
-
-    pub fn has_terminal_succeeded(&self, id: &str) -> bool {
-        self.terminals.has_succeeded(id)
-    }
-
-    pub fn replay_terminal(&self, id: &str) -> Option<Replay> {
-        self.terminals.replay(id)
-    }
-
-    pub fn write_terminal(&self, id: &str, bytes: Vec<u8>) -> Result<(), String> {
-        self.terminals.write(id, bytes)
-    }
-
-    pub fn resize_terminal(&self, id: &str, rows: u16, columns: u16) {
-        self.terminals.resize(id, rows, columns);
-    }
-
-    pub fn close_terminal(&self, id: &str) {
-        self.terminals.close(id);
-    }
-
-    pub fn take_terminal_success(&self, id: &str) -> bool {
-        self.terminals.take_success(id)
     }
 
     pub fn server_inventories(&self) -> Vec<ServerInventory> {
         self.servers
             .lock()
             .unwrap()
-            .values()
-            .map(|server| ServerInventory {
-                slot: server.slot.clone(),
+            .iter()
+            .map(|(slot, server)| ServerInventory {
+                slot: slot.clone(),
                 thread: Some(server.thread),
                 config_hash: server.config_hash.clone(),
                 era: format_era(server.client.era()).to_owned(),
