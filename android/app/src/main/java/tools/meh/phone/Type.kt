@@ -7,6 +7,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,10 @@ object Size {
     val icon = 16.dp
     val iconAlone = 20.dp
 }
+
+private const val LARGE_TEXT = 1.3f
+
+val Density.isLargeText get() = fontScale > LARGE_TEXT
 
 val Dp.grown: Dp
     @Composable get() = this * LocalDensity.current.fontScale.coerceAtLeast(1f)

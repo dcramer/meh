@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -279,8 +280,8 @@ private fun FoldButton(row: JSONObject, fold: () -> Unit) {
 }
 
 @Composable
-private fun Beside(words: String) {
-    if (words.isNotEmpty()) Text(words, Modifier.widthIn(max = 96.dp), color = LocalLook.current.faint,
+private fun Beside(words: String, modifier: Modifier = Modifier.widthIn(max = 96.dp)) {
+    if (words.isNotEmpty()) Text(words, modifier, color = LocalLook.current.faint,
         style = Type.besideTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -288,14 +289,25 @@ private fun Beside(words: String) {
 private fun Result(row: JSONObject, choose: () -> Unit) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().height(Size.thread).press(action = choose).padding(horizontal = 7.dp),
+        Modifier.fillMaxWidth().heightIn(min = Size.thread).press(action = choose).padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (!row.isNull("icon")) Icon(row.str("icon")) else StateMark(row.str("state"), row.bool("working"))
-        Text(row.str("title"), Modifier.weight(1f), color = if (row.bool("archived")) look.quiet else look.text,
-            style = Type.threadTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Beside(row.str("detail"))
-        Beside(row.str("age"))
+        val title = @Composable { modifier: Modifier ->
+            Text(row.str("title"), modifier, color = if (row.bool("archived")) look.quiet else look.text,
+                style = Type.threadTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (LocalDensity.current.isLargeText) Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
+            title(Modifier)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Beside(row.str("detail"), Modifier.weight(1f, fill = false))
+                Beside(row.str("age"), Modifier)
+            }
+        } else {
+            title(Modifier.weight(1f))
+            Beside(row.str("detail"))
+            Beside(row.str("age"))
+        }
     }
 }
 
