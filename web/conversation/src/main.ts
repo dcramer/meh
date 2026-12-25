@@ -858,4 +858,4 @@ box.addEventListener(
   { passive: true },
 );
 
-post({ call: "ready" });
+post({ call: "ready", key: location.hash.slice(1) });

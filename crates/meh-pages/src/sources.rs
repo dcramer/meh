@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn a_place_in_the_page_is_the_line_that_was_written() {
         let in_the_middle = ("latestOf(helper){", "latestOf(helper: string)", "turns.ts");
-        let nearly_last = ("\"ready\"", "post({ call: \"ready\" })", "main.ts");
+        let nearly_last = ("\"ready\"", "post({ call: \"ready\", key", "main.ts");
         for (built, written, file) in [in_the_middle, nearly_last] {
             let (row, column) = place_of(built);
             let chromium = in_source(&format!(

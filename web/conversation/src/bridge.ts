@@ -4,4 +4,4 @@ export interface Page {
   hear(tell: Tell): void;
 }
 
-export type Posted = { call: "ready" } | ({ token: string; thread: Id } & Call);
+export type Posted = { call: "ready"; key: string } | ({ token: string; thread: Id } & Call);

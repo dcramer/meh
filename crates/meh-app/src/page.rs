@@ -8,6 +8,7 @@ use meh_client::{
     tells::{Host, Platform},
 };
 use meh_proto::id::ThreadId;
+use rand::RngExt as _;
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -102,6 +103,8 @@ impl Page {
             }
         });
         let (post, mut posts) = unbounded_channel();
+        let key = format!("{:032x}", rand::rng().random::<u128>());
+        let address = format!("{}/#{key}", origin("meh", "page"));
         let hears = page.downgrade();
         window
             .spawn(cx, async move |cx| {
@@ -116,11 +119,11 @@ impl Page {
                     .with_devtools(cfg!(debug_assertions))
                     .with_asynchronous_custom_protocol("meh".into(), serve_page(serves.clone()))
                     .with_asynchronous_custom_protocol("meh-app".into(), serve_frame(serves))
-                    .with_ipc_handler(listen(post, hears_names))
-                    .with_navigation_handler(|url| is_own(&url))
+                    .with_ipc_handler(listen(post, hears_names, key))
+                    .with_navigation_handler(leads_nowhere_else(&address))
                     .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                     .with_download_started_handler(|_, _| false)
-                    .with_url(format!("{}/", origin("meh", "page")));
+                    .with_url(address);
                 let builder = if crate::names::wanted() {
                     builder.with_initialization_script(crate::names::PAGE)
                 } else {
@@ -214,21 +217,25 @@ pub fn origin(scheme: &str, host: &str) -> String {
     }
 }
 
-fn is_own(url: &str) -> bool {
-    [origin("meh", "page"), origin("meh-app", "frame")]
-        .iter()
-        .any(|own| url.starts_with(&format!("{own}/")))
-        || ["about:blank", "about:srcdoc"].contains(&url)
+fn leads_nowhere_else(page: &str) -> impl Fn(String) -> bool + use<> {
+    let page = page.to_owned();
+    let frames = format!("{}/", origin("meh-app", "frame"));
+    move |url| url == page || url.starts_with(&frames) || url == "about:srcdoc"
 }
 
 fn is_the_page(uri: &str) -> bool {
     uri == format!("{}/", origin("meh", "page"))
 }
 
-fn listen(post: UnboundedSender<Value>, names: InPage) -> impl Fn(wry::http::Request<String>) {
+fn listen(
+    post: UnboundedSender<Value>,
+    names: InPage,
+    key: String,
+) -> impl Fn(wry::http::Request<String>) {
     move |request| {
         if is_the_page(&request.uri().to_string())
             && let Ok(message) = serde_json::from_str::<Value>(request.body())
+            && (message["call"] != "ready" || message["key"] == *key)
             && !names.heard(&message)
         {
             let _ = post.send(message);
@@ -301,21 +308,48 @@ fn serve_frame(serves: Serves) -> Serve {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::prelude::v1::test;
 
     #[test]
+    fn only_the_page_itself_can_say_it_is_ready() {
+        let (post, mut posts) = unbounded_channel();
+        let hears = listen(post, InPage::default(), "the-key".into());
+        let says = |said: Value| {
+            let from = format!("{}/#the-key", origin("meh", "page"));
+            let request = wry::http::Request::builder().uri(from);
+            hears(request.body(said.to_string()).unwrap());
+        };
+        says(json!({"call": "ready"}));
+        says(json!({"call": "ready", "key": ""}));
+        says(json!({"call": "ready", "key": "a guess"}));
+        assert!(posts.try_recv().is_err());
+        let ready = json!({"call": "ready", "key": "the-key"});
+        says(ready.clone());
+        assert_eq!(posts.try_recv().unwrap(), ready);
+    }
+
+    #[test]
     fn it_never_leaves_its_own_page() {
-        for url in [&*format!("{}/", origin("meh", "page")), "about:srcdoc"] {
-            assert!(is_own(url), "{url}");
+        let page = format!("{}/", origin("meh", "page"));
+        let its = format!("{page}#the-key");
+        let leads = leads_nowhere_else(&its);
+        let frame = format!("{}/0f", origin("meh-app", "frame"));
+        for url in [&*its, &frame, "about:srcdoc"] {
+            assert!(leads(url.into()), "{url}");
         }
         for url in [
+            &*page,
+            &format!("{page}#a-guess"),
+            &format!("{page}blob/x"),
+            "about:blank",
             "about:srcdoc/x",
             "https://example.com/",
             "file:///etc/passwd",
             "meh://pages/",
             "data:text/html,x",
         ] {
-            assert!(!is_own(url), "{url}");
+            assert!(!leads(url.into()), "{url}");
         }
     }
 
