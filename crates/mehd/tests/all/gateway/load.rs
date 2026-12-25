@@ -9,11 +9,6 @@ use mehd::{local_device::RetryBackoff, runner::Uses};
 
 const GIB: u64 = 1 << 30;
 
-fn now_ms() -> u64 {
-    let since = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
-    since.as_millis() as u64
-}
-
 pub fn of_memory(memory: BTreeMap<ThreadId, u64>) -> Uses {
     Uses { memory, cpu: None }
 }
@@ -35,9 +30,7 @@ pub async fn leaves(remote: &Remote, news: &mut Stream<News>, index: &mut Index)
 }
 
 pub fn comes_back(remote: &mut Remote) {
-    let (client, local_device) = (remote.client.clone(), remote.local_device.clone());
-    let linked = link::stay_linked(client, local_device, Default::default(), |_| {});
-    remote.link = tokio::spawn(linked);
+    remote.link = link_to(&remote.client, &remote.local_device);
 }
 
 #[tokio::test(flavor = "multi_thread")]

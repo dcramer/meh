@@ -1,11 +1,5 @@
 use super::*;
-use meh_link::{
-    api::{
-        Finished, News,
-        devices::{FollowNews, GetIndex},
-    },
-    shared::Setup,
-};
+use meh_link::api::Finished;
 use meh_proto::event::SubthreadEnd;
 use mehd::worker::NewThread;
 use tokio::task::AbortHandle;
@@ -53,9 +47,7 @@ impl Apart {
     }
 
     async fn links(&mut self) {
-        let (client, local_device) = (self.client.clone(), self.there.clone());
-        let link = link::stay_linked(client, local_device, Default::default(), |_| {});
-        self.link = Some(tokio::spawn(async move { drop(link.await) }).abort_handle());
+        self.link = Some(link_to(&self.client, &self.there).abort_handle());
         self.is_online(true).await;
     }
 
@@ -66,28 +58,10 @@ impl Apart {
 
     async fn starts(&self, on: &LocalDevice, title: &str, parent: Option<ThreadId>) -> ThreadId {
         let new = NewThread {
-            sandbox: None,
-            message: None,
-            is_chat: false,
-            is_folder: false,
-            id: ThreadId::made_at(1),
             title: Some(title.into()),
-            setup: Setup::default(),
             project: self.project,
-            profile: ProfileId::made_at(1),
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            repo: self.net.dir.join("repo"),
-            root: self.net.dir.join("trees"),
-            from: "main".into(),
             parent,
-            sender: None,
-            content: vec![Block::text(title)],
-            notes: Default::default(),
-            not_fetched: None,
-            device: None,
+            ..crate::new_thread(&self.net.dir, title)
         };
         on.worker().create(new).await.unwrap()
     }

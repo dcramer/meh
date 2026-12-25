@@ -36,9 +36,7 @@ async fn what_was_used_counts_once_even_if_nobody_saw_it_and_its_thread_is_gone(
     );
     assert!(kept.devices.contains(&remote.worker));
 
-    remote.link.abort();
-    let is_off = |index: &Index| !index.workers[&remote.worker].online;
-    until(&mut news, &mut index, is_off).await;
+    load::leaves(&remote, &mut news, &mut index).await;
     let worker = remote.local_device.worker();
     let content = vec![Block::text("two")];
     worker.send(thread, content, None).await.unwrap();
@@ -47,9 +45,7 @@ async fn what_was_used_counts_once_even_if_nobody_saw_it_and_its_thread_is_gone(
     until_used(&remote.app, 1).await;
 
     for _ in 0..2 {
-        let (client, local_device) = (remote.client.clone(), remote.local_device.clone());
-        let linked = link::stay_linked(client, local_device, Default::default(), |_| {});
-        remote.link = tokio::spawn(linked);
+        load::comes_back(&mut remote);
         until_used(&remote.app, 2).await;
         remote.link.abort();
     }

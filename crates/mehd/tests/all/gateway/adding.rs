@@ -162,11 +162,10 @@ async fn a_project_a_worker_brings_joins_its_owners_group_too() {
     let idle = |index: &Index| {
         let its = index.threads.get(&thread);
         its.is_some_and(|its| its.summary.mark() == Mark::Idle)
-            && index.state.projects[&remote.project].remote.is_some()
     };
     until(&mut news, &mut index, idle).await;
 
-    let (_new, app, client) = moved_to_a_new_gateway(&remote, "gpu-01").await;
+    let (_new, app, client) = moved_to_a_new_gateway(&remote).await;
     has_in_work(&app, "https://github.com/acme/site").await;
     let _link = link_to(&client, &remote.local_device);
     let mut news = app.follow(FollowNews::OURS).await.unwrap();

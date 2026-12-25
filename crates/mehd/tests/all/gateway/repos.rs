@@ -15,18 +15,7 @@ impl Repos {
         let net = Net::new().await;
         let remote = net.repository().display().to_string();
         let r = remote_of(net, Some(remote)).await;
-        let mut news = r.app.follow(FollowNews::OURS).await.unwrap();
-        let mut index = Index::default();
-        let online = |index: &Index| index.workers.get(&r.worker).is_some_and(|w| w.online);
-        until(&mut news, &mut index, online).await;
-        finds_accounts(&r.app, r.worker).await;
-        let signed_in = |index: &Index| {
-            index.workers[&r.worker]
-                .agents
-                .profiles
-                .contains(&r.profile)
-        };
-        until(&mut news, &mut index, signed_in).await;
+        r.is_signed_in(r.worker).await;
         let first = r.start("one").await;
         uses(&r, r.project).await;
         Self { r, first }

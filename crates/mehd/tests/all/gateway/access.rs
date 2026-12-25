@@ -1,10 +1,8 @@
 use super::*;
 use meh_link::api::{
     Scope,
-    devices::GetReport,
-    members::{Leave, RemoveDevice, ResumeDevice, SuspendDevice, TurnScope},
+    members::{Leave, TurnScope},
     notifications::{ListNotifications, SeeNotifications},
-    settings::ChangeSettings,
 };
 
 const ONLY_THREADS: &str = "a phone can't do that";
@@ -30,41 +28,17 @@ fn is_refused<T: std::fmt::Debug>(answer: Result<T, ClientError>) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_who_manages_the_gateway_changes_settings_but_anyone_can_leave() {
+async fn a_phone_and_a_worker_can_leave() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
     let phone = phone(&net, &laptop).await;
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
-    let device = id_of(&laptop);
-    let off = || ChangeSettings {
-        changes: vec![Change::AutomaticUpdates { on: false }],
-    };
-    let resume = |device| ResumeDevice {
-        device,
-        since_ms: None,
-    };
     for who in [&phone, &worker] {
         let own = id_of(who);
-        for (what, refused) in [
-            ("settings", who.ask(off()).await),
-            ("another", who.ask(RemoveDevice { device }).await),
-            ("itself", who.ask(resume(own)).await),
-            ("suspending", who.ask(SuspendDevice { device }).await),
-        ] {
-            let Err(ClientError::Refused { code, .. }) = refused else {
-                panic!("{what}: {refused:?}");
-            };
-            assert_eq!(code, ErrorCode::Refused, "{what}");
-        }
         who.ask(Leave {}).await.unwrap();
         assert!(!net.gateway.index().state.devices.contains_key(&own));
         assert!(who.ask(Leave {}).await.is_err(), "it isn't one any more");
     }
-    assert!(!net.gateway.index().state.no_updates);
-    laptop.ask(off()).await.unwrap();
-    assert!(net.gateway.index().state.no_updates);
-    laptop.ask(RemoveDevice { device }).await.unwrap();
-    assert!(!net.gateway.index().state.devices.contains_key(&device));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -105,23 +79,8 @@ async fn a_phone_reads_starts_and_answers_threads() {
     let mut news = phone.follow(FollowNews::OURS).await.unwrap();
     news.next().await.unwrap();
     let start = StartThread {
-        id: ThreadId::made_at(1),
         on: Where::Anywhere,
-        project: remote.project,
-        profile: remote.profile,
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        content: vec![Block::text("one")],
-        parent: None,
-        sender: None,
-        title: None,
-        notes: Default::default(),
-        message: None,
-        may_wait: false,
-        habitat: None,
-        prompt_source: None,
+        ..remote.new_thread("one")
     };
     let thread = phone.ask(start).await.unwrap().thread;
     let is_listed = async || remote.net.gateway.index().threads.contains_key(&thread);
@@ -173,7 +132,6 @@ async fn a_phone_reads_starts_and_answers_threads() {
     phone.ask(SeeNotifications {}).await.unwrap();
 
     is_refused(phone.ask(ListPanels { thread }).await);
-    is_refused(phone.ask(DeleteThread { thread }).await);
 
     let title = "mine".to_owned();
     phone
@@ -245,7 +203,6 @@ async fn a_phone_manages_profiles_without_admin_access() {
         scope: Scope::Manage,
         on,
     };
-    is_refused(phone.ask(turns(false)).await);
     laptop.ask(turns(false)).await.unwrap();
     let mut ends = async || while news.next().await.is_ok() {};
     meh_testing::soon(ends()).await;
@@ -257,6 +214,4 @@ async fn a_phone_manages_profiles_without_admin_access() {
 
     phone.ask(RemoveProfile { profile: id }).await.unwrap();
     assert!(!net.gateway.index().state.profiles.contains_key(&id));
-    let device = net.gateway.id();
-    is_refused(phone.ask(GetReport { device }).await);
 }

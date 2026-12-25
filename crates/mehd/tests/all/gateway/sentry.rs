@@ -1,7 +1,7 @@
 mod api;
 mod command;
 
-use super::{CONNECTORS, Net, Remote, nowhere, remote_in};
+use super::{Net, Remote, nowhere, remote_in, serving::asks};
 use axum::{
     Json, Router,
     body::to_bytes,
@@ -10,7 +10,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use meh_daemon_common::internet::Internet;
 use meh_gateway::{Apps, Elsewhere};
 use meh_link::{
     api::{
@@ -19,7 +18,6 @@ use meh_link::{
         exports::{GoesTo, SendThreadsTo},
         extensions::{ReadAccount, WriteToAccount, Written},
     },
-    listen::encrypt,
     shared::ToolOwner,
     tls,
 };
@@ -34,7 +32,6 @@ use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
 };
-use tokio::net::TcpListener;
 
 const APP: &str = "pretend-app";
 const BACK: &str = "http://127.0.0.1:5000/auth/callback";
@@ -81,10 +78,7 @@ fn refused(why: &str) -> Response {
 
 impl Sentry {
     async fn start() -> Self {
-        let certificate = tls::GatewayCertificate::generate().unwrap();
-        let config = Arc::new(certificate.server_config().unwrap());
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listener = encrypt(listener, config.into(), None).unwrap();
+        let listener = crate::listens_over_tls().await;
         let sentry = Self {
             at: listener.address,
             seen: Arc::default(),
@@ -95,9 +89,19 @@ impl Sentry {
         sentry
     }
 
-    fn internet(&self) -> Internet {
-        let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
-        Internet::pretend(self.at, trusting)
+    async fn remote(&self) -> Remote {
+        let elsewhere = Elsewhere {
+            internet: crate::trusting(self.at),
+            apps: Apps {
+                sentry: APP.to_owned(),
+                ..Apps::default()
+            },
+            ..nowhere()
+        };
+        let remote = remote_in(Net::among(elsewhere).await).await;
+        remote.net.works();
+        remote.ready().await;
+        remote
     }
 
     fn approves(&self, page: &str) -> String {
@@ -199,12 +203,10 @@ impl Sentry {
                 paged(at, &all, 100)
             }
             ("us.sentry.io", "/api/0/projects/acme/42/keys/") => {
-                let query: Fields = at.query_pairs().into_owned().collect();
-                let is_known = query.get("status").is_none_or(|its| its == "active");
                 let dsn = |user: &str| format!("https://{user}@{INGEST}/42");
                 let key = json!({"id": KEY, "public": KEY, "secret": "hush", "isActive": true,
                     "dsn": {"secret": dsn(&format!("{KEY}:hush")), "public": dsn(KEY)}});
-                paged(at, &[key][..usize::from(is_known)], 10)
+                paged(at, &[key], 10)
             }
             _ => StatusCode::NOT_FOUND.into_response(),
         }
@@ -285,21 +287,8 @@ impl Remote {
             .unwrap();
     }
 
-    async fn asks_sentry(
-        &self,
-        thread: ThreadId,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, String> {
-        let mcp_proxy = self.local_device.mcp_proxy();
-        let answer = mcp_proxy
-            .handle_agent_request(&self.local_device, thread, CONNECTORS, method, params)
-            .await;
-        answer.map_err(|why| why.message)
-    }
-
     async fn tools(&self, thread: ThreadId) -> Vec<String> {
-        let listed = self.asks_sentry(thread, "tools/list", json!({})).await;
+        let listed = asks(&self.local_device, thread, "tools/list", json!({})).await;
         let listed = listed.unwrap_or_default();
         let tools = listed["tools"].as_array().into_iter().flatten();
         let names = tools.map(|tool| tool["name"].as_str().unwrap().to_owned());
@@ -310,17 +299,7 @@ impl Remote {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_sign_out() {
     let sentry = Sentry::start().await;
-    let elsewhere = Elsewhere {
-        internet: sentry.internet(),
-        apps: Apps {
-            sentry: APP.to_owned(),
-            ..Apps::default()
-        },
-        ..nowhere()
-    };
-    let remote = remote_in(Net::among(elsewhere).await).await;
-    remote.net.works();
-    remote.ready().await;
+    let remote = sentry.remote().await;
     let thread = remote.start("One").await;
     let is_served = async || remote.local_device.servers(thread).len();
     let state = async || remote.net.gateway.index().services.get(SENTRY).cloned();
@@ -333,7 +312,7 @@ async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_si
     let tools = meh_testing::until(tools, |tools| !tools.is_empty()).await;
     assert_eq!(tools, ["sentry_whoami"]);
     let call = json!({"name": tools[0], "arguments": {}});
-    let asked = remote.asks_sentry(thread, "tools/call", call.clone()).await;
+    let asked = asks(&remote.local_device, thread, "tools/call", call.clone()).await;
     assert_eq!(asked.unwrap()["content"][0]["text"], "dana");
     assert_eq!(sentry.seen.lock().unwrap().called, ["whoami"]);
     let its = state().await.unwrap();
@@ -347,7 +326,7 @@ async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_si
     let connector = whose();
     remote.app.ask(SignOut { connector }).await.unwrap();
     meh_testing::until(is_served, |count| *count == 0).await;
-    let asked = remote.asks_sentry(thread, "tools/call", call).await;
+    let asked = asks(&remote.local_device, thread, "tools/call", call).await;
     assert!(asked.is_err(), "{asked:?}");
     assert_eq!(sentry.seen.lock().unwrap().called.len(), 1);
 }
@@ -355,17 +334,7 @@ async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_si
 #[tokio::test(flavor = "multi_thread")]
 async fn a_finished_turn_goes_to_the_project_you_picked_in_sentry() {
     let sentry = Sentry::start().await;
-    let elsewhere = Elsewhere {
-        internet: sentry.internet(),
-        apps: Apps {
-            sentry: APP.to_owned(),
-            ..Apps::default()
-        },
-        ..nowhere()
-    };
-    let remote = remote_in(Net::among(elsewhere).await).await;
-    remote.net.works();
-    remote.ready().await;
+    let remote = sentry.remote().await;
     remote.signs_in_to(&sentry).await;
     let extension: ExtensionId = SENTRY.parse().unwrap();
     let drawn_for = remote.net.gateway.index().state.drawn_for(extension);

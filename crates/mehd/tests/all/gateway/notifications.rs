@@ -9,11 +9,6 @@ use meh_link::api::{
 
 const MINUTE: u64 = 60 * 1000;
 
-fn now_ms() -> u64 {
-    let since = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
-    since.as_millis() as u64
-}
-
 impl Remote {
     fn unread(&self) -> BTreeMap<ThreadId, Notification> {
         self.net.gateway.index().notifications.unread
@@ -175,9 +170,7 @@ async fn clearing_leaves_what_needs_you_and_what_you_havent_seen() {
     assert!(all.iter().any(|it| it.thread == seen), "it's new again");
 
     let gateway = &remote.net.gateway;
-    let folder = remote.net.dir.join("atlas");
-    let again = Gateway::open(&folder, gateway.id(), gateway.key().clone(), "atlas").unwrap();
-    let kept = again.index().notifications.cleared_ms;
+    let kept = remote.net.after_a_restart().notifications.cleared_ms;
     assert_eq!(kept, gateway.index().notifications.cleared_ms);
 }
 
@@ -188,8 +181,7 @@ async fn what_was_cleared_doesnt_come_back_with_its_device() {
     let thread = remote.finished("one").await;
     remote.after_minutes(6);
     remote.link.abort();
-    let is_offline = async || !remote.net.gateway.index().workers[&remote.worker].online;
-    meh_testing::until(is_offline, |is| *is).await;
+    remote.is_offline().await;
     let ids = remote.unread().into_values().map(|it| it.id).collect();
     remote.app.ask(ClearNotifications { ids }).await.unwrap();
 
@@ -217,8 +209,7 @@ async fn a_thread_that_archived_itself_is_read_and_unread_without_its_device() {
         .await;
 
     remote.link.abort();
-    let is_offline = async || !remote.net.gateway.index().workers[&remote.worker].online;
-    meh_testing::until(is_offline, |is| *is).await;
+    remote.is_offline().await;
     remote.reads(thread, 0).await;
     assert!(remote.unread().is_empty());
     remote.app.ask(MarkUnread { thread }).await.unwrap();
@@ -234,8 +225,7 @@ async fn a_thread_on_a_device_thats_off_is_read_and_its_device_hears_of_it_later
     let thread = remote.finished("one").await;
     remote.after_minutes(6);
     remote.link.abort();
-    let is_offline = async || !remote.net.gateway.index().workers[&remote.worker].online;
-    meh_testing::until(is_offline, |is| *is).await;
+    remote.is_offline().await;
     remote.reads(thread, 1_000).await;
     let summary = || remote.net.gateway.index().threads[&thread].summary.clone();
     assert_eq!((summary().unread, remote.unread().len()), (None, 0));
@@ -293,14 +283,10 @@ async fn notifications_are_there_after_a_restart() {
 
     let gateway = &remote.net.gateway;
     let folder = remote.net.dir.join("atlas");
-    let again = || Gateway::open(&folder, gateway.id(), gateway.key().clone(), "atlas").unwrap();
-    let mut kept = again().index().notifications;
-    assert_eq!(kept.seen_ms, before.seen_ms);
-    if kept.unread.is_empty() {
-        let restarted = again();
-        restarted.tick(now_ms() + 6 * MINUTE);
-        kept = restarted.index().notifications;
-    }
+    let again = Gateway::open(&folder, gateway.id(), gateway.key().clone(), "atlas").unwrap();
+    assert_eq!(again.index().notifications.seen_ms, before.seen_ms);
+    again.tick(now_ms() + 6 * MINUTE);
+    let kept = again.index().notifications;
     assert!(kept.unread.contains_key(&thread));
 }
 

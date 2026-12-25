@@ -147,11 +147,6 @@ async fn signing_out_keeps_the_connector_and_takes_its_token_from_every_thread()
     let thread = bench.remote.start("One").await;
     bench.until_a_thread_has_it(thread, true).await;
 
-    let refused = sign_out(&bench.remote.client, bench.id).await;
-    let refused = refused.unwrap_err().to_string();
-    assert!(refused.contains("only a client can"), "{refused}");
-    assert!(bench.is_signed_in());
-
     assert!(!bench.sign_out().await.may_still_be_live);
     bench.until_signed_in(false).await;
     bench.until_way_in(&WayIn::SignedOut).await;

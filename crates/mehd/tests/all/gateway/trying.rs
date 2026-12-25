@@ -1,5 +1,9 @@
 use super::{
-    Asks, CONNECTORS, Net, Remote, change, remote_in, sets_key, sign_in_to, tracker::Tracker, until,
+    Asks, Net, Remote, change, files_with, remote_in,
+    serving::{asks, call},
+    sets_key, sign_in_to,
+    tracker::Tracker,
+    until,
 };
 use meh_link::{
     api::{
@@ -16,7 +20,6 @@ use meh_proto::{
     id::{ConnectorId, DeviceId},
 };
 use mehd::local_device::ServerTarget;
-use serde_json::json;
 
 const PRETEND: &str = meh_daemon_common::mcp::TEST_MCP_SERVER_SCRIPT;
 const KEY: &str = "ntn-secret-4f2a";
@@ -143,12 +146,10 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
         works(on(here)) != works(on(there))
     };
     until(&mut bench.news, &mut bench.index, one_works).await;
-    let written = std::process::Command::new("grep")
-        .args(["-rla", KEY])
-        .args(["gpu-01", "own"].map(|name| bench.remote.net.dir.join(name)))
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&written.stdout), "");
+    for name in ["gpu-01", "own"] {
+        let written = files_with(&bench.remote.net.dir.join(name), KEY);
+        assert!(written.is_empty(), "{written:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -170,26 +171,20 @@ async fn a_threads_calls_say_whether_a_connector_works() {
             .is_ok()
     };
     meh_testing::until(is_lent, |is_lent| *is_lent).await;
-    let call = async || {
-        let find = json!({"name": "notes_find", "arguments": {}});
-        let mcp_proxy = local_device.mcp_proxy();
-        mcp_proxy
-            .handle_agent_request(&local_device, thread, CONNECTORS, "tools/call", find)
-            .await
-    };
-    call().await.unwrap();
+    let finds = async || asks(&local_device, thread, "tools/call", call("notes_find")).await;
+    finds().await.unwrap();
     bench.until_it(worker, works).await;
 
     tracker.seen.lock().unwrap().is_down = true;
-    call().await.unwrap_err();
+    finds().await.unwrap_err();
     bench.until_it(worker, has_failed).await;
     let said = bench.on(worker).problem.as_deref();
     assert_eq!(said, Some("it answered with an error, 503"));
 
     tracker.seen.lock().unwrap().is_down = false;
     tracker.seen.lock().unwrap().repeats_the_token = true;
-    let refused = call().await.unwrap_err();
-    assert_eq!(refused.message, "no such issue for Bearer •••");
+    let refused = finds().await.unwrap_err();
+    assert_eq!(refused, "no such issue for Bearer •••");
     bench.until_it(worker, works).await;
 }
 
@@ -215,32 +210,21 @@ async fn a_token_that_was_renewed_meanwhile_is_still_kept_from_an_agent() {
         )
     };
     meh_testing::until(token, |it| it.as_deref() == Some("access-1")).await;
-    let call = || {
+    let finds = || {
         let local_device = local_device.clone();
-        let find = json!({"name": "notes_find", "arguments": {}});
-        async move {
-            let mcp_proxy = local_device.mcp_proxy();
-            let asked = mcp_proxy.handle_agent_request(
-                &local_device,
-                thread,
-                CONNECTORS,
-                "tools/call",
-                find,
-            );
-            asked.await
-        }
+        async move { asks(&local_device, thread, "tools/call", call("notes_find")).await }
     };
-    call().await.unwrap();
+    finds().await.unwrap();
     tracker.seen.lock().unwrap().repeats_the_token = true;
     let held = tracker.holds("/mcp");
-    let late = tokio::spawn(call());
+    let late = tokio::spawn(finds());
     held.arrives().await;
     bench.remote.net.gateway.renew_sign_ins().await;
     meh_testing::until(token, |it| it.as_deref() == Some("access-2")).await;
     let expected = "no such issue for Bearer •••";
-    assert_eq!(call().await.unwrap_err().message, expected);
+    assert_eq!(finds().await.unwrap_err(), expected);
     held.goes_on();
-    assert_eq!(late.await.unwrap().unwrap_err().message, expected);
+    assert_eq!(late.await.unwrap().unwrap_err(), expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -262,18 +246,12 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
             .is_ok()
     };
     meh_testing::until(is_lent, |is_lent| *is_lent).await;
-    let call = async |name: &str| {
-        let call = json!({"name": format!("notes_{name}"), "arguments": {}});
-        let mcp_proxy = local_device.mcp_proxy();
-        let asked =
-            mcp_proxy.handle_agent_request(&local_device, thread, CONNECTORS, "tools/call", call);
-        asked.await
-    };
-    let refused = call("find").await.unwrap_err();
+    let calls = async |name: &str| asks(&local_device, thread, "tools/call", call(name)).await;
+    let refused = calls("notes_find").await.unwrap_err();
     let lines = ["Invalid arguments:", "  expected a string", "  bad key •••"];
-    assert_eq!(refused.message, lines.join("\n"));
+    assert_eq!(refused, lines.join("\n"));
 
-    call("chart").await.unwrap();
+    calls("notes_chart").await.unwrap();
     let events = local_device.worker().after(thread, 0, 100).unwrap();
     let notes = events.into_iter().filter_map(|event| match event.kind {
         EventKind::Note { text, .. } => Some(text),

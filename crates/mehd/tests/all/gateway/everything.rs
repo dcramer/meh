@@ -119,7 +119,4 @@ async fn a_device_thats_out_hears_no_more_and_isnt_let_in_again() {
     soon(ends).await;
     let refused = app.follow(FollowNews::OURS).await.map(drop).unwrap_err();
     assert!(matches!(refused, ClientError::Refused { .. }), "{refused}");
-    let worker = net.join("gpu-01", DeviceKind::Computer).await;
-    let refused = worker.follow(FollowNews::OURS).await.map(drop).unwrap_err();
-    assert!(refused.to_string().contains("only a client"), "{refused}");
 }

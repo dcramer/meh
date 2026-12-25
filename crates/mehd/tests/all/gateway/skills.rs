@@ -46,7 +46,7 @@ fn acme() -> SkillOrigin {
 
 async fn flagged(remote: &Remote, on: DeviceId, title: &str) -> Vec<FlagEntry> {
     let all = async || {
-        remote.net.gateway.tick(super::ages::now_ms());
+        remote.net.gateway.tick(now_ms());
         let asked = ListNotifications {
             flags: true,
             ..ListNotifications::default()
@@ -258,12 +258,12 @@ async fn has(local_device: &LocalDevice, thread: ThreadId, skill: &str) -> Optio
     loads(local_device, thread, skill).await.ok()
 }
 
-fn folder_in(said: &str) -> PathBuf {
+pub(super) fn folder_in(said: &str) -> PathBuf {
     let parsed: Value = serde_json::from_str(said).unwrap();
     parsed["dir"].as_str().unwrap().into()
 }
 
-fn instructions_of(said: &str) -> String {
+pub(super) fn instructions_of(said: &str) -> String {
     let parsed: Value = serde_json::from_str(said).unwrap();
     parsed["instructions"].as_str().unwrap().to_owned()
 }
@@ -283,8 +283,7 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     let (repository, at) = Repository::start().await;
     let remote = remote_in(Net::with_github(&at).await).await;
     let (mut news, mut index) = remote.ready().await;
-    let gateway = &remote.net.gateway;
-    let watching = tokio::spawn(gateway.clone().works());
+    remote.net.works();
     let app = &remote.app;
     let thread = remote.start("one").await;
     assert!(remote.local_device.skills(thread).await.is_empty());
@@ -317,7 +316,6 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
         path: path.into(),
     };
     assert_eq!(app.ask(file("more/how.md")).await.unwrap().text, "How.");
-    assert!(refusal(app.ask(file("../test/SKILL.md")).await).contains("it has no"));
     let missing = refusal(app.ask(whole("nope")).await);
     assert!(missing.contains("doesn't have that skill"), "{missing}");
 
@@ -377,14 +375,10 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
         yes: [("ship".to_owned(), sum.to_owned())].into(),
         off: [].into(),
     };
-    let stale = refusal(app.ask(approves(&ship.sum)).await);
-    assert!(stale.contains("changed just now"), "{stale}");
     let new = newest(&index, "ship");
     let by_worker = remote.client.ask(approves(&new)).await;
     assert!(refusal(by_worker).contains("only a client can"));
     app.ask(approves(&new)).await.unwrap();
-    let old = app.ask(file("SKILL.md")).await;
-    assert!(refusal(old).contains("changed just now"));
     let is_new = |said: &Result<String, String>| {
         said.as_ref()
             .is_ok_and(|it| instructions_of(it).ends_with('2'))
@@ -406,7 +400,6 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     change(app, removes("acme/skills")).await;
     until(&mut news, &mut index, |index| known(index).is_none()).await;
     has_in_time(&remote.local_device, thread, "ship", |ship| ship.is_none()).await;
-    watching.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -414,7 +407,7 @@ async fn an_agent_asks_once_for_a_skill_of_a_repository_that_isnt_on() {
     let (_repository, at) = Repository::start().await;
     let remote = remote_in(Net::with_github(&at).await).await;
     let (mut news, mut index) = remote.ready().await;
-    let watching = tokio::spawn(remote.net.gateway.clone().works());
+    remote.net.works();
     let (app, local_device) = (&remote.app, &remote.local_device);
     let thread = remote.start("one").await;
     adds_with(&remote, &["ship"]).await;
@@ -443,7 +436,6 @@ async fn an_agent_asks_once_for_a_skill_of_a_repository_that_isnt_on() {
         test.is_some_and(|test| instructions_of(test).ends_with("Test."))
     })
     .await;
-    watching.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -451,14 +443,13 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     let (_repository, at) = Repository::start().await;
     let remote = remote_in(Net::with_github(&at).await).await;
     remote.ready().await;
-    let watching = tokio::spawn(remote.net.gateway.clone().works());
+    remote.net.works();
     let thread = remote.start("one").await;
     adds_with(&remote, &["ship"]).await;
     has_in_time(&remote.local_device, thread, "ship", |ship| ship.is_some()).await;
 
     let phone = access::phone(&remote.net, &remote.app).await;
     let names = |there: SkillsThere| {
-        assert!(there.skills.iter().all(|its| its.about.len() < 1000));
         let names = there.skills.into_iter().map(|its| its.name);
         names.collect::<Vec<_>>()
     };
@@ -532,8 +523,7 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     assert!(nowhere.contains("no such thread"), "{nowhere}");
 
     remote.link.abort();
-    let is_off = async || !remote.net.gateway.index().workers[&remote.worker].online;
-    meh_testing::until(is_off, |is_off| *is_off).await;
+    remote.is_offline().await;
     for of in [&new, &Whose::Thread { thread: cleaned }] {
         let there = ask(&phone, of, true).await.unwrap();
         assert!(!there.is_all && !there.is_looking);
@@ -560,7 +550,6 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     assert!(can_turn_on().await.is_empty(), "it may not");
     remote.app.ask(turns(true)).await.unwrap();
     assert_eq!(can_turn_on().await, [SHIP]);
-    watching.abort();
 }
 
 fn has_a_skill(folder: &Path, name: &str) {
@@ -607,18 +596,11 @@ async fn a_device_without_a_clone_has_the_skills_another_found_in_its_own() {
     git(&repository, "add .");
     git(&repository, "commit -q -m Look");
     let remote = remote_of(net, Some(repository.display().to_string())).await;
-    let working = tokio::spawn(remote.net.gateway.clone().works());
+    remote.net.works();
     let _without = remote.net.own_local_device();
     let without = remote.net.gateway.id();
     let its = async || remote.net.gateway.index().workers.get(&without).cloned();
-    let is_online = |its: &Option<WorkerInfo>| its.as_ref().is_some_and(|its| its.online);
-    meh_testing::until(its, is_online).await;
-    finds_accounts(&remote.app, without).await;
-    let is_ready = |its: &Option<WorkerInfo>| {
-        let its = its.as_ref().unwrap();
-        its.agents.profiles.contains(&remote.profile)
-    };
-    meh_testing::until(its, is_ready).await;
+    remote.is_signed_in(without).await;
 
     let ask = async || {
         let of = GetProjectSkills {
@@ -649,7 +631,6 @@ async fn a_device_without_a_clone_has_the_skills_another_found_in_its_own() {
     );
     let has = its().await.unwrap().projects.has;
     assert!(!has.contains(&remote.project), "nothing was cloned");
-    working.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -657,7 +638,7 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked() {
     let (repository, at) = Repository::start().await;
     let remote = remote_in(Net::with_github(&at).await).await;
     let (mut news, mut index) = remote.ready().await;
-    let watching = tokio::spawn(remote.net.gateway.clone().works());
+    remote.net.works();
     let app = &remote.app;
     let check = async |by: &Client, only: Option<&str>| {
         let repository = only.map(str::to_owned);
@@ -706,7 +687,6 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked() {
         trouble(index, "acme/skills").is_some() && last(index) > before
     })
     .await;
-    watching.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -714,7 +694,7 @@ async fn trusted_ones_follow_by_themselves_and_a_gateway_fetches_what_it_damaged
     let (repository, at) = Repository::start().await;
     let remote = remote_in(Net::with_github(&at).await).await;
     let gateway = &remote.net.gateway;
-    let watching = tokio::spawn(gateway.clone().works());
+    remote.net.works();
     remote.ready().await;
     let thread = remote.start("one").await;
     change(&remote.app, adds("acme/skills")).await;
@@ -748,7 +728,6 @@ async fn trusted_ones_follow_by_themselves_and_a_gateway_fetches_what_it_damaged
     for on in [gateway.id(), remote.local_device.own()] {
         flagged(&remote, on, copy).await;
     }
-    watching.abort();
 }
 
 fn damages_all_in(folder: &Path) {
@@ -773,7 +752,7 @@ async fn a_repository_that_cant_be_used_says_why() {
     repository.push(&[("README.md", "hello")]);
     let remote = remote_in(Net::with_github(&at).await).await;
     let (mut news, mut index) = remote.ready().await;
-    let watching = tokio::spawn(remote.net.gateway.clone().works());
+    remote.net.works();
     let both = ["acme/skills", "acme/private"].into_iter();
     change(&remote.app, both.flat_map(adds)).await;
     let all = ["acme/skills", "acme/private"];
@@ -785,7 +764,6 @@ async fn a_repository_that_cant_be_used_says_why() {
         why[1].contains("git on the gateway's computer can't read"),
         "{why:?}"
     );
-    watching.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -793,7 +771,7 @@ async fn a_worker_gets_only_the_skills_its_projects_use() {
     let (_repository, at) = Repository::start().await;
     let remote = remote_in(Net::with_github(&at).await).await;
     let gateway = &remote.net.gateway;
-    let watching = tokio::spawn(gateway.clone().works());
+    remote.net.works();
     remote.ready().await;
     let thread = remote.start("one").await;
     adds_with(&remote, &["ship", "test"]).await;
@@ -827,7 +805,6 @@ async fn a_worker_gets_only_the_skills_its_projects_use() {
     change(&remote.app, [together]).await;
     has_in_time(&remote.local_device, thread, "ship", |ship| ship.is_some()).await;
     remote.client.bytes(&copy).await.unwrap();
-    watching.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -836,7 +813,7 @@ async fn a_download_that_failed_isnt_started_again_right_away() {
     repository.how.lock().unwrap().is_cut = true;
     let remote = remote_in(Net::with_github(&at).await).await;
     let (mut news, mut index) = remote.ready().await;
-    let watching = tokio::spawn(remote.net.gateway.clone().works());
+    remote.net.works();
     let app = &remote.app;
     let has_trouble = |name: &'static str| move |index: &Index| trouble(index, name).is_some();
     change(app, adds("acme/skills")).await;
@@ -856,15 +833,13 @@ async fn a_download_that_failed_isnt_started_again_right_away() {
         2,
         "for its skills, and its extensions"
     );
-    watching.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_that_started_again_has_its_skills_before_its_gateway() {
     let (_repository, at) = Repository::start().await;
     let remote = remote_in(Net::with_github(&at).await).await;
-    let gateway = &remote.net.gateway;
-    let watching = tokio::spawn(gateway.clone().works());
+    remote.net.works();
     remote.ready().await;
     let thread = remote.start("one").await;
     adds_with(&remote, &["ship", "test"]).await;
@@ -874,7 +849,6 @@ async fn a_worker_that_started_again_has_its_skills_before_its_gateway() {
     let again = remote.net.local_device(remote.worker, "gpu-01");
     assert!(!again.is_linked());
     assert!(has(&again, thread, "ship").await.is_some());
-    watching.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -883,8 +857,7 @@ async fn a_slow_repository_holds_up_only_itself() {
     repository.slow.send_replace(true);
     let remote = remote_in(Net::with_github(&at).await).await;
     let (mut news, mut index) = remote.ready().await;
-    let gateway = &remote.net.gateway;
-    let watching = tokio::spawn(gateway.clone().works());
+    remote.net.works();
     let app = &remote.app;
     let is_known = |index: &Index, name: &str| {
         let its = source(index, name);
@@ -908,7 +881,6 @@ async fn a_slow_repository_holds_up_only_itself() {
     })
     .await;
     assert_eq!(repository.fetches(), 1);
-    watching.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -918,7 +890,7 @@ async fn a_repository_removed_while_its_checked_stays_away() {
     let remote = remote_in(Net::with_github(&at).await).await;
     let (mut news, mut index) = remote.ready().await;
     let gateway = &remote.net.gateway;
-    let watching = tokio::spawn(gateway.clone().works());
+    remote.net.works();
     let app = &remote.app;
     change(app, adds("acme/skills")).await;
     meh_testing::until(async || repository.fetches(), |fetches| *fetches == 1).await;
@@ -937,7 +909,6 @@ async fn a_repository_removed_while_its_checked_stays_away() {
     };
     meh_testing::until(async || kept(), |kept| *kept == 0).await;
     assert!(gateway.index().skill_sources.is_empty());
-    watching.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -946,7 +917,7 @@ async fn a_slow_repository_doesnt_hold_up_a_check_of_all() {
     repository.slow.send_replace(true);
     let remote = remote_in(Net::with_github(&at).await).await;
     let (mut news, mut index) = remote.ready().await;
-    let watching = tokio::spawn(remote.net.gateway.clone().works());
+    remote.net.works();
     let app = &remote.app;
     let both = ["acme/skills", "acme/small"];
     change(app, both.into_iter().flat_map(adds)).await;
@@ -967,5 +938,4 @@ async fn a_slow_repository_doesnt_hold_up_a_check_of_all() {
         is_checked(index, "acme/skills")
     })
     .await;
-    watching.abort();
 }

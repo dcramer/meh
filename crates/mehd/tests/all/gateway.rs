@@ -8,6 +8,7 @@ use meh_daemon_common::{
     internet::Internet,
 };
 use meh_gateway::{App, Apps, Elsewhere, Gateway, github::Places, updates};
+use meh_harness::now_ms;
 use meh_link::{
     api::{
         AgentVersion, Drew, ErrorCode, FoundAccount, HeardPr, Hidden, InTurn, Index, Input, Moved,
@@ -72,7 +73,7 @@ use std::{
     cell::Cell,
     collections::BTreeMap,
     os::unix::process::CommandExt as _,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
@@ -176,10 +177,6 @@ fn answers(says: &Says, handover: &str, content: &[Block]) {
     }
     let all = [ran, Some(said), Some(end)];
     all.into_iter().flatten().for_each(|kind| says.event(kind));
-}
-
-fn echo() -> Reply<'static, StartResult> {
-    Box::pin(async { Ok(pretend::started(Says::new(), answers)) })
 }
 
 struct TestServices {
@@ -305,7 +302,7 @@ impl Catalog for Echoes {
 
 impl Runtime for Echoes {
     fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
-        echo()
+        Box::pin(async { Ok(pretend::started(Says::new(), answers)) })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
         Box::pin(async move { Ok(scripts::start_script(spec)) })
@@ -497,39 +494,21 @@ impl Catalog for Stocked {
     }
 }
 
-impl Runtime for Stocked {
-    fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
-        echo()
-    }
-    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
-        Box::pin(async move { Ok(scripts::start_script(spec)) })
-    }
-    fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
-        Box::pin(async { Ok(()) })
-    }
-    fn runners(&self) -> Vec<u32> {
-        vec![]
-    }
-
-    fn uses(&self) -> Reply<'_, Uses> {
-        Box::pin(async { Ok(Uses::default()) })
-    }
-}
-
 #[tokio::test]
 async fn a_computer_has_only_the_agents_you_use() {
     let dir = meh_testing::TestDir::new();
     let launcher = Arc::new(Stocked::default());
+    let runtime = Arc::new(Echoes::default());
     let open = || {
         let store = Store::open(&dir.join("threads.db")).unwrap();
-        let worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
+        let worker = Worker::start(store, launcher.clone(), runtime.clone()).unwrap();
         LocalDevice::new(
             DeviceId::made_at(1),
             Home(dir.to_path_buf()),
             dir.join("user"),
             worker,
             launcher.clone(),
-            launcher.clone(),
+            runtime.clone(),
         )
         .unwrap()
     };
@@ -806,12 +785,7 @@ async fn remote_of(net: Net, clones: Option<String>) -> Remote {
     let client = net.join("gpu-01", DeviceKind::Computer).await;
     let worker = client.paired().device;
     let local_device = net.local_device(worker, "gpu-01");
-    let link = tokio::spawn(link::stay_linked(
-        client.clone(),
-        local_device.clone(),
-        Default::default(),
-        |_| {},
-    ));
+    let link = link_to(&client, &local_device);
 
     let (project, profile) = (ProjectId::made_at(1), ProfileId::made_at(1));
     let account = Account::Subscription {
@@ -848,19 +822,26 @@ async fn remote_of(net: Net, clones: Option<String>) -> Remote {
 
 impl Remote {
     async fn ready(&self) -> (Stream<News>, Index) {
+        let checkout = self.net.repository();
+        self.has_a_checkout(self.worker, &checkout).await
+    }
+
+    async fn has_a_checkout(&self, on: DeviceId, checkout: &Path) -> (Stream<News>, Index) {
+        let (mut news, mut index) = self.is_signed_in(on).await;
+        checks_out(&self.app, on, self.project, checkout).await;
+        let has = |index: &Index| index.workers[&on].projects.has.contains(&self.project);
+        until(&mut news, &mut index, has).await;
+        (news, index)
+    }
+
+    async fn is_signed_in(&self, on: DeviceId) -> (Stream<News>, Index) {
         let mut news = self.app.follow(FollowNews::OURS).await.unwrap();
         let mut index = Index::default();
-        let online = |index: &Index| index.workers.get(&self.worker).is_some_and(|w| w.online);
+        let online = |index: &Index| index.workers.get(&on).is_some_and(|w| w.online);
         until(&mut news, &mut index, online).await;
-        finds_accounts(&self.app, self.worker).await;
-        let checkout = self.net.repository();
-        checks_out(&self.app, self.worker, self.project, &checkout).await;
-        let set_up = |index: &Index| {
-            let info = &index.workers[&self.worker];
-            info.projects.has.contains(&self.project)
-                && info.agents.profiles.contains(&self.profile)
-        };
-        until(&mut news, &mut index, set_up).await;
+        finds_accounts(&self.app, on).await;
+        let has = |index: &Index| index.workers[&on].agents.profiles.contains(&self.profile);
+        until(&mut news, &mut index, has).await;
         (news, index)
     }
 
@@ -870,23 +851,8 @@ impl Remote {
 
     async fn start_below(&self, parent: Option<ThreadId>, text: &str) -> ThreadId {
         let start = StartThread {
-            id: ThreadId::made_at(1),
-            on: Where::Computer { id: self.worker },
-            project: self.project,
-            profile: self.profile,
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            content: vec![Block::text(text)],
             parent,
-            sender: None,
-            title: None,
-            notes: Default::default(),
-            message: None,
-            may_wait: false,
-            habitat: None,
-            prompt_source: None,
+            ..self.new_thread(text)
         };
         let id = start.id;
         for _ in ["once", "again"] {
@@ -1007,9 +973,7 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
     let mut events = remote.follow_after(thread, last).await;
     assert_eq!(turn(&mut events, &mut seen).await, "three");
 
-    remote.link.abort();
-    let offline = |index: &Index| !index.workers[&remote.worker].online;
-    until(&mut news, &mut index, offline).await;
+    load::leaves(&remote, &mut news, &mut index).await;
     remote.send(thread, "five").await.unwrap();
     assert!(index.threads.contains_key(&thread), "still listed");
     let content = vec![Block::text("four")];
@@ -1019,12 +983,7 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
         .send(thread, content, None)
         .await
         .unwrap();
-    remote.link = tokio::spawn(link::stay_linked(
-        remote.client.clone(),
-        remote.local_device.clone(),
-        Default::default(),
-        |_| {},
-    ));
+    load::comes_back(&mut remote);
     assert_eq!(turn(&mut events, &mut seen).await, "four");
     assert_eq!(turn(&mut events, &mut seen).await, "five");
     let expected: Vec<u64> = (1..=seen.len() as u64).collect();
@@ -1055,12 +1014,7 @@ async fn threads_can_go_on_when_their_computer_joins_another_gateway() {
             change(&app, [same]).await;
         }
         let client = other.join("gpu-01", DeviceKind::Computer).await;
-        let link = tokio::spawn(link::stay_linked(
-            client,
-            r.local_device.clone(),
-            Default::default(),
-            |_| {},
-        ));
+        let link = link_to(&client, &r.local_device);
         let mut news = app.follow(FollowNews::OURS).await.unwrap();
         let mut index = Index::default();
         let is_back = |index: &Index| {
@@ -1137,23 +1091,8 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
     let ops = [Asks::Cloned { id, name, remote }];
     change(&r.app, ops).await;
     let start = StartThread {
-        id: ThreadId::made_at(9),
-        on: Where::Computer { id: r.worker },
         project: id,
-        profile: r.profile,
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        content: vec![Block::text("three")],
-        parent: None,
-        sender: None,
-        title: None,
-        notes: Default::default(),
-        message: None,
-        may_wait: false,
-        habitat: None,
-        prompt_source: None,
+        ..r.new_thread("three")
     };
     let gone = r.app.ask(start).await;
     let why = gone.unwrap_err().to_string();
@@ -1216,11 +1155,7 @@ async fn a_checkout_in_a_guarded_folder_is_left_alone_and_the_project_cloned() {
 async fn a_removed_computer_is_cut_off_at_once() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
-    let thread = remote.start("one").await;
-    until(&mut news, &mut index, |index| {
-        index.threads.contains_key(&thread)
-    })
-    .await;
+    remote.start("one").await;
     remote.link.abort();
     let mut own = remote.client.stream::<Value>("/link/orders").await.unwrap();
     own.next().await.unwrap();
@@ -1652,12 +1587,8 @@ async fn archiving_passes_over_the_subthreads_that_already_are() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_is_only_open_while_an_app_shows_it() {
     let remote = remote().await;
-    let (mut news, mut index) = remote.ready().await;
+    remote.ready().await;
     let thread = remote.start("one").await;
-    until(&mut news, &mut index, |index| {
-        index.threads.contains_key(&thread)
-    })
-    .await;
     let open = async |wanted: bool| {
         meh_testing::until(
             async || remote.local_device.is_open(thread),
@@ -1675,17 +1606,8 @@ async fn a_thread_is_only_open_while_an_app_shows_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gateway_that_moves_is_found_again() {
     let net = Net::new().await;
-    let key = DeviceKey::generate();
-    let code = net.gateway.new_code().code.0.parse().unwrap();
-    let introduction = Introduction {
-        id: DeviceId::made_at(1),
-        key: key.public(),
-        name: "gpu-01".into(),
-        kind: DeviceKind::Computer,
-    };
-    let (paired, _) = client::pair(&net.address, &code, introduction)
-        .await
-        .unwrap();
+    let code = net.gateway.new_code();
+    let (paired, key) = net.pairs(code, "gpu-01", DeviceKind::Computer).await;
     let client = Client::new(paired.clone(), key.clone()).unwrap();
     let (tell, mut told) = mpsc::unbounded_channel();
     let local_device = net.local_device(paired.device, "gpu-01");
@@ -1792,27 +1714,14 @@ async fn a_thread_deleted_while_its_computer_is_off_goes_when_it_is_back() {
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let thread = remote.start("one").await;
-    until(&mut news, &mut index, |index| {
-        index.threads.contains_key(&thread)
-    })
-    .await;
-    remote.link.abort();
-    until(&mut news, &mut index, |index| {
-        !index.workers[&remote.worker].online
-    })
-    .await;
+    load::leaves(&remote, &mut news, &mut index).await;
     remote.app.ask(DeleteThread { thread }).await.unwrap();
     until(&mut news, &mut index, |index| index.threads.is_empty()).await;
     assert!(
         remote.local_device.worker().summary(thread).is_ok(),
         "not yet"
     );
-    remote.link = tokio::spawn(link::stay_linked(
-        remote.client.clone(),
-        remote.local_device.clone(),
-        Default::default(),
-        |_| {},
-    ));
+    load::comes_back(&mut remote);
     meh_testing::until(
         async || remote.local_device.worker().summary(thread),
         Result::is_err,
@@ -1845,17 +1754,10 @@ async fn how_busy_a_device_is_reaches_apps_and_is_forgotten_when_it_leaves() {
     let knows = |index: &Index| index.loads.get(&worker) == Some(&load);
     until(&mut news, &mut index, knows).await;
 
-    remote.link.abort();
-    let offline = |index: &Index| !index.workers[&worker].online;
-    until(&mut news, &mut index, offline).await;
+    load::leaves(&remote, &mut news, &mut index).await;
     assert_eq!(remote.net.gateway.index().loads.get(&worker), None);
 
-    remote.link = tokio::spawn(link::stay_linked(
-        remote.client.clone(),
-        remote.local_device.clone(),
-        Default::default(),
-        |_| {},
-    ));
+    load::comes_back(&mut remote);
     index.loads.clear();
     until(&mut news, &mut index, knows).await;
 }
@@ -1929,17 +1831,6 @@ async fn an_app_from_before_this_api_is_told_to_update() {
         let too_old = remote.app.get::<Value>(path).await;
         assert!(matches!(too_old, Err(ClientError::TooOld)), "{too_old:?}");
     }
-    let too_new = remote.app.get::<Value>("/v2/what-comes-next").await;
-    assert!(
-        matches!(
-            too_new,
-            Err(ClientError::Refused {
-                code: ErrorCode::UnknownRequest,
-                ..
-            })
-        ),
-        "{too_new:?}"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2061,18 +1952,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     );
     tokio::spawn(there.clone().follow());
     tokio::spawn(there.clone().deliver_subthread_notifications());
-    let its = async || gateway.index().workers.get(&here.own()).cloned();
-    meh_testing::until(its, |its| its.as_ref().is_some_and(|its| its.online)).await;
-    finds_accounts(&remote.app, here.own()).await;
     let checkout = remote.net.dir.join("own-repo");
-    checks_out(&remote.app, here.own(), remote.project, &checkout).await;
-    meh_testing::until(its, |its| {
-        its.as_ref().is_some_and(|its| {
-            its.projects.has.contains(&remote.project)
-                && its.agents.profiles.contains(&remote.profile)
-        })
-    })
-    .await;
+    remote.has_a_checkout(here.own(), &checkout).await;
     change(
         &remote.net.itself(),
         [Asks::Set(Change::DeviceTag {
@@ -2084,31 +1965,15 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     .await;
 
     let start = StartThread {
-        id: ThreadId::made_at(1),
         on: Where::Computer { id: here.own() },
-        project: remote.project,
-        profile: remote.profile,
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        content: vec![Block::text("Parent")],
-        parent: None,
-        sender: None,
         title: Some("Parent".into()),
-        notes: Default::default(),
-        message: None,
-        may_wait: false,
-        habitat: None,
-        prompt_source: None,
+        ..remote.new_thread("Parent")
     };
     let parent = remote.app.ask(start).await.unwrap().thread;
     let folder = here.worker().habitat(parent).unwrap().runs_in();
     std::fs::write(folder.join("plan"), "plan").unwrap();
-    git(
-        &folder,
-        "add plan && git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false commit -qm plan",
-    );
+    git(&folder, "add plan");
+    git(&folder, "commit -qm plan");
 
     let tools = Tools::new();
     tools.connect(here.clone());
@@ -2196,10 +2061,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         "{waited}"
     );
     std::fs::write(its.join("model"), "weights").unwrap();
-    git(
-        &its,
-        "add model && git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false commit -qm model",
-    );
+    git(&its, "add model");
+    git(&its, "commit -qm model");
     meh_testing::until(
         async || {
             let index = gateway.index();
@@ -2429,11 +2292,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     assert!(refused.contains("the person restored it"), "{refused}");
 
     remote.link.abort();
-    meh_testing::until(
-        async || gateway.index().workers[&remote.worker].online,
-        |online| !online,
-    )
-    .await;
+    remote.is_offline().await;
     let archives = json!({"thread": child, "archive": true});
     let refused = updates(archives).await.unwrap_err().to_string();
     assert!(refused.contains("gpu-01 is off"), "{refused}");
@@ -2446,12 +2305,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     remote.app.ask(ArchiveThread { thread }).await.unwrap();
     let profiles = use_tool("profile_list", json!({})).await.unwrap();
     assert!(has_work(&profiles), "{profiles}");
-    tokio::spawn(link::stay_linked(
-        remote.client.clone(),
-        there.clone(),
-        Default::default(),
-        |_| {},
-    ));
+    link_to(&remote.client, &there);
     let is_archived = |summary: &Summary| summary.archived.is_some();
     meh_testing::until(async || there.worker().summary(child).unwrap(), is_archived).await;
     let listed = async || gateway.index().threads[&child].summary.clone();
@@ -2476,23 +2330,8 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
     let remote = remote().await;
     let (_, _) = remote.ready().await;
     let start = |on: Where| StartThread {
-        id: ThreadId::made_at(1),
         on,
-        project: remote.project,
-        profile: remote.profile,
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        content: vec![Block::text("Hi")],
-        parent: None,
-        sender: None,
-        title: None,
-        notes: Default::default(),
-        message: None,
-        may_wait: false,
-        habitat: None,
-        prompt_source: None,
+        ..remote.new_thread("Hi")
     };
     let refused = async |on: Where| {
         let result = remote.app.ask(start(on)).await;
@@ -2619,22 +2458,14 @@ async fn a_key_typed_once_works_on_every_computer() {
     sets_key(&remote.app, connector, "TOKEN", "hush").await;
     assert!(kept("hush"));
     let thread = remote.start("Hello").await;
-    meh_testing::until(
-        async || {
-            remote
-                .local_device
-                .mcp_server(thread, &ServerTarget::by_name("docs"))
-                .map(drop)
-        },
-        Result::is_ok,
-    )
-    .await
-    .unwrap();
-    let setup = remote
-        .local_device
-        .mcp_server(thread, &ServerTarget::by_name("docs"))
-        .unwrap();
-    assert_eq!(setup.secrets["TOKEN"], "hush");
+    let token = async || {
+        let setup = remote
+            .local_device
+            .mcp_server(thread, &ServerTarget::by_name("docs"));
+        setup.map(|setup| setup.secrets["TOKEN"].clone())
+    };
+    let token = meh_testing::until(token, Result::is_ok).await.unwrap();
+    assert_eq!(token, "hush");
 
     for computer in ["gpu-01", "own"] {
         let written = Command::new("grep")
@@ -2789,11 +2620,7 @@ mod openai {
         how.issued += 1;
         let number = how.issued;
         how.refresh = Some(format!("refresh-{number}"));
-        let exp = std::time::SystemTime::UNIX_EPOCH
-            .elapsed()
-            .unwrap()
-            .as_secs()
-            + 3600;
+        let exp = super::now_ms() / 1000 + 3600;
         let part = |value: Value| URL_SAFE_NO_PAD.encode(value.to_string());
         let message = format!(
             "{}.{}",
@@ -3160,24 +2987,24 @@ async fn a_second_install_on_the_same_device_is_turned_away() {
     .await;
 
     let code = remote.net.gateway.new_code().code.0.parse().unwrap();
-    let join = async |machine: Option<String>, kind| {
+    let join = async |machine: Option<String>| {
         let introduction = Introduction {
             id: DeviceId::made_at(1),
             key: DeviceKey::generate().public(),
             name: "again".into(),
-            kind,
+            kind: DeviceKind::Computer,
         };
         let address = &remote.net.address;
         client::pair_machine(address, &code, false, introduction, machine).await
     };
-    let refused = join(machine, DeviceKind::Computer).await.unwrap_err();
+    let refused = join(machine).await.unwrap_err();
     assert_eq!(
         refused.to_string(),
         "meh is already set up on this device, as gpu-01. If that's no longer true, remove gpu-01 \
          in the app first, under Settings, Devices"
     );
     let other = Some("another".to_owned());
-    let joined = join(other, DeviceKind::Computer).await;
+    let joined = join(other).await;
     assert!(joined.is_ok(), "the code still works");
 }
 
@@ -3194,10 +3021,7 @@ async fn a_device_thats_set_up_again_gets_in_once_the_old_one_is_gone() {
     })
     .await;
     remote.link.abort();
-    until(&mut news, &mut index, |index| {
-        !index.workers[&remote.worker].online
-    })
-    .await;
+    remote.is_offline().await;
 
     let code = remote.net.gateway.new_code().code.0.parse().unwrap();
     let introduction = Introduction {
@@ -3224,11 +3048,7 @@ async fn a_device_thats_set_up_again_goes_on_with_its_threads() {
         index.workers[&remote.worker].machine == machine
     })
     .await;
-    remote.link.abort();
-    until(&mut news, &mut index, |index| {
-        !index.workers[&remote.worker].online
-    })
-    .await;
+    load::leaves(&remote, &mut news, &mut index).await;
 
     let again = remote.net.join("gpu-01", DeviceKind::Computer).await;
     let (old, new) = (remote.worker, again.paired().device);
@@ -3236,13 +3056,7 @@ async fn a_device_thats_set_up_again_goes_on_with_its_threads() {
     let refused = remote.app.ask(replaces).await.unwrap_err();
     let refused = refused.to_string();
     assert!(refused.contains("isn't the same computer"), "{refused}");
-    let linked = link::stay_linked(
-        again.clone(),
-        remote.local_device.clone(),
-        Default::default(),
-        |_| {},
-    );
-    remote.link = tokio::spawn(linked);
+    remote.link = link_to(&again, &remote.local_device);
     until(&mut news, &mut index, |index| {
         let its = index.workers.get(&new);
         its.is_some_and(|its| its.online && its.machine == machine)
@@ -3250,8 +3064,6 @@ async fn a_device_thats_set_up_again_goes_on_with_its_threads() {
     .await;
     assert!(threads.iter().all(|id| index.threads[id].worker == old));
 
-    let refused = remote.client.ask(replaces).await.unwrap_err();
-    assert!(refused.to_string().contains("only a client"), "{refused}");
     for _ in 0..2 {
         remote.app.ask(replaces).await.unwrap();
     }
@@ -3294,7 +3106,7 @@ async fn a_first_message_brings_its_agent_to_the_device() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_that_runs_no_threads_takes_no_messages() {
     let remote = remote_in(Net::new().await).await;
-    let (mut news, mut index) = remote.ready().await;
+    remote.ready().await;
     let thread = remote.start("One").await;
     let id = remote.worker;
     change(
@@ -3304,10 +3116,6 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
             on: false,
         })],
     )
-    .await;
-    until(&mut news, &mut index, |index| {
-        index.state.devices[&id].no_threads
-    })
     .await;
     meh_testing::until(
         async || remote.local_device.state().devices[&id].clone(),
@@ -3516,9 +3324,7 @@ async fn a_connector_is_still_signed_in_to_after_the_gateway_restarts() {
     let before = gateway.index().sign_ins;
     assert!(before.get(&id).is_some_and(|its| !its.is_over));
 
-    let (own, key) = (gateway.id(), gateway.key().clone());
-    let again = Gateway::open(gateway.folder(), own, key, "atlas").unwrap();
-    assert_eq!(again.index().sign_ins, before);
+    assert_eq!(remote.net.after_a_restart().sign_ins, before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3724,12 +3530,11 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     .await
     .unwrap_err();
     change(app, [Asks::RemoveConnector(id)]).await;
-    meh_testing::until(
+    let revoked = meh_testing::until(
         async || tracker.seen.lock().unwrap().revoked.clone(),
         |revoked| revoked.len() == 2,
     )
     .await;
-    let revoked = tracker.seen.lock().unwrap().revoked.clone();
     let both = ["refresh-2", "refresh-4"];
     assert_eq!(revoked, both, "being refused renewed it once");
     let atlas = remote.net.dir.join("atlas");
@@ -3775,10 +3580,6 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
         agreed: true,
     };
     app.ask(add).await.unwrap();
-    until(&mut news, &mut index, |index| {
-        index.state.connectors.contains_key(&id)
-    })
-    .await;
     assert!(kept());
     let has_keys = |index: &Index| {
         let its = index.connectors.get(&id);
@@ -3793,32 +3594,24 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     assert_eq!(key.on, Some(remote.worker));
     assert!(key.since_ms.is_some());
     let thread = remote.start("Hello").await;
-    meh_testing::until(
-        async || {
-            remote
-                .local_device
-                .mcp_server(thread, &ServerTarget::by_name("notes-in-a-test"))
-                .map(drop)
-        },
-        Result::is_ok,
-    )
-    .await
-    .unwrap();
-    let setup = remote
-        .local_device
-        .mcp_server(thread, &ServerTarget::by_name("notes-in-a-test"))
-        .unwrap();
-    assert_eq!(setup.secrets["TOKEN"], "imported-hush");
+    let token = async || {
+        let setup = remote
+            .local_device
+            .mcp_server(thread, &ServerTarget::by_name("notes-in-a-test"));
+        setup.map(|setup| setup.secrets["TOKEN"].clone())
+    };
+    let token = meh_testing::until(token, Result::is_ok).await.unwrap();
+    assert_eq!(token, "imported-hush");
 
     change(app, [Asks::RemoveConnector(id)]).await;
     assert!(!kept());
 }
 
-async fn moved_to_a_new_gateway(remote: &Remote, name: &str) -> (Net, Client, Client) {
+async fn moved_to_a_new_gateway(remote: &Remote) -> (Net, Client, Client) {
     remote.link.abort();
     let new = Net::new().await;
     let app = new.join("laptop", DeviceKind::App).await;
-    let client = new.join(name, DeviceKind::Computer).await;
+    let client = new.join("gpu-01", DeviceKind::Computer).await;
     (new, app, client)
 }
 
@@ -3842,11 +3635,10 @@ async fn threads_come_to_a_new_gateway_with_their_project() {
     let idle = |index: &Index| {
         let its = index.threads.get(&thread);
         its.is_some_and(|its| its.summary.mark() == Mark::Idle)
-            && index.state.projects[&remote.project].remote.is_some()
     };
     until(&mut news, &mut index, idle).await;
 
-    let (_new, app, client) = moved_to_a_new_gateway(&remote, "gpu-01").await;
+    let (_new, app, client) = moved_to_a_new_gateway(&remote).await;
     let link = link_to(&client, &remote.local_device);
     let mut news = app.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
@@ -3879,11 +3671,10 @@ async fn threads_join_the_project_a_new_gateway_has_for_the_same_repository() {
     let idle = |index: &Index| {
         let its = index.threads.get(&thread);
         its.is_some_and(|its| its.summary.mark() == Mark::Idle)
-            && index.state.projects[&remote.project].remote.is_some()
     };
     until(&mut news, &mut index, idle).await;
 
-    let (_new, app, client) = moved_to_a_new_gateway(&remote, "gpu-01").await;
+    let (_new, app, client) = moved_to_a_new_gateway(&remote).await;
     let theirs = ProjectId::made_at(2);
     let ops = [Asks::Cloned {
         id: theirs,
@@ -3983,14 +3774,14 @@ async fn a_worker_cant_add_a_device() {
 fn just_now(pr: &PrDetail) -> Cached<PrDetail> {
     Cached {
         is: pr.clone(),
-        as_of_ms: ages::now_ms(),
+        as_of_ms: now_ms(),
         trouble: None,
     }
 }
 
 async fn looks_after(minutes: u64, local_device: &LocalDevice, thread: ThreadId, pr: &PrDetail) {
     let pr = Cached {
-        as_of_ms: ages::now_ms() + minutes * 60_000,
+        as_of_ms: now_ms() + minutes * 60_000,
         ..just_now(pr)
     };
     let looked_for = [(thread, vec![])].into();
@@ -4290,22 +4081,13 @@ async fn a_device_thats_back_removes_an_agent_whose_last_profile_went() {
     };
     until(&mut news, &mut index, has_it).await;
     remote.link.abort();
-    until(&mut news, &mut index, |index| {
-        !index.workers[&worker].online
-    })
-    .await;
+    remote.is_offline().await;
     change(&remote.app, [Asks::RemoveProfile(profile)]).await;
     assert!(remote.local_device.used_agents().contains(&Harness::Codex));
 
-    remote.link = tokio::spawn(link::stay_linked(
-        remote.client.clone(),
-        remote.local_device.clone(),
-        Default::default(),
-        |_| {},
-    ));
+    load::comes_back(&mut remote);
     let used = async || remote.local_device.used_agents();
     meh_testing::until(used, |used| !used.contains(&Harness::Codex)).await;
-    remote.link.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

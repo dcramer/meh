@@ -4,10 +4,10 @@ use super::{
 };
 use crate::harness::network::{listen, without_the_internet};
 use axum::http::request::Parts;
-use meh_link::shared::ToolOwner;
+use meh_link::{shared::ToolOwner, tls};
 use meh_proto::extension::ours_in;
 use mehd::commands::{proxy::connect_keepalive, shim};
-use std::{io::Write as _, ops::Deref, os::unix::fs::PermissionsExt, path::Path, process::Stdio};
+use std::{io::Write as _, ops::Deref, path::Path, process::Stdio};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
     net::TcpStream,
@@ -184,10 +184,7 @@ impl Runs {
     fn brings_an_extension(&self, name: &str, script: &str) {
         let name = format!("gh-{name}");
         let folder = self.folder.join(".local/share/gh/extensions").join(&name);
-        std::fs::create_dir_all(&folder).unwrap();
-        let program = folder.join(name);
-        std::fs::write(&program, format!("#!/bin/sh\nset -e\n{script}\n")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        meh_testing::write_stub_script(&folder, &name, &format!("set -e\n{script}"));
     }
 
     fn finds(&self, text: &str) -> Vec<PathBuf> {
@@ -404,10 +401,7 @@ async fn theirs_runs_only_while_mehs_has_no_sign_in() {
     let mut runs = Runs::begins("/usr/bin/true".into()).await;
     let app = runs.remote.app.clone();
     let folder = runs.folder.join("theirs");
-    std::fs::create_dir(&folder).unwrap();
-    let theirs = folder.join(GH);
-    std::fs::write(&theirs, "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    meh_testing::write_stub_script(&folder, GH, "");
     let local_device = runs.remote.local_device.clone();
     let has_ours = |path: &Path| {
         let its = local_device.commands_in(path.to_str().unwrap());
@@ -450,11 +444,8 @@ fn git_outside_a_run_signs_in_with_the_devices_own() {
         drop(asked);
         String::from_utf8(git.wait_with_output().unwrap().stdout).unwrap()
     };
-    std::fs::create_dir(&theirs).unwrap();
-    let own = theirs.join(GH);
-    let says = "#!/bin/sh\necho username=dana\necho \"password=$1-$2-$3\"\n";
-    std::fs::write(&own, says).unwrap();
-    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let says = "echo username=dana\necho \"password=$1-$2-$3\"";
+    meh_testing::write_stub_script(&theirs, GH, says);
     let signed_in = asks();
     assert!(
         signed_in.contains("password=auth-git-credential-get\n"),
@@ -625,10 +616,7 @@ async fn a_device_in_a_group_has_no_gh_until_its_turned_on_there() {
     };
     meh_testing::until(has_it, |has_it| *has_it).await;
     let theirs = runs.folder.join("theirs");
-    std::fs::create_dir(&theirs).unwrap();
-    let own = theirs.join(GH);
-    std::fs::write(&own, "#!/bin/sh\necho \"its own $1\"\n").unwrap();
-    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+    meh_testing::write_stub_script(&theirs, GH, "echo \"its own $1\"");
 
     let app = &runs.remote.app;
     let moves_to = async |group: &str| {

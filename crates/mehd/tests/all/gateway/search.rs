@@ -10,20 +10,10 @@ struct Two {
 
 async fn two() -> Two {
     let remote = remote().await;
-    let (mut news, mut index) = remote.ready().await;
+    remote.ready().await;
     let own = remote.net.own_local_device();
-    let id = own.own();
-    let online = |index: &Index| index.workers.get(&id).is_some_and(|w| w.online);
-    until(&mut news, &mut index, online).await;
-    finds_accounts(&remote.app, id).await;
     let path = remote.net.dir.join("repo");
-    checks_out(&remote.app, id, remote.project, &path).await;
-    let is_ready = |index: &Index| {
-        let info = &index.workers[&id];
-        info.projects.has.contains(&remote.project)
-            && info.agents.profiles.contains(&remote.profile)
-    };
-    until(&mut news, &mut index, is_ready).await;
+    let (news, index) = remote.has_a_checkout(own.own(), &path).await;
     Two {
         remote,
         own,
@@ -39,23 +29,10 @@ impl Two {
 
     async fn start_in(&mut self, project: ProjectId, on: DeviceId, text: &str) -> ThreadId {
         let start = StartThread {
-            id: ThreadId::made_at(1),
             on: Where::Computer { id: on },
             project,
-            profile: self.remote.profile,
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            content: vec![Block::text(text)],
-            parent: None,
-            sender: None,
             title: Some(format!("On {text}")),
-            notes: Default::default(),
-            message: None,
-            may_wait: false,
-            habitat: None,
-            prompt_source: None,
+            ..self.remote.new_thread(text)
         };
         let id = start.id;
         let app = &self.remote.app;
@@ -102,13 +79,10 @@ async fn every_device_is_searched_and_one_thats_off_is_named() {
     assert_eq!(threads(&two.search("sqlx the").await), [there]);
     assert_eq!(two.search("cookie").await.hits, []);
 
-    two.remote.link.abort();
-    let worker = two.remote.worker;
-    let is_off = |index: &Index| !index.workers[&worker].online;
-    until(&mut two.news, &mut two.index, is_off).await;
+    load::leaves(&two.remote, &mut two.news, &mut two.index).await;
     let searched = two.search("sqlx").await;
     assert_eq!(threads(&searched), [here]);
-    assert_eq!(searched.no_answer, [worker]);
+    assert_eq!(searched.no_answer, [two.remote.worker]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -161,9 +135,7 @@ async fn an_agent_finds_what_was_tried_and_reads_around_it() {
     let refused = use_tool("thread_search", json!({"words": " - "})).await;
     assert_eq!(refused.unwrap_err().exit, ExitCode::Usage);
 
-    two.remote.link.abort();
-    let is_off = |index: &Index| !index.workers[&two.remote.worker].online;
-    until(&mut two.news, &mut two.index, is_off).await;
+    load::leaves(&two.remote, &mut two.news, &mut two.index).await;
     let found: Value = serde_json::from_str(
         &use_tool("thread_search", json!({"words": "sqlx"}))
             .await
@@ -319,9 +291,7 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
     let hidden = refused(use_tool("thread_list", json!({"project": "web"})).await);
     assert_eq!(hidden, "no project here is called web");
 
-    two.remote.link.abort();
-    let is_off = |index: &Index| !index.workers[&far].online;
-    until(&mut two.news, &mut two.index, is_off).await;
+    load::leaves(&two.remote, &mut two.news, &mut two.index).await;
     let away = refused(use_tool("thread_read", read).await);
     assert!(
         !away.contains("gpu-01"),

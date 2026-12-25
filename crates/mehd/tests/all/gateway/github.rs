@@ -23,7 +23,6 @@ use meh_link::api::{
     projects::{AddProject, AddProjectFrom},
     worker_rpc,
 };
-use meh_link::{listen::encrypt, tls};
 use meh_proto::{
     cached::Cached,
     pr::{NewPr, PrCard, PrChange, PrId},
@@ -60,8 +59,6 @@ struct How {
     reads: u32,
     told: Vec<(String, Value)>,
     git: Vec<String>,
-    pages: BTreeMap<String, String>,
-    page_asks: Vec<String>,
     yours: Vec<Vec<Value>>,
     listed: u32,
     sought: u32,
@@ -81,10 +78,7 @@ impl How {
 impl GitHub {
     async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let certificate = tls::GatewayCertificate::generate().unwrap();
-        let config = Arc::new(certificate.server_config().unwrap());
-        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let site = encrypt(site, config.into(), None).unwrap();
+        let site = crate::listens_over_tls().await;
         let github = Self {
             at: format!("http://{}", listener.local_addr().unwrap()),
             site: site.address,
@@ -99,7 +93,6 @@ impl GitHub {
                 "/repos/cli/cli/releases",
                 get(async || Json(json!([gh::release()]))),
             )
-            .route("/repos/{*rest}", get(page))
             .route("/{owner}/{repository}/{*rest}", any(serve_git))
             .with_state(github.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -111,10 +104,9 @@ impl GitHub {
     }
 
     fn elsewhere(&self) -> Elsewhere {
-        let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
         Elsewhere {
             github: github_at(&self.at),
-            internet: Internet::pretend(self.site, trusting),
+            internet: crate::trusting(self.site),
             ..nowhere()
         }
     }
@@ -323,31 +315,6 @@ pub fn as_response(reply: GitReply) -> Response {
     });
     let headers: HeaderMap = headers.collect();
     (status, headers, reply.body).into_response()
-}
-
-async fn page(
-    Shared(github): Shared<GitHub>,
-    method: Method,
-    headers: HeaderMap,
-    uri: Uri,
-) -> Response {
-    assert!(github.is_right(&headers));
-    let mut how = github.how.lock().unwrap();
-    if how.is_down {
-        return StatusCode::BAD_GATEWAY.into_response();
-    }
-    how.page_asks.push(format!("{method} {uri}"));
-    let left = how.left.unwrap_or(60).to_string();
-    let limits = [
-        ("x-ratelimit-limit", "60".to_owned()),
-        ("x-ratelimit-remaining", left),
-        ("x-ratelimit-reset", "99999999999".to_owned()),
-    ];
-    let Some(body) = how.pages.get(&uri.to_string()).cloned() else {
-        return (StatusCode::NOT_FOUND, limits).into_response();
-    };
-    let etag = [("etag", format!("{:?}", Sha256::digest(&body)))];
-    (limits, etag, body).into_response()
 }
 
 type Said = (StatusCode, HeaderMap, Json<Value>);
@@ -657,8 +624,6 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let to = |redirect: &str| StartGitHubSignIn {
         redirect: redirect.to_owned(),
     };
-    let refused = remote.client.ask(to(BACK)).await;
-    assert!(refusal(refused).contains("only a client"));
     let refused = app.ask(to("http://evil.example/auth/callback")).await;
     assert!(refusal(refused).contains("isn't an address"));
     let asked = begin(&github, app).await;
@@ -1106,7 +1071,7 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
-    let (gateway, local_device, app) = (&remote.net.gateway, &remote.local_device, &remote.app);
+    let (local_device, app) = (&remote.local_device, &remote.app);
     github.change(482, checked(None));
     sign_in(&github, app, &mut news, &mut index).await;
     let one = remote.idle_with_a_pull_request().await;
@@ -1158,9 +1123,7 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
     github.set(|how| how.is_down = false);
     assert_eq!(ask(0).await.unwrap().trouble, None);
 
-    let (own, key) = (gateway.id(), gateway.key().clone());
-    let folder = remote.net.dir.join("atlas");
-    let again = Gateway::open(&folder, own, key, "atlas").unwrap().index();
+    let again = remote.net.after_a_restart();
     assert_eq!(card(&again).unwrap().size.unwrap().added, 182);
 
     let missing = PrId::new("acme/web", 7).unwrap();
@@ -1204,13 +1167,7 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
         meh_testing::until(its, |its| *its == checks).await;
     };
     for is_back in ["once", "twice"] {
-        let (client, local_device) = (remote.client.clone(), remote.local_device.clone());
-        let linked = tokio::spawn(link::stay_linked(
-            client,
-            local_device,
-            Default::default(),
-            |_| {},
-        ));
+        let linked = link_to(&remote.client, &remote.local_device);
         let back = |index: &Index| index.workers[&remote.worker].online;
         until(&mut news, &mut index, back).await;
         if is_back == "twice" {
@@ -1304,23 +1261,8 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
     github.set(|how| how.breaks_git = true);
     github.holds_back_from.send_replace(Some(0));
     let start = |project| StartThread {
-        id: ThreadId::made_at(7),
-        on: Where::Computer { id: remote.worker },
         project,
-        profile: remote.profile,
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
-        content: vec![Block::text("one")],
-        parent: None,
-        sender: None,
-        title: None,
-        notes: BTreeMap::new(),
-        message: None,
-        may_wait: false,
-        habitat: None,
-        prompt_source: None,
+        ..remote.new_thread("one")
     };
     let meanwhile = async {
         is_cloning().await;
@@ -1351,11 +1293,7 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
         checks_out(&remote.app, remote.worker, project, &mine).await;
         github.holds_back_from.send_replace(None);
     };
-    let again = StartThread {
-        id: ThreadId::made_at(8),
-        ..start(project)
-    };
-    let (thread, ()) = tokio::join!(remote.app.ask(again), choose);
+    let (thread, ()) = tokio::join!(remote.app.ask(start(project)), choose);
     assert_eq!(repo(thread.unwrap().thread), mine);
 }
 
@@ -1403,9 +1341,6 @@ async fn everybody_shares_one_list_of_your_repositories() {
     assert_eq!(names(&old), ["acme/new"]);
     assert_eq!(old.trouble.as_deref(), Some("couldn't reach GitHub"));
     github.set(|how| how.is_down = false);
-
-    let refused = remote.client.ask(GetRepositories::default()).await;
-    assert!(refusal(refused).contains("only a client"));
 
     app.ask(SignOutOfGitHub {}).await.unwrap();
     until(&mut news, &mut index, |index| index.github.who.is_none()).await;

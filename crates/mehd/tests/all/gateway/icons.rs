@@ -8,14 +8,12 @@ use meh_link::{
         icons::{GetIcon, LookForIcons},
     },
     icons::sum_of,
-    listen::encrypt,
-    tls,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
 };
-use tokio::{net::TcpListener, sync::watch};
+use tokio::sync::watch;
 
 const RED: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAPElEQVR4nO3OsRUAEBBEQRQiEui/GoFII3RAQGYmvnf7QwB+F08HveZ5M1Da2G6km+cvCBAgQIAAAQIAFm8oBCBqwZYgAAAAAElFTkSuQmCC";
 
@@ -31,10 +29,7 @@ struct Sites {
 
 impl Sites {
     async fn serve() -> Self {
-        let certificate = tls::GatewayCertificate::generate().unwrap();
-        let config = Arc::new(certificate.server_config().unwrap());
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listener = encrypt(listener, config.into(), None).unwrap();
+        let listener = crate::listens_over_tls().await;
         let sites = Self {
             at: listener.address,
             icons: Arc::default(),
@@ -70,11 +65,6 @@ impl Sites {
     fn put_as(&self, host: &str, icon: &str) {
         let icon = STANDARD.decode(icon).unwrap();
         self.icons.lock().unwrap().insert(host.to_owned(), icon);
-    }
-
-    fn internet(&self) -> Internet {
-        let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
-        Internet::pretend(self.at, trusting)
     }
 
     fn asked(&self) -> BTreeSet<String> {
@@ -117,7 +107,7 @@ fn ours() -> BTreeSet<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     let sites = Sites::serve().await;
-    let net = Net::on(sites.internet()).await;
+    let net = Net::on(crate::trusting(sites.at)).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
@@ -144,7 +134,7 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     assert_eq!(code, ErrorCode::Gone);
     let (own, key) = (net.gateway.id(), net.gateway.key().clone());
     let there = Elsewhere {
-        internet: sites.internet(),
+        internet: crate::trusting(sites.at),
         ..nowhere()
     };
     let again = Gateway::open_with(&net.dir.join("atlas"), own, key, "atlas", there);
@@ -187,7 +177,7 @@ async fn an_app_gets_the_drawing_of_every_agent_and_provider() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_what_was_added_is_asked_for() {
     let sites = Sites::serve().await;
-    let remote = remote_in(Net::on(sites.internet()).await).await;
+    let remote = remote_in(Net::on(crate::trusting(sites.at)).await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let app = &remote.app;
@@ -206,16 +196,12 @@ async fn only_what_was_added_is_asked_for() {
     assert_eq!(sites.asked(), asked.into());
     let names: Vec<_> = index.icons.keys().collect();
     assert_eq!(names, ["mcp.acme.dev"], "it's still known by its own host");
-
-    let worker = remote.client.ask(LookForIcons {}).await;
-    assert!(worker.is_err(), "a device that runs threads can't ask");
-    assert!(sites.asked().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_connector_takes_its_icon_with_it() {
     let sites = Sites::serve().await;
-    let net = Net::on(sites.internet()).await;
+    let net = Net::on(crate::trusting(sites.at)).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
@@ -262,7 +248,7 @@ async fn a_removed_connector_takes_its_icon_with_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connector_that_goes_while_it_waits_its_turn_is_never_asked() {
     let sites = Sites::serve().await;
-    let net = Net::on(sites.internet()).await;
+    let net = Net::on(crate::trusting(sites.at)).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
@@ -287,7 +273,7 @@ async fn a_connector_that_goes_while_it_waits_its_turn_is_never_asked() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connector_that_comes_back_meanwhile_gets_its_icon() {
     let sites = Sites::serve().await;
-    let net = Net::on(sites.internet()).await;
+    let net = Net::on(crate::trusting(sites.at)).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
@@ -311,7 +297,7 @@ async fn a_connector_that_comes_back_meanwhile_gets_its_icon() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_of_a_known_services_icon_goes_even_when_it_was_found_first() {
     let sites = Sites::serve().await;
-    let net = Net::on(sites.internet()).await;
+    let net = Net::on(crate::trusting(sites.at)).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;

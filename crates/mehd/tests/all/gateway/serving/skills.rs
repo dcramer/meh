@@ -1,4 +1,5 @@
 use super::*;
+use crate::gateway::skills::{folder_in, instructions_of};
 use meh_link::{
     api::connector_skills::{Difference, SkillToReview},
     api::connectors::{ChangeConnector, RemoveConnector},
@@ -70,8 +71,7 @@ impl Service {
             "skills/list" => Some(json!({"skills": [entry(URI)]})),
             "skills/get" => Some(json!({"skill": entry(uri)})),
             "resources/read" => {
-                let instead = self.sends_instead.lock().unwrap().get(uri).cloned();
-                let text = instead.or_else(|| files.get(uri).cloned())?;
+                let text = files.get(uri)?;
                 Some(json!({"contents": [{"uri": uri, "text": text}]}))
             }
             _ => None,
@@ -249,16 +249,6 @@ fn turns(connector: ConnectorId, uri: &str, to: Option<String>) -> SetSkills {
         off: to.is_none().then(id).into_iter().collect(),
         yes: to.map(|sum| (id(), sum)).into_iter().collect(),
     }
-}
-
-fn folder_in(said: &str) -> PathBuf {
-    let parsed: Value = serde_json::from_str(said).unwrap();
-    parsed["dir"].as_str().unwrap().into()
-}
-
-fn instructions_of(said: &str) -> String {
-    let parsed: Value = serde_json::from_str(said).unwrap();
-    parsed["instructions"].as_str().unwrap().to_owned()
 }
 
 fn runs_in(folder: &Path) -> String {
@@ -469,12 +459,7 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     let waits = |its: &SourceSkill| its.is == SkillIsNow::Coming && its.held_up_by.is_some();
     let why = bench.becomes(local_device, waits).await.held_up_by.unwrap();
     assert_eq!(why, "no device that could use it is online");
-    bench.remote.link = tokio::spawn(mehd::link::stay_linked(
-        bench.remote.client.clone(),
-        bench.remote.local_device.clone(),
-        Default::default(),
-        |_| {},
-    ));
+    load::comes_back(&mut bench.remote);
     let has_come = |its: &SourceSkill| its.is == SkillIsNow::On && its.held_up_by.is_none();
     bench.becomes(local_device, has_come).await;
     let seen = bench.turns_on(local_device, &its.id).await;
@@ -524,7 +509,7 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
         "{said}"
     );
     let is_wanted = async || {
-        bench.remote.net.gateway.tick(ages::now_ms());
+        bench.remote.net.gateway.tick(now_ms());
         bench.wants().len()
     };
     meh_testing::until(is_wanted, |wanted| *wanted == 1).await;

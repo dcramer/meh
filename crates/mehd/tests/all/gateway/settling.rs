@@ -4,31 +4,13 @@ use mehd::worker::{Limits, NewThread};
 
 fn new(net: &Net, n: u64, text: &str, script: Option<&str>) -> NewThread {
     NewThread {
-        sandbox: None,
-        message: None,
-        is_chat: false,
-        is_folder: false,
         id: ThreadId::made_at(n),
-        title: None,
-        project: ProjectId::made_at(1),
-        profile: ProfileId::made_at(1),
-        choice: ModelChoice {
-            model: "m".into(),
-            effort: None,
-        },
         repo: net.repository(),
-        root: net.dir.join("trees"),
-        from: "main".into(),
-        parent: None,
-        sender: None,
-        content: vec![Block::text(text)],
-        device: None,
-        notes: Default::default(),
-        not_fetched: None,
         setup: Setup {
             script: script.map(str::to_owned),
             ..Setup::default()
         },
+        ..crate::new_thread(&net.dir, text)
     }
 }
 

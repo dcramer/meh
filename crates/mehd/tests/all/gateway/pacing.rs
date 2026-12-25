@@ -1,9 +1,9 @@
 use super::{
-    extensions::{TOY, package, pictured},
+    extensions::{of, pictured},
     *,
 };
 use meh_client::link::{Drawing, Frames, Link};
-use meh_link::api::{Frame, screen::FollowScreen};
+use meh_link::api::Frame;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -15,24 +15,7 @@ const AS_IT_GOES: Duration = Duration::from_secs(3);
 const MEASURED: Duration = Duration::from_secs(12);
 const DECODES: Duration = Duration::from_millis(3);
 
-fn of(thread: ThreadId, takes_video: bool) -> FollowScreen {
-    FollowScreen {
-        thread,
-        by: TOY.to_owned(),
-        id: "a".to_owned(),
-        takes_video,
-        takes_agent: false,
-        watch: None,
-    }
-}
-
 impl Remote {
-    async fn has_a_toy(&self) {
-        self.ready().await;
-        let toy = package(include_str!("toy.mjs"));
-        change(&self.app, [Asks::Extension(toy)]).await;
-    }
-
     async fn makes(&self, name: &str, (tool, how): (&str, Value)) -> ThreadId {
         let thread = self.start(name).await;
         self.serves(thread, true).await;

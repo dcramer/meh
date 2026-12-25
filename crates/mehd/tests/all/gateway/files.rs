@@ -1,6 +1,6 @@
 use super::{
     chats::was_made_yesterday,
-    once::{Office, Restarts, has_heard, said},
+    once::{Office, Restarts, has_heard, messages},
     *,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -220,7 +220,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
     });
     let why = sent.await.unwrap_err().words;
     assert!(why.contains("it isn't being sent any more"), "{why}");
-    assert_eq!(said(&office.remote.local_device, child).len(), 1);
+    assert_eq!(messages(&office.remote.local_device, child), 1);
     assert_eq!(count(&received(&office)), 0, "and nothing is left of it");
 
     let id = office.remote.worker;
@@ -261,7 +261,7 @@ async fn files_come_once_when_the_answer_is_lost() {
     let sent: serde_json::Value =
         serde_json::from_str(&soon(sending).await.unwrap().unwrap()).unwrap();
     assert_eq!(sent["sent"], true, "{sent}");
-    assert_eq!(said(&there, child).len(), 2);
+    assert_eq!(messages(&there, child), 2);
     assert_eq!(count(&received(&office).join(child.to_string())), 1);
 }
 

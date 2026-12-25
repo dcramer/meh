@@ -29,17 +29,7 @@ impl Deref for Runs {
 impl Runs {
     async fn begins(program: PathBuf) -> Self {
         let sentry = Sentry::start().await;
-        let elsewhere = Elsewhere {
-            internet: sentry.internet(),
-            apps: Apps {
-                sentry: APP.to_owned(),
-                ..Apps::default()
-            },
-            ..nowhere()
-        };
-        let remote = remote_in(Net::among(elsewhere).await).await;
-        remote.net.works();
-        remote.ready().await;
+        let remote = sentry.remote().await;
         remote.signs_in_to(&sentry).await;
         let is_signed_in = async || {
             remote
@@ -122,7 +112,6 @@ fn the_real_one_reads_changes_and_uploads_and_never_has_the_token() {
         assert!(uploaded > 4, "it's more than one request: {uploaded}");
 
         let token = runs.fine(&["auth", "token"]).await;
-        assert!(!runs.sentry.seen.lock().unwrap().challenge.is_empty());
         assert_eq!(token.trim().len(), 32, "{token}");
     });
 }

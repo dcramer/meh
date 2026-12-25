@@ -1,7 +1,10 @@
 mod elicitation;
 mod skills;
 
-use super::{Asks, CONNECTORS, Net, Remote, ages, change, mehs, remote_in, sets_key, until};
+use super::{
+    Asks, CONNECTORS, Net, Remote, change, files_with, load, mehs, now_ms, remote_in, sets_key,
+    until,
+};
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
@@ -45,7 +48,6 @@ struct Service {
     port: u16,
     heard: Arc<Mutex<Vec<Value>>>,
     skill: Arc<Mutex<BTreeMap<String, String>>>,
-    sends_instead: Arc<Mutex<BTreeMap<String, String>>>,
     is_down: Arc<AtomicBool>,
     has_a_sign_in: Arc<AtomicBool>,
     lets_everybody_in: Arc<AtomicBool>,
@@ -294,7 +296,7 @@ impl Bench {
     }
 }
 
-async fn asks(
+pub(super) async fn asks(
     local_device: &LocalDevice,
     thread: ThreadId,
     method: &str,
@@ -310,7 +312,7 @@ async fn asks(
     asked.await.map_err(|why| why.message)
 }
 
-fn call(name: &str) -> Value {
+pub(super) fn call(name: &str) -> Value {
     json!({"name": name, "arguments": {}})
 }
 
@@ -371,12 +373,8 @@ async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_serv
     let page = page.unwrap();
     assert_eq!(page.devices.len(), 0);
     assert_eq!(page.tools, ["find", "chart", "slow"]);
-    let written = std::process::Command::new("grep")
-        .args(["-rla", KEY])
-        .arg(bench.remote.net.dir.join("gpu-01"))
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&written.stdout), "");
+    let written = files_with(&bench.remote.net.dir.join("gpu-01"), KEY);
+    assert!(written.is_empty(), "{written:?}");
     assert!(
         bench
             .remote

@@ -87,23 +87,9 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     };
     let start = async |parent| {
         let start = StartThread {
-            id: ThreadId::made_at(1),
             on: Where::Anywhere,
-            project,
-            profile: remote.profile,
-            choice: ModelChoice {
-                model: "m".into(),
-                effort: None,
-            },
-            content: vec![Block::text("below")],
             parent,
-            sender: None,
-            title: None,
-            notes: Default::default(),
-            message: None,
-            may_wait: false,
-            habitat: None,
-            prompt_source: None,
+            ..remote.new_thread("below")
         };
         let start = Box::new(start);
         let from = Commits {

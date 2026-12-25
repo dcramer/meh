@@ -15,12 +15,12 @@ fn said_by(index: &Index, profile: ProfileId) -> Vec<DeviceId> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_says_which_models_it_has_and_the_gateway_looks_for_a_keys() {
-    let agents = install::Agents {
+    let agents = |version: &str| install::Agents {
         installed: [Harness::Codex].into(),
         versions: [(
             Harness::Codex,
             AgentVersion {
-                version: "0.200.0".into(),
+                version: version.into(),
                 ..Default::default()
             },
         )]
@@ -28,7 +28,7 @@ async fn a_device_says_which_models_it_has_and_the_gateway_looks_for_a_keys() {
         ..Default::default()
     };
     let mut remote = remote().await;
-    *remote.net.echoes.agents.lock().unwrap() = Some(agents);
+    *remote.net.echoes.agents.lock().unwrap() = Some(agents("0.200.0"));
     let (mut news, mut index) = remote.ready().await;
     let (worker, plan) = (remote.worker, remote.profile);
     until(&mut news, &mut index, |index| {
@@ -53,19 +53,7 @@ async fn a_device_says_which_models_it_has_and_the_gateway_looks_for_a_keys() {
     })
     .await;
     assert!(remote.local_device.without_current_models().is_empty());
-    let newer = install::Agents {
-        installed: [Harness::Codex].into(),
-        versions: [(
-            Harness::Codex,
-            AgentVersion {
-                version: "0.201.0".into(),
-                ..Default::default()
-            },
-        )]
-        .into(),
-        ..Default::default()
-    };
-    *remote.net.echoes.agents.lock().unwrap() = Some(newer);
+    *remote.net.echoes.agents.lock().unwrap() = Some(agents("0.201.0"));
     let lacking = async || remote.local_device.without_current_models();
     meh_testing::until(lacking, |lacking| *lacking == [plan].into()).await;
     remote.net.works();
@@ -160,20 +148,8 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         effort: None,
     };
     let start = StartThread {
-        id: ThreadId::made_at(1),
-        on: Where::Computer { id: remote.worker },
-        project: remote.project,
-        profile: remote.profile,
         choice: choice.clone(),
-        content: vec![Block::text("Hello")],
-        parent: None,
-        sender: None,
-        title: None,
-        notes: Default::default(),
-        message: None,
-        may_wait: false,
-        habitat: None,
-        prompt_source: None,
+        ..remote.new_thread("Hello")
     };
     let refused = remote.app.ask(start).await;
     let is_no_model = |refused: ClientError| match refused {
@@ -221,20 +197,8 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         effort: None,
     };
     let start = StartThread {
-        id: ThreadId::made_at(2),
-        on: Where::Computer { id: remote.worker },
-        project: remote.project,
-        profile: remote.profile,
         choice: default.clone(),
-        content: vec![Block::text("Default")],
-        parent: None,
-        sender: None,
-        title: None,
-        notes: Default::default(),
-        message: None,
-        may_wait: false,
-        habitat: None,
-        prompt_source: None,
+        ..remote.new_thread("Default")
     };
     let started = remote.app.ask(start).await.unwrap().thread;
     until(&mut news, &mut index, |index| {

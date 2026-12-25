@@ -49,10 +49,7 @@ impl Remote {
 
     pub(super) fn comes_back(&self) -> LocalDevice {
         let local_device = self.net.local_device(self.worker, "gpu-01");
-        let (client, linked) = (self.client.clone(), local_device.clone());
-        tokio::spawn(
-            async move { link::stay_linked(client, linked, Default::default(), |_| {}).await },
-        );
+        link_to(&self.client, &local_device);
         local_device
     }
 

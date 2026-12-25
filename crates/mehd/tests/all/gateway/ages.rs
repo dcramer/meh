@@ -7,16 +7,10 @@ use meh_link::{
     release::Version,
     trust_alert::TrustAlert,
 };
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const MINUTE: u64 = 60 * 1000;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
-
-pub(super) fn now_ms() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    since.as_millis() as u64
-}
 
 struct Old {
     group: Handed,

@@ -38,6 +38,17 @@ pub(super) fn package(server: &str) -> Package {
     }
 }
 
+pub(super) fn of(thread: ThreadId, takes_video: bool) -> FollowScreen {
+    FollowScreen {
+        thread,
+        by: TOY.to_owned(),
+        id: "a".to_owned(),
+        takes_video,
+        takes_agent: false,
+        watch: None,
+    }
+}
+
 fn is_removed() -> Asks {
     let extension = TOY.to_owned();
     Asks::Set(Change::RemoveExtension { extension })
@@ -56,6 +67,12 @@ fn turned(on: bool) -> Asks {
 }
 
 impl Remote {
+    pub(super) async fn has_a_toy(&self) {
+        self.ready().await;
+        let toy = package(include_str!("toy.mjs"));
+        change(&self.app, [Asks::Extension(toy)]).await;
+    }
+
     async fn tidies(&self) {
         let mut never_tried = mehd::local_device::RetryBackoff::default();
         self.local_device
@@ -84,15 +101,7 @@ impl Remote {
         thread: ThreadId,
         takes_video: bool,
     ) -> Option<Stream<Shows>> {
-        let asked = FollowScreen {
-            thread,
-            by: TOY.to_owned(),
-            id: "a".to_owned(),
-            takes_video,
-            takes_agent: false,
-            watch: None,
-        };
-        self.app.follow(asked).await.ok()
+        self.app.follow(of(thread, takes_video)).await.ok()
     }
 
     async fn sees_a_page(&self, thread: ThreadId) -> (Stream<Shows>, Frame) {
@@ -130,9 +139,7 @@ impl Remote {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     let remote = remote().await;
-    remote.ready().await;
-    let code = include_str!("toy.mjs");
-    change(&remote.app, [Asks::Extension(package(code))]).await;
+    remote.has_a_toy().await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     assert!(remote.follows(thread, false).await.is_none());
@@ -195,12 +202,8 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     assert_eq!((&*there.said, area.width), ("Nose", 30.));
 
     let asked = FollowScreen {
-        thread,
-        by: TOY.to_owned(),
-        id: "a".to_owned(),
-        takes_video: false,
         takes_agent: true,
-        watch: None,
+        ..of(thread, false)
     };
     let mut follows = remote.app.follow(asked).await.unwrap();
     pictured(&mut follows).await;
@@ -232,12 +235,7 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
 #[tokio::test(flavor = "multi_thread")]
 async fn who_takes_video_gets_it_from_a_whole_picture_on() {
     let remote = remote().await;
-    remote.ready().await;
-    change(
-        &remote.app,
-        [Asks::Extension(package(include_str!("toy.mjs")))],
-    )
-    .await;
+    remote.has_a_toy().await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let show = json!({"picture": "still", "title": "a", "video": true});
@@ -291,12 +289,7 @@ async fn who_looks_away_from_a_screen_finds_little_that_is_old() {
     const FRAME: usize = 64 * 1024;
     const MOST_OLD: usize = 1024 * 1024;
     let remote = remote().await;
-    remote.ready().await;
-    change(
-        &remote.app,
-        [Asks::Extension(package(include_str!("toy.mjs")))],
-    )
-    .await;
+    remote.has_a_toy().await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let film = async |frames: Value| {
@@ -337,9 +330,7 @@ fn is_running(process: &str) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_only_runs_for_a_thread_that_uses_it() {
     let remote = remote().await;
-    remote.ready().await;
-    let code = include_str!("toy.mjs");
-    change(&remote.app, [Asks::Extension(package(code))]).await;
+    remote.has_a_toy().await;
     let [asks, uses] = [remote.start("One").await, remote.start("Two").await];
     remote.serves(asks, true).await;
     let tools = async |thread| {
@@ -375,9 +366,7 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     let remote = remote().await;
-    remote.ready().await;
-    let code = include_str!("toy.mjs");
-    change(&remote.app, [Asks::Extension(package(code))]).await;
+    remote.has_a_toy().await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let given = async |about: Value| remote.calls(thread, "given", about).await;
@@ -443,7 +432,7 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
 }
 
 async fn panel_read(remote: &Remote, thread: ThreadId, panel: &str) -> Value {
-    let tools = Arc::new(Tools::new());
+    let tools = Tools::new();
     tools.connect(remote.local_device.clone());
     let (context, asked) = (CallContext::default(), json!({"panel": panel}));
     let read = tools.call(thread, context, "panel_read".to_owned(), asked);
@@ -502,12 +491,7 @@ export default extension({ panel: { render: () => ui.text("3 toys") } });"#;
 #[tokio::test(flavor = "multi_thread")]
 async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
     let remote = remote().await;
-    remote.ready().await;
-    change(
-        &remote.app,
-        [Asks::Extension(package(include_str!("toy.mjs")))],
-    )
-    .await;
+    remote.has_a_toy().await;
     let [thread, other] = [remote.start("One").await, remote.start("Two").await];
     remote.serves(thread, true).await;
     let titles = |open: &Open| {
@@ -562,12 +546,7 @@ async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used() {
     let remote = remote().await;
-    remote.ready().await;
-    change(
-        &remote.app,
-        [Asks::Extension(package(include_str!("toy.mjs")))],
-    )
-    .await;
+    remote.has_a_toy().await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let at = "http://localhost:3000/";
@@ -596,12 +575,7 @@ async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used()
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_sees_and_uses_what_an_agent_has_open() {
     let mut remote = remote().await;
-    remote.ready().await;
-    change(
-        &remote.app,
-        [Asks::Extension(package(include_str!("toy.mjs")))],
-    )
-    .await;
+    remote.has_a_toy().await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     remote.app = remote.net.join("phone", DeviceKind::Phone).await;
@@ -661,9 +635,8 @@ async fn what_an_agent_used_is_in_the_conversation_with_a_picture() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
     let remote = remote().await;
-    remote.ready().await;
+    remote.has_a_toy().await;
     let code = include_str!("toy.mjs");
-    change(&remote.app, [Asks::Extension(package(code))]).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let show = json!({"picture": "one", "title": "a"});
@@ -690,15 +663,6 @@ async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
 }
 
 impl Remote {
-    fn stays_linked(&mut self) {
-        self.link = tokio::spawn(link::stay_linked(
-            self.client.clone(),
-            self.local_device.clone(),
-            Default::default(),
-            |_| {},
-        ));
-    }
-
     async fn has_heard_all(&self) {
         let without_files = |mut state: State| {
             for kept in state.extensions.values_mut() {
@@ -786,14 +750,14 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
     change(&remote.app, [is_removed()]).await;
     change(&remote.app, [Asks::Extension(package("2"))]).await;
     assert_eq!(remote.noted(one), Some(json!(3)));
-    remote.stays_linked();
+    load::comes_back(&mut remote);
     remote.has_forgotten(&[one]).await;
 
     remote.notes(one, json!(4)).await;
     remote.link.abort();
     remote.is_offline().await;
     change(&remote.app, [remote.chooses("acme/web")]).await;
-    remote.stays_linked();
+    load::comes_back(&mut remote);
     remote.has_heard_all().await;
     assert_eq!(
         remote.noted(one),
@@ -1038,12 +1002,7 @@ async fn a_device_that_isnt_chosen_loses_its_tools_and_its_tag_until_it_is_again
 #[tokio::test(flavor = "multi_thread")]
 async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     let remote = remote().await;
-    remote.ready().await;
-    change(
-        &remote.app,
-        [Asks::Extension(package(include_str!("toy.mjs")))],
-    )
-    .await;
+    remote.has_a_toy().await;
     let mut data = vec![];
     for title in ["Archived", "Removed", "Never asks", "Finished"] {
         let thread = remote.start(title).await;
@@ -1093,9 +1052,7 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
 #[tokio::test]
 async fn what_an_extension_couldnt_clean_up_is_tried_again() {
     let remote = remote().await;
-    remote.ready().await;
-    let toy = package(include_str!("toy.mjs"));
-    change(&remote.app, [Asks::Extension(toy)]).await;
+    remote.has_a_toy().await;
     let thread = remote.start("Archived").await;
     remote.serves(thread, true).await;
     let show = json!({"picture": "one", "title": "a"});
@@ -1437,9 +1394,7 @@ async fn cleans_up_once(local_device: &LocalDevice) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_deletes_nothing_before_it_knows_which_extensions_there_are() {
     let remote = remote().await;
-    remote.ready().await;
-    let code = include_str!("toy.mjs");
-    change(&remote.app, [Asks::Extension(package(code))]).await;
+    remote.has_a_toy().await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let show = json!({"picture": "one", "title": "a"});

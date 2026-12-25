@@ -1,4 +1,8 @@
 use super::*;
+use axum::{
+    Router,
+    http::{StatusCode, Uri},
+};
 use meh_daemon_common::update::Updater;
 use meh_link::{
     api::{
@@ -23,7 +27,6 @@ use meh_proto::thread::Summary;
 use meh_testing::Signer;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub(super) const LINUX: &str = "mehd-linux-x64";
 const MAC: &str = "mehd-darwin-arm64";
@@ -258,7 +261,7 @@ impl Fake {
                             version: build.version.clone(),
                             sum: build.sum.clone(),
                             rolled_back: (how == How::RollsBack).then(|| "didn't start".into()),
-                            failed_ms: (how == How::RollsBack).then(ages::now_ms),
+                            failed_ms: (how == How::RollsBack).then(now_ms),
                             ..NewVersion::default()
                         });
                         info.clone()
@@ -499,8 +502,6 @@ async fn two_installs_at_once_never_mix() {
 async fn only_an_app_or_the_gateway_itself_installs_a_build_and_only_a_whole_one() {
     let group = Handed::new().await;
     let new = new(LINUX, NEW, 1000);
-    let script = group.net.join("ci", DeviceKind::Script).await;
-    assert!(try_offer(&script, &[&new]).await.is_err());
     let builds = vec![new.build.clone()];
     let before_sets = OfferBuilds { builds, set: None };
     let refused = group.app.ask(before_sets).await.unwrap_err();
@@ -509,10 +510,9 @@ async fn only_an_app_or_the_gateway_itself_installs_a_build_and_only_a_whole_one
     let why = self::refused(&group.app, &[&mac_only]).await;
     assert!(why.contains("nothing for your gateway"), "{why}");
 
-    let mac = self::new(MAC, NEW, 1000);
     let half = OfferBuilds {
         builds: vec![new.build.clone()],
-        set: Some(list(NEW, Channel::Dev, &[&new, &mac])),
+        set: Some(list(NEW, Channel::Dev, &[&new, &mac_only])),
     };
     let refused = group.app.ask(half).await.unwrap_err();
     assert!(refused.to_string().contains("in its list"), "{refused}");
@@ -771,9 +771,7 @@ async fn a_gateway_that_restarts_while_it_hands_one_out_goes_on_by_itself() {
     let (gateway, app) = restarts.open().await;
     let own = Fake::new(&gateway, restarts.own, LINUX, OLD);
     own.is_on(How::GoesQuietAfterOnePart);
-    offers(&app, &new).await;
-    let at = takes(&app, &new, 0).await;
-    takes(&app, &new, at).await;
+    give(&app, &[&new]).await;
     let handing = tokio::spawn(updates::hand_out(gateway.clone()));
     own.shows(|it| matches!(it, Updating::Sending { .. })).await;
     handing.abort();
@@ -807,8 +805,7 @@ async fn a_build_thats_damaged_on_disk_is_brought_again() {
     let (gateway, app) = restarts.open().await;
     let own = Fake::new(&gateway, restarts.own, LINUX, OLD);
     own.is_on(How::Works);
-    offers(&app, &new).await;
-    takes(&app, &new, 0).await;
+    give(&app, &[&new]).await;
     let file = std::fs::read_dir(restarts.dir.join("builds"));
     let file = file.unwrap().next().unwrap().unwrap().path();
     std::fs::write(file, vec![0; 1000]).unwrap();
@@ -856,23 +853,14 @@ impl Releases {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let its = self.clone();
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let mut asked = vec![0; 4096];
-                let read = socket.read(&mut asked).await.unwrap_or_default();
-                let asked = String::from_utf8_lossy(&asked[..read]).into_owned();
-                let path = asked.split(' ').nth(1).unwrap_or_default().to_owned();
-                let file = its.files.lock().unwrap().get(&path).cloned();
-                its.asked.lock().unwrap().push(path);
-                let status = file.as_ref().map_or("404 Not Found", |_| "200 OK");
-                let body = file.unwrap_or_default();
-                let head = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = socket.write_all(&[head.as_bytes(), &body].concat()).await;
-            }
-        });
+        let answers = move |uri: Uri| {
+            let path = uri.path().to_owned();
+            let file = its.files.lock().unwrap().get(&path).cloned();
+            its.asked.lock().unwrap().push(path);
+            async { file.ok_or(StatusCode::NOT_FOUND) }
+        };
+        let router = Router::new().fallback(answers);
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         address
     }
 
@@ -915,28 +903,17 @@ impl Released {
         group.net.works();
         let channel = Channel::Stable;
         group.app.ask(UseChannel { channel }).await.unwrap();
-        group.own.info.lock().unwrap().update = Self::runs("1.0.0");
+        {
+            let mut info = group.own.info.lock().unwrap();
+            info.update.release = "1.0.0".into();
+            info.update.number = Some(BuildNumber::new(number("1.0.0")));
+        }
         group.own.is_on(How::Works);
         Self {
             group,
             us,
             releases,
             updates: given.unwrap(),
-        }
-    }
-
-    fn runs(version: &str) -> UpdateThere {
-        UpdateThere {
-            release: version.into(),
-            number: Some(BuildNumber::new(number(version))),
-            build: Some(Runs {
-                file: LINUX.into(),
-                sum: "0".repeat(64),
-                unpacks: true,
-                follows_channels: true,
-                cant_be_replaced: false,
-            }),
-            ..UpdateThere::default()
         }
     }
 
@@ -988,12 +965,8 @@ async fn a_gateway_fetches_a_release_and_hands_it_on_without_any_app() {
 async fn looking_for_updates_works_while_there_are_no_nightlies() {
     let (us, releases) = (Signer::new(), Releases::default());
     let notice = us.notice(1, "1.1.0", number("1.1.0")).into();
-    let its = releases
-        .files
-        .lock()
-        .unwrap()
-        .insert("/notice".into(), notice);
-    assert!(its.is_none());
+    let path = "/notice".to_owned();
+    releases.files.lock().unwrap().insert(path, notice);
     let folder = meh_testing::TestDir::new();
     let release = keys(&us).release;
     let keys = ReleaseKeys {

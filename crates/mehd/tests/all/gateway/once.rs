@@ -76,18 +76,8 @@ impl Office {
             gateway.clone(),
             own.clone(),
         )));
-        let its = async || gateway.index().workers.get(&own.own()).cloned();
-        meh_testing::until(its, |its| its.as_ref().is_some_and(|its| its.online)).await;
-        finds_accounts(&remote.app, own.own()).await;
         let path = remote.net.dir.join("repo");
-        checks_out(&remote.app, own.own(), remote.project, &path).await;
-        let is_ready = |its: &Option<WorkerInfo>| {
-            its.as_ref().is_some_and(|its| {
-                its.projects.has.contains(&remote.project)
-                    && its.agents.profiles.contains(&remote.profile)
-            })
-        };
-        meh_testing::until(its, is_ready).await;
+        remote.has_a_checkout(own.own(), &path).await;
         let start = StartThread {
             on: Where::Computer { id: own.own() },
             ..remote.new_thread("Parent")
@@ -119,13 +109,8 @@ impl Office {
     }
 
     pub fn uses(&self, tool: &'static str, with: Value) -> JoinHandle<Result<String, String>> {
-        let tools = Tools::new();
-        tools.connect(self.own.clone());
-        let parent = self.parent;
-        tokio::spawn(async move {
-            let answer = tools.run(parent, tool, with).await;
-            answer.map_err(|error| error.to_string())
-        })
+        let (own, parent) = (self.own.clone(), self.parent);
+        tokio::spawn(async move { mehs(&own, parent, tool, with).await })
     }
 
     pub async fn restarts(&mut self, what: Restarts) -> LocalDevice {
@@ -155,20 +140,17 @@ impl Office {
     }
 }
 
-pub fn said(local_device: &LocalDevice, thread: ThreadId) -> Vec<String> {
+pub fn messages(local_device: &LocalDevice, thread: ThreadId) -> usize {
     let all = local_device
         .worker()
         .after(thread, 0, 1000)
         .unwrap_or_default();
-    let said = all.into_iter().filter_map(|event| match event.kind {
-        EventKind::UserMessage { content, .. } => Some(format!("{content:?}")),
-        _ => None,
-    });
-    said.collect()
+    let is_message = |event: &&Event| matches!(event.kind, EventKind::UserMessage { .. });
+    all.iter().filter(is_message).count()
 }
 
 pub async fn has_heard(local_device: &LocalDevice, thread: ThreadId, times: usize) {
-    let heard = async || said(local_device, thread).len();
+    let heard = async || messages(local_device, thread);
     meh_testing::until(heard, |heard| *heard == times).await;
 }
 
@@ -195,7 +177,7 @@ async fn a_subthread_starts_once_whoever_restarts_before_its_answer() {
             serde_json::from_str(&soon(starting).await.unwrap().unwrap()).unwrap();
         assert_eq!(answer["auto_wake"], true, "{restarts:?}: {answer}");
         assert_eq!(there.worker().all().unwrap().len(), 1, "{restarts:?}");
-        assert_eq!(said(&there, child).len(), 1, "{restarts:?}");
+        assert_eq!(messages(&there, child), 1, "{restarts:?}");
     }
 }
 
@@ -219,7 +201,7 @@ async fn an_agents_message_is_heard_once_whoever_restarts_before_its_answer() {
         let answer: serde_json::Value =
             serde_json::from_str(&soon(sending).await.unwrap().unwrap()).unwrap();
         assert_eq!(answer["sent"], true, "{restarts:?}: {answer}");
-        assert_eq!(said(&there, child).len(), 2, "{restarts:?}");
+        assert_eq!(messages(&there, child), 2, "{restarts:?}");
     }
 }
 
@@ -231,10 +213,7 @@ async fn a_replayed_tool_call_starts_and_sends_once_after_the_sender_restarts_be
     let start_id = ThreadId::made_at(crate::place::now_ms()).to_string();
     let start_ctx = mehd::runner::CallContext {
         call_id: Some(start_id.clone()),
-        run_id: None,
-        after_seq: 0,
-        replayed: false,
-        after_attach: false,
+        ..Default::default()
     };
     let tools = Tools::new();
     tools.connect(office.own.clone());
@@ -295,7 +274,7 @@ async fn a_replayed_tool_call_starts_and_sends_once_after_the_sender_restarts_be
     .unwrap();
     assert_eq!(replay_start_body["auto_wake"], true, "{replay_start}");
     assert_eq!(there.worker().all().unwrap().len(), 1);
-    assert_eq!(said(&there, child).len(), 1);
+    assert_eq!(messages(&there, child), 1);
     assert_eq!(
         office
             .own
@@ -309,10 +288,7 @@ async fn a_replayed_tool_call_starts_and_sends_once_after_the_sender_restarts_be
     let send_id = MessageId::made_at(crate::place::now_ms()).to_string();
     let send_ctx = mehd::runner::CallContext {
         call_id: Some(send_id.clone()),
-        run_id: None,
-        after_seq: 0,
-        replayed: false,
-        after_attach: false,
+        ..Default::default()
     };
     let first_send = tokio::spawn({
         let tools = tools.clone();
@@ -360,7 +336,7 @@ async fn a_replayed_tool_call_starts_and_sends_once_after_the_sender_restarts_be
     )
     .unwrap();
     assert_eq!(replay_send_body["sent"], true, "{replay_send}");
-    assert_eq!(said(&there, child).len(), 2);
+    assert_eq!(messages(&there, child), 2);
     assert_eq!(
         office
             .own
