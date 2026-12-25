@@ -157,7 +157,6 @@ pub struct StartedSession {
 pub struct AttachedSession {
     pub run_id: RunId,
     pub runner_id: String,
-    pub thread: ThreadId,
     pub harness: Harness,
     pub session: Box<dyn Session>,
     pub session_id: String,
@@ -176,7 +175,6 @@ pub struct AttachedSession {
 
 pub struct AttachedScript {
     pub script_id: ScriptId,
-    pub thread: ThreadId,
     pub kind: ScriptKind,
     pub script: String,
     pub running: RunningScript,

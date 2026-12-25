@@ -131,6 +131,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_letter_or_digit_at_the_end_gets_a_period() {
+        for (text, expected) in [
+            ("sign in again", "Sign in again."),
+            ("it answered 503", "It answered 503."),
+            ("it stopped (exit status: 1)", "It stopped (exit status: 1)"),
+            (r#"500 {"type":"error"}"#, r#"500 {"type":"error"}"#),
+            ("trying again...", "Trying again..."),
+            ("", ""),
+        ] {
+            assert_eq!(whole_sentence(text), expected);
+        }
+    }
+
     const DAY: u64 = 24 * 60 * 60_000;
 
     #[test]

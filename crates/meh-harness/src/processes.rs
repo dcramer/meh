@@ -51,10 +51,6 @@ pub async fn remember_whose_is_what() {
     let _ = meh_telemetry::blocking(mac::remember_whose_is_what).await;
 }
 
-pub fn stop(thread: ThreadId) {
-    stop_all(&[thread]);
-}
-
 pub fn stop_all(threads: &[ThreadId]) {
     stop_within(GRACE, || find(of(threads)));
 }
@@ -422,10 +418,6 @@ fn marked(variable: &str) -> Option<ThreadId> {
     variable.strip_prefix(MARK)?.strip_prefix('=')?.parse().ok()
 }
 
-pub async fn stop_soon(thread: ThreadId) {
-    let _ = meh_telemetry::blocking(move || stop(thread)).await;
-}
-
 #[cfg(target_os = "linux")]
 type Pid = String;
 
@@ -703,7 +695,7 @@ mod tests {
         assert_eq!(under(&[top.id(), top.id()]), found);
         top.kill().unwrap();
         top.wait().unwrap();
-        stop(thread);
+        stop_all(&[thread]);
     }
 
     #[test]
@@ -831,7 +823,7 @@ mod tests {
         reaper.join().unwrap().unwrap();
         let left = std::fs::read_to_string(left).unwrap();
         assert_eq!(find(of(&[thread])), [left.trim()]);
-        stop(thread);
+        stop_all(&[thread]);
     }
 
     #[tokio::test]
@@ -888,7 +880,7 @@ mod tests {
         assert_eq!(served.len(), 1);
         assert_eq!(left, [agent.id().to_string(), served[0].clone()].into());
         let reaper = std::thread::spawn(move || agent.wait());
-        stop(thread);
+        stop_all(&[thread]);
         reaper.join().unwrap().unwrap();
     }
 

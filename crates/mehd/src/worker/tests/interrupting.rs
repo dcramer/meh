@@ -363,7 +363,6 @@ impl Bench {
         let session = AttachedSession {
             run_id: run_id.clone(),
             runner_id: "runner".into(),
-            thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
                 run_id,

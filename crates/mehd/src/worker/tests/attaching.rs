@@ -144,7 +144,6 @@ async fn attach_claims_slot_reconciles_and_delivers_already_answered_native_ques
         AttachedSession {
             run_id: run_id.clone(),
             runner_id: "runner-1".into(),
-            thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
                 run_id,
@@ -216,7 +215,6 @@ async fn one_that_was_told_and_hasnt_begun_keeps_its_place_across_a_restart() {
         let session = AttachedSession {
             run_id: script.run_id.clone(),
             runner_id: "runner-1".into(),
-            thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
                 run_id: script.run_id.clone(),
@@ -307,7 +305,6 @@ fn attaches_again(bench: &mut Bench, thread: ThreadId, is_as: impl FnOnce(&mut A
         AttachedSession {
             run_id: script.run_id.clone(),
             runner_id: "runner-1".into(),
-            thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
                 run_id: script.run_id.clone(),
@@ -535,7 +532,6 @@ async fn attach_keeps_cleanup_script_running_and_adopts_clean() {
         thread,
         AttachedScript {
             script_id: "clean-1".to_owned(),
-            thread,
             kind: ScriptKind::Cleanup,
             script: "true".to_owned(),
             running,
@@ -645,7 +641,6 @@ async fn attach_ends_sessions_whose_threads_are_gone() {
         AttachedSession {
             run_id: "orphan-run".to_owned(),
             runner_id: "runner-old".to_owned(),
-            thread: gone,
             harness: Harness::ClaudeCode,
             session: Box::new(OrphanSession {
                 ended: ended.clone(),

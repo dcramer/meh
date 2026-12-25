@@ -95,8 +95,7 @@ impl Going {
 
     fn back(&mut self) -> Option<ItemChange> {
         let ids = std::mem::take(&mut self.back);
-        let is_doubtful = false;
-        (!ids.is_empty()).then_some(ItemChange::TheseComeBack { ids, is_doubtful })
+        (!ids.is_empty()).then_some(ItemChange::TheseComeBack(ids))
     }
 
     pub(super) fn carries_on(&self) -> bool {

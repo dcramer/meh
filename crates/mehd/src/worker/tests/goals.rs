@@ -616,7 +616,6 @@ async fn stuck_after_a_restart(did_something: bool) -> Option<StuckBy> {
         AttachedSession {
             run_id: run_id.clone(),
             runner_id: "runner-1".into(),
-            thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
                 run_id,

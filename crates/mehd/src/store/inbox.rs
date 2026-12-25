@@ -162,10 +162,7 @@ pub enum ItemChange {
         handover: String,
         is_doubtful: bool,
     },
-    TheseComeBack {
-        ids: Vec<String>,
-        is_doubtful: bool,
-    },
+    TheseComeBack(Vec<String>),
     Refuse(String),
     TakeBack(MessageId),
 }
@@ -559,14 +556,12 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
             )?;
             withdraw_what_was_of_a_goal(db, &own)?;
         }
-        ItemChange::TheseComeBack { ids, is_doubtful } => {
-            for id in ids {
-                db.execute(
-                    "UPDATE inbox SET state = 'waiting', handover = NULL, doubtful = doubtful OR ?3
-                     WHERE thread = ?1 AND id = ?2 AND state = 'handed'",
-                    params![own, id, is_doubtful],
-                )?;
-            }
+        ItemChange::TheseComeBack(ids) => {
+            each(
+                ids,
+                "UPDATE inbox SET state = 'waiting', handover = NULL
+                 WHERE thread = ?1 AND id = ?2 AND state = 'handed'",
+            )?;
             withdraw_what_was_of_a_goal(db, &own)?;
         }
         ItemChange::Refuse(id) => {

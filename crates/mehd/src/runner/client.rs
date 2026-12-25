@@ -494,7 +494,6 @@ impl Runners {
                 let attached_session = AttachedSession {
                     run_id: session.run_id,
                     runner_id: runner.id.clone(),
-                    thread: session.thread,
                     harness: session.harness,
                     session: Box::new(remote),
                     session_id: session.session_id,
@@ -555,7 +554,6 @@ impl Runners {
                     script.thread,
                     AttachedScript {
                         script_id: script.script_id,
-                        thread: script.thread,
                         kind: script.kind,
                         script: script.script,
                         running,

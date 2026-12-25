@@ -101,7 +101,7 @@ pub async fn run_script(
         }
         Ok(Err(error)) => return Err(error.to_string()),
         Err(_) => {
-            processes::stop_soon(thread).await;
+            stop_processes(&[thread], None).await;
             let minutes = limit.as_secs() / 60;
             let why = format!("It wasn't done after {minutes} minutes, so meh stopped it.");
             (why, true)

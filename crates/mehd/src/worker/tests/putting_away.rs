@@ -120,7 +120,6 @@ async fn an_archived_thread_stays_until_its_agent_has_stopped() {
         let session = AttachedSession {
             run_id: run_id.clone(),
             runner_id: "runner-1".into(),
-            thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
                 run_id,
