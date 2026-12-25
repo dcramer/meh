@@ -918,6 +918,7 @@ createInterface({ input: process.stdin })
       }
     }
     if (method === "tools/call") calls.set(id, params);
+    if (method === "notifications/cancelled" && calls.delete(params.requestId)) lastUsed = lastCalled = Date.now();
     tools.stdin.write(`${line}\n`);
   })
   .on("close", end);

@@ -45,8 +45,7 @@ host.attachShadow({ mode: "open" }).innerHTML = "<button>In the shadows</button>
 </script>`;
 const OTHER = `<!doctype html><body style="margin: 0"><button>Elsewhere</button>`;
 
-const pretendTools = (endpoint) => {
-  const ask = async (path, method) => (await fetch(`${endpoint}/json/${path}`, { method })).text();
+const from = (endpoint) => {
   const sends = async (id, method, params) => {
     const socket = new WebSocket(`${endpoint.replace("http", "ws")}/devtools/page/${id}`);
     await new Promise((done) => (socket.onopen = done));
@@ -55,12 +54,21 @@ const pretendTools = (endpoint) => {
     await answered;
     socket.close();
   };
+  const touch = async ({ id, y }) => {
+    const at = { x: 30, y, button: "left", clickCount: 1 };
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await sends(id, "Input.dispatchMouseEvent", { type, ...at });
+    return "touched";
+  };
+  return { sends, touch };
+};
+
+const pretendTools = (endpoint) => {
+  const ask = async (path, method) => (await fetch(`${endpoint}/json/${path}`, { method })).text();
+  const { sends, touch } = from(endpoint);
   const does = {
-    touch: async ({ id, y }) => {
-      const at = { x: 30, y, button: "left", clickCount: 1 };
-      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await sends(id, "Input.dispatchMouseEvent", { type, ...at });
-      return "touched";
-    },
+    touch,
+    never: () => new Promise(() => {}),
+    endpoint: () => endpoint,
     fill: async ({ id }) => {
       const expression = `document.querySelector("textarea").dispatchEvent(new Event("input", { bubbles: true }))`;
       await sends(id, "Runtime.evaluate", { expression });
@@ -76,7 +84,8 @@ const pretendTools = (endpoint) => {
     poem: () => "one line\u2028another",
   };
   createInterface({ input: process.stdin }).on("line", async (line) => {
-    const { id, params } = JSON.parse(line);
+    const { id, method, params } = JSON.parse(line);
+    if (method !== "tools/call") return;
     const text = await does[params.name](params.arguments);
     process.stdout.write(`${JSON.stringify({ id, result: { content: [{ text }] } })}\n`);
   });
@@ -295,6 +304,18 @@ const tests = ({ name, path }) => {
     assert.deepEqual(await until(agent, (it) => it?.clicks === 2), { x: 30, y: 170, clicks: 2 });
     await call("fill", { id: page });
     assert.deepEqual(await until(agent, (it) => it.y === 135), { x: 40, y: 135, clicks: 2 });
+  });
+
+  test("a call that was given up on isn't the agent at work", async () => {
+    const page = await open("points");
+    call("never");
+    const endpoint = await call("endpoint");
+    server.stdin.write(`${JSON.stringify({ method: "notifications/cancelled", params: { requestId: last - 1 } })}\n`);
+    await call("list");
+    await new Promise((done) => setTimeout(done, 400));
+    await from(endpoint).touch({ id: page, y: 55 });
+    await titled(page, "pressed");
+    assert.equal(onScreen().find(({ id }) => id === page).agent, undefined);
   });
 
   test("pointing never tells what's typed, and says so when nothing is there", async () => {
