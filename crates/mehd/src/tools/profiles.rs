@@ -22,19 +22,18 @@ const LONGEST: Duration = Duration::from_secs(60);
 
 async fn usable(
     desk: &Desk,
-    thread: ThreadId,
+    project: ProjectId,
     only: Option<ProfileId>,
 ) -> problem::Result<Vec<UsableProfile>> {
-    let project = desk.worker().project(thread).map_err(say)?;
     let asked = desk.ask(ask::Profiles { project, only });
     let answer = tokio::time::timeout(LONGEST, asked).await;
     let answer = answer.map_err(|_| Problem::timed_out("the gateway took too long to answer"))?;
     Ok(answer?.into_known())
 }
 
-pub async fn list(desk: &Desk, thread: ThreadId) -> Answer {
+pub async fn list(desk: &Desk, thread: ThreadId, project: ProjectId) -> Answer {
     let own = desk.worker().summary(thread).map_err(say)?.profile;
-    let all = usable(desk, thread, None).await?;
+    let all = usable(desk, project, None).await?;
     let now = now_ms();
     Ok(or_none(
         all.iter().map(|its| described(its, own, now)).collect(),
@@ -43,11 +42,11 @@ pub async fn list(desk: &Desk, thread: ThreadId) -> Answer {
 
 pub async fn usual_choice(
     desk: &Desk,
-    thread: ThreadId,
+    project: ProjectId,
     profile: ProfileId,
     effort: Option<String>,
 ) -> problem::Result<ModelChoice> {
-    let found = usable(desk, thread, Some(profile)).await?.pop();
+    let found = usable(desk, project, Some(profile)).await?.pop();
     let found = found.ok_or_else(|| {
         Problem::from("that profile isn't signed in on any device that can run this project")
             .hint("profile_list, to see the ones that are")

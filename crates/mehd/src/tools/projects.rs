@@ -57,7 +57,7 @@ pub async fn list(desk: &Desk, thread: ThreadId) -> Answer {
     let elsewhere = all.iter();
     let elsewhere = elsewhere.map(|its| {
         format!(
-            "{}, not on this device, so no thread can be offered there",
+            "{}, not on this device: only thread_start can start one there, with on",
             line(its, own)
         )
     });

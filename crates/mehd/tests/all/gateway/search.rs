@@ -277,3 +277,156 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
         "never which device has it: {away}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_starts_threads_in_another_project_of_its_group() {
+    let mut two = two().await;
+    let web = ProjectId::made_at(2);
+    let name = "web".to_owned();
+    change(&two.remote.app, [Asks::Project { id: web, name }]).await;
+    let (far, near) = (two.remote.worker, two.own.own());
+    let checkout = two.remote.net.dir.repository("web");
+    std::fs::write(checkout.join("only-in-web"), "yes").unwrap();
+    git(
+        &checkout,
+        "add only-in-web && git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false commit -qm web",
+    );
+    for device in [near, far] {
+        checks_out(&two.remote.app, device, web, &checkout).await;
+        let has_it = |index: &Index| index.workers[&device].projects.has.contains(&web);
+        until(&mut two.news, &mut two.index, has_it).await;
+    }
+    let post = |desk: &Desk| tokio::spawn(desk.clone().post());
+    post(&two.remote.desk);
+    let its_post = post(&two.own);
+    let parent = two.start(near, "Parent").await;
+    let tools = Tools::new();
+    tools.connect(two.own.clone());
+    let use_tool = |name: &'static str, arguments: Value| {
+        let tools = tools.clone();
+        async move { soon(tools.run(parent, name, arguments)).await }
+    };
+    let folder = two.own.worker().habitat(parent).unwrap().runs_in();
+    std::fs::write(folder.join("notes"), "for web").unwrap();
+    let told = async || {
+        let events = two.own.worker().after(parent, 0, 1000).unwrap();
+        let ends = events.into_iter().filter_map(|event| match event.kind {
+            EventKind::SubthreadFinished { title, .. } => Some(title),
+            _ => None,
+        });
+        ends.collect::<Vec<_>>()
+    };
+
+    let place = "It's in the project web, so its branch and files aren't in your folder.";
+    let said = async || two.own.worker().last_message(parent).unwrap();
+    tokio::spawn(two.own.clone().bring_facts_to_threads());
+
+    for (title, on, desk) in [
+        ("Beside", "this", &two.own),
+        ("Far", "gpu-01", &two.remote.desk),
+    ] {
+        let mut asked = json!({
+            "prompt": "Add the page", "title": title, "project": "web", "files": ["notes"],
+        });
+        if on != "this" {
+            asked["on"] = json!(on);
+        }
+        let started = use_tool("thread_start", asked).await.unwrap();
+        let start = format!("Started \"{title}\" in the project web");
+        assert!(started.starts_with(&start), "{started}");
+        let all = desk.worker().all().unwrap();
+        let its = all.iter().find(|(_, (_, its))| its.title == title);
+        let (&child, (project, its)) = its.unwrap();
+        assert_eq!((*project, its.parent), (web, Some(parent)));
+        let runs_in = desk.worker().habitat(child).unwrap().runs_in();
+        assert!(runs_in.join("only-in-web").exists(), "web's own branch");
+        let first = desk.worker().after(child, 0, 1000).unwrap();
+        let first = format!("{first:?}");
+        assert!(first.contains("notes"), "it gets the file: {first}");
+
+        meh_testing::until(told, |told| told.iter().any(|its| its == title)).await;
+        let name = started.split_once(" as ").unwrap().1;
+        let name = name.split_once(". ").unwrap().0;
+        let listed = use_tool("thread_list", json!({})).await.unwrap();
+        let line = format!("{name} \"{title}\": finished, in the project web");
+        assert!(listed.contains(&line), "{listed}");
+        let sent = json!({"thread": name, "message": "Again"});
+        assert_eq!(use_tool("thread_send", sent).await.unwrap(), "Sent.");
+        settled(desk.worker()).await;
+        if on == "this" {
+            two.remote.send(parent, "So far").await.unwrap();
+            let has_heard =
+                |said: &Option<String>| said.as_ref().is_some_and(|said| said.contains("So far"));
+            meh_testing::until(said, has_heard).await;
+            settled(two.own.worker()).await;
+            assert!(two.own.worker().hold_turns());
+            let sent = json!({"thread": name, "message": "Which page is it?"});
+            use_tool("thread_send", sent).await.unwrap();
+            let waits = use_tool("wait", json!({"on": [name]})).await.unwrap();
+            assert!(waits.contains("Waiting for"), "{waits}");
+            its_post.abort();
+            two.own.worker().let_turns();
+            let is_at_rest = async || {
+                let its = two.own.worker().after(child, 0, 1000).unwrap();
+                let ends = |event: &&Event| matches!(event.kind, EventKind::TurnFinished { .. });
+                its.iter().filter(ends).count()
+            };
+            meh_testing::until(is_at_rest, |ends| *ends == 3).await;
+            settled(two.own.worker()).await;
+            let waits = two.own.worker().summary(parent).unwrap().waits;
+            assert_eq!(waits.len(), 1, "it goes on until the news is there");
+            post(&two.own);
+            let has_all = |said: &Option<String>| {
+                let its = ["Your subthread \"Beside\" finished: ", place];
+                said.as_ref()
+                    .is_some_and(|said| its.iter().all(|it| said.contains(it)))
+            };
+            meh_testing::until(said, has_all).await;
+        }
+        let stopped = use_tool("thread_stop", json!({"thread": name})).await;
+        assert_eq!(stopped.unwrap_err().text, "nothing is running");
+    }
+    let called = |desk: &Desk, title: &str| {
+        let all = desk.worker().all().unwrap().into_iter();
+        let mut its = all.filter(|(_, (_, its))| its.title == title);
+        its.next().unwrap().0
+    };
+    let run_on = async |desk: &Desk, thread: ThreadId, asked: Value| {
+        let tools = Tools::new();
+        tools.connect(desk.clone());
+        soon(tools.run(thread, "thread_start", asked)).await
+    };
+    let own_name = two.index.state.devices[&near].name.clone();
+    let asked = json!({"prompt": "Check it", "title": "Lowest", "on": own_name});
+    let far_child = called(&two.remote.desk, "Far");
+    run_on(&two.remote.desk, far_child, asked).await.unwrap();
+    let listed = async || use_tool("thread_list", json!({})).await.unwrap();
+    meh_testing::until(listed, |listed| listed.contains("\"Lowest\"")).await;
+    let asked = json!({"prompt": "Check it", "project": "api"});
+    let refused = run_on(&two.own, called(&two.own, "Lowest"), asked).await;
+    let refused = refused.unwrap_err().text;
+    assert!(refused.contains("nested too deep"), "{refused}");
+
+    two.remote.send(parent, "Go on").await.unwrap();
+    let was_told = |said: &Option<String>| said.as_ref().is_some_and(|it| it.contains("Go on"));
+    let said = meh_testing::until(said, was_told).await.unwrap();
+    assert!(said.contains(place), "{said}");
+
+    let group = Some("Work".to_owned());
+    let of = Grouped::Project(web);
+    change(&two.remote.app, [Asks::Set(Change::Group { of, group })]).await;
+    let own = two.own.clone();
+    let has_moved = async || own.state().projects[&web].group.is_some();
+    meh_testing::until(has_moved, |has_moved| *has_moved).await;
+    let beside = called(&two.own, "Beside");
+    settled(two.own.worker()).await;
+    let heard = told().await;
+    two.remote.send(beside, "Once more").await.unwrap();
+    let is_unread = async || two.own.worker().summary(beside).unwrap().unread.is_some();
+    meh_testing::until(is_unread, |is_unread| *is_unread).await;
+    assert_eq!(told().await, heard, "only the person hears of it now");
+    assert_eq!(use_tool("thread_list", json!({})).await.unwrap(), "None.");
+    let refused = json!({"prompt": "Add the page", "project": "web"});
+    let refused = use_tool("thread_start", refused).await.unwrap_err();
+    assert_eq!(refused.text, "no project here is called web");
+}

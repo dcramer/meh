@@ -583,7 +583,7 @@ pub fn pick_in(
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, NotPlaced> {
-    choose(index, project, profile, model, on, |_| false)
+    choose(index, project.into(), profile, model, on, |_| false)
 }
 
 pub fn pick_or_wait_for_a_sign_in(
@@ -598,13 +598,13 @@ pub fn pick_or_wait_for_a_sign_in(
 
 pub fn pick_in_or_wait_for_a_sign_in(
     index: &Index,
-    project: (ProjectId, Wanted),
+    placing: impl Into<Placing>,
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, NotPlaced> {
     let could = |id| could_sign_in(index, id, profile);
-    choose(index, project, profile, model, on, could)
+    choose(index, placing.into(), profile, model, on, could)
 }
 
 pub fn surely_lives_in(index: &Index, project: ProjectId, on: &Where) -> HabitatKind {
@@ -681,6 +681,23 @@ fn lacks_model(index: &Index, profile: ProfileId, model: &str, place: &str) -> N
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Placing {
+    pub project: ProjectId,
+    pub habitat: Wanted,
+    pub is_below_another_project: bool,
+}
+
+impl From<(ProjectId, Wanted)> for Placing {
+    fn from((project, habitat): (ProjectId, Wanted)) -> Self {
+        Self {
+            project,
+            habitat,
+            is_below_another_project: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Counts {
     WhatIs,
@@ -689,13 +706,13 @@ enum Counts {
 
 fn choose(
     index: &Index,
-    project: (ProjectId, Wanted),
+    placing: Placing,
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
     may_wait: impl Fn(DeviceId) -> bool,
 ) -> Result<DeviceId, NotPlaced> {
-    let among = |counts| choose_among(index, project, profile, model, on, (&may_wait, counts));
+    let among = |counts| choose_among(index, placing, profile, model, on, (&may_wait, counts));
     let refused = match among(Counts::WhatIs) {
         Err(why) if !why.may_be_later() => why,
         picked => return picked,
@@ -712,12 +729,17 @@ fn choose(
 
 fn choose_among(
     index: &Index,
-    (project, wanted): (ProjectId, Wanted),
+    placing: Placing,
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
     (may_wait, counts): (&dyn Fn(DeviceId) -> bool, Counts),
 ) -> Result<DeviceId, NotPlaced> {
+    let Placing {
+        project,
+        habitat: wanted,
+        is_below_another_project,
+    } = placing;
     let shared = index.state.profile(profile).map_err(str::to_owned)?;
     if let Some(why) = why_off(index, None, profile) {
         return Err(why.into());
@@ -755,6 +777,18 @@ fn choose_among(
             )
         };
         return Err(why.into());
+    }
+    if is_below_another_project {
+        let first = left[0];
+        left.retain(|id| index.workers[id].threads.starts_in_others);
+        if left.is_empty() {
+            let who = match one {
+                true => name(first),
+                false => kind_of(on, "Every"),
+            };
+            let why = "has to update before a thread of another project can start one there";
+            return Err(format!("{who} {why}").into());
+        }
     }
     let could_be_in_one = |id| {
         habitat::suits_agent(&index.state, kind(id), shared.harness, &shared.account)?;
@@ -941,6 +975,10 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
 pub fn shares_a_group(state: &State, own: ProjectId, other: ProjectId) -> bool {
     let both = state.projects.get(&own).zip(state.projects.get(&other));
     both.is_some_and(|(own, other)| own.group == other.group)
+}
+
+pub fn may_reach(state: &State, own: ProjectId, other: ProjectId) -> bool {
+    own == other || shares_a_group(state, own, other)
 }
 
 pub fn is_beside(state: &State, own: ProjectId, other: ProjectId) -> bool {

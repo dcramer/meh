@@ -310,6 +310,21 @@ pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
     Families::of(all).below(thread)
 }
 
+pub fn with_families(
+    all: &BTreeMap<ThreadId, (ProjectId, Option<ThreadId>)>,
+    project: ProjectId,
+) -> BTreeSet<ThreadId> {
+    let above = |id: &ThreadId| all.get(id)?.1.filter(|parent| all.contains_key(parent));
+    let root = |id: ThreadId| {
+        let line = std::iter::successors(Some(id), above);
+        line.take(all.len()).last().unwrap_or(id)
+    };
+    let of_project = all.iter().filter(|(_, (its, _))| *its == project);
+    let roots: BTreeSet<_> = of_project.map(|(id, _)| root(*id)).collect();
+    let all = all.keys().copied();
+    all.filter(|id| roots.contains(&root(*id))).collect()
+}
+
 pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
     let all = index.threads.iter();
     let open = all.filter(|(_, its)| its.project == project && its.summary.archived.is_none());
@@ -1101,6 +1116,8 @@ pub struct Finished {
     pub line: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Box<Asks>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_project: Option<ProjectId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1272,6 +1289,22 @@ mod tests {
         assert_eq!(newer.unwrap().waits_for_you, Some(WaitsForYou::Unknown));
         let archived = serde_json::to_string(&PutAway::default()).unwrap();
         assert_eq!(archived, "{}");
+    }
+
+    #[test]
+    fn a_family_is_whole_however_many_projects_it_spans() {
+        let [web, api] = [1, 2].map(ProjectId::made_at);
+        let [top, below, lowest, other] = [1, 2, 3, 4].map(ThreadId::made_at);
+        let all = [
+            (top, (web, None)),
+            (below, (api, Some(top))),
+            (lowest, (web, Some(below))),
+            (other, (api, None)),
+        ];
+        let all = BTreeMap::from(all);
+        assert_eq!(with_families(&all, web), [top, below, lowest].into());
+        assert_eq!(with_families(&all, api), all.keys().copied().collect());
+        assert_eq!(with_families(&all, ProjectId::made_at(3)), [].into());
     }
 
     #[test]

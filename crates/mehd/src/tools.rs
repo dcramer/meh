@@ -37,7 +37,7 @@ use meh_link::{
         family, order,
     },
     place,
-    shared::{State, Where},
+    shared::Where,
 };
 use meh_proto::{
     content::Block,
@@ -249,17 +249,16 @@ impl Tools {
         let (name, mut arguments) = as_now(name, arguments).map_err(Problem::usage)?;
         let wanted = arguments["project"].as_str();
         let project = match name {
-            "thread_send" | "thread_read" | "thread_search" | "thread_list" => {
-                projects::looks_in(desk, thread, wanted)?
-            }
+            "thread_send" | "thread_read" | "thread_search" | "thread_list" | "thread_start"
+            | "profile_list" | "device_list" => projects::looks_in(desk, thread, wanted)?,
             _ => worker.project(thread).map_err(say)?,
         };
         name_threads(desk, thread, project, &mut arguments).await?;
         match name {
-            "thread_start" => start(desk, thread, read(arguments)?, call_id).await,
+            "thread_start" => start(desk, thread, project, read(arguments)?, call_id).await,
             "project_list" => projects::list(desk, thread).await,
-            "profile_list" => profiles::list(desk, thread).await,
-            "device_list" => devices::list(desk, thread, arguments["tag"].as_str()).await,
+            "profile_list" => profiles::list(desk, thread, project).await,
+            "device_list" => devices::list(desk, project, arguments["tag"].as_str()).await,
             "thread_send" => {
                 let Send {
                     thread: to,
@@ -300,7 +299,7 @@ impl Tools {
                     worker.hear(to, said).await.map_err(say)?;
                     sent(worker.summary(to).map_err(say)?.waits_for_you)
                 } else {
-                    let sending = offer(desk, thread, files).await?;
+                    let sending = offer(desk, thread, project, files).await?;
                     let command = ThreadCommand::Send {
                         id,
                         content: vec![words],
@@ -441,18 +440,17 @@ impl Tools {
             "thread_list" => list(desk, thread, project, arguments["scope"] == "project").await,
             "thread_stop" => {
                 let One { thread: which, .. } = read(arguments)?;
-                let project = worker.project(thread).map_err(say)?;
-                let threads = desk.project_threads(project).await.map_err(say)?;
-                let why_not_all = threads.why_not_all().cloned();
-                let all = threads.those_known();
-                if !family(&all, thread).contains(&which) {
-                    if let Some(why) = why_not_all {
+                let known = everyone(desk, thread, project).await?;
+                let mut below = known.all.iter();
+                let below = below.find(|it| it.id == which && known.family.contains(&which));
+                let Some(below) = below else {
+                    if let Some(why) = known.why_not_all {
                         return Err(why.into());
                     }
                     let problem = Problem::refused("you can only stop threads you started");
                     return Err(problem.hint("thread_list, to see them"));
-                }
-                if all[&which].worker == desk.own() {
+                };
+                if below.listed.worker == desk.own() {
                     worker.stop_turn_for_a_thread(which).await.map_err(say)?;
                 } else {
                     tell(desk, which, ThreadCommand::Stop).await?;
@@ -460,7 +458,7 @@ impl Tools {
                 let reply = "Stopped.".to_owned();
                 let stopped = EventKind::ThreadStopped {
                     thread: which,
-                    title: all[&which].summary.title.clone(),
+                    title: below.summary().title.clone(),
                 };
                 worker
                     .record_tool(thread, stopped, saved_call(call_id, &reply))
@@ -899,7 +897,11 @@ async fn name_threads(
     let is_own = desk.worker().project(own).map_err(say)? == project;
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
-        let found = names::find(&known.all, wanted).map_err(|problem| match &known.why_not_all {
+        let found = names::find(&known.all, wanted).or_else(|problem| match problem.exit {
+            Exit::Usage => names::find(known.in_project(), wanted).map_err(|_| problem),
+            _ => Err(problem),
+        });
+        let found = found.map_err(|problem| match &known.why_not_all {
             Some(why) if problem.exit != Exit::Usage => why.clone().into(),
             _ => without_saying_if_another_project_has_it(problem, wanted, is_own),
         });
@@ -931,32 +933,54 @@ fn without_saying_if_another_project_has_it(
 #[derive(Default)]
 struct Everyone {
     all: Vec<Named>,
+    in_project: usize,
     family: BTreeSet<ThreadId>,
     why_not_all: Option<Failure>,
 }
 
+impl Everyone {
+    fn in_project(&self) -> &[Named] {
+        &self.all[..self.in_project]
+    }
+}
+
 async fn everyone(desk: &Desk, own: ThreadId, project: ProjectId) -> problem::Result<Everyone> {
-    let known = desk.project_threads(project).await.map_err(say)?;
+    let is_own = desk.worker().project(own).map_err(say)? == project;
+    let known = match is_own {
+        true => desk.with_families(project).await,
+        false => desk.project_threads(project).await,
+    };
+    let known = known.map_err(say)?;
     let why_not_all = known.why_not_all().cloned();
-    let name = |state: State| state.projects.get(&project).map(|it| it.name.clone());
-    let project = name(desk.state()).unwrap_or_default();
-    let threads = known.those_known();
-    let family = family(&threads, own).into_iter().collect();
+    let state = desk.state();
+    let mut threads = known.those_known();
+    let mut family: BTreeSet<_> = family(&threads, own).into_iter().collect();
+    let may_reach_others = !desk.worker().is_sandboxed(own).map_err(say)?;
+    threads.retain(|id, its| {
+        let is_beside = || place::shares_a_group(&state, project, its.project);
+        its.project == project || may_reach_others && family.contains(id) && is_beside()
+    });
+    family.retain(|id| threads.contains_key(id));
     let threads = threads.into_iter();
+    let named = |id| state.projects.get(&id).map(|it| it.name.clone());
+    let named = |id| named(id).unwrap_or_default();
     let in_reach = threads.filter(|(id, _)| desk.worker().can_reach(own, *id));
-    let named = in_reach.map(|(id, listed)| {
+    let all = in_reach.map(|(id, listed)| {
         let branch = listed.there.branch.as_deref();
         Named {
             id,
             branch: branch.map(|branch| names::without_prefix(branch).to_owned()),
-            project: project.clone(),
+            project: named(listed.project),
             computer: desk.computer(&listed),
             listed,
         }
     });
-    let all = named.collect();
+    let mut all: Vec<_> = all.collect();
+    all.sort_by_key(|its: &Named| its.listed.project != project);
+    let in_project = all.partition_point(|its| its.listed.project == project);
     Ok(Everyone {
         all,
+        in_project,
         family,
         why_not_all,
     })
@@ -1034,12 +1058,13 @@ async fn tell_as_thread(
 async fn offer(
     desk: &Desk,
     thread: ThreadId,
+    project: ProjectId,
     files: Vec<Found>,
 ) -> problem::Result<Option<Sending>> {
     if files.is_empty() {
         return Ok(None);
     }
-    let all = known_computers(desk, thread).await?;
+    let all = known_computers(desk, project).await?;
     if !all.iter().any(|computer| computer.streams_files) {
         let why = "files can't go to another device yet. Update meh on the gateway first, then on this device and the other one";
         return Err(Problem::refused(why));
@@ -1071,7 +1096,7 @@ fn give_it_again(
     }))
 }
 
-fn in_another(desk: &Desk, listed: &Listed) -> String {
+pub fn in_another(desk: &Desk, listed: &Listed) -> String {
     let place = projects::name(desk, listed.project);
     format!("It's in {place}, so its branch and files aren't in your folder.")
 }
@@ -1137,8 +1162,7 @@ pub async fn work(desk: &Desk, own: ThreadId, thread: ThreadId, listed: &Listed)
     }
 }
 
-async fn known_computers(desk: &Desk, thread: ThreadId) -> problem::Result<Vec<KnownComputer>> {
-    let project = desk.worker().project(thread).map_err(say)?;
+async fn known_computers(desk: &Desk, project: ProjectId) -> problem::Result<Vec<KnownComputer>> {
     Ok(desk.ask(ask::Computers { project }).await?)
 }
 
@@ -1150,9 +1174,15 @@ fn or_none(lines: Vec<String>) -> String {
     }
 }
 
-async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: Failure) -> Problem {
+async fn nowhere(
+    desk: &Desk,
+    project: ProjectId,
+    on: &Where,
+    wanted: &str,
+    why: Failure,
+) -> Problem {
     let problem = Problem::from(Failure::new(why.kind, words::sentence(&why.words)));
-    let Ok(all) = known_computers(desk, thread).await else {
+    let Ok(all) = known_computers(desk, project).await else {
         return problem;
     };
     let fits = |computer: &&KnownComputer| match on {
@@ -1183,27 +1213,51 @@ fn going_below(all: &Threads, parent: ThreadId) -> usize {
 
 async fn waits_for_a_sign_in(
     desk: &Desk,
-    thread: ThreadId,
+    project: ProjectId,
     device: DeviceId,
     profile: &str,
 ) -> bool {
-    let all = known_computers(desk, thread).await.unwrap_or_default();
+    let all = known_computers(desk, project).await.unwrap_or_default();
     let mut its = all.iter().filter(|computer| computer.its.id == device);
     its.any(|computer| computer.its.to_sign_in.iter().any(|name| name == profile))
 }
 
-async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str>) -> Answer {
+async fn can_start_there(desk: &Desk, project: ProjectId) -> problem::Result<()> {
+    let all = known_computers(desk, project).await?;
+    if all.is_empty() || all.iter().any(|computer| computer.starts_in_others) {
+        return Ok(());
+    }
+    let why = "a thread can't start one in another project yet. Update meh on the gateway first, \
+               then on the devices";
+    Err(Problem::refused(why).hint("thread_offer, so that the person starts it"))
+}
+
+async fn start(
+    desk: &Desk,
+    parent: ThreadId,
+    project: ProjectId,
+    start: Start,
+    call_id: Option<&str>,
+) -> Answer {
     let worker = desk.worker();
     let own = worker.summary(parent).map_err(say)?;
-    let id = worker.project(parent).map_err(say)?;
+    let its_own = worker.project(parent).map_err(say)?;
     let state = desk.state();
-    if !state.projects.contains_key(&id) {
+    if !state.projects.contains_key(&its_own) {
         return Err("this project was removed".into());
+    }
+    let is_in_another = project != its_own;
+    if is_in_another {
+        can_start_there(desk, project).await?;
     }
     let new_id = call_id
         .and_then(|id| id.parse().ok())
         .unwrap_or_else(new_thread);
-    let all = desk.project_threads(id).await.map_err(say)?.those_known();
+    let all = desk
+        .with_families(its_own)
+        .await
+        .map_err(say)?
+        .those_known();
     let most = worker.advanced().subthreads as usize;
     if !all.contains_key(&new_id) && going_below(&all, parent) >= most {
         let why = format!("you already have {most} threads running, the most there can be");
@@ -1216,7 +1270,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
     }
     let profile = match &start.profile {
         None => own.profile,
-        Some(wanted) => profiles::called(&state, id, wanted)?,
+        Some(wanted) => profiles::called(&state, project, wanted)?,
     };
     let choice = match start.model {
         Some(model) => ModelChoice {
@@ -1227,9 +1281,9 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
             effort: start.effort.or(own.choice.effort),
             ..own.choice
         },
-        None => profiles::usual_choice(desk, parent, profile, start.effort).await?,
+        None => profiles::usual_choice(desk, project, profile, start.effort).await?,
     };
-    if worker.is_chat(parent) {
+    if worker.is_chat(parent) && !is_in_another {
         let habitat = worker.habitat(parent).map_err(say)?;
         let commit = habitat.commit_all("What a subthread starts from");
         commit.await.map_err(say)?;
@@ -1245,23 +1299,27 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         let why = "a thread in a sandbox only starts others on its own device";
         return Err(Problem::refused(why).hint("the same without on"));
     }
-    if on != here && worker.is_folder(parent) {
+    if on != here && !is_in_another && worker.is_folder(parent) {
         let why = "a thread in a folder project only starts others on its own device";
         return Err(Problem::refused(why).hint("the same without on"));
     }
-    let (is_here, shared, from, sending) = if on == here {
+    let is_here = on == here;
+    let (shared, from, sending) = if is_in_another {
+        (vec![], None, offer(desk, parent, project, files).await?)
+    } else if is_here {
         let can_see = desk.can_see(parent)?;
         let shared = desk.share_files((new_id, can_see), &new_id.to_string(), &files)?;
-        (true, shared, None, None)
+        (shared, None, None)
     } else {
         let from = desk.commits(parent).await?;
-        (false, vec![], Some(from), offer(desk, parent, files).await?)
+        let sending = offer(desk, parent, project, files).await?;
+        (vec![], Some(from), sending)
     };
     let prompt = Block::text(start.prompt);
     let new = StartThread {
         id: new_id,
         on: on.clone(),
-        project: id,
+        project,
         profile,
         choice,
         content: shared.into_iter().chain([prompt]).collect(),
@@ -1287,10 +1345,13 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         Ok(picked) => picked,
         Err(why) => {
             let wanted = start.on.as_deref().unwrap_or_default();
-            return Err(nowhere(desk, parent, &on, wanted, why).await);
+            return Err(nowhere(desk, project, &on, wanted, why).await);
         }
     };
-    let all = everyone(desk, parent, id).await.unwrap_or_default().all;
+    let all = everyone(desk, parent, its_own)
+        .await
+        .unwrap_or_default()
+        .all;
     let own = all.iter().find(|named| named.id == thread);
     let name = own.map_or_else(|| thread.to_string(), |own| names::name(&all, own));
     let devices = &state.devices;
@@ -1299,15 +1360,19 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         Some(name) if !is_here => format!(" on {name}"),
         _ => String::new(),
     };
+    let within = match is_in_another {
+        true => format!(" in {}", projects::name(desk, project)),
+        false => String::new(),
+    };
     let waits = match state.name_for_agents(profile) {
-        Some(its) if waits_for_a_sign_in(desk, parent, picked, &its).await => format!(
+        Some(its) if waits_for_a_sign_in(desk, project, picked, &its).await => format!(
             " It waits until the person signs in to {} there. meh asked them, so don't ask again.",
             its
         ),
         _ => String::new(),
     };
     let reply = format!(
-        "Started \"{title}\"{place} as {name}.{waits} Use wait to hear when it's finished."
+        "Started \"{title}\"{within}{place} as {name}.{waits} Use wait to hear when it's finished."
     );
     let kind = EventKind::SubthreadStarted {
         thread,
@@ -1428,6 +1493,7 @@ async fn list(desk: &Desk, own: ThreadId, project: ProjectId, whole_project: boo
         all,
         family,
         why_not_all,
+        ..
     } = everyone(desk, own, project).await?;
     let again = give_it_again(desk, own, project).map_err(say)?;
     let whole_project = whole_project || again.is_some();
@@ -1446,9 +1512,13 @@ async fn list(desk: &Desk, own: ThreadId, project: ProjectId, whole_project: boo
         } else {
             String::new()
         };
+        let within = match thread.listed.project == project {
+            true => String::new(),
+            false => format!(", in {}", projects::name(desk, thread.listed.project)),
+        };
         let (name, title) = (names::name(&all, thread), &thread.summary().title);
         format!(
-            "{name} \"{title}\": {}{place}",
+            "{name} \"{title}\": {}{within}{place}",
             state(&thread.listed.status)
         )
     };

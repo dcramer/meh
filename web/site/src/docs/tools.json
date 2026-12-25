@@ -153,12 +153,18 @@
           "kind": "string[]",
           "required": false,
           "about": "Paths of files it needs that aren't in git, such as build output. It gets the path of each, also on another device"
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "about": "Start it in this project instead of yours, by name or repository from project_list. It starts from that project's default branch, and its commits stay there. You hear its result"
         }
       ]
     },
     {
       "name": "project_list",
-      "about": "List the person's projects and their repositories. Check it when work seems to belong somewhere else, or to find, read or message a thread there.",
+      "about": "List the person's projects and their repositories. Check it when work seems to belong somewhere else, or to start, find, read or message a thread there.",
       "arguments": []
     },
     {
@@ -170,13 +176,26 @@
           "kind": "string",
           "required": false,
           "about": "Only ones with this tag"
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "about": "The project the subthread is for, if not yours, by name or repository from project_list"
         }
       ]
     },
     {
       "name": "profile_list",
       "about": "List profiles a subthread could use: each one's agent, devices, what's left of its limits, models and efforts. Check before starting a subthread with a profile, model or effort other than yours. Avoid one that's out.",
-      "arguments": []
+      "arguments": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "about": "The project the subthread is for, if not yours, by name or repository from project_list"
+        }
+      ]
     },
     {
       "name": "thread_send",

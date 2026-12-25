@@ -15,6 +15,7 @@ pub(super) fn far_news(parent: ThreadId) -> Finished {
         waits_for_you: false,
         line: Some(5),
         question: None,
+        from_project: None,
     }
 }
 

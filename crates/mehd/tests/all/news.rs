@@ -119,6 +119,7 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
     )
     .unwrap();
     let following = tokio::spawn(desk.follow());
+    let project = ProjectId::made_at(1);
     let start = |id: ThreadId, parent| NewThread {
         sandbox: None,
         message: None,
@@ -127,7 +128,7 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
         id,
         title: Some("Work".into()),
         setup: Setup::default(),
-        project: ProjectId::made_at(1),
+        project,
         profile: ProfileId::made_at(1),
         choice: ModelChoice {
             model: "m".into(),

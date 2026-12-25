@@ -1,9 +1,14 @@
 use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::is_for};
-use meh_link::api::{Ask, StartThread, ThreadCommand, ask};
+use meh_link::{
+    api::{Ask, StartThread, ThreadCommand, ask},
+    place,
+};
 use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 
 const NOT_FOR_IT: &str = "this device isn't for that project";
 const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
+const NOT_BESIDE: &str =
+    "a thread can only start others in its project, or outside a sandbox in one of the same group";
 const NOT_BELOW: &str = "an agent can only do that to threads below its own";
 const NOT_ITS_PARENT: &str = "only the thread that started it can answer its question";
 const NOT_FOR_AGENTS: &str = "an agent can't do that to another thread";
@@ -37,7 +42,14 @@ impl Rights<'_> {
     }
 
     fn is_below(&self, thread: ThreadId, is_source: impl Fn(ThreadId) -> bool) -> bool {
-        self.above(thread).any(|id| self.runs(id) && is_source(id))
+        self.above(thread)
+            .any(|id| self.runs(id) && is_source(id) && self.are_in_reach(id, thread))
+    }
+
+    fn are_in_reach(&self, one: ThreadId, other: ThreadId) -> bool {
+        let index = self.view.index();
+        let both = index.threads.get(&one).zip(index.threads.get(&other));
+        both.is_none_or(|(one, other)| place::may_reach(&index.state, one.project, other.project))
     }
 
     fn may_have(&self, project: ProjectId) -> Result<()> {
@@ -60,10 +72,15 @@ impl Rights<'_> {
         self.may_have(start.project)?;
         let parent = start.parent.filter(|parent| self.runs(*parent));
         let parent = parent.and_then(|parent| self.view.index().threads.get(&parent));
-        let is_below_its_own = parent.is_some_and(|parent| parent.project == start.project);
+        let state = &self.view.index().state;
+        let is_beside = parent.is_none_or(|parent| {
+            let is_beside = || place::is_beside(state, parent.project, start.project);
+            parent.project == start.project || !parent.summary.is_sandboxed && is_beside()
+        });
         let sender = start.sender.as_ref();
         let speaks_for_it = sender.is_none_or(|sender| Some(sender.thread) == start.parent);
-        only_if(is_below_its_own && speaks_for_it, NOT_ITS_OWN)
+        only_if(parent.is_some() && speaks_for_it, NOT_ITS_OWN)?;
+        only_if(is_beside, NOT_BESIDE)
     }
 
     fn may_tell(&self, told: &ask::Thread) -> Result<()> {
@@ -111,8 +128,16 @@ impl Rights<'_> {
             Ask::Commits(its) => self.may_reach(its.thread),
             Ask::Finished(its) => {
                 let news = &its.finished;
-                let is_known = self.view.index().threads.contains_key(&news.thread);
+                let index = self.view.index();
+                let is_known = index.threads.contains_key(&news.thread);
                 only_if(!is_known || self.runs(news.thread), NOT_ITS_OWN)?;
+                let both = news.from_project.zip(index.threads.get(&news.parent));
+                let said_where = both.is_none_or(|(from, parent)| {
+                    place::may_reach(&index.state, from, parent.project)
+                });
+                if !said_where || !self.are_in_reach(news.thread, news.parent) {
+                    return Err(GatewayError::NoThread);
+                }
                 self.may_reach(news.parent)
             }
             Ask::Pr(_)

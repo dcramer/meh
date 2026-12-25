@@ -227,6 +227,7 @@ async fn an_older_device_sends_news_without_a_line_and_isnt_asked_to_keep_it() {
         waits_for_you: false,
         line: None,
         question: None,
+        from_project: None,
     };
     let send = |parent| {
         let finished = older(parent);

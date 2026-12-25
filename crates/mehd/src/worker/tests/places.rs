@@ -305,6 +305,7 @@ async fn a_full_disk_never_keeps_an_idle_thread_busy() {
         waits_for_you: false,
         line: Some(5),
         question: None,
+        from_project: None,
     };
     let store = &bench.worker.shared.store;
     assert!(store.with(|store| store.put_news(news, None)).unwrap());

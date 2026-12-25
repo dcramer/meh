@@ -70,6 +70,11 @@ pub fn streams_files(index: &Index, device: DeviceId) -> bool {
     info.is_some_and(|info| info.threads.streams_files)
 }
 
+pub fn starts_in_others(index: &Index, device: DeviceId) -> bool {
+    let info = index.workers.get(&device);
+    info.is_some_and(|info| info.threads.starts_in_others)
+}
+
 pub fn may_get(index: &Index, device: DeviceId, parcel: Option<&Parcel>) -> Result<()> {
     if parcel.is_none() || streams_files(index, device) {
         return Ok(());

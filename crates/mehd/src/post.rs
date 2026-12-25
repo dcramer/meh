@@ -2,12 +2,16 @@ use crate::{
     desk::Desk,
     log_error, now_ms,
     store::{inbox::Letter, news},
+    tools::in_another,
 };
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{Finished, Listed, order},
 };
-use meh_proto::id::{ProjectId, ThreadId};
+use meh_proto::{
+    event::SubthreadEnd,
+    id::{ProjectId, ThreadId},
+};
 use std::{collections::BTreeSet, time::Duration};
 use tokio::task::JoinSet;
 
@@ -70,8 +74,17 @@ impl Desk {
         let finished = letter.finished.clone();
         let thread = finished.thread;
         let is_for_you = self.is_for_you(&finished).await;
+        let finished_by_itself = finished.end != SubthreadEnd::Stopped && !finished.waits_for_you;
         let sent = self.ask(order::Finished { finished }).await;
-        if sent.is_ok() && is_for_you {
+        let is_for_you = match &sent {
+            Ok(()) => is_for_you,
+            Err(why) => {
+                why.kind == FailureKind::NoThread
+                    && finished_by_itself
+                    && self.worker().summary(thread).is_ok()
+            }
+        };
+        if is_for_you {
             let marked = self.worker().unread(thread).await;
             log_error("couldn't mark a subthread as unread", marked);
         }
@@ -111,9 +124,10 @@ impl Desk {
         thread: ThreadId,
     ) -> Result<Option<Listed>, Failure> {
         if let Ok(summary) = self.worker().summary(thread) {
-            return Ok(Some(self.listed(thread, project, summary)));
+            let its = self.worker().project(thread)?;
+            return Ok(Some(self.listed(thread, its, summary)));
         }
-        let known = self.known_elsewhere(project, thread).await?;
+        let known = self.known_in_its_group(project, thread).await?;
         Ok(known.map(|known| known.listed))
     }
 
@@ -125,6 +139,7 @@ impl Desk {
         }
         let listed = self.known_in(project, finished.thread).await?;
         let work = match &listed {
+            Some(listed) if listed.project != project => Some(in_another(self, listed)),
             Some(listed) => Some(
                 match self.bring(finished.parent, finished.thread, listed).await {
                     Ok(branch) => format!("Its commits are here as {branch}."),

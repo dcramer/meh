@@ -772,6 +772,7 @@ struct Bench {
     updates: broadcast::Receiver<Update>,
     setup: Setup,
     profile: ProfileId,
+    project: ProjectId,
 }
 
 impl Drop for Bench {
@@ -809,6 +810,7 @@ impl Bench {
             updates,
             setup: Setup::default(),
             profile: ProfileId::made_at(1),
+            project: ProjectId::made_at(1),
         }
     }
 
@@ -861,7 +863,7 @@ impl Bench {
             id: ThreadId::made_at(now_ms()),
             title: None,
             setup: self.setup.clone(),
-            project: ProjectId::made_at(1),
+            project: self.project,
             profile: self.profile,
             choice: ModelChoice {
                 model: "m".into(),
@@ -3528,6 +3530,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
             waits_for_you: false,
             line: Some(title.len() as u64),
             question: None,
+            from_project: None,
         };
         let commits = (title == "Kid").then(|| "Its commits are here as kid.".to_owned());
         bench.worker.put_news(news, commits).unwrap();

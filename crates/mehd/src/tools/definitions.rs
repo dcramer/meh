@@ -140,6 +140,17 @@ const PAGE_FILE: Argument = text(
     "Its path, instead of html, so you write it only once",
 );
 
+const START_IN: Argument = text(
+    "project",
+    "Start it in this project instead of yours, by name or repository from project_list. It starts \
+     from that project's default branch, and its commits stay there. You hear its result",
+);
+
+const FOR_PROJECT: Argument = text(
+    "project",
+    "The project the subthread is for, if not yours, by name or repository from project_list",
+);
+
 const OTHER_PROJECT: Argument = text(
     "project",
     "The project it belongs in, by name or repository, if that isn't yours. Check project_list \
@@ -292,13 +303,14 @@ pub const TOOLS: &[Tool] = &[
                  there, meh asks the person, and the thread starts once they have",
             ),
             FILES,
+            START_IN,
         ],
         before: &[],
     },
     Tool {
         name: "project_list",
         about: "List the person's projects and their repositories. Check it when work seems to \
-                belong somewhere else, or to find, read or message a thread there.",
+                belong somewhere else, or to start, find, read or message a thread there.",
         arguments: &[],
         before: &[],
     },
@@ -307,7 +319,7 @@ pub const TOOLS: &[Tool] = &[
         about: "List devices that could run a subthread, as JSON: load, hardware, and tags, such as \
                 gpu if threads can run CUDA or ROCm. null is unknown, and [] is none. Check before \
                 starting one, and avoid any that's low.",
-        arguments: &[text("tag", "Only ones with this tag")],
+        arguments: &[text("tag", "Only ones with this tag"), FOR_PROJECT],
         before: &[],
     },
     Tool {
@@ -315,7 +327,7 @@ pub const TOOLS: &[Tool] = &[
         about: "List profiles a subthread could use: each one's agent, devices, what's left of its \
                 limits, models and efforts. Check before starting a subthread with a profile, model \
                 or effort other than yours. Avoid one that's out.",
-        arguments: &[],
+        arguments: &[FOR_PROJECT],
         before: &[],
     },
     Tool {

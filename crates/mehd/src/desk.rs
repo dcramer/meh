@@ -128,6 +128,11 @@ use trying::Trials;
 pub use waits::On;
 
 pub const NO_GATEWAY: &str = "this device has no gateway";
+enum Base {
+    Parent(Option<Commits>),
+    DefaultBranch,
+}
+
 const NOBODY_SAID_WHERE: &str = "the gateway has to update before it can start that";
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
@@ -331,6 +336,7 @@ impl Desk {
                 knows_edits: true,
                 hears_of_others: true,
                 follows_several_prs: true,
+                starts_in_others: true,
                 tells_of_each: true,
                 ..ThreadsThere::default()
             },
@@ -908,8 +914,19 @@ impl Desk {
 
     pub async fn start(
         &self,
-        mut start: StartThread,
+        start: StartThread,
         from: Option<Commits>,
+        parcel: Option<Parcel>,
+        device: Option<DeviceId>,
+    ) -> Result<ThreadId, Failure> {
+        self.start_from(start, Base::Parent(from), parcel, device)
+            .await
+    }
+
+    async fn start_from(
+        &self,
+        mut start: StartThread,
+        base: Base,
         parcel: Option<Parcel>,
         device: Option<DeviceId>,
     ) -> Result<ThreadId, Failure> {
@@ -944,7 +961,11 @@ impl Desk {
         let is_folder = project.is_folder;
         let _its_repo_stays = self.0.repos_stay.read().await;
         let worker = &self.0.worker;
-        let parent = start.parent.map(|parent| {
+        let (from, parent) = match base {
+            Base::Parent(from) => (from, start.parent),
+            Base::DefaultBranch => (None, None),
+        };
+        let parent = parent.map(|parent| {
             let local = worker.local(parent)?;
             let habitat = worker.habitat_of(parent, &local);
             Ok::<_, WorkerError>((local, habitat))
@@ -1039,7 +1060,11 @@ impl Desk {
         if let Some(extension) = &asked.extension {
             self.works_here(extension).await?;
         }
-        self.start(*asked.start, asked.from, asked.parcel, device)
+        let base = match asked.in_another_project {
+            true => Base::DefaultBranch,
+            false => Base::Parent(asked.from),
+        };
+        self.start_from(*asked.start, base, asked.parcel, device)
             .await
     }
 

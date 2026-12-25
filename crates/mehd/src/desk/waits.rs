@@ -2,7 +2,7 @@ use crate::{
     desk::Desk,
     log_error, now_ms,
     store::SavedToolCall,
-    tools::{find, find_here, ok_answer, state, work},
+    tools::{find, find_here, in_another, ok_answer, state, work},
     words::say,
     worker::{Update, WorkerError},
 };
@@ -236,7 +236,10 @@ impl Desk {
         let told = others.get(&thread);
         let told = told.filter(|told| told.waits.contains(&wait.id));
         let is = |id: &ThreadId| match find_here(self, thread, *id) {
-            Ok(Some(here)) => Some(Some(here)),
+            Ok(Some(here)) => {
+                let is_told_soon = self.worker().has_news_on_its_way(thread, *id);
+                (!is_told_soon.unwrap_or(false)).then_some(Some(here))
+            }
             Ok(None) => told?.are.get(id).cloned(),
             Err(error) => (error.kind == FailureKind::NoThread).then_some(None),
         };
@@ -254,6 +257,7 @@ impl Desk {
         if waits.is_empty() {
             return Ok(());
         }
+        let project = self.worker().project(thread)?;
         let (mut known, mut far, mut near) = (Others::new(), vec![], vec![]);
         for (id, listed) in awaited {
             let Some(listed) = listed else {
@@ -265,10 +269,14 @@ impl Desk {
                 Some(_) => ". Its whole question is in thread_read",
                 None => "",
             };
-            let is = format!("{id} \"{}\": {}{asks}", its.title, state(&listed.status));
-            known.insert(id, Other::there(its, is));
+            let mut is = format!("{id} \"{}\": {}{asks}", its.title, state(&listed.status));
             let has_work = listed.status.is_over();
-            if has_work && listed.worker != self.own() {
+            let is_near = listed.worker == self.own();
+            if has_work && is_near && listed.project != project {
+                is = format!("{is}. {}", in_another(self, &listed));
+            }
+            known.insert(id, Other::there(its, is));
+            if has_work && !is_near {
                 far.push((id, listed));
             } else if has_work {
                 near.push(id);

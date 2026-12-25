@@ -113,6 +113,8 @@ requests! {
             extension: Option<String>,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             parcel: Option<Parcel>,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            in_another_project: bool,
         } => ThreadId;
         StartInSandbox { start: Start } => ThreadId;
         Thread {

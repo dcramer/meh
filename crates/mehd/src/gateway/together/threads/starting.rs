@@ -21,11 +21,11 @@ use crate::{
 use meh_link::{
     answer::{Failure, FailureKind, read},
     api::{
-        Commits, HeldMessage, StartThread, Starting, What, WorkerInfo, agents, order,
+        Commits, HeldMessage, Index, StartThread, Starting, What, WorkerInfo, agents, order,
         parcels::Parcel, threads::StartedThread,
     },
     habitat::{HabitatKind, Wanted},
-    place::{self, NotPlaced, Why},
+    place::{self, NotPlaced, Placing, Why},
     shared::Where,
 };
 use meh_proto::id::{DeviceId, MessageId, ThreadId};
@@ -42,6 +42,19 @@ struct Goes {
     within: Duration,
 }
 
+pub fn is_below_another_project(index: &Index, start: &StartThread) -> bool {
+    let above = start.parent.and_then(|parent| index.threads.get(&parent));
+    above.is_some_and(|above| above.project != start.project)
+}
+
+fn placing(view: &View, start: &StartThread) -> Result<Placing> {
+    Ok(Placing {
+        project: start.project,
+        habitat: wanted(view, start)?,
+        is_below_another_project: is_below_another_project(view.index(), start),
+    })
+}
+
 fn wanted(view: &View, start: &StartThread) -> Result<Wanted> {
     let (index, starts) = (view.index(), &view.mine::<threads::State>().starts);
     let its = |thread| index.lives_in(thread).or_else(|| starts.lives_in(thread));
@@ -49,6 +62,7 @@ fn wanted(view: &View, start: &StartThread) -> Result<Wanted> {
         return Ok(Wanted::Exactly(known));
     }
     match start.parent {
+        Some(_) if is_below_another_project(index, start) => Ok(Wanted::AS_PICKED),
         Some(above) => {
             let its = its(above).map(Wanted::Exactly);
             its.ok_or_else(|| Failure::from(NOT_THERE_YET).into())
@@ -83,8 +97,8 @@ fn places(
             starts.placed_on(start.id)?
         }
     };
-    let wanted = wanted(&view, &start)?;
-    let habitat_on = |device| wanted.on(&index.state, start.project, device);
+    let placing = placing(&view, &start)?;
+    let habitat_on = |device| placing.habitat.on(&index.state, start.project, device);
     let (device, habitat) = match known {
         Some(device) => {
             if listed.is_none() {
@@ -96,7 +110,7 @@ fn places(
         None => {
             let picked = place::pick_in_or_wait_for_a_sign_in(
                 index,
-                (start.project, wanted),
+                placing,
                 start.profile,
                 Some(&start.choice.model),
                 &start.on,
@@ -128,6 +142,7 @@ fn places(
                 from,
                 extension,
                 parcel,
+                in_another_project: placing.is_below_another_project,
             },
         ),
     })
@@ -288,11 +303,9 @@ fn waits(core: &mut Core, start: StartThread, message: MessageId, written: Writt
 }
 
 fn picks(view: &View, start: &StartThread) -> std::result::Result<DeviceId, NotPlaced> {
-    let (project, profile) = (start.project, start.profile);
     let model = Some(&*start.choice.model);
-    let wanted = wanted(view, start).map_err(|error| error.to_string())?;
-    let project = (project, wanted);
-    place::pick_in_or_wait_for_a_sign_in(view.index(), project, profile, model, &start.on)
+    let placing = placing(view, start).map_err(|error| error.to_string())?;
+    place::pick_in_or_wait_for_a_sign_in(view.index(), placing, start.profile, model, &start.on)
 }
 
 fn could_be(start: &StartThread, id: DeviceId) -> bool {

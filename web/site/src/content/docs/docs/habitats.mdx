@@ -40,8 +40,8 @@ project or per device. If either the project or the device specifies **Worktree*
 
 - **Only new threads change.** A thread that has already started keeps its habitat. Chats always run in their own
   [chat folder](/docs/worktrees/#a-chats-folder), never a sandbox.
-- **Subthreads inherit protection.** A subthread on the same device uses the same habitat as its parent and never drops to less
-  protection.
+- **Subthreads inherit protection.** A subthread in the same project uses the same habitat as its parent. In another project it uses
+  that project's habitat, and never less protection than its parent.
 - **No silent downgrade.** If a sandbox can't start (for example, because the project uses submodules or Linux lacks
   `bubblewrap`), the thread refuses to start and explains why.
 

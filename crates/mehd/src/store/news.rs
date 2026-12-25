@@ -32,6 +32,7 @@ pub fn of(
         waits_for_you,
         line: Some(summary.seq),
         question: question.map(Box::new),
+        from_project: None,
     })
 }
 
@@ -51,6 +52,7 @@ pub fn of_deleted(thread: ThreadId, parent: ThreadId, summary: &Summary) -> Fini
         waits_for_you: false,
         line: Some(summary.seq + 1),
         question: None,
+        from_project: None,
     }
 }
 

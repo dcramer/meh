@@ -10,7 +10,7 @@ use meh_link::{
     api::{
         Ask, Commits, Listed, Report, There, Threads,
         ask::{self, KnownThread},
-        order,
+        order, with_families,
     },
 };
 use meh_proto::{
@@ -44,9 +44,20 @@ fn but_may_have_arrived(why: &Failure) -> Failure {
     Failure::new(why.kind, text)
 }
 
+type KnownThreads = BTreeMap<ThreadId, KnownThread>;
+
+fn threads_of(project: ProjectId, with_families: bool) -> ask::Threads {
+    ask::Threads {
+        project,
+        only: None,
+        in_its_group: false,
+        with_families,
+    }
+}
+
 pub struct InProject {
     here: Threads,
-    elsewhere: Result<BTreeMap<ThreadId, KnownThread>, Failure>,
+    elsewhere: Result<KnownThreads, Failure>,
 }
 
 impl InProject {
@@ -104,6 +115,7 @@ impl Desk {
             project,
             only: Some([thread].into()),
             in_its_group,
+            with_families: false,
         };
         Ok(self.ask(asked).await?.remove(&thread))
     }
@@ -162,25 +174,44 @@ impl Desk {
     }
 
     pub async fn project_threads(&self, project: ProjectId) -> Result<InProject, WorkerError> {
+        let known = self.ask(threads_of(project, false)).await;
         let here = self.threads_here(project)?;
-        let known = self.ask(ask::Threads {
-            project,
-            only: None,
-            in_its_group: false,
-        });
-        let elsewhere = known.await.map(|mut known| {
+        Ok(self.in_project(here, known))
+    }
+
+    pub async fn with_families(&self, project: ProjectId) -> Result<InProject, WorkerError> {
+        let known = self.ask(threads_of(project, true)).await;
+        let mut here = self.worker().all()?;
+        let own = here.iter();
+        let own = own.map(|(id, (its, summary))| (*id, (*its, summary.parent)));
+        let mut all: BTreeMap<_, _> = own.collect();
+        for (id, its) in known.iter().flatten() {
+            let its = &its.listed;
+            all.entry(*id).or_insert((its.project, its.summary.parent));
+        }
+        let related = with_families(&all, project);
+        here.retain(|id, _| related.contains(id));
+        Ok(self.in_project(self.all_listed(here), known))
+    }
+
+    fn in_project(&self, here: Threads, known: Result<KnownThreads, Failure>) -> InProject {
+        let elsewhere = known.map(|mut known| {
             known.retain(|id, its| its.listed.worker != self.own() && !here.contains_key(id));
             known
         });
-        Ok(InProject { here, elsewhere })
+        InProject { here, elsewhere }
     }
 
     pub fn threads_here(&self, project: ProjectId) -> Result<Threads, WorkerError> {
-        let all = self.worker().all()?.into_iter();
-        let here = all.filter(|(_, (its, _))| *its == project);
-        Ok(here
-            .map(|(id, (project, summary))| (id, self.listed(id, project, summary)))
-            .collect())
+        let mut here = self.worker().all()?;
+        here.retain(|_, (its, _)| *its == project);
+        Ok(self.all_listed(here))
+    }
+
+    fn all_listed(&self, all: BTreeMap<ThreadId, (ProjectId, Summary)>) -> Threads {
+        let all = all.into_iter();
+        all.map(|(id, (project, summary))| (id, self.listed(id, project, summary)))
+            .collect()
     }
 
     pub fn listed(&self, thread: ThreadId, project: ProjectId, summary: Summary) -> Listed {

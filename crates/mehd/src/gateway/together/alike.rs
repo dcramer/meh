@@ -335,6 +335,7 @@ fn the_apps_the_command_and_the_agents_say_the_same_of_a_device() {
             its: place::computers(&index, project).remove(0),
             gone_ms: its.seen_ms,
             streams_files: false,
+            starts_in_others: false,
         };
         assert_eq!(tools::devices::Device::of(&known).state, agents);
         let said = [devices::in_a_word(its.is), &say(&its, 2_000)];

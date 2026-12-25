@@ -184,7 +184,9 @@ impl Given {
             Of::Thread(thread) => {
                 where_it_runs(view, thread)?;
                 let its = Thread::known(thread, &index.threads[&thread], state);
-                let below = threads_below(&index.threads, thread);
+                let project = index.threads[&thread].project;
+                let mut below = threads_below(&index.threads, thread);
+                below.retain(|id| index.threads[id].project == project);
                 (About::Thread(Box::new(its)), below)
             }
             Of::Project(project) => {

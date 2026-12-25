@@ -31,6 +31,8 @@ pub struct KnownComputer {
     pub gone_ms: Option<u64>,
     #[serde(default)]
     pub streams_files: bool,
+    #[serde(default)]
+    pub starts_in_others: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -65,6 +67,8 @@ requests! {
             only: Option<BTreeSet<ThreadId>>,
             #[serde(default, skip_serializing_if = "std::ops::Not::not")]
             in_its_group: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            with_families: bool,
         } => BTreeMap<ThreadId, KnownThread>;
         Start {
             start: Box<StartThread>,

@@ -9,11 +9,11 @@ use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
     event::{CutOff, Event, EventKind, Offer, Sender, Wait},
-    id::{MessageId, QuestionId, SecretRequestId, ThreadId},
+    id::{MessageId, ProjectId, QuestionId, SecretRequestId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{Coming, Hold, PrNews, Seen, What, coming};
-use rusqlite::{Connection, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension as _, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -337,13 +337,31 @@ pub fn tell_of_deleting(db: &Connection, thread: ThreadId) -> Result<Option<Told
 }
 
 fn tell(db: &Connection, parent: ThreadId, finished: Finished) -> Result<Option<Told>> {
-    let Some(own) = read_summary(db, parent)? else {
+    let from_project = other_project(db, finished.thread, parent)?;
+    let own = match from_project {
+        Some(_) => None,
+        None => read_summary(db, parent)?,
+    };
+    let Some(own) = own else {
+        let finished = Finished {
+            from_project,
+            ..finished
+        };
         send(db, finished)?;
         return Ok(Some(Told::Elsewhere));
     };
     let is_for_you = news::is_for_you(&finished, &own);
     put_news(db, finished, None)?;
     Ok(Some(Told::Here { parent, is_for_you }))
+}
+
+fn other_project(db: &Connection, thread: ThreadId, parent: ThreadId) -> Result<Option<ProjectId>> {
+    let its = "SELECT child.project FROM threads child LEFT JOIN threads parent ON parent.id = ?2
+         WHERE child.id = ?1 AND child.project IS NOT parent.project";
+    let both = [thread.to_string(), parent.to_string()];
+    let its = db.prepare_cached(its)?.query_row(both, |row| row.get(0));
+    let its: Option<String> = its.optional()?;
+    Ok(its.and_then(|its| its.parse().ok()))
 }
 
 fn send(db: &Connection, finished: Finished) -> Result<()> {
@@ -782,6 +800,21 @@ impl Store {
         let known = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2)";
         let its = [finished.parent.to_string(), over(finished.thread, line)];
         Ok(self.db.query_row(known, its, |row| row.get(0))?)
+    }
+
+    pub fn has_news_on_its_way(&self, parent: ThreadId, child: ThreadId) -> Result<bool> {
+        let its = "SELECT body FROM outbox WHERE to_thread = ?1";
+        let mut its = self.db.prepare_cached(its)?;
+        let its = its.query_map([parent.to_string()], |row| row.get::<_, String>(0))?;
+        for body in its {
+            let Ok(Body::Over { finished, .. }) = serde_json::from_str(&body?) else {
+                continue;
+            };
+            if finished.thread == child && !self.has_news(&finished)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub fn put_news(&mut self, finished: Finished, work: Option<String>) -> Result<bool> {

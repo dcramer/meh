@@ -98,7 +98,7 @@ impl Desk {
             if leave.is_empty() {
                 continue;
             }
-            let Ok(all) = self.project_threads(project).await?.all() else {
+            let Ok(all) = self.with_families(project).await?.all() else {
                 continue;
             };
             for (thread, kept_ms) in leave {
@@ -162,7 +162,7 @@ impl Desk {
             return Ok(None);
         }
         let project = self.worker().project(thread)?;
-        let all = self.project_threads(project).await?.all()?;
+        let all = self.with_families(project).await?.all()?;
         let goes = goes_by_itself(&all, thread) && !has_family_to_stay_for(&all, thread);
         Ok(after.filter(|_| goes))
     }

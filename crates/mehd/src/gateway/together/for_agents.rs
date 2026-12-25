@@ -4,8 +4,8 @@ use super::{
     notifications::found_on,
     reports,
     threads::{
-        GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, stays_open_at_the_gateway,
-        streams_files, waits_for_a_check,
+        GIVES_UP_AFTER, Sent, is_below_another_project, passes, searches, sends_or_holds, starts,
+        starts_in_others, stays_open_at_the_gateway, streams_files, waits_for_a_check,
     },
     views::{reads_panel, tries_extension},
     wanted_skills,
@@ -18,7 +18,10 @@ use crate::{
             threads::{self, has_heard_from_all},
             usage,
         },
-        shared::api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
+        shared::{
+            access::is_for,
+            api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
+        },
     },
     log_error, now_ms,
     refuses::ThreadRefuses,
@@ -31,7 +34,7 @@ use meh_link::{
         agents::{self, EVERY_DEVICE_TAKES, Has, Offered, has},
         ask::{self, KnownComputer, KnownThread},
         files::{About, GetEnclosed},
-        order,
+        order, with_families,
     },
     place::{self, Computer},
     search::Searched,
@@ -94,7 +97,7 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
             fine(gateway.with(|core| beside(core.view().index())))
         }),
         Ask::Threads(threads) => answer_now(threads, |its| {
-            fine(gateway.with(|core| known_threads(core.view().index(), &its)))
+            fine(gateway.with(|core| known_threads(core.view().index(), device, &its)))
         }),
         Ask::Start(start) => {
             answer(start, async |its| start_below(gateway, device, its).await).await
@@ -225,7 +228,9 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
         from,
         parcel,
     } = its;
-    if from.is_none() && start.on != (Where::Computer { id: device }) {
+    let is_in_another = gateway.with(|core| is_below_another_project(core.view().index(), &start));
+    let from = from.filter(|_| !is_in_another);
+    if from.is_none() && !is_in_another && start.on != (Where::Computer { id: device }) {
         return Err(Failure::from(WITHOUT_COMMITS).into());
     }
     let by = gateway.lets_in(device, &[Scope::Work])?;
@@ -306,19 +311,31 @@ fn known_computers(index: &Index, project: ProjectId) -> Vec<KnownComputer> {
     let known = |its: Computer| KnownComputer {
         gone_ms: index.device(its.id).seen_ms,
         streams_files: streams_files(index, its.id),
+        starts_in_others: starts_in_others(index, its.id),
         its,
     };
     all.map(known).collect()
 }
 
-fn known_threads(index: &Index, asked: &ask::Threads) -> BTreeMap<ThreadId, KnownThread> {
+fn known_threads(
+    index: &Index,
+    asker: DeviceId,
+    asked: &ask::Threads,
+) -> BTreeMap<ThreadId, KnownThread> {
     let is_asked = |id| asked.only.as_ref().is_none_or(|only| only.contains(id));
+    let related = asked.with_families.then(|| {
+        let all = index.threads.iter();
+        let all = all.map(|(id, its)| (*id, (its.project, its.summary.parent)));
+        with_families(&all.collect(), asked.project)
+    });
+    let is_related = |id| related.as_ref().is_some_and(|its| its.contains(id));
     let its = index.threads.iter();
-    let is_in_reach = |its: ProjectId| {
+    let is_in_reach = |id, its: ProjectId| {
         its == asked.project
             || asked.in_its_group && place::shares_a_group(&index.state, asked.project, its)
+            || is_related(id) && is_for(&index.state, asker, its)
     };
-    let its = its.filter(|(id, listed)| is_in_reach(listed.project) && is_asked(id));
+    let its = its.filter(|(id, listed)| is_in_reach(id, listed.project) && is_asked(id));
     let known = |(id, listed): (&ThreadId, &Listed)| {
         let worker = index.workers.get(&listed.worker);
         let known = KnownThread {
@@ -385,8 +402,9 @@ mod tests {
                 project,
                 only,
                 in_its_group: false,
+                with_families: false,
             };
-            let known = known_threads(&index, &asked);
+            let known = known_threads(&index, DeviceId::made_at(1), &asked);
             known.into_keys().collect::<Vec<_>>()
         };
         assert_eq!(known(project, None).len(), 2);
@@ -419,8 +437,9 @@ mod tests {
                 project,
                 only: None,
                 in_its_group,
+                with_families: false,
             };
-            let known = known_threads(&index, &asked).into_keys();
+            let known = known_threads(&index, DeviceId::made_at(1), &asked).into_keys();
             known.collect::<Vec<_>>()
         };
         assert_eq!(known(api, true), [first, second]);

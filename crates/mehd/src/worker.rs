@@ -1524,6 +1524,11 @@ impl Worker {
         Ok(self.shared.store.with(|store| store.has_news(finished))?)
     }
 
+    pub fn has_news_on_its_way(&self, parent: ThreadId, child: ThreadId) -> Result<bool> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.has_news_on_its_way(parent, child))?)
+    }
+
     pub fn letters(&self) -> Result<Letters> {
         Ok(self.shared.store.with(|store| store.letters())?)
     }
