@@ -90,8 +90,19 @@ pub(super) struct PendingPush {
     pub silent: bool,
 }
 
+impl PendingPush {
+    fn besides_its_badge(&self) -> Option<PushAlert> {
+        let alert = self.alert.clone()?;
+        Some(PushAlert { badge: 0, ..alert })
+    }
+}
+
 fn job_key() -> Key {
     Key::new(Kind::Push, "")
+}
+
+fn clear_key(device: DeviceId, collapse_id: &str) -> String {
+    format!("clear/{device}/{collapse_id}")
 }
 
 fn relay_url() -> String {
@@ -194,6 +205,8 @@ pub fn enqueue(view: &mut View, device: DeviceId, news: &News) {
     let Some((threads, collapse_id, alert)) = build_alert(view.index(), news) else {
         return;
     };
+    let outdated = clear_key(device, &collapse_id);
+    view.mine_mut::<State>().pending_pushes.remove(&outdated);
     let key = format!("alert/{device}/{collapse_id}");
     let item = PendingPush {
         device,
@@ -218,7 +231,7 @@ pub fn enqueue_clear(view: &mut View, thread: ThreadId) {
         .filter(|id| !view.devices().is_open_app(*id))
         .collect();
     for device in devices {
-        let key = format!("clear/{device}/{collapse_id}");
+        let key = clear_key(device, &collapse_id);
         let item = PendingPush {
             device,
             threads: vec![thread],
@@ -238,6 +251,11 @@ fn insert_and_wake(view: &mut View, key: String, item: PendingPush) {
     {
         state.pending_pushes.remove(&oldest);
     }
+    let is_new = !item.silent
+        && state
+            .pending_pushes
+            .get(&key)
+            .is_none_or(|was| was.besides_its_badge() != item.besides_its_badge());
     state.pending_pushes.insert(key, item);
     let wanted = job_key();
     view.work(|work| {
@@ -249,7 +267,10 @@ fn insert_and_wake(view: &mut View, key: String, item: PendingPush) {
             is_shown: false,
         };
         work.want(job, |gateway, _| send(gateway));
-        work.again(&wanted);
+        match is_new {
+            true => work.again(&wanted),
+            false => work.there_is_more(&wanted),
+        }
     });
 }
 
@@ -315,13 +336,13 @@ async fn post_one(
             tracing::warn!(status, body = %body_text, "push relay rejected registration");
             Attempt::Unregistered
         }
-        429 | 500..=599 => {
-            tracing::warn!(status, body = %body_text, "push relay temporary error");
-            Attempt::Retry(format!("push relay returned {status}"))
-        }
-        _ => {
+        400 | 413 => {
             tracing::warn!(status, body = %body_text, "push relay refused payload");
             Attempt::Drop
+        }
+        _ => {
+            tracing::warn!(status, body = %body_text, "push relay temporary error");
+            Attempt::Retry(format!("push relay returned {status}"))
         }
     }
 }
@@ -382,8 +403,10 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
         };
 
         match post_one(&client, &signer, url, &reg, &item).await {
-            Attempt::Sent => {
-                tracing::info!(device = %item.device, silent = item.silent, "delivered push via relay");
+            did @ (Attempt::Sent | Attempt::Drop) => {
+                if matches!(did, Attempt::Sent) {
+                    tracing::info!(device = %item.device, silent = item.silent, "delivered push via relay");
+                }
                 let threads = item.threads.clone();
                 let is_silent = item.silent;
                 let key_to_drop = key.clone();
@@ -416,11 +439,6 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
                     })
                 });
             }
-            Attempt::Drop => {
-                gateway.with(|core| {
-                    core.view().mine_mut::<State>().pending_pushes.remove(&key);
-                });
-            }
             Attempt::Retry(why) => {
                 if item.silent {
                     gateway.with(|core| {
@@ -443,6 +461,7 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
 mod tests {
     use super::*;
     use crate::gateway::{
+        base::work::{End, Work},
         bench::{Adds, Bench, with_a_thread},
         components::notifications::{due, register_push, who_rings},
     };
@@ -459,7 +478,7 @@ mod tests {
     use meh_proto::extension::{ExtensionId, Kept, Package};
     use meh_proto::{
         event::{Event, EventKind},
-        id::{ProjectId, QuestionId},
+        id::{ConnectorId, ProjectId, QuestionId},
     };
     use serde_json::Value;
     use std::sync::{Arc, Mutex};
@@ -488,67 +507,176 @@ mod tests {
         (format!("http://{addr}"), task)
     }
 
+    struct Asking {
+        phone: DeviceId,
+        thread: ThreadId,
+        question: QuestionId,
+        phone_keys: PushKeyPair,
+        token: String,
+    }
+
+    impl Asking {
+        async fn on(bench: &Bench) -> Self {
+            let (worker, link, thread) = with_a_thread(bench);
+            let phone = DeviceId::made_at(44);
+            let intro = Introduction {
+                id: phone,
+                key: DeviceKey::generate().public(),
+                name: "iPhone".into(),
+                kind: DeviceKind::Phone,
+            };
+            bench.gateway.set(Adds::Device { device: intro }).unwrap();
+
+            let phone_keys = PushKeyPair::generate();
+            let token = "a".repeat(64);
+            let caller = bench.gateway.lets_in(phone, &[Scope::Read]).unwrap();
+            register_push(
+                bench.gateway.clone(),
+                caller,
+                RegisterPush {
+                    push: Some(PushRegistration {
+                        token: token.clone(),
+                        pass: "signed.pass".into(),
+                        key: phone_keys.public(),
+                        sandbox: true,
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+
+            let question = QuestionId::made_at(9);
+            let listed = bench.gateway.index().threads.remove(&thread).unwrap();
+            let mut summary = listed.summary;
+            summary.note_what_shows();
+            summary
+                .apply(&Event {
+                    seq: summary.seq + 1,
+                    at_ms: now_ms(),
+                    kind: EventKind::Asked {
+                        id: question,
+                        question: "Ship the push relay?".into(),
+                        choices: vec!["Yes".into(), "No".into()],
+                        pick: None,
+                        blocks: false,
+                        offer: None,
+                    },
+                })
+                .unwrap();
+            bench
+                .gateway
+                .report(
+                    worker,
+                    link,
+                    vec![Report::Thread {
+                        thread,
+                        project: ProjectId::made_at(1),
+                        summary: Box::new(summary),
+                    }],
+                )
+                .unwrap();
+            Self {
+                phone,
+                thread,
+                question,
+                phone_keys,
+                token,
+            }
+        }
+    }
+
+    fn begins(bench: &Bench, at_ms: u64) -> bool {
+        let mut core = bench.gateway.core();
+        let begun = core.view().work(|work| work.begin(&bench.gateway, at_ms));
+        begun.iter().any(|begun| begun.key == job_key())
+    }
+
+    #[tokio::test]
+    async fn one_that_fails_waits_longer_each_time_but_a_new_one_goes_at_once() {
+        let bench = Bench::new();
+        let asking = Asking::on(&bench).await;
+        let status = Arc::new(Mutex::new(StatusCode::TOO_MANY_REQUESTS));
+        let (url, server) = mock_relay(status, Arc::default()).await;
+        let mut now = now_ms();
+        bench.gateway.tick(now);
+        assert!(begins(&bench, now));
+        for minutes in [1, 2, 4] {
+            let did = send_to(bench.gateway.clone(), &url).await;
+            let ends = |work: &mut Work<Gateway>| work.ended(&job_key(), End::Did(did), now);
+            bench.gateway.core().view().work(ends);
+            let until = now + minutes * 60_000;
+            for at in [now + 5_000, until - 1] {
+                bench.gateway.tick(at);
+                assert!(!begins(&bench, at), "it still waits {minutes} min");
+            }
+            now = until;
+            bench.gateway.tick(now);
+            assert!(begins(&bench, now));
+        }
+        let did = send_to(bench.gateway.clone(), &url).await;
+        let ends = |work: &mut Work<Gateway>| work.ended(&job_key(), End::Did(did), now);
+        bench.gateway.core().view().work(ends);
+        assert!(!begins(&bench, now));
+        let other = ThreadId::made_at(77);
+        {
+            let mut core = bench.gateway.core();
+            let mut view = core.view();
+            enqueue_clear(&mut view, other);
+            enqueue_clear(&mut view, asking.thread);
+            for waiting in view.mine_mut::<State>().pending_pushes.values_mut() {
+                let badges = waiting.alert.iter_mut().map(|alert| &mut alert.badge);
+                badges.for_each(|badge| *badge += 1);
+            }
+        }
+        bench.gateway.tick(now);
+        assert!(!begins(&bench, now), "a clear or a badge wakes nothing");
+        {
+            let mut core = bench.gateway.core();
+            let view = core.view();
+            let waiting = &view.mine::<State>().pending_pushes;
+            let clears = waiting.values().filter(|it| it.silent);
+            let clears: Vec<_> = clears.flat_map(|it| it.threads.clone()).collect();
+            let what = "a clear never follows a later alert";
+            assert_eq!(clears, [other], "{what}");
+        }
+        let connector = ConnectorId::made_at(1);
+        let to = SignInTo::Connector {
+            connector: connector.into(),
+        };
+        let news = News::SignInAlert { to };
+        enqueue(&mut bench.gateway.core().view(), asking.phone, &news);
+        assert!(begins(&bench, now));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn one_the_relay_refuses_isnt_sent_again_but_one_it_never_saw_is() {
+        let bench = Bench::new();
+        let _asking = Asking::on(&bench).await;
+        let status = Arc::new(Mutex::new(StatusCode::NOT_FOUND));
+        let seen = Arc::new(Mutex::new(vec![]));
+        let (url, server) = mock_relay(status.clone(), seen.clone()).await;
+        bench.gateway.tick(now_ms());
+        assert!(send_to(bench.gateway.clone(), &url).await.is_err());
+        *status.lock().unwrap() = StatusCode::BAD_REQUEST;
+        for _ in 0..2 {
+            bench.gateway.tick(now_ms());
+            assert!(send_to(bench.gateway.clone(), &url).await.is_ok());
+        }
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        server.abort();
+    }
+
     #[tokio::test]
     async fn gateway_seals_signs_delivers_and_handles_retry_and_dead_tokens() {
         let bench = Bench::new();
-        let (worker, link, thread) = with_a_thread(&bench);
-        let phone = DeviceId::made_at(44);
-        let intro = Introduction {
-            id: phone,
-            key: DeviceKey::generate().public(),
-            name: "iPhone".into(),
-            kind: DeviceKind::Phone,
-        };
-        bench.gateway.set(Adds::Device { device: intro }).unwrap();
-
-        let phone_keys = PushKeyPair::generate();
-        let token = "a".repeat(64);
-        let caller = bench.gateway.lets_in(phone, &[Scope::Read]).unwrap();
-        register_push(
-            bench.gateway.clone(),
-            caller,
-            RegisterPush {
-                push: Some(PushRegistration {
-                    token: token.clone(),
-                    pass: "signed.pass".into(),
-                    key: phone_keys.public(),
-                    sandbox: true,
-                }),
-            },
-        )
-        .await
-        .unwrap();
-
-        let question_id = QuestionId::made_at(9);
-        let listed = bench.gateway.index().threads.remove(&thread).unwrap();
-        let mut summary = listed.summary;
-        summary.note_what_shows();
-        summary
-            .apply(&Event {
-                seq: summary.seq + 1,
-                at_ms: now_ms(),
-                kind: EventKind::Asked {
-                    id: question_id,
-                    question: "Ship the push relay?".into(),
-                    choices: vec!["Yes".into(), "No".into()],
-                    pick: None,
-                    blocks: false,
-                    offer: None,
-                },
-            })
-            .unwrap();
-        bench
-            .gateway
-            .report(
-                worker,
-                link,
-                vec![Report::Thread {
-                    thread,
-                    project: ProjectId::made_at(1),
-                    summary: Box::new(summary),
-                }],
-            )
-            .unwrap();
+        let Asking {
+            thread,
+            question: question_id,
+            phone_keys,
+            token,
+            ..
+        } = Asking::on(&bench).await;
 
         let status = Arc::new(Mutex::new(StatusCode::INTERNAL_SERVER_ERROR));
         let seen = Arc::new(Mutex::new(Vec::new()));
