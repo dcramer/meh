@@ -94,7 +94,7 @@ struct Sidebar: View {
                         ForEach(gateway.sections) { rows(of: $0) }
                         if gateway.hasView && gateway.sections.isEmpty {
                             if gateway.isSynced {
-                                Text("No threads yet. Start one, and it shows up here.")
+                                Text("No threads yet.")
                                     .font(.threadTitle)
                                     .foregroundStyle(look.quiet)
                                     .padding(Self.toIcon)

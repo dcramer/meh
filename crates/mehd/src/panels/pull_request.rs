@@ -320,22 +320,16 @@ fn not_signed_in(settings: &State) -> Option<View> {
     if settings.is_signed_in(id) && !has_expired {
         return None;
     }
-    let (title, text) = match has_expired {
-        true => (
-            "GitHub's sign-in expired",
-            "Pull requests show up here once you sign in again.",
-        ),
-        false => (
-            "GitHub isn't signed in",
-            "Pull requests show up here once it is.",
-        ),
+    let title = match has_expired {
+        true => "GitHub's sign-in expired",
+        false => "GitHub isn't signed in",
     };
     let its_page = format!("{EXTENSION_PAGE}{GITHUB}");
     let can_sign_in = kept.account().is_some_and(|its| its.can_sign_in());
     Some(match can_sign_in {
         true => View::Nothing {
             title: title.into(),
-            text: text.into(),
+            text: String::new(),
             button: Some(Button::link("Sign in", its_page)),
         },
         false => View::nothing(title, "This build of meh can't sign in."),
@@ -356,10 +350,7 @@ async fn overview(context: &Context<'_>) -> Result<Shown, Failure> {
     let chosen = looks_at.pr.and_then(|id| summary.pull_request(&id));
     let pr = match (chosen, all.as_slice()) {
         (_, []) => {
-            return Ok(show(View::nothing(
-                "No pull request yet",
-                "Once the agent opens one, it shows up here.",
-            )));
+            return Ok(show(View::nothing("No pull request yet", "")));
         }
         (Some(pr), _) => pr,
         (None, [_, _, ..]) if looks_at.all => {

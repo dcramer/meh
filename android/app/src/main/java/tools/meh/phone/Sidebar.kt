@@ -147,7 +147,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
             if (sections.isEmpty()) item {
                 val line = when {
                     typed.isNotEmpty() -> "No matches."
-                    gateway.state.bool("synced") -> "No threads yet. Start one, and it shows up here."
+                    gateway.state.bool("synced") -> "No threads yet."
                     gateway.standing == "connecting" -> "Loading threads…"
                     gateway.standing == "suspended" -> "Threads will show up once this $device is resumed."
                     else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."

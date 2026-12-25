@@ -153,9 +153,8 @@ fn changed(log: &ThreadLog, at: &Value) -> Option<View> {
         ..Row::default()
     });
     let rows: Vec<_> = rows.collect();
-    let text = "Files the agent edits show up here.";
     if rows.is_empty() {
-        return Some(View::nothing("No changes yet", text));
+        return Some(View::nothing("No changes yet", ""));
     }
     let rows = View::Rows { rows, find: None };
     let opens = Button::new("Open a pull request", json!({"does": "open"})).primary();

@@ -175,7 +175,7 @@ const tests = () => {
     const { said: made } = await call("blender_open", { file: "rocket.blend" });
     assert.deepEqual(made, [`Made ${join(work, "rocket.blend")}. It's empty.`]);
     const { title, about, looks } = await until(onScreen);
-    assert.deepEqual({ title, about, looks }, { title: "rocket.blend", about: "What the agent sees", looks: true });
+    assert.deepEqual({ title, about, looks }, { title: "rocket.blend", about: "", looks: true });
     assert.deepEqual((await call("blender_look", { side: "top" })).said, ["a picture from top"]);
     assert.deepEqual(await call("blender_look", { side: "camera" }), { said: ["the scene has no camera"], isError: true });
     assert.ok((await call("blender_open", { file: "notes.txt" })).isError);
@@ -198,7 +198,7 @@ const tests = () => {
     use({ do: "press", button: "materials" });
     await until(() => lit() === "follow is on, all, solid, materials is on, ask");
     use({ do: "press", button: "follow" });
-    await until(() => onScreen().about === "Your view · Drawing");
+    await until(() => onScreen().about === "Drawing");
     assert.equal(lit(), "follow, all, solid, materials is on, ask");
     const [drawn, where] = (await call("blender_look", { side: "person" })).said;
     assert.equal(drawn, "a picture from person");

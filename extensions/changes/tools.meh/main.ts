@@ -18,7 +18,7 @@ const panel: Panel<At> = {
   async render(thread, at) {
     if (at) return ui.diff(at.change, await thread.diff(at.change));
     const changes = await thread.changes();
-    if (!changes.length) return ui.nothing("No changes yet", "Files the agent edits show up here.");
+    if (!changes.length) return ui.nothing("No changes yet", "");
     return ui.column(
       !thread.is_chat && !thread.pull_request && ui.buttons(ui.button("Open a pull request", "open", { primary: true })),
       ui.rows<At>(

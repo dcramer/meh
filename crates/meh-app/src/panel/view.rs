@@ -515,7 +515,7 @@ pub(super) fn nothing(title: &str, text: &str, cx: &App) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.to_owned()),
         )
-        .child(ui::quiet(text.to_owned(), cx).text_center())
+        .children((!text.is_empty()).then(|| ui::quiet(text.to_owned(), cx).text_center()))
 }
 
 pub(super) fn markdown(text: &str, key: &str, cx: &mut Context<Shell>) -> AnyElement {

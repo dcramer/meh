@@ -180,7 +180,9 @@ struct PanelNodeView: View {
         case .nothing(let title, let text, let button):
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.heading).foregroundStyle(look.text).accessibilityAddTraits(.isHeader)
-                Text(text).font(.control).foregroundStyle(look.quiet).fixedSize(horizontal: false, vertical: true)
+                if !text.isEmpty {
+                    Text(text).font(.control).foregroundStyle(look.quiet).fixedSize(horizontal: false, vertical: true)
+                }
                 if let button { PanelButtonView(on: on, button: button).padding(.top, 8) }
             }
             .padding(.vertical, 24)

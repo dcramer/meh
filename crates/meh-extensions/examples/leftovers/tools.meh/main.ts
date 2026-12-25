@@ -52,7 +52,7 @@ const panel: Panel<At> = {
   async render(thread, at) {
     if (at) return ui.diff(at.change, await thread.diff(at.change));
     const { all, missed } = await leftovers(thread);
-    if (!all.length && !missed) return ui.nothing("Nothing left behind", "To-dos, debugging and skipped tests in the changes show up here.");
+    if (!all.length && !missed) return ui.nothing("Nothing left behind", "It looks for to-dos, debugging and skipped tests.");
     return ui.column(
       missed > 0 && ui.quiet(`Only the first ${MOST_FILES} files were looked at.`),
       all.length > 0 && ui.buttons(ui.button("Clean them up", "clean", { primary: true })),

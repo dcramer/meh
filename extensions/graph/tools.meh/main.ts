@@ -22,7 +22,7 @@ export default extension({
   page: {
     async render(project) {
       const threads = going(await project.threads());
-      if (!threads.length) return ui.nothing("Nothing going on", "Threads that work show up here, with the ones they started.");
+      if (!threads.length) return ui.nothing("Nothing going on", "");
       return ui.graph(threads.map(box));
     },
   },

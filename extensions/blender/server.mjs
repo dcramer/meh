@@ -172,7 +172,6 @@ const NAMES = {
   top: "Top",
   bottom: "Bottom",
 };
-const seenAs = (side) => (side === "agent" ? "What the agent sees" : (NAMES[side] ?? "Your view"));
 const SHADINGS = { solid: "Solid", materials: "Materials" };
 const SHADING_ICONS = { solid: "circle", materials: "contrast" };
 const shadings = (about) => Object.entries(SHADINGS).map(([id, name]) => ({ id, name, icon: SHADING_ICONS[id], on: about.shading === id }));
@@ -202,7 +201,7 @@ let lastUsed = Date.now();
 
 const tell = () => {
   const about = blender?.about;
-  const words = about && [seenAs(about.side), about.unsaved && "Unsaved", about.slow && "Drawing"];
+  const words = about && [NAMES[about.side], about.unsaved && "Unsaved", about.slow && "Drawing"];
   const open = about?.file
     ? [
         {

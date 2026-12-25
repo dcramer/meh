@@ -250,7 +250,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
             Modifier.padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(node.str("title"), Modifier.semantics { heading() }, style = Type.heading, color = look.text)
-            Text(text, style = Type.control, color = look.quiet)
+            if (text.isNotEmpty()) Text(text, style = Type.control, color = look.quiet)
             node.obj("button")?.let { Box(Modifier.padding(top = 8.dp)) { PanelButton(on, it) } }
         }
         else -> Text("Open this in meh on your computer.", style = Type.control, color = look.quiet)

@@ -50,12 +50,11 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
             near: latest(index, |its| its.project == id, now),
             ..Preview::default()
         },
-        Place::PageOfAccount(_) => says("Across all your projects."),
         Place::ProjectSettings(id) => {
             let remote = state.projects.get(&id).and_then(|its| its.remote.clone());
             Preview {
                 facts: remote.map(|it| ("Repository", it)).into_iter().collect(),
-                ..says("Its worktrees and connectors.")
+                ..Preview::default()
             }
         }
         Place::Device(id) => Preview {
@@ -99,14 +98,15 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
             }
         }
         Place::Settings(page) => of_page(index, page),
-        Place::NewThread => says("Pick a project, then say what you want."),
         Place::NewChat => says("A thread without a project."),
-        Place::Notifications => says("What came of your threads."),
-        Place::Activity => says("What your agents did, and how much of it."),
         Place::AddProject => says("One you already have."),
         Place::NewProject => says("An empty one, from just a name."),
-        Place::AddComputer => says("Another computer to run threads on."),
-        Place::Keys => says("All of them, in one list."),
+        Place::PageOfAccount(_)
+        | Place::NewThread
+        | Place::Notifications
+        | Place::Activity
+        | Place::AddComputer
+        | Place::Keys => Preview::default(),
     };
     let title = match place {
         Place::Thread(id) => looking
