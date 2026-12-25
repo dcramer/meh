@@ -79,7 +79,7 @@ impl Bench {
     }
 
     fn offered(&self, of: &Whose) -> Option<String> {
-        let menu = self.offers.menu(of, "/", 1)?;
+        let menu = self.offers.menu(of, &[], "/", 1)?;
         menu.choices.first().map(|choice| choice.written.clone())
     }
 }

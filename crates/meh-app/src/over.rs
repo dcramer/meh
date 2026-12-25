@@ -1291,8 +1291,8 @@ impl Shell {
         let below = rows.split_off(above.count());
         let says_why_not = list.search.as_ref().is_some_and(Search::says_why_not);
         let nothing_found = rows.is_empty() && list.field.is_some() && !says_why_not;
-        let is_empty = rows.is_empty() && matches!(list.kind, Kind::Skills);
-        let why_no_skills = is_empty.then(|| self.why_no_skills(cx)).flatten();
+        let is_skills = matches!(list.kind, Kind::Skills);
+        let why_no_skills = is_skills.then(|| self.why_no_skills(cx)).flatten();
         let why_no_skills = why_no_skills.map(|why| ui::quiet(why, cx).p(px(9.)));
         let most = most.min(room);
         let rows = match list.kind {

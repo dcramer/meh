@@ -1,6 +1,6 @@
 use meh_client::{
     board::Board,
-    skills::{Menu, Offers, details::since, source},
+    skills::{Command, Menu, Offers, details::since, source},
 };
 use meh_link::{
     api::{
@@ -91,6 +91,7 @@ pub fn read(
     offers: &mut Offers,
     board: &Board,
     of: Option<Whose>,
+    commands: &[Command],
     text: &str,
     cursor: usize,
 ) -> Value {
@@ -100,7 +101,7 @@ pub fn read(
         .map(|((place, _), of)| (of.clone(), place.start));
     offers.follow(board, naming);
     let menu = named.map(|((place, _), of)| {
-        let menu = offers.menu(&of, text, cursor);
+        let menu = offers.menu(&of, commands, text, cursor);
         shown(&board.index, place, menu.as_ref())
     });
     menu.unwrap_or_default()
@@ -173,7 +174,7 @@ mod tests {
 
     fn read_at(text: &str, cursor: usize) -> Value {
         let of = whose();
-        read(&mut offers(&of), &board(), Some(of), text, cursor)
+        read(&mut offers(&of), &board(), Some(of), &[], text, cursor)
     }
 
     fn names(menu: &Value) -> Vec<&str> {
@@ -219,7 +220,7 @@ mod tests {
         index.skill_sources = vec![its];
         let state = &mut index.state;
         state.skills.insert(from.to_string(), Skills::default());
-        let menu = shown(&index, 0..1, offers.menu(&of, "$", 1).as_ref());
+        let menu = shown(&index, 0..1, offers.menu(&of, &[], "$", 1).as_ref());
         let off = &menu["choices"][0];
         assert_eq!(off["written"], "$acme-tickets:triage ");
         assert_eq!(off["review"]["has_changed"], true);
@@ -272,7 +273,7 @@ mod tests {
         assert_eq!(menu, nothing);
         assert_eq!(read_at("/ship it", 8), Value::Null);
         let (one, another) = (whose(), whose());
-        let elsewhere = read(&mut offers(&one), &board(), Some(another), "/", 1);
+        let elsewhere = read(&mut offers(&one), &board(), Some(another), &[], "/", 1);
         assert_eq!(names(&elsewhere), [""; 0]);
     }
 }

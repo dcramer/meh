@@ -1,4 +1,4 @@
-use super::Menu;
+use super::{Command, Menu};
 use crate::{
     board::Board,
     link::BoxFuture,
@@ -139,10 +139,16 @@ impl Offers {
         self.there = there;
     }
 
-    pub fn menu(&self, of: &Whose, text: &str, cursor: usize) -> Option<Menu> {
+    pub fn menu(
+        &self,
+        of: &Whose,
+        commands: &[Command],
+        text: &str,
+        cursor: usize,
+    ) -> Option<Menu> {
         let is_its = self.of.as_ref() == Some(of);
         is_its
-            .then(|| Menu::read(text, cursor, &self.there))
+            .then(|| Menu::read(text, cursor, &self.there, commands))
             .flatten()
     }
 }

@@ -3,7 +3,10 @@ use crate::{
     shell::{At, Shell},
 };
 use gpui_kit::*;
-use meh_client::skills::{Choice, Menu, Offers, details::Which};
+use meh_client::{
+    compose,
+    skills::{Choice, Menu, Offers, details::Which},
+};
 use meh_link::api::{SkillsThere, Whose};
 use meh_proto::skills::{being_named, short};
 use std::{ops::Range, sync::Arc};
@@ -39,7 +42,13 @@ impl Shell {
     fn skill_menu(&self, cx: &App) -> Option<Menu> {
         let field = self.composer.field.read(cx);
         let offers = &self.composer.skills.offers;
-        offers.menu(&self.whose_skills()?, &field.value(), field.cursor())
+        let of = self.whose_skills()?;
+        let thread = match of {
+            Whose::Thread { thread } => Some(thread),
+            Whose::New { .. } => None,
+        };
+        let commands = compose::commands(&self.hub.read(cx).index, self.worker(cx), thread);
+        offers.menu(&of, &commands, &field.value(), field.cursor())
     }
 
     pub fn why_no_skills(&self, cx: &App) -> Option<String> {

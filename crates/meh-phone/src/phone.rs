@@ -1698,13 +1698,21 @@ impl Actor {
                 text,
                 cursor,
             } => {
-                let new = |project| {
-                    let start = self.starting.in_project(&self.board.index, project);
-                    start.whose_skills(project)
+                let index = &self.board.index;
+                let (of, worker) = match (thread, project) {
+                    (Some(thread), _) => {
+                        let worker = index.threads.get(&thread).map(|listed| listed.worker);
+                        (Some(Whose::Thread { thread }), worker)
+                    }
+                    (None, Some(project)) => {
+                        let start = self.starting.in_project(index, project);
+                        (start.whose_skills(project), start.worker(index, project))
+                    }
+                    (None, None) => (None, None),
                 };
-                let thread = thread.map(|thread| Whose::Thread { thread });
-                let of = thread.or_else(|| project.and_then(new));
-                let menu = skills::read(&mut self.offers, &self.board, of, &text, cursor);
+                let commands = compose::commands(index, worker, thread);
+                let board = &self.board;
+                let menu = skills::read(&mut self.offers, board, of, &commands, &text, cursor);
                 return self.reply(id, Ok(menu));
             }
             Ask::ReviewSkill { skill } => {
