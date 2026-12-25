@@ -596,6 +596,9 @@ const models = [
   model('claude-opus-4-8', 'Opus 4.8', complex),
   model('claude-opus-4-7', 'Opus 4.7', complex, every.slice(0, 3)),
   model('claude-sonnet-4-6', 'Sonnet 4.6', simple, every.slice(0, 3)),
+  model('claude-opus-4-6', 'Opus 4.6', complex, every.slice(0, 3)),
+  model('claude-opus-4-5', 'Opus 4.5', complex, every.slice(0, 3)),
+  model('claude-haiku-4-5', 'Haiku 4.5', 'Fastest for quick answers', []),
 ].filter(({ value }) => !lacking.includes(value) && !lacking.includes('all'));
 
 const methods = {

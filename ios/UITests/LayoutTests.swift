@@ -196,6 +196,9 @@ final class LayoutTests: PhoneTests {
         phone.tap("Overview")
         phone.shown(back, "the list of the panel, closed")
         XCTAssertFalse(threads.exists, "closed, the panel is all there is")
+        picksFromAllModels(phone)
+        phone.tap("Overview")
+        phone.shown(back, "the list of the panel, after picking a model")
         let (up, file) = (phone.named("Up"), phone.named("calc.py"))
         XCTAssertFalse(up.exists, "nothing is above the list")
         phone.tap("Files")
@@ -236,6 +239,21 @@ final class LayoutTests: PhoneTests {
         phone.shown(threads, "a thread, closed")
         phone.swipeFromLeftEdge()
         phone.shown(jump, "the list, swiped back to")
+    }
+
+    private func picksFromAllModels(_ phone: Phone) {
+        phone.tap("More")
+        phone.shown(phone.choice("Archive"), "all of the menu")
+        phone.shoot("closed-menu")
+        phone.choice("Model").tap()
+        phone.choice("More models").tap()
+        phone.choice("All models").tap()
+        phone.shown(phone.app.textFields["Search models"], "the search, over the thread")
+        phone.shoot("closed-all-models")
+        phone.pick("Opus 4.7", closing: false)
+        let its = NSPredicate(format: "identifier == 'Model' AND label CONTAINS 'Opus 4.7'")
+        phone.see(phone.app.buttons.matching(its).firstMatch, "the menu, with the model you picked")
+        phone.closeTheMenu()
     }
 
     func testEveryPaneOfADuoHasTheSameTopAndBottomLine() throws {
