@@ -1,7 +1,8 @@
 # meh
 
-Run Claude Code, Codex and Antigravity on your own computers, from one app. Give an agent some work, close your laptop, and
-answer from your phone when it asks. Each thread gets its own git worktree, on any device you've added.
+meh turns your computers into one private cloud for coding agents. They all connect to one gateway, which you run too. Start
+Claude Code, Codex, Antigravity or Pi on any of them, and answer its questions from your phone. Each thread gets its own git
+worktree.
 
 [How it works](https://meh.tools/docs/) · [Why it's like this](https://meh.tools/docs/design/) ·
 [Roadmap](https://meh.tools/docs/roadmap/)
