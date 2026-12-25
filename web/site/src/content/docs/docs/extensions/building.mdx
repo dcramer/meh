@@ -910,7 +910,7 @@ async create(its, { text, about }: Typed<string>) {
 ### Sending threads<a id="where-your-threads-are-sent" />
 
 With `"settings": { "exports": "sentry" }`, an action in `settings.actions` can call `its.send_threads_to`. From then on the gateway sends each turn there once
-it's done, [all of it](/docs/logs/#your-threads-in-your-own-tools).
+it's done, [all of it](/docs/threads/#your-threads-in-your-own-tools).
 
 <Seq
   actors={["Its view", "Gateway", "acme.dev"]}

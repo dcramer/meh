@@ -3,6 +3,11 @@
   "framework": "astro",
   "redirects": [
     {
+      "source": "/docs/logs{/}?",
+      "destination": "/docs/security/#telemetry",
+      "permanent": true
+    },
+    {
       "source": "/docs/plugins{/}?",
       "destination": "/docs/extensions/",
       "permanent": true

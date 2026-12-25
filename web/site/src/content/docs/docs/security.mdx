@@ -98,5 +98,19 @@ There's no meh account. Here's everything that leaves your computers:
 | Release checks and downloads | `meh.tools` (checked every 15 minutes) and GitHub |
 | Agent and extension command installs | GitHub, npm, and the agents' makers |
 | iPhone push registration and encrypted alerts while the app isn't open | Our relay on `meh.tools` (which keeps nothing) and Apple. See [waking it up](/docs/mobile/#waking-it-up) |
-| Basic telemetry (random install ID, meh version, and channel) | Us, in Sentry, [unless you turn it off](/docs/logs/) |
-| Errors and traces | Nobody by default; our Sentry, [only if you turn Diagnostics on](/docs/logs/#diagnostics) |
+| Basic telemetry (random install ID, meh version, and channel) | Us, in Sentry, [unless you turn it off](#telemetry) |
+| Errors and traces | Nobody by default; our Sentry, [only if you turn Diagnostics on](#telemetry) |
+
+### Telemetry
+
+**Settings > General > Share with the meh team** decides what all your devices share with us. Builds that can't report to us don't
+have it.
+
+- **Off:** nothing.
+- **Basic (default):** a random ID for your install, meh's version, and whether it's a release, a nightly, or a development build.
+- **Diagnostics (opt-in):** also crashes, kinds of errors, what you did in the app (such as opening a thread), and timings, with
+  your operating system, model names, token counts, and random IDs for the session and the thread.
+
+What you and your agents write is never included, nor are code, commands and their output, file paths, web and email addresses, keys,
+or the names of people, devices, projects, branches, and threads. A crash's own message is cut off at the first thing it quotes.
+Agents and MCP servers may report to their own makers, which this setting doesn't change.

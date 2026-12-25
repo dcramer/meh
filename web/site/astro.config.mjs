@@ -17,7 +17,7 @@ const sidebar = [
   { label: "Habitats", items: ["habitats", "worktrees", "sandbox", "janitor"].map(page) },
   { label: "Agents", items: ["agents", "profiles", "mcp", "skills", "agent-tools"].map(page) },
   { label: "Extensions", items: ["extensions", ...["building", "browser", "ios-simulator", "android-emulator", "blender", "sentry"].map((name) => `extensions/${name}`)].map(page) },
-  { label: "Reference", items: ["command", "api", "logs", "trouble"].map(page) },
+  { label: "Reference", items: ["command", "api", "trouble"].map(page) },
   { label: "The fine print", items: ["privacy", "terms", "support"] },
 ];
 

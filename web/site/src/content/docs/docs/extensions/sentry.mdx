@@ -7,7 +7,7 @@ plate: sentry
 Paste a [Sentry](https://sentry.io) issue link into a thread and your agent can inspect the stack trace, breadcrumbs, and logs and
 fix the root cause. The **Sentry** extension is installed by default and stays inactive until you sign in under **Settings >
 Extensions > Sentry**. It works with Sentry Cloud on US and EU hosts; for self-hosted Sentry, use
-[Your threads in your own tools](/docs/logs/#your-threads-in-your-own-tools) with a DSN instead.
+[Your threads in your own tools](/docs/threads/#your-threads-in-your-own-tools) with a DSN instead.
 
 ## What signing in enables
 
@@ -29,7 +29,7 @@ project is desktop-only). Whenever a turn completes in any thread on any worker,
 with every tool call, model name, and token count, even with all apps closed. If Sentry is temporarily unreachable, unsent turns are
 retained for up to **30 days**.
 
-Because trace export sends [everything said and done](/docs/logs/#your-threads-in-your-own-tools) from every thread on your
+Because trace export sends [everything said and done](/docs/threads/#your-threads-in-your-own-tools) from every thread on your
 gateway (across all profiles and groups) with nothing scrubbed, pick a private Sentry project visible only to people authorized to
 read all of your threads.
 

@@ -93,3 +93,13 @@ thread [expires](/docs/janitor/#when-a-thread-expires), by default 30 days after
 
 Logs are stored unencrypted on the worker's disk, and a backup copy from before a meh update can remain for a week or more. If a
 command ever prints a password or secret, rotate it.
+
+## Your threads in your own tools
+
+Your gateway can send every thread to a tool of your own as traces. This is apart from meh's
+[telemetry](/docs/security/#telemetry). For Sentry Cloud, [pick a project](/docs/extensions/sentry/#your-threads-as-traces) under
+**Settings > Extensions > Sentry** in meh. For self-hosted Sentry or any other [OpenTelemetry](https://opentelemetry.io) receiver,
+enter its DSN or endpoint under **Settings > Advanced > Export**, with an authorization header if it needs one.
+
+From then on, each completed turn in any thread is sent as one trace, with what was asked and answered, every tool call, the model,
+and token counts. **Nothing is scrubbed**, so a key that a command printed is sent too. To stop, set **Export threads** to **Off**.

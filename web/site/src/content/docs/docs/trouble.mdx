@@ -80,6 +80,11 @@ Most messages tell you what to do right away. These need extra context:
 - **An agent can't find a newly installed program:** running agents keep the `PATH` they started with. Start a new thread so the
   agent picks up your updated `PATH`.
 
+## The log on your device
+
+`mehd` keeps its log in `~/.meh/mehd.log` and never uploads it. Run `meh logs` to print the last 50 lines, or `meh logs -f` to
+follow new ones. For more detail, [set `MEH_LOG` on mehd's service](/docs/mehd/#variables-for-its-service) to `debug` or `trace`.
+
 ## Asking for help
 
 Choose **Debug report** under **Settings > General** to bundle status checks and the tail of `mehd.log` from every device.

@@ -57,7 +57,7 @@ If a startup file ends with `exec tmux` (or anything waiting for a TTY), it hang
 ## Variables for its service
 
 Because `systemd` or `launchd` starts `mehd` rather than your terminal, environment variables in `.zshrc` or your current shell
-(such as [`MEH_LOG`](/docs/logs/#the-log-on-your-device)) don't reach `mehd`.
+(such as [`MEH_LOG`](/docs/trouble/#the-log-on-your-device)) don't reach `mehd`.
 
 On Linux, run `systemctl --user edit mehd` and add:
 
