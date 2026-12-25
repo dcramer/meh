@@ -114,9 +114,9 @@ mod tests {
     }
 
     #[test]
-    fn every_theme_is_in_the_list_once() {
-        let names = Theme::ALL.map(Theme::name);
-        let once: std::collections::BTreeSet<_> = names.into_iter().collect();
-        assert_eq!(once.len(), names.len());
+    fn the_list_is_in_the_order_of_the_enum() {
+        for (at, theme) in Theme::ALL.into_iter().enumerate() {
+            assert_eq!(theme as usize, at, "{}", theme.name());
+        }
     }
 }

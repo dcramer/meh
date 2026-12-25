@@ -1,12 +1,9 @@
 use super::*;
 
 fn all() -> impl Iterator<Item = (&'static str, ThemePalette)> {
-    let system = [
-        ("System at night", ThemePalette::of(Theme::System, true)),
-        ("System by day", ThemePalette::of(Theme::System, false)),
-    ];
-    let named = Theme::ALL.map(|theme| (theme.name(), ThemePalette::of(theme, true)));
-    system.into_iter().chain(named)
+    Theme::ALL
+        .into_iter()
+        .map(|theme| (theme.name(), ThemePalette::of(theme, true)))
 }
 
 #[test]

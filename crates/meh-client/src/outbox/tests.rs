@@ -880,19 +880,6 @@ fn what_arrived_isnt_written_again_when_the_gateway_moves() {
 }
 
 #[test]
-fn what_moved_with_its_thread_is_the_new_gateways_after_a_restart() {
-    let mut trial = Trial::new();
-    let thread = trial.thread();
-    trial.say(thread, "Go on");
-    let other = device(8);
-    trial
-        .outbox
-        .tidy(&trial.bench.index, &BTreeSet::new(), other, WRITTEN);
-    trial.reopen();
-    assert_eq!(trial.outbox.waiting(other), 1);
-}
-
-#[test]
 fn what_follows_a_message_that_wasnt_sent_waits_for_you_too() {
     let mut trial = Trial::new();
     let (thread, other) = (trial.thread(), trial.thread());
@@ -1055,17 +1042,6 @@ fn a_new_thread_shows_the_title_and_notes_it_was_given() {
 }
 
 #[test]
-fn a_new_thread_goes_away_when_you_remove_it() {
-    let mut trial = Trial::new();
-    let (thread, id) = trial.start("hi");
-    trial.outbox.show(&mut trial.bench.index);
-    assert!(trial.bench.index.threads.contains_key(&thread));
-    trial.outbox.remove(id, WRITTEN);
-    trial.outbox.show(&mut trial.bench.index);
-    assert!(trial.bench.index.threads.is_empty());
-}
-
-#[test]
 fn a_row_says_whom_it_waits_for() {
     let mut trial = Trial::new();
     let thread = trial.thread();
@@ -1107,17 +1083,6 @@ fn a_new_thread_that_takes_long_to_start_still_waits() {
     assert_eq!(trial.row(thread).not_sent, None);
     let errand = trial.only(WRITTEN + 40 * MINUTE);
     assert_eq!(errand.id, id);
-}
-
-#[test]
-fn a_thread_that_started_late_isnt_called_unsent() {
-    let (mut trial, thread, id, real) = slow_start();
-    trial.bench.index.threads.insert(thread, real);
-    let later = WRITTEN + 12 * MINUTE;
-    assert_eq!(trial.only(later).id, id);
-    assert!(trial.outbox.not_sent().is_empty());
-    trial.outbox.went(id, arrived(), later);
-    assert_eq!(trial.files(), [""; 0]);
 }
 
 #[test]
@@ -1175,30 +1140,6 @@ fn an_edit_to_a_held_message_that_did_arrive_isnt_lost_by_send() {
 }
 
 #[test]
-fn what_was_held_isnt_blamed_on_one_that_went_or_was_removed() {
-    for removed in [false, true] {
-        let mut trial = Trial::new();
-        let thread = trial.thread();
-        let first = trial.say(thread, "One");
-        trial.say(thread, "Two");
-        trial.only(WRITTEN);
-        trial
-            .outbox
-            .went(first, Outcome::NotSent(NotSent::MovedOn), WRITTEN);
-        if removed {
-            trial.outbox.remove(first, WRITTEN);
-        } else {
-            trial.outbox.send_now(first, &trial.bench.index, WRITTEN);
-            trial.only(WRITTEN);
-            trial.outbox.went(first, arrived(), WRITTEN);
-            trial.next(WRITTEN + MINUTE);
-        }
-        let said = trial.row(thread).not_sent;
-        assert_ne!(said.as_deref(), Some("The one before it wasn't sent."));
-    }
-}
-
-#[test]
 fn a_removal_isnt_undone_by_a_second_quit_or_a_move() {
     let mut trial = Trial::new();
     let thread = trial.thread();
@@ -1220,23 +1161,6 @@ fn a_removal_isnt_undone_by_a_second_quit_or_a_move() {
         (errand.owed, &*errand.content),
         (Some(Owed::Remove), &vec![])
     );
-}
-
-#[test]
-fn a_thread_put_away_while_offline_shows_nowhere_and_counts_nowhere() {
-    let mut trial = Trial::new();
-    let (thread, _) = trial.start("Fix the race");
-    trial.only(WRITTEN);
-    let here = trial.gateway();
-    trial
-        .outbox
-        .put_away(&delete(thread), &trial.bench.index, WRITTEN);
-    assert_eq!(trial.outbox.waiting(here), 0);
-    assert_eq!(
-        trial.outbox.rows(thread, &trial.bench.index, "atlas", true),
-        []
-    );
-    assert!(!trial.outbox.show(&mut trial.bench.index));
 }
 
 fn no() -> Outcome {

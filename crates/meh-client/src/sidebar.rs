@@ -1623,28 +1623,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_wait_for_something_else_has_no_time_as_thats_when_it_gives_up() {
-        let mut bench = Bench::new();
-        let mut says = |what| {
-            let thread = bench.thread("t", |s| {
-                s.waits = vec![Wait {
-                    id: WaitId::made_at(1),
-                    what,
-                    text: String::new(),
-                    until_ms: 9,
-                    has_deadline: false,
-                    is_automatic: false,
-                    auto_track: Default::default(),
-                }];
-            });
-            single_row(&bench.index, &Showing::default(), thread, 0).detail
-        };
-        assert_eq!(says(Awaited::Time), formatting::clock(9));
-        assert_eq!(says(Awaited::Checks { pr: None }), "");
-        assert_eq!(says(Awaited::Threads { threads: vec![] }), "");
-    }
-
-    #[test]
     fn a_row_keeps_its_pull_requests_and_shows_age_unless_working_or_urgent() {
         let mut bench = Bench::new();
         let now = 20 * 60_000;

@@ -386,10 +386,7 @@ mod tests {
 
     #[test]
     fn a_threads_money_shows_only_where_its_billed() {
-        let key = Account::ApiKey {
-            organization: None,
-            ends: "7Q2f".into(),
-        };
+        let key = Account::key("7Q2f");
         let plan = Account::Subscription {
             email: None,
             plan: None,
@@ -447,10 +444,7 @@ mod tests {
 
     #[test]
     fn money_shows_only_where_its_billed() {
-        let (mut bench, id) = bench(Account::ApiKey {
-            organization: None,
-            ends: "7Q2f".into(),
-        });
+        let (mut bench, id) = bench(Account::key("7Q2f"));
         let thread = bench.thread("One", |_| {});
         let kept = [
             on_a_day(&bench, id, thread, NOW, 1),
@@ -473,10 +467,7 @@ mod tests {
             ];
             spent(&bench.index, &kept, id, NOW)
         };
-        let key = Account::ApiKey {
-            organization: None,
-            ends: "7Q2f".into(),
-        };
+        let key = Account::key("7Q2f");
         assert_eq!(spent_by(key).as_deref(), Some("$2.00 this month"));
         let plan = Account::Subscription {
             email: None,

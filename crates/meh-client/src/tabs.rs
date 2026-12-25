@@ -1115,7 +1115,7 @@ pub fn local_port(url: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{sidebar::tests::Bench, thread_artifacts::in_events};
+    use crate::{sidebar::tests::Bench, thread_artifacts::in_events as things};
     use meh_link::api::{ScreenRef, There};
     use meh_proto::content::Looks;
     use meh_proto::{
@@ -1237,10 +1237,6 @@ mod tests {
                 bytes: None,
             },
         )
-    }
-
-    fn things(events: &[Event]) -> Vec<Artifact> {
-        in_events(events)
     }
 
     fn listed(things: &[Artifact]) -> Vec<String> {
