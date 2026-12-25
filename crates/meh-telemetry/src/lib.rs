@@ -20,8 +20,8 @@ pub use outbox::{content, follow, follow_ours, is_on};
 pub use receiver::{Ours, Receiver, Setting, is_built_in};
 pub use shape::{LEFT, UNSEEN, reaches_its_gateway_by, waits_for_news};
 pub use trace::{
-    Past, answered, apart, beside, blocking, conversation, exited, failed, here, process, resume,
-    timed,
+    Past, answered, apart, asks_a_device, beside, blocking, conversation, exited, failed, here,
+    process, resume, step, timed,
 };
 pub use tracing_subscriber::fmt::MakeWriter;
 pub use uuid::Uuid;

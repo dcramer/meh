@@ -26,7 +26,10 @@ impl<T> Aside<T> {
 
     pub fn lock(&self) -> MutexGuard<'_, T> {
         let free = self.0.try_lock().ok();
-        free.unwrap_or_else(|| aside(|| self.0.lock().unwrap()))
+        free.unwrap_or_else(|| {
+            let _waits = meh_telemetry::step("wait for a lock").entered();
+            aside(|| self.0.lock().unwrap())
+        })
     }
 
     pub fn is_poisoned(&self) -> bool {

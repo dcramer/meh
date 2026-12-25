@@ -44,6 +44,7 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::watch, task::JoinHandle};
+use tracing::Instrument as _;
 
 const TOY: &str = "own:toy";
 
@@ -556,4 +557,36 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
     let of_the_one_before = meh_testing::soon(looks).await.unwrap().unwrap_err();
     let why = of_the_one_before.to_string();
     assert!(why.contains("changed meanwhile"), "{why}");
+}
+
+#[test]
+fn a_trace_of_a_threads_tabs_says_what_they_waited_for() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut thread = String::new();
+    let spans = meh_telemetry::testing::spans(false, || {
+        let asked = tracing::info_span!("asked", sentry.name = "asked");
+        let tabs = async {
+            let desk = Desk::with(toy(&json!({}), "render: () => ui.nothing(\"a\", \"b\")"));
+            (desk.thread, desk.tabs(desk.on_the_laptop(), None).await)
+        };
+        let (its, tabs) = runtime.block_on(tabs.instrument(asked));
+        assert!(tabs.contains(&TOY.to_owned()));
+        thread = its.to_string();
+    });
+    let whole = spans.iter().find(|span| span.name == "asked").unwrap();
+    for (name, op) in [
+        ("thread/panels", "rpc.client"),
+        ("wait for a turn", "meh.step"),
+        ("run an extension", "meh.step"),
+    ] {
+        let its = spans.iter().find(|span| span.name == name);
+        let its = its.unwrap_or_else(|| panic!("{name} isn't in {spans:?}"));
+        assert_eq!((its.parent, &*its.op), (Some(whole.id), op), "{name}");
+        assert!(its.ended.is_some(), "{name}");
+        let said = format!("{its:?}");
+        assert!(!said.contains(TOY) && !said.contains(&thread), "{said}");
+    }
 }

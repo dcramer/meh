@@ -101,6 +101,29 @@ pub fn process(program: &str, verb: &str) -> Span {
     )
 }
 
+pub fn step(name: &'static str) -> Span {
+    if Span::current().is_none() {
+        return Span::none();
+    }
+    tracing::info_span!("step", sentry.op = "meh.step", sentry.name = name)
+}
+
+pub fn asks_a_device(method: &str) -> Span {
+    if Span::current().is_none() {
+        return Span::none();
+    }
+    tracing::info_span!(
+        "rpc",
+        sentry.op = "rpc.client",
+        sentry.name = method,
+        otel.kind = "client",
+        otel.status_code = Empty,
+        "error.type" = Empty,
+        rpc.system.name = "meh",
+        rpc.method = method,
+    )
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place that keeps the trace"

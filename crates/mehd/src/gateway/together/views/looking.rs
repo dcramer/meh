@@ -39,6 +39,7 @@ use std::{
     time::Duration,
 };
 use tokio::{runtime::Handle, sync::oneshot, task::JoinSet, time::timeout};
+use tracing::Instrument as _;
 
 pub const LONGEST: Duration = Duration::from_secs(30);
 const GLANCES_WITHIN: Duration = Duration::from_secs(10);
@@ -58,7 +59,7 @@ where
     let turn = turn.ok_or_else(|| refused("meh is stopping"))?;
     let (wanted, no_longer) = oneshot::channel::<()>();
     let here = Handle::current();
-    let works = meh_telemetry::blocking(move || {
+    let works = move || {
         let _turn = turn;
         here.block_on(async {
             tokio::select! {
@@ -68,7 +69,9 @@ where
                 _ = no_longer => Err(refused("nobody waits for it any more")),
             }
         })
-    });
+    };
+    let runs = meh_telemetry::step("run an extension");
+    let works = runs.in_scope(|| meh_telemetry::blocking(works));
     let done = works.await;
     drop(wanted);
     done.map_err(|error| refused(error.to_string()))?
@@ -449,12 +452,13 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
     for (at, given) in its.given.into_iter().enumerate() {
         let found = found.clone().filter(|_| given.tried.is_some());
         let (gateway, caller, of) = (gateway.clone(), caller.clone(), Of::Thread(thread));
-        all.spawn(async move {
+        let glances = async move {
             let its = (gateway.clone(), given.clone());
             let glanced = glances_or_rehearses(gateway, caller, given, found).await?;
             let is_still = its.0.with(|core| its.1.is_still(&core.view(), of));
             Result::Ok(glanced.filter(|_| is_still).map(|glanced| (at, glanced)))
-        });
+        };
+        all.spawn(glances.in_current_span());
     }
     let mut glanced = vec![];
     while let Some(one) = all.join_next().await {

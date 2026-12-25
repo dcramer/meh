@@ -11,7 +11,7 @@ use super::{
 };
 use crate::now_ms;
 use meh_link::{
-    answer::{Answer, Failure, Request, read},
+    answer::{Answer, Failure, FailureKind, Request, read},
     api::{
         ForThread, Index, Order, Report, SuggestionAct, There, ThreadCommand, What, WorkerCommand,
         mcp, order,
@@ -23,6 +23,7 @@ use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     thread::Summary,
 };
+use meh_telemetry::asks_a_device;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -34,6 +35,7 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     time::{sleep, sleep_until, timeout_at},
 };
+use tracing::Instrument as _;
 
 const TICK: Duration = Duration::from_secs(5);
 const MOST_THREADS: usize = 100_000;
@@ -443,6 +445,24 @@ impl Gateway {
         what: What,
         within: Duration,
     ) -> Reached {
+        let asks = asks_a_device(&what.method());
+        let reached = self.reaches_it(by, device, what, within);
+        let reached = reached.instrument(asks.clone()).await;
+        match &reached {
+            Reached::Not | Reached::Lost => meh_telemetry::failed(&asks, "connection_error"),
+            Reached::Answered(Err(error)) => meh_telemetry::failed(&asks, error_type(error)),
+            Reached::Answered(Ok(_)) => {}
+        }
+        reached
+    }
+
+    async fn reaches_it(
+        &self,
+        by: Option<DeviceId>,
+        device: DeviceId,
+        what: What,
+        within: Duration,
+    ) -> Reached {
         let until = tokio::time::Instant::now() + within;
         let place = match self.place_with(device, until).await {
             Ok(place) => place,
@@ -483,13 +503,29 @@ impl Gateway {
         what: What,
         within: Duration,
     ) -> Result<Value> {
+        let asks = asks_a_device(&what.method());
+        let relayed = self.relays(worker, device.into(), what, within);
+        let relayed = relayed.instrument(asks.clone()).await;
+        if let Err(error) = &relayed {
+            meh_telemetry::failed(&asks, error_type(error));
+        }
+        relayed
+    }
+
+    async fn relays(
+        &self,
+        worker: DeviceId,
+        device: Option<DeviceId>,
+        what: What,
+        within: Duration,
+    ) -> Result<Value> {
         let until = tokio::time::Instant::now() + within;
         let place = self.place_with(worker, until).await?;
         let wait = {
             let mut core = self.core();
             let wrong = starts_one_in_the_wrong_place(&core.index, worker, &what);
             wrong.map_or(Ok(()), Err)?;
-            core.ask_from(place, worker, device.into(), what)?
+            core.ask_from(place, worker, device, what)?
         };
         match self.answer_unless(worker, wait, sleep_until(until)).await {
             Some(answer) => answer,
@@ -516,5 +552,15 @@ impl Gateway {
                 Some(Err(GatewayError::TooSlow(core.device_name(worker))))
             }
         }
+    }
+}
+
+fn error_type(error: &GatewayError) -> &'static str {
+    match error {
+        GatewayError::TooSlow(_) => "timeout",
+        GatewayError::Worker(failure) if failure.kind == FailureKind::TimedOut => "timeout",
+        GatewayError::Worker(_) => "refused",
+        error if error.is_off() => "connection_error",
+        _ => "_OTHER",
     }
 }

@@ -18,6 +18,7 @@ use meh_proto::{
     folder::Watched,
     id::{ClickId, DeviceId, ThreadId},
 };
+use meh_telemetry::step;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -28,7 +29,9 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, watch},
     task::JoinSet,
 };
+use tracing::Instrument as _;
 
+const WAITS_FOR_A_TURN: &str = "wait for a turn";
 const AT_ONCE: usize = 4;
 const LEFT_FOR_CLICKS: usize = 1;
 const LOOKS_FOR_EACH: usize = 2;
@@ -122,17 +125,21 @@ impl Turns {
     }
 
     pub async fn for_a_look(self, extension: &str) -> Option<Turn> {
-        let as_its = self.of(extension).acquire_owned().await.ok()?;
-        let as_a_look = self.looks.acquire_owned().await.ok()?;
-        Some(Turn {
-            _its: self.all.acquire_owned().await.ok()?,
-            _as_a_look: Some([as_its, as_a_look]),
-        })
+        let waits = async {
+            let as_its = self.of(extension).acquire_owned().await.ok()?;
+            let as_a_look = self.looks.acquire_owned().await.ok()?;
+            Some(Turn {
+                _its: self.all.acquire_owned().await.ok()?,
+                _as_a_look: Some([as_its, as_a_look]),
+            })
+        };
+        waits.instrument(step(WAITS_FOR_A_TURN)).await
     }
 
     pub async fn for_a_click(self) -> Option<Turn> {
+        let waits = self.all.acquire_owned();
         Some(Turn {
-            _its: self.all.acquire_owned().await.ok()?,
+            _its: waits.instrument(step(WAITS_FOR_A_TURN)).await.ok()?,
             _as_a_look: None,
         })
     }

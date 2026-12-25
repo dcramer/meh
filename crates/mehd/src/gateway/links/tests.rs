@@ -120,3 +120,63 @@ async fn agents_that_never_stop_asking_hear_that_its_too_much() {
     let why = told.result.unwrap_err();
     assert!(why.to_string().contains("too many"), "{why}");
 }
+
+#[test]
+fn a_trace_says_how_asking_a_device_failed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let spans = meh_telemetry::testing::spans(false, || {
+        let ends = async {
+            let bench = Bench::new();
+            let gateway = &bench.gateway;
+            let mut worker = Worker::joins(gateway, 2);
+            let (id, link) = (worker.id, worker.link);
+            let within = Duration::from_secs(5);
+            let is_watch = |what: &What| matches!(what, What::Watch(_));
+            let reaches = || gateway.reaches(None, id, watch().into(), within);
+            let relays = || gateway.relay_within(id, None, watch().into(), within);
+
+            let fine = async {
+                let order = worker.is_asked(is_watch).await;
+                worker.answers(gateway, order, &());
+            };
+            let (reached, ()) = tokio::join!(reaches(), fine);
+            assert!(matches!(reached, Reached::Answered(Ok(_))));
+
+            let refuses = async {
+                let order = worker.is_asked(is_watch).await;
+                let why = Failure::new(FailureKind::Other, "not in /home/ada");
+                worker.refuses(gateway, order, why);
+            };
+            let (relayed, ()) = tokio::join!(relays(), refuses);
+            assert!(matches!(relayed, Err(GatewayError::Worker(_))));
+
+            let late = meh_testing::quickly(reaches()).await;
+            assert!(matches!(
+                late,
+                Reached::Answered(Err(GatewayError::TooSlow(_)))
+            ));
+
+            let leaves = async {
+                worker.is_asked(is_watch).await;
+                worker.is_asked(is_watch).await;
+                gateway.unlink(id, link);
+            };
+            let (reached, ()) = tokio::join!(reaches(), leaves);
+            assert!(matches!(reached, Reached::Lost));
+            assert!(matches!(relays().await, Err(GatewayError::Offline(_))));
+        };
+        runtime.block_on(ends.instrument(tracing::info_span!("asked")));
+    });
+    let mut asked: Vec<_> = spans.iter().filter(|it| it.op == "rpc.client").collect();
+    asked.sort_by_key(|span| span.began);
+    let ends: Vec<_> = asked
+        .iter()
+        .map(|span| span.data.get("error.type").and_then(Value::as_str))
+        .collect();
+    let lost = Some("connection_error");
+    assert_eq!(ends, [None, Some("refused"), Some("timeout"), lost, lost]);
+    assert!(!format!("{asked:?}").contains("ada"));
+}
