@@ -304,6 +304,7 @@ final class HtmlTests: PhoneTests {
             phone.tap("Graph")
             Phone.comes("the panel's graph never turned") { self.isOnItsSide(phone) }
             phone.rests(box, "a thread, in the panel's graph")
+            XCTAssertGreaterThan(page(in: phone).frame.maxY, phone.window.height * 0.9, "the graph fills the panel, with no room for a keyboard that's gone")
             phone.shoot("graph-panel-side-\(look)", of: XCUIScreen.main)
             XCUIDevice.shared.orientation = .portrait
             Phone.comes("the graph never turned back") { !self.isOnItsSide(phone) }

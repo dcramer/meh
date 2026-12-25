@@ -68,7 +68,7 @@ final class KeyboardWatch {
     }
 
     private func willShow(_ frame: CGRect) {
-        if frame.isEmpty || intersectsScreen(frame) { shows() }
+        if frame == .zero || intersectsScreen(frame) { shows() }
     }
 
     private func willChange(_ frame: CGRect) {
