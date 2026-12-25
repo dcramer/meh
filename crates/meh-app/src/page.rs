@@ -247,7 +247,7 @@ impl Closed {
             .with_asynchronous_custom_protocol("meh".into(), self.page)
             .with_asynchronous_custom_protocol("meh-app".into(), self.frame)
             .with_ipc_handler(listen(self.post, self.names, self.key))
-            .with_navigation_handler(leads_nowhere_else(&address))
+            .with_navigation_handler(leads_nowhere_else(&address, self.reaches))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
             .with_download_started_handler(|_, _| false)
             .with_url(address);
@@ -276,14 +276,19 @@ pub fn origin(scheme: &str, host: &str) -> String {
     }
 }
 
-fn leads_nowhere_else(page: &str) -> impl Fn(String) -> bool + use<> {
+fn leads_nowhere_else(page: &str, reaches: Reaches) -> impl Fn(String) -> bool + use<> {
     let page = page.to_owned();
     let frames = format!("{}/", origin("meh-app", "frame"));
-    move |url| url == page || url.starts_with(&frames) || url == "about:srcdoc"
+    let has_cards = reaches == Reaches::WhatACardNames;
+    move |url| url == page || url.starts_with(&frames) || has_cards && url == "about:srcdoc"
 }
 
 fn is_the_page(uri: &str) -> bool {
     uri == format!("{}/", origin("meh", "page"))
+}
+
+fn is_ready(message: &Value) -> bool {
+    [&message["call"], &message["type"]].map(|its| its == "ready") != [false; 2]
 }
 
 fn listen(
@@ -294,7 +299,7 @@ fn listen(
     move |request| {
         if is_the_page(&request.uri().to_string())
             && let Ok(message) = serde_json::from_str::<Value>(request.body())
-            && (message["call"] != "ready" || message["key"] == *key)
+            && (!is_ready(&message) || message["key"] == *key)
             && !names.heard(&message)
         {
             let _ = post.send(WebMessage::Posted(message));
@@ -385,21 +390,25 @@ mod tests {
         says(json!({"call": "ready"}));
         says(json!({"call": "ready", "key": ""}));
         says(json!({"call": "ready", "key": "a guess"}));
+        says(json!({"type": "ready", "key": "a guess"}));
         assert!(posts.try_recv().is_err());
-        let ready = json!({"call": "ready", "key": "the-key"});
-        says(ready.clone());
-        assert_eq!(posts.try_recv().unwrap(), WebMessage::Posted(ready));
+        for ready in ["call", "type"].map(|tag| json!({tag: "ready", "key": "the-key"})) {
+            says(ready.clone());
+            assert_eq!(posts.try_recv().unwrap(), WebMessage::Posted(ready));
+        }
     }
 
     #[test]
     fn it_never_leaves_its_own_page() {
         let page = format!("{}/", origin("meh", "page"));
         let its = format!("{page}#the-key");
-        let leads = leads_nowhere_else(&its);
+        let leads = leads_nowhere_else(&its, Reaches::WhatACardNames);
         let frame = format!("{}/0f", origin("meh-app", "frame"));
         for url in [&*its, &frame, "about:srcdoc"] {
             assert!(leads(url.into()), "{url}");
         }
+        let of_an_extension = leads_nowhere_else(&its, Reaches::Nothing);
+        assert!(of_an_extension(frame.clone()) && !of_an_extension("about:srcdoc".into()));
         for url in [
             &*page,
             &format!("{page}#a-guess"),

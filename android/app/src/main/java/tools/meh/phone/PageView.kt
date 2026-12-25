@@ -199,7 +199,7 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url
-        val isWritten = url.toString() == "about:srcdoc"
+        val isWritten = of != HTML && url.toString() == "about:srcdoc"
         val isOurs = url.scheme == "meh-app" && url.authority == "frame"
         return request.isForMainFrame || !(isWritten || isOurs)
     }

@@ -30,7 +30,7 @@ pub fn gates() -> Gates {
     FENCE.gates()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Reaches {
     WhatACardNames,
     Nothing,
