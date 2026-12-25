@@ -343,7 +343,10 @@ pub fn title(place: &Place, at: Option<&Value>, view: Option<&View>) -> (String,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::files::in_view::{CANT_SHOW, MOST, TOO_MANY};
+    use meh_client::{
+        files::in_view::{CANT_SHOW, MOST, TOO_MANY},
+        mock::{Page, pages},
+    };
 
     fn change(path: &str, open: Value) -> Row {
         Row {
@@ -380,6 +383,20 @@ mod tests {
             tried,
         };
         Around::of(view, index, Some(pictures), None)
+    }
+
+    #[test]
+    fn a_phone_is_sent_every_part_but_a_graph() {
+        for Page {
+            name, sees, view, ..
+        } in pages()
+        {
+            let sent = whole(view).to_string();
+            let is_a_graph = matches!(view, View::Graph { .. });
+            assert_eq!(sent.contains(r#""unknown""#), is_a_graph, "{name}");
+            let missing = sees.iter().find(|words| !sent.contains(words.as_str()));
+            assert!(is_a_graph || missing.is_none(), "{name}: {missing:?}");
+        }
     }
 
     #[test]

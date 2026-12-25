@@ -12,6 +12,7 @@ mod tests;
 mod views;
 
 pub use fixtures::{Pacing, Scenario, UnknownScenario};
+pub use views::{Page, pages};
 
 pub fn parse_link(text: &str) -> Option<Scenario> {
     let rest = text.trim().strip_prefix("meh://demo")?;

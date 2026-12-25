@@ -301,6 +301,7 @@ impl Shell {
             cx,
         )
         .max_w_full()
+        .children(names::room(button.label.clone().into()))
         .when(self.waits_in_view(cx), |button| button.opacity(0.6))
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
@@ -401,6 +402,7 @@ impl Shell {
         } else {
             div().text_size(ui::CONTROL).child(name.clone())
         };
+        let title = title.children(names::room(name.clone().into()));
         let is_a_place = row.mono && !row.detail.is_empty();
         let head = div()
             .flex()

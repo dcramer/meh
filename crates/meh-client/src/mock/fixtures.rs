@@ -65,10 +65,11 @@ pub enum Scenario {
     Long,
     SignIns,
     Accounts,
+    Parts,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Typical,
         Self::Empty,
         Self::Offline,
@@ -78,6 +79,7 @@ impl Scenario {
         Self::Long,
         Self::SignIns,
         Self::Accounts,
+        Self::Parts,
     ];
 
     pub fn name(self) -> &'static str {
@@ -91,6 +93,7 @@ impl Scenario {
             Self::Long => "long",
             Self::SignIns => "sign-ins",
             Self::Accounts => "accounts",
+            Self::Parts => "parts",
         }
     }
 }
@@ -1329,6 +1332,9 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         now,
     );
 
+    if scenario == Scenario::Parts {
+        super::views::adds_every_part(&mut index);
+    }
     let updates = match scenario {
         Scenario::Long => updating(&mut index, [gateway_id, studio_id], now),
         _ => vec![],

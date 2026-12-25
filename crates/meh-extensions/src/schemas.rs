@@ -10,7 +10,7 @@ use meh_proto::{
     ui,
 };
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
 mod grows;
 
@@ -547,4 +547,49 @@ fn a_mistake_in_a_manifest_says_its_place() {
     let its = Package::new("{\n  \"name\": \"acme\",\n}", "");
     let why = Extension::own(&its).err().unwrap();
     assert!(why.contains("line 3 column 1"), "{why}");
+}
+
+#[test]
+fn one_set_has_every_part_usual_long_empty_and_failed() {
+    let set = fs::read_to_string(folder().join("parts.json")).unwrap();
+    let set: Vec<Value> = serde_json::from_str(&set).unwrap();
+    let names: BTreeSet<_> = set.iter().map(|page| page["page"].as_str()).collect();
+    assert_eq!(names.len(), set.len(), "two pages have one name");
+    let schema = now(VIEW);
+    let checks = checks(&schema);
+    let (mut drawn, mut there) = (vec![], BTreeSet::new());
+    for its in set.iter().flat_map(|page| page["has"].as_array().unwrap()) {
+        let mut all = its["view"].clone();
+        let mut part = all["view"].as_str().unwrap().to_owned();
+        if let Some(around) = its["around"].as_object() {
+            all.as_object_mut().unwrap().extend(around.clone());
+            part = "around".to_owned();
+        }
+        there.insert((part, its["state"].as_str().unwrap()));
+        let wrong: Vec<_> = checks.iter_errors(&all).map(|it| it.to_string()).collect();
+        assert!(wrong.is_empty(), "{its}: {wrong:#?}");
+        drawn.push(all);
+    }
+    is_all_used(&schema, &drawn);
+    let parts = schema["definitions"]["View"]["oneOf"].as_array().unwrap();
+    let parts = parts.iter().map(|its| &its["properties"]["view"]["const"]);
+    let parts = parts.map(|its| its.as_str().unwrap()).chain(["around"]);
+    const CANT_FAIL: [&str; 10] = [
+        "column", "heading", "text", "quiet", "markdown", "facts", "buttons", "table", "nothing",
+        "around",
+    ];
+    for part in parts {
+        let states = ["usual", "long", "empty", "failed"];
+        let states = states
+            .iter()
+            .filter(|state| **state != "failed" || !CANT_FAIL.contains(&part));
+        for state in states {
+            let is_there = there.contains(&(part.to_owned(), *state));
+            assert!(
+                is_there,
+                "parts.json has no {part} that is {state}. Once it has, also run \
+                 mise android shot parts both and mise ios uitest PageTests"
+            );
+        }
+    }
 }

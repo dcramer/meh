@@ -50,7 +50,7 @@ mise ios shot <screen> <look>   build it, render one screen to target/ios-shots 
   --opens Model/Effort          the thread's menu, open at this page. '' is the menu itself
   --name name                   the picture's name, instead of <screen>-<look>
   --size 890x626                the window's size in points, instead of an iPhone's. It must fit this screen
-  --mock [scenario]             use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins, accounts), no gateway needed
+  --mock [scenario]             use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins, accounts, parts), no gateway needed
 USAGE
 }
 

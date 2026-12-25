@@ -187,6 +187,23 @@ pub fn spot(name: impl Into<SharedString>) -> Option<impl IntoElement> {
     })
 }
 
+#[cfg(test)]
+thread_local!(pub static ROOM: RefCell<Vec<(SharedString, [Bounds<Pixels>; 2])>> = RefCell::default());
+
+#[cfg(test)]
+pub fn room(name: SharedString) -> Option<impl IntoElement> {
+    let placed = move |whole, window: &mut Window, _: &mut App| {
+        let its = (name, [whole, window.content_mask().bounds]);
+        ROOM.with_borrow_mut(|all| all.push(its));
+    };
+    Some(canvas(placed, |_, (), _, _| {}).absolute().inset_0())
+}
+
+#[cfg(not(test))]
+pub fn room(_: SharedString) -> Option<Empty> {
+    None
+}
+
 pub fn off(is: bool) -> Option<impl IntoElement> {
     let forget = |drawn: &mut Drawn, place| drawn.window.retain(|spot| spot.place != place);
     is.then(|| cover(forget)).flatten()

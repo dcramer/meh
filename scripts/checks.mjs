@@ -25,6 +25,7 @@ const ALSO_READ_BY = [
   { files: /^web\/conversation\/(src\/proto\.ts|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|plugin\.schema\.json|starter\/)/, crates: ['mehd'] },
+  { files: /^crates\/meh-extensions\/parts\.json$/, crates: [APP, 'meh-client', 'meh-phone'] },
   { files: /^extensions\/[^/]+\/(?!test\/|native\/)/, crates: ['meh-bundle'] },
   { files: /^extensions\/[^/]+\/test\/main\.ts$/, crates: ['meh-extensions', 'meh-phone'] },
   { files: /^extensions\/(claude|codex|antigravity)\/plugin\.json$/, crates: ['meh-proto'] },

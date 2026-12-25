@@ -79,6 +79,49 @@ final class PageTests: PhoneTests {
         XCTAssertEqual(phone.named("Time").value as? String, "Last 30 days", "only the first tap counts")
     }
 
+    func testEveryPartIsDrawnUsualLongEmptyAndFailed() throws {
+        struct Page: Decodable {
+            struct Example: Decodable {
+                let sees: [String]
+                let has_room: [String]?
+                let in_one_line: [String]?
+            }
+            let page: String
+            let draws: [String]?
+            let has: [Example]
+        }
+        let set = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../crates/meh-extensions/parts.json").standardized
+        let pages = try JSONDecoder().decode([Page].self, from: Data(contentsOf: set)).filter { $0.draws == nil }
+        let phone = Phone(paired: true, mock: "parts")
+        phone.openThread("Fix the session timeout banner")
+        phone.tap("Overview")
+        phone.tap("Every part")
+        for page in pages {
+            let row = phone.named(page.page)
+            for _ in 0..<12 where !(row.exists && row.isHittable) { phone.app.swipeUp(velocity: .slow) }
+            phone.see(row, "\(page.page), in the list").tap()
+            for example in page.has {
+                for words in example.sees {
+                    let drawn = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", words, words)
+                    let it = phone.app.descendants(matching: .any).matching(drawn).firstMatch
+                    if !Phone.mayCome(it) {
+                        for _ in 0..<20 where !it.exists { phone.app.swipeUp(velocity: .slow) }
+                    }
+                    phone.see(it, "“\(words)” on \(page.page)")
+                }
+                for words in example.has_room ?? [] {
+                    let its = phone.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", words))
+                    let widths = its.allElementsBoundByIndex.map(\.frame).map { min($0.maxX, phone.window.maxX) - max($0.minX, 0) }
+                    XCTAssertGreaterThanOrEqual(widths.max() ?? 0, 90, "“\(words)” has no room on \(page.page)")
+                }
+                let beside = (example.in_one_line ?? []).map { phone.rests(phone.app.buttons[$0].firstMatch, $0).frame.midY }
+                XCTAssertTrue(beside.allSatisfy { abs($0 - beside[0]) < 1 }, "\(example.in_one_line ?? []) are at \(beside)")
+            }
+            phone.shoot("part-\(page.page)")
+            phone.tap("Back")
+        }
+    }
+
     func testAWideTableSlidesUnderItsFirstColumn() {
         let phone = Phone(paired: true, mock: "typical")
         phone.openThread("Fix the session timeout banner")

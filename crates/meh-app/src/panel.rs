@@ -11,6 +11,8 @@ mod looks;
 mod numbers;
 mod opens;
 mod overview;
+#[cfg(all(test, target_os = "linux"))]
+mod parts;
 mod pick;
 mod pull_request;
 mod remembered;

@@ -11,10 +11,11 @@ use meh_link::{
         notifications::ListNotifications,
         profiles::{AddProfile, ProfileSource},
         settings::{Change, ChangeSettings, Named},
+        views::{LookAtPanel, Saw},
     },
     shared::Where,
 };
-use meh_proto::{event::SecretRequest, extension::Notes, id::ProfileId};
+use meh_proto::{event::SecretRequest, extension::Notes, id::ProfileId, ui::View};
 use meh_testing::{hears, soon};
 
 #[tokio::test]
@@ -42,7 +43,11 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
                 };
                 assert!(index.state.real_projects().count() > 100);
             }
-            Scenario::Typical | Scenario::Long | Scenario::SignIns | Scenario::Accounts => {
+            Scenario::Typical
+            | Scenario::Long
+            | Scenario::SignIns
+            | Scenario::Accounts
+            | Scenario::Parts => {
                 let Told::News(News::All { index }) = first else {
                     panic!("expected initial index for {scenario}");
                 };
@@ -387,6 +392,41 @@ async fn it_says_whats_new_until_one_app_opened_it() {
         };
         if listed.whats_new.unwrap().things().is_empty() {
             break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_part_opens_from_one_list_and_only_in_its_scenario() {
+    for (scenario, is_there) in [(Scenario::Parts, true), (Scenario::Typical, false)] {
+        let link = Mock::new(scenario, Pacing::Instant).link(Handle::current());
+        let mut following = link.follow();
+        let Told::News(News::All { index }) = soon(following.news.recv()).await.unwrap() else {
+            panic!("expected initial index for {scenario}");
+        };
+        let thread = *index.threads.keys().next().unwrap();
+        let its = |at: Option<Value>| LookAtPanel {
+            thread,
+            panel: "own:every-part".to_owned(),
+            at,
+        };
+        let looked = link.ask(its(None)).await.unwrap();
+        let Saw::View(view) = looked.is else {
+            assert!(!is_there);
+            continue;
+        };
+        assert!(is_there);
+        let View::Column { mut children } = *view else {
+            panic!("a page with a list");
+        };
+        let Some(View::Rows { rows, .. }) = children.pop() else {
+            panic!("a list");
+        };
+        assert_eq!(rows.len(), pages().len());
+        for (row, page) in rows.into_iter().zip(pages()) {
+            let looked = link.ask(its(row.open)).await.unwrap();
+            assert_eq!(looked.is, Saw::View(Box::new(page.view.clone())));
+            assert_eq!(looked.around, page.around, "{}", page.name);
         }
     }
 }

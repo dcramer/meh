@@ -15,8 +15,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod drawn;
+mod parts;
 
 pub use drawn::{fails, fails_once, look as look_at_page, signs_in, signs_in_elsewhere, takes};
+pub use parts::{Page, adds as adds_every_part, pages};
 
 const THERE: [(&str, &str, &str, &str, &[&str]); 4] = [
     ("changes", "Changes", "diff", CHANGE, &[]),
@@ -116,6 +118,9 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel) -> Looked {
     let mut there = index.views.iter().flatten();
     let its = there.find(|its| its.extension == asked.panel && its.inside == Inside::Thread);
     let at = asked.at.clone().unwrap_or_default();
+    if let Some(its) = its.filter(|its| its.extension == parts::EVERY_PART) {
+        return parts::look(&at, its.from.clone());
+    }
     let on = log.worker;
     let is_away = index.workers.get(&on).is_some_and(WorkerInfo::is_away);
     let (view, around) = match its {

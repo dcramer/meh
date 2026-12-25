@@ -1,5 +1,8 @@
 use super::{super::Parent, build, on_unused_key, start, zoom};
-use crate::zoom::Zoom;
+use crate::{
+    linux::screen::{Ends, runs_on, screen},
+    zoom::Zoom,
+};
 use gpui_kit::{App, ClipboardEntry};
 use gtk::{
     gdk::{SELECTION_CLIPBOARD, SELECTION_PRIMARY},
@@ -9,10 +12,10 @@ use meh_testing::{Folder, blocks_until};
 use raw_window_handle::{RawWindowHandle, XcbWindowHandle};
 use std::{
     fs::{self, OpenOptions},
-    io::{BufRead as _, BufReader, Write as _},
+    io::Write as _,
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Command,
 };
 use wry::{
     Rect, WebViewBuilder,
@@ -39,15 +42,6 @@ const PAGE: &str = "<script>
     tell();
 </script>";
 
-struct Ends(Child);
-
-impl Drop for Ends {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 #[test]
 fn a_page_fits_in_with_gpui_and_the_desktop() {
     if let Some(tells) = std::env::var_os(TELLS) {
@@ -63,16 +57,12 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
     let (_screen, display) = screen_at_192_dpi();
     let path = std::env::var("PATH").unwrap();
     let bin = folder.join("bin").display().to_string();
-    let app = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", ITS_NAME, "--nocapture"])
+    let app = runs_on(&display.1, ITS_NAME)
         .env("PATH", format!("{bin}:{path}"))
         .env("HOME", bin)
-        .env("DISPLAY", &display.1)
         .env("WAYLAND_DISPLAY", "a-wayland-desktop")
         .env("GDK_SCALE", "2")
-        .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .env(TELLS, &tells)
-        .env_remove("GDK_BACKEND")
         .spawn();
     let _app = Ends(app.unwrap());
     let all = [
@@ -108,24 +98,7 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
 }
 
 fn screen_at_192_dpi() -> (Ends, (RustConnection, String)) {
-    let mut screen = Command::new("Xvfb")
-        .args([
-            "-displayfd",
-            "1",
-            "-noreset",
-            "-nolisten",
-            "tcp",
-            "-nolisten",
-            "unix",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("this needs Xvfb, which mise setup installs");
-    let mut number = String::new();
-    let out = screen.stdout.take().unwrap();
-    BufReader::new(out).read_line(&mut number).unwrap();
-    let display = format!(":{}", number.trim());
+    let (screen, display) = screen();
     let (x, at) = x11rb::connect(Some(&display)).unwrap();
     let (root, resources) = (x.setup().roots[at].root, AtomEnum::RESOURCE_MANAGER);
     x.change_property8(
@@ -138,7 +111,7 @@ fn screen_at_192_dpi() -> (Ends, (RustConnection, String)) {
     .unwrap()
     .check()
     .unwrap();
-    (Ends(screen), (x, display))
+    (screen, (x, display))
 }
 
 fn on_the_screen(tells: PathBuf) {

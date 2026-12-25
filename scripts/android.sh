@@ -20,9 +20,10 @@ mise android shot <screen> <look>   build it, render a screen to target/android-
                                     Use pair, sidebar, jump, reachability, thread, new, settings, themes, usage, limits,
                                     profiles, profile, devices, device, notifications, speech, about, credits, licenses,
                                     live, overview, things, thing, changes, files, requests, page, page-step, page-pick,
-                                    page-thread, lock, locked, milestone2 or all.
+                                    page-thread, lock, locked, parts, milestone2 or all. parts draws every part an
+                                    extension has, usual, long, empty and failed, and fails if its words aren't there.
                                     The look is dark, light or both
-  --mock <scenario>                 typical (default), empty, offline, suspended, error, crowd, long or sign-ins
+  --mock <scenario>                 typical (default), empty, offline, suspended, error, crowd, long, sign-ins or parts
   --thread words                    the thread whose title has these words
   --typed words                     what's typed in a new thread, a thread or a search, but not sent
   --types words                     the same, while the keyboard is up
@@ -102,8 +103,12 @@ capture() {
       shown=page
       set -- "$@" --es MehShotPanel sentry --es MehShotTaps "${screen#page-}"
       ;;
+    parts)
+      shown=panel
+      set -- "$@" --es MehShotPanel own:every-part --es MehShotTaps "$(quoted "$part")"
+      ;;
   esac
-  file=$shots/$screen-$look.png
+  file=$shots/$screen${part:+-$(echo "$part" | tr -d ',' | tr ' ' '-')}-$look.png
   device shell pm clear "$app" >/dev/null
   device logcat -c
   if [ "$look" = dark ]; then night=yes; else night=no; fi
@@ -112,12 +117,32 @@ capture() {
     --es MehMock "$(quoted "$scenario")" --ez MehMockInstant true "$@"
   if ! device logcat -e ready -m 1 -s MehShot; then
     device logcat -d -s MehShot AndroidRuntime chromium libc >&2
-    fail "no shot of $screen in $look"
+    device exec-out screencap -p > "$file" || true
+    fail "no shot of $screen in $look, but $file"
   fi
   device exec-out screencap -p > "$work/shot.png"
   [ -s "$work/shot.png" ] || fail "the emulator didn't take a picture"
   mv "$work/shot.png" "$file"
   echo "$file"
+}
+
+draw_parts() {
+  density=$(device shell wm density | tr -dc '0-9\n' | tail -1)
+  node scripts/parts.mjs > "$work/parts"
+  while read -r part <&3; do
+    capture "$@"
+    : > "$work/drawn"
+    before=''
+    while :; do
+      device shell uiautomator dump /data/local/tmp/drawn.xml >/dev/null
+      now=$(device exec-out cat /data/local/tmp/drawn.xml)
+      printf %s "$now" >> "$work/drawn"
+      if missing=$(node scripts/parts.mjs "$part" "$density" < "$work/drawn" 2>&1); then break; fi
+      [ "$now" != "$before" ] || fail "$missing. See $file"
+      before=$now
+      device shell input swipe 500 1500 500 600 300
+    done
+  done 3< "$work/parts"
 }
 
 command=${1:-}
@@ -142,7 +167,7 @@ case "$command" in
     case "$1" in
       all) screens="$core $more" ;;
       milestone2) screens=$more ;;
-      jump | panel | reachability) screens=$1 ;;
+      jump | panel | reachability | parts) screens=$1 ;;
       *" "* | '') fail "give one screen" ;;
       *)
         case " $core $more " in
@@ -157,10 +182,11 @@ case "$command" in
       *) fail "don't know the look $2" ;;
     esac
     shift 2
-    size=''
+    size='' part=''
     scenario=typical
     case "$screens" in
       reachability) scenario=offline ;;
+      parts) scenario=parts ;;
     esac
     count=$#
     while [ "$count" -gt 0 ]; do
@@ -192,7 +218,10 @@ case "$command" in
     device install "$apk" || fail "couldn't install the APK on $serial"
     for look in $looks; do
       for screen in $screens; do
-        capture "$@"
+        case "$screen" in
+          parts) draw_parts "$@" ;;
+          *) capture "$@" ;;
+        esac
       done
     done
     ;;
