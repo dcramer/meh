@@ -228,6 +228,15 @@ final class HtmlTests: PhoneTests {
 
     func testAProjectsPageStaysWhileThreadsOpenFromPanelsAboveIt() {
         let phone = opensPage("Graph")
+        let ways: [(String, () -> Void)] = [
+            ("its button", { phone.tap("Back") }),
+            ("a swipe from the edge", { if Phone.isPad { phone.tap("Back") } else { phone.swipeBack() } }),
+            ("a swipe from beside the edge", {
+                phone.swipeBack(from: 20)
+                Phone.never("the swipe skipped the panel") { self.page(in: phone).exists && !phone.named("Panel title").exists }
+                if !phone.named("Panel title").exists { phone.tap("Back") }
+            }),
+        ]
         let box = button("Cart page", in: phone)
         phone.rests(box, "a thread, in the graph").tap()
         let opens = button("Open the thread", in: phone)
@@ -241,12 +250,14 @@ final class HtmlTests: PhoneTests {
         let other = button("Cart API", in: phone)
         phone.rests(other, "another thread, in the panel")
         other.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 30, dy: 30)).tap()
-        phone.shown(opens, "the other thread's details").tap()
-        phone.gone(page(in: phone), "the panel")
-        phone.shown(phone.named("Overview"), "the other thread")
-        phone.shoot("graph-page-other-thread")
-        if Phone.isPad { phone.tap("Back") } else { phone.swipeBack() }
-        phone.shown(opens, "the panel, once back")
+        for (way, goesBack) in ways {
+            phone.shown(opens, "the other thread's details, before \(way)").tap()
+            phone.gone(page(in: phone), "the panel, before \(way)")
+            phone.shown(phone.named("Overview"), "the other thread, before \(way)")
+            goesBack()
+            phone.shown(phone.named("Panel title"), "the panel, after \(way)")
+            phone.shown(opens, "the other thread's details, after \(way)")
+        }
         phone.closePanel()
         phone.shown(phone.named("Message box"), "the first thread")
         phone.tap("Back")

@@ -343,11 +343,11 @@ final class Phone {
         edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: window.width * 0.6, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
-    func swipeBack() {
+    func swipeBack(from x: CGFloat = 4) {
         let edge = app.windows.firstMatch
             .coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: 4, dy: window.height * 0.45))
-        let far = edge.withOffset(CGVector(dx: window.width * 0.95, dy: 0))
+            .withOffset(CGVector(dx: x, dy: window.height * 0.45))
+        let far = edge.withOffset(CGVector(dx: window.width * 0.95 - x, dy: 0))
         edge.press(forDuration: 0.05, thenDragTo: far, withVelocity: .default, thenHoldForDuration: 0)
     }
 
