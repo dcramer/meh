@@ -170,7 +170,9 @@ final class LayoutTests: PhoneTests {
         phone.shoot("closed-list")
 
         hinge.angle = CGFloat.pi
-        phone.shown(list, "the list as a column, opened")
+        phone.see(list, "the list as a column, opened").tap()
+        phone.see(threads, "the button that brings the list back, once you hide it").tap()
+        phone.see(list, "the list as a column again")
         phone.shown(message, "the thread beside the list")
         phone.shoot("open-list")
         hinge.angle = CGFloat.pi / 2
