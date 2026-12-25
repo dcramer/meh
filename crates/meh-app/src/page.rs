@@ -4,6 +4,7 @@ use meh_client::{
     board::Board,
     conversation::{Around, Conversation, Own, Serves, View, Wants},
     copies::Copies,
+    frames::MODEL_VIEWER,
     said::Place,
     tells::{Host, Platform},
 };
@@ -62,6 +63,7 @@ impl Page {
                 has_settings: true,
                 is_rounded: true,
                 frames: format!("{}/", origin("meh-app", "frame")),
+                runs_pages: true,
             },
             this_device: "this device",
             before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
@@ -105,6 +107,9 @@ impl Page {
             .spawn(cx, async move |cx| {
                 let mut context = None;
                 let fence::Inside { builder, is_closed } = fence::inside(&mut context).await;
+                if !is_closed {
+                    let _ = hears.update(cx, |page, _| page.conversation.cannot_run_pages());
+                }
                 let builder = builder
                     .with_background_color(background)
                     .with_incognito(true)
@@ -271,7 +276,7 @@ fn serve_page(serves: Serves) -> Serve {
 
 fn serve_frame(serves: Serves, is_closed: bool) -> Serve {
     Box::new(move |_, request, responder| {
-        if !is_closed {
+        if !is_closed && request.uri().path() != MODEL_VIEWER {
             return responder.respond(missing(503));
         }
         serves.frame(request.uri().path(), fence::open_to, |found| {

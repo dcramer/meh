@@ -46,7 +46,7 @@ const LINE_GAP_PX = 8;
 let token: string | null = null;
 let thread: Id | null = null;
 let look: Look = { isDark: true, colours: {} };
-let host: Host = { platform: "desktop", hasPanel: false, hasSettings: false, isRounded: false, frames: "" };
+let host: Host = { platform: "desktop", hasPanel: false, hasSettings: false, isRounded: false, frames: "", runsPages: true };
 let names: Names = { devices: {}, profiles: {}, models: {} };
 let summary: Summary | null = null;
 let log = new Log();
@@ -86,7 +86,7 @@ const frames = new Frames({
     return host;
   },
   frames: () => host.frames,
-  frameUrl: ({ seq, index }: BlockRef) => (thread ? `${host.frames}${thread}/${seq}/${index}` : null),
+  frameUrl: ({ seq, index }: BlockRef) => (thread && host.runsPages ? `${host.frames}${thread}/${seq}/${index}` : null),
   callApp: (block, method, params) =>
     new Promise((resolve) => {
       const id = ++calls;

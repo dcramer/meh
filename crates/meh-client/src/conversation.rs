@@ -594,6 +594,10 @@ impl<V: View> Conversation<V> {
         }
     }
 
+    pub fn cannot_run_pages(&mut self) {
+        self.own.host.runs_pages = false;
+    }
+
     fn begin(&self) {
         let Some(Setup { look, pace, names }) = &self.setup else {
             return;

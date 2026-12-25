@@ -166,7 +166,14 @@ export type Held =
   | { "by": "limit", device: string, most: number, ahead: number }
   | { "by": "agent_off", words: string, undone_with: string | null };
 
-export type Host = { platform: Platform, hasPanel: boolean, hasSettings: boolean, isRounded: boolean, frames: string };
+export type Host = {
+  platform: Platform;
+  hasPanel: boolean;
+  hasSettings: boolean;
+  isRounded: boolean;
+  frames: string;
+  runsPages: boolean;
+};
 
 export type Hosts = { asks: Array<string>, loads: Array<string> };
 

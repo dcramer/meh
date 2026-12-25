@@ -10,7 +10,7 @@ const LINGER_MS = 1000;
 const GOODBYE_MS = 500;
 const ANSWERS_WITHIN_MS = 10_000;
 const SHOWS_WITHIN_MS = 60_000;
-const CANT_RUN = "Apps can't run here. Open it on another device.";
+const CANT_RUN = "This can't run here. Open it on another device.";
 
 export type Need = { file: File; takes?(body: Blob): boolean | Promise<boolean> };
 export type Preview = { of: Block; isTheFile: boolean; opens: string; icon: IconName };
@@ -205,14 +205,18 @@ export abstract class Framed {
     this.#start();
   }
 
-  #rests(say?: string) {
+  get #isOnlyANote() {
+    return !this.#opens && !this.address();
+  }
+
+  #rests(say = this.#isOnlyANote ? CANT_RUN : undefined) {
     if (this.#opens) this.#opens.hidden = this.#startsItself;
-    if (say && this.#isViewed) this.#arrival.line.replaceChildren(el("span", {}, say));
+    if (say && this.#isViewed) this.#arrival.line.replaceChildren(el("span", { class: "note" }, say));
     if (!this.#isViewed) this.stage.replaceChildren(el("p", { class: "still" }, say ?? this.words()), this.#arrival.line);
   }
 
   fit() {
-    if (!this.its.isWhole) this.stage.style.height = `${this.height()}px`;
+    if (!this.its.isWhole) this.stage.style.height = this.#isOnlyANote ? "auto" : `${this.height()}px`;
   }
 
   protected post(message: object, moves: Transferable[] = []) {

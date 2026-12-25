@@ -47,6 +47,7 @@ fn bench(threads: Threads) -> Bench {
             has_settings: true,
             is_rounded: false,
             frames: "frames/".into(),
+            runs_pages: true,
         },
         this_device: "this device",
         before_a_shown_page: "<base>",
@@ -718,12 +719,24 @@ async fn a_new_page_hears_the_start_first_and_then_what_it_shows() {
     let told = bench.told_all();
     let host = json!({
         "platform": "desktop", "hasPanel": true, "hasSettings": true, "isRounded": false, "frames": "frames/",
+        "runsPages": true,
     });
     assert_eq!(
         (&told[0]["tell"], &told[0]["host"]),
         (&json!("start"), &host)
     );
     assert_eq!(told.last().expect("it hears more")["tell"], "load");
+}
+
+#[tokio::test]
+async fn a_new_page_hears_that_no_page_can_run() {
+    let mut threads = Threads::new();
+    threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.page.cannot_run_pages();
+    bench.ready();
+    let told = bench.told_all();
+    assert_eq!(told[0]["host"]["runsPages"], false);
 }
 
 #[tokio::test]

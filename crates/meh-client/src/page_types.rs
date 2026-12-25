@@ -496,6 +496,7 @@ fn hosts() -> Vec<Host> {
         has_settings: is_a_computer,
         is_rounded: is_a_computer,
         frames: "meh-app://frame/".into(),
+        runs_pages: true,
     };
     vec![host(Platform::Desktop, true), host(Platform::Mobile, false)]
 }

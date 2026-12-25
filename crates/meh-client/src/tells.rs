@@ -38,6 +38,7 @@ pub struct Host {
     pub has_settings: bool,
     pub is_rounded: bool,
     pub frames: String,
+    pub runs_pages: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

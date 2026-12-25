@@ -279,6 +279,7 @@ fn page(to: ToApp, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Ca
             has_settings: false,
             is_rounded: false,
             frames: "meh-app://frame/".into(),
+            runs_pages: true,
         },
         this_device: "this phone",
         before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,

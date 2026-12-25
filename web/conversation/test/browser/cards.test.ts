@@ -166,3 +166,34 @@ test("a picture on a card goes by the card's name", async () => {
   await tab.run(atRest);
   assert.equal(await tab.run("return document.querySelector('.gallery figcaption').innerText.trim()"), "Front elevation from Kicad");
 });
+
+const runsPages = false;
+const note = "This can't run here. Open it on another device.";
+
+test("where no page can run, a small note says so", async () => {
+  const { tab } = await host.open("shownPages", { runsPages });
+  await tab.run(atRest);
+  assert.equal(await tab.run("return document.querySelector('.frame .still').innerText"), note);
+  assert.ok((await tab.run<number>("return document.querySelector('.frame .stage').clientHeight")) < 60);
+  assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
+});
+
+test("where no page can run, an extension's card keeps its preview, and a model still opens", async () => {
+  const board = await host.open("board", { runsPages, height: 1200 });
+  await board.tab.run(`${atRest} ${press(0)}`);
+  assert.equal(await caption(board.tab), `sensor-hub.kicad_pcb ${note}`);
+  assert.equal(await board.tab.run("return document.querySelectorAll('iframe').length"), 0);
+  const models = await host.open("models", { runsPages, height: 1200 });
+  await models.tab.run(`${atRest} ${press(0)}`);
+  await models.tab.until(isLive);
+});
+
+test("where no page can run, all of the note fits in a narrow panel", async () => {
+  const { tab, scene } = await host.open("board", { runsPages, width: 300 });
+  const shown = scene.events.flatMap((event) => (event.kind === "shown" ? [event] : []))[0]!;
+  const only = { tell: "only", thread: scene.thread, hasExpired: false, at: { seq: shown.seq, index: 0 }, block: shown.content[0] };
+  await tab.run(`meh.hear(${JSON.stringify(only)}); ${atRest}`);
+  const { left, right, bottom } = await tab.run<DOMRect>("return document.querySelector('.viewer-line .note').getBoundingClientRect().toJSON()");
+  assert.ok(left >= 0 && right <= 300 && bottom <= 900, JSON.stringify({ left, right, bottom }));
+  assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
+});

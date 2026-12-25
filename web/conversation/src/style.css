@@ -375,7 +375,8 @@ button.tile:active { opacity: 0.8; }
 .viewer-stage > .icon-button:focus-visible { outline: none; }
 .viewer-stage > .icon-button:focus-visible .icon { outline: var(--outline); }
 .viewer-stage.zoomed > .icon-button { visibility: hidden; }
-.viewer-line { flex: none; height: 28px; display: flex; align-items: center; justify-content: center; gap: 0.25em; font-size: var(--control); line-height: 20px; color: var(--quiet); white-space: nowrap; }
+.viewer-line { flex: none; min-height: 28px; display: flex; align-items: center; justify-content: center; gap: 0.25em; font-size: var(--control); line-height: 20px; color: var(--quiet); white-space: nowrap; }
+.viewer-line .note { white-space: normal; text-align: center; }
 .how-far { display: flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; }
 .how-far svg { width: 16px; height: 16px; fill: none; stroke: var(--quiet); stroke-width: 2.6; stroke-linecap: round; rotate: -90deg; }
 .how-far .all { stroke: var(--raise-3); }
