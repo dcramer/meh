@@ -5,6 +5,7 @@ mod vocabulary;
 pub use transcript_edit::TranscriptBuffer;
 pub use vocabulary::Vocabulary;
 
+use crate::private_files::remove;
 use meh_link::{
     release::FetchError,
     resumable_download::{ResumableDownload, part_of},
@@ -195,18 +196,6 @@ impl Models {
 
 fn is_whole(place: &Path, bytes: u64) -> bool {
     std::fs::metadata(place).is_ok_and(|found| found.len() == bytes)
-}
-
-fn remove(at: &Path) -> io::Result<()> {
-    let removed = if at.is_dir() {
-        std::fs::remove_dir_all(at)
-    } else {
-        std::fs::remove_file(at)
-    };
-    match removed {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
 }
 
 pub fn why_not(error: &FetchError) -> String {

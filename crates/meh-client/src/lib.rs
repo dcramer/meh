@@ -58,6 +58,7 @@ pub mod pending_messages;
 pub mod permissions;
 pub mod picker;
 pub mod presence;
+mod private_files;
 pub mod project_icon;
 pub mod project_page;
 pub mod prompts;

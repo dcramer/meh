@@ -1,8 +1,11 @@
 use super::{Attached, Brings, Draft, Kept, Of};
-use crate::attachments;
+use crate::{
+    attachments,
+    private_files::{create_folder, has_expired, remove},
+};
 use meh_link::{
     build::hex,
-    keys::{self, write_private},
+    keys::{self, replace_private},
 };
 use meh_proto::{content::Size, id::FileId};
 use sha2::{Digest as _, Sha256};
@@ -13,13 +16,12 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 const SAVES_EVERY: Duration = Duration::from_millis(400);
 const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(5);
 const FLUSHES_WITHIN: Duration = Duration::from_secs(1);
-const UNREADABLE_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const LONGEST_ENDING: usize = 10;
 const HEADER_BYTES: usize = 64 * 1024;
 
@@ -69,24 +71,10 @@ struct Broken {
     why: String,
 }
 
-fn make(folder: &Path) -> io::Result<()> {
-    let mut make = fs::DirBuilder::new();
-    make.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
-    make.create(folder)
-}
-
 fn delete(file: &Path) {
     if let Err(error) = keys::remove(file) {
         tracing::warn!("exception.message" = %error, "couldn't delete a draft");
     }
-}
-
-fn is_past(file: &Path) -> bool {
-    let written = fs::metadata(file).and_then(|about| about.modified());
-    let age = written.map(|at| SystemTime::now().duration_since(at).unwrap_or_default());
-    age.is_ok_and(|age| age > UNREADABLE_FOR)
 }
 
 fn files(folder: &Path) -> io::Result<Vec<PathBuf>> {
@@ -133,32 +121,6 @@ fn attached_at(folder: &Path, id: FileId, name: &str) -> PathBuf {
         false => id.to_string(),
     };
     attached_in(folder).join(name)
-}
-
-fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let new = path.with_extension("new");
-    write_new(&new, bytes)?;
-    fs::rename(&new, path)
-}
-
-fn remove(it: &Path) -> io::Result<()> {
-    let removed = match it.is_dir() {
-        true => fs::remove_dir_all(it),
-        false => fs::remove_file(it),
-    };
-    match removed {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
-}
-
-fn write_new(new: &Path, bytes: &[u8]) -> io::Result<()> {
-    delete(new);
-    let written = write_private(new, bytes);
-    if written.is_err() {
-        delete(new);
-    }
-    written
 }
 
 #[derive(Debug)]
@@ -217,7 +179,7 @@ impl Keeper {
             (None, Brings::File(path)) => Kept::Brought(Arc::new(Brought(path))),
             (Some(folder), brings) => {
                 let path = attached_at(folder, id, name);
-                make(&attached_in(folder)).map_err(failed)?;
+                create_folder(&attached_in(folder)).map_err(failed)?;
                 put_file(&path, brings).map_err(failed)?;
                 Kept::At(path)
             }
@@ -238,7 +200,7 @@ impl Keeper {
 
 fn put_file(path: &Path, brings: Brings) -> io::Result<()> {
     let from = match brings {
-        Brings::Bytes(bytes) => return put(path, &bytes),
+        Brings::Bytes(bytes) => return replace_private(path, &bytes),
         Brings::File(from) => from,
     };
     let new = path.with_extension("new");
@@ -307,8 +269,8 @@ impl Disk {
         let Some(draft) = draft else {
             return remove(&path);
         };
-        make(&self.folder)?;
-        put(&path, &serde_json::to_vec(draft)?)
+        create_folder(&self.folder)?;
+        replace_private(&path, &serde_json::to_vec(draft)?)
     }
 
     fn forgets_all(&self) {
@@ -407,10 +369,10 @@ impl Shelf {
             let older = older()?;
             let new = folder.with_extension("new");
             remove(&new).map_err(failed)?;
-            make(&attached_in(&new)).map_err(failed)?;
+            create_folder(&attached_in(&new)).map_err(failed)?;
             for draft in older {
                 let json = serde_json::to_vec(&draft).map_err(|error| error.to_string())?;
-                put(&draft_in(&new, &draft.of), &json).map_err(failed)?;
+                replace_private(&draft_in(&new, &draft.of), &json).map_err(failed)?;
             }
             fs::rename(&new, folder).map_err(failed)?;
         }
@@ -450,7 +412,7 @@ impl Shelf {
                 Err(error) => {
                     tracing::warn!("exception.message" = %error, "couldn't read a draft");
                     is_all = false;
-                    if is_past(&path) {
+                    if has_expired(&path) {
                         delete(&path);
                     }
                 }

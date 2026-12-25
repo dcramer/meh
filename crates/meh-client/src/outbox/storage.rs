@@ -6,6 +6,7 @@ use crate::{
         Items,
         collections::{Picture, Pictures},
     },
+    private_files::{create_folder, has_expired},
 };
 use meh_link::keys::{remove, replace_private};
 use meh_proto::{
@@ -22,10 +23,9 @@ use std::{
         mpsc::{Receiver, Sender, channel},
     },
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
-const UNREADABLE_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub(super) const FLUSHES_WITHIN: Duration = Duration::from_secs(2);
 
 type Wake = Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
@@ -107,11 +107,6 @@ impl Drop for Disk {
 #[derive(Clone)]
 pub struct Shelf(Option<Arc<Disk>>);
 
-fn is_past(file: &Path, how_long: Duration) -> bool {
-    let written = fs::metadata(file).and_then(|about| about.modified());
-    written.is_ok_and(|at| SystemTime::now().duration_since(at).unwrap_or_default() > how_long)
-}
-
 fn forget_file(file: &Path) {
     if let Err(error) = remove(file) {
         tracing::warn!("exception.message" = %error, "couldn't delete an unsent message");
@@ -123,11 +118,7 @@ fn file_of(folder: &Path, id: MessageId) -> PathBuf {
 }
 
 fn write_unsent(folder: &Path, unsent: &Unsent) -> io::Result<()> {
-    let mut make = fs::DirBuilder::new();
-    make.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
-    make.create(folder)?;
+    create_folder(folder)?;
     replace_private(&file_of(folder, unsent.id), &serde_json::to_vec(unsent)?)
 }
 
@@ -343,7 +334,7 @@ impl Shelf {
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => {
                     tracing::warn!("exception.message" = %error, "couldn't read an unsent message");
-                    if is_past(&file, UNREADABLE_FOR) {
+                    if has_expired(&file) {
                         forget_file(&file);
                     }
                 }

@@ -1,4 +1,5 @@
 use super::Result;
+use crate::private_files::{create_folder, remove};
 use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use std::{
     fs, io,
@@ -62,25 +63,6 @@ pub fn is_damaged(error: &rusqlite::Error) -> bool {
     )
 }
 
-fn make_private(folder: &Path) -> io::Result<()> {
-    let mut making = fs::DirBuilder::new();
-    making.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut making, 0o700);
-    making.create(folder)
-}
-
-fn remove(path: &Path) -> io::Result<()> {
-    let removed = match path.is_dir() {
-        true => fs::remove_dir_all(path),
-        false => fs::remove_file(path),
-    };
-    match removed {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
-}
-
 fn reads_only(file: &Path) -> Result<Connection> {
     let db = Connection::open(file)?;
     db.busy_timeout(WAITS)?;
@@ -125,7 +107,7 @@ fn begin_empty(folder: &Path) -> io::Result<Connected> {
 }
 
 fn open(folder: &Path) -> io::Result<Connected> {
-    make_private(folder)?;
+    create_folder(folder)?;
     if let Err(error) = remove(&folder.join(PARTS)) {
         tracing::warn!("exception.message" = %error, "couldn't drop what never came whole");
     }
