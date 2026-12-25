@@ -4,6 +4,7 @@ use meh_link::api::{
     endpoint::Endpoint as _,
     threads::{RemoveMessage, SendMessage},
 };
+use meh_proto::content::texts;
 use meh_testing::alike;
 use proptest::{
     collection::vec,
@@ -80,11 +81,7 @@ struct Gateway {
 }
 
 fn words(content: &[Block]) -> String {
-    let text = content.iter().find_map(|block| match block {
-        Block::Text { text } => Some(text.clone()),
-        _ => None,
-    });
-    text.unwrap()
+    texts(content).next().unwrap().to_owned()
 }
 
 fn no(code: ErrorCode) -> Result<Value, ClientError> {

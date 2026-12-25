@@ -43,7 +43,7 @@ use meh_link::{
     words::sentence,
 };
 use meh_proto::{
-    content::Block,
+    content::texts,
     id::{EditId, FileId, MessageId, ProjectId, ThreadId},
 };
 use serde::Serialize;
@@ -1169,15 +1169,11 @@ impl Board {
         let (To::NewThread(start), Some(again)) = (&unsent.to, Start::again(unsent)) else {
             return None;
         };
-        let texts = unsent.content.iter().filter_map(|block| match block {
-            Block::Text { text } => Some(&**text),
-            _ => None,
-        });
         let back = FilledIn {
             thread: start.id,
             project: start.project,
             start: again,
-            text: texts.collect::<Vec<_>>().join("\n\n"),
+            text: texts(&unsent.content).collect::<Vec<_>>().join("\n\n"),
         };
         let content = &unsent.content;
         let returned = Returned {
@@ -1443,8 +1439,10 @@ pub(crate) mod tests {
         keys::DeviceKey,
         tls::GatewayCertificate,
     };
-    use meh_proto::id::DeviceId;
-    use meh_proto::id::QuestionId;
+    use meh_proto::{
+        content::Block,
+        id::{DeviceId, QuestionId},
+    };
     use serde_json::json;
 
     const NOBODY_LISTENS: &str = "https://127.0.0.1:9/";

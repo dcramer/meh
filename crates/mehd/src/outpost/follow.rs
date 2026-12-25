@@ -5,7 +5,7 @@ use crate::{
     worker::{Update, WorkerError},
 };
 use meh_proto::{
-    content::Block,
+    content::texts,
     event::{Event, EventKind},
     id::ThreadId,
     thing::Thing,
@@ -128,17 +128,10 @@ fn changes_whats_newest(event: &Event) -> bool {
     }
 }
 
-fn text(content: &[Block]) -> impl Iterator<Item = &str> {
-    content.iter().filter_map(|block| match block {
-        Block::Text { text } => Some(text.as_str()),
-        _ => None,
-    })
-}
-
 fn first_asked(events: &[Event]) -> Option<String> {
     const MOST: usize = 2000;
     let asked = events.iter().find_map(|event| match &event.kind {
-        EventKind::UserMessage { content, .. } => Some(text(content).collect::<Vec<_>>()),
+        EventKind::UserMessage { content, .. } => Some(texts(content).collect::<Vec<_>>()),
         _ => None,
     })?;
     let asked: String = asked.join("\n").chars().take(MOST).collect();
@@ -148,7 +141,7 @@ fn first_asked(events: &[Event]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::content::{Data, Looks};
+    use meh_proto::content::{Block, Data, Looks};
 
     #[test]
     fn only_a_page_or_a_drawing_changes_whats_newest() {

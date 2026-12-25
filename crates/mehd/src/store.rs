@@ -33,7 +33,7 @@ use meh_link::{
     shared::{Setup, advanced::Advanced},
 };
 use meh_proto::{
-    content::{Block, Data, INLINE_LIMIT},
+    content::{Block, Data, INLINE_LIMIT, texts},
     event::{self, Event, EventKind, SecretRequest, StepStatus, Suggestion, TurnEnd, Usage},
     id::{BlobId, DeviceId, ProjectId, ThreadId},
     tally::Tally,
@@ -1254,11 +1254,7 @@ fn said(query: &mut rusqlite::CachedStatement, thread: ThreadId) -> Result<Optio
     else {
         return Ok(None);
     };
-    let text = content.into_iter().filter_map(|block| match block {
-        Block::Text { text } => Some(text),
-        _ => None,
-    });
-    Ok(Some(text.collect::<Vec<_>>().join("\n")))
+    Ok(Some(texts(&content).collect::<Vec<_>>().join("\n")))
 }
 
 #[cfg(test)]

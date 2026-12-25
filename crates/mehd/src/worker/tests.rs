@@ -25,7 +25,7 @@ use crate::service::is_running;
 use crate::store::Change;
 use meh_link::api::Line;
 use meh_proto::{
-    content::{Data, Looks},
+    content::{Data, Looks, texts},
     event::{
         Awaited, BackgroundTask, Blocked, Checks, PlanItem, PlanStatus, PrState, PrStatus,
         PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, Suggestion, TurnEnd, WakeUp,
@@ -3620,9 +3620,7 @@ async fn a_long_thread_is_told_with_its_first_message_and_its_latest() {
     assert!(!heard.contains("Report 5. ") && !heard.contains("make 5-"));
     let log = bench.worker.after(thread, 0, 1000).unwrap();
     let is_left_out = |event: &&Event| match &event.kind {
-        EventKind::AgentMessage { content, .. } => {
-            super::actor::texts(content).all(|text| !heard.contains(&text))
-        }
+        EventKind::AgentMessage { content, .. } => texts(content).all(|text| !heard.contains(text)),
         _ => false,
     };
     let last = log.iter().rfind(is_left_out).unwrap().seq;

@@ -83,7 +83,7 @@ use meh_link::{
     shared::Project,
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, texts},
     event::{Archived, Event, EventKind, TurnEnd, Usage},
     gist, goal,
     id::{BlobId, DeviceId, MessageId, ThreadId},
@@ -1441,14 +1441,7 @@ fn make_turn(events: Vec<Event>) -> Turn {
 }
 
 fn plain_text(blocks: &[Block]) -> String {
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            Block::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    texts(blocks).collect::<Vec<_>>().join("\n")
 }
 
 fn find_ranges(haystack: &str, needle: &str) -> Vec<std::ops::Range<usize>> {

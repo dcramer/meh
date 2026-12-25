@@ -1,5 +1,5 @@
 use crate::{
-    content::Block,
+    content::{Block, texts},
     event::{Event, EventKind, Step, StepKind, StepStatus},
 };
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,16 @@ pub fn in_brief(events: Vec<Event>) -> Vec<Event> {
 }
 
 impl Step {
+    pub fn tool_name(&self) -> &str {
+        self.tool.as_deref().unwrap_or(match self.kind {
+            StepKind::Read => "read",
+            StepKind::Edit => "edit",
+            StepKind::Run => "run",
+            StepKind::Search => "search",
+            StepKind::Other => "other",
+        })
+    }
+
     pub fn is_gone(&mut self, command: Option<String>) {
         let shortest_cut = MOST_OF_A_COMMAND + 1 - char::MAX.len_utf8();
         let is_long = self.kind == StepKind::Run && self.subject.len() >= shortest_cut;
@@ -88,11 +98,7 @@ impl Step {
     }
 
     fn output(&self) -> String {
-        let texts = self.result.iter().filter_map(|block| match block {
-            Block::Text { text } => Some(text.as_str()),
-            _ => None,
-        });
-        texts.collect::<Vec<_>>().join("\n")
+        texts(&self.result).collect::<Vec<_>>().join("\n")
     }
 }
 

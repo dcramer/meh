@@ -24,7 +24,7 @@ use meh_link::{
     shared::{AUTO_FIX, GITHUB, Setup, State},
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, texts},
     event::{EventKind, ModelChoice, SubthreadEnd, TurnEnd, Usage},
     extension::Kept,
     id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
@@ -117,11 +117,7 @@ impl Crowd {
     }
 
     fn hears(&self, who: ThreadId, handover: &str, content: &[Block]) {
-        let texts = content.iter().filter_map(|block| match block {
-            Block::Text { text } => Some(text.as_str()),
-            _ => None,
-        });
-        let text = texts.collect::<Vec<_>>().join("\n");
+        let text = texts(content).collect::<Vec<_>>().join("\n");
         self.0.lock().unwrap().heard.push(Heard {
             who,
             handover: handover.to_owned(),

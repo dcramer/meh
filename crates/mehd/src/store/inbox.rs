@@ -7,7 +7,7 @@ pub use queue::{Known, follow};
 use super::{Local, Result, Store, StoreError, news, read_local, read_summary, tidying};
 use meh_link::api::Finished;
 use meh_proto::{
-    content::Block,
+    content::{Block, texts},
     event::{CutOff, Event, EventKind, Offer, Sender, Wait},
     id::{MessageId, ProjectId, QuestionId, SecretRequestId, ThreadId},
     thread::{Summary, WaitsForYou},
@@ -775,11 +775,11 @@ impl Store {
                 EventKind::Asked { question, .. } => (&[][..], Some(question)),
                 _ => continue,
             };
-            let texts = content.iter().filter_map(|block| match block {
-                Block::Text { text } => Some(text),
-                _ => None,
-            });
-            if texts.chain(question).any(|text| names_path(text, path)) {
+            let question = question.map(String::as_str);
+            if texts(content)
+                .chain(question)
+                .any(|text| names_path(text, path))
+            {
                 return Ok(true);
             }
         }

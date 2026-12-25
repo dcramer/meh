@@ -17,7 +17,7 @@ use meh_link::{
     habitat::{HabitatKind, Sandboxes},
     hardware::Hardware,
 };
-use meh_proto::extension::SINCE_AGENTS;
+use meh_proto::{content::texts, extension::SINCE_AGENTS};
 use std::collections::BTreeSet;
 
 const HASNT_STARTED: &str = "this thread hasn't started yet";
@@ -29,11 +29,7 @@ struct Start {
 }
 
 fn words(content: &[Block]) -> String {
-    let texts = content.iter().filter_map(|block| match block {
-        Block::Text { text } => Some(&**text),
-        _ => None,
-    });
-    texts.collect()
+    texts(content).collect()
 }
 
 async fn start_comes(worker: &mut Worker) -> Start {

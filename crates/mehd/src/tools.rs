@@ -40,7 +40,7 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, texts},
     event::{EventKind, FileChange, ModelChoice, SecretRequest, Sender},
     extension::Notes,
     gist,
@@ -1515,11 +1515,8 @@ fn described(
                 }
                 _ => continue,
             };
-            let text = content.iter().filter_map(|block| match block {
-                Block::Text { text } => Some(text.as_str()),
-                _ => None,
-            });
-            let said = format!("{who}: {}", text.collect::<Vec<_>>().join("\n"));
+            let text = texts(&content).collect::<Vec<_>>().join("\n");
+            let said = format!("{who}: {text}");
             messages.push((event.seq, said));
         }
     }

@@ -17,7 +17,7 @@ use meh_link::{
     shared::SkillsFrom,
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, texts},
     id::{ProjectId, ThreadId},
     profile::Harness,
     skills::{Skill, Sought, Which, called, named, pack_name},
@@ -245,14 +245,7 @@ impl Outpost {
     }
 
     pub fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {
-        let texts = said.iter().filter_map(|block| match block {
-            Block::Text { text } => Some(text),
-            _ => None,
-        });
-        let names: BTreeSet<_> = texts
-            .flat_map(|text| named(text))
-            .map(|(_, it)| it)
-            .collect();
+        let names: BTreeSet<_> = texts(said).flat_map(named).map(|(_, it)| it).collect();
         if names.is_empty() {
             return None;
         }

@@ -7,7 +7,7 @@ use meh_link::{
     search::{By, Hit, Words},
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, texts},
     event::{Event, EventKind, Step, StepKind, StepStatus},
     gist,
     id::{MessageId, ThreadId},
@@ -89,11 +89,7 @@ fn read(by: String) -> By {
 }
 
 fn text(content: &[Block]) -> String {
-    let texts = content.iter().filter_map(|block| match block {
-        Block::Text { text } => Some(text.as_str()),
-        _ => None,
-    });
-    texts.collect::<Vec<_>>().join("\n")
+    texts(content).collect::<Vec<_>>().join("\n")
 }
 
 fn did(step: &Step) -> String {

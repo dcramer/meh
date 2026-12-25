@@ -276,6 +276,13 @@ pub enum Block {
     },
 }
 
+pub fn texts(content: &[Block]) -> impl Iterator<Item = &str> {
+    content.iter().filter_map(|block| match block {
+        Block::Text { text } => Some(text.as_str()),
+        _ => None,
+    })
+}
+
 pub fn words(content: &[Block]) -> String {
     let text = |block: &Block| match block {
         Block::Text { text } => Some(text.trim().to_owned()),

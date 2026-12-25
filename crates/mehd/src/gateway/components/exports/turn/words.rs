@@ -77,16 +77,6 @@ fn file(modality: &str, mime: &str, data: &Data, name: Option<&str>) -> Value {
     json!({"type": "file", "modality": modality, "mime_type": mime, "file_id": id})
 }
 
-pub(super) fn tool_name(step: &Step) -> &str {
-    step.tool.as_deref().unwrap_or(match step.kind {
-        StepKind::Read => "read",
-        StepKind::Edit => "edit",
-        StepKind::Run => "run",
-        StepKind::Search => "search",
-        StepKind::Other => "other",
-    })
-}
-
 pub(super) fn arguments(step: &Step) -> Value {
     let name = match step.kind {
         StepKind::Read | StepKind::Edit => "path",

@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 pub(super) use tokens::told_by_response;
 use tokens::{cost_of, is_credible, knows_what_each_model_cost, left_over, only_model, which};
-use words::{arguments, message, output, parts, result, tool_call, tool_name};
+use words::{arguments, message, output, parts, result, tool_call};
 
 const MODEL: &str = "gen_ai.response.model";
 const EFFORT: &str = "gen_ai.request.reasoning.level";
@@ -465,7 +465,7 @@ impl Turn {
         let parent = step.helper.as_deref().map(|of| self.helper(of, at_ms));
         if !self.subjects.contains_key(&step.id) {
             self.subjects.insert(step.id.clone(), step.subject.clone());
-            let name = tool_name(step).to_owned();
+            let name = step.tool_name().to_owned();
             let mut span = self.span(&format!("tool {}", step.id), "execute_tool", &name, at_ms);
             span.parent = Some(parent.unwrap_or(self.root));
             span.says("gen_ai.tool.name", name.as_str());

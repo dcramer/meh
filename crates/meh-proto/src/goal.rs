@@ -1,4 +1,7 @@
-use crate::{content::Block, id::MessageId};
+use crate::{
+    content::{Block, texts},
+    id::MessageId,
+};
 use serde::{Deserialize, Serialize};
 
 const COMMAND: &str = "/goal";
@@ -93,15 +96,8 @@ fn after_the_command(text: &str) -> Option<&str> {
     is_a_word.then(|| rest.trim())
 }
 
-fn first_text(content: &[Block]) -> Option<&str> {
-    content.iter().find_map(|block| match block {
-        Block::Text { text } => Some(text.as_str()),
-        _ => None,
-    })
-}
-
 pub fn set_by(content: &[Block]) -> Option<&str> {
-    after_the_command(first_text(content)?).filter(|goal| !goal.is_empty())
+    after_the_command(texts(content).next()?).filter(|goal| !goal.is_empty())
 }
 
 pub fn in_words(text: &str) -> &str {

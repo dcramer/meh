@@ -1581,14 +1581,6 @@ impl Actor {
     }
 }
 
-#[cfg(test)]
-pub(super) fn texts(content: &[Block]) -> impl Iterator<Item = String> {
-    content.iter().filter_map(|block| match block {
-        Block::Text { text } => Some(text.clone()),
-        _ => None,
-    })
-}
-
 async fn turn_came(waiting: &mut Option<WaitingForSlot>) -> Slot {
     match waiting {
         Some(waiting) => waiting.await,

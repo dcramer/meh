@@ -1,7 +1,7 @@
 use crate::now_ms;
 use meh_proto::{
-    content::Block,
-    event::{CutOff, EventKind, ModelChoice, Response, Step, StepKind, StepStatus, TurnEnd, Usage},
+    content::{Block, texts},
+    event::{CutOff, EventKind, ModelChoice, Response, Step, StepStatus, TurnEnd, Usage},
     id::ThreadId,
     profile::Harness,
 };
@@ -304,13 +304,7 @@ impl Turn {
     }
 
     fn step(&mut self, step: &Step) {
-        let name = step.tool.as_deref().unwrap_or(match step.kind {
-            StepKind::Read => "read",
-            StepKind::Edit => "edit",
-            StepKind::Run => "run",
-            StepKind::Search => "search",
-            StepKind::Other => "other",
-        });
+        let name = step.tool_name();
         let is_helpers = step.helper.is_some();
         let tool = self.tools.remove(&step.id).unwrap_or_else(|| {
             let span = self.apart(|turn| {
@@ -451,11 +445,7 @@ fn counted(usage: &Usage) -> impl Iterator<Item = (&'static str, Value)> + use<>
 }
 
 fn text(content: &[Block]) -> String {
-    let text = content.iter().filter_map(|block| match block {
-        Block::Text { text } => Some(text.as_str()),
-        _ => None,
-    });
-    let mut text = text.collect::<Vec<_>>().join("\n");
+    let mut text = texts(content).collect::<Vec<_>>().join("\n");
     text.truncate(text.floor_char_boundary(LONGEST));
     text
 }
@@ -494,7 +484,7 @@ pub fn tool_in<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::id::MessageId;
+    use meh_proto::{event::StepKind, id::MessageId};
     use meh_telemetry::testing::{Recorded, spans};
 
     fn step(status: StepStatus) -> EventKind {
