@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn an_answer_reads_as_it_was_said() {
         for is in [
-            Saw::View(Box::new(View::nothing("Nothing", "Yet"))),
+            Saw::View(Box::new(View::nothing_since("Nothing", "Yet"))),
             Saw::Failed("It broke".to_owned()),
         ] {
             let now = Some(Looked {

@@ -1365,6 +1365,17 @@ async fn only_ui_buttons_can_ask_for_text() {
 }
 
 #[tokio::test]
+async fn nothing_to_show_needs_no_reason_and_an_older_app_can_still_read_it() {
+    let it = with_settings(
+        false,
+        "settings: { render: () => ui.nothing(\"None yet\") }",
+    );
+    let drawn = it.settings(&signed_in(), None, nothing).await.unwrap();
+    let sent = json!({"view": "nothing", "title": "None yet", "text": ""});
+    assert_eq!(serde_json::to_value(drawn).unwrap(), sent);
+}
+
+#[tokio::test]
 async fn null_is_a_value_in_settings_and_none_isnt() {
     let it = with_settings(
         false,

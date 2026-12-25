@@ -130,7 +130,7 @@ fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
             if there.is_cut_off {
                 return Value::Null;
             }
-            let view = View::nothing("Pull request", "");
+            let view = View::nothing("Pull request");
             json!(Shown { view, toast: None })
         }
         ForThread::ThreadCommand(ThreadCommand::StopTrying) => {

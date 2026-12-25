@@ -273,7 +273,7 @@ fn drawn(view: &View, around: &Around) -> Value {
             };
             let left_out = around.brings.others.iter().find(|(its, _)| its == path);
             if let Some((_, why)) = left_out {
-                return json!(View::nothing(name, *why));
+                return json!(View::nothing_since(name, *why));
             }
             let mark = pictures.mark(path);
             json!({"view": "picture", "path": path, "name": name, "mark": mark})
@@ -439,7 +439,7 @@ mod tests {
             |paths: &[&str]| View::rows(paths.iter().map(|its| change(its, json!(its))).collect());
         let children = vec![
             list(&["a", "b"]),
-            View::nothing("Staged", ""),
+            View::nothing("Staged"),
             list(&["b", "c"]),
         ];
         let drawn = page(&View::Column { children }, Some(&json!("gone")));

@@ -135,7 +135,7 @@ declare module "meh" {
     meter(label: string, percent: number): View;
     shares(shares: Share[]): View;
     table(head: string[], rows: string[][]): View;
-    nothing(title: string, text: string): View;
+    nothing(title: string, text?: string): View;
     pick(label: string, choices: Choice[], more?: { chosen?: Json; does?: string; none?: string; create?: Choice; detail?: string }): View;
     buttons(...buttons: Some<Button>[]): View;
     button(label: string, does: string, more?: { about?: Json; primary?: boolean; confirm?: string; ask?: Asks }): Button;

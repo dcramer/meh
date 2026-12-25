@@ -332,7 +332,7 @@ fn a_change_that_has_no_place_in_the_list_is_a_page_of_its_own() {
     for (start, goes_on_to) in [
         (text("A summary"), json!(asked)),
         (changes(&["b.rs"]), Value::Null),
-        (looked(View::nothing("No changes yet", "")), Value::Null),
+        (looked(View::nothing("No changes yet")), Value::Null),
     ] {
         let mut its = shown();
         its.answers(&start);

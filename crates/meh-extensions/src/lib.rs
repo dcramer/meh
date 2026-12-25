@@ -473,7 +473,7 @@ impl Extension {
                 None => ("Nothing open yet", "What it opens gets a panel of its own."),
             };
             return Ok(Drawn {
-                view: View::nothing(title, text),
+                view: View::nothing_since(title, text),
                 around: Around::default(),
             });
         }

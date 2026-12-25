@@ -72,7 +72,7 @@ mod tests {
         assert_eq!(the_one_that_saves(&file("a.png")), Some("a.png"));
         assert_eq!(the_one_that_saves(&code(true)), Some("a.rs"));
         assert_eq!(the_one_that_saves(&code(false)), None);
-        let below = |more| column([vec![View::nothing("Output", "")], more].concat());
+        let below = |more| column([vec![View::nothing("Output")], more].concat());
         let one = below(vec![column(vec![file("a.png")])]);
         assert_eq!(the_one_that_saves(&one), Some("a.png"));
         assert_eq!(the_one_that_saves(&below(vec![code(true)])), Some("a.rs"));

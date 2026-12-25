@@ -111,7 +111,7 @@ impl Panel for PullRequest {
             context.desk.look_for_pushes(vec![context.thread]).await;
             let view = overview(&context).await;
             match view {
-                Err(why) if has_done_it => Ok(show(View::nothing(
+                Err(why) if has_done_it => Ok(show(View::nothing_since(
                     "That worked, but this can't be shown now",
                     whole_sentence(&why.words),
                 ))),
@@ -332,7 +332,7 @@ fn not_signed_in(settings: &State) -> Option<View> {
             text: String::new(),
             button: Some(Button::link("Sign in", its_page)),
         },
-        false => View::nothing(title, "This build of meh can't sign in."),
+        false => View::nothing_since(title, "This build of meh can't sign in."),
     })
 }
 
@@ -350,7 +350,7 @@ async fn overview(context: &Context<'_>) -> Result<Shown, Failure> {
     let chosen = looks_at.pr.and_then(|id| summary.pull_request(&id));
     let pr = match (chosen, all.as_slice()) {
         (_, []) => {
-            return Ok(show(View::nothing("No pull request yet", "")));
+            return Ok(show(View::nothing("No pull request yet")));
         }
         (Some(pr), _) => pr,
         (None, [_, _, ..]) if looks_at.all => {

@@ -114,6 +114,7 @@ pub enum View {
     },
     Nothing {
         title: String,
+        #[serde(default)]
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         button: Option<Button>,
@@ -429,16 +430,20 @@ impl View {
         Self::Rows { rows, find: None }
     }
 
-    pub fn nothing(title: impl Into<String>, text: impl Into<String>) -> Self {
+    pub fn nothing(title: impl Into<String>) -> Self {
+        Self::nothing_since(title, "")
+    }
+
+    pub fn nothing_since(title: impl Into<String>, why: impl Into<String>) -> Self {
         Self::Nothing {
             title: title.into(),
-            text: text.into(),
+            text: why.into(),
             button: None,
         }
     }
 
     pub fn no_folder() -> Self {
-        Self::nothing(
+        Self::nothing_since(
             "No folder",
             "It's been cleaned up. Send a message to bring it back.",
         )

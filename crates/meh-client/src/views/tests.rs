@@ -53,7 +53,7 @@ fn place_of(extension: &str, inside: Inside, from: &str) -> Place {
 
 fn looked(title: &str, from: &str) -> Looked {
     Looked {
-        is: Saw::View(Box::new(View::nothing(title, ""))),
+        is: Saw::View(Box::new(View::nothing(title))),
         around: Around::default(),
         from: from.to_owned(),
         as_of: format!("{title} by {from}"),
