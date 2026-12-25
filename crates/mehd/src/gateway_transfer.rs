@@ -8,6 +8,7 @@ pub use requests::routes;
 use crate::{
     config::{self, Before, Config, Role},
     database_copy::DatabaseCopy,
+    disk_reserve::describe_write_error,
     gateway::{Gateway, GatewayError, delete_unfinished_copies, empty_secrets},
     gateway_client::GatewayClient,
     home::Home,
@@ -15,8 +16,7 @@ use crate::{
     operation_lock::{OperationLock, mark_restarting},
     ports::{self, PORTS},
     private::{self, remove_or_report},
-    spare::why_not_written,
-    update::{self, trial},
+    update::{self, rollback},
     words::say,
     worker::Worker,
 };
@@ -75,7 +75,7 @@ impl ReservedPorts {
 pub fn restart(own: &Path) -> io::Error {
     let held = RESERVED.lock().unwrap().take();
     let reserved = held.as_ref().map_or(&[][..], |held| &held.sockets);
-    update::start_over_with(own, None, reserved)
+    update::restart_with(own, None, reserved)
 }
 
 pub async fn restart_requested() {
@@ -177,7 +177,7 @@ async fn download_database(
     let gateway_client = gateway_client.ok_or("it isn't linked to that gateway")?;
     let database = gateway_client.download_database().await?;
     let received = DatabaseCopy::receive(&home.0, Some(size), database).await;
-    received.map_err(|error| why_not_written(&error))
+    received.map_err(|error| describe_write_error(&error))
 }
 
 fn save_as_gateway(
@@ -212,12 +212,12 @@ fn save_as_gateway(
 }
 
 pub(crate) fn save_error(error: io::Error) -> GatewayError {
-    let why = why_not_written(&error);
+    let why = describe_write_error(&error);
     refusal(format!("couldn't keep the gateway's data: {why}"))
 }
 
 pub(crate) fn check_not_on_trial(home: &Home) -> Result<(), String> {
-    match trial::is_on(home) {
+    match rollback::is_on_trial(home) {
         true => Err("it was just updated. Try again in a few minutes".into()),
         false => Ok(()),
     }
@@ -267,7 +267,7 @@ pub async fn confirm(gateway: &Gateway, home: &Home, before: &Before) -> bool {
     }
     gateway.unfreeze();
     tracing::info!("this device is the gateway now");
-    trial::forget_gateway_once_it_works(home);
+    rollback::delete_gateway_backups_after_trial(home);
     let saved = Config::change(home, |config| {
         if let Role::Gateway { from, .. } = &mut config.role {
             *from = None;
@@ -305,7 +305,7 @@ fn restore_previous(home: &Home, before: &Before) -> bool {
     });
     let saved = log_error("couldn't save who the gateway is", saved).is_some();
     if saved {
-        trial::forget_gateway(home);
+        rollback::delete_gateway_backups(home);
         delete_gateway_data(home, before.hosted.is_some());
     }
     saved
@@ -454,7 +454,7 @@ pub(crate) fn save_as_worker(home: &Home, paired: Paired) -> io::Result<()> {
             };
         }
     })?;
-    trial::forget_gateway(home);
+    rollback::delete_gateway_backups(home);
     delete_secrets(home);
     Ok(())
 }
@@ -596,14 +596,14 @@ pub fn leave_gateway(config: &mut Config, home: &Home) -> io::Result<()> {
 
 pub fn delete_gateway_data(home: &Home, points: bool) {
     let is_empty = delete_secrets(home);
-    trial::forget_gateway_with_secrets(home);
+    rollback::delete_gateway_backups_with_secrets(home);
     if !points || !is_empty {
         let database = home.0.join("gateway.db");
         private::beside(&database).for_each(|file| remove_or_report(&file));
         remove_or_report(&database);
     }
     if !points {
-        trial::forget_gateway(home);
+        rollback::delete_gateway_backups(home);
         let _ = std::fs::remove_dir_all(crate::gateway::updates::folder(&home.0));
     }
 }

@@ -1,5 +1,5 @@
 use super::{HERE, World};
-use crate::{home::Home, update::Updates};
+use crate::{home::Home, update::Updater};
 use meh_link::{
     api::NewVersion,
     build::{Build, sum_of},
@@ -21,7 +21,7 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     std::fs::create_dir_all(&in_its_way).unwrap();
     std::fs::write(&own, "the old one").unwrap();
 
-    let updates = Updates::default();
+    let updates = Updater::default();
     updates.look_at_itself().unwrap();
     let program = world.dir.join("newer");
     std::fs::write(&program, NEWER).unwrap();
@@ -47,7 +47,7 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
             (updates.clone(), home.clone(), outpost.clone(), own.clone());
         async move {
             let report = |next| outpost.set_info(|info| info.update.next = next);
-            updates.ready(&home, &own, report).await
+            updates.install_when_ready(&home, &own, report).await
         }
     });
     let told = until(

@@ -10,7 +10,7 @@ use crate::{
     log_error,
     operation_lock::OperationLock,
     private::remove_or_report,
-    update::trial,
+    update::rollback,
     worker::Worker,
 };
 use meh_link::{
@@ -262,7 +262,7 @@ pub fn install_received(home: &Home) -> io::Result<()> {
         std::fs::rename(from.join(DATABASE), home.0.join(DATABASE))?;
     }
     if taken.undo {
-        trial::forget_gateway(home);
+        rollback::delete_gateway_backups(home);
         Config::change(home, |config| {
             config.taken = None;
             config.name = taken.name_before;
@@ -324,7 +324,7 @@ pub fn settle(gateway: &Gateway, device: DeviceId, stays: bool) -> Result<(), Ga
 }
 
 fn finish(gateway: &Gateway, home: &Home) {
-    trial::forget_gateway_once_it_works(home);
+    rollback::delete_gateway_backups_after_trial(home);
     let taken = Config::change(home, |config| config.taken.take());
     let Some(Some(_)) = log_error("couldn't save that this is the gateway", taken) else {
         return;

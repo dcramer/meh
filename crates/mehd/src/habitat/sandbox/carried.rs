@@ -5,10 +5,10 @@ use super::{
     older,
 };
 use crate::{
+    disk_reserve::{check_room, describe_write_error},
     habitat::taken::{NotTaken, Taken, Wants},
     runner::NoAnswer,
     scratch::Scratch,
-    spare::{has_room, why_not_written},
     worker::WorkerError,
 };
 use meh_link::pairing::Bytes;
@@ -42,7 +42,7 @@ impl From<WorkerError> for Stops {
 
 impl From<io::Error> for Stops {
     fn from(error: io::Error) -> Self {
-        Self::Failed(WorkerError::Agent(why_not_written(&error)))
+        Self::Failed(WorkerError::Agent(describe_write_error(&error)))
     }
 }
 
@@ -182,7 +182,7 @@ impl Sandbox {
         let makes = move || {
             room.sweeps_what_was_taken();
             let place = Scratch::within(&room.taken())?;
-            has_room(&place, bytes)?;
+            check_room(&place, bytes)?;
             Ok(place)
         };
         blocking(makes).await

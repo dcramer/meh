@@ -4,12 +4,12 @@ use super::{
     put_file, put_printed,
 };
 use crate::{
+    disk_reserve::check_room,
     log_error,
-    spare::has_room,
     store::{
         APART, File, OUTPUT_APART, Result, Store, StoreError, WAITS, exists, tidying::has_expired,
     },
-    update::trial,
+    update::rollback,
 };
 use meh_proto::{
     event::Event,
@@ -314,7 +314,7 @@ impl Store {
     }
 
     pub fn settles(&mut self) -> Result<bool> {
-        if self.home.as_ref().is_some_and(trial::is_on) {
+        if self.home.as_ref().is_some_and(rollback::is_on_trial) {
             return Ok(false);
         }
         self.is_settled = true;
@@ -453,7 +453,7 @@ impl MadeSmall {
 }
 
 fn fits(folder: &Path, size: u64) -> Result<()> {
-    has_room(folder, size).map_err(|error| match error.kind() {
+    check_room(folder, size).map_err(|error| match error.kind() {
         ErrorKind::StorageFull => StoreError::Full,
         _ => StoreError::Output(error.into()),
     })

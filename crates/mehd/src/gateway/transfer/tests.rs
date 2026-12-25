@@ -213,7 +213,7 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
 
     let own_file = home.0.join("mehd");
     std::fs::write(&own_file, "").unwrap();
-    trial::begin(&home, &own_file, Version::own(), "its sum").unwrap();
+    rollback::begin_trial(&home, &own_file, Version::own(), "its sum").unwrap();
     let on_trial = transfer(gateway.clone(), Some(worker.clone()), app, gpu.id)
         .await
         .unwrap_err();

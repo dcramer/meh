@@ -19,13 +19,13 @@ mod trails;
 mod turns;
 
 use crate::{
+    disk_reserve::DiskReserve,
     habitat::{LivesIn, Worktree},
     home::Home,
     lifted::{File, is_big, lift, put_back},
     log_error,
     media::Previews,
     migrate::{Failure, MigrateError, Step, code, migrate, rewrite},
-    spare::Spare,
 };
 use inbox::{ItemChange, Told};
 use meh_link::{
@@ -397,7 +397,7 @@ pub struct Store {
     home: Option<Home>,
     is_settled: bool,
     letting_go: LettingGo,
-    spare: Option<Spare>,
+    disk_reserve: Option<DiskReserve>,
     marks: search::Marks,
     #[cfg(test)]
     breaks: Option<Breaks>,
@@ -424,7 +424,7 @@ impl Store {
             home: None,
             is_settled: false,
             letting_go: LettingGo::default(),
-            spare: path.map(Spare::beside),
+            disk_reserve: path.map(DiskReserve::beside),
             marks: search::Marks::default(),
             #[cfg(test)]
             breaks: None,
@@ -467,7 +467,11 @@ impl Store {
 
     pub fn at_all_costs<T>(&mut self, write: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
         match write(self) {
-            Err(StoreError::Full) if self.spare.as_ref().is_some_and(Spare::give_up) => write(self),
+            Err(StoreError::Full)
+                if self.disk_reserve.as_ref().is_some_and(DiskReserve::release) =>
+            {
+                write(self)
+            }
             written => written,
         }
     }

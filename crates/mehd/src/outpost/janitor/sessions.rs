@@ -1,6 +1,7 @@
 use super::Tried;
 use crate::{
-    log_error, outpost::Outpost, store::sessions::Left, update::trial::is_on, worker::WorkerError,
+    log_error, outpost::Outpost, store::sessions::Left, update::rollback::is_on_trial,
+    worker::WorkerError,
 };
 use meh_proto::id::ProfileId;
 use std::{collections::BTreeMap, time::Instant};
@@ -15,7 +16,7 @@ impl Outpost {
                 of.entry(profile).or_default().push(left);
             }
         }
-        if of.is_empty() || is_on(self.home()) {
+        if of.is_empty() || is_on_trial(self.home()) {
             return Ok(());
         }
         for (profile, mut left) in of {

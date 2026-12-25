@@ -19,7 +19,7 @@ use meh_link::{
 };
 use meh_proto::thread::Summary;
 use meh_testing::Signer;
-use mehd::update::Updates;
+use mehd::update::Updater;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -335,10 +335,10 @@ pub(super) struct Handed {
 
 impl Handed {
     pub(super) async fn new() -> Self {
-        Self::with(|_| Updates::default()).await
+        Self::with(|_| Updater::default()).await
     }
 
-    async fn with(updates: impl FnOnce(&Home) -> Updates) -> Self {
+    async fn with(updates: impl FnOnce(&Home) -> Updater) -> Self {
         let net = Net::new().await;
         let updates = updates(&Home(net.dir.join("atlas")));
         updates::has_updates(&net.gateway, updates);
@@ -898,7 +898,7 @@ struct Released {
     group: Handed,
     us: Signer,
     releases: Releases,
-    updates: Updates,
+    updates: Updater,
 }
 
 impl Released {
@@ -907,7 +907,7 @@ impl Released {
         let feed = Feed::at(releases.serves().await);
         let mut given = None;
         let group = Handed::with(|home| {
-            let updates = Updates::checked_with(keys(&us), home).reading(feed);
+            let updates = Updater::checked_with(keys(&us), home).reading(feed);
             given.insert(updates).clone()
         });
         let group = group.await;
@@ -1000,7 +1000,7 @@ async fn looking_for_updates_works_while_there_are_no_nightlies() {
         nightly: release,
     };
     let feed = Feed::at(releases.serves().await);
-    let updates = Updates::checked_with(keys, &Home(folder.to_path_buf())).reading(feed);
+    let updates = Updater::checked_with(keys, &Home(folder.to_path_buf())).reading(feed);
     updates.follows(Channel::Stable);
     let looking = tokio::spawn(updates.clone().look());
     let asked = async || releases.asked.lock().unwrap().clone();
@@ -1010,7 +1010,7 @@ async fn looking_for_updates_works_while_there_are_no_nightlies() {
     let offer = updates.offered(Channel::Stable).unwrap();
     assert_eq!(offer.version.to_string(), "1.1.0");
     assert!(updates.has_heard_the_notice());
-    let kept = Updates::checked_with(keys, &Home(folder.to_path_buf()));
+    let kept = Updater::checked_with(keys, &Home(folder.to_path_buf()));
     assert!(!kept.has_heard_the_notice(), "it may be an old one");
     assert!(!updates.has_nightlies());
     updates.follows(Channel::Nightly);
@@ -1098,7 +1098,7 @@ fn program(kind: &str, says: &str, version: &str) -> New {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn one_that_isnt_what_it_says_is_refused_and_another_still_works() {
-    let updates = Updates::default();
+    let updates = Updater::default();
     let kind = updates.look_at_itself().unwrap().file;
     let group = Handed::with(|_| updates).await;
     let running = |file: String| {
@@ -1148,7 +1148,7 @@ async fn two_apps_can_send_the_last_part_together() {
 async fn a_gateway_works_once_it_takes_the_next_update() {
     let group = Handed::new().await;
     let script = group.net.join("ci", DeviceKind::Script).await;
-    let updates = Updates::default();
+    let updates = Updater::default();
     let refused = updates.clone().can_be_replaced(script);
     let soon = std::time::Duration::from_millis(200);
     assert!(tokio::time::timeout(soon, refused).await.is_err());

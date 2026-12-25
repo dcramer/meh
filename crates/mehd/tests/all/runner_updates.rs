@@ -27,7 +27,7 @@ use mehd::{
         wire::Inventory,
     },
     store::{Change, SavedToolCall, Store, inbox::ItemChange},
-    update::trial,
+    update::rollback,
     worker::{Limits, NewThread, Worker},
 };
 use rustix::{
@@ -1482,15 +1482,15 @@ async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_
 
     inst2.detach().await;
 
-    trial::finish_going_back(&home).unwrap();
+    rollback::finish_rollback(&home).unwrap();
     assert!(
-        trial::threads_were_restored(&home),
+        rollback::threads_were_restored(&home),
         "finish_going_back must write threads-restored marker"
     );
     std::fs::write(state_dir.join("release-rb2"), "go").unwrap();
 
     let inst3 = Instance::start(&home, catalog.clone(), Limits::default(), true).await;
-    trial::clear_threads_restored(&home);
+    rollback::clear_threads_restored(&home);
     guard.0.push(inst3.runners.clone());
 
     assert!(

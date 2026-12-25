@@ -15,7 +15,7 @@ use crate::{
     private::replaces,
     runner::ProgramMatch,
     search_path,
-    update::trial,
+    update::rollback,
 };
 use folders::{InUse, NothingComes, Turns, comes_whole, is_coming};
 use google::{Downloads, GoogleError};
@@ -941,7 +941,7 @@ impl Installer {
         let Some(_turns) = self.nobody_is_installing() else {
             return;
         };
-        let mut names = self.all.parent().map(trial::agents).unwrap_or_default();
+        let mut names = self.all.parent().map(rollback::agents).unwrap_or_default();
         names.extend(needs_node.then(node_name));
         for path in in_use_paths {
             if let Ok(rest) = path.strip_prefix(&self.all)

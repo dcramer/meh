@@ -1,4 +1,4 @@
-use crate::{log_error, spare::has_room, update::trial};
+use crate::{disk_reserve::check_room, log_error, update::rollback};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::{io::ErrorKind, path::Path};
@@ -91,7 +91,7 @@ pub fn migrate(db: &mut Connection, path: Option<&Path>, steps: &[Step]) -> Resu
         if is_rewritten {
             find_room(db, path, &name)?;
         }
-        trial::back_up(db, path)?;
+        rollback::back_up(db, path)?;
     }
     let enforced: bool = db.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
     db.pragma_update(None, "foreign_keys", false)?;
@@ -109,13 +109,13 @@ fn empty_the_log(db: &Connection) -> rusqlite::Result<()> {
 
 fn find_room(db: &Connection, path: &Path, name: &str) -> Result<()> {
     empty_the_log(db)?;
-    can_grow(path, name, trial::size_of(db)?)
+    can_grow(path, name, rollback::size_of(db)?)
 }
 
 fn can_grow(path: &Path, name: &str, size: u64) -> Result<()> {
-    let copy = if trial::has_a_copy(path) { 0 } else { size };
+    let copy = if rollback::has_backup(path) { 0 } else { size };
     let needed = copy + size * 5 / 2;
-    match has_room(path.parent().unwrap_or(path), needed) {
+    match check_room(path.parent().unwrap_or(path), needed) {
         Err(error) if error.kind() == ErrorKind::StorageFull => Err(MigrateError::NoRoom {
             name: name.to_owned(),
             megabytes: needed.div_ceil(1_000_000),
@@ -182,7 +182,7 @@ fn take(tx: &Transaction, name: &str, steps: &[Step]) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::update::trial::tests::kept;
+    use crate::update::rollback::tests::kept;
     use std::path::PathBuf;
 
     const LISTS: Step = Step::Sql(

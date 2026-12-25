@@ -7,12 +7,12 @@ use super::{
 use crate::{
     arriving::Arriving,
     aside::aside,
+    disk_reserve::describe_write_error,
     gateway::{
         Gateway, View,
         base::work::{Did, Every, Job, Next},
     },
-    spare::why_not_written,
-    update::Updates as Itself,
+    update::Updater,
 };
 use meh_link::{
     answer::Failure,
@@ -107,7 +107,7 @@ async fn fetch(gateway: Gateway) -> Did {
 
 async fn fetch_one(
     gateway: &Gateway,
-    itself: &Itself,
+    itself: &Updater,
     file: &str,
 ) -> std::result::Result<(), Failure> {
     let begun = gateway.with(|core| {
@@ -122,7 +122,7 @@ async fn fetch_one(
     };
     let fetching = Fetching(gateway, &build);
     let arriving = aside(|| Arriving::start(&folder, build.clone()));
-    let mut arriving = arriving.map_err(|error| why_not_written(&error))?;
+    let mut arriving = arriving.map_err(|error| describe_write_error(&error))?;
     let mut coming = itself.open(&build).await.map_err(why_not)?;
     let mut said: Option<(u8, Instant)> = None;
     let mut is_whole = false;

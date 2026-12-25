@@ -4,10 +4,10 @@ use super::{
 };
 use crate::{
     arriving::Incoming,
+    disk_reserve::{check_room, describe_write_error},
     files::{CanSee, Names, link},
     gateway_client::DownloadError,
     habitat::{NotTaken, Taken, Wants, read_up_to},
-    spare::{has_room, why_not_written},
     words::say,
 };
 use axum::body::Body;
@@ -180,7 +180,7 @@ impl Outpost {
                     Ok((files.keep(thread, &name, taken.path())?, size))
                 };
                 let kept: io::Result<_> = meh_telemetry::blocking(keep).await.map_err(say)?;
-                let (kept, size) = kept.map_err(|error| why_not_written(&error))?;
+                let (kept, size) = kept.map_err(|error| describe_write_error(&error))?;
                 left = left.saturating_sub(size);
                 path = kept;
             }
@@ -278,9 +278,9 @@ impl Outpost {
         let picked = parcel.files.iter().map(|file| names.pick(&file.name));
         let picked: Vec<_> = picked.collect();
         if !there.is_dir() {
-            let not_written = |error: io::Error| why_not_written(&error);
+            let not_written = |error: io::Error| describe_write_error(&error);
             let coming = files.coming().map_err(not_written)?;
-            has_room(coming.path(), parcel.size()).map_err(not_written)?;
+            check_room(coming.path(), parcel.size()).map_err(not_written)?;
             for (index, (file, name)) in parcel.files.iter().zip(&picked).enumerate() {
                 let to = coming.path().join(name);
                 let fetched = self.fetch(parcel, index, file, &to);
@@ -301,7 +301,7 @@ impl Outpost {
         to: &Path,
     ) -> Result<(), String> {
         let incoming = Incoming::start(to, file.size, &file.sum);
-        let mut incoming = incoming.map_err(|error| why_not_written(&error))?;
+        let mut incoming = incoming.map_err(|error| describe_write_error(&error))?;
         let gateway_client = self.gateway_client().ok_or(NO_GATEWAY)?;
         let mut gives_up = Instant::now() + BACK_WITHIN;
         while !incoming.is_whole() {

@@ -15,7 +15,7 @@ use crate::{
         listed::Version,
         sum_of,
     },
-    update::trial,
+    update::rollback,
 };
 use meh_link::{
     build::unpack_at_most,
@@ -266,7 +266,7 @@ pub(super) fn take_over(tx: &Tx, home: &Path) -> Result<()> {
 }
 
 fn forget_files(home: &Path) {
-    if trial::is_on(&Home(home.to_owned())) {
+    if rollback::is_on_trial(&Home(home.to_owned())) {
         return;
     }
     for folder in [PACKS, CONNECTORS] {

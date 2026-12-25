@@ -58,7 +58,7 @@ use crate::{
     repository::Toward,
     runner::{Runtime, ServerInventory},
     search_path,
-    update::Updates,
+    update::Updater,
     words::say,
     worker::{Worker, WorkerError},
 };
@@ -107,7 +107,7 @@ struct Inner {
     worker: Worker,
     catalog: Arc<dyn Catalog>,
     runtime: Arc<dyn Runtime>,
-    updates: Updates,
+    updates: Updater,
     lending: Lending,
     held: Mutex<Held>,
     measured: watch::Sender<load::Measured>,
@@ -212,7 +212,7 @@ impl Outpost {
             described: Described::default(),
         });
         let reporting = Reporting::new(&*runtime);
-        let updates = Updates::new(&home);
+        let updates = Updater::new(&home);
         let skills = skills::Skills::new(&home, worker.setting(skills::KNOWN)?);
         let trials = Trials::new(worker.setting(trying::AGREED)?);
         let inner = Inner {
@@ -283,7 +283,7 @@ impl Outpost {
         &self.0.worker
     }
 
-    pub fn updates(&self) -> &Updates {
+    pub fn updates(&self) -> &Updater {
         &self.0.updates
     }
 

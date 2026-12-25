@@ -3,7 +3,7 @@ use super::super::{
     tests::{with_old_thread, with_thread},
 };
 use super::*;
-use crate::{habitat::Worktree, home::Home, update::trial};
+use crate::{habitat::Worktree, home::Home, update::rollback};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::release::Version;
 use meh_proto::{
@@ -685,20 +685,20 @@ impl OnTrial {
         let home = Home(old.folder.to_path_buf());
         let own = home.0.join("mehd");
         fs::write(&own, "the old one").unwrap();
-        trial::begin(&home, &own, Version::own(), "its sum").unwrap();
+        rollback::begin_trial(&home, &own, Version::own(), "its sum").unwrap();
         fs::write(&own, "the new one").unwrap();
         Self { old, home }
     }
 
     fn goes_back(self) -> Kept {
-        let trial = trial::Trial::resume(&self.home).unwrap();
+        let trial = rollback::Trial::resume(&self.home).unwrap();
         let own = self.home.0.join("mehd");
         trial.give_up(&self.home, &own, "crashed").unwrap();
         self.old
     }
 
     fn works(self) -> Kept {
-        let trial = trial::Trial::resume(&self.home).unwrap();
+        let trial = rollback::Trial::resume(&self.home).unwrap();
         trial.pass(&self.home).unwrap();
         self.old
     }

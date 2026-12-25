@@ -1,8 +1,8 @@
 use crate::{
     aside::aside,
+    disk_reserve::check_room,
     home::Home,
     private,
-    spare::has_room,
     streamed::{Moved, until},
 };
 use axum::body::{Body, Bytes};
@@ -73,7 +73,7 @@ impl DatabaseCopy {
     }
 
     pub async fn receive(home: &Path, size: Option<u64>, from: Body) -> io::Result<Self> {
-        has_room(home, size.unwrap_or_default())?;
+        check_room(home, size.unwrap_or_default())?;
         let its = Self::empty(home)?;
         let mut file = fs::File::options().write(true).open(&its.0)?;
         let (mut from, mut got) = (from.into_data_stream(), 0);

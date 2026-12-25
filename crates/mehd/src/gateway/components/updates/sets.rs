@@ -506,7 +506,7 @@ pub async fn take_part(
         show(&mut view);
     });
     if let Some((build, file)) = whole {
-        starts_here(&gateway, &build, &file).await?;
+        check_binary_here(&gateway, &build, &file).await?;
         gateway.with(|core| {
             let mut view = core.view();
             let sets = &mut view.mine_mut::<State>().sets;
@@ -524,9 +524,9 @@ pub async fn take_part(
     Ok(BuildTaken { at })
 }
 
-async fn starts_here(gateway: &Gateway, build: &Build, file: &SentFile) -> Result<()> {
+async fn check_binary_here(gateway: &Gateway, build: &Build, file: &SentFile) -> Result<()> {
     let itself = gateway.with(|core| core.view().mine::<State>().itself.clone());
-    let Err(error) = itself.starts_here(build, file.path()).await else {
+    let Err(error) = itself.check_binary_here(build, file.path()).await else {
         return Ok(());
     };
     gateway.with(|core| {
@@ -546,7 +546,7 @@ async fn starts_here(gateway: &Gateway, build: &Build, file: &SentFile) -> Resul
 }
 
 pub async fn was_fetched(gateway: &Gateway, build: &Build, file: &SentFile) -> Result<()> {
-    starts_here(gateway, build, file).await?;
+    check_binary_here(gateway, build, file).await?;
     let version = build.version.clone();
     gateway.with(|core| {
         let view = core.view();

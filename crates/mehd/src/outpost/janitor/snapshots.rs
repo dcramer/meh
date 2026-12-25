@@ -1,5 +1,5 @@
 use super::Tried;
-use crate::{log_error, outpost::Outpost, update::trial, worker::WorkerError};
+use crate::{log_error, outpost::Outpost, update::rollback, worker::WorkerError};
 use meh_proto::id::ThreadId;
 use std::time::Instant;
 
@@ -8,7 +8,7 @@ impl Outpost {
         &self,
         tried: &mut Tried<ThreadId>,
     ) -> Result<(), WorkerError> {
-        if trial::is_on(self.home()) {
+        if rollback::is_on_trial(self.home()) {
             return Ok(());
         }
         let worker = self.worker();

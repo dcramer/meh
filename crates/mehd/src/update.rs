@@ -1,15 +1,16 @@
-mod starting;
-pub mod trial;
+mod binary_check;
+pub mod rollback;
 
-pub use starting::Broken;
+pub use binary_check::Broken;
 
 use crate::{
     arriving::{self, Arriving, SentFile},
+    disk_reserve::describe_write_error,
     home::Home,
     operation_lock::OperationLock,
     ports,
-    spare::why_not_written,
 };
+use binary_check::check_version;
 use meh_link::{
     api::{NewVersion, updates::OfferBuilds},
     build::{Build, Running, Unfit, sum_of},
@@ -20,7 +21,7 @@ use meh_link::{
     set::{Set, SetText},
 };
 use meh_proto::system::System;
-use starting::starts;
+use rollback::{Failed, LastFailure, Trial};
 use std::{
     io,
     net::TcpListener,
@@ -30,7 +31,6 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::watch, time::Instant};
-use trial::{Failed, LastFailure, Trial};
 
 const ASK_AGAIN: Duration = Duration::from_secs(5);
 const KEEPS_BACK: Duration = Duration::from_secs(60 * 60);
@@ -114,7 +114,7 @@ impl Wanted {
 }
 
 #[derive(Clone)]
-pub struct Updates {
+pub struct Updater {
     wanted: watch::Sender<Option<Wanted>>,
     now: watch::Sender<bool>,
     reached: watch::Sender<bool>,
@@ -132,7 +132,7 @@ pub struct Updates {
     arriving: Arc<Mutex<Option<Arriving>>>,
 }
 
-impl Default for Updates {
+impl Default for Updater {
     fn default() -> Self {
         Self {
             wanted: watch::Sender::new(None),
@@ -154,14 +154,14 @@ impl Default for Updates {
     }
 }
 
-impl Updates {
+impl Updater {
     pub fn new(home: &Home) -> Self {
         let updates = match Keys::BUILT_IN {
             Some(keys) => Self::checked_with(keys, home),
             None => Self::default(),
         };
         if let Some(kept) = updates.notices.as_ref().and_then(Notices::kept) {
-            updates.heed(kept);
+            updates.apply_notice(kept);
         }
         let nightly = updates.nightlies.as_ref().and_then(Notices::kept);
         updates.nightly.send_replace(nightly);
@@ -285,7 +285,8 @@ impl Updates {
         build.fits(&running, BuildNumber::own()).map_err(say)?;
         self.allows(&build).map_err(say)?;
         let arriving = Arriving::start(&home.0.join("updates"), build);
-        *self.arriving.lock().unwrap() = Some(arriving.map_err(|error| why_not_written(&error))?);
+        *self.arriving.lock().unwrap() =
+            Some(arriving.map_err(|error| describe_write_error(&error))?);
         Ok(())
     }
 
@@ -300,7 +301,7 @@ impl Updates {
         if set.is_for == Channel::Stable
             && let Some(notices) = &self.notices
         {
-            self.heed(notices.take(&proof.notice)?);
+            self.apply_notice(notices.take(&proof.notice)?);
         }
         let notice = self.notice.borrow();
         let is_offered = match (set.is_for, notice.as_ref()) {
@@ -314,11 +315,11 @@ impl Updates {
         }
     }
 
-    pub async fn starts_here(&self, build: &Build, file: &Path) -> Result<(), UpdateError> {
+    pub async fn check_binary_here(&self, build: &Build, file: &Path) -> Result<(), UpdateError> {
         let running = self.running.borrow().clone();
         let is_our_kind = running.is_some_and(|running| running.file == build.file);
         match build.version().filter(|_| is_our_kind) {
-            Some(version) => Ok(starts(file, version).await?),
+            Some(version) => Ok(check_version(file, version).await?),
             None => Ok(()),
         }
     }
@@ -341,7 +342,7 @@ impl Updates {
         let version = build
             .version()
             .ok_or("it doesn't say which version it is")?;
-        let started = starts(file.path(), version).await;
+        let started = check_version(file.path(), version).await;
         started.map_err(|broken| UpdateError::from(broken).to_string())?;
         let wanted = Wanted {
             version,
@@ -362,7 +363,7 @@ impl Updates {
         Ok(true)
     }
 
-    fn heed(&self, notice: Notice) {
+    fn apply_notice(&self, notice: Notice) {
         let mut is_old = false;
         self.notice.send_if_modified(|now| {
             is_old = now.as_ref().is_some_and(|now| now.at > notice.at);
@@ -394,14 +395,14 @@ impl Updates {
 
     pub fn take_notice(&self, text: &str) -> Result<(), ReleaseError> {
         if let Some(notices) = &self.notices {
-            self.heed(notices.take(text)?);
+            self.apply_notice(notices.take(text)?);
         }
         Ok(())
     }
 
     async fn look_for_notice(&self) -> Result<(), ReleaseError> {
         if let Some(notices) = &self.notices {
-            self.heed(notices.look().await?);
+            self.apply_notice(notices.look().await?);
             self.heard.send_replace(Some(Instant::now()));
         }
         let nightlies = self.nightlies.as_ref();
@@ -453,7 +454,7 @@ impl Updates {
             }
             self.reached_gateway();
         };
-        let _ = tokio::time::timeout(trial::REACHES_WITHIN, asks).await;
+        let _ = tokio::time::timeout(rollback::REACHES_WITHIN, asks).await;
     }
 
     pub fn has_reached_gateway(&self) -> bool {
@@ -495,7 +496,7 @@ impl Updates {
         }
     }
 
-    pub async fn ready(
+    pub async fn install_when_ready(
         &self,
         home: &Home,
         own: &Path,
@@ -548,7 +549,7 @@ impl Updates {
                 continue;
             }
             tracing::info!("{version} is ready, installing");
-            let error = match put_in_place(home, own, sent.path(), version, sent.sum()).await {
+            let error = match install(home, own, sent.path(), version, sent.sum()).await {
                 Ok(()) => {
                     lock.keep_until_restart();
                     return version;
@@ -562,7 +563,7 @@ impl Updates {
                 version,
                 is_for,
                 sent.sum(),
-                why_not_written(&error),
+                describe_write_error(&error),
             ));
             if is_for != Channel::Stable {
                 self.wanted.send_if_modified(|wanted| {
@@ -585,12 +586,12 @@ impl Updates {
         if let Some(trial) = trial {
             let mut reached = self.reached.subscribe();
             let reaches = reached.wait_for(|reached| *reached);
-            let within = tokio::time::timeout(trial::REACHES_WITHIN, reaches);
+            let within = tokio::time::timeout(rollback::REACHES_WITHIN, reaches);
             let is_in_time = within.await.is_ok();
             if !is_in_time {
                 return "couldn't reach the gateway".to_owned();
             }
-            tokio::time::sleep(trial::STAYS_UP).await;
+            tokio::time::sleep(rollback::STAYS_UP).await;
             let mut is_told = false;
             while let Err(error) = trial.pass(home) {
                 if !std::mem::replace(&mut is_told, true) {
@@ -615,7 +616,7 @@ pub async fn pass_on_each(
     }
 }
 
-async fn put_in_place(
+async fn install(
     home: &Home,
     own: &Path,
     program: &Path,
@@ -625,7 +626,7 @@ async fn put_in_place(
     let (home, own, program) = (home.clone(), own.to_owned(), program.to_owned());
     let sum = sum.to_owned();
     let placed = meh_telemetry::blocking(move || {
-        trial::put_in_place(&home, &own, &program, version, &sum).map_err(|error| {
+        rollback::install(&home, &own, &program, version, &sum).map_err(|error| {
             let what = format!("the old one couldn't be replaced: {error}");
             io::Error::new(error.kind(), what)
         })?;
@@ -637,23 +638,23 @@ async fn put_in_place(
     placed.await.map_err(io::Error::other)?
 }
 
-pub fn go_back(trial: &Trial, home: &Home, own: &Path, did: &str) -> io::Error {
+pub fn roll_back(trial: &Trial, home: &Home, own: &Path, did: &str) -> io::Error {
     tracing::error!("exception.message" = did, "the new version doesn't work");
     if let Err(error) = trial.give_up(home, own, did) {
         return error;
     }
-    start_over(own)
+    restart(own)
 }
 
-pub fn start_over(own: &Path) -> io::Error {
-    start_over_with(own, None, &[])
+pub fn restart(own: &Path) -> io::Error {
+    restart_with(own, None, &[])
 }
 
-pub fn start_over_to_go_back(own: &Path, did: &str) -> io::Error {
-    start_over_with(own, Some(did), &[])
+pub fn restart_to_roll_back(own: &Path, did: &str) -> io::Error {
+    restart_with(own, Some(did), &[])
 }
 
-pub fn start_over_with(own: &Path, goes_back: Option<&str>, reserved: &[TcpListener]) -> io::Error {
+pub fn restart_with(own: &Path, goes_back: Option<&str>, reserved: &[TcpListener]) -> io::Error {
     let mut command = std::process::Command::new(own);
     match goes_back {
         Some(did) => command.env(GOES_BACK, format!("{}:{did}", std::process::id())),
@@ -668,7 +669,7 @@ pub fn start_over_with(own: &Path, goes_back: Option<&str>, reserved: &[TcpListe
     }
 }
 
-pub fn was_told_to_go_back() -> Option<String> {
+pub fn rollback_reason() -> Option<String> {
     let said = std::env::var(GOES_BACK).ok()?;
     let (to, did) = said.split_once(':')?;
     (to.parse() == Ok(std::process::id())).then(|| did.to_owned())
@@ -692,10 +693,10 @@ mod tests {
         text.parse().unwrap()
     }
 
-    fn released() -> Updates {
-        Updates {
+    fn released() -> Updater {
+        Updater {
             keys: Some(Keys::of_releases("")),
-            ..Updates::default()
+            ..Updater::default()
         }
     }
 
@@ -725,12 +726,12 @@ mod tests {
             }
             let (its, (takes, taken)) = (its.clone(), std::sync::mpsc::channel());
             std::thread::spawn(move || {
-                its.heed(notice(2, "0.3.0", 30));
+                its.apply_notice(notice(2, "0.3.0", 30));
                 takes.send(())
             });
             meh_testing::next_from(&taken);
         });
-        updates.heed(notice(1, "0.2.0", 20));
+        updates.apply_notice(notice(1, "0.2.0", 20));
         let both = async { [passed_on.recv().await, passed_on.recv().await] };
         tokio::select! {
             () = passes_on => panic!("it stopped"),
@@ -744,7 +745,7 @@ mod tests {
         updates.follows(Channel::Stable);
         assert_eq!(updates.look_now().await, Ok(None));
         for (at, version, is_new) in [(1, "99.0.0", true), (2, "0.0.1", false)] {
-            updates.heed(notice(at, version, if is_new { 99_000 } else { 1 }));
+            updates.apply_notice(notice(at, version, if is_new { 99_000 } else { 1 }));
             let new = updates.look_now().await.unwrap();
             assert_eq!(
                 new.map(|it| it.to_string()).as_deref(),
@@ -755,7 +756,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_was_sent_starts_once_this_one_is_proven() {
-        let (home, updates) = (new_home(), Updates::default());
+        let (home, updates) = (new_home(), Updater::default());
         assert!(updates.now().is_err(), "there's nothing to update to");
         gets(&updates, &home, "99.0.0-dev.7").await;
         assert!(updates.now().is_err(), "this one isn't proven yet");
@@ -773,7 +774,7 @@ mod tests {
         }
     }
 
-    async fn gets(updates: &Updates, home: &Home, version: &str) {
+    async fn gets(updates: &Updater, home: &Home, version: &str) {
         updates.running.send_replace(Some(running()));
         let program = home.0.join("new");
         std::fs::write(&program, format!("#!/bin/sh\necho mehd {version}\n")).unwrap();
@@ -801,7 +802,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_build_that_was_sent_is_kept_once_it_starts() {
-        let (home, updates) = (new_home(), Updates::default());
+        let (home, updates) = (new_home(), Updater::default());
         let program = home.0.join("new");
         std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0-dev.7+abc\n").unwrap();
         let build = sent(&program, "99.0.0-dev.7+abc");
@@ -834,7 +835,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_build_never_ends_up_in_anothers_file() {
-        let (home, updates) = (new_home(), Updates::default());
+        let (home, updates) = (new_home(), Updater::default());
         updates.running.send_replace(Some(running()));
         let began = home.0.join("began");
         let waits = format!(
@@ -893,7 +894,7 @@ mod tests {
         let (home, ours, other) = (new_home(), Signer::new(), Signer::new());
         let keys = Keys::of_releases(ours.public().leak());
         let notice = |at, version| ours.notice(at, version, 99_000);
-        let updates = Updates::checked_with(keys, &home);
+        let updates = Updater::checked_with(keys, &home);
         updates.running.send_replace(Some(running()));
         let program = home.0.join("new");
         std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0\n").unwrap();
@@ -934,7 +935,7 @@ mod tests {
         let replayed = updates.take_build(&home, good).unwrap_err();
         assert!(replayed.contains("isn't on offer"), "{replayed}");
 
-        let worker = Updates::checked_with(keys, &home);
+        let worker = Updater::checked_with(keys, &home);
         worker
             .running
             .send_replace(updates.running.borrow().clone());
@@ -960,14 +961,14 @@ mod tests {
         std::fs::write(&new, "new").unwrap();
         std::fs::write(&own, "old").unwrap();
         assert!(can_replace(&own));
-        trial::replace(&new, &own).unwrap();
+        rollback::replace(&new, &own).unwrap();
         assert_eq!(std::fs::read_to_string(&own).unwrap(), "new");
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
     }
 
     #[test]
     fn a_rollback_is_known_as_one_and_an_older_app_still_reads_about_it() {
-        let failed = |file| serde_json::from_value::<trial::Failed>(file).unwrap();
+        let failed = |file| serde_json::from_value::<rollback::Failed>(file).unwrap();
         let told = Failed::told(failed(serde_json::json!({
             "version": "0.4.4", "why": "it stopped 3 times", "did": "stopped 3 times", "at_ms": 7,
         })));
@@ -994,30 +995,30 @@ mod tests {
         let home = meh_testing::Folder::new().holds(Home);
         let own = home.0.join("mehd");
         std::fs::write(&own, "old").unwrap();
-        trial::begin(&home, &own, Version::own(), "its sum").unwrap();
+        rollback::begin_trial(&home, &own, Version::own(), "its sum").unwrap();
         let trial = Trial::resume(&home);
-        let updates = Updates::default();
+        let updates = Updater::default();
         let began = Instant::now();
         let why = updates.prove(trial.as_ref(), &home).await;
         assert_eq!(why, "couldn't reach the gateway");
-        assert_eq!(began.elapsed(), trial::REACHES_WITHIN);
+        assert_eq!(began.elapsed(), rollback::REACHES_WITHIN);
 
         updates.reached_gateway();
-        let almost = trial::STAYS_UP - Duration::from_secs(1);
+        let almost = rollback::STAYS_UP - Duration::from_secs(1);
         let on_trial = tokio::time::timeout(almost, updates.prove(trial.as_ref(), &home));
         assert!(on_trial.await.is_err());
         assert!(!*updates.proven.borrow(), "reaching it isn't enough");
         assert!(Trial::resume(&home).is_some());
 
         let goes_on = tokio::time::timeout(
-            trial::STAYS_UP + Duration::from_secs(1),
+            rollback::STAYS_UP + Duration::from_secs(1),
             updates.prove(trial.as_ref(), &home),
         );
         assert!(goes_on.await.is_err(), "it works, so nothing ends it");
         assert!(*updates.proven.borrow());
         assert_eq!(Trial::resume(&home), None);
 
-        let updates = Updates::default();
+        let updates = Updater::default();
         let no_trial = tokio::time::timeout(Duration::ZERO, updates.prove(None, &home));
         assert!(no_trial.await.is_err());
         assert!(*updates.proven.borrow(), "nothing is on trial");
@@ -1028,9 +1029,9 @@ mod tests {
         let home = meh_testing::Folder::new().holds(Home);
         let own = home.0.join("mehd");
         std::fs::write(&own, "old").unwrap();
-        trial::begin(&home, &own, Version::own(), "its sum").unwrap();
+        rollback::begin_trial(&home, &own, Version::own(), "its sum").unwrap();
         let trial = Trial::resume(&home);
-        let updates = Updates::default();
+        let updates = Updater::default();
         updates.reached_gateway();
         let mut proves = std::pin::pin!(updates.prove(trial.as_ref(), &home));
         let on_trial = tokio::time::timeout(Duration::from_secs(1), &mut proves);

@@ -2,7 +2,7 @@ use crate::{
     gateway::{Gateway, Orders},
     gateway_client::GatewayClient,
     outpost::{Outpost, Refused, Session},
-    update::Updates,
+    update::Updater,
 };
 use meh_link::{
     api::{
@@ -120,7 +120,7 @@ fn is_what_any_build_would_hear(error: &ClientError) -> bool {
 pub async fn stay_linked(
     client: Client,
     outpost: Outpost,
-    updates: Updates,
+    updates: Updater,
     found: impl Fn(Vec<String>) + Sync,
 ) -> Moved {
     outpost.set_gateway_client(GatewayClient::Remote(client.clone()));
@@ -179,7 +179,7 @@ pub async fn stay_linked(
 async fn link(
     client: &Client,
     outpost: &Outpost,
-    updates: &Updates,
+    updates: &Updater,
     found: &(impl Fn(Vec<String>) + Sync),
     (linked, patience): (&mut bool, &mut Patience),
 ) -> Result<(), ClientError> {

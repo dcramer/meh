@@ -29,7 +29,7 @@ use crate::{
     now_ms,
     private::{self, remove_or_report},
     stored_secrets::{self, has_table, may_have_rows},
-    update::trial,
+    update::rollback,
 };
 use meh_link::api::Listed;
 use meh_proto::{
@@ -220,7 +220,7 @@ fn install(db: &Connection) -> Result<Uuid> {
 }
 
 pub fn delete_unfinished_copies(home: &Home) {
-    trial::forget_half_made(home);
+    rollback::delete_partial_backups(home);
     database_copy::delete_all(home);
     for name in ["gateway.copy", "gateway.with", "gateway.new", "secrets.new"] {
         let file = home.0.join(name);
@@ -235,7 +235,7 @@ impl Store {
         if migrate::is_new(&durable)?
             && let Some(home) = path.parent()
         {
-            trial::put_secrets_aside(home)?;
+            rollback::move_secrets_to_backup(home)?;
         }
         migrate(&mut durable, Some(path), &STEPS)?;
         from_file::forget(path)?;

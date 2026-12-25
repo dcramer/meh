@@ -283,7 +283,7 @@ test('the gateway and a worker use nothing of each other', () => {
       ['store.rs', 'use crate::gateway_transfer::request_restart;'],
       ['http.rs', 'use crate::{gateway_server, ports};'],
       ['../config.rs', 'use crate::{gateway_transfer, pc};'],
-      ['../update/trial.rs', 'fn a() { crate::gateway_transfer::restart(own) }'],
+      ['../update/rollback.rs', 'fn a() { crate::gateway_transfer::restart(own) }'],
     ],
     ['gateway-uses-nothing-built-on-it'],
   );
@@ -312,6 +312,9 @@ test('the store uses nothing of what is built on it', () => {
       ['../store/news.rs', 'fn a(over: &super::super::worker::Over) {}'],
       ['../store.rs', 'use crate::worker as above;'],
       ['../store/inbox.rs', 'use crate::harness::on_device;'],
+      ['../update.rs', 'use crate::outpost::Outpost;'],
+      ['../update/rollback.rs', 'use crate::{home::Home, worker::Worker};'],
+      ['../migrate.rs', 'use crate::{now_ms, steps::list};'],
     ],
     ['store-uses-nothing-above'],
   );
@@ -319,6 +322,7 @@ test('the store uses nothing of what is built on it', () => {
     [
       ['../store/inbox.rs', 'use super::news; use crate::now_ms; fn a(worker: &str) { news::of(worker) }'],
       ['../worker/actor/words.rs', 'use crate::worker::offers;'],
+      ['../update/rollback.rs', '#[cfg(test)] mod tests { use crate::gateway::STEPS; }'],
     ],
     [],
   );

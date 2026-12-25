@@ -12,7 +12,7 @@ use super::{
 use crate::{
     home::Home,
     migrate,
-    update::trial::{self, Trial},
+    update::rollback::{self, Trial},
 };
 use meh_link::{
     release::Version,
@@ -86,7 +86,7 @@ impl House {
         let text = serde_json::to_vec(secrets).unwrap();
         fs::write(house.file(FILE), text).unwrap();
         fs::write(house.file("mehd"), "the old one").unwrap();
-        trial::begin(&house.home, &house.file("mehd"), Version::own(), "its sum").unwrap();
+        rollback::begin_trial(&house.home, &house.file("mehd"), Version::own(), "its sum").unwrap();
         fs::write(house.file("mehd"), "the new one").unwrap();
         house
     }
@@ -117,7 +117,7 @@ impl House {
     }
 
     fn goes_back(&self) -> io::Result<()> {
-        trial::finish_going_back(&self.home)?;
+        rollback::finish_rollback(&self.home)?;
         let trial = Trial::resume(&self.home).unwrap();
         trial.give_up(&self.home, &self.file("mehd"), "crashed")
     }
@@ -228,12 +228,12 @@ fn each_stop() -> Vec<(&'static str, House)> {
     stop("while the database is copied");
     let in_the_way = house.file("updates/secrets.partial");
     fs::create_dir(&in_the_way).unwrap();
-    trial::back_up(&db, &path).unwrap_err();
+    rollback::back_up(&db, &path).unwrap_err();
     fs::remove_dir(&in_the_way).unwrap();
     stop("before the secrets are copied");
     half("updates/secrets.partial");
     stop("while the secrets are copied");
-    trial::back_up(&db, &path).unwrap();
+    rollback::back_up(&db, &path).unwrap();
     stop("once both are copied");
 
     let tx = db.transaction().unwrap();
@@ -275,7 +275,7 @@ fn wherever_it_stops_the_last_version_gets_everything_back() {
         house.goes_back().unwrap();
         house.the_old_one_reads_it(&secrets(), at);
         let (own, home) = (house.file("mehd"), &house.home);
-        trial::begin(home, &own, Version::own(), "its sum").unwrap();
+        rollback::begin_trial(home, &own, Version::own(), "its sum").unwrap();
         house.all_is_there(&secrets(), "updated again");
     }
 }
@@ -297,7 +297,7 @@ fn going_back_works_after_a_move_settled_on_trial() {
     let gateway = crate::gateway::Gateway::open(&house.home.0, own, key, "atlas").unwrap();
     let pending = crate::config::Config::load(&house.home).unwrap();
     assert!(pending.taken.is_some());
-    assert!(trial::is_on(&house.home));
+    assert!(rollback::is_on_trial(&house.home));
     let kept = house.file(&format!("updates/before-{}/gateway.db", Version::own()));
     assert!(kept.exists());
     crate::gateway_transfer::move_out::settle(&gateway, from, true).unwrap();
@@ -320,7 +320,7 @@ fn going_back_works_after_being_off_for_a_week() {
         .unwrap()
         .set_modified(long_ago)
         .unwrap();
-    trial::tidy(&house.home);
+    rollback::clean_up(&house.home);
     house.goes_back().unwrap();
     house.the_old_one_reads_it(&secrets(), "after a week");
 }
@@ -331,14 +331,14 @@ fn what_waited_for_an_update_to_work_is_forgotten_then() {
         let house = House::old();
         drop(Store::open(&house.database()).unwrap());
         let kept = house.file(&format!("updates/before-{}", Version::own()));
-        trial::forget_gateway_once_it_works(&house.home);
-        trial::tidy(&house.home);
+        rollback::delete_gateway_backups_after_trial(&house.home);
+        rollback::clean_up(&house.home);
         assert!(kept.join(FILE).exists() && kept.join("gateway.db").exists());
         if stops_before_its_done {
             fs::remove_file(house.file("updates/trial.json")).unwrap();
-            trial::tidy(&house.home);
+            rollback::clean_up(&house.home);
         } else {
-            let trial = trial::Trial::resume(&house.home).unwrap();
+            let trial = rollback::Trial::resume(&house.home).unwrap();
             trial.pass(&house.home).unwrap();
         }
         assert!(!kept.join(FILE).exists() && !kept.join("gateway.db").exists());
@@ -447,7 +447,7 @@ fn stopping_while_it_goes_back_only_delays_that() {
         let has_begun = at != "before it began";
         if has_begun {
             for _ in 0..2 {
-                trial::finish_going_back(&house.home).unwrap();
+                rollback::finish_rollback(&house.home).unwrap();
                 let trial = Trial::resume(&house.home).unwrap();
                 assert_eq!(trial.is_hopeless().as_deref(), Some("crashed"), "{at}");
             }
@@ -473,7 +473,7 @@ fn another_version_put_there_while_it_goes_back_finds_databases_that_belong_toge
     let mut trial: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     trial["to"] = "0.0.1".into();
     fs::write(&file, trial.to_string()).unwrap();
-    trial::finish_going_back(&house.home).unwrap();
+    rollback::finish_rollback(&house.home).unwrap();
     assert_eq!(Trial::resume(&house.home), None);
     assert!(house.file(FILE).exists());
     house.all_is_there(&secrets(), "opened by another version");
@@ -520,7 +520,7 @@ fn with_a_full_disk() {
     if does == OPENS {
         Store::open(&home.0.join("gateway.db")).map(drop).unwrap();
     } else {
-        trial::finish_going_back(&home).unwrap();
+        rollback::finish_rollback(&home).unwrap();
         let trial = Trial::resume(&home).unwrap();
         trial
             .give_up(&home, &home.0.join("mehd"), "crashed")

@@ -13,7 +13,7 @@ use crate::{
         },
     },
     log_error, now_ms,
-    update::trial::REACHES_WITHIN,
+    update::rollback::REACHES_WITHIN,
 };
 use meh_link::{
     api::{

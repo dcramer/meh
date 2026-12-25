@@ -17,7 +17,7 @@ use crate::{
         shared::finished::Finished,
     },
     now_ms,
-    update::{Updates as Itself, takes_own},
+    update::{Updater, takes_own},
 };
 use ages::Ages;
 use fetching::Fetches;
@@ -45,7 +45,7 @@ pub use sending::{hand_out, handed_out};
 const MOST_FINISHED: usize = 500;
 
 pub struct State {
-    itself: Itself,
+    itself: Updater,
     starts_on: Channel,
     sets: Sets,
     handed: BTreeMap<DeviceId, Handed>,
@@ -65,7 +65,7 @@ pub fn folder(home: &Path) -> PathBuf {
 
 pub fn load(tx: &Tx, home: &Path) -> Result<State> {
     Ok(State {
-        itself: Itself::default(),
+        itself: Updater::default(),
         starts_on: match takes_own(home).exists() {
             true => Channel::Dev,
             false => Channel::built_for(),
@@ -215,7 +215,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
     }
 }
 
-pub fn has_updates(gateway: &Gateway, itself: Itself) {
+pub fn has_updates(gateway: &Gateway, itself: Updater) {
     gateway.with(|core| core.view().mine_mut::<State>().itself = itself);
 }
 

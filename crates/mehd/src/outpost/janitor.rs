@@ -154,7 +154,7 @@ impl Janitor {
                 outpost.archive_finished(times).await
             }
             Chore::KeepDiskSpare => {
-                let spare = outpost.home().spare();
+                let spare = outpost.home().disk_reserve();
                 Ok(meh_telemetry::blocking(move || spare.keep()).await??)
             }
             Chore::RestSandboxes => {

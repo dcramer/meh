@@ -43,7 +43,7 @@ with `mise install-meh`, `mise run -- --mehd` or `meh update --from`, and that p
 `mise run` brings a newer build too, but only of what's on `main`. An app never brings its build by opening. The mehd it
 carries is for setting up a new gateway.
 
-**A new one is on trial** until `Updates::prove` is sure of it. It copies the databases first. Going back puts them back
+**A new one is on trial** until `Updater::prove` is sure of it. It copies the databases first. Going back puts them back
 together and loses what was saved since. So until then it renews no sign-in and takes over from no other gateway, because
 neither can be undone.
 

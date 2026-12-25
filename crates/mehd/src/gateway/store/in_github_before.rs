@@ -9,7 +9,7 @@ use crate::{
     home::Home,
     internet::Internet,
     migrate::migrate,
-    update::trial::{self, Trial},
+    update::rollback::{self, Trial},
 };
 use meh_link::{api::GitHub, keys::DeviceKey, release::Version, shared::GITHUB};
 use meh_proto::id::DeviceId;
@@ -151,7 +151,7 @@ fn an_update_that_goes_back_finds_the_session_where_it_was() {
     let home = Home(office.folder.to_path_buf());
     let own = office.folder.join("mehd");
     fs::write(&own, "the old one").unwrap();
-    trial::begin(&home, &own, Version::own(), "its sum").unwrap();
+    rollback::begin_trial(&home, &own, Version::own(), "its sum").unwrap();
     fs::write(&own, "the new one").unwrap();
     let gateway = office.opened(Some("one its-secret"));
     assert_eq!(gateway.github_token().unwrap().0, "gho-1");

@@ -2,7 +2,7 @@ use crate::{
     home::Home,
     migrate::migrate,
     store::{Reads, STEPS, Store},
-    update::trial::{self, Trial},
+    update::rollback::{self, Trial},
 };
 use meh_link::{api::threads::SearchThreads, release::Version, search::Hit};
 use meh_proto::{
@@ -315,7 +315,7 @@ fn an_update_that_goes_back_gets_the_file_it_had() {
     let home = Home(old.folder.to_path_buf());
     let own = home.0.join("mehd");
     std::fs::write(&own, "the old one").unwrap();
-    trial::begin(&home, &own, Version::own(), "its sum").unwrap();
+    rollback::begin_trial(&home, &own, Version::own(), "its sum").unwrap();
     let mut store = Store::open(&old.path()).unwrap();
     let note = EventKind::note("on trial");
     store.append(read_id(&old.events[0].0), 2000, note).unwrap();

@@ -23,8 +23,8 @@ use crate::{
     store::Store,
     tools::Tools,
     update::{
-        Updates, pass_on_each,
-        trial::{self, Trial},
+        Updater, pass_on_each,
+        rollback::{self, Trial},
     },
     worker::{Worker, was_at_work},
 };
@@ -62,14 +62,14 @@ pub struct Daemon {
     pub outpost: Outpost,
     pub gateway: Option<Gateway>,
     home: Home,
-    updates: Updates,
+    updates: Updater,
     runners: Arc<Everywhere>,
 }
 
 impl Daemon {
     pub async fn start(home: Home) -> Result<Self, Error> {
         std::fs::create_dir_all(&home.0)?;
-        home.spare().make_room();
+        home.disk_reserve().make_room();
         meh_link::reporting::resume(&home.0);
         join::finish(&home)?;
         let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
@@ -80,7 +80,7 @@ impl Daemon {
         let tools = Tools::new();
         let programs = install::programs(&home);
         let installer = programs.installer.clone();
-        let threads_restored = trial::threads_were_restored(&home);
+        let threads_restored = rollback::threads_were_restored(&home);
         let mut store = Store::open(&home.0.join("threads.db"))?;
         let host = Arc::new(tools.clone());
         let on_host = Runners::new(home.clone(), program.clone(), host.clone());
@@ -101,7 +101,7 @@ impl Daemon {
         let runners = Everywhere::new(on_host, Arc::new(rooms), host);
         let mut attached = runners.attach_all(threads_restored).await?;
         if threads_restored {
-            trial::clear_threads_restored(&home);
+            rollback::clear_threads_restored(&home);
         }
         let attached_servers = std::mem::take(&mut attached.servers);
         let runtime = runners.runtime();
@@ -148,7 +148,7 @@ impl Daemon {
             agents,
             runtime,
         )?;
-        outpost.set_info(|info| info.update.is_proving = trial::is_on(&home));
+        outpost.set_info(|info| info.update.is_proving = rollback::is_on_trial(&home));
         outpost.attach_servers(live_servers);
         tools.connect(outpost.clone());
         landlord.connect(outpost.clone());
@@ -199,7 +199,7 @@ impl Daemon {
             let running = looking.look_at_itself();
             telling.set_info(|info| info.update.build = running);
         });
-        trial::tidy(&home);
+        rollback::clean_up(&home);
         let (told, passing_on) = (installer.clone(), gateway.clone());
         let mut notice = updates.notice();
         let heed = move |notice: Option<Notice>| {
@@ -366,7 +366,7 @@ impl Daemon {
         });
         let its_home = home.clone();
         keep("forgetting what was before updates", move || {
-            trial::keep_only_whats_needed(its_home.clone())
+            rollback::delete_old_backups_daily(its_home.clone())
         });
         let its = outpost.clone();
         keep("watching extensions being tried", move || {
@@ -430,7 +430,10 @@ impl Daemon {
 
     pub async fn updated(&self, own: &Path) -> Version {
         let report = |next| self.outpost.set_info(|info| info.update.next = next);
-        let version = self.updates.ready(&self.home, own, report).await;
+        let version = self
+            .updates
+            .install_when_ready(&self.home, own, report)
+            .await;
         self.outpost
             .set_info(|info| info.update.is_restarting = true);
         version
@@ -509,7 +512,7 @@ struct Linking {
     paired: Arc<Mutex<Paired>>,
     key: DeviceKey,
     outpost: Outpost,
-    updates: Updates,
+    updates: Updater,
     home: Home,
     old: Option<Gateway>,
 }

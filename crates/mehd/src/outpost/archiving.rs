@@ -1,5 +1,5 @@
 use super::Outpost;
-use crate::{update::trial, worker::WorkerError};
+use crate::{update::rollback, worker::WorkerError};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::PutAway,
@@ -81,7 +81,7 @@ impl Outpost {
 
     fn isnt_on_trial(&self) -> Result<(), Failure> {
         let why = "this device is being updated. Try again in a few minutes";
-        match trial::is_on(self.home()) {
+        match rollback::is_on_trial(self.home()) {
             true => Err(Failure::new(FailureKind::NotYet, why)),
             false => Ok(()),
         }

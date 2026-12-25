@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     problem::{Problem, Result},
-    update::trial,
+    update::rollback,
 };
 use meh_link::{
     api::{
@@ -34,7 +34,7 @@ use tokio::{
 
 const LONG_ENOUGH: Duration = Duration::from_secs(15 * 60);
 const LINKS_WITHIN: Duration = Duration::from_secs(60);
-const READY_WITHIN: Duration = trial::REACHES_WITHIN.saturating_add(Duration::from_secs(60));
+const READY_WITHIN: Duration = rollback::REACHES_WITHIN.saturating_add(Duration::from_secs(60));
 const BETWEEN: Duration = Duration::from_secs(1);
 const LIST: &str = "release.txt";
 

@@ -15,7 +15,7 @@ use mehd::{
     search_path, service,
     update::{
         self,
-        trial::{self, Trial},
+        rollback::{self, Trial},
     },
 };
 use std::{process::ExitCode, time::Duration};
@@ -91,7 +91,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     ports::take_what_was_handed_on()?;
     let home = config::home();
     let only_one = home.claim().await?;
-    trial::finish_going_back(&home)?;
+    rollback::finish_rollback(&home)?;
     let trial = Trial::resume(&home);
     let started = Config::load(&home);
     let holds = started.as_ref().map_or(Ok(()), Config::hold_its_port);
@@ -105,13 +105,13 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let go_back = |did: &str| {
         let trial = trial.as_ref()?;
         only_one.is_forgotten();
-        Some(update::go_back(trial, &home, &own, did))
+        Some(update::roll_back(trial, &home, &own, did))
     };
     let close_and_go_back = |did: &str| {
         let _is_on_trial = trial.as_ref()?;
-        Some(update::start_over_to_go_back(&own, did))
+        Some(update::restart_to_roll_back(&own, did))
     };
-    let told = update::was_told_to_go_back();
+    let told = update::rollback_reason();
     if let Some(did) = told.or_else(|| trial.as_ref().and_then(Trial::is_hopeless))
         && let Some(error) = go_back(&did)
     {
@@ -143,7 +143,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             meh_telemetry::report!(error, "couldn't start");
             if move_out::roll_back(&home) || gateway_transfer::roll_back(&home).await {
                 drop(telemetry);
-                return Err(update::start_over(&own).into());
+                return Err(update::restart(&own).into());
             }
             return Err(error);
         }
@@ -210,7 +210,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Next::Update(version) => {
             tracing::info!("starting again as {version}");
             drop(telemetry);
-            Err(update::start_over(&own).into())
+            Err(update::restart(&own).into())
         }
         Next::Again => {
             drop(telemetry);
@@ -222,7 +222,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             tokio::select! {
                 _ = terminate.recv() => Ok(()),
                 _ = interrupt.recv() => Ok(()),
-                () = tokio::time::sleep(BEFORE_STARTING_AGAIN) => Err(update::start_over(&own).into()),
+                () = tokio::time::sleep(BEFORE_STARTING_AGAIN) => Err(update::restart(&own).into()),
             }
         }
         Next::GoBack(did) => match close_and_go_back(&did) {

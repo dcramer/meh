@@ -13,6 +13,7 @@ use super::{
 };
 use crate::adapter::{Asks, Catalog, Inspected, Known, Launch, NotStarted, Prepared, Reply};
 use crate::aside::tests::{goes_on_while_locked, locked};
+use crate::disk_reserve::DiskReserve;
 use crate::repository::fixture::{commit, give_identity};
 use crate::runner::{
     Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, GivenBack,
@@ -20,7 +21,6 @@ use crate::runner::{
     Session as RunnerSession, SessionOutput, SignInSpec, StartResult, StartScript, StartSession,
     StartedSession, Uses, pretend, scripts,
 };
-use crate::spare::Spare;
 use crate::store::Change;
 use meh_link::api::Line;
 use meh_proto::{
@@ -4135,7 +4135,7 @@ async fn mehd_starts_with_a_full_disk() {
 #[tokio::test]
 async fn a_full_disk_uses_up_what_was_kept_for_it() {
     let mut bench = Bench::new();
-    let spare = Spare::beside(&bench.dir.join("threads.db"));
+    let spare = DiskReserve::beside(&bench.dir.join("threads.db"));
     spare.keep().unwrap();
     bench.thread("one").await;
     bench.started().await;

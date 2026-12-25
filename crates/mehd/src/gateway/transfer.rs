@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     aside::aside, config::Config, database_copy::DatabaseCopy, home::Home, log_error, now_ms,
-    update::trial,
+    update::rollback,
 };
 use meh_link::{
     api::{
@@ -109,7 +109,7 @@ impl Gateway {
     }
 
     fn check_not_on_trial(&self, own: &str) -> Result<()> {
-        if !trial::is_on(&Home(self.0.folder.clone())) {
+        if !rollback::is_on_trial(&Home(self.0.folder.clone())) {
             return Ok(());
         }
         let why = format!("{own} was just updated. Try again in a few minutes");
@@ -140,7 +140,7 @@ impl Gateway {
     pub fn issue_ticket(&self, app: DeviceId, from: DeviceId) -> Result<Expected> {
         let mut core = self.changing()?;
         core.view().beyond_doubt(app)?;
-        if trial::is_on(&Home(self.0.folder.clone())) {
+        if rollback::is_on_trial(&Home(self.0.folder.clone())) {
             let why = "it was just updated. Try again in a few minutes";
             return Err(GatewayError::Worker(why.into()));
         }

@@ -1,4 +1,4 @@
-use crate::{files::Files, spare::Spare};
+use crate::{disk_reserve::DiskReserve, files::Files};
 pub use meh_harness::home_folder;
 use std::{
     error::Error,
@@ -155,7 +155,7 @@ impl Home {
             Holder::Runs
         })
     }
-    pub fn spare(&self) -> Spare {
-        Spare::beside(&self.0.join("threads.db"))
+    pub fn disk_reserve(&self) -> DiskReserve {
+        DiskReserve::beside(&self.0.join("threads.db"))
     }
 }

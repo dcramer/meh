@@ -94,7 +94,7 @@ async fn says_it_is(program: &Path) -> Result<Version, Broken> {
     read
 }
 
-pub async fn starts(program: &Path, wanted: Version) -> Result<(), Broken> {
+pub async fn check_version(program: &Path, wanted: Version) -> Result<(), Broken> {
     tokio::fs::set_permissions(program, PermissionsExt::from_mode(0o755)).await?;
     match says_it_is(program).await? {
         is if is == wanted => Ok(()),
@@ -120,7 +120,7 @@ mod tests {
     async fn why_not(holds: impl AsRef<[u8]>) -> String {
         let program = program(holds);
         let wanted = "99.0.0-dev.7".parse().unwrap();
-        let broken = starts(&program, wanted).await.unwrap_err();
+        let broken = check_version(&program, wanted).await.unwrap_err();
         broken.to_string()
     }
 

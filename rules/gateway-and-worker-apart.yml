@@ -41,8 +41,8 @@ message: >-
   A worker may run where no gateway is, so it uses nothing of it. It asks through its link, and reports what it knows. What
   both sides say goes beside them, such as refuses.rs.
 files:
-  - 'crates/mehd/src/{adapter,cli,commands,config,database_copy,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,names,open_files,operation_lock,outpost,panels,pc,post,private,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,terminal,tools,traced,worker}.rs'
-  - 'crates/mehd/src/{adapter,cli,commands,config,database_copy,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,names,open_files,operation_lock,outpost,panels,pc,post,private,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,terminal,tools,traced,worker}/**'
+  - 'crates/mehd/src/{adapter,cli,commands,config,database_copy,disk_reserve,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,migrate,names,open_files,operation_lock,outpost,panels,pc,post,private,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,stored_secrets,terminal,tools,traced,update,worker}.rs'
+  - 'crates/mehd/src/{adapter,cli,commands,config,database_copy,disk_reserve,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,migrate,names,open_files,operation_lock,outpost,panels,pc,post,private,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,stored_secrets,terminal,tools,traced,update,worker}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   any:
@@ -74,7 +74,7 @@ message: >-
   gateway_client, gateway_server, gateway_transfer and git_proxy use the gateway, so neither it nor what it shares with them
   may use them. Put what both need in a module beside them, such as git_request.rs.
 files:
-  - 'crates/mehd/src/{config,database_copy,gateway,git_request,http_response,operation_lock,private,random_token,service_request,store,update}.rs'
+  - 'crates/mehd/src/{config,database_copy,disk_reserve,gateway,git_request,http_response,migrate,operation_lock,private,random_token,service_request,store,stored_secrets,update}.rs'
   - 'crates/mehd/src/{gateway,git_request,store,update}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:

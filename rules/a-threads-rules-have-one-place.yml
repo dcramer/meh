@@ -2,12 +2,15 @@ id: store-uses-nothing-above
 language: rust
 severity: error
 message: >-
-  The store can't use what's built on it. Take what it needs as an argument, or put it where it belongs: "A rule about a
+  The store and updating can't use what's built on them. Take what it needs as an argument, or put it where it belongs: "A rule about a
   thread" in docs/architecture.md.
-files: ['crates/mehd/src/store.rs', 'crates/mehd/src/store/**']
+files:
+  - 'crates/mehd/src/{disk_reserve,migrate,store,stored_secrets,update}.rs'
+  - 'crates/mehd/src/{store,update}/**'
+ignores: ['**/tests.rs', '**/tests/**']
 rule:
   kind: identifier
-  regex: '^(worker|outpost|gateway|harness)$'
+  regex: '^(worker|outpost|gateway|harness|steps)$'
   inside:
     any:
       - kind: scoped_identifier
@@ -15,6 +18,8 @@ rule:
       - kind: scoped_use_list
       - kind: use_list
       - kind: use_as_clause
+  not:
+    inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
 ---
 id: each-reason-and-each-item-is-named
 language: rust

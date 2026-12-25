@@ -1,4 +1,4 @@
-use crate::spare::why_not_written;
+use crate::disk_reserve::describe_write_error;
 use meh_link::build::{Build, hex};
 use sha2::{Digest, Sha256};
 use std::{
@@ -77,14 +77,14 @@ impl Incoming {
         }
         self.file
             .write_all(bytes)
-            .map_err(|e| why_not_written(&e))?;
+            .map_err(|e| describe_write_error(&e))?;
         self.hash.update(bytes);
         self.at += bytes.len() as u64;
         Ok(self.is_whole())
     }
 
     pub fn finish(self) -> Result<(), String> {
-        self.file.sync_all().map_err(|e| why_not_written(&e))?;
+        self.file.sync_all().map_err(|e| describe_write_error(&e))?;
         match hex(self.hash) == self.sum {
             true => Ok(()),
             false => Err("it was damaged on the way. Send it again".to_owned()),
