@@ -15,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -178,7 +177,7 @@ internal fun Setting(
                     }
                 }
                 trailing?.invoke()
-                Icon("chevron-left", 14.dp, modifier = Modifier.rotate(180f))
+                Icon("chevron-right", 14.dp)
             }
         }
     }

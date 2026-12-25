@@ -233,7 +233,7 @@ struct OpenThreadCard: View {
                 ChoiceMarkView(mark: model.mark)
             }
             .accessibilityFocused($focused, equals: model.name)
-        } else if !info.modelName.isEmpty {
+        } else {
             CardLine(name: "Model", says: info.modelName) {} mark: { Icon(name: "cpu", size: 18) }
                 .disabled(true)
         }

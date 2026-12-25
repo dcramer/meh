@@ -191,26 +191,24 @@ struct DeviceCleanedSection: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        if !cleaned.threads.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Cleaned up")
-                        .font(.heading)
-                        .foregroundStyle(look.text)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 8)
-                    Text(cleaned.freed)
-                        .font(.control)
-                        .foregroundStyle(look.quiet)
-                        .lineLimit(1)
-                }
-                VStack(spacing: 2) {
-                    ForEach(cleaned.threads) { line in
-                        LoadThreadRow(line: line) { openThread(line.thread) }
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Cleaned up")
+                    .font(.heading)
+                    .foregroundStyle(look.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Text(cleaned.freed)
+                    .font(.control)
+                    .foregroundStyle(look.quiet)
+                    .lineLimit(1)
             }
+            VStack(spacing: 2) {
+                ForEach(cleaned.threads) { line in
+                    LoadThreadRow(line: line) { openThread(line.thread) }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
         }
     }
 }
@@ -233,7 +231,7 @@ private struct MeterSegment: View {
     }
 
     private var fillColour: Color {
-        meter.isShort && !isOld ? look.text : look.quiet
+        meter.isShort ? look.text : look.quiet
     }
 
     var body: some View {
@@ -438,7 +436,7 @@ private struct DiskPaneView: View {
                                 .lineLimit(1)
                                 .frame(width: 92, alignment: .leading)
                             GeometryReader { space in
-                                let width = max(3, space.size.width * min(max(part.share, 0), 1))
+                                let width = max(3, space.size.width * part.share)
                                 RoundedRectangle(cornerRadius: 2)
                                     .fill(look.quiet)
                                     .frame(width: width, height: 8)
@@ -487,9 +485,8 @@ private struct LoadThreadRow: View {
                         .monospacedDigit()
                         .foregroundStyle(look.quiet)
                         .lineLimit(1)
-                    Icon(name: "chevron-left", size: 14)
+                    Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
-                        .rotationEffect(.degrees(180))
                 }
             }
         }

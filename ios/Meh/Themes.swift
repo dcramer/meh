@@ -21,9 +21,8 @@ struct ThemeRow: View {
                         .font(.control)
                         .foregroundStyle(look.quiet)
                         .lineLimit(1)
-                    Icon(name: "chevron-left", size: 14)
+                    Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
-                        .rotationEffect(.degrees(180))
                 }
             }
         }

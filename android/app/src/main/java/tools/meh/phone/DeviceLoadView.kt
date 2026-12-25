@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as DrawSize
 import androidx.compose.ui.graphics.Color
@@ -115,7 +114,6 @@ internal fun DeviceLoadSection(load: JSONObject, openThread: (String) -> Unit) {
 internal fun DeviceCleanedSection(cleaned: JSONObject, openThread: (String) -> Unit) {
     val look = LocalLook.current
     val lines = cleaned.rows("threads")
-    if (lines.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Text(
@@ -147,7 +145,7 @@ private fun MeterSegment(
     val look = LocalLook.current
     val ground = if (!isSelected) Color.Transparent else if (look.isDark) look.raise3 else look.ink
     val track = if (isSelected == look.isDark) look.bar else look.raise3
-    val fill = if (meter.bool("is_short") && !isOld) look.text else look.quiet
+    val fill = if (meter.bool("is_short")) look.text else look.quiet
     val percent = meter.optInt("percent", 0).coerceIn(0, 100) / 100f
     val animated by animateFloatAsState(
         percent,
@@ -313,7 +311,7 @@ private fun DiskPaneView(pane: JSONObject) {
         }
         Column(Modifier.heightIn(min = 126.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (part in parts) {
-                val share = part.optDouble("share", 0.0).toFloat().coerceIn(0f, 1f)
+                val share = part.optDouble("share", 0.0).toFloat()
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -375,7 +373,7 @@ private fun LoadThreadRow(line: JSONObject, open: () -> Unit) {
                     )
                 }
                 Text(line.str("says"), style = Type.control, color = look.quiet, maxLines = 1)
-                Icon("chevron-left", 14.dp, look.quiet, Modifier.rotate(180f))
+                Icon("chevron-right", 14.dp, look.quiet)
             }
         }
     }

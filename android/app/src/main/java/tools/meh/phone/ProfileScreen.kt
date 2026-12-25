@@ -27,7 +27,6 @@ internal val Gateway.manages: Boolean get() = state.bool("manages")
 
 internal val Gateway.onlineWorkers: List<JSONObject>
     get() = state.rows("devices").filter { it.bool("worker") && it.bool("online") }
-        .sortedWith(compareBy({ !it.bool("gateway") }, { it.str("name").lowercase() }))
 
 @Composable
 internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -> Unit) {

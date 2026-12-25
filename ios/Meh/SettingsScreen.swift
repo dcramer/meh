@@ -359,9 +359,8 @@ struct HubRow: View {
                             .foregroundStyle(look.quiet)
                             .lineLimit(1)
                     }
-                    Icon(name: "chevron-left", size: 14)
+                    Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
-                        .rotationEffect(.degrees(180))
                 }
             }
         }
@@ -434,9 +433,8 @@ private struct ProfileRow: View {
                             .foregroundStyle(look.quiet)
                             .accessibilityLabel("Update available")
                     }
-                    Icon(name: "chevron-left", size: 14)
+                    Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
-                        .rotationEffect(.degrees(180))
                 }
             }
         }
@@ -503,9 +501,8 @@ private struct DeviceRow: View {
                             .frame(width: 16, height: 16)
                             .accessibilityHidden(true)
                     }
-                    Icon(name: "chevron-left", size: 14)
+                    Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
-                        .rotationEffect(.degrees(180))
                 }
             }
         }

@@ -205,21 +205,20 @@ private fun Menu(gateway: Gateway, card: ThreadCard, acts: Acts, thread: String,
         Line()
     }
     val models = gateway.models.obj(thread)
-    val model = info.str("model_name")
     val usage = info.str("profile_says")
     if (models != null) {
         CardLine(models.str("name"), models.str("says"), opens = true, mark = { ChoiceMarkView(models.obj("mark")) }) {
             models.obj("turns_on")?.let { card.turnsOn = it } ?: card.go(models.str("name"))
         }
-    } else if (model.isNotEmpty()) {
-        CardLine("Model", model, enabled = false, mark = { Icon("cpu", 18.dp) }) {}
+    } else {
+        CardLine("Model", info.str("model_name"), enabled = false, mark = { Icon("cpu", 18.dp) }) {}
     }
     if (usage.isNotEmpty()) {
         val opens = gateway.state.rows("profiles").any { it.str("id") == info.str("profile") }
         CardLine(usagePage, usage, opens, enabled = opens, mark = { Icon("gauge", 18.dp) }) { card.go(usagePage) }
     }
-    acts.on(thread, info).forEachIndexed { at, group ->
-        if (at > 0 || models != null || model.isNotEmpty() || usage.isNotEmpty()) Line()
+    for (group in acts.on(thread, info)) {
+        Line()
         for (one in group) CardLine(one.name, mark = { Icon(one.icon, 18.dp) }) {
             card.close()
             one.act()

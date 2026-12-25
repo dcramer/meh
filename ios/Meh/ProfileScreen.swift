@@ -362,12 +362,7 @@ struct AddProfileSheet: View {
     }
 
     private var onlineWorkers: [DeviceInfo] {
-        gateway.devices
-            .filter { $0.worker && $0.online }
-            .sorted {
-                if $0.gateway != $1.gateway { return $0.gateway }
-                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-            }
+        gateway.devices.filter { $0.worker && $0.online }
     }
 
     private var currentDevice: DeviceInfo? {
