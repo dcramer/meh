@@ -34,7 +34,6 @@ impl Person {
             environment: vec![home, ("SECRET".into(), "given".into())],
             given: Given::all_stays(GIVEN.to_owned()),
             took: Box::new(took),
-            limit: LIMIT,
         };
         processes::adopt_what_is_orphaned();
         let (answer, left) = question.ask();

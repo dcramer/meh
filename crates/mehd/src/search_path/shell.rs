@@ -26,7 +26,7 @@ const LONGEST: usize = 1024 * 1024;
 enum Silence {
     CouldNotStart,
     Ended,
-    TookTooLong(Duration),
+    TookTooLong,
 }
 
 impl Silence {
@@ -34,8 +34,8 @@ impl Silence {
         may_miss(&match self {
             Self::CouldNotStart => format!("{shell} couldn't start"),
             Self::Ended => format!("{shell} ended before it said its PATH"),
-            Self::TookTooLong(limit) => {
-                format!("{shell} didn't start within {} s", limit.as_secs())
+            Self::TookTooLong => {
+                format!("{shell} didn't start within {} s", LIMIT.as_secs())
             }
         })
     }
@@ -55,7 +55,6 @@ pub fn answer() -> io::Result<()> {
         program: std::env::current_exe()?,
         folder: home_folder(),
         environment: std::env::vars_os().collect(),
-        limit: LIMIT,
         took: Box::new(move || began.elapsed()),
         given,
         shell,
@@ -119,7 +118,6 @@ struct Question {
     environment: Vec<(OsString, OsString)>,
     given: Given,
     took: Box<dyn Fn() -> Duration>,
-    limit: Duration,
 }
 
 struct Left {
@@ -198,8 +196,8 @@ impl Question {
             } else if has_ended {
                 break Err(Silence::Ended);
             }
-            if (self.took)() >= self.limit {
-                break Err(Silence::TookTooLong(self.limit));
+            if (self.took)() >= LIMIT {
+                break Err(Silence::TookTooLong);
             }
         };
         (said, Some(Left { shell, mark }))

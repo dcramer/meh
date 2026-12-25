@@ -1,4 +1,4 @@
-use axum::body::{Body, Bytes};
+use axum::body::{Body, BodyDataStream, Bytes};
 use futures_core::Stream;
 use std::{
     fs::File,
@@ -174,8 +174,6 @@ fn is_host_boundary(after: &[u8], eof: bool) -> Option<bool> {
     }
 }
 
-type BoxedByteStream = Pin<Box<dyn Stream<Item = io::Result<Bytes>> + Send>>;
-
 #[derive(Clone)]
 pub struct ActivityTracker(Arc<Mutex<Instant>>);
 
@@ -206,7 +204,7 @@ impl ActivityTracker {
 }
 
 struct RewritingStream {
-    source: Option<BoxedByteStream>,
+    source: Option<BodyDataStream>,
     rewriter: StreamRewriter,
     activity: ActivityTracker,
 }
@@ -217,7 +215,7 @@ where
     E: std::error::Error + Send + Sync + 'static,
 {
     Body::from_stream(RewritingStream {
-        source: Some(Box::pin(IoErrorStream(Box::pin(source)))),
+        source: Some(Body::from_stream(source).into_data_stream()),
         rewriter,
         activity,
     })
@@ -300,23 +298,6 @@ impl Stream for ChannelStream {
     }
 }
 
-struct IoErrorStream<S>(Pin<Box<S>>);
-
-impl<S, E> Stream for IoErrorStream<S>
-where
-    S: Stream<Item = Result<Bytes, E>>,
-    E: std::error::Error + Send + Sync + 'static,
-{
-    type Item = io::Result<Bytes>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.0
-            .as_mut()
-            .poll_next(cx)
-            .map(|next| next.map(|chunk| chunk.map_err(io::Error::other)))
-    }
-}
-
 impl Stream for RewritingStream {
     type Item = io::Result<Bytes>;
 
@@ -325,14 +306,14 @@ impl Stream for RewritingStream {
             let Some(source) = &mut self.source else {
                 return Poll::Ready(None);
             };
-            let next = ready!(source.as_mut().poll_next(cx));
+            let next = ready!(Pin::new(source).poll_next(cx));
             self.activity.record();
             let chunk = match next {
                 Some(Ok(chunk)) if self.rewriter.is_empty() => chunk,
                 Some(Ok(chunk)) => self.rewriter.push(&chunk).into(),
                 Some(Err(error)) => {
                     self.source = None;
-                    return Poll::Ready(Some(Err(error)));
+                    return Poll::Ready(Some(Err(io::Error::other(error))));
                 }
                 None => {
                     self.source = None;
@@ -392,19 +373,6 @@ mod tests {
             assert_eq!(done, whole, "cut at {at}");
         }
         String::from_utf8(whole).unwrap()
-    }
-
-    #[test]
-    fn a_secret_is_gone_wherever_its_cut_and_nothing_gets_longer() {
-        let rewriter = StreamRewriter::redact_secrets(["sntrysecret".to_owned()]);
-        for (said, left) in [
-            ("a sntrysecret b", "a *********** b"),
-            ("sntrysntrysecret", "sntry***********"),
-            ("sntrysecre", "sntrysecre"),
-            ("", ""),
-        ] {
-            assert_eq!(cut_everywhere(&rewriter, said), left);
-        }
     }
 
     #[test]

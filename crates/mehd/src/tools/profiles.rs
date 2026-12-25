@@ -13,9 +13,7 @@ use meh_proto::{
     profile::Model,
 };
 use serde::Serialize;
-use std::{ops::Not, time::Duration};
-
-const LONGEST: Duration = Duration::from_secs(60);
+use std::ops::Not;
 
 #[derive(Serialize)]
 struct ProfileList<'a> {
@@ -55,10 +53,10 @@ async fn usable(
     project: ProjectId,
     only: Option<ProfileId>,
 ) -> cli_error::Result<Vec<UsableProfile>> {
-    let asked = local_device.ask(worker_rpc::Profiles { project, only });
-    let answer = tokio::time::timeout(LONGEST, asked).await;
-    let answer = answer.map_err(|_| CliError::timed_out("the gateway took too long to answer"))?;
-    Ok(answer?.into_known())
+    let answer = local_device
+        .ask(worker_rpc::Profiles { project, only })
+        .await?;
+    Ok(answer.into_known())
 }
 
 pub async fn list(local_device: &LocalDevice, thread: ThreadId, project: ProjectId) -> Answer {

@@ -123,7 +123,6 @@ pub struct Updater {
     now: watch::Sender<bool>,
     reached: watch::Sender<bool>,
     proven: watch::Sender<bool>,
-    decides: watch::Sender<bool>,
     channel: watch::Sender<Channel>,
     notice: watch::Sender<Option<Notice>>,
     heard: watch::Sender<Option<Instant>>,
@@ -143,7 +142,6 @@ impl Default for Updater {
             now: watch::Sender::new(false),
             reached: watch::Sender::new(false),
             proven: watch::Sender::new(false),
-            decides: watch::Sender::new(false),
             channel: watch::Sender::new(Channel::built_for()),
             notice: watch::Sender::new(None),
             heard: watch::Sender::new(None),
@@ -476,10 +474,8 @@ impl Updater {
     }
 
     pub async fn look_now(&self) -> Result<Option<Version>, String> {
-        if *self.decides.borrow() {
-            let looked = self.look_for_notice().await;
-            looked.map_err(|error| format!("Couldn't look for updates: {error}"))?;
-        }
+        let looked = self.look_for_notice().await;
+        looked.map_err(|error| format!("Couldn't look for updates: {error}"))?;
         let offered = self.offered(*self.channel.borrow());
         let is_newer = |offer: &Offer| offer.build > BuildNumber::own();
         Ok(offered.filter(is_newer).map(|offer| offer.version))
@@ -489,7 +485,6 @@ impl Updater {
         if self.notices.is_none() {
             return;
         }
-        self.decides.send_replace(true);
         let mut channel = self.channel.subscribe();
         let mut said = None;
         loop {
