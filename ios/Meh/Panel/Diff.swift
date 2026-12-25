@@ -1,5 +1,11 @@
 import SwiftUI
 
+extension String {
+    var lines: [Substring] {
+        split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+    }
+}
+
 struct Diff: Equatable, Sendable {
     struct Line: Identifiable, Equatable, Sendable {
         enum Kind { case within, added, removed, context }
@@ -18,7 +24,7 @@ struct Diff: Equatable, Sendable {
         func add(_ kind: Line.Kind, _ number: Int?, _ text: Substring) {
             lines.append(Line(id: lines.count, kind: kind, number: number, text: String(text)))
         }
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in text.lines {
             if line.hasPrefix("@@"), let hunk = line.firstMatch(of: /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/) {
                 (old, new) = (Int(hunk.1) ?? 0, Int(hunk.2) ?? 0)
                 if isInHunk || !hunk.3.isEmpty { add(.within, nil, hunk.3) }

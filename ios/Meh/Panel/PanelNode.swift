@@ -179,7 +179,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
         case "code":
             let text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
             self = .code(
-                lines: text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init),
+                lines: text.lines.map(String.init),
                 line: try c.decodeIfPresent(Int.self, forKey: .line)
             )
         case "buttons":
