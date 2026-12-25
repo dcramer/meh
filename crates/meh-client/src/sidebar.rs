@@ -157,14 +157,11 @@ impl Showing {
 }
 
 pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
-    let families = families(index);
+    let families = families(index, showing);
     let (mut pinned, mut pinned_in) = (vec![], BTreeSet::new());
     let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
     for &top in families.keys().rev() {
         let listed = &index.threads[&top];
-        if showing.is_put_away(top, listed) {
-            continue;
-        }
         if listed.summary.pinned {
             pinned.push(top);
             pinned_in.insert(listed.project);
@@ -250,18 +247,23 @@ pub fn top_threads(sections: &[Section]) -> impl Iterator<Item = ThreadId> {
     rows.filter(|row| row.is_top()).map(|row| row.thread)
 }
 
-fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
+fn families(index: &Index, showing: &Showing) -> BTreeMap<ThreadId, Vec<ThreadId>> {
     let mut families: BTreeMap<ThreadId, Vec<ThreadId>> = BTreeMap::new();
-    for (&thread, listed) in &index.threads {
-        let mut top = thread;
-        let mut parent = listed.summary.parent;
-        for _ in 0..16 {
-            let Some(next) = parent.filter(|id| index.threads.contains_key(id)) else {
+    for &thread in index.threads.keys() {
+        let mut top = None;
+        let mut next = Some(thread);
+        for _ in 0..=16 {
+            let Some((id, listed)) = next.and_then(|id| Some((id, index.threads.get(&id)?))) else {
                 break;
             };
-            top = next;
-            parent = index.threads[&next].summary.parent;
+            if !showing.is_put_away(id, listed) {
+                top = Some(id);
+            }
+            next = listed.summary.parent;
         }
+        let Some(top) = top else {
+            continue;
+        };
         let family = families.entry(top).or_default();
         if top != thread {
             family.push(thread);
@@ -1322,6 +1324,37 @@ pub(crate) mod tests {
                 ("Tests", Some("api-server"))
             ]
         );
+    }
+
+    #[test]
+    fn an_open_subthread_below_an_archived_thread_still_shows() {
+        let mut bench = Bench::new();
+        let archived = |parent| {
+            move |s: &mut Summary| {
+                s.parent = parent;
+                s.archived = Some(Archived::ByHand);
+            }
+        };
+        let top = bench.thread("Top", archived(None));
+        let middle = bench.thread("Middle", archived(Some(top)));
+        let restored = bench.thread("Restored", |s| s.parent = Some(top));
+        bench.thread("Its own", |s| {
+            s.parent = Some(restored);
+            s.pretend("running", true);
+        });
+        let unsent = bench.thread("Not sent", archived(Some(middle)));
+        let mut showing = Showing::default();
+        let titles = |showing: &Showing| lines(&sections(&bench.index, showing));
+        let expected = ["api-server", "  Restored", "    Its own"];
+        assert_eq!(titles(&showing), expected);
+        showing.unsent = [unsent].into();
+        let expected = [
+            "api-server",
+            "  Not sent archived",
+            "  Restored",
+            "    Its own",
+        ];
+        assert_eq!(titles(&showing), expected);
     }
 
     #[test]
