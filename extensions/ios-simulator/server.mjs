@@ -813,8 +813,8 @@ const opensAddress = async (url) => {
       return UNANSWERED.test(message);
     }
   };
-  await opens(() => opensUrl(url));
-  if (!/^https?:/i.test(url)) return describes();
+  const now = await opens(() => opensUrl(url));
+  if (!/^https?:/i.test(url)) return now;
   for (const by = Date.now() + DRAWS_WITHIN_MS; Date.now() < by && !(await isThere()); await pause(STILL_FOR_MS));
   await settles();
   return describes();
@@ -892,13 +892,11 @@ const makes = async ({ system, type }) => {
   const kept = all[`${type.name}, ${system.version}`];
   const { devices } = await list("devices");
   if (kept && Object.values(devices).flat().some(({ udid }) => udid === kept)) return kept;
-  const leaves = (ids) => writeFileSync(join(data, "clean-up"), ids.map((id) => `${join(devicesFolder, id)}\n`).join(""));
-  leaves(Object.values(all));
   const thread = worktree.slice(0, 40);
   const id = (await simctl("create", `${type.name} (meh, ${thread})`, type.identifier, system.identifier)).trim();
   const now = { ...all, [`${type.name}, ${system.version}`]: id };
   writeFileSync(known, JSON.stringify(now));
-  leaves(Object.values(now));
+  writeFileSync(join(data, "clean-up"), Object.values(now).map((one) => `${join(devicesFolder, one)}\n`).join(""));
   return id;
 };
 
@@ -933,7 +931,7 @@ const starts = async (wanted) => {
   await closes();
   await Promise.all([fetchesIdb(), hasRoom()]);
   const id = await makes({ system, type });
-  const its = { id, name: type.name, system: `iOS ${system.version}`, wantsNext: true, watched: new Set(), streams: {} };
+  const its = { id, name: type.name, system: `iOS ${system.version}`, watched: new Set(), streams: {} };
   phone = its;
   tell();
   const stdio = ["ignore", "pipe", "pipe"];
@@ -1030,7 +1028,6 @@ const its = (description, properties, required = []) => ({
   inputSchema: { type: "object", properties, required, additionalProperties: false },
 });
 const BUNDLE = /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/;
-const ARCH = process.arch === "arm64" ? "arm64" : "x86_64";
 const takes = (inputs) => ({ _meta: { "tools.meh/takes": inputs } });
 const tools = {
   open: {
@@ -1042,7 +1039,7 @@ const tools = {
       starting ??= starts(model).finally(() => (starting = undefined));
       await isReady();
       const { name, system, id, width, height } = phone;
-      return `${name} with ${system} is on. Its screen is ${width} by ${height} points, and places are counted in those.\nBuild for any simulator with xcodebuild -destination 'generic/platform=iOS Simulator' ARCHS=${ARCH}, then give run the .app. It never needs this phone's ID, which is ${id}.`;
+      return `${name} with ${system} is on. Its screen is ${width} by ${height} points, and places are counted in those.\nBuild for any simulator with xcodebuild -destination 'generic/platform=iOS Simulator' ARCHS=arm64, then give run the .app. It never needs this phone's ID, which is ${id}.`;
     },
   },
   run: {

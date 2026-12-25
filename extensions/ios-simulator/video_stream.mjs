@@ -115,14 +115,14 @@ const follows = (levels, opens, fits, shows) => {
         }
         if (its === now) shows(isWhole, ...frame);
       },
-      ended: (after = AGAIN_AFTER_MS) => {
+      ended: () => {
         if (its === next) {
           clearTimeout(late);
           next = undefined;
         } else if (its === now) now = undefined;
         else return;
         clearTimeout(later);
-        later = setTimeout(() => (!now || wantsWhole) && starts(), after);
+        later = setTimeout(() => (!now || wantsWhole) && starts(), AGAIN_AFTER_MS);
       },
     });
   };
@@ -174,7 +174,7 @@ export const films = (link, kind, { fits, isWide, shows }) => {
       if (more && !isStopped) framesIn(more).forEach(takes);
     });
     stream.send(asked);
-    stream.answer.then(() => ended(), () => ended());
+    stream.answer.then(ended, ended);
     return () => {
       isStopped = true;
       stream.send(message(2));

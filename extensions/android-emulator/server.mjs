@@ -1,5 +1,4 @@
 import { execFile, spawn } from "node:child_process";
-import { once } from "node:events";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { connect as connectHttp } from "node:http2";
@@ -53,7 +52,7 @@ const API_VERSIONS = {
 
 const TAG_ORDER = ["google_apis", "google_apis_playstore", "default", "google_atd"];
 
-const { PLUGIN_DATA: data = "", MEH_CACHE: cache = "", MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP, MEH_WORKTREE_NAME: worktree = "" } = process.env;
+const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP, MEH_WORKTREE_NAME: worktree } = process.env;
 const known = join(data, "phones.json");
 const avdHome = join(data, "avd");
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -61,7 +60,7 @@ const quietly = (asked) => asked?.catch(() => {});
 
 const run = promisify(execFile);
 const said = ({ stderr, message }) => stderr?.trim() || message;
-const lacks = (missing, fix = {}) => {
+const lacks = (missing, fix) => {
   const how = [`This device needs ${missing}.`, fix.setup, fix.setup && "Ask the person first."];
   return Object.assign(new Error(how.filter(Boolean).join(" ")), { lack: { missing, ...fix } });
 };
@@ -74,7 +73,7 @@ const inPath = (name) =>
     .find(existsSync);
 
 const looksLikeSdk = (folder) =>
-  Boolean(folder) && ["emulator", "platform-tools", "system-images"].some((part) => existsSync(join(folder, part)));
+  ["emulator", "platform-tools", "system-images"].some((part) => existsSync(join(folder, part)));
 
 const findSdk = () => {
   const fromEnv = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT].filter(Boolean);
@@ -188,7 +187,6 @@ const noImage = (abi) => ({
 });
 
 const systems = () => {
-  if (process.platform === "win32") throw lacks("Linux or macOS");
   const sdk = findSdk();
   const emulator = (sdk && existsSync(join(sdk, "emulator/emulator")) && join(sdk, "emulator/emulator")) || inPath("emulator");
   const adb = (sdk && existsSync(join(sdk, "platform-tools/adb")) && join(sdk, "platform-tools/adb")) || inPath("adb");
@@ -257,7 +255,7 @@ const isOwn = async (adbPath, serial) => {
   return path.split("\n").some((line) => line.trim().startsWith(join(avdHome, "/")));
 };
 const turnsOffLeftovers = async (adbPath) => {
-  const known = new Set(Object.values(phones()).map((it) => it?.serial).filter(Boolean));
+  const known = new Set(Object.values(phones()).map((it) => it.serial));
   for (const serial of await runningEmulators(adbPath)) {
     if (known.has(serial) && (await isOwn(adbPath, serial))) await quietly(adbRun(adbPath, serial, ["emu", "kill"], { timeout: 5_000 }));
   }
@@ -267,7 +265,7 @@ if (MEH_CLEAN_UP) {
   const sdk = findSdk();
   const adbPath = (sdk && existsSync(join(sdk, "platform-tools/adb")) && join(sdk, "platform-tools/adb")) || inPath("adb");
   if (adbPath) await turnsOffLeftovers(adbPath);
-  if (existsSync(avdHome)) rmSync(avdHome, { recursive: true, force: true });
+  rmSync(avdHome, { recursive: true, force: true });
   process.exit();
 }
 
@@ -428,11 +426,8 @@ const touchMsg = (at, identifier, pressure) => {
 };
 const sendTouches = (...contacts) => ask("sendTouch", ...contacts);
 
-const keyEvent = ({ eventType = 2, key, text: words, codeType, keyCode }) => {
-  const parts = [];
-  if (codeType !== undefined) parts.push(whole(1, codeType));
-  parts.push(whole(2, eventType));
-  if (keyCode !== undefined) parts.push(whole(3, keyCode));
+const keyEvent = ({ eventType = 2, key, text: words }) => {
+  const parts = [whole(2, eventType)];
   if (key !== undefined) parts.push(text(4, key));
   if (words !== undefined) parts.push(text(5, words));
   return ask("sendKey", ...parts);
@@ -463,7 +458,7 @@ const SPECIAL_KEYS = new Set([
   "ArrowUp",
 ]);
 
-const MOD_KEYS = { ctrl: "Control", shift: "Shift", alt: "Alt", meta: "Control" };
+const MOD_KEYS = { ctrl: "Control", shift: "Shift", alt: "Alt" };
 
 const setRotation = (rotation) => {
   const wasWide = phone.rotation === 1 || phone.rotation === 3;
@@ -505,7 +500,7 @@ const tapsAt = async (at, seconds = 0) => {
   await sendTouches(touchMsg(at, 0, 0));
 };
 
-const swipes = async (from, to, seconds = 0.3) => {
+const swipes = async (from, to, seconds) => {
   await lift();
   const steps = Math.max(4, Math.min(30, Math.round(seconds * 50)));
   const stepMs = Math.max(10, Math.round((seconds * 1000) / steps));
@@ -556,7 +551,6 @@ const press = async (which) => {
   }
 };
 
-const isAsciiPrintable = (s) => /^[\x20-\x7e\n\t]+$/.test(s);
 const putsUp = (its) => ask("setClipboard", text(1, its));
 const readsClipboard = async () => {
   const { 1: buf } = fieldsOf(await ask("getClipboard"));
@@ -570,7 +564,7 @@ const pastes = async (its) => {
 
 const types = async (its) => {
   await lift();
-  if (isAsciiPrintable(its) && its.length <= 200 && !/[\n\t]/.test(its)) {
+  if (/^[\x20-\x7e]{1,200}$/.test(its)) {
     await keyEvent({ text: its });
   } else {
     await pastes(its);
@@ -579,7 +573,7 @@ const types = async (its) => {
 
 const chord = async (name, held = []) => {
   await lift();
-  const mods = [...new Set(held.map((one) => MOD_KEYS[one]).filter(Boolean))];
+  const mods = held.map((one) => MOD_KEYS[one]);
   for (const mod of mods) await keyEvent({ eventType: 0, key: mod });
   await keyEvent({ eventType: 2, key: name });
   for (const mod of mods.reverse()) await keyEvent({ eventType: 1, key: mod });
@@ -631,7 +625,7 @@ const goesHome = async (from, to) => {
 };
 
 const uses = {
-  mouse: async ({ is, x, y, button: which, held = {} }) => {
+  mouse: async ({ is, x, y, button: which, held }) => {
     const at = { x, y };
     if (is === "down") {
       if (which !== "left") return;
@@ -682,7 +676,7 @@ const uses = {
   },
 };
 
-const keyed = ({ key: name, text: its, held = {} }) => {
+const keyed = ({ key: name, text: its, held }) => {
   const more = ["shift", "alt"].filter((one) => held[one]);
   if (held.ctrl || held.meta) {
     if (held.shift && name.toLowerCase() === "h") return { name: "GoHome", held: [] };
@@ -1033,7 +1027,7 @@ const hasRoom = async (adbPath) => {
   if (on.length >= most) {
     throw new Error(`${on.length} Android emulators are on, and this machine has memory for ${most}. Wait until one is closed. Never close one that isn't yours.`);
   }
-  const { bavail, bsize } = await statfs(data || homedir());
+  const { bavail, bsize } = await statfs(data);
   if (bavail * bsize < DISK_TO_LEAVE) throw new Error("This machine has less than 10 GB of disk left, and an Android emulator needs space for its disk image.");
 };
 
@@ -1123,10 +1117,7 @@ const WENT_OFF = "The phone went off meanwhile. Use open if you still need it.";
 const waitsForBoot = async (its) => {
   const by = Date.now() + BOOTS_WITHIN_MS;
   while (phone === its && Date.now() < by) {
-    if (!its.token && its.iniPath && existsSync(its.iniPath)) {
-      const token = readProps(its.iniPath)["grpc.token"];
-      if (token) its.token = token;
-    }
+    if (!its.token && its.iniPath) its.token = readProps(its.iniPath)["grpc.token"];
     if (its.token && (!its.link || its.link.closed || its.link.destroyed)) {
       its.link = connectHttp(`http://127.0.0.1:${its.grpcPort}`);
       its.link.on("error", () => {});
@@ -1171,7 +1162,6 @@ const starts = async (wanted) => {
   const its = {
     id: serial,
     serial,
-    avdId,
     name: model.name,
     system: image.version,
     adb: envInfo.adb,
@@ -1185,7 +1175,6 @@ const starts = async (wanted) => {
     width: baseWidth,
     height: baseHeight,
     rotation: 0,
-    wantsNext: true,
     watched: new Set(),
     streams: {},
   };
@@ -1193,7 +1182,7 @@ const starts = async (wanted) => {
   tell();
   const all = phones();
   writeFileSync(join(data, "clean-up"), "");
-  writeFileSync(known, JSON.stringify({ ...all, [avdId]: { serial, avdId } }));
+  writeFileSync(known, JSON.stringify({ ...all, [avdId]: { serial } }));
   const emuEnv = {
     ...process.env,
     ANDROID_HOME: envInfo.sdk,

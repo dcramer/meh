@@ -87,7 +87,7 @@ def say(**what):
 
 class Look:
     def __init__(self, side="around", around=None):
-        self.side, self.around = side, around
+        self.side = side
         self.turn, self.target, self.away = Quaternion(), Vector(), 10.0
         if side != "camera":
             self.turn = turned_to(side)
@@ -439,15 +439,12 @@ class View:
     def sees(self):
         return self.own or self.seen, self.own_shading or self.seen_shading
 
-    def file(self):
-        return bpy.data.filepath
-
     def tell(self):
         if self.dragged:
             return
         look, shading = self.sees()
         about = {
-            "file": self.file(),
+            "file": bpy.data.filepath,
             "unsaved": self.is_unsaved,
             "side": "agent" if self.own is None else look.side,
             "shading": shading,
@@ -681,7 +678,7 @@ class View:
         return (at, it.original, place) if is_there else None
 
     def words_for(self, at, it):
-        file = os.path.basename(self.file()) or "a file that isn't saved yet"
+        file = os.path.basename(bpy.data.filepath) or "a file that isn't saved yet"
         place = ", ".join(f"{side:.3g}" for side in at)
         return f'{it.name}\nThey pointed at the object "{it.name}" in {file}, at ({place}).'
 
@@ -709,7 +706,7 @@ class View:
             raise ValueError(f"{self.name()} has changes that aren't saved. Save it, or drop them with blender_close")
 
     def name(self):
-        return os.path.basename(self.file()) or "The open file"
+        return os.path.basename(bpy.data.filepath) or "The open file"
 
     def loads(self, file):
         bpy.ops.wm.open_mainfile(filepath=file, load_ui=False, use_scripts=False)
@@ -727,7 +724,7 @@ class View:
 
     def on_disk(self):
         with contextlib.suppress(OSError):
-            return os.stat(self.file()).st_mtime_ns
+            return os.stat(bpy.data.filepath).st_mtime_ns
         return None
 
     def ran(self):
@@ -746,7 +743,7 @@ class View:
         if self.is_unsaved:
             self.saved_at = now
             return {"note": f"{self.name()} also changed on disk. Saving now replaces what's there."}
-        self.loads(self.file())
+        self.loads(bpy.data.filepath)
         return {"note": f"{self.name()} changed on disk, so it was opened again."}
 
     def asked_look(self, side="around", around=None, shading="solid", frames=()):

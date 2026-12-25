@@ -442,7 +442,6 @@ const devtools = (url) =>
     let last = 0;
     const link = {
       hears: () => {},
-      close: () => socket.close(),
       ask: (method, params = {}, sessionId) =>
         new Promise((done, failed) => {
           last += 1;
@@ -756,13 +755,9 @@ const ready = async () => {
   chrome = await starting;
 };
 
-const isMain = (held) => (IS_MAC ? held.meta || held.ctrl : held.ctrl || held.meta);
-
-const bits = (held) => {
-  const main = isMain(held);
-  const [ctrl, meta] = IS_MAC ? [false, main] : [main, false];
-  return (held.alt ? 1 : 0) | (ctrl ? 2 : 0) | (meta ? 4 : 0) | (held.shift ? 8 : 0);
-};
+const isMain = (held) => held.ctrl || held.meta;
+const MAIN = IS_MAC ? 4 : 2;
+const bits = (held) => (held.alt ? 1 : 0) | (isMain(held) ? MAIN : 0) | (held.shift ? 8 : 0);
 
 const cut = (text, most) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
 
@@ -863,7 +858,7 @@ const inputs = {
   copy: ({ cut, screen }) => {
     copying = screen;
     setTimeout(hasCopied, COPIES_WITHIN_MS, "");
-    return inputs.key({ key: cut ? "x" : "c", held: { [IS_MAC ? "meta" : "ctrl"]: true } });
+    return inputs.key({ key: cut ? "x" : "c", held: { ctrl: true } });
   },
 };
 

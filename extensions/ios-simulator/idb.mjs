@@ -79,5 +79,5 @@ export const asks = (link, method, hears = () => {}) => {
     });
   });
   answer.catch(() => {});
-  return { answer, send: (its) => stream.write(framed(its)), end: () => stream.end(), stop: () => stream.close() };
+  return { answer, send: (its) => stream.write(framed(its)), end: () => stream.end() };
 };
