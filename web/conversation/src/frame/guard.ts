@@ -1,4 +1,4 @@
-import type { Leads, Theme, ViewHears, ViewSays } from "../proto.ts";
+import type { Theme, ViewHears } from "../proto.ts";
 import { LARGEST_KEPT, LONGEST_MESSAGE } from "./limits.ts";
 
 type Json = unknown;
@@ -18,7 +18,7 @@ const TOLD_WHEN_UP = /^(?:Escape|i|Control|Meta)$/i;
 const { apply } = Reflect;
 const { stringify, parse } = JSON;
 const { create, freeze, defineProperty, getOwnPropertyDescriptor } = Object;
-const { test } = RegExp.prototype;
+const { exec } = RegExp.prototype;
 const { preventDefault } = Event.prototype;
 const Later = Promise;
 const Wrong = Error;
@@ -28,7 +28,7 @@ const reads = <Of, Name extends keyof Of>(its: { prototype: Of }, name: Name): (
   const { get } = getOwnPropertyDescriptor(its.prototype, name)!;
   return (from) => apply(get!, from, []);
 };
-const is = (what: RegExp, text: string): boolean => apply(test, what, [text]);
+const is = (what: RegExp, text: string) => apply(exec, what, [text]) !== null;
 const dataOf = reads(MessageEvent, "data");
 const xOf = reads(MouseEvent, "screenX");
 const yOf = reads(MouseEvent, "screenY");
@@ -48,7 +48,10 @@ const activeOf = reads(Document, "activeElement");
 
 const { port1: port, port2: theirs } = new MessageChannel();
 const post = port.postMessage.bind(port);
-const says = (it: ViewSays) => post(stringify(it));
+const field = (name: string, value: Json) => {
+  const text = stringify(value) as string | undefined;
+  return text === undefined ? "" : `,"${name}":${text}`;
+};
 parent.postMessage({ view: 1 }, "*", [theirs]);
 
 const waiting: Record<number, Call> = create(null);
@@ -89,7 +92,7 @@ const lifts = (event: MouseEvent) => {
 on("pointerdown", (event) => {
   if (isFirst(event)) {
     beginsAt("pointer", event);
-    says({ call: "pressed" });
+    post('{"call":"pressed"}');
   } else isDrag = true;
 });
 on("mousedown", (event) => {
@@ -109,7 +112,7 @@ on("keydown", (event) => {
 on("keyup", (event) => {
   if (by === "key") upAt = now();
   const key = keyOf(event);
-  if (is(TOLD_WHEN_UP, key)) says({ call: "released", key });
+  if (is(TOLD_WHEN_UP, key)) post(`{"call":"released"${field("key", key)}}`);
 });
 on("click", (event) => {
   if (by === null || !isUp || isDrag || isOver || !isRecent()) return;
@@ -127,12 +130,15 @@ on(
   (event) => {
     const key = keyOf(event);
     if (isDone(event) || isComposing(event) || is(HELD_KEYS, key)) return;
-    const [ctrl, meta, alt, shift] = [ctrlOf(event), metaOf(event), altOf(event), shiftOf(event)];
+    const ctrl = ctrlOf(event);
+    const meta = metaOf(event);
+    const alt = altOf(event);
+    const shift = shiftOf(event);
     const isShortcut = ctrl || meta || (alt && !isTyping());
     const isOne = isShortcut ? alt || !is(OF_THE_PAGE, key) : key === "Escape" || key === "F11";
     if (!isOne) return;
     apply(preventDefault, event, []);
-    says({ call: "key", key, ctrl, meta, alt, shift });
+    post(`{"call":"key"${field("key", key)},"ctrl":${ctrl},"meta":${meta},"alt":${alt},"shift":${shift}}`);
   },
   false,
 );
@@ -142,7 +148,7 @@ const takes = () => {
   if (may) isUsed = true;
   return may;
 };
-const asks = (call: string, needsATap: boolean, makes: (id: number) => ViewSays): Promise<Json> =>
+const asks = (call: string, needsATap: boolean, says: () => string): Promise<Json> =>
   new Later((yes, no) => {
     const refuses = (why: string) => {
       complains(`meh.${call}: ${why}`);
@@ -151,7 +157,7 @@ const asks = (call: string, needsATap: boolean, makes: (id: number) => ViewSays)
     const id = ++calls;
     let said: string;
     try {
-      said = stringify(makes(id));
+      said = `{"call":"${call}","id":${id}${says()}}`;
     } catch (error) {
       return refuses(`${error}`);
     }
@@ -184,10 +190,10 @@ const keeps = () => {
   }, KEEPS_EVERY_MS);
 };
 
-const leads = ({ at, replace, thread, link }: Opens): Leads => {
-  if (thread !== undefined) return { to: "thread", thread };
-  if (link !== undefined) return { to: "link", link };
-  return { to: "at", at, replace: replace === true };
+const leads = ({ at, replace, thread, link }: Opens) => {
+  if (thread !== undefined) return `"to":"thread"${field("thread", thread)}`;
+  if (link !== undefined) return `"to":"link"${field("link", link)}`;
+  return `"to":"at"${field("at", at)},"replace":${replace === true}`;
 };
 
 let theme = (root.dataset["theme"] ?? "dark") as Theme;
@@ -197,8 +203,7 @@ const shows = () => {
   if (draws && last) draws({ ...last, theme });
 };
 
-port.onmessage = (event) => {
-  const it = parse(dataOf(event)) as ViewHears;
+const hears = (it: ViewHears) => {
   switch (it.tell) {
     case "draws": {
       const { tell: _, ...rest } = it;
@@ -220,16 +225,20 @@ port.onmessage = (event) => {
     }
   }
 };
+port.onmessage = (event) => {
+  const said = dataOf(event);
+  later(() => hears(parse(said)), 0);
+};
 
 const meh = freeze({
   draws(does: (now: Shown) => void) {
     draws = does;
     shows();
   },
-  open: (it: Opens) => asks("open", true, (id) => ({ call: "open", id, leads: leads(it) })),
+  open: (it: Opens) => asks("open", true, () => `,"leads":{${leads(it)}}`),
   act: (does: string, { about, confirm }: { about?: Json; confirm?: string } = {}) =>
-    asks("act", true, (id) => ({ call: "act", id, does, about, ...(confirm ? { confirm } : {}) })),
-  details: (thread: string) => asks("details", false, (id) => ({ call: "details", id, thread })),
+    asks("act", true, () => field("does", does) + field("about", about) + (confirm ? field("confirm", confirm) : "")),
+  details: (thread: string) => asks("details", false, () => field("thread", thread)),
   keep(value: Json) {
     const text = stringify(value) as string | undefined;
     if (text !== undefined && text.length > LARGEST_KEPT) throw new Wrong("meh.keep: It can have 4 KB at most");

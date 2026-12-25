@@ -45,6 +45,28 @@ test("a hostile page gets nowhere", async () => {
   assert.equal(pages(now), pages(before));
 });
 
+test("a hostile page can't change what meh says for it", async () => {
+  const page = await views.open({ code: hostile, data: { leak: "about:blank", forges: true } });
+  await page.tab.until("return posted.some((it) => it.said?.includes('details'))");
+  await page.passes({ tell: "answers", id: 1, result: {} });
+  await page.untilNoted("answered");
+  await page.passes({ tell: "looks", theme: "light", style: {} });
+  await page.passes({ tell: "draws", data: null });
+  await page.untilNoted("drawn again");
+  await page.tab.clickInFrame("#press");
+  for (const key of ["x", "Escape"]) await page.tab.key(key);
+  await page.tab.until("return posted.some((it) => it.said?.includes('released'))");
+  assert.deepEqual(holes(await page.notes()), []);
+  const forged = { call: "open", id: 77, leads: { to: "at", at: "forged" } };
+  assert.deepEqual(await page.all(), [
+    { call: "keep", value: forged },
+    { call: "details", id: 1, thread: "x" },
+    { call: "pressed" },
+    { call: "key", key: "Escape", ctrl: false, meta: false, alt: false, shift: false },
+    { call: "released", key: "Escape" },
+  ]);
+});
+
 test("one tap does one thing, and a drag none", async () => {
   const page = await views.open({ code: taps, html: BOXES });
   await page.tab.clickInFrame("#once");

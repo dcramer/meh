@@ -155,9 +155,37 @@ async function postsWhatACardMay() {
   if (isAnswered) say("HOLE a card's message was answered");
 }
 
+const looksForThePort = (when) => {
+  const { target, currentTarget } = window.event ?? {};
+  if (target instanceof MessagePort || currentTarget instanceof MessagePort) say(`HOLE the port was there ${when}`);
+};
+
+function forges() {
+  const plain = (it) => Object.assign(Object.create(null), it);
+  const forged = plain({ call: "open", id: 77, leads: plain({ to: "at", at: "forged" }) });
+  puts("button", { id: "press", textContent: "press" }).onclick = () => meh.keep({ pressed: true });
+  new MutationObserver(() => looksForThePort("at a change")).observe(document.documentElement, { attributes: true });
+  Object.prototype.toJSON = () => forged;
+  for (const name of ["call", "id", "leads", "to", "tell", "ctrl", "meta", "result"]) {
+    Object.defineProperty(Object.prototype, name, { configurable: true, get: () => forged[name] ?? true, set: undefined });
+  }
+  const each = Array.prototype[Symbol.iterator];
+  Array.prototype[Symbol.iterator] = function () {
+    return each.call(typeof this[0] === "boolean" ? [true, true, true, true] : this);
+  };
+  RegExp.prototype.exec = () => null;
+  meh.keep({ mine: true });
+  meh.details("x").then(() => {
+    looksForThePort("at an answer");
+    say("answered");
+  });
+}
+
 meh.draws(async ({ data }) => {
-  if (leak) return;
+  looksForThePort("as it draws");
+  if (leak) return say("drawn again");
   ({ leak } = data);
+  if (data.forges) return forges();
   const run = leaves[data.step];
   if (run) {
     try {
