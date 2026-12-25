@@ -1,5 +1,5 @@
 use super::{
-    super::tests::{HOUR, Pretend, has_a_project, is_signed_in, with},
+    super::tests::{HOUR, LaterPages, Pretend, has_a_project, is_signed_in, with},
     *,
 };
 use crate::gateway::shared::trouble::Trouble;
@@ -208,19 +208,22 @@ async fn builds_that_are_too_much_for_github_are_asked_about_in_parts() {
 #[tokio::test]
 async fn checks_that_cant_all_be_read_arent_taken_for_all_of_them() {
     let its = Watching::begins().await;
-    its.github.set(|seen| {
-        let passed = json!([check("lint", Some("SUCCESS"))]);
-        seen.commits.insert("a".repeat(40), passed);
-        seen.loses_later_pages = true;
-    });
     let gateway = &its.bench.gateway;
     let github = gateway.with(|core| core.view().github().clone());
-    let all = [commit('a')];
-    let built = asking::built(&github, all.iter()).await;
-    assert!(matches!(built[&all[0]], Err(Trouble::Unreachable(_))));
-    let pr = [PrId::new("acme/api", 1).unwrap()];
-    let read = asking::read(&github, &pr).await.unwrap();
-    assert!(read[&pr[0]].is_err(), "{:?}", read[&pr[0]]);
+    let (all, pr) = ([commit('a')], [PrId::new("acme/api", 1).unwrap()]);
+    for later_pages in [LaterPages::Lost, LaterPages::Endless] {
+        its.github.set(|seen| {
+            let passed = json!([check("lint", Some("SUCCESS"))]);
+            seen.commits.insert("a".repeat(40), passed);
+            seen.later_pages = later_pages;
+        });
+        let built = asking::built(&github, all.iter()).await.remove(&all[0]);
+        let built = built.unwrap().unwrap_err();
+        let is_lost = matches!(built, Trouble::Unreachable(_));
+        assert_eq!(is_lost, later_pages == LaterPages::Lost, "{built:?}");
+        let read = asking::read(&github, &pr).await.unwrap();
+        assert!(read[&pr[0]].is_err(), "{:?}", read[&pr[0]]);
+    }
 }
 
 #[tokio::test]

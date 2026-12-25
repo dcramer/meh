@@ -59,6 +59,14 @@ impl Open {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum LaterPages {
+    #[default]
+    None,
+    Lost,
+    Endless,
+}
+
 #[derive(Default)]
 pub(super) struct Seen {
     pub(super) open: Vec<Open>,
@@ -81,7 +89,7 @@ pub(super) struct Seen {
     is_open_already: bool,
     pub(super) most_at_once: Option<usize>,
     pub(super) points_left: Option<u64>,
-    pub(super) loses_later_pages: bool,
+    pub(super) later_pages: LaterPages,
     pub(super) rest: BTreeMap<String, Value>,
     pub(super) commits: BTreeMap<String, Value>,
 }
@@ -359,8 +367,9 @@ async fn says(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Resp
     if let Some(said) = about_opening(query, is_open_already) {
         return Json(said).into_response();
     }
-    let loses_later_pages = github.seen.lock().unwrap().loses_later_pages;
-    if loses_later_pages && query.contains("after: ") {
+    let later_pages = github.seen.lock().unwrap().later_pages;
+    let has_more = later_pages != LaterPages::None;
+    if later_pages == LaterPages::Lost && query.contains("after: ") {
         let letter = if query.contains(" c0: ") { "c0" } else { "p0" };
         let error = json!({"message": "Something went wrong", "path": [letter]});
         return Json(json!({"data": {letter: null}, "errors": [error]})).into_response();
@@ -378,7 +387,7 @@ async fn says(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Resp
                 .iter()
                 .find(|(commit, _)| asked.contains(*commit));
             let its = its.map_or(Value::Null, |(commit, contexts)| {
-                let info = json!({"hasNextPage": loses_later_pages, "endCursor": "1"});
+                let info = json!({"hasNextPage": has_more, "endCursor": "1"});
                 let rollup = json!({"contexts": {"nodes": contexts, "pageInfo": info}});
                 json!({"oid": commit, "statusCheckRollup": rollup})
             });
@@ -406,7 +415,7 @@ async fn says(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Resp
         its.map_or("acme/api", |its| its.into)
     };
     let each = numbers.iter().enumerate().map(|(at, number)| {
-        let info = json!({"hasNextPage": loses_later_pages, "endCursor": "1"});
+        let info = json!({"hasNextPage": has_more, "endCursor": "1"});
         let rollup = json!({"contexts": {"nodes": [], "pageInfo": info}});
         let pr = json!({
             "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},

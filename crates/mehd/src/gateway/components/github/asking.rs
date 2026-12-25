@@ -24,7 +24,7 @@ const PEEKED_AT_ONCE: usize = 20;
 const READ_AT_ONCE: usize = 20;
 const FOUND_AT_ONCE: usize = 20;
 const BUILT_AT_ONCE: usize = 20;
-const PAGES: usize = 20;
+const PAGES: usize = 100;
 const TOO_MUCH_AT_ONCE: &str = "RESOURCE_LIMITS_EXCEEDED";
 const IS_THERE_ALREADY: &str = "already exists";
 const CANT_BE_SEEN: [&str; 2] = ["NOT_FOUND", "FORBIDDEN"];
@@ -358,6 +358,10 @@ async fn with_checks<K: Ord + Clone + fmt::Display>(
             }
         }
         left = more;
+    }
+    for (of, _) in left {
+        let why = refused(format!("{of} has more checks than meh can read"));
+        found.insert(of.clone(), Err(why));
     }
     Ok(found)
 }
