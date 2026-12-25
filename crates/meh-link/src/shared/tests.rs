@@ -56,6 +56,31 @@ fn what_went_to_a_sentry_of_your_own_never_goes_to_ours() {
 }
 
 #[test]
+fn a_profile_called_after_its_agent_doesnt_take_the_agent_out_of_reports() {
+    let mut state = State::default();
+    let device = computer("gpu-01");
+    state.devices.insert(DeviceId::made_at(1), device);
+    let project = Project {
+        name: "claude".into(),
+        ..Project::default()
+    };
+    state.projects.insert(ProjectId::made_at(1), project);
+    for (at, name) in ["Claude", "Work Claude"].into_iter().enumerate() {
+        let profile = Profile {
+            name: name.to_owned(),
+            harness: Harness::ClaudeCode,
+            account: Account::key("sk-1234"),
+            group: None,
+        };
+        state
+            .profiles
+            .insert(ProfileId::made_at(at as u64), profile);
+    }
+    let names: Vec<_> = state.names_people_gave().collect();
+    assert_eq!(names, ["gpu-01", "claude", "Work Claude"]);
+}
+
+#[test]
 fn remotes_match_however_they_are_written() {
     let same = [
         "git@github.com:acme/api.git",

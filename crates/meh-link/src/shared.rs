@@ -171,11 +171,18 @@ impl State {
     }
 
     pub fn apply_to_reports(&self) {
+        meh_telemetry::set_names(self.names_people_gave());
+        self.diagnostics.apply(self.install);
+    }
+
+    fn names_people_gave(&self) -> impl Iterator<Item = String> {
         let computers = self.devices.values().map(|device| device.name.clone());
         let projects = self.projects.values().map(|project| project.name.clone());
-        let profiles = self.profiles.values().map(|profile| profile.name.clone());
-        meh_telemetry::set_names(computers.chain(projects).chain(profiles));
-        self.diagnostics.apply(self.install);
+        let profiles = self.profiles.values();
+        let profiles = profiles.filter(|its| its.name != its.harness.short_name());
+        computers
+            .chain(projects)
+            .chain(profiles.map(|profile| profile.name.clone()))
     }
 }
 
