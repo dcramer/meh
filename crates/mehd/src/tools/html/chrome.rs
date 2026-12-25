@@ -22,7 +22,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{ChildStdin, ChildStdout, Command},
-    sync::Semaphore,
+    sync::{Semaphore, oneshot},
     time::timeout,
 };
 
@@ -40,13 +40,14 @@ const ERRORS: &str = "errors";
 const SOCKET: &str = "SingletonSocket";
 const COOKIE: &str = "SingletonCookie";
 const STOPPED: &str = "Chrome stopped before the page was drawn";
-const OPTIONS: [&str; 15] = [
+const OPTIONS: [&str; 16] = [
     "--headless",
     "--remote-debugging-pipe",
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-background-networking",
     "--disable-component-update",
+    "--disable-crash-reporter",
     "--disable-default-apps",
     "--disable-extensions",
     "--disable-features=MacAppCodeSignClone,IsolateSandboxedIframes",
@@ -127,7 +128,7 @@ pub async fn within_chrome<T>(
     within: Duration,
     does: impl AsyncFnOnce(&mut Chrome) -> Result<T, String>,
 ) -> problem::Result<T> {
-    let _turn = DRAWING.acquire().await.map_err(say)?;
+    let turn = DRAWING.acquire().await.map_err(say)?;
     let profile = Profile(Scratch::new().map_err(say)?);
     let errors = File::create(profile.0.join(ERRORS)).map_err(say)?;
     let mut child = Command::new("sh")
@@ -136,6 +137,8 @@ pub async fn within_chrome<T>(
         .args(OPTIONS)
         .arg(format!("--user-data-dir={}", profile.0.display()))
         .arg("about:blank")
+        .env("XDG_CONFIG_HOME", profile.0.join("config"))
+        .env("XDG_CACHE_HOME", profile.0.join("cache"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(errors)
@@ -145,6 +148,12 @@ pub async fn within_chrome<T>(
         .map_err(say)?;
     let (output, input) = pipes(&mut child)?;
     let process = Process::new(child);
+    let (running, is_over) = oneshot::channel::<()>();
+    let closing = tokio::spawn(async move {
+        let _ = is_over.await;
+        process.kill().await;
+        (profile, turn)
+    });
     let mut chrome = Chrome {
         input,
         output: BufReader::new(output),
@@ -157,7 +166,8 @@ pub async fn within_chrome<T>(
         said: vec![],
     };
     let done = timeout(within, does(&mut chrome)).await;
-    process.kill().await;
+    drop(running);
+    let (profile, _turn) = closing.await.map_err(say)?;
     let why = match done {
         Ok(Ok(done)) => return Ok(done),
         Ok(Err(why)) if why != STOPPED => return Err(why.into()),
@@ -554,6 +564,37 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(why.to_string(), "Chrome didn't start within 0 s");
+    }
+
+    #[tokio::test]
+    async fn a_run_that_is_cancelled_ends_chrome_before_its_folder_goes() {
+        let folder = meh_testing::Folder::new();
+        let said = folder.join("said");
+        let script = format!(
+            "trap '' TERM\necho $$ \"$@\" > '{0}.new' && mv '{0}.new' '{0}'\nwhile :; do sleep 0.1; done",
+            said.display()
+        );
+        meh_testing::pretend(&folder, "chrome", &script);
+        let program = folder.join("chrome");
+        let run = tokio::spawn(async move {
+            let page = Page {
+                html: String::new(),
+                width: 700,
+                is_dark: true,
+            };
+            page.draw_with(&program, DRAWS_WITHIN).await.is_ok()
+        });
+        let read = async || std::fs::read_to_string(&said).unwrap_or_default();
+        let said = meh_testing::until(read, |said| !said.is_empty()).await;
+        let mut words = said.split_whitespace();
+        let process = words.next().unwrap().parse().unwrap();
+        let process = rustix::process::Pid::from_raw(process).unwrap();
+        let profile = words.find_map(|word| word.strip_prefix("--user-data-dir="));
+        let profile = Path::new(profile.unwrap());
+        assert!(profile.exists());
+        run.abort();
+        meh_testing::until(async || profile.exists(), |exists| !exists).await;
+        assert!(rustix::process::test_kill_process(process).is_err());
     }
 
     #[test]
