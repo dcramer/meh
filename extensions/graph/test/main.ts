@@ -30,3 +30,17 @@ test("beside a thread it shows that and what it started", async () => {
   assert.deepEqual(boxes(await tries.panel({ thread })), [[beside, undefined], [cart, beside]]);
   assert.deepEqual(boxes(await tries.panel({ thread: { id: beside, subthreads: [] } })), [[beside, undefined]]);
 });
+
+test("a thousand threads with long titles, and a hundred one below the other", async () => {
+  const its = (at: number) => `${10_000 + at}`.padStart(26, "0");
+  const title = "Look into why the checkout takes longer than it did ".repeat(4);
+  const draws = async (length: number, below: (at: number) => number) => {
+    const last = length - 1;
+    const all = Array.from({ length }, (_, at) => listed(its(at), `${title}${at}`, at === last ? "working" : "quiet", at ? its(below(at)) : undefined));
+    const page = await tries.page({ project: { threads: all } });
+    assert.equal(boxes(page).length, length);
+    assert.deepEqual(boxes(page)[last], [its(last), its(below(last))]);
+  };
+  await draws(1000, () => 0);
+  await draws(100, (at) => at - 1);
+});

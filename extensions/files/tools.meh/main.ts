@@ -8,17 +8,26 @@ const above = (path: string) => path.split("/").slice(0, -1).join("/");
 const inside = (path: string, name: string) => (path ? `${path}/${name}` : name);
 const name = (path: string) => path.split("/").at(-1) ?? path;
 
-const changes = (thread: Thread) => thread.changes().catch((): Change[] => []);
+type Changed = { files: Map<string, Change>; folders: Set<string> };
 
-const file = (path: string, changed: Change[], detail = "", open: At = { file: path }): Row<At> => {
-  const its = changed.find((one) => one.path === path);
+const changes = async (thread: Thread): Promise<Changed> => {
+  const all = await thread.changes().catch((): Change[] => []);
+  const folders = new Set<string>();
+  for (const { path } of all) {
+    for (let up = above(path); up && !folders.has(up); up = above(up)) folders.add(up);
+  }
+  return { files: new Map(all.map((its) => [its.path, its])), folders };
+};
+
+const file = (path: string, changed: Changed, detail = "", open: At = { file: path }): Row<At> => {
+  const its = changed.files.get(path);
   const counts: Row["counts"] = its && its.added + its.removed ? [its.added, its.removed] : undefined;
   return { icon: "file", title: name(path), mono: true, detail: detail || (its && !counts ? "edited" : ""), counts, open };
 };
 
-const folder = (path: string, changed: Change[]): Row<At> => {
-  const edited = changed.some((one) => one.path.startsWith(`${path}/`));
-  return { icon: "folder", title: name(path), mono: true, detail: edited ? "edited" : "", open: { file: path } };
+const folder = (path: string, changed: Changed): Row<At> => {
+  const detail = changed.folders.has(path) ? "edited" : "";
+  return { icon: "folder", title: name(path), mono: true, detail, open: { file: path } };
 };
 
 const found = async (thread: Thread, typed: string, from: string) => {

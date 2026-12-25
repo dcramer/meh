@@ -35,3 +35,13 @@ test("it opens a pull request once, and none from a chat", async () => {
   const late = async () => changes.panel!.actions!.open!({ pull_request } as never);
   await assert.rejects(late, /has a pull request already/, "also if it got one after it was drawn");
 });
+
+test("a thousand files with long names are all there", async () => {
+  const long = (at: number) => `src/${"components/".repeat(20)}${at}.ts`;
+  const changes = Array.from({ length: 1000 }, (_, at) => ({ path: long(at), added: 1000, removed: at }));
+  const many = { changes, diffs: { [long(999)]: "+a" } };
+  const panel = await tries.panel({ thread: many });
+  assert.equal(panel.text.split("\n").length, 1001);
+  assert.equal((await panel.open(long(999))).data.text, "+a");
+  assert.deepEqual(await tries.glance({ thread: many }), { badge: 1000, counts: [1_000_000, 499_500], more: "1000 files" });
+});

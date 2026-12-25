@@ -71,3 +71,17 @@ test("a folder is listed also where nothing knows what changed", async () => {
   const its = await opened({ file: "src" }, { changes, list: async () => [{ name: "a.rs", folder: false }] });
   assert.deepEqual(rows({ data: its } as Tried), [["a.rs", ""]]);
 });
+
+test("a folder of a thousand files with long names is listed whole", async () => {
+  const long = (at: number) => `${"a-long-name-".repeat(15)}${at}.ts`;
+  const all = Array.from({ length: 1000 }, (_, at) => long(at));
+  const many = {
+    project: "calc",
+    changes: all.map((path) => ({ path, added: 1, removed: 0 })),
+    files: Object.fromEntries(all.map((path) => [path, "a"])),
+  };
+  const start = await tries.panel({ thread: many });
+  assert.equal(rows(start).length, 1000);
+  assert.ok(rows(start).every(([, , counts]: any) => counts[0] === 1));
+  assert.equal((await start.open(long(999))).data.text, "a");
+});
