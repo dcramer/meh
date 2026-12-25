@@ -305,11 +305,10 @@ impl Shell {
                         now.is_now_at(address.clone());
                     }
                     let name = now.gateway_name.clone();
-                    shell.hub.update(cx, |hub, cx| hub.moved_to(now, wsl, cx));
+                    shell.hub.update(cx, |hub, cx| hub.reconnect(now, wsl, cx));
                     if shell.bring().is_some() {
                         shell.setup = None;
                     }
-                    shell.reopen(cx);
                     shell.done_unseen(format!("{name} is your gateway now"), cx);
                     cx.notify();
                 }

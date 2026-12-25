@@ -41,6 +41,20 @@ impl FromStr for Concern {
     }
 }
 
+pub fn how_to_settle(apps: &[String], gateway: &str) -> String {
+    let (gone, names) = match apps.len() {
+        0 => {
+            return format!("Connect it again with a link from meh setup code on {gateway}");
+        }
+        1 => ("If that's gone", "its name"),
+        _ => ("If none of those is left", "each name"),
+    };
+    format!(
+        "Answer it in the app on {}. {gone}, run meh device remove with {names} on {gateway}, then connect this one again with a link from meh setup code",
+        apps.join(" or ")
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suspended {
     pub since_ms: u64,

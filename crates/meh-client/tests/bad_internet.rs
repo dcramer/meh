@@ -1,7 +1,10 @@
 use axum::{
     Json, Router,
     extract::{Query, State},
-    http::{HeaderValue, Method, StatusCode, Uri, Version, header::CONTENT_TYPE},
+    http::{
+        HeaderValue, Method, StatusCode, Uri, Version,
+        header::{CONTENT_LENGTH, CONTENT_TYPE},
+    },
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
@@ -11,6 +14,7 @@ use meh_client::{
     files::Linked,
     link::{Following, Link, Told},
     local::LocalStore,
+    reconnect,
     saving::{To, Went},
 };
 use meh_link::{
@@ -129,6 +133,14 @@ impl futures_core::Stream for Chunks {
     }
 }
 
+async fn cut_short() -> Response {
+    let (mut out, body) = tokio::io::duplex(64);
+    out.write_all(b"{").await.unwrap();
+    let length = [(CONTENT_LENGTH, HeaderValue::from_static("1000"))];
+    let body = axum::body::Body::from_stream(Chunks(body));
+    (length, body).into_response()
+}
+
 async fn file(State(seen): State<Arc<Seen>>, Query(asked): Query<Value>) -> Response {
     let mut file = seen.file.lock().unwrap();
     let from: u64 = asked["from"].as_str().unwrap().parse().unwrap();
@@ -234,6 +246,7 @@ impl Gateway {
         let app = Router::new()
             .route("/v2/challenges", post(challenge))
             .route("/v2/tokens", post(token))
+            .route("/v2/index", get(cut_short))
             .route("/v2/news", get(news))
             .route("/work", post(work).get(work))
             .route("/v2/threads/{thread}/pinned", put(pinned))
@@ -467,6 +480,21 @@ async fn a_hint_finds_a_new_connection_at_once_and_nobody_is_bothered() {
         timeout(Duration::from_secs(5), index(&mut following))
             .await
             .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_whose_gateway_answers_halfway_doesnt_pair_with_it_again() {
+    quickly(async {
+        let gateway = Gateway::open(false).await;
+        let link = gateway.link(&["127.0.0.1:1"]);
+        let pairing = async { panic!("it used the code") };
+        let addresses = vec![gateway.address.clone()];
+        let key = DeviceKey::generate();
+        let why = reconnect::connect(Some(&link), addresses, &key, pairing).await;
+        let why = why.unwrap_err();
+        assert!(why.contains("lost"), "{why}");
     })
     .await;
 }

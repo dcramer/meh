@@ -63,6 +63,7 @@ pub mod query;
 pub mod questions;
 pub mod queue;
 pub mod reach;
+pub mod reconnect;
 pub mod returning;
 pub mod said;
 pub mod saving;

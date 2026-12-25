@@ -85,10 +85,8 @@ impl Shell {
     ) {
         let own = self.own_addresses(cx);
         let gateway = self.hub.read(cx).gateway_name();
-        if addresses
-            .iter()
-            .any(|it| own.contains(it) && !is_itself(it))
-        {
+        let is_own = |it: &String| own.contains(it) && !is_itself(it);
+        if code.is_none() && addresses.iter().any(is_own) {
             let words = format!("That's {gateway}, the gateway this app uses.");
             return self.setup_failed(words, cx);
         }
@@ -488,11 +486,21 @@ impl Shell {
     pub fn render_switch(&self, cx: &mut Context<Self>) -> Option<(String, Vec<AnyElement>)> {
         let to = self.setup.as_ref()?.switch_to.as_ref()?;
         let gateway = self.hub.read(cx).gateway_name();
-        let words = format!("This app can use it instead of {gateway}. You need a code from it.");
+        let (title, words) = match &to.code {
+            Some(_) => (
+                format!("Connect to {}?", to.name),
+                format!(
+                    "If it's {gateway} at a new address, this app reconnects to it. If not, this app uses it instead of {gateway}."
+                ),
+            ),
+            None => (
+                format!("{} is a gateway of its own", to.name),
+                format!("This app can use it instead of {gateway}. You need a code from it."),
+            ),
+        };
         let switch = ui::button("switch", format!("Use {}", to.name), Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.switch_gateway(window, cx)));
         let foot = self.foot(None, vec![switch.into_any_element()], cx);
-        let title = format!("{} is a gateway of its own", to.name);
         Some((title, vec![text(words, cx).into_any_element(), foot]))
     }
 }

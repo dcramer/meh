@@ -671,6 +671,13 @@ impl Link {
         })
     }
 
+    pub(crate) fn remote(&self) -> Option<&Client> {
+        match &self.peer {
+            Peer::Remote(client) => Some(client),
+            Peer::Fake(_) => None,
+        }
+    }
+
     pub fn is_own(&self, device: DeviceId) -> bool {
         device == self.device()
     }

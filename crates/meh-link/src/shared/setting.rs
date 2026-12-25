@@ -91,6 +91,13 @@ impl State {
         name_or_id(&self.devices, &id, |it| &it.name)
     }
 
+    pub fn device_names(&self, ids: impl IntoIterator<Item = DeviceId>) -> Vec<String> {
+        let names = ids.into_iter().map(|id| self.device_name(id));
+        let mut names: Vec<_> = names.collect();
+        names.sort_unstable();
+        names
+    }
+
     pub fn project_name(&self, id: ProjectId) -> String {
         name_or_id(&self.projects, &id, |it| &it.name)
     }

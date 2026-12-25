@@ -354,6 +354,7 @@ impl Shell {
                             shell.done_unseen(format!("{name} is your gateway now"), cx);
                         }
                     }
+                    HubEvent::Reconnected => shell.reopen(cx),
                     HubEvent::Back => {
                         shell.search_again(cx);
                         shell.show_picture_again(window, cx);

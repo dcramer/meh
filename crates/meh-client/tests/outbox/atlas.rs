@@ -1,8 +1,12 @@
-use meh_client::{link::Link, now_ms};
+use meh_client::{
+    link::Link,
+    now_ms,
+    reconnect::{self, Connected},
+};
 use meh_link::{
     api::{
         Endpoint, Index,
-        members::{ResumeDevice, SettleQuestion, SuspendDevice},
+        members::{Leave, RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::{AddProfile, GetAccounts, ProfileSource},
         projects::{AddProject, AddProjectFrom, RemoveProject},
         threads::ListEvents,
@@ -380,6 +384,38 @@ impl Atlas {
         let since_ms = None;
         let asked = self.app.ask(ResumeDevice { device, since_ms });
         self.time.block_on(asked).unwrap();
+    }
+
+    pub fn removes(&self, device: DeviceId) {
+        let asked = self.app.ask(RemoveDevice { device });
+        self.time.block_on(asked).unwrap();
+    }
+
+    pub fn only_app_leaves(&self) {
+        self.time.block_on(self.app.ask(Leave {})).unwrap();
+    }
+
+    pub fn address(&self) -> String {
+        self.address.clone()
+    }
+
+    pub fn reconnects(&self, current: &Link, addresses: Vec<String>) -> Result<Connected, String> {
+        let key = DeviceKey::generate();
+        let introduction = Introduction {
+            id: DeviceId::made_at(5),
+            key: key.public(),
+            name: "laptop".into(),
+            kind: DeviceKind::App,
+        };
+        let code = self.gateway.new_code().code.0.parse().unwrap();
+        let pairing = async {
+            let paired = client::pair(&self.direct, &code, false, introduction).await;
+            paired
+                .map(|(paired, _)| paired)
+                .map_err(|error| error.to_string())
+        };
+        let connecting = reconnect::connect(Some(current), addresses, &key, pairing);
+        self.time.block_on(connecting)
     }
 
     pub fn removes_its_project(&self) {

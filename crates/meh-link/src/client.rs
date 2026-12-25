@@ -74,6 +74,10 @@ fn put_first(addresses: &mut Vec<String>, address: String) {
 }
 
 impl Paired {
+    pub fn is_same_gateway(&self, other: &Self) -> bool {
+        self.gateway == other.gateway && self.certificate == other.certificate
+    }
+
     pub fn is_now_at(&mut self, address: String) {
         put_first(&mut self.addresses, address);
     }
@@ -652,6 +656,10 @@ impl Client {
 
     pub async fn look_again(&self) {
         self.0.ways.look_again().await;
+    }
+
+    pub async fn reachable_address(&self) -> Result<String> {
+        Ok(self.0.ways.get().await?.address.clone())
     }
 
     pub async fn find_at(&self, typed: &str) -> Result<()> {

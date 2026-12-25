@@ -34,7 +34,14 @@ use gpui_kit::{
     *,
 };
 use meh_client::acts::{AddsProfiles, NotDone};
-use meh_client::{connectors, now_ms, query::LiveQuery, reach::nobody_answers_at, words};
+use meh_client::{
+    asks::how_to_resume,
+    connectors, now_ms,
+    query::LiveQuery,
+    reach::nobody_answers_at,
+    reconnect::{self, Connected},
+    words,
+};
 use meh_desktop::{
     installer::Installer,
     setup::{self, Listing, Offer},
@@ -416,8 +423,13 @@ impl Setup {
             }
             Step::Choose | Step::LetIn(_) | Step::Another { .. } if was_let_in => {
                 self.waiting = false;
-                if let Status::Refused(why) = &hub.status {
-                    self.trouble = Some(why.clone());
+                match &hub.status {
+                    Status::Refused(why) => self.trouble = Some(why.clone()),
+                    Status::Suspended => {
+                        let back = how_to_resume(&hub.gateway_name());
+                        self.trouble = Some(format!("This app is suspended. {back}"));
+                    }
+                    _ => {}
                 }
                 Moved::No
             }
@@ -1004,6 +1016,7 @@ impl Shell {
         let (device, key) = (DeviceId::made_at(now_ms()), DeviceKey::generate());
         let new_key = key.clone();
         let is_leaving = self.is_connected(cx);
+        let (current, identity) = (self.link(cx), self.hub.read(cx).identity());
         let id = self.setup.as_ref().map(|setup| setup.id);
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
@@ -1012,6 +1025,7 @@ impl Shell {
         let port = setup::port_of(last);
         let local = system.as_ref().map(|_| format!("127.0.0.1:{port}"));
         let its_key = key.clone();
+        let candidates = local.iter().chain(&addresses).cloned().collect();
         let pairing = async move {
             let pair = |address: String| {
                 let (code, key) = (&code, &key);
@@ -1041,10 +1055,19 @@ impl Shell {
             ))
         };
         let pairing = runtime.spawn(async move {
-            let paired = pairing.await?;
-            if !is_leaving {
-                return Ok((paired, None));
-            }
+            let connected = reconnect::connect(current.as_ref(), candidates, &its_key, pairing);
+            let connected = connected.await?;
+            let paired = match &connected {
+                Connected::NewDevice(paired)
+                    if is_leaving
+                        && !current
+                            .as_ref()
+                            .is_some_and(|link| link.paired().is_same_gateway(paired)) =>
+                {
+                    paired.clone()
+                }
+                _ => return Ok((connected, None)),
+            };
             let index = async {
                 Client::new(paired.clone(), its_key)?
                     .ask(GetIndex::OURS)
@@ -1053,12 +1076,20 @@ impl Shell {
             let index: Index = index
                 .await
                 .map_err(|error: ClientError| error.to_string())?;
-            Ok((paired, Some(index)))
+            Ok((connected, Some(index)))
         });
         cx.spawn(async move |shell, cx| {
-            let paired = pairing.await.unwrap_or_else(|error| Err(error.to_string()));
-            let _ = shell.update(cx, |shell, cx| match paired {
-                Ok((paired, _))
+            let connected = pairing.await.unwrap_or_else(|error| Err(error.to_string()));
+            let in_wsl = |paired: &Paired| {
+                let gateway = paired.gateway;
+                system.map(|system| wsl::InWsl {
+                    gateway,
+                    system,
+                    port,
+                })
+            };
+            let _ = shell.update(cx, |shell, cx| match connected {
+                Ok((Connected::NewDevice(paired), _))
                     if shell.setup.as_ref().map(|setup| setup.id) != id
                         || shell
                             .setup
@@ -1067,13 +1098,21 @@ impl Shell {
                 {
                     shell.forget_there(paired, new_key, cx);
                 }
-                Err(_) if shell.setup.as_ref().map(|setup| setup.id) != id => {}
-                Ok((paired, index)) => {
-                    let wsl = system.map(|system| wsl::InWsl {
-                        gateway: paired.gateway,
-                        system,
-                        port,
-                    });
+                Ok((Connected::SameDevice(_), _)) | Err(_)
+                    if shell.setup.as_ref().map(|setup| setup.id) != id => {}
+                Ok((connected, _)) if shell.hub.read(cx).identity() != identity => {
+                    if let Connected::NewDevice(paired) = connected {
+                        shell.forget_there(paired, new_key, cx);
+                    }
+                    let gateway = shell.hub.read(cx).gateway_name();
+                    shell.setup_failed(format!("This app uses {gateway} now. Try again."), cx);
+                }
+                Ok((Connected::SameDevice(paired), _)) => {
+                    let wsl = in_wsl(&paired);
+                    shell.reconnect(paired, wsl, cx);
+                }
+                Ok((Connected::NewDevice(paired), index)) => {
+                    let wsl = in_wsl(&paired);
                     match index {
                         Some(index) => shell.ask_what_to_bring(paired, new_key, wsl, &index, cx),
                         None => shell.switch_to(paired, new_key, wsl, cx),
@@ -1085,6 +1124,35 @@ impl Shell {
         .detach();
     }
 
+    fn reconnect(&mut self, paired: Paired, wsl: Option<wsl::InWsl>, cx: &mut Context<Self>) {
+        let is_known = self.link(cx).is_some_and(|link| {
+            let known = link.addresses();
+            link.paired().gateway == paired.gateway
+                && paired.addresses.iter().all(|it| known.contains(it))
+        });
+        if self.is_connected(cx) && is_known {
+            let words = format!("That's {}, the gateway this app uses.", paired.gateway_name);
+            return self.setup_failed(words, cx);
+        }
+        self.hub
+            .update(cx, |hub, cx| hub.reconnect(paired, wsl, cx));
+        self.finish_connecting(cx);
+    }
+
+    fn finish_connecting(&mut self, cx: &mut Context<Self>) {
+        let gateway = self.hub.read(cx).gateway_name();
+        if let Some(setup) = &mut self.setup {
+            if let Step::Computer(_) = setup.step {
+                setup.step = Step::another(Whose::Either);
+                setup.leaving = Some(gateway);
+                setup.face = Some(cx.new(|_| Face::beside_questions()));
+            }
+            setup.stage = Stage::LetIn;
+        }
+        self.keep_diagnostics_answer(cx);
+        self.hub.update(cx, |_, cx| cx.notify());
+    }
+
     pub fn switch_to(
         &mut self,
         paired: Paired,
@@ -1092,19 +1160,22 @@ impl Shell {
         wsl: Option<wsl::InWsl>,
         cx: &mut Context<Self>,
     ) {
-        let switched = self
-            .hub
-            .update(cx, |hub, cx| hub.switch(paired, key, wsl, cx));
+        let current = self.link(cx);
+        let same_gateway = current.is_some_and(|link| link.paired().is_same_gateway(&paired));
+        let (there, new_key) = (paired.clone(), key.clone());
+        let switched = self.hub.update(cx, |hub, cx| match same_gateway {
+            true => hub.replace_key(paired, key, wsl, cx),
+            false => hub.switch(paired, key, wsl, cx),
+        });
         if let Err(error) = switched {
+            self.forget_there(there, new_key, cx);
             let error = format!("Couldn't save this app's key: {error}");
             return self.setup_failed(error, cx);
         }
-        self.leave_everything(cx);
-        if let Some(setup) = &mut self.setup {
-            setup.stage = Stage::LetIn;
+        if !same_gateway {
+            self.leave_everything(cx);
         }
-        self.keep_diagnostics_answer(cx);
-        self.hub.update(cx, |_, cx| cx.notify());
+        self.finish_connecting(cx);
     }
 
     pub fn project_offers(&self, cx: &App) -> Vec<Offer> {

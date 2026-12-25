@@ -11,6 +11,7 @@ use crate::{
 use challenges::Used;
 use meh_link::{
     api::{Endpoint, Hidden, Moved, Scope, members::SignIn, proof_of_key},
+    concern::how_to_settle,
     keys::{PublicKey, Purpose},
     pairing::{Bytes, DeviceKind, Fingerprint},
     shared::{Device, State, shares},
@@ -333,18 +334,8 @@ impl Access {
             return Ok(());
         }
         let gateway = settings.device_name(self.is.gateway);
-        let apps = who_can_answer(settings);
-        let (gone, names) = match apps.len() {
-            1 => ("If that's gone", "its name"),
-            _ => ("If none of those is left", "each name"),
-        };
-        let next = match apps.is_empty() {
-            true => format!("Connect it again with a link from meh setup code on {gateway}"),
-            false => format!(
-                "Answer it in the app on {}. {gone}, run meh device remove with {names} on {gateway}, then connect this one again with a link from meh setup code",
-                apps.join(" or ")
-            ),
-        };
+        let apps = settings.device_names(may_answer(settings));
+        let next = how_to_settle(&apps, &gateway);
         let why = format!("there's a question about this device itself. {next}");
         Err(GatewayError::Worker(why.into()))
     }
@@ -363,13 +354,6 @@ pub fn may_answer(settings: &State) -> BTreeSet<DeviceId> {
         device.kind == DeviceKind::App && device.concerns.is_empty() && device.suspended.is_none()
     });
     may.map(|(id, _)| *id).collect()
-}
-
-fn who_can_answer(settings: &State) -> Vec<String> {
-    let may = may_answer(settings).into_iter();
-    let mut names: Vec<_> = may.map(|app| settings.device_name(app)).collect();
-    names.sort_unstable();
-    names
 }
 
 pub fn not_known() -> GatewayError {

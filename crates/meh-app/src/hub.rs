@@ -72,6 +72,7 @@ pub enum HubEvent {
     Problem(Problem),
     Open(At, WindowId),
     Moved(String),
+    Reconnected,
     Back,
     Unsent(ThreadId, Problem),
     NotAnswered(Box<Answer>, Problem),
@@ -456,11 +457,31 @@ impl Hub {
         Ok(())
     }
 
-    pub fn moved_to(&mut self, paired: Paired, wsl: Option<wsl::InWsl>, cx: &mut Context<Self>) {
+    pub fn replace_key(
+        &mut self,
+        paired: Paired,
+        key: DeviceKey,
+        wsl: Option<wsl::InWsl>,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<()> {
+        let key = self.folder.keep_key(&key)?;
+        (self.device, self.key) = (paired.device, key);
+        self.prefs.device = Some(self.device);
+        self.reconnect(paired, wsl, cx);
+        Ok(())
+    }
+
+    pub fn reconnect(&mut self, paired: Paired, wsl: Option<wsl::InWsl>, cx: &mut Context<Self>) {
         if wsl.is_some() {
             self.prefs.wsl = wsl;
         }
         self.pair(paired, cx);
+        cx.emit(HubEvent::Reconnected);
+    }
+
+    pub fn identity(&self) -> Option<(DeviceId, DeviceId)> {
+        let paired = self.board.link.as_ref()?.paired();
+        Some((paired.device, paired.gateway))
     }
 
     fn in_wsl(&self, gateway: DeviceId) -> Option<&wsl::InWsl> {

@@ -12,6 +12,7 @@ use meh_client::{
     outbox::{self, Before, Gone, Notice, Outbox, Outcome, To, is_starting},
     query::{Fresh, Shows},
     queue,
+    reconnect::Connected,
     said::Said,
     to_thread::ToThread,
     usage::EachDayKept,
@@ -1380,4 +1381,99 @@ fn an_app_that_vanished_isnt_taken_for_open() {
     atlas.goes_silent();
     atlas.passes(Duration::from_secs(60));
     assert!(!is_open(&atlas));
+}
+
+fn moved_away(atlas: &Atlas, key: &DeviceKey) -> Link {
+    let link = atlas.pair(key.clone());
+    let paired = Paired {
+        addresses: vec!["127.0.0.1:1".into()],
+        ..link.paired().clone()
+    };
+    atlas.link_to(paired, key.clone())
+}
+
+#[test]
+fn an_app_reconnects_to_its_gateway_at_a_new_address_as_the_same_device() {
+    let atlas = Atlas::new();
+    let link = moved_away(&atlas, &DeviceKey::generate());
+    let laptop = link.paired().device;
+    atlas.knows_its_theirs(laptop);
+    let before = atlas.index().state.devices;
+    let connected = atlas.reconnects(&link, vec!["127.0.0.1:2".into(), atlas.address()]);
+    let Ok(Connected::SameDevice(paired)) = connected else {
+        panic!("{connected:?}");
+    };
+    assert_eq!(paired.device, laptop);
+    assert_eq!(paired.addresses, [atlas.address(), "127.0.0.1:1".into()]);
+    assert_eq!(atlas.index().state.devices, before, "nobody new joined");
+}
+
+#[test]
+fn an_app_that_was_removed_or_suspended_comes_back_as_a_new_device() {
+    for leaves in [Atlas::removes, Atlas::suspends] {
+        let atlas = Atlas::new();
+        let link = moved_away(&atlas, &DeviceKey::generate());
+        leaves(&atlas, link.paired().device);
+        let connected = atlas.reconnects(&link, vec![atlas.address()]);
+        let Ok(Connected::NewDevice(paired)) = connected else {
+            panic!("{connected:?}");
+        };
+        assert!(link.paired().is_same_gateway(&paired));
+    }
+}
+
+#[test]
+fn an_app_in_doubt_gets_a_new_key_only_if_that_one_is_trusted() {
+    let atlas = Atlas::new();
+    let link = moved_away(&atlas, &DeviceKey::generate());
+    let before = atlas.index().state.devices;
+    let refused = atlas.reconnects(&link, vec![atlas.address()]).unwrap_err();
+    assert!(refused.contains("in the app on desktop."), "{refused}");
+    assert_eq!(atlas.index().state.devices, before, "the new device left");
+
+    atlas.only_app_leaves();
+    let connected = atlas.reconnects(&link, vec![atlas.address()]);
+    let Ok(Connected::NewDevice(paired)) = connected else {
+        panic!("{connected:?}");
+    };
+    assert!(link.paired().is_same_gateway(&paired));
+    let devices = atlas.index().state.devices;
+    assert!(devices[&paired.device].concerns.is_empty());
+    assert!(
+        devices.contains_key(&link.paired().device),
+        "someone else decides about the old one"
+    );
+}
+
+#[test]
+fn a_gateway_that_claims_the_id_of_an_apps_own_isnt_taken_for_it() {
+    let (atlas, other) = (Atlas::new(), Atlas::new());
+    let key = DeviceKey::generate();
+    let claimed = other.pair(key.clone()).paired().gateway;
+    let paired = Paired {
+        gateway: claimed,
+        ..moved_away(&atlas, &key).paired().clone()
+    };
+    let link = atlas.link_to(paired, key);
+    let connected = other.reconnects(&link, vec![other.address()]);
+    let Ok(Connected::NewDevice(paired)) = connected else {
+        panic!("{connected:?}");
+    };
+    assert_eq!(paired.gateway, claimed);
+    assert!(!link.paired().is_same_gateway(&paired));
+}
+
+#[test]
+fn an_app_that_recognizes_its_gateway_only_after_pairing_stays_the_same_device() {
+    let atlas = Atlas::new();
+    let link = moved_away(&atlas, &DeviceKey::generate());
+    let laptop = link.paired().device;
+    atlas.knows_its_theirs(laptop);
+    let before = atlas.index().state.devices;
+    let connected = atlas.reconnects(&link, vec!["127.0.0.1:2".into()]);
+    let Ok(Connected::SameDevice(paired)) = connected else {
+        panic!("{connected:?}");
+    };
+    assert_eq!(paired.device, laptop);
+    assert_eq!(atlas.index().state.devices, before, "the new device left");
 }
