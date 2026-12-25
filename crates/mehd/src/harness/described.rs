@@ -1,5 +1,5 @@
 use super::{Accounts, adapted, model_service::GetsToItsModels, on_device};
-use meh_daemon_common::native_agents::{NATIVE_AGENTS, native_agent, uses_adapter};
+use meh_daemon_common::native_agents::{NATIVE_AGENTS, native_agent};
 use meh_proto::{
     extension::{Agent, Installed, Provider},
     profile::{Account, Harness},
@@ -31,7 +31,7 @@ impl Described {
         account: &Account,
         provider: Option<&Provider>,
     ) -> Option<GetsToItsModels> {
-        let its = self.0.get(&of).filter(|_| uses_adapter(of));
+        let its = self.0.get(&of);
         if its.is_some_and(|its| !its.runs_in_a_sandbox()) {
             return None;
         }

@@ -1,6 +1,7 @@
-use super::{Result, hex, npm_packages::NpmInstaller};
+use super::{Result, npm_packages::NpmInstaller};
 use crate::harness::on_device;
 use meh_daemon_common::agent_releases::{NODE_VERSION, npm_registry::NpmRegistry};
+use meh_link::build::hex;
 use meh_proto::profile::Harness;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -40,7 +41,7 @@ pub fn name() -> String {
         hash.update(part);
         hash.update([0]);
     }
-    format!("claude-sdk-{}", &hex(&hash.finalize())[..12])
+    format!("claude-sdk-{}", &hex(hash)[..12])
 }
 
 pub async fn install(folder: &Path, node: &Path) -> Result<()> {

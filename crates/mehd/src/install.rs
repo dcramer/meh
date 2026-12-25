@@ -91,10 +91,6 @@ impl From<NpmError> for InstallError {
 
 type Result<T> = std::result::Result<T, InstallError>;
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 fn node_name() -> String {
     format!("node-{NODE_VERSION}")
 }
@@ -163,7 +159,6 @@ pub fn programs(home: &Home) -> Programs {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Agents {
     pub installed: BTreeSet<Harness>,
-    pub installing: BTreeSet<Harness>,
     pub outdated: BTreeSet<Harness>,
     pub are_given: bool,
     pub failed: BTreeMap<Harness, String>,
@@ -314,11 +309,6 @@ impl Installer {
         Some(ProgramMatch::Prefix(
             self.all.join(format!("{}-", kept_as(of))),
         ))
-    }
-
-    pub fn is_copy_of(&self, of: Harness, program: &str) -> bool {
-        self.program_match(of)
-            .is_some_and(|matcher| matcher.matches(program))
     }
 
     fn own(&self, of: Harness) -> Option<Program> {
@@ -489,12 +479,6 @@ impl Installer {
         if news.count() > 0 {
             self.settle();
         }
-        self.now.send_if_modified(|now| {
-            let more: Vec<_> = wanted.difference(&now.installed).copied().collect();
-            let before = now.installing.len();
-            now.installing.extend(more);
-            now.installing.len() != before
-        });
     }
 
     pub async fn need(&self, of: Harness) -> Result<Program> {
@@ -509,13 +493,12 @@ impl Installer {
         };
         self.settle();
         self.now.send_if_modified(|now| {
-            let was_installing = now.installing.remove(&of);
             let failed = done.as_ref().err().map(ToString::to_string);
             let before = match failed.clone() {
                 Some(why) => now.failed.insert(of, why),
                 None => now.failed.remove(&of),
             };
-            was_installing || before != failed
+            before != failed
         });
         done
     }

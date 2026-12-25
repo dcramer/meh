@@ -2,7 +2,6 @@ use crate::{harness::model_service::paths_of, runner::ProviderSpec};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use axum::{
     Router,
-    body::Body,
     extract::{Request, State},
     http::{HeaderMap, HeaderName, Method, StatusCode, Uri, header::AUTHORIZATION},
     response::Response,
@@ -187,7 +186,7 @@ impl Inside {
         let request = ProxyRequest {
             method: parts.method,
             headers: &parts.headers,
-            body: track_request_body(Body::new(body), &activity),
+            body: track_request_body(body, &activity),
             upgrade_protocol: None,
         };
         let answer = tokio::select! {

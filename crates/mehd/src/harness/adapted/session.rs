@@ -397,16 +397,16 @@ impl State {
             about: said.about,
             mcp,
         };
-        let begins = |status| {
+        let begins = || {
             Output::Event(EventKind::Step(Step {
-                status,
+                status: StepStatus::Running,
                 ..step.clone()
             }))
         };
         match (step.status, is_known) {
             (StepStatus::Running, true) => vec![],
             (StepStatus::Running, false) => {
-                let outputs = vec![begins(StepStatus::Running)];
+                let outputs = vec![begins()];
                 self.steps.insert(given, step);
                 outputs
             }
@@ -414,10 +414,7 @@ impl State {
                 self.steps.remove(&given);
                 vec![Output::Event(EventKind::Step(step))]
             }
-            (_, false) => vec![
-                begins(StepStatus::Running),
-                Output::Event(EventKind::Step(step)),
-            ],
+            (_, false) => vec![begins(), Output::Event(EventKind::Step(step))],
         }
     }
 

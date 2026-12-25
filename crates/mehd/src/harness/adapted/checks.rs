@@ -35,7 +35,7 @@ fn few<T>(what: &str, all: &[T]) -> Checked<()> {
     at_most(MOST_AT_ONCE, what, all)
 }
 
-fn at_most<T>(most: usize, what: &str, all: &[T]) -> Checked<()> {
+pub fn at_most<T>(most: usize, what: &str, all: &[T]) -> Checked<()> {
     match all.len() <= most {
         true => Ok(()),
         false => Err(format!("named too many {what}")),

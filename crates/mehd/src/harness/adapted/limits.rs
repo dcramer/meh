@@ -1,4 +1,4 @@
-use super::protocol::Limit;
+use super::{checks::at_most, protocol::Limit};
 use meh_proto::quota::{Reading, window_minutes};
 
 const MOST: usize = 16;
@@ -9,9 +9,7 @@ fn is_plain(text: &str) -> bool {
 }
 
 pub fn read(said: Vec<Limit>, now_ms: u64) -> Result<Vec<Reading>, String> {
-    if said.len() > MOST {
-        return Err("named too many limits".to_owned());
-    }
+    at_most(MOST, "limits", &said)?;
     let one = |its: Limit| {
         let is_known = window_minutes(&its.window).is_some_and(|minutes| minutes > 0);
         let is_named = is_plain(&its.limit) && its.name.as_deref().is_none_or(is_plain);
