@@ -113,6 +113,7 @@ mod serving;
 mod settling;
 mod signing_out;
 mod skills;
+mod tabs;
 mod things;
 mod threads;
 mod trying;
