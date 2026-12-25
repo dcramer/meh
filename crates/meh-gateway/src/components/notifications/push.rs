@@ -1,4 +1,4 @@
-use super::{State, clear_push, settle_alerts};
+use super::{State, set_push, settle_alerts};
 use crate::{
     Gateway, Keep, View, While,
     base::work::{Did, Every, Failed, Job, Next},
@@ -30,8 +30,8 @@ const ALERT_TTL_S: u64 = 24 * 60 * 60;
 const CLEAR_TTL_S: u64 = 60 * 60;
 const MAX_PENDING: usize = 256;
 
-#[derive(Clone)]
-pub(super) struct Http(Option<reqwest::Client>);
+#[derive(Clone, Debug)]
+pub(super) struct Http(reqwest::Client);
 
 impl Default for Http {
     fn default() -> Self {
@@ -40,15 +40,8 @@ impl Default for Http {
             .redirect(Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(POST_TIMEOUT)
-            .build()
-            .ok();
-        Self(client)
-    }
-}
-
-impl fmt::Debug for Http {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Http")
+            .build();
+        Self(client.expect("the client's settings are fixed"))
     }
 }
 
@@ -85,7 +78,6 @@ pub(super) struct PendingPush {
     pub threads: Vec<ThreadId>,
     pub alert: Option<PushAlert>,
     pub collapse_id: String,
-    pub silent: bool,
 }
 
 impl PendingPush {
@@ -212,7 +204,6 @@ pub fn enqueue(view: &mut View, device: DeviceId, news: &News) {
         threads,
         alert: Some(alert),
         collapse_id,
-        silent: false,
     };
     insert_and_wake(view, key, item);
 }
@@ -233,10 +224,9 @@ pub fn enqueue_clear(view: &mut View, thread: ThreadId) {
         let key = clear_key(device, &collapse_id);
         let item = PendingPush {
             device,
-            threads: vec![thread],
+            threads: vec![],
             alert: None,
             collapse_id: collapse_id.clone(),
-            silent: true,
         };
         insert_and_wake(view, key, item);
     }
@@ -250,7 +240,7 @@ fn insert_and_wake(view: &mut View, key: String, item: PendingPush) {
     {
         state.pending_pushes.remove(&oldest);
     }
-    let is_new = !item.silent
+    let is_new = item.alert.is_some()
         && state
             .pending_pushes
             .get(&key)
@@ -287,30 +277,19 @@ async fn post_one(
     reg: &PushRegistration,
     item: &PendingPush,
 ) -> Attempt {
-    let sealed = match (&item.alert, item.silent) {
-        (_, true) => String::new(),
-        (Some(alert), false) => match seal_alert(key, reg.key, alert.clone()) {
+    let sealed = match &item.alert {
+        None => String::new(),
+        Some(alert) => match seal_alert(key, reg.key, alert.clone()) {
             Ok(sealed) => sealed,
             Err(_) => return Attempt::Drop,
         },
-        (None, false) => return Attempt::Drop,
     };
+    let silent = item.alert.is_none();
     let now_s = now_ms() / 1000;
     let sent = now_s as i64;
-    let ttl = if item.silent {
-        CLEAR_TTL_S
-    } else {
-        ALERT_TTL_S
-    };
+    let ttl = if silent { CLEAR_TTL_S } else { ALERT_TTL_S };
     let until = now_s.saturating_add(ttl);
-    let body = canonical_push_body(
-        sent,
-        &reg.token,
-        &item.collapse_id,
-        until,
-        item.silent,
-        &sealed,
-    );
+    let body = canonical_push_body(sent, &reg.token, &item.collapse_id, until, silent, &sealed);
     let signature = URL_SAFE_NO_PAD.encode(key.sign(Purpose::Push, body.as_bytes()));
     let payload = json!({
         "token": reg.token,
@@ -318,7 +297,7 @@ async fn post_one(
         "sealed": sealed,
         "thread": item.collapse_id,
         "until": until,
-        "silent": item.silent,
+        "silent": silent,
         "sent": sent,
         "signature": signature,
     });
@@ -364,7 +343,7 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let client = state.http.0.clone()?;
+        let client = state.http.0.clone();
         let signer = state.key.0.clone()?;
         Some((client, signer, items))
     });
@@ -381,7 +360,7 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
                 return None;
             }
             let state = view.mine::<State>();
-            if !item.silent && !item.threads.is_empty() {
+            if !item.threads.is_empty() {
                 let still_pending = item
                     .threads
                     .iter()
@@ -404,16 +383,13 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
         match post_one(&client, &signer, url, &reg, &item).await {
             did @ (Attempt::Sent | Attempt::Drop) => {
                 if matches!(did, Attempt::Sent) {
-                    tracing::info!(device = %item.device, silent = item.silent, "delivered push via relay");
+                    tracing::info!(device = %item.device, silent = item.alert.is_none(), "delivered push via relay");
                 }
                 let threads = item.threads.clone();
-                let is_silent = item.silent;
                 let key_to_drop = key.clone();
                 let saved = gateway.with(|core| {
                     core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                        if !is_silent && !threads.is_empty() {
-                            settle_alerts(step, &threads)?;
-                        }
+                        settle_alerts(step, &threads)?;
                         step.change(move |state: &mut State| {
                             state.pending_pushes.remove(&key_to_drop);
                         });
@@ -430,7 +406,7 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
                 let key_to_drop = key.clone();
                 let _ = gateway.with(|core| {
                     core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                        clear_push(step, device)?;
+                        set_push(step, device, None)?;
                         step.change(move |state: &mut State| {
                             state.pending_pushes.remove(&key_to_drop);
                         });
@@ -439,7 +415,7 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
                 });
             }
             Attempt::Retry(why) => {
-                if item.silent {
+                if item.alert.is_none() {
                     gateway.with(|core| {
                         core.view().mine_mut::<State>().pending_pushes.remove(&key);
                     });
@@ -627,10 +603,10 @@ mod tests {
             let mut core = bench.gateway.core();
             let view = core.view();
             let waiting = &view.mine::<State>().pending_pushes;
-            let clears = waiting.values().filter(|it| it.silent);
-            let clears: Vec<_> = clears.flat_map(|it| it.threads.clone()).collect();
+            let clears = waiting.values().filter(|it| it.alert.is_none());
+            let clears: Vec<_> = clears.map(|it| it.collapse_id.clone()).collect();
             let what = "a clear never follows a later alert";
-            assert_eq!(clears, [other], "{what}");
+            assert_eq!(clears, [other.to_string()], "{what}");
         }
         let connector = ConnectorId::made_at(1);
         let to = SignInTo::Connector {

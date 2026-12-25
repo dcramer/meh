@@ -47,7 +47,7 @@ fn log(step: &mut Step, its: &Finished) -> Result<()> {
         return Ok(());
     };
     let (now_ms, cleared_ms) = (logs_at(step), step.index().notifications.cleared_ms);
-    let last = store::last_logged(step.tx(), &about)?;
+    let last = store::last_about::<Logged>(step.tx(), &about)?;
     let joins = last.filter(|last| {
         last.version == its.version
             && last.is.at_ms > cleared_ms

@@ -25,7 +25,7 @@ pub(super) struct Flagged {
 fn enter(step: &Step, by: DeviceId, raised: Raised) -> Result<()> {
     let about = store::flag_about(&raised.about);
     let at_ms = logs_at(step);
-    let last = store::last_flagged(step.tx(), &about)?;
+    let last = store::last_about::<Flagged>(step.tx(), &about)?;
     let last = last.filter(|last| {
         raised.goes_on
             && last.is.flag.did == raised.flag.did
@@ -95,7 +95,7 @@ pub fn found_on(step: &mut Step, device: DeviceId, all: Vec<NumberedMismatch>) -
     has_flags(step, device, flags)
 }
 
-pub(super) fn read(step: &mut Step, ids: &[String], upto_ms: Option<u64>) -> Result<()> {
+pub fn read(step: &mut Step, ids: &[String], upto_ms: Option<u64>) -> Result<()> {
     let at_ms = step.now_ms();
     let mut is_news = false;
     for id in ids {

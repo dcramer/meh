@@ -10,7 +10,7 @@ mod updated;
 pub use alerts::{
     AlertKind, DueAlerts, due_alerts, pick_alert_target, settle_alerts, settle_on_device_paired,
 };
-pub use flagged::{found_on, has_flags};
+pub use flagged::{found_on, has_flags, read as read_flags};
 #[cfg(any(test, feature = "test"))]
 pub use news::whats_news;
 pub use push::{enqueue as enqueue_push, enqueue_clear as enqueue_push_clear};
@@ -481,23 +481,13 @@ pub fn set_push(
     Ok(())
 }
 
-pub(super) fn clear_push(step: &mut Step, device: DeviceId) -> Result<()> {
-    set_push(step, device, None)
-}
-
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
     flagged::forget_device(step, device)?;
     here::forget(step, |last| last.device == device)?;
-    stored_values::set(
-        step.tx(),
-        ValueKind::PushRegistration,
-        &device,
-        None::<&PushRegistration>,
-    )?;
+    set_push(step, device, None)?;
     step.change(move |state: &mut State| {
         state.used.remove(&device);
         state.rings.remove(&device);
-        state.push.remove(&device);
         state.pending_pushes.retain(|_, item| item.device != device);
     });
     Ok(())
@@ -524,10 +514,6 @@ pub fn list(view: &View, asked: &ListNotifications) -> Result<NotificationPage> 
         asked,
         asked.limit.unwrap_or(USUAL).clamp(1, MOST_ON_A_PAGE),
     )
-}
-
-pub fn read_flags(step: &mut Step, ids: &[String], upto_ms: Option<u64>) -> Result<()> {
-    flagged::read(step, ids, upto_ms)
 }
 
 fn page(view: &View, asked: &ListNotifications, limit: usize) -> Result<NotificationPage> {

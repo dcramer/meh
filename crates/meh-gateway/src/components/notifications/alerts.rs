@@ -240,23 +240,22 @@ fn collect_finished_alerts(
         .min();
     let batch_ready =
         earliest_ms.is_some_and(|since| now_ms.saturating_sub(since) >= BATCH_WINDOW_MS);
-    if !batch_ready || target == FinishedTarget::Wait {
+    if !batch_ready {
         return;
     }
     let threads: Vec<_> = with_status(FinishedStatus::EligibleForBatch)
         .map(|row| row.is.thread)
         .collect();
     match target {
-        FinishedTarget::Device(app) if is_open(app) => {
-            let text = finished_summary(index, &threads);
-            due.alerts
-                .push((app, build_thread_alert(Why::Finished, text, &threads)));
-            due.settled.extend(threads);
-        }
         FinishedTarget::Device(app) => {
-            let text = finished_summary(index, &threads);
-            due.pushes
-                .push((app, build_thread_alert(Why::Finished, text, &threads)));
+            let news =
+                build_thread_alert(Why::Finished, finished_summary(index, &threads), &threads);
+            if is_open(app) {
+                due.alerts.push((app, news));
+                due.settled.extend(threads);
+            } else {
+                due.pushes.push((app, news));
+            }
         }
         FinishedTarget::Suppressed => {
             due.settled.extend(threads);

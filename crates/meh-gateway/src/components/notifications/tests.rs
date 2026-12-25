@@ -40,15 +40,12 @@ fn read_at(id: &str, at_ms: u64) -> Row {
 
 fn having(rows: &[(&str, u64)]) -> Bench {
     let bench = Bench::new();
-    let mut core = bench.gateway.core();
-    core.save(While::ItsTheGateway, Keep::Soon, |step| {
+    does(&bench, |step| {
         for (id, at_ms) in rows {
             store::put(step.tx(), &read_at(id, *at_ms))?;
         }
         Ok(())
-    })
-    .unwrap();
-    drop(core);
+    });
     bench
 }
 
@@ -142,10 +139,7 @@ fn whats_older_than_a_month_goes_and_so_does_what_comes_after_the_newest() {
     let day_ms = 24 * HOUR_MS;
     let ago = |days| crate::now_ms() - days * day_ms;
     let bench = having(&[("old", ago(31)), ("new", ago(12))]);
-    let mut core = bench.gateway.core();
-    core.save(While::ItsTheGateway, Keep::Soon, drop_old)
-        .unwrap();
-    drop(core);
+    does(&bench, drop_old);
     assert_eq!(page_of(&bench, None), (vec!["new".into()], None));
 
     let bench = Bench::new();
@@ -158,9 +152,7 @@ fn whats_older_than_a_month_goes_and_so_does_what_comes_after_the_newest() {
         store::put(step.tx(), &unread(31))?;
         Ok(store::put(step.tx(), &unread(12))?)
     };
-    let mut core = bench.gateway.core();
-    core.save(While::ItsTheGateway, Keep::Soon, puts).unwrap();
-    drop(core);
+    does(&bench, puts);
     let again = bench.opened_again();
     let unread = || again.index().notifications.unread.len();
     assert_eq!(unread(), 2);
@@ -171,12 +163,7 @@ fn whats_older_than_a_month_goes_and_so_does_what_comes_after_the_newest() {
     assert_eq!(unread(), 1);
 
     let bench = having(&[("a", 1), ("b", 2), ("c", 3)]);
-    let mut core = bench.gateway.core();
-    core.save(While::ItsTheGateway, Keep::Soon, |step| {
-        Ok(store::drop_old(step.tx(), 0, 1)?)
-    })
-    .unwrap();
-    drop(core);
+    does(&bench, |step| Ok(store::drop_old(step.tx(), 0, 1)?));
     assert_eq!(page_of(&bench, None), (vec!["c".into()], None));
 }
 
@@ -342,15 +329,12 @@ fn acme() -> SkillOrigin {
 
 fn knowing_acme() -> Bench {
     let bench = Bench::new();
-    let mut core = bench.gateway.core();
-    let adds = |step: &mut Step| {
+    does(&bench, |step| {
         step.edit(|state| {
             state.skills.insert("acme/skills".into(), Skills::default());
             Ok(())
         })
-    };
-    core.save(While::ItsTheGateway, Keep::Soon, adds).unwrap();
-    drop(core);
+    });
     bench
 }
 

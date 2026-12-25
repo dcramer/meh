@@ -71,7 +71,7 @@ pub(super) fn rang_before(db: &Connection, thread: ThreadId, id: &str) -> Stored
     Ok(db.query_row(its, [thread.to_string(), id.to_owned()], |row| row.get(0))?)
 }
 
-fn last_about<T: DeserializeOwned>(db: &Connection, about: &str) -> Stored<Option<T>> {
+pub(super) fn last_about<T: DeserializeOwned>(db: &Connection, about: &str) -> Stored<Option<T>> {
     let sql = "SELECT row FROM notifications WHERE thread = ?1
                ORDER BY at_ms DESC, id DESC";
     let found = rows(db, sql, [about], 1)?;
@@ -80,14 +80,6 @@ fn last_about<T: DeserializeOwned>(db: &Connection, about: &str) -> Stored<Optio
 
 pub(super) fn last(db: &Connection, thread: ThreadId) -> Stored<Option<Row>> {
     last_about(db, &thread.to_string())
-}
-
-pub(super) fn last_logged(db: &Connection, about: &str) -> Stored<Option<Logged>> {
-    last_about(db, about)
-}
-
-pub(super) fn last_flagged(db: &Connection, about: &str) -> Stored<Option<Flagged>> {
-    last_about(db, about)
 }
 
 pub(super) fn one_flag(db: &Connection, id: &str) -> Stored<Option<Flagged>> {
