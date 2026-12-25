@@ -5,12 +5,13 @@ use meh_link::api::{
     views::{Inside, LookAtPanel, Looked, Panels, Saw},
 };
 use meh_proto::{
+    event::FileChange,
     extension::{InstalledExtension, Package},
     folder::{Entry, File, Found, Look},
     formatting,
     ui::{Around, Button, Glance, Icon, Row, Search, Step, Tab, View},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -34,13 +35,6 @@ const OVER_TIME: &str = "sentry";
 const SLOW: &str = "own:slow-requests";
 const OPENS_ONE: &str = "Commit what's left, then open a pull request with meh's pr_open tool.";
 
-#[derive(Deserialize)]
-struct Changed {
-    path: String,
-    added: u32,
-    removed: u32,
-}
-
 pub fn adds(index: &mut Index) {
     for (id, name, icon, opens) in THERE {
         let opens = (!opens.is_empty()).then_some(opens);
@@ -63,7 +57,7 @@ pub fn adds(index: &mut Index) {
     follows(index);
 }
 
-fn keeps(index: &mut Index, id: &str, manifest: &Value) {
+pub(super) fn keeps(index: &mut Index, id: &str, manifest: &Value) {
     let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
     index.state.extensions.insert(id.to_owned(), kept);
 }
@@ -96,14 +90,14 @@ fn found<T: DeserializeOwned>(log: &ThreadLog, look: &Look) -> Option<T> {
     }
 }
 
-fn changes(log: &ThreadLog) -> Vec<Changed> {
+fn changes(log: &ThreadLog) -> Vec<FileChange> {
     found(log, &Look::Changes).unwrap_or_default()
 }
 
 pub fn panels(index: &Index, log: &ThreadLog) -> Panels {
     let changes = changes(log);
     let count = changes.len() as u32;
-    let sum = |of: fn(&Changed) -> u32| changes.iter().map(of).sum::<u32>();
+    let sum = |of: fn(&FileChange) -> u32| changes.iter().map(of).sum::<u32>();
     let glance = Glance {
         more: formatting::count(u64::from(count), "file"),
         counts: Some((sum(|its| its.added), sum(|its| its.removed))),
@@ -222,7 +216,7 @@ fn trail(project: &str, path: &str) -> Vec<Step> {
     std::iter::once(step(project, "")).chain(folders).collect()
 }
 
-fn row_of(path: &str, folder: bool, changes: &[Changed]) -> Row {
+fn row_of(path: &str, folder: bool, changes: &[FileChange]) -> Row {
     let its = changes.iter().find(|its| its.path == path);
     let counts = its.map(|its| (its.added, its.removed));
     let counts = counts.filter(|counts| *counts != (0, 0));

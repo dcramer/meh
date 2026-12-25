@@ -41,14 +41,14 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
             Scenario::Error => assert!(matches!(first, Told::Refused(_))),
             Scenario::Empty => {
                 let Told::News(News::All { index }) = first else {
-                    panic!("expected initial index for {scenario}");
+                    panic!("expected initial index for {scenario:?}");
                 };
                 assert!(index.threads.is_empty());
                 assert_eq!(index.state.real_projects().count(), 0);
             }
             Scenario::Crowd => {
                 let Told::News(News::All { index }) = first else {
-                    panic!("expected initial index for {scenario}");
+                    panic!("expected initial index for {scenario:?}");
                 };
                 assert!(index.state.real_projects().count() > 100);
             }
@@ -59,7 +59,7 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
             | Scenario::Parts
             | Scenario::Permissions => {
                 let Told::News(News::All { index }) = first else {
-                    panic!("expected initial index for {scenario}");
+                    panic!("expected initial index for {scenario:?}");
                 };
                 assert!(index.threads.len() >= 6);
                 assert!(!index.state.devices.is_empty());
@@ -479,7 +479,7 @@ async fn every_part_opens_from_one_list_and_only_in_its_scenario() {
         let link = Mock::new(scenario, Pacing::Instant).link(Handle::current());
         let mut following = link.follow();
         let Told::News(News::All { index }) = soon(following.news.recv()).await.unwrap() else {
-            panic!("expected initial index for {scenario}");
+            panic!("expected initial index for {scenario:?}");
         };
         let thread = *index.threads.keys().next().unwrap();
         let its = |at: Option<Value>| LookAtPanel {

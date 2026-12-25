@@ -104,22 +104,8 @@ impl Scenario {
     }
 }
 
-impl std::fmt::Display for Scenario {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub struct UnknownScenario;
-
-impl std::fmt::Display for UnknownScenario {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("unknown mock scenario")
-    }
-}
-
-impl std::error::Error for UnknownScenario {}
 
 impl FromStr for Scenario {
     type Err = UnknownScenario;
@@ -133,10 +119,9 @@ impl FromStr for Scenario {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pacing {
     Instant,
-    #[default]
     Interactive,
 }
 
@@ -278,34 +263,32 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             },
         );
         let limit = harness.main_limit();
-        if !limit.is_empty() {
-            index.quotas.insert(
-                id,
-                vec![
-                    Reading {
-                        limit: limit.into(),
-                        name: None,
-                        window: "5-hour".into(),
-                        used_percent: if at == 0 { 34.0 } else { 91.0 },
-                        resets_at_ms: Some(now + 2 * HOUR),
-                        as_of_ms: now.saturating_sub(3 * MINUTE),
-                    },
-                    Reading {
-                        limit: limit.into(),
-                        name: None,
-                        window: "week".into(),
-                        used_percent: if at == 0 { 52.0 } else { 27.0 },
-                        resets_at_ms: Some(now + 3 * DAY),
-                        as_of_ms: now.saturating_sub(3 * MINUTE),
-                    },
-                ],
-            );
-        }
-        profiles.push((id, harness, default_choice));
+        index.quotas.insert(
+            id,
+            vec![
+                Reading {
+                    limit: limit.into(),
+                    name: None,
+                    window: "5-hour".into(),
+                    used_percent: if at == 0 { 34.0 } else { 91.0 },
+                    resets_at_ms: Some(now + 2 * HOUR),
+                    as_of_ms: now.saturating_sub(3 * MINUTE),
+                },
+                Reading {
+                    limit: limit.into(),
+                    name: None,
+                    window: "week".into(),
+                    used_percent: if at == 0 { 52.0 } else { 27.0 },
+                    resets_at_ms: Some(now + 3 * DAY),
+                    as_of_ms: now.saturating_sub(3 * MINUTE),
+                },
+            ],
+        );
+        profiles.push((id, default_choice));
     }
 
     if scenario == Scenario::Empty {
-        let profile_ids: BTreeSet<_> = profiles.iter().map(|(id, _, _)| *id).collect();
+        let profile_ids: BTreeSet<_> = profiles.iter().map(|(id, _)| *id).collect();
         index.workers.insert(
             gateway_id,
             worker_info(true, "macos", &profile_ids, &BTreeSet::new(), now),
@@ -438,8 +421,8 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
 
     index.state.settle(now);
 
-    let (primary_profile, _, primary_choice) = profiles[0].clone();
-    let (second_profile, _, second_choice) = profiles[1].clone();
+    let (primary_profile, primary_choice) = profiles[0].clone();
+    let (second_profile, second_choice) = profiles[1].clone();
 
     let mut threads = HashMap::new();
     let mut history = vec![];
@@ -798,24 +781,22 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         now.saturating_sub(2 * HOUR + 33 * MINUTE),
         EventKind::Pinned { pinned: true },
     );
-    if let Ok(pr_id) = PrId::new("acme/api", 482) {
-        index.prs.insert(
-            pr_id,
-            PrCard {
-                number: 482,
-                url: pr_url,
-                title: "Coalesce concurrent OAuth token refreshes".into(),
-                state: PrState::Open,
-                status: Some(PrStatus::Ready),
-                size: Some(PrSize {
-                    files: 2,
-                    added: 112,
-                    removed: 19,
-                }),
-                trouble: None,
-            },
-        );
-    }
+    index.prs.insert(
+        PrId::new("acme/api", 482).expect("a pull request"),
+        PrCard {
+            number: 482,
+            url: pr_url,
+            title: "Coalesce concurrent OAuth token refreshes".into(),
+            state: PrState::Open,
+            status: Some(PrStatus::Ready),
+            size: Some(PrSize {
+                files: 2,
+                added: 112,
+                removed: 19,
+            }),
+            trouble: None,
+        },
+    );
     index.threads.insert(pr_thread, pr_log.listed());
     history.push(Notification {
         id: format!("notif-{pr_thread}"),

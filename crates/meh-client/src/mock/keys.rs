@@ -1,3 +1,4 @@
+use super::views::keeps;
 use meh_link::{
     api::{
         Index,
@@ -8,7 +9,6 @@ use meh_link::{
     shared::Profile,
 };
 use meh_proto::{
-    extension::{InstalledExtension, Package},
     id::{DeviceId, KeyId, ProfileId},
     profile::{Account, Harness, Model},
 };
@@ -55,9 +55,8 @@ fn pretend() -> Pretend {
 
 pub(super) fn provider(index: &mut Index) {
     for (id, its) in pretend().extensions {
-        let manifest = json!({"name": id, "extensions": {"tools.meh": its}}).to_string();
-        let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
-        index.state.extensions.insert(id, kept);
+        let manifest = json!({"name": id, "extensions": {"tools.meh": its}});
+        keeps(index, &id, &manifest);
     }
     let drawing = (PROVIDER.to_owned(), sum_of(DRAWING));
     index.drawings.extend([drawing]);

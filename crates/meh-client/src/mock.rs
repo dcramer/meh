@@ -80,14 +80,14 @@ use meh_link::{
     habitat::HabitatKind,
     pairing::{Bytes, DeviceKind},
     search::{By, Hit, Results, Words},
-    shared::Project,
+    shared::{Project, repository_name, setting::Setting},
     system_load::LoadReport,
     thread_search::{titles, with_those_above},
 };
 use meh_proto::{
     artifact::Artifact,
     compact_events::{Turn, outline},
-    content::{Block, texts},
+    content::{Block, words},
     event::{Archived, Event, EventKind, TurnEnd, Usage},
     excerpt, goal,
     id::{BlobId, DeviceId, MessageId, ThreadId},
@@ -224,6 +224,17 @@ impl World {
         }
     }
 
+    fn removes_unread(&mut self, ids: &[String]) {
+        let unread = &mut self.index.notifications.unread;
+        let removed = unread.extract_if(.., |_, notif| ids.contains(&notif.id));
+        for (thread, _) in removed.collect::<Vec<_>>() {
+            self.broadcast(Told::News(News::Notified {
+                thread,
+                notification: None,
+            }));
+        }
+    }
+
     fn says_todos(&mut self) {
         let todos = self.index.todos.clone();
         self.broadcast(Told::News(News::Todos { todos }));
@@ -260,7 +271,6 @@ impl World {
 pub struct Mock(Arc<Inner>);
 
 struct Inner {
-    kind: DeviceKind,
     paired: Paired,
     pacing: Pacing,
     ticks: AtomicU64,
@@ -277,7 +287,6 @@ impl Mock {
         let seed = fixtures::build(scenario, kind);
         let paired = seed.paired.clone();
         Self(Arc::new(Inner {
-            kind,
             paired,
             pacing,
             ticks: AtomicU64::new(1),
@@ -331,13 +340,6 @@ impl Mock {
         world.broadcast(Told::News(News::All { index }));
     }
 
-    pub fn refuse(&self, why: impl Into<String>) {
-        let why = why.into();
-        let mut world = self.lock();
-        world.refused = Some(why.clone());
-        world.broadcast(Told::Refused(why));
-    }
-
     pub fn push_alert(&self, thread: ThreadId, why: Why, text: impl Into<String>) {
         let text = text.into();
         let mut world = self.lock();
@@ -377,26 +379,6 @@ impl Mock {
         }));
     }
 
-    pub fn reset(&self, scenario: Scenario) {
-        let seed = fixtures::build(scenario, self.0.kind);
-        let mut world = self.lock();
-        world.scenario = scenario;
-        world.index = seed.index;
-        world.threads = seed.threads;
-        world.usage = seed.usage;
-        world.loads = seed.loads;
-        world.history = seed.history;
-        world.updates = seed.updates;
-        world.flags = seed.flags;
-        world.permissions = seed.permissions;
-        world.offline = seed.initial_offline;
-        world.refused = seed.initial_refused;
-        world.is_suspended = seed.is_suspended;
-        world.clock_ms = seed.now_ms;
-        let first = world.says_first();
-        world.broadcast(first);
-    }
-
     pub(crate) fn next_tick(&self) -> u64 {
         self.0.ticks.fetch_add(1, Ordering::Relaxed)
     }
@@ -416,7 +398,7 @@ impl Mock {
     }
 
     fn says(&self, thread: ThreadId, content: Vec<Block>, id: Option<MessageId>) {
-        let text = plain_text(&content);
+        let text = words(&content);
         let message = EventKind::UserMessage {
             id: id.unwrap_or_else(|| MessageId::made_at(self.now())),
             content,
@@ -664,47 +646,21 @@ impl Mock {
             ReadNotifications::NAME => {
                 let asked: ReadNotifications = parse(body)?;
                 let at_ms = self.advance_clock(&mut world);
-                let mut changed = vec![];
                 for notif in &mut world.history {
                     if asked.ids.contains(&notif.id) {
                         notif.read_ms = Some(at_ms);
                     }
                 }
-                world.index.notifications.unread.retain(|thread, notif| {
-                    let remove = asked.ids.contains(&notif.id);
-                    if remove {
-                        changed.push(*thread);
-                    }
-                    !remove
-                });
                 world.reads_flags(&asked.ids, at_ms);
-                for thread in changed {
-                    world.broadcast(Told::News(News::Notified {
-                        thread,
-                        notification: None,
-                    }));
-                }
+                world.removes_unread(&asked.ids);
                 reply(&())
             }
             ClearNotifications::NAME => {
                 let asked: ClearNotifications = parse(body)?;
                 let at_ms = self.advance_clock(&mut world);
                 world.index.notifications.cleared_ms = at_ms;
-                let mut changed = vec![];
                 world.history.retain(|notif| !asked.ids.contains(&notif.id));
-                world.index.notifications.unread.retain(|thread, notif| {
-                    let remove = asked.ids.contains(&notif.id);
-                    if remove {
-                        changed.push(*thread);
-                    }
-                    !remove
-                });
-                for thread in changed {
-                    world.broadcast(Told::News(News::Notified {
-                        thread,
-                        notification: None,
-                    }));
-                }
+                world.removes_unread(&asked.ids);
                 world.broadcast(Told::News(News::NotificationsCleared { at_ms }));
                 reply(&())
             }
@@ -774,71 +730,28 @@ impl Mock {
                 world.says_settings();
                 reply(&())
             }
-            TurnScope::NAME => {
-                let asked: TurnScope = parse(body)?;
-                let at_ms = self.advance_clock(&mut world);
-                let _ = world.index.state.show(&asked, at_ms);
-                world.says_settings();
-                reply(&())
-            }
-            TurnKeysAgent::NAME => {
-                let asked: TurnKeysAgent = parse(body)?;
-                let at_ms = self.advance_clock(&mut world);
-                let _ = world.index.state.show(&asked, at_ms);
-                world.says_settings();
-                reply(&())
-            }
-            TurnKeysModels::NAME => {
-                let asked: TurnKeysModels = parse(body)?;
-                let at_ms = self.advance_clock(&mut world);
-                let _ = world.index.state.show(&asked, at_ms);
-                world.says_settings();
-                reply(&())
-            }
-            SetWord::NAME => {
-                let asked: SetWord = parse(body)?;
-                let at_ms = self.advance_clock(&mut world);
-                let _ = world.index.state.show(&asked, at_ms);
-                world.says_settings();
-                reply(&())
-            }
-            SetHeardAs::NAME => {
-                let asked: SetHeardAs = parse(body)?;
-                let at_ms = self.advance_clock(&mut world);
-                let _ = world.index.state.show(&asked, at_ms);
-                world.says_settings();
-                reply(&())
-            }
-            PinPage::NAME => {
-                let asked: PinPage = parse(body)?;
-                let at_ms = self.advance_clock(&mut world);
-                let _ = world.index.state.show(&asked, at_ms);
-                world.says_settings();
-                reply(&())
-            }
+            TurnScope::NAME => self.changes_setting::<TurnScope>(&mut world, body),
+            TurnKeysAgent::NAME => self.changes_setting::<TurnKeysAgent>(&mut world, body),
+            TurnKeysModels::NAME => self.changes_setting::<TurnKeysModels>(&mut world, body),
+            SetWord::NAME => self.changes_setting::<SetWord>(&mut world, body),
+            SetHeardAs::NAME => self.changes_setting::<SetHeardAs>(&mut world, body),
+            PinPage::NAME => self.changes_setting::<PinPage>(&mut world, body),
             AddProject::NAME => {
                 let asked: AddProject = parse(body)?;
-                let name = match &asked.from {
-                    AddProjectFrom::Folder { path, .. } => path
-                        .rsplit(['/', '\\'])
-                        .find(|part| !part.is_empty())
-                        .unwrap_or("project")
-                        .to_owned(),
-                    AddProjectFrom::Remote { remote } => remote
-                        .rsplit(['/', ':'])
-                        .next()
-                        .unwrap_or("project")
-                        .trim_end_matches(".git")
-                        .to_owned(),
-                };
-                let remote = match &asked.from {
-                    AddProjectFrom::Remote { remote } => Some(remote.clone()),
-                    AddProjectFrom::Folder { .. } => None,
+                let (name, remote) = match &asked.from {
+                    AddProjectFrom::Folder { path, .. } => {
+                        let mut parts = path.rsplit(['/', '\\']);
+                        let name = parts.find(|part| !part.is_empty());
+                        (name.unwrap_or("project"), None)
+                    }
+                    AddProjectFrom::Remote { remote } => {
+                        (repository_name(remote), Some(remote.clone()))
+                    }
                 };
                 world.index.state.projects.insert(
                     asked.project,
                     Project {
-                        name,
+                        name: name.to_owned(),
                         remote,
                         ..Project::default()
                     },
@@ -1102,12 +1015,6 @@ impl Mock {
                 agent::respond_to_answer(self.clone(), thread, got_it);
                 reply(&())
             }
-            InterruptThread::NAME => {
-                let messages = waiting(&self.lock().log(thread)?.events);
-                let answers = vec![];
-                self.append_event(thread, EventKind::Delivered { messages, answers });
-                reply(&())
-            }
             StopThread::NAME => {
                 self.append_event(
                     thread,
@@ -1156,6 +1063,7 @@ impl Mock {
             | CancelWait::NAME
             | DontResume::NAME
             | EditMessage::NAME
+            | InterruptThread::NAME
             | BeginEdit::NAME
             | LeaveEdit::NAME
             | SendPaused::NAME
@@ -1255,7 +1163,7 @@ impl Mock {
             summary,
             blobs: HashMap::new(),
         };
-        let prompt = plain_text(&start.content);
+        let prompt = words(&start.content);
         let message_id = start.message.unwrap_or_else(|| MessageId::made_at(at_ms));
         log.push(
             at_ms + 1,
@@ -1290,17 +1198,26 @@ impl Mock {
         })
     }
 
+    fn changes_setting<S: Setting + DeserializeOwned>(
+        &self,
+        world: &mut World,
+        body: Value,
+    ) -> Result<Value, ClientError> {
+        let asked: S = parse(body)?;
+        let at_ms = self.advance_clock(world);
+        let _ = world.index.state.show(&asked, at_ms);
+        world.says_settings();
+        reply(&())
+    }
+
     fn turn_page(log: &ThreadLog, before: Option<u64>, limit: usize) -> TurnPage {
-        let all = turns_of(&log.events);
-        let eligible: Vec<_> = match before {
-            Some(seq) => all.into_iter().filter(|turn| turn.last < seq).collect(),
-            None => all,
-        };
+        let all = turns_of(&log.events).into_iter();
+        let eligible: Vec<_> = all
+            .filter(|turn| before.is_none_or(|seq| turn.last < seq))
+            .collect();
         let keep = eligible.len().saturating_sub(limit.max(1));
         let turns: Vec<_> = eligible.into_iter().skip(keep).collect();
-        let older = (keep > 0)
-            .then(|| turns.first().map(|turn| turn.first))
-            .flatten();
+        let older = turns.first().filter(|_| keep > 0).map(|turn| turn.first);
         TurnPage {
             summary: log.summary.clone(),
             turns,
@@ -1384,27 +1301,20 @@ impl Fake for Mock {
         if Self::check_online(&world).is_err() || asks.any(|it| it.is_out_of_reach(thread)) {
             let _ = tx.send(ThreadNews::Offline);
         } else if let Some(log) = world.threads.get(&thread) {
-            match since {
-                Since::Start => {
-                    for event in &log.events {
-                        let _ = tx.send(ThreadNews::Event {
-                            event: event.clone().brief(),
-                        });
-                    }
-                }
-                Since::Newest { after, .. } => {
-                    if after == 0 {
-                        let page = Self::turn_page(log, None, crate::thread_cache::TURNS_AT_FIRST);
-                        let _ = tx.send(ThreadNews::Turns {
-                            page: Box::new(page),
-                        });
-                    } else {
-                        for event in log.events.iter().filter(|e| e.seq > after) {
-                            let _ = tx.send(ThreadNews::Event {
-                                event: event.clone().brief(),
-                            });
-                        }
-                    }
+            if matches!(since, Since::Newest { after: 0, .. }) {
+                let page = Self::turn_page(log, None, crate::thread_cache::TURNS_AT_FIRST);
+                let _ = tx.send(ThreadNews::Turns {
+                    page: Box::new(page),
+                });
+            } else {
+                let after = match since {
+                    Since::Start => 0,
+                    Since::Newest { after, .. } => after,
+                };
+                for event in log.events.iter().filter(|e| e.seq > after) {
+                    let _ = tx.send(ThreadNews::Event {
+                        event: event.clone().brief(),
+                    });
                 }
             }
             let _ = tx.send(ThreadNews::CaughtUp);
@@ -1439,8 +1349,8 @@ impl Fake for Mock {
             }
             for event in &log.events {
                 let (by, text) = match &event.kind {
-                    EventKind::UserMessage { content, .. } => (By::You, plain_text(content)),
-                    EventKind::AgentMessage { content, .. } => (By::Agent, plain_text(content)),
+                    EventKind::UserMessage { content, .. } => (By::You, words(content)),
+                    EventKind::AgentMessage { content, .. } => (By::Agent, words(content)),
                     EventKind::Asked { question, .. } => (By::Agent, question.clone()),
                     _ => continue,
                 };
@@ -1495,21 +1405,6 @@ fn no_thread() -> ClientError {
     }
 }
 
-fn waiting(events: &[Event]) -> Vec<MessageId> {
-    let mut waiting = vec![];
-    for event in events {
-        match &event.kind {
-            EventKind::UserMessage {
-                id, queued: true, ..
-            } => waiting.push(*id),
-            EventKind::Delivered { messages, .. } => waiting.retain(|id| !messages.contains(id)),
-            EventKind::MessageRemoved { id } => waiting.retain(|it| it != id),
-            _ => {}
-        }
-    }
-    waiting
-}
-
 fn turns_of(events: &[Event]) -> Vec<Turn> {
     let mut turns: Vec<Turn> = vec![];
     let mut current: Vec<Event> = vec![];
@@ -1518,7 +1413,7 @@ fn turns_of(events: &[Event]) -> Vec<Turn> {
             && current
                 .iter()
                 .any(|seen| matches!(seen.kind, EventKind::UserMessage { .. }));
-        if starts_turn && !current.is_empty() {
+        if starts_turn {
             turns.push(make_turn(std::mem::take(&mut current)));
         }
         current.push(event.clone());
@@ -1538,10 +1433,6 @@ fn make_turn(events: Vec<Event>) -> Turn {
         events: outline(events),
         checked_out: None,
     }
-}
-
-fn plain_text(blocks: &[Block]) -> String {
-    texts(blocks).collect::<Vec<_>>().join("\n")
 }
 
 fn find_ranges(haystack: &str, needle: &str) -> Vec<std::ops::Range<usize>> {

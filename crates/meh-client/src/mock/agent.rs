@@ -17,7 +17,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
     let pacing = mock.pacing();
     let lower = prompt.to_ascii_lowercase();
     tokio::spawn(async move {
-        pause(pacing, STEP_PAUSE).await;
+        pause(pacing).await;
         mock.append_event(thread, EventKind::TurnStarted);
 
         if lower.contains("fail") {
@@ -38,7 +38,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                     mcp: None,
                 }),
             );
-            pause(pacing, STEP_PAUSE).await;
+            pause(pacing).await;
             mock.append_event(
                 thread,
                 EventKind::Step(Step {
@@ -68,11 +68,10 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
             return;
         }
 
-        let read_id = format!("step-{}", mock.next_tick());
         mock.append_event(
             thread,
             EventKind::Step(Step {
-                id: read_id.clone(),
+                id: format!("step-{}", mock.next_tick()),
                 kind: StepKind::Read,
                 subject: "src/lib.rs".into(),
                 status: StepStatus::Done,
@@ -85,7 +84,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                 mcp: None,
             }),
         );
-        pause(pacing, STEP_PAUSE).await;
+        pause(pacing).await;
 
         if lower.contains("quick") {
             let id = MessageId::made_at(mock.now());
@@ -147,27 +146,25 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                     mcp: None,
                 }),
             );
-            pause(pacing, STEP_PAUSE).await;
+            pause(pacing).await;
             let number = 483 + (mock.next_tick() % 50);
             let url = format!("https://github.com/acme/calc/pull/{number}");
-            if let Ok(pr_id) = PrId::new("acme/calc", number) {
-                mock.set_pr(
-                    pr_id,
-                    PrCard {
-                        number,
-                        url: url.clone(),
-                        title: "Apply requested changes".into(),
-                        state: PrState::Open,
-                        status: Some(PrStatus::Ready),
-                        size: Some(PrSize {
-                            files: 1,
-                            added: 24,
-                            removed: 6,
-                        }),
-                        trouble: None,
-                    },
-                );
-            }
+            mock.set_pr(
+                PrId::new("acme/calc", number).expect("a pull request"),
+                PrCard {
+                    number,
+                    url: url.clone(),
+                    title: "Apply requested changes".into(),
+                    state: PrState::Open,
+                    status: Some(PrStatus::Ready),
+                    size: Some(PrSize {
+                        files: 1,
+                        added: 24,
+                        removed: 6,
+                    }),
+                    trouble: None,
+                },
+            );
             mock.append_event(
                 thread,
                 EventKind::PrChanged {
@@ -225,7 +222,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
 pub fn respond_to_answer(mock: Mock, thread: ThreadId, got_it: String) {
     let pacing = mock.pacing();
     tokio::spawn(async move {
-        pause(pacing, STEP_PAUSE).await;
+        pause(pacing).await;
         let step_id = format!("step-{}", mock.next_tick());
         mock.append_event(
             thread,
@@ -247,7 +244,7 @@ pub fn respond_to_answer(mock: Mock, thread: ThreadId, got_it: String) {
                 mcp: None,
             }),
         );
-        pause(pacing, STEP_PAUSE).await;
+        pause(pacing).await;
         let id = MessageId::made_at(mock.now());
         mock.append_event(
             thread,
@@ -266,9 +263,9 @@ pub fn respond_to_answer(mock: Mock, thread: ThreadId, got_it: String) {
     });
 }
 
-async fn pause(pacing: Pacing, duration: Duration) {
+async fn pause(pacing: Pacing) {
     if pacing == Pacing::Interactive {
-        tokio::time::sleep(duration).await;
+        tokio::time::sleep(STEP_PAUSE).await;
     }
 }
 
