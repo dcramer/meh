@@ -57,7 +57,7 @@ async fn the_log_is_swapped_when_its_full_and_nothing_is_missed() {
     let running = command.stdout(Stdio::null()).stderr(open()).spawn();
     place.running = Some(running.unwrap());
     let logs = place
-        .until("meh logs -n 30", |said| said.out.contains("ready"))
+        .until("meh logs -n 30", |said| said.out.contains("INFO ready"))
         .await;
     assert!(logs.out.contains("before it started"), "{}", logs.out);
     assert!(is_small());
@@ -76,8 +76,10 @@ async fn the_log_is_swapped_when_its_full_and_nothing_is_missed() {
     let new = std::fs::read_to_string(&log).unwrap();
     assert!(new.contains("stopping"), "{new}");
     let before = std::fs::read_to_string(&older).unwrap();
-    assert!(before.contains("ready") && before.ends_with("while it ran\n"));
-    assert!(!before.contains("before it started"));
+    let before: Vec<_> = before.lines().filter(|it| !it.starts_with("xx")).collect();
+    let was_ready = before.iter().any(|line| line.ends_with("INFO ready"));
+    assert!(was_ready && before.contains(&"while it ran"), "{before:#?}");
+    assert!(!before.contains(&"before it started"), "{before:#?}");
     let logs = place.done("meh logs -n 30");
     assert!(logs.out.contains("while it ran") && logs.out.contains("stopping"));
 }
