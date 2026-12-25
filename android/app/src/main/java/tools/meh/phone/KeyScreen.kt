@@ -140,7 +140,7 @@ internal fun ColumnScope.ModelsPage(gateway: Gateway, key: String, name: String,
         unfolded = if (what in unfolded) unfolded - what else unfolded + what
     }
 
-    Row(Modifier.fillMaxWidth().height(Size.bar), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(Size.bar.grown), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(80.dp))
         Text(
             "Models in $name", Modifier.weight(1f).semantics { heading() }, style = Type.barTitle, color = look.text,

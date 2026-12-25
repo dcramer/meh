@@ -96,7 +96,7 @@ fun SettingsBar(
         val inset = margin - (Size.row - Size.iconAlone) / 2
         val start = if (back != null || showSidebar != null) inset else margin
         Row(
-            Modifier.fillMaxWidth().height(Size.bar).padding(start = start, end = inset),
+            Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = start, end = inset),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (back != null) IconButton("chevron-left", "Back", action = back)

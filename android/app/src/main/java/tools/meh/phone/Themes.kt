@@ -86,7 +86,7 @@ private fun ThemeChoice(theme: Theme, chosen: Boolean, choose: () -> Unit) {
     val look = LocalLook.current
     val ground = if (chosen) look.raise3 else look.pop
     Row(
-        Modifier.fillMaxWidth().height(Size.bar).press(action = choose)
+        Modifier.fillMaxWidth().height(Size.bar.grown).press(action = choose)
             .background(ground, RoundedCornerShape(Rounded.control))
             .padding(horizontal = 8.dp).semantics { selected = chosen },
         horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -292,7 +292,7 @@ fun AddProfileSheet(
             else ModelsPage(gateway, profile.str("key"), profile.str("name")) { signIn.added = profile.str("id") }
             return@Sheet
         }
-        Row(Modifier.fillMaxWidth().height(Size.bar), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(Size.bar.grown), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(80.dp).height(Size.row).press {
                 if (cancel) dismiss() else signIn.back()
             }, Alignment.Center) {

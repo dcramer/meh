@@ -26,7 +26,7 @@ private val between = 11.dp
 private val besideRow = 12.dp
 
 @Composable
-fun choiceRowHeight() = 46.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+fun choiceRowHeight() = 46.dp.grown
 
 @Composable
 fun ChoiceMarkView(mark: JSONObject?, size: Dp = 18.dp, color: Color = LocalLook.current.quiet) {
@@ -59,18 +59,21 @@ private fun ChoiceButton(
     ground: Color = Color.Transparent,
     enabled: Boolean = true,
     isChosen: Boolean? = null,
+    wraps: Boolean = false,
     action: () -> Unit,
     content: @Composable RowScope.() -> Unit
 ) {
+    val row = choiceRowHeight()
+    val height = if (wraps) Modifier.heightIn(min = row) else Modifier.height(row)
     Box(
-        Modifier.fillMaxWidth().height(choiceRowHeight()).press(enabled, action).semantics {
+        Modifier.fillMaxWidth().then(height).press(enabled, action).semantics {
             contentDescription = said
             if (isChosen != null) selected = isChosen
         }.background(ground, RoundedCornerShape(Rounded.card)),
         contentAlignment = Alignment.Center
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = inset).clearAndSetSemantics {},
+            Modifier.fillMaxWidth().padding(horizontal = inset, vertical = if (wraps) 3.dp else 0.dp).clearAndSetSemantics {},
             horizontalArrangement = Arrangement.spacedBy(between),
             verticalAlignment = Alignment.CenterVertically,
             content = content
@@ -80,7 +83,7 @@ private fun ChoiceButton(
 
 @Composable
 fun ChoiceRow(
-    choice: JSONObject, ground: Color, inset: Dp = besideRow, keepsMark: Boolean = false, action: () -> Unit
+    choice: JSONObject, ground: Color, inset: Dp = besideRow, inThread: Boolean = false, action: () -> Unit
 ) {
     val look = LocalLook.current
     val name = choice.str("name")
@@ -89,25 +92,28 @@ fun ChoiceRow(
     val isRefused = choice.bool("is_refused")
     ChoiceButton(
         listOf(name, says).filter { it.isNotEmpty() }.joinToString(), inset,
-        if (isChosen) ground else Color.Transparent, !isRefused, isChosen, action
+        if (isChosen) ground else Color.Transparent, !isRefused, isChosen, inThread, action
     ) {
         val mark = if (isChosen) look.text else look.quiet
         val its = choice.obj("mark")
-        if (its != null && (keepsMark || its.has("of") || !its.isNull("icon"))) {
+        if (its != null && (inThread || its.has("of") || !its.isNull("icon"))) {
             ChoiceMarkView(its, color = if (isRefused) mark.copy(alpha = 0.6f) else mark)
         }
-        NameAndMore(name, says, if (isRefused) look.quiet else look.text, Modifier.weight(1f))
+        NameAndMore(name, says, if (isRefused) look.quiet else look.text, Modifier.weight(1f), wraps = inThread)
         if (isChosen) Icon("check", 14.dp)
     }
 }
 
 @Composable
-private fun NameAndMore(name: String, says: String, color: Color, modifier: Modifier, isBelow: Boolean = false) {
+private fun NameAndMore(
+    name: String, says: String, color: Color, modifier: Modifier, isBelow: Boolean = false, wraps: Boolean = false
+) {
+    val most = if (wraps) 3 else 1
     val quiet = LocalLook.current.quiet
     Layout({
-        Text(name, style = Type.threadTitle, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(name, style = Type.threadTitle, color = color, maxLines = most, overflow = TextOverflow.Ellipsis)
         Text(says, style = Type.reading, color = quiet, maxLines = 1)
-        Text(says, style = Type.note, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(says, style = Type.note, color = quiet, maxLines = most, overflow = TextOverflow.Ellipsis)
     }, modifier) { (title, beside, below), space ->
         val width = space.maxWidth
         val wide = title.maxIntrinsicWidth(Constraints.Infinity) + beside.maxIntrinsicWidth(Constraints.Infinity)
@@ -143,9 +149,9 @@ fun CardLine(
     name: String, says: String = "", opens: Boolean = false, isBelow: Boolean = false, enabled: Boolean = true,
     mark: @Composable () -> Unit, action: () -> Unit
 ) {
-    ChoiceButton(listOf(name, says).filter { it.isNotEmpty() }.joinToString(), besideRow, enabled = enabled, action = action) {
+    ChoiceButton(listOf(name, says).filter { it.isNotEmpty() }.joinToString(), besideRow, enabled = enabled, wraps = true, action = action) {
         mark()
-        NameAndMore(name, says, LocalLook.current.text, Modifier.weight(1f), isBelow)
+        NameAndMore(name, says, LocalLook.current.text, Modifier.weight(1f), isBelow, wraps = true)
         if (opens) Icon("chevron-right", 14.dp)
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -144,16 +145,18 @@ fun Shell(gateway: Gateway) {
         }
         BackHandler(phone && !trail.atThreads) { trail.atThreads = true }
         BackHandler(trail.hasPageBehind && !(phone && trail.atThreads)) { trail.backToPage() }
+        val menu = remember { FocusRequester() }
+        val hasMenu = choosing.isOpen && !choosing.showsAll || card.isOpen && !card.showsAll
         CompositionLocalProvider(LocalCovered provides covered, LocalTalkSize provides talkSize) {
-            val isBehind = if (choosing.isOpen && !choosing.showsAll || card.isOpen && !card.showsAll) Modifier.clearAndSetSemantics {} else Modifier
+            val isBehind = if (hasMenu) Modifier.leadsTo(menu).clearAndSetSemantics {} else Modifier
             Box(isBehind.fillMaxSize()) {
                 if (phone) Drawer(gateway, choosing, card, acts, trail, kept)
                 else Columns(gateway, choosing, card, acts, trail, kept, three)
             }
         }
         CompositionLocalProvider(LocalTalkSize provides talkSize) {
-            ChoiceMenu(gateway, choosing)
-            ThreadCardOver(gateway, card, acts) { trail.go(Place.Settings(it)) }
+            ChoiceMenu(gateway, choosing, menu)
+            ThreadCardOver(gateway, card, acts, menu) { trail.go(Place.Settings(it)) }
         }
         Asking(gateway, acts)
     }

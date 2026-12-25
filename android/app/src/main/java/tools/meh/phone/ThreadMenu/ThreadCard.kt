@@ -14,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -116,7 +118,9 @@ class ThreadCard {
 }
 
 @Composable
-fun ThreadCardOver(gateway: Gateway, card: ThreadCard, acts: Acts, openSettings: (String) -> Unit) {
+fun ThreadCardOver(
+    gateway: Gateway, card: ThreadCard, acts: Acts, focus: FocusRequester, openSettings: (String) -> Unit
+) {
     val look = LocalLook.current
     val still = LocalStill.current
     val moves = tween<Float>(if (still) 0 else Motion.usual, easing = Motion.curve)
@@ -128,6 +132,7 @@ fun ThreadCardOver(gateway: Gateway, card: ThreadCard, acts: Acts, openSettings:
     val isGone = card.isOpen && !card.hasPage(gateway)
     LaunchedEffect(isGone) { if (isGone) card.settle(gateway) }
     AnimatedVisibility(isShown, enter = fadeIn(moves), exit = fadeOut(moves)) {
+        if (isShown) TakesFocus(focus, card.path)
         var thread by remember { mutableStateOf(card.thread.orEmpty()) }
         var path by remember { mutableStateOf(card.path) }
         if (isShown) SideEffect {
@@ -135,7 +140,7 @@ fun ThreadCardOver(gateway: Gateway, card: ThreadCard, acts: Acts, openSettings:
             path = card.path
         }
         Canvas(
-            Modifier.fillMaxSize().clickable(null, null, onClick = card::close)
+            Modifier.fillMaxSize().focusProperties { canFocus = false }.clickable(null, null, onClick = card::close)
                 .semantics { contentDescription = "Close the menu" }
         ) {
             val lit = Path().apply {
@@ -158,7 +163,7 @@ fun ThreadCardOver(gateway: Gateway, card: ThreadCard, acts: Acts, openSettings:
                         scaleIn(moves, 0.94f, TransformOrigin(1f, 0f)), scaleOut(moves, 0.94f, TransformOrigin(1f, 0f))
                     )
                     .width(cardWidth).heightIn(max = (maxHeight - top).coerceAtLeast(0.dp))
-                    .clip(RoundedCornerShape(Rounded.popup)).background(look.pop)
+                    .clip(RoundedCornerShape(Rounded.popup)).background(look.pop).holdsFocus(focus, card::back)
             ) {
                 val info = gateway.info(thread) ?: return@Box
                 AnimatedContent(
@@ -230,7 +235,7 @@ private fun Menu(gateway: Gateway, card: ThreadCard, acts: Acts, thread: String,
 private fun Models(gateway: Gateway, card: ThreadCard, list: JSONObject) {
     val lists = list.rows("lists")
     for (choice in list.rows("rows")) {
-        ChoiceRow(choice, LocalLook.current.raise3, keepsMark = true) { card.pick(gateway, choice) }
+        ChoiceRow(choice, LocalLook.current.raise3, inThread = true) { card.pick(gateway, choice) }
     }
     list.obj("all")?.let { all ->
         Line()

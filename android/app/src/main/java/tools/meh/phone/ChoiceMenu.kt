@@ -18,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.TransformOrigin
@@ -140,7 +142,7 @@ private class LastShown {
 }
 
 @Composable
-fun ChoiceMenu(gateway: Gateway, choosing: Choosing) {
+fun ChoiceMenu(gateway: Gateway, choosing: Choosing, focus: FocusRequester) {
     val look = LocalLook.current
     val isShown = choosing.isOpen && !choosing.showsAll
     val moves = tween<Float>(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
@@ -148,11 +150,12 @@ fun ChoiceMenu(gateway: Gateway, choosing: Choosing) {
     BackHandler(isShown, choosing::back)
     choosing.turnsOn?.let { TurnsOn(gateway, it) { choosing.turnsOn = null } }
     AnimatedVisibility(isShown, enter = fadeIn(moves), exit = fadeOut(moves)) {
+        if (isShown) TakesFocus(focus, choosing.path)
         val last = remember { LastShown() }
         val now = if (isShown) choosing.cards(row) else emptyList()
         if (isShown) last.see(now)
         Canvas(
-            Modifier.fillMaxSize().clickable(null, null, onClick = choosing::close)
+            Modifier.fillMaxSize().focusProperties { canFocus = false }.clickable(null, null, onClick = choosing::close)
                 .semantics { contentDescription = "Close the menu" }
         ) {
             val lit = choosing.title
@@ -178,7 +181,7 @@ fun ChoiceMenu(gateway: Gateway, choosing: Choosing) {
                         enter = fadeIn(moves) + scaleIn(moves, 0.94f, TransformOrigin(0.5f, 0f)),
                         exit = fadeOut(moves) + scaleOut(moves, 0.94f, TransformOrigin(0.5f, 0f))
                     ) {
-                        Card(choosing, card, card.height.coerceAtMost(maxHeight), (last.depth - 1 - at).coerceAtLeast(0))
+                        Card(choosing, card, card.height.coerceAtMost(maxHeight), (last.depth - 1 - at).coerceAtLeast(0), focus)
                     }
                 }
             }
@@ -193,7 +196,7 @@ fun TurnsOn(gateway: Gateway, its: JSONObject, done: () -> Unit) {
 }
 
 @Composable
-private fun Card(choosing: Choosing, card: ChoiceCard, height: Dp, behind: Int) {
+private fun Card(choosing: Choosing, card: ChoiceCard, height: Dp, behind: Int, focus: FocusRequester) {
     val look = LocalLook.current
     val moves = tween<Float>(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
     val smaller by animateFloatAsState(1f - behind * 0.05f, moves)
@@ -201,8 +204,9 @@ private fun Card(choosing: Choosing, card: ChoiceCard, height: Dp, behind: Int) 
     val isBehind = if (behind > 0) Modifier.clearAndSetSemantics {} else Modifier.semantics {
         paneTitle = card.name.ifEmpty { "New thread" }
     }
+    val focuses = if (behind > 0) Modifier.leadsTo(focus) else Modifier.holdsFocus(focus, choosing::back)
     Box(
-        isBehind.scale(smaller).size(cardWidth, height).clip(RoundedCornerShape(Rounded.popup)).background(look.pop)
+        isBehind.then(focuses).scale(smaller).size(cardWidth, height).clip(RoundedCornerShape(Rounded.popup)).background(look.pop)
     ) {
         Column(Modifier.padding(aroundRows)) {
             ChoiceHead(card.name, card.isFirst, if (card.isFirst) choosing::close else choosing::back)

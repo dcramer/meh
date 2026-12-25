@@ -244,7 +244,7 @@ fun PanelHeader(
 ) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().height(Size.bar).padding(horizontal = 10.dp),
+        Modifier.fillMaxWidth().height(Size.bar.grown).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {

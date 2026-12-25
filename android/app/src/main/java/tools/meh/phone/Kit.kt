@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -31,6 +32,10 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -70,6 +75,33 @@ fun Modifier.press(enabled: Boolean = true, action: () -> Unit): Modifier = comp
         enabled = enabled,
         onClick = action
     )
+}
+
+fun Modifier.leadsTo(focus: FocusRequester) = focusProperties { onEnter = { focus.requestFocus() } }.focusGroup()
+
+fun Modifier.holdsFocus(focus: FocusRequester, back: () -> Unit) = onKeyEvent {
+    val isEscape = it.key == Key.Escape
+    if (isEscape && it.type == KeyEventType.KeyDown) back()
+    isEscape
+}.focusRequester(focus).focusGroup()
+
+@Composable
+fun TakesFocus(focus: FocusRequester, page: Any?) {
+    LaunchedEffect(page) {
+        withFrameNanos {}
+        focus.requestFocus()
+    }
+}
+
+@Composable
+fun Modifier.getsFocusBackFrom(isOpen: Boolean): Modifier {
+    val focus = remember { FocusRequester() }
+    var wasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(isOpen) {
+        if (wasOpen && !isOpen) focus.requestFocus()
+        wasOpen = isOpen
+    }
+    return focusRequester(focus).focusGroup()
 }
 
 object Drawings {

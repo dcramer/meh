@@ -78,7 +78,7 @@ fun ProfileHead(profile: JSONObject, modifier: Modifier = Modifier) {
 @Composable
 fun Meters(windows: List<JSONObject>) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val count = ((maxWidth + 20.dp) / 150.dp).toInt().coerceAtLeast(1)
+        val count = ((maxWidth + 20.dp) / 150.dp.grown).toInt().coerceAtLeast(1)
         val width = (maxWidth - 20.dp * (count - 1)) / count
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             for (row in windows.chunked(count)) {

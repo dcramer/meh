@@ -1,6 +1,8 @@
 package tools.meh.phone
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -33,6 +35,9 @@ object Size {
     val icon = 16.dp
     val iconAlone = 20.dp
 }
+
+val Dp.grown: Dp
+    @Composable get() = this * LocalDensity.current.fontScale.coerceAtLeast(1f)
 
 data class TalkSize(val height: Dp, val words: TextUnit) {
     val around get() = (height - Size.row) / 2

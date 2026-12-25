@@ -89,7 +89,7 @@ private fun AllChoices(
         Modifier.fillMaxSize().background(look.ink).pointerInput(Unit) { detectTapGestures {} },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(Modifier.fillMaxWidth().height(Size.bar).padding(horizontal = column.margin), Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().height(Size.bar.grown).padding(horizontal = column.margin), Alignment.CenterStart) {
             Text(all.str("title"), Modifier.semantics { heading() }, style = Type.barTitle, color = look.text)
         }
         Column(

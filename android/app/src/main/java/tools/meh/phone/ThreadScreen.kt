@@ -145,7 +145,7 @@ private fun TopBar(
     val back = if (trail.hasPageBehind) trail::backToPage else null
     val left = if (showSidebar == null && back == null) column.margin else inset
     Row(
-        Modifier.fillMaxWidth().height(Size.bar).padding(start = left, end = inset),
+        Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = left, end = inset),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (back != null) IconButton("chevron-left", "Back", action = back)
@@ -192,7 +192,7 @@ private fun TopBar(
             }
             if (isNew) Dot(look.news, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp))
         }
-        Box(Modifier.onGloballyPositioned { card.button = it.boundsInRoot() }) {
+        Box(Modifier.onGloballyPositioned { card.button = it.boundsInRoot() }.getsFocusBackFrom(card.isOpen)) {
             IconButton("ellipsis", "More", card.isOpen) {
                 focus.clearFocus()
                 card.open(thread)

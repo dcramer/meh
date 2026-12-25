@@ -82,7 +82,7 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
     BackHandler(looking) { stop() }
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().height(Size.bar).padding(start = if (looking) 0.dp else Edge.icon),
+            Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = if (looking) 0.dp else Edge.icon),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (looking) {

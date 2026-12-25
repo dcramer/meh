@@ -143,7 +143,7 @@ private fun Cell(
 fun PanelShares(node: JSONObject) {
     val look = LocalLook.current
     val shares = node.rows("shares")
-    val high = 32.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val high = 32.dp.grown
     Card {
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.width(112.dp)) {

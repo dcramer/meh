@@ -90,7 +90,7 @@ private fun NewThread(
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val left = if (showSidebar == null) column.margin else column.margin - (Size.row - Size.iconAlone) / 2
         Row(
-            Modifier.fillMaxWidth().height(Size.bar).padding(start = left, end = column.margin),
+            Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = left, end = column.margin),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (showSidebar != null) IconButton("panel-left", "Show the sidebar", action = showSidebar)
@@ -156,7 +156,7 @@ private fun StartingAt(name: String, choices: JSONObject?, choosing: Choosing) {
     val under = title?.rows("under").orEmpty()
     val hasChoices = choices?.rows("lists").orEmpty().isNotEmpty()
     Column(
-        Modifier.height(Size.bar).onGloballyPositioned { choosing.title = it.boundsInRoot() }
+        Modifier.height(Size.bar.grown).onGloballyPositioned { choosing.title = it.boundsInRoot() }.getsFocusBackFrom(choosing.isOpen)
             .press(hasChoices, choosing::open).semantics {
                 heading()
                 contentDescription = title?.str("said") ?: name
