@@ -140,7 +140,9 @@ pub fn look(
 pub fn details(index: &Index, asked: &ReadThreadDetails, now_ms: u64) -> Value {
     let its = page(index, &asked.extension, asked.scope.into(), now_ms);
     let its = its.and_then(|mut its| its.details.remove(&asked.thread.to_string()));
-    its.unwrap_or_else(|| json!({"thread": asked.thread, "plan": [], "groups": []}))
+    its.unwrap_or_else(
+        || json!({"thread": asked.thread, "plan": [], "groups": [], "omitted_groups": 0}),
+    )
 }
 
 pub fn add_pages(index: &mut Index, now_ms: u64) {

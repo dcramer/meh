@@ -34,8 +34,10 @@ sealed interface Place {
                     return Settings(shot)
                 "notifications" -> return Notifications
                 "page" -> {
-                    val project = if (gateway.shotPanel == "graph") gateway.state.rows("projects").firstOrNull()?.str("id") else null
-                    return Page(Where(page = gateway.shotPanel.orEmpty(), project = project.orEmpty()))
+                    val page = gateway.shotPanel.orEmpty()
+                    if (page != "graph") return Page(Where(page = page))
+                    val project = gateway.state.rows("projects").firstOrNull() ?: return Empty
+                    return Page(Where(page = page, project = project.str("id")))
                 }
             }
             val rows = gateway.state.rows("sections").flatMap { it.rows("rows") }
