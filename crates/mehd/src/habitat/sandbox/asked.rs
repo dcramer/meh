@@ -65,9 +65,6 @@ pub enum Inside {
     Restore {
         git: PathBuf,
     },
-    Forget {
-        git: PathBuf,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,10 +102,6 @@ impl Asked {
             }
             Inside::Save { on_unsaved } => json!(save(&tree, on_unsaved)?),
             Inside::Restore { git } => json!(inside::restore(&git, &tree)?),
-            Inside::Forget { git } => {
-                inside::forget(&git, &tree)?;
-                json!(leaves_nothing_else(&git, &tree))
-            }
         })
     }
 }

@@ -635,13 +635,6 @@ impl Store {
         queue::handover_of(&self.db, thread, id)
     }
 
-    pub fn has_words_waiting(&self, thread: ThreadId) -> Result<bool> {
-        let waits = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1
-             AND state IN ('waiting', 'held') AND body ->> '$.is' IN ('message', 'answer'))";
-        let its = [thread.to_string()];
-        Ok(self.db.query_row(waits, its, |row| row.get(0))?)
-    }
-
     pub fn holds_any(&self, thread: ThreadId) -> Result<bool> {
         let held = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND state = 'held')";
         let its = [thread.to_string()];

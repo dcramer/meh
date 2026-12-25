@@ -547,20 +547,10 @@ mod tests {
 
         let seen = state.advanced;
         let deletes = change(&seen, Limit::ExpiredDays(Some(90)));
-        state.advanced.archived_days = Some(30);
         deletes.apply(&mut state, 1).unwrap();
-        let expires = change(&seen, Limit::ArchivedDays(Some(7)));
-        assert!(expires.apply(&mut state, 1).is_err());
-        state.advanced.archived_days = None;
-        expires.apply(&mut state, 1).unwrap();
-        let unseen = Change::Advanced {
-            limit: Limit::ExpiredDays(Some(30)),
-            from: None,
-        };
-        assert!(unseen.apply(&mut state, 1).is_err());
         let sooner = change(&seen, Limit::ExpiredDays(Some(30)));
         let why = sooner.apply(&mut state, 1).unwrap_err().to_string();
-        assert_eq!(why, "when threads are deleted was just changed");
+        assert_eq!(why, "when threads expire or are deleted was just changed");
         assert_eq!(state.advanced.expired_days, Some(90));
     }
 

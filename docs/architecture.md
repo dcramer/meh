@@ -212,7 +212,7 @@ What meh deletes on a device without being asked, so nobody has to look after th
 | **Archiving what's finished** | `janitor/archiving.rs` |
 | **Worktrees** | `janitor/worktrees.rs`, whatever the reason. Their snapshots in `janitor/snapshots.rs` |
 | **What an extension made** | `mehd/src/desk/extensions/tidying.rs` |
-| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `gateway/together/threads/expiring/by_itself.rs` with `meh-thread/src/letting_go.rs`, and the worker refuses if something changed |
+| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `gateway/together/threads/expiring/by_itself.rs` with `meh-thread/src/letting_go.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
 | **An expired thread's output and attachments** | Not a `Chore`: `mehd/src/worker/output.rs`, which moves output between databases anyway |
 | **Which threads a chore is about** | `mehd/src/store/tidying.rs`, so no chore reads all of them every minute |
 | **How big it is, and what went** | `janitor/measuring.rs` and `janitor/cleaned.rs` |

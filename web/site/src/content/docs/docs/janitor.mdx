@@ -37,13 +37,13 @@ See [Worktrees](/docs/worktrees/#deleting-it-without-losing-work) for exactly wh
 ## When a thread expires
 
 :::caution[Expiring deletes saved uncommitted changes and chat files]
-By default, a thread expires **30 days** after it's archived (or after its last activity, if later). You can still find and read
+By default, a thread expires **30 days** after it's archived. You can still find and read
 it, but not restore or continue it. Its command output, all but tiny attachments, the agent's own session (unless another thread
-shares it), **saved uncommitted changes, and a chat's files** are permanently deleted. The conversation text and any unmerged Git branches stay.
+shares it), **saved uncommitted changes, and a chat's files** are permanently deleted. The conversation text and the thread's Git branch stay.
 :::
 
-**Delete expired threads** goes one step further and is off by default. It deletes the conversation too, once every subthread has
-gone.
+**Delete expired threads** goes one step further and is off by default. It deletes the conversation too, once the time is
+over for every subthread as well.
 
 ## What it leaves alone
 

@@ -1,6 +1,6 @@
-use super::expiring::{GOES_ON, MOVED, TOO_MANY, goes_on};
+use super::expiring::{ARCHIVED_AGAIN, MOVED, TOO_MANY};
 use crate::gateway::{
-    Core, Gateway, Keep, Result, View,
+    Core, Gateway, Keep, Result, Step, View, While,
     components::{github, notifications, threads},
     shared::{
         access::Caller,
@@ -17,7 +17,6 @@ use meh_link::{
 use meh_proto::id::{DeviceId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 
-const ARCHIVED_AGAIN: &str = "it was restored or archived again";
 const OPEN_BELOW: &str = "one of its subthreads is still open";
 
 pub fn went(view: &mut View, thread: ThreadId, before: &Listed) {
@@ -44,7 +43,7 @@ pub async fn delete_thread(gateway: Gateway, caller: Caller, asked: DeleteThread
         let what = order::Thread::new(thread, asked.command()).into();
         let words = words(index, where_it_runs(&view, thread)?, &what);
         let all = threads::with_all_below(&view, thread);
-        goes(core, &caller, &all, words)
+        goes(core, Some(&caller), &all, words)
     })
 }
 
@@ -77,7 +76,7 @@ pub async fn delete_threads(
         }
         if !goes_too.is_empty() {
             let all: Vec<_> = goes_too.into_iter().collect();
-            goes(core, &caller, &all, said)?;
+            goes(core, Some(&caller), &all, said)?;
         }
         Ok(LeftAlone { why })
     })
@@ -97,20 +96,19 @@ fn is_as_seen(
         }
         let summary = threads.get(id).map(|its| &its.summary);
         let archived = summary.and_then(|its| its.archived.and(its.archived_at_ms));
-        let seen = asked.archived_at_ms.get(id).or(asked.below.get(id));
+        let seen = asked.archived_at_ms.get(id);
         match archived {
-            _ if goes_on(view, *id) => return Err(GOES_ON),
             None if *id != thread => return Err(OPEN_BELOW),
-            now if now.is_none() || now.as_ref() != seen => return Err(ARCHIVED_AGAIN),
+            now if seen.is_some() && now.as_ref() != seen => return Err(ARCHIVED_AGAIN),
             _ => {}
         }
     }
     Ok(())
 }
 
-fn goes(
+pub fn goes(
     core: &mut Core,
-    caller: &Caller,
+    by: Option<&Caller>,
     all: &[(ThreadId, DeviceId)],
     words: impl IntoIterator<Item = Words>,
 ) -> Result<()> {
@@ -119,14 +117,18 @@ fn goes(
         .iter()
         .filter_map(|(id, _)| view.index().threads.get_key_value(id));
     let listed: Vec<_> = listed.map(|(id, its)| (*id, its.clone())).collect();
-    let devices: BTreeSet<_> = core.act(caller, Keep::ForSure, |step| {
+    let delete = |step: &mut Step| {
         for (thread, _) in all {
             notifications::forget(step, *thread)?;
         }
         let devices = threads::delete(step, all)?;
         words.into_iter().for_each(|it| step.log_anyway(it.did));
         Ok(devices)
-    })?;
+    };
+    let devices: BTreeSet<_> = match by {
+        Some(caller) => core.act(caller, Keep::ForSure, delete),
+        None => core.save(While::ItsTheGateway, Keep::ForSure, delete),
+    }?;
     let mut view = core.view();
     for (thread, before) in &listed {
         went(&mut view, *thread, before);

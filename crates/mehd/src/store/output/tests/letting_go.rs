@@ -213,35 +213,6 @@ fn only_the_expired_thread_loses_anything() {
 }
 
 #[test]
-fn a_picture_no_agent_has_heard_stays_wherever_it_is() {
-    let (old, mut store) = archived();
-    let shown = store.reads().after(old.thread, 0, 1000).unwrap();
-    let before = shown.iter().flat_map(blobs).next().unwrap();
-    let again = Block::Image {
-        mime: "image/png".into(),
-        data: Data::Blob {
-            id: before,
-            bytes: 40_000,
-            text: false,
-        },
-        name: None,
-        looks: Looks::default(),
-    };
-    let said = a_message(vec![again, picture(&[4; 40_000])]);
-    let (said, _) = store.append(old.thread, 9, said).unwrap();
-    store.append(old.thread, ARCHIVED, archive()).unwrap();
-    moves_all(&mut store);
-    assert_eq!(count(&store.db, "blobs"), 1);
-    expires(&mut store, old.thread);
-    lets_go(&mut store);
-    assert_eq!(kept(&store), (0, 1));
-    assert_eq!(blobs(&said).len(), 2);
-    for file in blobs(&said) {
-        assert!(store.blob(file, old.thread).unwrap().is_some());
-    }
-}
-
-#[test]
 fn an_expired_thread_keeps_what_was_pasted_and_no_file_that_was_attached() {
     let (old, mut store) = archived();
     let words = "what they pasted\n".repeat(3000);

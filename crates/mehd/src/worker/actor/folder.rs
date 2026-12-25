@@ -70,8 +70,8 @@ impl Actor {
     }
 
     pub(super) async fn forget_folder(&mut self) -> Result<()> {
-        let is_saved = self.local.removed && !self.local.forgotten && !self.local.is_wanted_back;
-        if is_saved && self.unpacking.is_none() && self.summary.has_expired() {
+        let is_saved = self.local.removed && !self.local.forgotten;
+        if is_saved && self.summary.has_expired() {
             self.habitat().expire().await?;
             let mut local = self.next_local();
             local.forgotten = true;
@@ -81,19 +81,6 @@ impl Actor {
             })?;
         }
         Ok(())
-    }
-
-    pub(super) async fn let_go_of_some(&mut self) -> Result<bool> {
-        let is_coming_back = self.unpacking.is_some();
-        if is_coming_back {
-            return Ok(false);
-        }
-        let (shared, thread) = (self.shared.clone(), self.thread);
-        let work = move || {
-            let store = &shared.store;
-            store.with(|store| store.let_go_of_some(thread))
-        };
-        Ok(meh_telemetry::blocking(work).await??)
     }
 
     pub(in crate::worker) fn attach_cleanup_script(&mut self, attached: AttachedScript) {

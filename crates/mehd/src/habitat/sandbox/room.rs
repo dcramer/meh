@@ -1,5 +1,8 @@
 use crate::{
-    habitat::{Look, Question, worktree::delete},
+    habitat::{
+        Look, Question,
+        worktree::{LEAVING, delete},
+    },
     log_error,
     private::remove,
     scratch::sweep,
@@ -163,28 +166,18 @@ impl Room {
     }
 
     pub fn remove(&self) -> io::Result<()> {
-        delete(&self.0)
+        let leaving = self.leaving();
+        delete(&leaving)?;
+        match fs::rename(&self.0, &leaving) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+            Ok(()) => delete(&leaving),
+        }
     }
 
-    pub fn keeps_only_its_repository(&self) -> io::Result<()> {
-        let (inside, git) = (self.inside(), self.git());
-        for folder in [&self.0, &inside] {
-            let all = match fs::read_dir(folder) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                all => all?,
-            };
-            for one in all {
-                let one = one?.path();
-                if one == inside || one == git {
-                    continue;
-                }
-                match one.is_dir() && !one.is_symlink() {
-                    true => delete(&one)?,
-                    false => remove(&one)?,
-                }
-            }
-        }
-        Ok(())
+    pub(super) fn leaving(&self) -> PathBuf {
+        let name = self.0.file_name().unwrap_or_default().to_string_lossy();
+        self.0.with_file_name(format!("{LEAVING}{name}"))
     }
 
     pub fn make(&self) -> io::Result<()> {

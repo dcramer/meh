@@ -59,8 +59,7 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    AsArchived, AsExpired, Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, StaysOpen, TooLate,
-    would_end,
+    Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, StaysOpen, TooLate, would_end,
 };
 use slots::{Room, Slots};
 use std::{
@@ -353,7 +352,6 @@ enum Command {
     Expire {
         archived_at_ms: u64,
     },
-    ExpireByItself(AsArchived),
     Restore(oneshot::Sender<Result<()>>),
     Clean {
         cleanup: Option<String>,
@@ -361,9 +359,7 @@ enum Command {
         done: oneshot::Sender<Result<Cleanup>>,
     },
     Forget,
-    LetGo(oneshot::Sender<bool>),
     Delete,
-    DeleteByItself(AsExpired),
     Quit,
     Detach,
     Settle,
@@ -377,18 +373,16 @@ impl Command {
             | Self::Rename(_)
             | Self::Archive(_)
             | Self::ArchiveAsThread(_)
-            | Self::Expire { .. }
             | Self::Clean { .. }
-            | Self::ExpireByItself(_)
             | Self::Forget
-            | Self::LetGo(_)
             | Self::Delete
-            | Self::DeleteByItself(_)
             | Self::Quit
             | Self::Detach
             | Self::Settle
             | Self::WaitSaved { .. } => None,
-            Self::Know(_) | Self::ToolDone | Self::Ready | Self::Renew => Some(Ok(())),
+            Self::Know(_) | Self::ToolDone | Self::Ready | Self::Renew | Self::Expire { .. } => {
+                Some(Ok(()))
+            }
             _ => Some(Err(WorkerError::Expired)),
         }
     }
@@ -1804,10 +1798,6 @@ impl Worker {
         self.ask(thread, Command::Expire { archived_at_ms }).await
     }
 
-    pub async fn expire_by_itself(&self, thread: ThreadId, seen: AsArchived) -> Result<()> {
-        self.ask(thread, Command::ExpireByItself(seen)).await
-    }
-
     pub async fn restore(&self, thread: ThreadId) -> Result<()> {
         let (done, result) = oneshot::channel();
         self.ask(thread, Command::Restore(done)).await?;
@@ -1854,22 +1844,8 @@ impl Worker {
         Ok(gone)
     }
 
-    pub(super) async fn let_go_of_some(&self, thread: ThreadId) -> Result<bool> {
-        let (done, went) = oneshot::channel();
-        self.ask(thread, Command::LetGo(done)).await?;
-        went.await.map_err(|_| WorkerError::Gone)
-    }
-
     pub async fn delete(&self, thread: ThreadId) -> Result<()> {
-        self.deletes(thread, Command::Delete).await
-    }
-
-    pub async fn delete_by_itself(&self, thread: ThreadId, seen: AsExpired) -> Result<()> {
-        self.deletes(thread, Command::DeleteByItself(seen)).await
-    }
-
-    async fn deletes(&self, thread: ThreadId, delete: Command) -> Result<()> {
-        self.ask(thread, delete).await?;
+        self.ask(thread, Command::Delete).await?;
         self.threads.lock().unwrap().all.remove(&thread);
         Ok(())
     }

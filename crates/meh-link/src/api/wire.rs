@@ -91,7 +91,6 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "unread"}),
         json!({"do": "archive"}),
         json!({"do": "expire", "archived_at_ms": 1}),
-        json!({"do": "expire_by_itself", "archived_at_ms": 1, "last_active_ms": 2}),
         json!({"do": "restore"}),
         json!({"do": "keep"}),
         json!({"do": "let_run", "mark": "0f"}),

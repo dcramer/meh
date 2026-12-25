@@ -2,8 +2,7 @@ pub mod by_itself;
 
 use super::says;
 use crate::gateway::{
-    Gateway, Result, View,
-    components::threads,
+    Core, Gateway, Result, View,
     shared::{
         access::Caller,
         api::{isnt_expired, tells, where_it_runs},
@@ -24,7 +23,7 @@ const AT_ONCE: usize = 8;
 const EXPIRES_WITHIN: Duration = Duration::from_secs(20);
 pub const TOO_MANY: &str = "that's too many threads at once";
 pub const MOVED: &str = "it runs on another device now";
-pub const GOES_ON: &str = "something still waits to reach this thread";
+pub const ARCHIVED_AGAIN: &str = "it was restored or archived again";
 
 pub async fn expire_threads(
     gateway: Gateway,
@@ -55,7 +54,9 @@ async fn expires(
     device: DeviceId,
     archived_at_ms: u64,
 ) -> Result<()> {
-    if gateway.with(|core| has_expired_there(&core.view(), thread, device))? {
+    let is_there =
+        |core: &mut Core| is_archived_there(&core.view(), thread, device, archived_at_ms);
+    if !gateway.with(is_there)? {
         return Ok(());
     }
     let what = ThreadCommand::Expire { archived_at_ms };
@@ -84,23 +85,21 @@ fn has_expired(
     })
 }
 
-fn has_expired_there(view: &View, thread: ThreadId, device: DeviceId) -> Result<bool> {
+fn is_archived_there(
+    view: &View,
+    thread: ThreadId,
+    device: DeviceId,
+    archived_at_ms: u64,
+) -> Result<bool> {
     if where_it_runs(view, thread)? != device {
         return Err(Failure::from(MOVED).into());
     }
     if isnt_expired(view, thread).is_err() {
-        return Ok(true);
+        return Ok(false);
     }
-    match goes_on(view, thread) {
-        true => Err(Failure::from(GOES_ON).into()),
-        false => Ok(false),
+    let summary = view.index().threads.get(&thread).map(|its| &its.summary);
+    match summary.and_then(|its| its.archived.and(its.archived_at_ms)) {
+        Some(at_ms) if at_ms == archived_at_ms => Ok(true),
+        _ => Err(Failure::from(ARCHIVED_AGAIN).into()),
     }
-}
-
-pub fn goes_on(view: &View, thread: ThreadId) -> bool {
-    let index = view.index();
-    let comes_back = threads::is_wanted(view, thread).is_some_and(|its| its.archived.is_none());
-    comes_back
-        || index.held_messages.contains_key(&thread)
-        || index.held_answers.contains_key(&thread)
 }

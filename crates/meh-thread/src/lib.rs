@@ -10,6 +10,7 @@ mod next;
 mod pull_request;
 mod question;
 mod stays_open;
+mod steady;
 mod waits;
 mod worktree;
 
@@ -20,7 +21,7 @@ pub use for_nobody::{NOBODY_ASKED, NOTHING_FOR_YOU, had_nothing_for_you};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};
 pub use interrupt::Interrupt;
 pub use late::{HadSeen, TooLate, too_late};
-pub use letting_go::{AsArchived, AsExpired, Due, Rules, expired_long_ago, what_expires};
+pub use letting_go::{MayExpire, Rules, expired_long_ago, what_expires};
 pub use next::{
     Account, Arrival, Coming, Item, Next, State, Thread, Told, What, arrives, coming,
     hears_a_person_next, may_show_its_question, next,
@@ -32,6 +33,7 @@ pub use pull_request::{
 };
 pub use question::{Question, Withdraws};
 pub use stays_open::{StaysOpen, stays_open};
+pub use steady::SteadyClock;
 pub use waits::{
     Looked, MOST_WAITS, News, Other, Others, Over, Seen, Unheard, begins, look_again_at, would_end,
 };

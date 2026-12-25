@@ -4,29 +4,12 @@ use super::{
 };
 use crate::store::{Change, inbox::ItemChange};
 use meh_proto::event::EventKind;
-use meh_thread::AsArchived;
 
 impl Actor {
-    pub(super) async fn expire_by_itself(&mut self, seen: AsArchived) -> Result<()> {
-        if self.summary.has_expired() {
-            return Ok(());
-        }
-        let (store, thread) = (&self.shared.store, self.thread);
-        let is_waited_for =
-            self.local.is_wanted_back || store.with(|store| store.has_words_waiting(thread))?;
-        if is_waited_for || AsArchived::of(&self.summary) != Some(seen) {
-            return Err(WorkerError::ArchivedAgain);
-        }
-        self.expire(seen.archived_at_ms).await
-    }
-
     pub(super) async fn expire(&mut self, archived_at_ms: u64) -> Result<()> {
-        if self.summary.has_expired() {
-            return Ok(());
-        }
         let is_that_archive =
             self.summary.archived.is_some() && self.summary.archived_at_ms == Some(archived_at_ms);
-        if !is_that_archive || self.unpacking.is_some() || self.is_running() {
+        if !is_that_archive || self.unpacking.is_some() {
             return Err(WorkerError::ArchivedAgain);
         }
         let has_no_folder = self.has_no_folder().await;

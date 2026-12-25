@@ -206,19 +206,18 @@ async fn several_go_in_one_save_but_only_as_they_were_seen() {
     home.says(&home.near, top, home.was_archived(None));
     home.says(&home.near, child(), home.below());
     home.says(&home.near, other, home.was_archived(Some(30)));
-    let asks = |at_ms: u64, below: &[(ThreadId, u64)]| DeleteThreads {
+    let asks = |at_ms: u64| DeleteThreads {
         device: home.near.id,
         archived_at_ms: [(top, at_ms), (other, 20), (gone, 20)].into(),
-        below: below.iter().copied().collect(),
     };
     let deletes = |asked| delete_threads(home.gateway.clone(), home.someone(), asked);
     let elsewhere = DeleteThreads {
         device: home.far.id,
-        ..asks(20, &[])
+        ..asks(20)
     };
     let why = deletes(elsewhere).await.unwrap().why;
     assert_eq!(why.len(), 2, "both run on the near one: {why:?}");
-    let why = deletes(asks(20, &[])).await.unwrap().why;
+    let why = deletes(asks(20)).await.unwrap().why;
     assert_eq!(why.keys().collect::<Vec<_>>(), [&top]);
     assert!(why[&top].contains("still open"), "{why:?}");
     assert!(home.is_listed(top) && home.is_listed(child()));
@@ -230,21 +229,17 @@ async fn several_go_in_one_save_but_only_as_they_were_seen() {
         assert!(home.is_listed(top) && home.is_listed(child()));
     };
     home.says(&home.near, child(), archived_below(20));
-    is_refused(asks(20, &[]), "again").await;
-    is_refused(asks(19, &[(child(), 20)]), "again").await;
-    home.says(&home.near, child(), archived_below(40));
-    is_refused(asks(20, &[(child(), 20)]), "again").await;
-    let mut both = asks(20, &[(child(), 20)]);
-    both.archived_at_ms.insert(child(), 20);
+    is_refused(asks(19), "again").await;
+    let mut both = asks(20);
+    both.archived_at_ms.insert(child(), 19);
     is_refused(both, "again").await;
 
     home.is_off();
     home.restores(top).await.unwrap();
-    is_refused(asks(20, &[(child(), 40)]), "still waits").await;
+    is_refused(asks(20), "again").await;
     at_once(home.archives()).unwrap();
     let now = home.gateway.index();
-    let at_ms = |id| now.threads[&id].summary.archived_at_ms.unwrap();
-    let asked = asks(at_ms(top), &[(child(), at_ms(child()))]);
+    let asked = asks(now.threads[&top].summary.archived_at_ms.unwrap());
     let all_go = || at_once(deletes(asked.clone())).map(drop);
     assert!(home.bench.refused_at_each_write(all_go) > 4);
     assert!(home.gateway.index().threads.is_empty());
@@ -265,7 +260,6 @@ async fn a_thread_stays_if_a_picked_one_below_it_runs_elsewhere() {
     let asks = |picked: &[ThreadId]| DeleteThreads {
         device: home.near.id,
         archived_at_ms: picked.iter().map(|id| (*id, 20)).collect(),
-        below: [(child(), 20)].into(),
     };
     let deletes = |asked| delete_threads(home.gateway.clone(), home.someone(), asked);
     let why = deletes(asks(&[top, child()])).await.unwrap().why;
@@ -743,7 +737,7 @@ impl Home {
 }
 
 #[tokio::test]
-async fn a_thread_expires_as_it_was_seen_unless_something_waits_for_it() {
+async fn a_thread_expires_as_it_was_seen_or_says_why_not() {
     let mut home = Home::new();
     home.lists();
     let thread = home.start.id;
@@ -766,7 +760,7 @@ async fn a_thread_expires_as_it_was_seen_unless_something_waits_for_it() {
     home.restores(thread).await.unwrap();
     assert!(home.is_waiting_to_hear(thread));
     let why = home.expires(20).await.unwrap().why;
-    assert!(why[&thread].contains("still waits"), "{why:?}");
+    assert!(why[&thread].contains("restored"), "{why:?}");
 
     let gone = ThreadId::made_at(99);
     let archived_at_ms = (0..=200).map(|n| (ThreadId::made_at(n), n)).collect();

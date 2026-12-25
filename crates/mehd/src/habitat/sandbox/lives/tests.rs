@@ -171,29 +171,30 @@ async fn an_expired_sandboxs_commits_that_cant_come_home_get_a_branch_of_their_o
 }
 
 #[tokio::test]
-async fn an_expired_sandbox_with_more_commits_keeps_only_its_repository() {
+async fn an_expired_sandbox_stays_until_its_branch_came_home_and_then_goes_at_once() {
+    let project = Project::new();
+    let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
+    let room = &its.lodging.room;
+    let aside = project.repo().with_extension("aside");
+    std::fs::rename(project.repo(), &aside).unwrap();
+    its.expire().await.unwrap_err();
+    assert!(room.git().exists());
+    std::fs::rename(&aside, project.repo()).unwrap();
+    std::fs::create_dir_all(room.leaving().join("in/git")).unwrap();
+    its.expire().await.unwrap();
+    assert!(!room.is_made() && !room.leaving().exists());
+    let own = format!("{}-sandbox-1", its.tree.branch);
+    assert_eq!(branches_with(&project, &head), own);
+}
+
+#[tokio::test]
+async fn an_expired_sandbox_keeps_no_other_branches_of_its_own() {
     let on_its_own = &["checkout", "--quiet", "--orphan", "topic"][..];
-    let detached = &["checkout", "--quiet", "--detach"][..];
     let commits = &["commit", "--quiet", "--allow-empty", "--message", "More"][..];
-    let tagged = &["tag", "kept"][..];
-    let back = &["checkout", "--quiet", "-"][..];
-    let all = [
-        &[on_its_own, commits][..],
-        &[detached, commits],
-        &[detached, commits, tagged, back],
-    ];
-    for more in all {
-        let project = Project::new();
-        let (its, _) = is_put_away_with(&project, more).await;
-        let room = &its.lodging.room;
-        std::fs::write(room.inside().join("next-port"), "4000").unwrap();
-        for _ in 0..2 {
-            its.expire().await.unwrap();
-            assert!(room.git().exists() && !room.home().exists(), "{more:?}");
-            let left = std::fs::read_dir(room.folder()).unwrap().count();
-            assert_eq!(left, 1, "{more:?}");
-        }
-    }
+    let project = Project::new();
+    let (its, _) = is_put_away_with(&project, &[on_its_own, commits]).await;
+    its.expire().await.unwrap();
+    assert!(!its.lodging.room.is_made());
 }
 
 #[tokio::test]

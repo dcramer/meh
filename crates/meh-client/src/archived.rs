@@ -104,7 +104,7 @@ impl Managed {
     pub fn keeps_only(&mut self, shown: &[ArchivedThread]) {
         let shown = shown.iter().filter_map(|now| {
             let was = self.picked.get(&now.thread)?;
-            let is_as_seen = was.archived_at_ms == now.archived_at_ms && was.below == now.below;
+            let is_as_seen = was.archived_at_ms == now.archived_at_ms;
             is_as_seen.then(|| (now.thread, now.clone()))
         });
         self.picked = shown.collect();
@@ -135,11 +135,9 @@ impl Managed {
     }
 
     pub fn deletes(&self) -> DeleteThreads {
-        let below = self.picked.values().flat_map(|its| &its.below);
         DeleteThreads {
             device: self.shows.device,
             archived_at_ms: self.as_they_were(),
-            below: below.map(|(id, at_ms)| (*id, *at_ms)).collect(),
         }
     }
 
@@ -173,8 +171,7 @@ impl Managed {
     pub fn asks_to_delete(&self, index: &Index) -> Asks {
         let is_one = self.is_one();
         let all = self.picked.values().flat_map(|its| &its.below);
-        let all = all.map(|(id, _)| *id);
-        let below: BTreeSet<_> = all.filter(|id| !self.is_picked(*id)).collect();
+        let below: BTreeSet<_> = all.filter(|id| !self.is_picked(**id)).collect();
         let below = below.len() as u64;
         let mut what = match (is_one, below) {
             (true, 0) => "Its conversation".to_owned(),
@@ -408,7 +405,6 @@ mod tests {
             "{asks:?}"
         );
         assert_eq!(its.expires().archived_at_ms[&one], NOW - 3 * DAY);
-        assert_eq!(its.deletes().below, [(below, NOW - 5 * DAY)].into());
 
         let mut after = its.clone();
         let stays = LeftAlone {
@@ -421,7 +417,7 @@ mod tests {
         let mut now = shown.clone();
         now.retain(|its| its.thread != one);
         let parent = now.iter_mut().find(|its| its.thread == two).unwrap();
-        parent.below.insert(below, NOW);
+        parent.archived_at_ms = NOW;
         its.keeps_only(&now);
         let left: Vec<_> = its.picked.keys().copied().collect();
         assert_eq!(left, [below], "one is gone, and one isn't as it was");

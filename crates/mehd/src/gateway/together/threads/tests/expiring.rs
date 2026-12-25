@@ -1,14 +1,11 @@
-use super::{
-    putting_away::{deletes, is_told_about},
-    *,
-};
+use super::{putting_away::deletes, *};
 use crate::{
     gateway::{
         together::{
             reports::has_measured,
             threads::expiring::by_itself::{count_expiring, looks},
         },
-        {Core, Keep, While, base::work::Next},
+        {Core, base::work::Next},
     },
     now_ms,
 };
@@ -20,18 +17,18 @@ use meh_link::{
         work::{Key, Kind},
     },
     disk::Taken,
-    habitat::HabitatKind,
     load::Load,
     shared::advanced::Advanced,
 };
-use meh_thread::Due;
-use std::time::Instant;
+
+use std::time::{Duration, Instant};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
 struct Clock {
     home: Home,
-    at: Instant,
+    start: Instant,
+    start_ms: u64,
 }
 
 impl Clock {
@@ -45,8 +42,18 @@ impl Clock {
             };
         });
         set.unwrap();
-        let at = Instant::now();
-        Self { home, at }
+        let (start, start_ms) = (Instant::now(), now_ms());
+        let begins = |core: &mut Core| {
+            let mut view = core.view();
+            let clock = &mut view.mine_mut::<threads::State>().clock;
+            assert!(!clock.is_steady(start_ms, start));
+        };
+        home.gateway.with(begins);
+        Self {
+            home,
+            start,
+            start_ms,
+        }
     }
 
     fn archived(&self, on: &Worker, n: u64, days: u64) -> (ThreadId, Summary) {
@@ -60,15 +67,6 @@ impl Clock {
         let clock = Self::with(None, None);
         clock.deletes_after(days);
         clock
-    }
-
-    fn is_placed(&self, thread: ThreadId, on: DeviceId, parent: ThreadId) {
-        let placed = |core: &mut Core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                threads::goes_to(step, thread, on, (Some(parent), HabitatKind::Worktree))
-            })
-        };
-        self.home.gateway.with(placed).unwrap();
     }
 
     fn deletes_after(&self, days: Option<u32>) {
@@ -104,9 +102,15 @@ impl Clock {
         self.home.gateway.with(says).unwrap();
     }
 
-    fn looks(&self) -> JoinHandle<()> {
-        let looks = looks(self.home.gateway.clone(), self.at);
+    fn looks_after(&self, minutes: u64) -> JoinHandle<()> {
+        let at = self.start + Duration::from_secs(minutes * 60);
+        let now_ms = self.start_ms + minutes * 60 * 1000;
+        let looks = looks(self.home.gateway.clone(), now_ms, at);
         tokio::spawn(async move { assert!(matches!(looks.await, Ok(Next::Usual))) })
+    }
+
+    fn looks(&self) -> JoinHandle<()> {
+        self.looks_after(60)
     }
 
     async fn asks_for_nothing(&mut self) {
@@ -115,24 +119,14 @@ impl Clock {
             let What::Thread(its) = what else {
                 return false;
             };
-            let by_itself = |its: &ThreadCommand| {
-                matches!(
-                    its,
-                    ThreadCommand::ExpireByItself { .. } | ThreadCommand::DeleteByItself { .. }
-                )
-            };
-            matches!(&its.command, ForThread::ThreadCommand(its) if by_itself(its))
+            let expires = |its: &ThreadCommand| matches!(its, ThreadCommand::Expire { .. });
+            matches!(&its.command, ForThread::ThreadCommand(its) if expires(its))
         };
         for device in [&mut self.home.near, &mut self.home.far] {
             while let Ok(order) = device.orders.try_recv() {
                 assert!(!expires(&order.what), "{:?}", order.what);
             }
         }
-    }
-
-    async fn an_hour_later(&mut self) {
-        self.asks_for_nothing().await;
-        self.at += Due::<()>::STAYS_FOR * 2;
     }
 
     fn has_expired(&self, thread: ThreadId) -> bool {
@@ -143,9 +137,8 @@ impl Clock {
 }
 
 fn expires((thread, its): &(ThreadId, Summary)) -> impl Fn(&What) -> bool + use<> {
-    let command = ForThread::from(ThreadCommand::ExpireByItself {
+    let command = ForThread::from(ThreadCommand::Expire {
         archived_at_ms: its.archived_at_ms.unwrap(),
-        last_active_ms: its.last_active_ms,
     });
     let thread = *thread;
     move |what| matches!(what, What::Thread(its) if its.thread == thread && its.command == command)
@@ -167,20 +160,29 @@ fn yes() -> PutAway {
 }
 
 #[tokio::test]
-async fn it_expires_once_its_been_due_for_an_hour_and_the_oldest_go_first() {
+async fn nothing_goes_until_the_clock_was_steady_for_an_hour() {
+    let clock = Clock::deleting_after(Some(90));
+    let its = clock.expired(&clock.home.near, 1, 100, None);
+    soon(clock.looks_after(59)).await.unwrap();
+    assert!(clock.home.is_listed(its.0));
+    soon(clock.looks_after(60)).await.unwrap();
+    assert!(!clock.home.is_listed(its.0));
+}
+
+#[tokio::test]
+async fn it_expires_once_its_time_is_over() {
     let mut clock = Clock::with(Some(30), None);
-    let newer = clock.archived(&clock.home.near, 1, 31);
+    let one = clock.archived(&clock.home.near, 1, 31);
     let stays = clock.archived(&clock.home.near, 2, 29);
-    let older = clock.archived(&clock.home.near, 3, 40);
-    clock.an_hour_later().await;
+    let other = clock.archived(&clock.home.near, 3, 40);
     let looks = clock.looks();
     let near = &mut clock.home.near;
-    for goes in [&older, &newer] {
+    for goes in [&one, &other] {
         let order = near.is_asked(expires(goes)).await;
         near.answers(&clock.home.gateway, order, &yes());
     }
     soon(looks).await.unwrap();
-    assert!(clock.has_expired(older.0) && clock.has_expired(newer.0));
+    assert!(clock.has_expired(one.0) && clock.has_expired(other.0));
     assert!(!clock.has_expired(stays.0));
     clock.asks_for_nothing().await;
 }
@@ -194,11 +196,9 @@ async fn past_the_size_you_set_the_least_recently_used_on_that_device_go() {
     let (near, far) = (clock.home.near.id, clock.home.far.id);
     clock.takes(near, vec![(old.0, taken(40, 900)), (new.0, taken(40, 0))]);
     clock.takes(far, vec![(elsewhere.0, taken(90, 0))]);
-    clock.an_hour_later().await;
     clock.asks_for_nothing().await;
 
     clock.takes(near, vec![(old.0, taken(61, 0)), (new.0, taken(40, 0))]);
-    clock.an_hour_later().await;
     let looks = clock.looks();
     let order = clock.home.near.is_asked(expires(&old)).await;
     clock.home.near.answers(&clock.home.gateway, order, &yes());
@@ -244,22 +244,9 @@ async fn a_shorter_time_or_a_size_says_how_many_more_would_expire() {
 }
 
 #[tokio::test]
-async fn whatever_changes_within_the_hour_makes_it_wait_again() {
+async fn one_you_restored_while_its_device_was_off_stays() {
     let mut clock = Clock::with(Some(30), None);
-    let (thread, mut its) = clock.archived(&clock.home.near, 1, 31);
-    clock.an_hour_later().await;
-    its.last_active_ms += 1;
-    clock.home.says(&clock.home.near, thread, its.clone());
-    clock.an_hour_later().await;
-    let days = |days| {
-        let set = |state: &mut meh_link::shared::State| state.advanced.archived_days = days;
-        clock.home.bench.edits(set).unwrap();
-    };
-    days(None);
-    clock.asks_for_nothing().await;
-    let set = |state: &mut meh_link::shared::State| state.advanced.archived_days = Some(30);
-    clock.home.bench.edits(set).unwrap();
-    clock.an_hour_later().await;
+    let (thread, its) = clock.archived(&clock.home.near, 1, 31);
     clock.home.is_off();
     clock.home.restores(thread).await.unwrap();
     clock.home.comes_back_with(&[(thread, its)]);
@@ -269,26 +256,63 @@ async fn whatever_changes_within_the_hour_makes_it_wait_again() {
 }
 
 #[tokio::test]
-async fn a_refused_one_is_asked_again_after_an_hour_and_a_device_that_is_off_once_its_back() {
+async fn a_refused_one_holds_up_no_other_and_a_device_that_is_off_is_asked_once_its_back() {
     let mut clock = Clock::with(Some(30), None);
-    let its = clock.archived(&clock.home.near, 1, 31);
-    clock.an_hour_later().await;
+    let refused = clock.archived(&clock.home.near, 1, 40);
+    let its = clock.archived(&clock.home.near, 2, 31);
     let looks = clock.looks();
-    let order = clock.home.near.is_asked(expires(&its)).await;
+    let order = clock.home.near.is_asked(expires(&refused)).await;
     let why = Failure::from("a thread takes no such request");
     clock.home.near.refuses(&clock.home.gateway, order, why);
-    soon(looks).await.unwrap();
-    assert!(!clock.has_expired(its.0));
-    clock.an_hour_later().await;
-
-    clock.home.is_off();
-    clock.asks_for_nothing().await;
-    clock.home.comes_back_with(std::slice::from_ref(&its));
-    let looks = clock.looks();
     let order = clock.home.near.is_asked(expires(&its)).await;
     clock.home.near.answers(&clock.home.gateway, order, &yes());
     soon(looks).await.unwrap();
-    assert!(clock.has_expired(its.0));
+    assert!(!clock.has_expired(refused.0) && clock.has_expired(its.0));
+
+    clock.home.is_off();
+    clock.asks_for_nothing().await;
+    clock.home.comes_back_with(std::slice::from_ref(&refused));
+    let looks = clock.looks();
+    let order = clock.home.near.is_asked(expires(&refused)).await;
+    clock.home.near.answers(&clock.home.gateway, order, &yes());
+    soon(looks).await.unwrap();
+    assert!(clock.has_expired(refused.0));
+}
+
+#[tokio::test]
+async fn a_round_leaves_out_what_no_longer_goes() {
+    let changes: [fn(&Clock, ThreadId); 2] = [
+        |clock, _| {
+            let never = |state: &mut meh_link::shared::State| state.advanced.archived_days = None;
+            clock.home.bench.edits(never).unwrap();
+        },
+        |clock, thread| clock.home.says(&clock.home.near, thread, clock.home.its()),
+    ];
+    for change in changes {
+        let mut clock = Clock::with(Some(30), None);
+        let first = clock.archived(&clock.home.near, 1, 40);
+        let other = clock.archived(&clock.home.near, 2, 31);
+        let looks = clock.looks();
+        let order = clock.home.near.is_asked(expires(&first)).await;
+        change(&clock, other.0);
+        clock.home.near.answers(&clock.home.gateway, order, &yes());
+        soon(looks).await.unwrap();
+        assert!(clock.has_expired(first.0) && !clock.has_expired(other.0));
+        clock.asks_for_nothing().await;
+    }
+}
+
+#[tokio::test]
+async fn a_device_with_an_older_version_is_asked_once_a_round() {
+    let mut clock = Clock::with(Some(30), None);
+    let first = clock.archived(&clock.home.near, 1, 40);
+    clock.archived(&clock.home.near, 2, 31);
+    let looks = clock.looks();
+    let order = clock.home.near.is_asked(expires(&first)).await;
+    let why = Failure::new(FailureKind::TooOld, "a thread takes no such request");
+    clock.home.near.refuses(&clock.home.gateway, order, why);
+    soon(looks).await.unwrap();
+    assert!(clock.home.near.orders.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -308,177 +332,45 @@ async fn nothing_expires_while_the_gateways_update_may_still_go_back() {
 }
 
 #[tokio::test]
-async fn changing_the_setting_stops_the_rest_and_no_device_keeps_another_waiting() {
-    let mut clock = Clock::with(Some(30), None);
-    let on_near: Vec<_> = (1..=30)
-        .map(|n| clock.archived(&clock.home.near, n, 90 - n))
-        .collect();
-    let on_far: Vec<_> = (31..=33)
-        .map(|n| clock.archived(&clock.home.far, n, 90 - n))
-        .collect();
-    clock.an_hour_later().await;
-    let looks = clock.looks();
-    for its in &on_near[..20] {
-        let order = clock.home.near.is_asked(expires(its)).await;
-        let why = Failure::from("a thread takes no such request");
-        clock.home.near.refuses(&clock.home.gateway, order, why);
-    }
-    let order = clock.home.far.is_asked(expires(&on_far[0])).await;
-    let forever = |state: &mut meh_link::shared::State| state.advanced.archived_days = None;
-    clock.home.bench.edits(forever).unwrap();
-    clock.home.far.answers(&clock.home.gateway, order, &yes());
-    soon(looks).await.unwrap();
-    assert!(clock.has_expired(on_far[0].0) && !clock.has_expired(on_far[1].0));
-    clock.asks_for_nothing().await;
-}
-
-fn is_deleted((thread, its): &(ThreadId, Summary)) -> impl Fn(&What) -> bool + use<> {
-    let command = ThreadCommand::DeleteByItself {
-        expired_at_ms: its.expired_at_ms.unwrap(),
-        last_active_ms: its.last_active_ms,
-    };
-    is_told_about(*thread, command)
-}
-
-#[tokio::test]
-async fn an_expired_thread_is_deleted_after_an_hour_and_those_below_it_first() {
+async fn an_expired_thread_is_deleted_everywhere_like_by_hand() {
     let mut clock = Clock::deleting_after(Some(90));
-    let parent = clock.expired(&clock.home.near, 1, 100, None);
-    let child = clock.expired(&clock.home.far, 2, 91, Some(parent.0));
-    let stays = clock.expired(&clock.home.near, 3, 89, None);
-    clock.is_placed(child.0, clock.home.far.id, parent.0);
-    clock.an_hour_later().await;
-    let looks = clock.looks();
-    let order = clock.home.far.is_asked(is_deleted(&child)).await;
-    assert!(clock.home.is_listed(child.0));
-    clock.home.deleted(&clock.home.far, order, child.0, vec![]);
-    let order = clock.home.near.is_asked(is_deleted(&parent)).await;
-    assert!(!clock.home.is_listed(child.0) && clock.home.is_listed(parent.0));
-    clock
-        .home
-        .deleted(&clock.home.near, order, parent.0, vec![]);
-    soon(looks).await.unwrap();
-    assert!(!clock.home.is_listed(parent.0) && clock.home.is_listed(stays.0));
-    clock.an_hour_later().await;
-    clock.asks_for_nothing().await;
+    let its = clock.expired(&clock.home.near, 1, 90, None);
+    let stays = clock.expired(&clock.home.near, 2, 89, None);
+    clock.home.has(&clock.home.far, std::slice::from_ref(&its));
+    clock.home.works();
+    clock.home.is_off();
+    soon(clock.looks()).await.unwrap();
+    assert!(!clock.home.is_listed(its.0) && clock.home.is_listed(stays.0));
+    clock.home.works();
+    clock.home.far.is_asked(deletes(its.0)).await;
+    clock.home.comes_back_with(&[its.clone(), stays.clone()]);
+    clock.home.near.is_asked(deletes(its.0)).await;
+    assert!(!clock.home.is_listed(its.0) && clock.home.is_listed(stays.0));
 }
 
 #[tokio::test]
 async fn nothing_is_deleted_unless_you_chose_a_time() {
-    let mut clock = Clock::with(Some(30), None);
+    let clock = Clock::with(Some(30), None);
     let its = clock.expired(&clock.home.near, 1, 5000, None);
-    clock.an_hour_later().await;
-    clock.asks_for_nothing().await;
-
-    clock.deletes_after(Some(90));
-    clock.an_hour_later().await;
-    clock.deletes_after(None);
-    clock.asks_for_nothing().await;
-    clock.deletes_after(Some(90));
-    clock.asks_for_nothing().await;
+    soon(clock.looks()).await.unwrap();
     assert!(clock.home.is_listed(its.0));
 }
 
 #[tokio::test]
 async fn an_expired_thread_stays_while_any_below_it_does() {
-    let mut clock = Clock::deleting_after(Some(90));
-    let parent = clock.expired(&clock.home.near, 1, 100, None);
-    let middle = clock.expired(&clock.home.near, 2, 100, Some(parent.0));
-    let its = clock.expired(&clock.home.far, 3, 10, Some(middle.0)).1;
-    clock.an_hour_later().await;
-    clock.asks_for_nothing().await;
-    let mut only_archived = its.clone();
-    only_archived.expired_at_ms = None;
-    clock.home.says(&clock.home.far, ThreadId::made_at(4), {
-        only_archived.parent = Some(middle.0);
-        only_archived
-    });
-    let gone = Report::ThreadGone {
-        thread: ThreadId::made_at(3),
-    };
+    let clock = Clock::deleting_after(Some(90));
+    let parent = clock.expired(&clock.home.near, 1, 100, None).0;
+    let middle = clock.expired(&clock.home.near, 2, 100, Some(parent)).0;
+    let (child, mut its) = clock.expired(&clock.home.far, 3, 10, Some(middle));
+    let are_listed = || [parent, middle, child].map(|id| clock.home.is_listed(id));
+    soon(clock.looks()).await.unwrap();
+    assert_eq!(are_listed(), [true; 3]);
+    its.expired_at_ms = Some(now_ms() - 91 * DAY);
+    let gone = Report::ThreadGone { thread: child };
     clock.home.far.reports(&clock.home.gateway, gone);
-    clock.asks_for_nothing().await;
-    let gone = Report::ThreadGone {
-        thread: ThreadId::made_at(4),
-    };
-    clock.home.far.reports(&clock.home.gateway, gone);
-    clock.is_placed(ThreadId::made_at(5), clock.home.far.id, middle.0);
-    clock.asks_for_nothing().await;
-    assert!([parent.0, middle.0].map(|id| clock.home.is_listed(id)) == [true; 2]);
-}
-
-#[tokio::test]
-async fn a_device_that_keeps_it_or_is_off_deletes_nothing_yet() {
-    let mut clock = Clock::deleting_after(Some(90));
-    let its = clock.expired(&clock.home.near, 1, 100, None);
-    clock.an_hour_later().await;
-    let looks = clock.looks();
-    let order = clock.home.near.is_asked(is_deleted(&its)).await;
-    let why = Failure::from("a thread takes no such request");
-    clock.home.near.refuses(&clock.home.gateway, order, why);
-    soon(looks).await.unwrap();
-    assert!(clock.home.is_listed(its.0));
-    clock.an_hour_later().await;
-
-    clock.home.is_off();
-    clock.asks_for_nothing().await;
-    clock.home.comes_back_with(std::slice::from_ref(&its));
-    assert!(clock.home.is_listed(its.0));
-    let looks = clock.looks();
-    let order = clock.home.near.is_asked(is_deleted(&its)).await;
-    clock.home.deleted(&clock.home.near, order, its.0, vec![]);
-    soon(looks).await.unwrap();
-    assert!(!clock.home.is_listed(its.0));
-}
-
-#[tokio::test]
-async fn an_expired_thread_stays_while_another_device_has_a_copy_and_none_is_told_to_delete() {
-    let mut clock = Clock::deleting_after(Some(90));
-    let its = clock.expired(&clock.home.near, 1, 100, None);
-    clock.home.has(&clock.home.far, std::slice::from_ref(&its));
-    clock.home.works();
-    clock.an_hour_later().await;
-    clock.asks_for_nothing().await;
-    clock.home.has(&clock.home.far, &[]);
-    clock.an_hour_later().await;
-    let looks = clock.looks();
-    let order = clock.home.near.is_asked(is_deleted(&its)).await;
-    clock.home.deleted(&clock.home.near, order, its.0, vec![]);
-    soon(looks).await.unwrap();
-    assert!(!clock.home.is_listed(its.0));
-    let mut open = clock.home.its();
-    open.last_active_ms = now_ms();
-    clock.home.says(&clock.home.far, its.0, open);
-    assert!(clock.home.is_listed(its.0), "a copy with work in it");
-    clock.an_hour_later().await;
-    clock.asks_for_nothing().await;
-    while let Ok(order) = clock.home.far.orders.try_recv() {
-        assert!(!deletes(its.0)(&order.what));
-    }
-}
-
-#[tokio::test]
-async fn its_gone_whichever_the_gateway_hears_and_a_lost_answer_costs_nothing() {
-    let mut clock = Clock::deleting_after(Some(90));
-    let all = [1, 2, 3].map(|n| clock.expired(&clock.home.near, n, 100 - n, None));
-    clock.an_hour_later().await;
-    let looks = clock.looks();
-    let near = &mut clock.home.near;
-    let order = near.is_asked(is_deleted(&all[0])).await;
-    near.answers(&clock.home.gateway, order, &None::<PutAway>);
-    let order = near.is_asked(is_deleted(&all[1])).await;
-    assert!(!clock.home.gateway.index().threads.contains_key(&all[0].0));
-    clock
-        .home
-        .deleted(&clock.home.near, order, all[1].0, vec![]);
-    let near = &mut clock.home.near;
-    near.is_asked(is_deleted(&all[2])).await;
-    clock.home.is_off();
-    soon(looks).await.unwrap();
-    assert!(clock.home.is_listed(all[2].0));
-    clock.home.comes_back_with(&[]);
-    let left = all.map(|(thread, _)| clock.home.is_listed(thread));
-    assert_eq!(left, [false; 3]);
+    clock.home.says(&clock.home.far, child, its);
+    soon(clock.looks()).await.unwrap();
+    assert_eq!(are_listed(), [false; 3]);
 }
 
 #[tokio::test]

@@ -87,13 +87,6 @@ impl Expiry {
     pub fn expired_stays_ms(self) -> Option<u64> {
         self.expired_days.map(|days| u64::from(days) * DAY_MS)
     }
-
-    pub fn is_same_for(self, limit: Limit, other: Self) -> bool {
-        match limit {
-            Limit::ExpiredDays(_) => self.expired_days == other.expired_days,
-            _ => (self.days, self.bytes) == (other.days, other.bytes),
-        }
-    }
 }
 
 impl Advanced {

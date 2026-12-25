@@ -12,7 +12,6 @@ use crate::{
         Restored, Taken, Wants,
         worktree::{self, Within, Worktree, why_off_its_own},
     },
-    log_error,
     passage::Passage,
     private::remove,
     repository::{self, ForAgents, Toward, for_agents, included, included_for_agents},
@@ -180,19 +179,6 @@ impl Sandbox {
         )))
     }
 
-    async fn forgets_unsaved(&self) -> Outcome<bool> {
-        self.in_repo(|repo, its| worktree::forget(repo, &its.tree))
-            .await?;
-        let git = self.lodging.room.git();
-        if !git.exists() {
-            return Ok(true);
-        }
-        let has_nothing_else: Option<bool> = self.inside(Inside::Forget { git }).await?;
-        let ended = self.runtime.end_room(self.thread).await;
-        ended.map_err(WorkerError::Agent)?;
-        Ok(has_nothing_else.unwrap_or_default())
-    }
-
     async fn brings_home_whats_left(&self, has_folder: bool) -> Outcome<()> {
         let git = self.lodging.room.git();
         let mut its = self.clone();
@@ -212,6 +198,16 @@ impl Sandbox {
         self.in_repo(move |repo, its| {
             let (store, branch) = (&its.lodging.store, &its.tree.branch);
             commits::take_in_beside(store, repo, branch, &packed).map_err(agent)
+        })
+        .await
+    }
+
+    async fn goes(&self, has_folder: bool) -> Outcome<()> {
+        let ended = self.runtime.end_room(self.thread).await;
+        ended.map_err(WorkerError::Agent)?;
+        self.in_repo(move |repo, its| {
+            clone::discard(repo, &its.tree, has_folder)?;
+            its.lodging.room.remove().map_err(agent)
         })
         .await
     }
@@ -513,23 +509,10 @@ impl Habitat for Sandbox {
 
     fn expire(&self) -> Reply<'_, ()> {
         Box::pin(async move {
-            let has_nothing_else = self.forgets_unsaved().await?;
-            let comes_home = log_error(
-                "only a sandbox's own repository has its last commits",
-                self.brings_home_whats_left(false).await,
-            );
-            let ended = self.runtime.end_room(self.thread).await;
-            ended.map_err(WorkerError::Agent)?;
-            let goes_whole = has_nothing_else && comes_home.is_some();
-            self.in_repo(move |_, its| {
-                let room = &its.lodging.room;
-                let gone = match goes_whole {
-                    true => room.remove(),
-                    false => room.keeps_only_its_repository(),
-                };
-                gone.map_err(agent)
-            })
-            .await
+            self.brings_home_whats_left(false).await?;
+            self.in_repo(|repo, its| worktree::forget(repo, &its.tree))
+                .await?;
+            self.goes(false).await
         })
     }
 
@@ -538,13 +521,7 @@ impl Habitat for Sandbox {
             if let Err(error) = self.brings_home_whats_left(has_folder).await {
                 tracing::warn!("exception.message" = %error, "a sandbox goes with commits that didn't come home");
             }
-            let ended = self.runtime.end_room(self.thread).await;
-            ended.map_err(WorkerError::Agent)?;
-            self.in_repo(move |repo, its| {
-                clone::discard(repo, &its.tree, has_folder)?;
-                its.lodging.room.remove().map_err(agent)
-            })
-            .await
+            self.goes(has_folder).await
         })
     }
 }

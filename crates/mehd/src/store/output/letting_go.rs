@@ -7,9 +7,7 @@ use meh_proto::{
     content::PASTED,
     id::{BlobId, ThreadId},
 };
-use rusqlite::{
-    CachedStatement, Connection, OpenFlags, OptionalExtension, TransactionBehavior, params,
-};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -87,10 +85,10 @@ impl Output {
     }
 
     pub fn all_of(&self, thread: ThreadId) -> Outcome<Part> {
-        self.some_of(thread, FOR_GOOD - 1, &BTreeSet::new())
+        self.some_of(thread, FOR_GOOD - 1)
     }
 
-    fn some_of(&self, thread: ThreadId, above: i64, but: &BTreeSet<BlobId>) -> Outcome<Part> {
+    fn some_of(&self, thread: ThreadId, above: i64) -> Outcome<Part> {
         let (db, thread) = (self.db()?, thread.to_string());
         let mut room = MOST_BYTES;
         let mut fits = |size: i64| {
@@ -120,9 +118,6 @@ impl Output {
             let Ok(id) = row.get::<_, String>(0)?.parse() else {
                 continue;
             };
-            if but.contains(&id) {
-                continue;
-            }
             if !fits(row.get(1)?) {
                 break;
             }
@@ -207,8 +202,7 @@ impl Store {
         if !self.is_settled || !summary.has_expired() {
             return Ok(false);
         }
-        let not_heard = self.files_not_heard(thread)?;
-        let part = self.output.some_of(thread, FOR_GOOD, &not_heard);
+        let part = self.output.some_of(thread, FOR_GOOD);
         let mut part = part.map_err(StoreError::Output)?;
         if part.is_nothing() {
             return Ok(false);
@@ -226,17 +220,6 @@ impl Store {
             .forget_some(thread, &part)
             .map_err(StoreError::Output)?;
         Ok(true)
-    }
-
-    fn files_not_heard(&self, thread: ThreadId) -> Result<BTreeSet<BlobId>> {
-        let mut query = self.db.prepare_cached(
-            "SELECT its.value FROM inbox, json_tree(
-                 iif(json_valid(inbox.body), inbox.body, 'null')
-             ) AS its
-             WHERE inbox.thread = ?1 AND inbox.body IS NOT NULL
-                 AND its.key = 'id' AND its.type = 'text'",
-        )?;
-        ids(&mut query, thread)
     }
 
     fn keep_commands(&mut self, thread: ThreadId, commands: &[(u64, Vec<u8>)]) -> Result<()> {
@@ -268,10 +251,4 @@ impl Store {
         let ids = ids.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
     }
-}
-
-fn ids(query: &mut CachedStatement, thread: ThreadId) -> Result<BTreeSet<BlobId>> {
-    let ids = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
-    let ids = ids.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
 }

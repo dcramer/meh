@@ -891,8 +891,6 @@ endpoint!(ExpireThreads: POST "/v2/expired-threads" (), Admin => LeftAlone);
 pub struct DeleteThreads {
     pub device: DeviceId,
     pub archived_at_ms: BTreeMap<ThreadId, u64>,
-    #[serde(default)]
-    pub below: BTreeMap<ThreadId, u64>,
 }
 
 endpoint!(DeleteThreads: POST "/v2/deleted-threads" (), Admin => LeftAlone {
@@ -938,8 +936,8 @@ pub struct ArchivedThread {
     pub bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_a_sandbox: bool,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub below: BTreeMap<ThreadId, u64>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub below: BTreeSet<ThreadId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

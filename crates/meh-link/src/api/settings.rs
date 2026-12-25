@@ -381,15 +381,10 @@ impl Setting for Change {
                 let mut wanted = state.advanced;
                 wanted.set(*limit).map_err(CantSet::Refused)?;
                 let now = state.advanced.expiry();
-                let is_as_seen = match from {
-                    Some(from) => now.is_same_for(*limit, *from),
-                    None => !matches!(limit, Limit::ExpiredDays(Some(_))),
-                };
+                let is_as_seen = from.is_none_or(|from| from == now);
                 if wanted != state.advanced && !is_as_seen {
-                    return Err(CantSet::because(match limit {
-                        Limit::ExpiredDays(_) => "when threads are deleted was just changed",
-                        _ => "when threads expire was just changed",
-                    }));
+                    let why = "when threads expire or are deleted was just changed";
+                    return Err(CantSet::because(why));
                 }
                 state.advanced = wanted;
             }

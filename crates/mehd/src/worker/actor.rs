@@ -44,8 +44,8 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    Arrival, AsExpired, Fact, HadSeen, Interrupt, Question, State, What, arrives,
-    had_nothing_for_you, look_again_at,
+    Arrival, Fact, HadSeen, Interrupt, Question, State, What, arrives, had_nothing_for_you,
+    look_again_at,
 };
 use process::{Next, Process};
 use std::{
@@ -405,14 +405,10 @@ impl Actor {
                         let _ = reply.send(answer);
                         continue;
                     }
-                    if let Command::DeleteByItself(seen) = command && AsExpired::of(&self.summary) != Some(seen) {
-                        let _ = reply.send(Err(WorkerError::ArchivedAgain));
-                        continue;
-                    }
-                    if matches!(command, Command::Send { .. } | Command::Restore(_) | Command::Delete | Command::DeleteByItself(_) | Command::Quit) {
+                    if matches!(command, Command::Send { .. } | Command::Restore(_) | Command::Delete | Command::Quit) {
                         self.stop_cleaning().await;
                     }
-                    if matches!(command, Command::Delete | Command::DeleteByItself(_)) {
+                    if matches!(command, Command::Delete) {
                         let deleted = self.delete().await;
                         let is_over = deleted.is_ok();
                         if !is_over {
@@ -743,7 +739,6 @@ impl Actor {
             Command::Archive(why) => self.archive(why, None).await?,
             Command::ArchiveAsThread(from) => self.archive_as_thread(from).await?,
             Command::Expire { archived_at_ms } => self.expire(archived_at_ms).await?,
-            Command::ExpireByItself(seen) => self.expire_by_itself(seen).await?,
             Command::Restore(done) => self.restore(done),
             Command::Clean {
                 cleanup,
@@ -751,16 +746,12 @@ impl Actor {
                 done,
             } => self.clean(cleanup, on_unsaved, done).await,
             Command::Forget => self.forget_folder().await?,
-            Command::LetGo(done) => {
-                let _ = done.send(self.let_go_of_some().await?);
-            }
             Command::Know(_)
             | Command::Stop(_)
             | Command::Interrupt { .. }
             | Command::ToolDone
             | Command::Ready => {}
             Command::Delete
-            | Command::DeleteByItself(_)
             | Command::Quit
             | Command::Detach
             | Command::Settle

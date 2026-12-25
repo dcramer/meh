@@ -106,7 +106,7 @@ use meh_proto::{
     profile::Harness,
     readable::WithLater,
 };
-use meh_thread::{AsArchived, AsExpired, HadSeen, TooLate};
+use meh_thread::{HadSeen, TooLate};
 pub use prs::Opened;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1303,24 +1303,15 @@ impl Desk {
         }
     }
 
-    async fn once_expired(
-        &self,
-        thread: ThreadId,
-        expires: impl Future<Output = Result<(), WorkerError>>,
-    ) -> Result<PutAway, Failure> {
+    async fn expire(&self, thread: ThreadId, archived_at_ms: u64) -> Result<PutAway, Failure> {
         self.isnt_on_trial()?;
-        expires.await?;
+        self.0.worker.expire(thread, archived_at_ms).await?;
         self.0.proxy.forget(self, thread);
         self.measures_soon();
         Ok(PutAway {
             expired_at_ms: self.0.worker.summary(thread)?.expired_at_ms,
             ..PutAway::default()
         })
-    }
-
-    fn has_deleted(&self, thread: ThreadId) {
-        self.0.proxy.forget(self, thread);
-        self.measures_soon();
     }
 
     async fn command(
@@ -1437,19 +1428,7 @@ impl Desk {
                 Ok(())
             }
             ThreadCommand::Expire { archived_at_ms } => {
-                let expires = worker.expire(thread, archived_at_ms);
-                return self.once_expired(thread, expires).await.map(Some);
-            }
-            ThreadCommand::ExpireByItself {
-                archived_at_ms,
-                last_active_ms,
-            } => {
-                let seen = AsArchived {
-                    archived_at_ms,
-                    last_active_ms,
-                };
-                let expires = worker.expire_by_itself(thread, seen);
-                return self.once_expired(thread, expires).await.map(Some);
+                return self.expire(thread, archived_at_ms).await.map(Some);
             }
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
@@ -1472,24 +1451,12 @@ impl Desk {
                     Ok(())
                 }
                 Ok(()) => {
-                    self.has_deleted(thread);
+                    self.0.proxy.forget(self, thread);
+                    self.measures_soon();
                     Ok(())
                 }
                 failed => failed,
             },
-            ThreadCommand::DeleteByItself {
-                expired_at_ms,
-                last_active_ms,
-            } => {
-                self.isnt_on_trial()?;
-                let seen = AsExpired {
-                    expired_at_ms,
-                    last_active_ms,
-                };
-                worker.delete_by_itself(thread, seen).await?;
-                self.has_deleted(thread);
-                Ok(())
-            }
         };
         done?;
         Ok(None)

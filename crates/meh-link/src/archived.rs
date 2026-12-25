@@ -7,7 +7,10 @@ use crate::{
     find::score,
 };
 use meh_proto::id::ThreadId;
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub const MOST_LISTED: usize = 500;
 
@@ -36,7 +39,7 @@ pub fn archived(
             expired_at_ms,
             bytes: taken.map(Taken::all_bytes),
             has_a_sandbox: its.summary.is_sandboxed,
-            below: BTreeMap::new(),
+            below: BTreeSet::new(),
         })
     });
     let mut threads: Vec<_> = its.collect();
@@ -53,7 +56,7 @@ pub fn archived(
         let archived = below.filter_map(|id| {
             let summary = &index.threads.get(&id)?.summary;
             its.has_a_sandbox |= summary.is_sandboxed;
-            Some((id, summary.archived.and(summary.archived_at_ms)?))
+            summary.archived.map(|_| id)
         });
         its.below = archived.collect();
     }

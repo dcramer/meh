@@ -112,7 +112,9 @@ impl Worker {
         let Some(thread) = next.await? else {
             return Ok(false);
         };
-        let went = self.let_go_of_some(thread).await;
+        let went = self
+            .with_store(move |store| store.let_go_of_some(thread))
+            .await;
         let went = log_error("couldn't let go of what a thread printed", went);
         if went != Some(true) {
             self.with_store(move |store| {
