@@ -130,7 +130,6 @@ impl Answers {
             origin,
         } = writing;
         self.numbers += 1;
-        self.all.retain(|answer| answer.question != question);
         self.all.push(Answer {
             thread,
             question,

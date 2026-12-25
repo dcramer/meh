@@ -45,7 +45,7 @@ use meh_link::{
     shared::{PromptSource, State},
 };
 use meh_proto::{
-    content::texts,
+    content::words,
     id::{DeviceId, EditId, FileId, MessageId, PermissionId, ProjectId, ThreadId},
 };
 use serde::Serialize;
@@ -644,14 +644,12 @@ impl ClientState {
         match change {
             Change::Settings(wanted) => self.change(wanted),
             Change::Thread(told) => self.tell(told),
-            Change::SeeNotifications(_) => self.see_notifications(),
-            Change::ReadNotifications(_) => self.notifications_change(change),
             Change::ClearNotifications(its) => self.clear_notifications(its.ids),
-            Change::PutOff(its) => self.put_off(its.what),
             Change::NoteOpened(its) => self.note_opened(&its.panel),
             Change::DeclinePermission { asked, .. } => {
                 self.decline_permission(asked.permission);
             }
+            change => self.notifications_change(change),
         }
     }
 
@@ -668,8 +666,7 @@ impl ClientState {
     fn follow_drawings(&mut self) {
         let follows = self.drawings.follow(&self.index.drawings);
         if follows.changed {
-            let shows = What::Notice(Box::new(Notice::Drawings(self.drawings.all())));
-            let _ = self.happens.send(Happened(shows));
+            self.notice(Notice::Drawings(self.drawings.all()));
         }
         for sum in follows.asks {
             let Some(link) = &self.link else {
@@ -812,8 +809,7 @@ impl ClientState {
 
     fn draws_again(&mut self) {
         self.drawings = ImageCache::on(self.local.clone());
-        let none = What::Notice(Box::new(Notice::Drawings(self.drawings.all())));
-        let _ = self.happens.send(Happened(none));
+        self.notice(Notice::Drawings(self.drawings.all()));
         self.follow_drawings();
     }
 
@@ -979,7 +975,6 @@ impl ClientState {
         self.beside.start_over();
         self.queue.forget_all();
         self.forgets_what_it_knew();
-        self.unread_again.clear();
         self.stopping.clear();
         self.leaves_what_its_doing();
     }
@@ -1003,7 +998,6 @@ impl ClientState {
         self.link = None;
         self.index.start_over();
         self.beside.start_over();
-        self.unread_again.clear();
         self.stopping.clear();
         (self.outbox, self.answers, self.queue) = (stores.outbox, stores.answers, stores.queue);
         self.drafts = stores.drafts;
@@ -1213,12 +1207,7 @@ impl ClientState {
             _ => return None,
         };
         let outbox = &mut self.outbox;
-        let changes_words = matches!(
-            said,
-            WebviewCall::EditMessage { .. } | WebviewCall::RemoveMessage { .. }
-        );
-        let is_its_to_do = outbox.is_unsent(id) || (changes_words && outbox.holds(id));
-        let unsent = outbox.get(id).filter(|_| is_its_to_do)?;
+        let unsent = outbox.get(id).filter(|_| outbox.holds(id))?;
         let starts_in = match &unsent.to {
             To::NewThread(start) => Some(start.project),
             To::Thread { .. } => None,
@@ -1271,7 +1260,7 @@ impl ClientState {
             thread: start.id,
             project: start.project,
             start: again,
-            text: texts(&unsent.content).collect::<Vec<_>>().join("\n\n"),
+            text: words(&unsent.content),
         };
         let content = &unsent.content;
         let pending_files = unsent.pending_files().to_vec();
@@ -1363,9 +1352,9 @@ impl ClientState {
 
     fn send_one(&self, errand: Errand, link: &Link) {
         let (id, happens) = (errand.id, self.happens.clone());
-        let unsure = Unsure(Some((id, happens)));
+        let mut unsure = Unsure(Some((id, happens)));
         let going = errand.run(link.clone());
-        let going = async move { unsure.is(going.await) };
+        let going = async move { unsure.tell(going.await) };
         link.spawn(going.in_current_span());
     }
 
@@ -1529,10 +1518,6 @@ impl ClientState {
 struct Unsure(Option<(MessageId, UnboundedSender<Happened>)>);
 
 impl Unsure {
-    fn is(mut self, outcome: Outcome) {
-        self.tell(outcome);
-    }
-
     fn tell(&mut self, outcome: Outcome) {
         if let Some((id, happens)) = self.0.take() {
             let _ = happens.send(Happened(What::Went(id, outcome)));
@@ -1550,6 +1535,7 @@ impl Drop for Unsure {
 pub(crate) mod tests {
     use super::*;
     use crate::{
+        link::stub_gateway::Says,
         local::{collections::ThreadAnswers, pack_json},
         sidebar::tests::Bench,
     };
@@ -1557,6 +1543,7 @@ pub(crate) mod tests {
     use meh_link::{
         api::{
             HeldAnswer, ScreenRef, There,
+            devices::GetLoad,
             threads::{DeleteThread, PinThread},
         },
         client::Paired,
@@ -1685,7 +1672,7 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let thread = bench.thread("Fix the race", |_| {});
         let (mut board, _happened) = board(bench);
-        let key = (Some(thread), "its answer".to_owned());
+        let key = (thread, "its answer".to_owned());
         let kept = |board: &ClientState| board.local().items::<ThreadAnswers>().get(&key).is_some();
         let answer = pack_json(b"1").unwrap();
         board.local().items::<ThreadAnswers>().put(&key, answer);
@@ -1751,6 +1738,27 @@ pub(crate) mod tests {
         assert_eq!(board.nothing_new(), "Connecting to atlas.");
         its_back(&mut board);
         assert_eq!(board.nothing_new(), "Nothing new.");
+    }
+
+    #[tokio::test]
+    async fn whats_shown_is_only_asked_for_while_the_gateway_is_there() {
+        let says = Arc::<Says>::default();
+        says.holds("GetLoad");
+        let (mut board, mut happened) = board(Bench::new());
+        board.connects(says.link());
+        its_back(&mut board);
+        board.is_cut_off();
+        let device = DeviceId::made_at(1);
+        let shown = board.shows(GetLoad { device });
+        shown.now();
+        while let Ok(happened) = happened.try_recv() {
+            board.happened(happened);
+        }
+        meh_testing::comes_to_rest().await;
+        assert_eq!(says.asked(), [] as [&str; 0]);
+        its_back(&mut board);
+        meh_testing::comes_to_rest().await;
+        assert_eq!(says.asked(), ["GetLoad"]);
     }
 
     #[tokio::test]

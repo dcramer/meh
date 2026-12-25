@@ -581,7 +581,7 @@ impl Query for Asked {
         Version::newest_of((when, index.threads.len(), ended.max(), parents))
     }
 
-    fn at_most_every_ms(&self, _: &Index) -> u64 {
+    fn at_most_every_ms(&self) -> u64 {
         match self.range {
             Range::Week | Range::Month => SOON_MS,
             Range::Year | Range::All => LATER_MS,
@@ -835,41 +835,33 @@ fn raw_rows(
         Opens::Only(Box::new(next), pivot)
     };
     match by {
-        By::Project => sorted_parts(&found.projects, measure, "Removed", |id| {
-            only(&|next| next.project = Some(*id))
+        By::Project => sorted_parts(&found.projects, measure, "Removed", |part| {
+            only(&|next| next.project = Some(part.id))
         }),
-        By::Profile => sorted_parts(&found.profiles, measure, "Removed", |id| {
-            only(&|next| next.profile = Some(*id))
+        By::Profile => sorted_parts(&found.profiles, measure, "Removed", |part| {
+            only(&|next| next.profile = Some(part.id))
         }),
-        By::Device => sorted_parts(&found.devices, measure, "Removed", |id| {
-            only(&|next| next.device = Some(*id))
+        By::Device => sorted_parts(&found.devices, measure, "Removed", |part| {
+            only(&|next| next.device = Some(part.id))
         }),
         By::Model => {
             let named = found.models.iter().map(|part| Part {
                 name: Some(formatting::any_model(index, &part.id)),
                 ..part.clone()
             });
-            sorted_parts(&named.collect::<Vec<_>>(), measure, "", |id| {
-                only(&|next| next.model = Some(id.clone()))
+            sorted_parts(&named.collect::<Vec<_>>(), measure, "", |part| {
+                only(&|next| next.model = Some(part.id.clone()))
             })
         }
-        By::Thread => {
-            let there = |id: &ThreadId| {
-                found
-                    .threads
-                    .iter()
-                    .any(|it| it.id == *id && it.name.is_some())
-            };
-            sorted_parts(
-                &found.threads,
-                measure,
-                "Deleted thread",
-                |id| match there(id) {
-                    true => Opens::Thread(*id),
-                    false => Opens::Nothing,
-                },
-            )
-        }
+        By::Thread => sorted_parts(
+            &found.threads,
+            measure,
+            "Deleted thread",
+            |part| match part.name {
+                Some(_) => Opens::Thread(part.id),
+                None => Opens::Nothing,
+            },
+        ),
     }
 }
 
@@ -877,7 +869,7 @@ fn sorted_parts<Id: Ord>(
     parts: &[Part<Id>],
     measure: Measure,
     unnamed: &str,
-    opens: impl Fn(&Id) -> Opens,
+    opens: impl Fn(&Part<Id>) -> Opens,
 ) -> Vec<(String, u64, Opens)> {
     let amount = |part: &Part<Id>| measure.of(&part.amounts);
     let mut parts: Vec<_> = parts.iter().filter(|part| amount(part) > 0).collect();
@@ -886,7 +878,7 @@ fn sorted_parts<Id: Ord>(
         .into_iter()
         .map(|part| {
             let name = part.name.clone().unwrap_or_else(|| unnamed.to_owned());
-            (name, amount(part), opens(&part.id))
+            (name, amount(part), opens(part))
         })
         .collect()
 }

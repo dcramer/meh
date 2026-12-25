@@ -66,7 +66,7 @@ impl Collection for ThreadAnswers {
     const NAME: &'static str = "answers of threads";
     const MOST: Most = Most::OneIn(8);
 
-    type Key = (Option<ThreadId>, String);
+    type Key = (ThreadId, String);
     type Item = Vec<u8>;
 }
 
@@ -76,7 +76,7 @@ impl Collection for OtherAnswers {
     const NAME: &'static str = "answers";
     const MOST: Most = Most::OneIn(24);
 
-    type Key = (Option<ThreadId>, String);
+    type Key = String;
     type Item = Vec<u8>;
 }
 

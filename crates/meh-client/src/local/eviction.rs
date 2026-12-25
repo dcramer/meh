@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const EVERY: Duration = Duration::from_secs(60);
+pub const EVERY: Duration = Duration::from_secs(60);
 const GIVES_BACK_EVERY: Duration = Duration::from_secs(10 * 60);
 const GIVES_MORE_BACK_AFTER: Duration = Duration::from_secs(5);
 const PAGES_AT_ONCE: u32 = 500;
@@ -99,10 +99,6 @@ impl CacheEviction {
             held: 0,
             due: Chore::ALL.map(|chore| (chore, now + chore.every())).into(),
         }
-    }
-
-    pub fn rests(&self) -> Duration {
-        EVERY
     }
 
     pub fn keeps_within(&mut self, most: u64) {

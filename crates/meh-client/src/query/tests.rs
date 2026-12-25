@@ -183,7 +183,6 @@ async fn a_panel_is_there_after_a_restart_without_a_gateway_and_says_how_old_it_
         matches!(never.now(), Shows::Not { .. }),
         "it never says it's empty"
     );
-    assert!(after.goes_on().await.is_empty());
 
     after.store.is_back();
     after.will_say(found("b"));

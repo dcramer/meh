@@ -77,7 +77,7 @@ macro_rules! known {
                     Some($thread)
                 })?
 
-                $(fn at_most_every_ms(&self, _: &Index) -> u64 {
+                $(fn at_most_every_ms(&self) -> u64 {
                     $ms
                 })?
 

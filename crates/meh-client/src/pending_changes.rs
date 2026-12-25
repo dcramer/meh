@@ -149,7 +149,7 @@ pub struct Shown {
 
 #[derive(Default)]
 struct Real {
-    threads: BTreeMap<ThreadId, Option<Listed>>,
+    threads: BTreeMap<ThreadId, Listed>,
     settings: Option<Settings>,
     notifications: Option<Notifications>,
     todos: Option<Vec<Todo>>,
@@ -207,11 +207,6 @@ impl Shown {
         Some(self.last)
     }
 
-    pub fn saved(&self) -> &State {
-        let beneath = self.real.settings.as_ref();
-        beneath.map_or(&self.index.state, |its| &its.state)
-    }
-
     pub fn beneath<T>(&mut self, learn: impl FnOnce(&mut Index) -> T) -> T {
         let (index, real) = (&mut self.index, &mut self.real);
         real.lift(index);
@@ -238,12 +233,7 @@ impl Shown {
 
 impl Real {
     fn lift(&mut self, index: &mut Index) {
-        for (thread, listed) in std::mem::take(&mut self.threads) {
-            match listed {
-                Some(listed) => drop(index.threads.insert(thread, listed)),
-                None => drop(index.threads.remove(&thread)),
-            }
-        }
+        index.threads.append(&mut self.threads);
         if let Some(settings) = self.settings.take() {
             index.state = settings.state;
             index.questions = settings.questions;
@@ -324,7 +314,7 @@ impl Real {
                 let mut is_there = false;
                 for thread in all.collect::<Vec<_>>() {
                     if let Some(listed) = index.threads.remove(&thread) {
-                        self.threads.entry(thread).or_insert(Some(listed));
+                        self.threads.entry(thread).or_insert(listed);
                         is_there = true;
                     }
                 }
@@ -378,7 +368,7 @@ impl Real {
         change(listed);
         let has_changed = *listed != was;
         if has_changed {
-            self.threads.entry(thread).or_insert(Some(was));
+            self.threads.entry(thread).or_insert(was);
         }
         has_changed
     }
@@ -455,8 +445,7 @@ impl Real {
         self.permissions
             .get_or_insert_with(|| index.permissions.clone());
         if let Some(listed) = index.threads.get(&thread) {
-            let was = || Some(listed.clone());
-            self.threads.entry(thread).or_insert_with(was);
+            self.threads.entry(thread).or_insert_with(|| listed.clone());
         }
         index.apply(News::Permission {
             permission,
@@ -533,9 +522,7 @@ impl Real {
         if events.is_empty() {
             return false;
         }
-        self.threads
-            .entry(thread)
-            .or_insert_with(|| Some(listed.clone()));
+        self.threads.entry(thread).or_insert_with(|| listed.clone());
         listed.happens(events, at_ms);
         true
     }
@@ -679,7 +666,6 @@ mod tests {
         devices::{DeviceIs, DeviceState},
         flags::{Flag, FlagEntry, Icon},
         members::{RemoveDevice, SettleQuestion, SuspendDevice},
-        projects::RemoveProject,
         settings::{self, Named},
         threads::{
             ArchiveThread, ChooseModel, DeleteThread, DontResume, KeepThread, MarkUnread,
@@ -1213,23 +1199,6 @@ mod tests {
         app.shown.forget(number.unwrap());
         assert_eq!(app.shown.state.projects[&project].name, "api-server");
         assert!(app.shown.state.no_updates, "only the one that failed");
-    }
-
-    #[test]
-    fn whats_saved_only_changes_once_the_gateway_says_so() {
-        let bench = Bench::new();
-        let project = bench.project;
-        let mut app = App::new(bench);
-        let gone = RemoveProject { project };
-        app.shown.add(Change::Settings(gone.into()), NOW).unwrap();
-        assert!(!app.shown.state.projects.contains_key(&project));
-        app.shown.beneath(|index| index.state.no_updates = true);
-        assert!(app.shown.saved().no_updates);
-        assert!(app.shown.saved().projects.contains_key(&project));
-        let hears = |index: &mut Index| drop(index.state.projects.remove(&project));
-        app.shown.beneath(hears);
-        assert!(!app.shown.saved().projects.contains_key(&project));
-        assert_eq!(app.shown.saved(), &app.shown.state);
     }
 
     #[test]

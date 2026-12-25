@@ -123,7 +123,7 @@ pub trait Query: Clone + Send + Sync + 'static {
         None
     }
 
-    fn at_most_every_ms(&self, _: &Index) -> u64 {
+    fn at_most_every_ms(&self) -> u64 {
         AT_MOST_EVERY_MS
     }
 
@@ -151,15 +151,6 @@ pub struct Had<A> {
     pub is_right: bool,
 }
 
-impl<A> Clone for Had<A> {
-    fn clone(&self) -> Self {
-        Self {
-            answer: self.answer.clone(),
-            is_right: self.is_right,
-        }
-    }
-}
-
 pub struct Gets<A> {
     link: Link,
     had: Option<Had<A>>,
@@ -167,24 +158,13 @@ pub struct Gets<A> {
     is_partial: Arc<AtomicBool>,
 }
 
-impl<A> Clone for Gets<A> {
-    fn clone(&self) -> Self {
-        Self {
-            link: self.link.clone(),
-            had: self.had.clone(),
-            so_far: self.so_far.clone(),
-            is_partial: self.is_partial.clone(),
-        }
-    }
-}
-
 impl<A> Gets<A> {
     pub async fn ask<E: Reads>(&self, asked: E) -> Result<E::Answer> {
         self.link.ask(asked).while_its_wanted().await
     }
 
-    pub fn had(&self) -> Option<Had<A>> {
-        self.had.clone()
+    pub fn had(&self) -> Option<&Had<A>> {
+        self.had.as_ref()
     }
 
     pub fn so_far(&self, answer: A) {
@@ -359,7 +339,7 @@ impl Got {
 trait Asks: Send + Sync {
     fn is_kept(&self) -> bool;
     fn version(&self, index: &Index) -> Version;
-    fn at_most_every_ms(&self, index: &Index) -> u64;
+    fn at_most_every_ms(&self) -> u64;
     fn has_enough(&self, answer: &AnyAnswer) -> bool;
     fn answered_by(&self, answer: &AnyAnswer) -> Option<String>;
     fn who_answers(&self, index: &Index) -> Who;
@@ -402,8 +382,8 @@ impl<K: Query> Asks for K {
         Query::version(self, index)
     }
 
-    fn at_most_every_ms(&self, index: &Index) -> u64 {
-        Query::at_most_every_ms(self, index)
+    fn at_most_every_ms(&self) -> u64 {
+        Query::at_most_every_ms(self)
     }
 
     fn has_enough(&self, answer: &AnyAnswer) -> bool {
@@ -456,19 +436,14 @@ impl<K: Query> Asks for K {
     }
 }
 
-fn kept_as(name: &str, goes_with: Option<ThreadId>) -> (Option<ThreadId>, String) {
-    (goes_with, sum_of(name.as_bytes()))
-}
-
 fn kept<K: Query>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
     if !K::IS_KEPT {
         return None;
     }
-    let goes_with = its.goes_with();
-    let key = kept_as(name, goes_with);
-    let packed = match goes_with {
-        Some(_) => local.items::<ThreadAnswers>().get(&key),
-        None => local.items::<OtherAnswers>().get(&key),
+    let sum = sum_of(name.as_bytes());
+    let packed = match its.goes_with() {
+        Some(thread) => local.items::<ThreadAnswers>().get(&(thread, sum)),
+        None => local.items::<OtherAnswers>().get(&sum),
     };
     let json = unpack_json(&packed?)?;
     let kept: Written<K::Answer> = serde_json::from_str(&json).ok()?;
@@ -485,17 +460,16 @@ fn kept<K: Query>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
 }
 
 fn keep(local: &LocalStore, name: &str, goes_with: Option<ThreadId>, packed: Vec<u8>) {
-    let key = kept_as(name, goes_with);
+    let sum = sum_of(name.as_bytes());
     match goes_with {
-        Some(_) => local.items::<ThreadAnswers>().put(&key, packed),
-        None => local.items::<OtherAnswers>().put(&key, packed),
+        Some(thread) => local.items::<ThreadAnswers>().put(&(thread, sum), packed),
+        None => local.items::<OtherAnswers>().put(&sum, packed),
     }
 }
 
 struct All {
     local: LocalStore,
     entries: BTreeMap<String, Entry>,
-    is_online: bool,
     away: Option<String>,
     back_ms: u64,
     connection: u64,
@@ -704,7 +678,6 @@ impl Queries {
         Self(Arc::new(Mutex::new(All {
             local,
             entries: BTreeMap::new(),
-            is_online: false,
             away: None,
             back_ms: 0,
             connection: 0,
@@ -833,7 +806,7 @@ impl Queries {
     pub fn is_back(&self) {
         let mut all = self.all();
         all.connection += 1;
-        (all.is_online, all.away, all.back_ms) = (true, None, now_ms());
+        (all.away, all.back_ms) = (None, now_ms());
         for entry in all.entries.values_mut() {
             entry.is_drawn |= entry.asking.take().is_some();
             (entry.failed, entry.tries, entry.came_ms) = (None, 0, None);
@@ -842,14 +815,13 @@ impl Queries {
     }
 
     pub fn is_cut_off(&self, away: Option<String>) {
-        let mut all = self.all();
-        (all.is_online, all.away) = (false, away);
+        self.all().away = away;
     }
 
     pub fn moves_to(&self, local: LocalStore) {
         let mut all = self.all();
         all.local = local;
-        (all.is_online, all.away) = (false, None);
+        all.away = None;
         all.eras += 1;
         all.entries.retain(|_, it| it.looks > 0);
         all.entries.values_mut().for_each(Entry::forgets);
@@ -869,7 +841,7 @@ impl Queries {
         let shown = all.entries.values().filter_map(Entry::says_loading_at);
         let mut again_ms = shown.filter(|at| *at > now_ms).min();
         let mut asks = vec![];
-        let Some(link) = link.filter(|_| all.is_online) else {
+        let Some(link) = link else {
             return Next {
                 asks,
                 again_ms,
@@ -914,7 +886,7 @@ impl Queries {
                 }
                 let every_ms = match is_right {
                     true => 0,
-                    false => entry.asks.at_most_every_ms(index),
+                    false => entry.asks.at_most_every_ms(),
                 };
                 let rests_until = entry.rests_until(&version, every_ms);
                 if rests_until > now_ms {

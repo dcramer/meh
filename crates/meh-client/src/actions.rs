@@ -2,7 +2,7 @@ use crate::{
     client_state::Problem,
     drafts::Posted,
     link::{BoxFuture, Link, ReconnectBackoff},
-    query::{Queries, Reads},
+    query::Queries,
 };
 use meh_link::{
     api::{Endpoint, ErrorCode, Index},
@@ -134,20 +134,12 @@ impl Goes {
         }
     }
 
-    pub fn link(&self) -> &Link {
-        &self.link
-    }
-
     pub fn opens_page(&self, url: String) {
         (self.opens)(url);
     }
 
     pub(crate) fn is_unsure(&self) -> bool {
         self.is_unsure.load(Ordering::Acquire)
-    }
-
-    pub async fn get<E: Reads>(&self, asked: E) -> Result<E::Answer> {
-        self.link.ask(asked).while_its_wanted().await
     }
 
     pub async fn tell<E: Endpoint + Clone>(&self, asked: E) -> Result<E::Answer> {

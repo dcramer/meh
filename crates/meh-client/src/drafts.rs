@@ -591,11 +591,9 @@ impl Drafts {
     }
 
     pub fn takes(&mut self, sent: Option<Origin>, is_kept: bool, now_ms: u64) {
-        let its = |sent: &Origin| self.of(&sent.of).is_some_and(|it| it.id == sent.draft);
-        let Some(sent) = sent.filter(its) else { return };
-        let Some(draft) = self.all.get(&sent.of) else {
-            return;
-        };
+        let Some(sent) = sent else { return };
+        let draft = self.all.get(&sent.of).filter(|it| it.id == sent.draft);
+        let Some(draft) = draft else { return };
         let mut rest = draft.after(&sent, now_ms);
         if !is_kept {
             rest.going.push(draft.goes(&sent));

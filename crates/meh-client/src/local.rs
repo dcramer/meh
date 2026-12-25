@@ -91,17 +91,6 @@ impl Key for ThreadId {
         self.to_string()
     }
 }
-
-impl Key for (Option<ThreadId>, String) {
-    fn thread(&self) -> Option<ThreadId> {
-        self.0
-    }
-
-    fn name(&self) -> String {
-        self.1.clone()
-    }
-}
-
 impl Key for (ThreadId, String) {
     fn thread(&self) -> Option<ThreadId> {
         Some(self.0)
@@ -500,11 +489,6 @@ impl<C: Collection> Items<C> {
         let flushed = meh_telemetry::blocking(move || store.flush()).await;
         flushed.expect("waiting for the local store doesn't panic");
     }
-
-    pub fn remove(&self, key: &C::Key) {
-        let at = At::of::<C>(key);
-        self.store.writes(self.generation, move |tx| at.remove(tx));
-    }
 }
 
 struct Writer {
@@ -518,7 +502,7 @@ impl Writer {
     fn works(mut self, asked: &Receiver<Job>) {
         self.db.drops_other_layouts();
         loop {
-            let first = match asked.recv_timeout(self.janitor.rests()) {
+            let first = match asked.recv_timeout(eviction::EVERY) {
                 Ok(job) => Some(job),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,

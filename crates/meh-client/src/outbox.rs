@@ -540,10 +540,6 @@ impl Outbox {
         its.is_some_and(|unsent| unsent.now.arrived_ms.is_none())
     }
 
-    pub fn is_unsent(&self, id: MessageId) -> bool {
-        self.holds(id)
-    }
-
     pub fn is_kept(&self, id: MessageId) -> bool {
         let its = self.get(id);
         its.is_some_and(|unsent| unsent.now.is_kept && unsent.now.unsaved.is_none())
@@ -1023,7 +1019,6 @@ impl Outbox {
         for unsent in &mut self.all {
             if unsent.thread() == thread && unsent.now.queued {
                 unsent.now.queued = false;
-                unsent.now.version += 1;
             }
         }
     }
@@ -1367,7 +1362,7 @@ fn is_there(index: &Index, thread: ThreadId) -> bool {
     listed.is_some_and(|listed| !is_starting(listed)) || index.starting.contains_key(&thread)
 }
 
-fn is_known(index: &Index, thread: ThreadId) -> bool {
+pub fn is_known(index: &Index, thread: ThreadId) -> bool {
     index.threads.contains_key(&thread) || index.starting.contains_key(&thread)
 }
 

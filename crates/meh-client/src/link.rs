@@ -316,10 +316,6 @@ impl Link {
         }
     }
 
-    pub fn is_fake(&self) -> bool {
-        matches!(self.peer, Peer::Fake(_))
-    }
-
     pub fn paired(&self) -> &Paired {
         self.peer.paired()
     }
@@ -372,10 +368,6 @@ impl Link {
 
     pub(crate) fn starts(&self, work: impl Future<Output = ()> + Send + 'static) -> AbortHandle {
         self.runtime.spawn(work).abort_handle()
-    }
-
-    fn device(&self) -> DeviceId {
-        self.paired().device
     }
 
     pub fn look_again(&self) {
@@ -638,11 +630,6 @@ impl Link {
         })
     }
 
-    pub fn file(&self, asked: impl Endpoint<Answer = File>) -> Asked<File> {
-        let peer = self.peer.clone();
-        self.run(async move { peer.file(asked).await })
-    }
-
     pub fn set(&self, asked: impl Endpoint) -> Asked<()> {
         let peer = self.peer.clone();
         self.run(async move { peer.ask(asked).await.map(drop) })
@@ -653,8 +640,8 @@ impl Link {
     }
 
     pub fn follow_screens(&self, thread: ThreadId) -> Following<Result<Vec<OnScreen>>> {
-        let (link, (out, news)) = (self.clone(), unbounded_channel());
-        let follow = async move {
+        let link = self.clone();
+        self.following(move |out| async move {
             let mut after = NOTHING_HEARD_YET;
             loop {
                 match link.ask(ListScreens { thread, after }).await {
@@ -673,11 +660,7 @@ impl Link {
                     }
                 }
             }
-        };
-        Following {
-            news,
-            task: self.runtime.spawn(follow).abort_handle(),
-        }
+        })
     }
 
     pub fn follow_screen(&self, asked: FollowScreen) -> Frames {
@@ -719,16 +702,11 @@ impl Link {
             }
         })
     }
-
     pub(crate) fn remote(&self) -> Option<&Client> {
         match &self.peer {
             Peer::Remote(client) => Some(client),
             Peer::Fake(_) => None,
         }
-    }
-
-    pub fn is_own(&self, device: DeviceId) -> bool {
-        device == self.device()
     }
 }
 
