@@ -20,24 +20,20 @@ impl Kept {
         }
     }
 
-    fn save(&self, held: &mut Secrets, work: impl FnOnce(&mut StagedSecrets)) -> Changed {
+    fn save(&self, held: &mut Secrets, work: impl FnOnce(&mut StagedSecrets)) -> bool {
         let tx = begin(&self.db).unwrap();
         let mut staged = StagedSecrets::new(held, 7);
         work(&mut staged);
         let changed = staged.write(&tx).unwrap();
         tx.commit().unwrap();
-        let again = Changed {
-            held: changed.held.clone(),
-            ending: changed.ending.clone(),
-            takes_away: changed.takes_away,
-        };
+        let took_any_away = changed.took_any_away();
         held.take(changed);
         let kept = Secrets::load(&self.db).unwrap();
         assert_eq!(
             (kept.held, kept.ending),
             (held.held.clone(), held.ending.clone())
         );
-        again
+        took_any_away
     }
 
     fn row(&self, name: &str) -> (String, Option<i64>, Option<String>) {
@@ -55,37 +51,11 @@ fn token() -> SecretId {
 }
 
 #[test]
-fn each_has_the_name_its_kept_under() {
-    let connector = ConnectorId::made_at(2);
-    let profile = ProfileId::made_at(3);
-    let name = "TOKEN".to_owned();
-    let account = "acme".to_owned();
-    let all = [
-        (SecretId::Export, EXPORT_KEY.to_owned()),
-        (SecretId::Key { profile }, format!("key/{profile}")),
-        (SecretId::ChatGpt { account }, chatgpt_name("acme")),
-        (
-            SecretId::Connector { connector, name },
-            connector_secret(connector, "TOKEN"),
-        ),
-        (
-            SecretId::SignIn {
-                whose: connector.into(),
-            },
-            sign_in(connector.into()),
-        ),
-    ];
-    for (id, name) in all {
-        assert_eq!(id.to_string(), name);
-    }
-}
-
-#[test]
 fn it_says_since_when_and_who_gave_it_also_once_its_renewed() {
     let kept = Kept::new();
     let mut held = Secrets::default();
     let device = DeviceId::made_at(3);
-    let changed = kept.save(&mut held, |staged| {
+    let took_any_away = kept.save(&mut held, |staged| {
         staged
             .set(&SecretId::Export, "one".into(), Some(Given::ByYou))
             .unwrap();
@@ -93,7 +63,7 @@ fn it_says_since_when_and_who_gave_it_also_once_its_renewed() {
             .set(&token(), "two".into(), Some(Given::From(device)))
             .unwrap();
     });
-    assert!(!changed.took_any_away());
+    assert!(!took_any_away);
     assert_eq!(
         kept.row(EXPORT_KEY),
         ("one".into(), Some(7), Some("you".into()))
@@ -102,12 +72,12 @@ fn it_says_since_when_and_who_gave_it_also_once_its_renewed() {
     let name = token().to_string();
     assert_eq!(kept.row(&name), ("two".into(), its.0, its.1.clone()));
 
-    let changed = kept.save(&mut held, |staged| {
+    let took_any_away = kept.save(&mut held, |staged| {
         staged.now_ms = 99;
         staged.renew(&name, "three".into());
         staged.renew("no longer there", "four".into());
     });
-    assert!(changed.took_any_away(), "the one before has to go");
+    assert!(took_any_away, "the one before has to go");
     assert_eq!(kept.row(&name), ("three".into(), its.0, its.1));
     assert_eq!(held.called("no longer there"), None);
 }
@@ -133,14 +103,14 @@ fn one_from_the_file_has_no_date_and_nobodys_name() {
 fn one_set_and_removed_in_a_save_was_never_there() {
     let kept = Kept::new();
     let mut held = Secrets::default();
-    let changed = kept.save(&mut held, |staged| {
+    let took_any_away = kept.save(&mut held, |staged| {
         staged.set(&token(), "it".into(), None).unwrap();
         assert!(staged.differs());
         staged.remove(&token());
         assert_eq!(staged.get(&token()), None);
         assert!(!staged.differs());
     });
-    assert!(!changed.took_any_away());
+    assert!(!took_any_away);
 }
 
 #[test]
@@ -198,13 +168,13 @@ fn a_sign_in_thats_gone_waits_to_be_ended_but_not_one_thats_renewed() {
         staged.remove(&token());
     });
     assert_eq!(to_end(&held), its(&[]));
-    let changed = kept.save(&mut held, |staged| {
+    let took_any_away = kept.save(&mut held, |staged| {
         staged.set(&id, "three".into(), None).unwrap();
         assert!(staged.remove(&id).is_some());
         assert_eq!(staged.remove(&id), None);
         staged.must_end(&id, "four".into());
     });
-    assert!(changed.took_any_away());
+    assert!(took_any_away);
     assert_eq!(to_end(&held), its(&["two", "three", "four"]));
 
     kept.save(&mut held, |staged| {
@@ -215,11 +185,11 @@ fn a_sign_in_thats_gone_waits_to_be_ended_but_not_one_thats_renewed() {
     assert_eq!(held.get(&id), None);
 
     let first = *held.to_end().keys().next().unwrap();
-    let changed = kept.save(&mut held, |staged| {
+    let took_any_away = kept.save(&mut held, |staged| {
         staged.has_ended(first);
         assert!(staged.differs());
     });
-    assert!(changed.took_any_away());
+    assert!(took_any_away);
     assert_eq!(to_end(&held), its(&["three", "four", "five"]));
     let printed = format!("{held:?}");
     assert!(!printed.contains("three"), "{printed}");

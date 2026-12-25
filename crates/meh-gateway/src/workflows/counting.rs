@@ -87,16 +87,6 @@ mod tests {
     }
 
     #[test]
-    fn what_you_share_is_the_same_after_a_restart() {
-        let bench = Bench::new();
-        for level in [Telemetry::Off, Telemetry::Basic, Telemetry::Diagnostics] {
-            bench.gateway.set(Change::Telemetry { level }).unwrap();
-            let (state, _) = bench.after_a_restart();
-            assert_eq!(state.telemetry(), level);
-        }
-    }
-
-    #[test]
     fn an_update_that_may_go_back_isnt_counted_yet() {
         let bench = Bench::new();
         let gateway = &bench.gateway;

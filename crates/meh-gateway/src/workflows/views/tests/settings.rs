@@ -1,7 +1,4 @@
-use super::{
-    super::{clicking::click_in_settings, looking::turns},
-    *,
-};
+use super::{super::clicking::click_in_settings, *};
 use crate::{
     bench::allow_writes,
     components::{exports::begins_sending, views},

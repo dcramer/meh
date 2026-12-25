@@ -20,6 +20,7 @@ use meh_proto::{
     event::{Event, EventKind, TurnEnd, Usage},
     id::{DeviceId, ProjectId, QuestionId, ThreadId},
     profile::Harness,
+    thread::Summary,
 };
 
 const MINUTE_MS: u64 = 60 * 1000;
@@ -29,6 +30,16 @@ struct Home {
     laptop: Laptop,
     worker: (DeviceId, u64),
     thread: ThreadId,
+}
+
+fn apply(summary: &mut Summary, kind: EventKind) {
+    summary.note_what_shows();
+    let event = Event {
+        seq: summary.seq + 1,
+        at_ms: now_ms(),
+        kind,
+    };
+    summary.apply(&event).unwrap();
 }
 
 impl Home {
@@ -47,26 +58,27 @@ impl Home {
         }
     }
 
+    fn says(&self, thread: ThreadId, summary: Summary) -> Result<()> {
+        let says = Report::Thread {
+            thread,
+            project: ProjectId::made_at(1),
+            summary: Box::new(summary),
+        };
+        let (worker, link) = self.worker;
+        self.bench
+            .gateway
+            .report(worker, link, vec![says])
+            .map(drop)
+    }
+
     fn hears(&self, kinds: impl IntoIterator<Item = EventKind>) -> Result<()> {
         let gateway = &self.bench.gateway;
         let listed = gateway.index().threads.remove(&self.thread).unwrap();
         let mut summary = listed.summary;
         for kind in kinds {
-            summary.note_what_shows();
-            let event = Event {
-                seq: summary.seq + 1,
-                at_ms: now_ms(),
-                kind,
-            };
-            summary.apply(&event).unwrap();
+            apply(&mut summary, kind);
         }
-        let changed = Report::Thread {
-            thread: self.thread,
-            project: ProjectId::made_at(1),
-            summary: Box::new(summary),
-        };
-        let (worker, link) = self.worker;
-        gateway.report(worker, link, vec![changed]).map(drop)
+        self.says(self.thread, summary)
     }
 
     fn fails(&self) -> Result<()> {
@@ -466,39 +478,14 @@ fn an_offline_phone_with_a_push_pass_is_picked_unless_the_relay_is_off() {
 
 #[test]
 fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
-    use meh_proto::{
-        id::ProfileId,
-        thread::{Summary, WaitsForYou},
-    };
+    use meh_proto::{id::ProfileId, thread::WaitsForYou};
 
     let home = Home::new();
     let gateway = &home.bench.gateway;
-    let (worker, link) = home.worker;
     let child = ThreadId::made_at(20);
     let mut summary = meh_testing::thread_summary("Child", ProfileId::made_at(1), now_ms());
     summary.parent = Some(home.thread);
-    let report = |summary: &Summary| {
-        gateway
-            .report(
-                worker,
-                link,
-                vec![Report::Thread {
-                    thread: child,
-                    project: ProjectId::made_at(1),
-                    summary: Box::new(summary.clone()),
-                }],
-            )
-            .unwrap();
-    };
-    let apply = |summary: &mut Summary, kind: EventKind| {
-        summary.note_what_shows();
-        let event = Event {
-            seq: summary.seq + 1,
-            at_ms: now_ms(),
-            kind,
-        };
-        summary.apply(&event).unwrap();
-    };
+    let report = |summary: &Summary| home.says(child, summary.clone()).unwrap();
     report(&summary);
 
     apply(&mut summary, EventKind::TurnStarted);
@@ -579,19 +566,7 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
         },
     );
     assert_eq!(
-        count_alerts(&home, || {
-            gateway
-                .report(
-                    worker,
-                    link,
-                    vec![Report::Thread {
-                        thread: home.thread,
-                        project: ProjectId::made_at(1),
-                        summary: Box::new(parent.clone()),
-                    }],
-                )
-                .unwrap();
-        }),
+        count_alerts(&home, || home.says(home.thread, parent.clone()).unwrap()),
         0,
         "a subthread writing to a held parent stays silent"
     );

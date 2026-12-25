@@ -321,6 +321,6 @@ fn a_name_never_leads_to_another_connector_thats_called_almost_the_same() {
     home.index
         .sign_ins
         .insert(acme.connector().unwrap(), Default::default());
-    home.index.skill_sources.clear();
+    home.index.skill_sources.remove(0);
     assert_eq!(home.finds("acme:refunds"), NOT_THERE, "it has none now");
 }

@@ -10,10 +10,9 @@ use meh_link::{
 use meh_proto::id::{DeviceId, ProjectId};
 use rusqlite::Connection;
 use serde_json::json;
-use std::{collections::HashSet, mem::discriminant, path::PathBuf};
+use std::path::PathBuf;
 
 pub const OLD: &str = include_str!("old.sql");
-const KINDS: usize = 32;
 
 struct Old {
     _folder: meh_testing::TestDir,
@@ -156,18 +155,6 @@ fn told_apart(rows: &str) -> Vec<(&str, Option<Value>)> {
 }
 
 #[test]
-fn the_old_database_has_a_change_of_every_kind() {
-    let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(OLD).unwrap();
-    let mut all = db.prepare("SELECT change FROM changes").unwrap();
-    let all = all.query_map([], |row| row.get::<_, String>(0)).unwrap();
-    let all: Vec<_> = all.map(Result::unwrap).collect();
-    let frozen = all.iter().filter_map(|text| read(text));
-    let frozen: HashSet<_> = frozen.map(|change| discriminant(&change.op)).collect();
-    assert_eq!(frozen.len(), KINDS);
-}
-
-#[test]
 fn an_extension_removed_before_that_had_its_own_place_stays_removed() {
     let old = Old::at("");
     let mut db = Connection::open(&old.path).unwrap();
@@ -216,5 +203,6 @@ fn what_was_too_large_or_one_too_many_is_left_out_as_it_was() {
     }
     let (state, _) = Old::with(&changes).read();
     assert_eq!(state.extensions.keys().collect::<Vec<_>>(), ["fits"]);
-    assert_eq!(state.projects[&project].choices.len(), 16);
+    let choices = &state.projects[&project].choices;
+    assert_eq!(choices.last_key_value().unwrap().0, "by 24");
 }

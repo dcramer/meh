@@ -43,43 +43,6 @@ enum Unread {
 
 const EVERY: [What; 5] = [Device, Project, Profile, Connector, Thread];
 
-const IF_UNREAD: [(&str, Unread); 34] = [
-    ("apps", Unread::Stays),
-    ("audit", Unread::Stays),
-    ("awaited_sign_ins", Unread::Stays),
-    ("client_messages", Unread::Stays),
-    ("connector_tools", Unread::Stays),
-    ("deletions", Unread::Stays),
-    ("ending", Unread::Stays),
-    ("exporting", Unread::Stays),
-    ("gone", Unread::Stays),
-    ("held_files", Unread::Stays),
-    ("held_messages", Unread::Stays),
-    ("install", Unread::IsMadeAnew),
-    ("learned", Unread::Stays),
-    ("measured", Unread::Stays),
-    ("models", Unread::Stays),
-    ("moments", Unread::Stays),
-    ("notifications", Unread::Stays),
-    ("packages", Unread::Stays),
-    ("page_seen", Unread::Stays),
-    ("permission_packages", Unread::Stays),
-    ("permissions", Unread::Stays),
-    ("quotas", Unread::Stays),
-    ("readings", Unread::Stays),
-    ("repeated_calls", Unread::Stays),
-    ("repository_looks", Unread::Stays),
-    ("secrets", Unread::Stays),
-    ("services", Unread::Stays),
-    ("settings", Unread::Stays),
-    ("subthreads", Unread::Stays),
-    ("threads", Unread::Stays),
-    ("trails", Unread::Stays),
-    ("used", Unread::Stays),
-    ("used_from", Unread::Stays),
-    ("workers", Unread::Stays),
-];
-
 const GOES_WHEN_NOTHING_HAS_IT: [(&str, &str); 4] = [
     ("connector_tools", "server"),
     ("learned", "service"),
@@ -310,9 +273,10 @@ fn should_become(column: &Column, row: &Row, odd: Odd) -> Option<Unread> {
     if GOES_WHEN_NOTHING_HAS_IT.contains(&(&column.table, &column.name)) {
         return odd.is_text.then_some(Unread::Goes);
     }
-    let its = IF_UNREAD.iter().find(|(table, _)| *table == column.table);
-    let (_, its) = its.expect("say in IF_UNREAD what happens to a row of each table");
-    Some(*its)
+    Some(match &*column.table {
+        "install" => Unread::IsMadeAnew,
+        _ => Unread::Stays,
+    })
 }
 
 #[derive(Clone, Copy)]

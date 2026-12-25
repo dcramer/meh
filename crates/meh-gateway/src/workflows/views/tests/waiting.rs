@@ -1,6 +1,4 @@
 use super::*;
-use meh_link::api::views::WaitForViews;
-use meh_proto::event::EventKind;
 use std::slice::from_ref;
 
 fn reads() -> Desk {

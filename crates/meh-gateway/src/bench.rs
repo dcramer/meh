@@ -848,20 +848,13 @@ pub(super) fn project(id: ProjectId, name: &str) -> Adds {
 #[cfg(test)]
 pub(super) fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
     let gateway = &bench.gateway;
-    let (worker, thread) = (DeviceId::made_at(2), ThreadId::made_at(1));
-    let device = Introduction {
-        id: worker,
-        key: DeviceKey::generate().public(),
-        name: "gpu-01".into(),
-        kind: DeviceKind::Computer,
-    };
-    gateway.set(Adds::Device { device }).unwrap();
+    let Worker { id, link, .. } = Worker::joins(gateway, 2);
+    let thread = ThreadId::made_at(1);
     let summary = summary(ProfileId::made_at(1));
-    let (link, _) = gateway.link(worker);
     let its = [(thread, (ProjectId::made_at(1), summary))];
     let has_a_thread = hello(WorkerInfo::default(), its);
-    gateway.report(worker, link, vec![has_a_thread]).unwrap();
-    (worker, link, thread)
+    gateway.report(id, link, vec![has_a_thread]).unwrap();
+    (id, link, thread)
 }
 
 pub(super) fn summary(profile: ProfileId) -> Summary {

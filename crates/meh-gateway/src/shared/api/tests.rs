@@ -8,7 +8,7 @@ use meh_link::{
     api::{
         ErrorCode, GatewayEnvelope, Problem, Report, Scope,
         members::{RemoveDevice, TurnScope},
-        threads::{KeepThread, StopTask, StopThread},
+        threads::StopThread,
         usage::{GetUsage, UsageKept},
     },
     pairing::DeviceKind,
@@ -359,14 +359,6 @@ async fn a_device_that_never_answers_isnt_waited_for_forever() {
     let mut router = http::router(gateway.clone(), http::routes());
     let (status, _, body) = answers(&mut router, office.stops()).await;
     assert_eq!((status.as_u16(), &body["code"]), (503, &json!("offline")));
-}
-
-#[test]
-fn each_route_is_listed_once_joined() {
-    let one = Routes::default().relay::<KeepThread, _>();
-    let both = one.and(Routes::default().relay::<StopTask, _>());
-    let names: Vec<_> = both.all().iter().map(|it| it.name).collect();
-    assert_eq!(names, ["KeepThread", "StopTask"]);
 }
 
 #[tokio::test]

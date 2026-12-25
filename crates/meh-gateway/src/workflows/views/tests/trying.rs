@@ -63,17 +63,12 @@ impl Desk {
 
     async fn keeps_it(&self, mark: String) -> Result<()> {
         let thread = self.thread;
-        let by = self
-            .gateway
-            .lets_in(self.laptop.id, &[Scope::Admin])
-            .unwrap();
-        let agrees_to = None;
         let asked = KeepTried {
             thread,
             mark,
-            agrees_to,
+            agrees_to: None,
         };
-        let keeps = keep_tried(self.gateway.clone(), by, asked);
+        let keeps = keep_tried(self.gateway.clone(), self.on_the_laptop(), asked);
         meh_testing::soon(keeps).await.map(drop)
     }
 
@@ -274,12 +269,14 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
     assert_eq!(desk.says().await, "api", "its page is what there is to see");
 
     let elses = Worker::joins(gateway, 3);
-    let panel = TOY.to_owned();
-    let asks = [
-        worker_rpc::TryExtension { thread, folder }.into(),
-        worker_rpc::ReadPanel { thread, panel }.into(),
-    ];
-    for asked in asks {
+    let asks = || {
+        let (folder, panel) = (FOLDER.to_owned(), TOY.to_owned());
+        [
+            worker_rpc::TryExtension { thread, folder }.into(),
+            worker_rpc::ReadPanel { thread, panel }.into(),
+        ]
+    };
+    for asked in asks() {
         let answer =
             for_agents::answers(&AgentGateway::new(gateway.clone(), elses.id), asked).await;
         assert!(answer.unwrap_err().words.contains("its own threads"));
@@ -292,16 +289,7 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
         let group = Some(group.to_owned());
         gateway.set(Change::Group { of, group }).unwrap();
     }
-    let panel = TOY.to_owned();
-    let asks = [
-        worker_rpc::TryExtension {
-            thread,
-            folder: FOLDER.to_owned(),
-        }
-        .into(),
-        worker_rpc::ReadPanel { thread, panel }.into(),
-    ];
-    for asked in asks {
+    for asked in asks() {
         let answer =
             for_agents::answers(&AgentGateway::new(gateway.clone(), desk.worker.0), asked).await;
         assert_eq!(answer.unwrap_err().kind, RpcErrorKind::NoThread);
