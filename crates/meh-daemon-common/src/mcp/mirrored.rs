@@ -5,7 +5,6 @@ use serde_json::Value;
 const MARK: &str = "x-mcp-header";
 const LARGEST_INTEGER: u64 = (1 << 53) - 1;
 
-#[derive(Debug, PartialEq)]
 struct Mirrored {
     at: Vec<String>,
     header: HeaderName,

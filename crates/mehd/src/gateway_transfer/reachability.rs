@@ -86,11 +86,8 @@ pub(super) async fn reachable(addresses: &[String]) -> Vec<String> {
     join_all(tried).await.into_iter().flatten().collect()
 }
 
-pub(super) async fn order_by_reachable(addresses: Vec<String>) -> Vec<String> {
-    let tried = addresses.into_iter().map(|address| async move {
-        let answers = can_reach(std::slice::from_ref(&address)).await;
-        (address, answers)
-    });
-    let (near, far): (Vec<_>, Vec<_>) = join_all(tried).await.into_iter().partition(|it| it.1);
-    near.into_iter().chain(far).map(|(it, _)| it).collect()
+pub(super) async fn order_by_reachable(mut addresses: Vec<String>) -> Vec<String> {
+    let near = reachable(&addresses).await;
+    addresses.sort_by_key(|address| !near.contains(address));
+    addresses
 }

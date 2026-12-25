@@ -61,7 +61,6 @@ pub struct Resource {
     pub size: u64,
 }
 
-#[derive(Debug, PartialEq)]
 pub struct File<'a> {
     pub path: String,
     pub is: &'a Resource,
@@ -257,15 +256,6 @@ pub enum NotWhole {
 impl From<Refusal> for NotWhole {
     fn from(why: Refusal) -> Self {
         Self::Because(why)
-    }
-}
-
-impl From<NotWhole> for String {
-    fn from(why: NotWhole) -> Self {
-        match why {
-            NotWhole::IsAnother(why) => why,
-            NotWhole::Because(why) => why.message,
-        }
     }
 }
 

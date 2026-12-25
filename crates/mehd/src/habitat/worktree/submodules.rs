@@ -187,7 +187,7 @@ fn is_empty(folder: &Path) -> Result<bool> {
     Ok(entries(folder)?.is_empty())
 }
 
-fn exists(path: &Path) -> io::Result<bool> {
+pub fn exists(path: &Path) -> io::Result<bool> {
     match path.symlink_metadata() {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),

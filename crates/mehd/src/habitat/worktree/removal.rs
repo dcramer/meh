@@ -241,11 +241,7 @@ fn make_dirs_writable(folder: &Path) {
 }
 
 pub fn cleanup_staged_deletions(root: &Path) -> io::Result<()> {
-    let entries = match fs::read_dir(root) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        entries => entries?,
-    };
-    for entry in entries {
+    for entry in fs::read_dir(root)? {
         let entry = entry?;
         if entry
             .file_name()

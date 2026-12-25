@@ -47,9 +47,7 @@ impl Record {
         Ok(self.0.join("locked").exists()
             || self.0.join("modules").exists()
             || submodules::holds_changes(&self.0)?
-            || off_branch::has_commits(&tree.base, |ask| {
-                submodules::ask_in(&self.0, ask.iter().copied())
-            })?
+            || off_branch::has_commits(&tree.base, |args| self.ask(args))?
             || self.has_staged()?)
     }
 

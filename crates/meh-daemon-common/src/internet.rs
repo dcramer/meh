@@ -23,7 +23,7 @@ const STAYS_CONNECTED: Duration = Duration::from_secs(30);
 const PROXIES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
 const HTTP_PROXIES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
 
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum Unreached {
     #[error(
         "this device reaches the internet through a proxy, so meh can't check where that leads"
@@ -70,18 +70,6 @@ impl ConnectorProxies {
 impl fmt::Debug for Internet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("the internet")
-    }
-}
-
-impl PartialEq for Internet {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Default for Internet {
-    fn default() -> Self {
-        Self::nowhere()
     }
 }
 

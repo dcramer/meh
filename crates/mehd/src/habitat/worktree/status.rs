@@ -135,10 +135,8 @@ pub(super) fn inspect_with_existence(
 }
 
 pub fn worktree_exists(tree: &Worktree) -> Result<bool> {
-    match tree.path.symlink_metadata() {
-        Ok(_) => return Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+    if submodules::exists(&tree.path)? {
+        return Ok(true);
     }
     let parent_exists = match tree.path.parent() {
         Some(parent) => match std::fs::metadata(parent) {

@@ -4,7 +4,6 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum For {
     ANewMessage,
     WhoAsked,
