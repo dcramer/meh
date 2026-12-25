@@ -6,6 +6,11 @@ const OPENS: [&str; 2] = ["file", "change"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(from = "Said")]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(with = "Said")
+)]
 pub struct Panel {
     pub named: Named,
     pub opens: Option<String>,
@@ -14,6 +19,8 @@ pub struct Panel {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Panel"))]
 struct Said {
     #[serde(default)]
     name: String,
@@ -21,6 +28,7 @@ struct Said {
     icon: String,
     #[serde(default)]
     opens: Option<String>,
+    #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(default)]
     draws: Vec<String>,
 }

@@ -200,7 +200,7 @@ fn what_an_extension_can_use_now_is_kept_for_later() {
     let its = frozen().join(API.to_string());
     assert!(
         its.is_dir(),
-        "add it, with examples of what's new to {its:?}. \
+        "run mise keep-api, and add examples of what's new to {its:?}. \
          MEH_KEEP_DRAWS=1 mise test each_example_of_an_older writes what they draw"
     );
 }

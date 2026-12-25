@@ -56,6 +56,7 @@ enum Comes {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Download {
     pub url: String,
     pub sha256: String,
@@ -106,6 +107,8 @@ pub struct FilledIn<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Command"))]
 pub(super) struct Said {
     #[serde(default)]
     npm: Option<String>,

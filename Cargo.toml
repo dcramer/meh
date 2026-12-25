@@ -89,6 +89,7 @@ meh-testing = { path = "crates/meh-testing" }
 meh-thread = { path = "crates/meh-thread" }
 meh-video = { path = "crates/meh-video" }
 meh-version = { path = "crates/meh-version" }
+schemars = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }

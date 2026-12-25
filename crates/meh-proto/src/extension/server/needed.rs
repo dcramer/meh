@@ -9,6 +9,7 @@ const MOST_NAMES: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 enum Names {
     One(String),
     AnyOf(Vec<String>),
@@ -25,6 +26,7 @@ impl Names {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Needed {
     program: Names,
     #[serde(default)]

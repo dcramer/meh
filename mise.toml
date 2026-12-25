@@ -98,7 +98,12 @@ run = [
   "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(meh-client) & test(page_types)'",
   "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & test(cli_docs_metadata)'",
   "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & test(tool_docs_metadata)'",
+  "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(meh-extensions) & test(schemas)'",
 ]
+
+[tasks.keep-api]
+description = "Keep what an extension can use with a new API number, before anything of it changes"
+run = "node scripts/keep-api.mjs"
 
 [tasks.audit-packages]
 description = "Look for known security problems in meh's Rust and npm packages. mise audit only checks the tools"

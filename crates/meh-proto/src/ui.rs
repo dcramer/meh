@@ -1,8 +1,12 @@
 mod in_words;
 pub mod pick;
 mod pull_request;
+#[cfg(feature = "schema")]
+mod schema;
 
 pub use self::pull_request::{CheckRow, Gate, PrGroup, PrRow, PullRequestView, Said, Standing};
+#[cfg(feature = "schema")]
+pub use self::schema::schema;
 
 use crate::{id::ThreadId, pr::PULL_REQUEST_PANEL};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -16,6 +20,7 @@ fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D:
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "view", rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum View {
     Column {
         children: Vec<View>,
@@ -34,6 +39,7 @@ pub enum View {
     },
     Facts {
         rows: Vec<(String, String)>,
+        #[cfg_attr(feature = "schema", schemars(skip))]
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         code: Vec<String>,
     },
@@ -63,6 +69,7 @@ pub enum View {
     Buttons {
         buttons: Vec<Button>,
     },
+    #[cfg_attr(feature = "schema", schemars(skip))]
     Input {
         placeholder: String,
         button: String,
@@ -86,6 +93,7 @@ pub enum View {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
     },
+    #[cfg_attr(feature = "schema", schemars(skip))]
     Bars {
         label: String,
         values: Vec<f64>,
@@ -103,13 +111,17 @@ pub enum View {
         head: Vec<String>,
         rows: Vec<Vec<String>>,
     },
+    #[cfg_attr(feature = "schema", schemars(skip))]
     PullRequest(Box<PullRequestView>),
+    #[cfg_attr(feature = "schema", schemars(skip))]
     PullRequests {
         groups: Vec<PrGroup>,
     },
+    #[cfg_attr(feature = "schema", schemars(skip))]
     Terminal {
         terminal: String,
     },
+    #[cfg_attr(feature = "schema", schemars(skip))]
     Page {
         url: Option<String>,
     },
@@ -117,20 +129,24 @@ pub enum View {
         title: String,
         #[serde(default)]
         text: String,
+        #[cfg_attr(feature = "schema", schemars(skip))]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         button: Option<Button>,
     },
+    #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(other)]
     Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Choice {
     pub label: String,
     pub value: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Share {
     pub label: String,
     pub value: f64,
@@ -138,6 +154,7 @@ pub struct Share {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Point {
     pub value: Option<f64>,
     pub says: String,
@@ -145,6 +162,7 @@ pub struct Point {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Icon {
     Folder,
     File,
@@ -153,12 +171,14 @@ pub enum Icon {
     Running,
     Skipped,
     Person,
+    #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(other)]
     Unknown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Row {
     pub icon: Option<Icon>,
     pub title: String,
@@ -179,8 +199,10 @@ pub struct Row {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GraphBox {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
     pub thread: Option<ThreadId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -200,6 +222,7 @@ impl GraphBox {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Button {
     pub label: String,
     #[serde(flatten)]
@@ -213,6 +236,7 @@ pub struct Button {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Asks {
     pub label: String,
     #[serde(default)]
@@ -239,12 +263,14 @@ impl Asks {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Does {
     Action(Value),
     Link(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Step {
     pub label: String,
     #[serde(
@@ -256,6 +282,7 @@ pub struct Step {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Search {
     pub label: String,
     #[serde(default)]
@@ -285,6 +312,7 @@ impl Search {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Around {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up: Option<Value>,

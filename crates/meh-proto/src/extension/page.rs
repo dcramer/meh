@@ -3,6 +3,7 @@ use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum PageOf {
     #[default]
     Project,
@@ -11,6 +12,11 @@ pub enum PageOf {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(from = "Said")]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(with = "Said")
+)]
 pub struct Page {
     pub named: Named,
     pub of: PageOf,
@@ -18,6 +24,8 @@ pub struct Page {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Page"))]
 struct Said {
     #[serde(default)]
     name: String,

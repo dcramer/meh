@@ -12,8 +12,8 @@ use meh_link::{api::ask, pairing::DeviceKind};
 use meh_proto::{
     event::EventKind,
     extension::{
-        API, CODE, InFolder, MANIFEST, Package, Reported, Server, TYPES, Tried, is_name, own_id,
-        shortened,
+        API, CODE, InFolder, MANIFEST, Package, Reported, SCHEMA, Server, TEST, TYPES, Tried,
+        is_name, own_id, shortened,
     },
     id::{DeviceId, ThreadId},
 };
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Write as _,
     path::Path,
     sync::Mutex,
     time::Duration,
@@ -31,31 +32,37 @@ const LONGEST: usize = 6000;
 const LONGEST_REPORT: usize = 40_000;
 const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 pub const AGREED: &str = "tried";
-const STARTER: &str = include_str!("../../../meh-extensions/starter/main.ts");
+const STARTER: &str = include_str!("../../../meh-extensions/starter/tools.meh/main.ts");
+const ITS_TESTS: &str = include_str!("../../../meh-extensions/starter/test/main.ts");
 const ALL_TYPES: &str = include_str!("../../../meh-extensions/meh.d.ts");
+const TO_CHECK_WITH: [(&str, &str); 3] = [
+    (TYPES, ALL_TYPES),
+    (
+        SCHEMA,
+        include_str!("../../../meh-extensions/plugin.schema.json"),
+    ),
+    (
+        "tsconfig.json",
+        include_str!("../../../meh-extensions/starter/tsconfig.json"),
+    ),
+];
 
-const HOW: &str = "\
-- `tools.meh/meh.d.ts` has everything it can use. Read that first, and leave it as it is.
-- `tools.meh/main.ts` is the panel. It's about this thread. For something about the whole project, \
-write a `page` with a `render` in place of `panel`, or both, in it and in `plugin.json`.
-- `plugin.json` has its name, a Lucide icon, and in `scopes` what it \
-needs: `\"read\": [\"coverage/\"]` for files there or `true` for any, `\"changes\": true`, `\"threads\": true` to list threads, and \
-`\"say\": true` to message this thread or start another. They see all of it before they agree, so ask for no more than it needs.
-- It knows the thread's project, repository, pull request and branch without asking for anything.
-- It's drawn again when you save, and when something it read is different.
-- It can send, start or save something only from an action, which somebody has to click. \
-There's no network, and no programs, timers, Node or npm.
-- `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{\"mcpServers\": \
-{\"coverage\": {\"command\": \"node\", \"args\": [\"${PLUGIN_ROOT}/server.mjs\"]}}}`. Name each of its files \
-like that, and give npx packages an exact version. One at an address is `{\"type\": \"http\", \"url\": \"https://…\"}`, \
-and works once it's kept. A program runs as them, so nothing of it starts before they agree \
-beside this thread, and again each time you change it.
-- Once kept it's in every thread, also of other projects, and a page is for every project. Reading a file that isn't there throws: \
-catch that, and say what's missing with ui.nothing.
-- Leave out text that repeats a name, or says what the panel is for or that things will show up in it.
-- Call extension_try again after each change, to see what it drew or what's wrong.
-- When they like it, they click Keep it beside this thread. Then this \
-folder isn't needed. Don't commit it unless they ask you to.";
+const HOW: &str = r##"- `tools.meh/meh.d.ts` has everything it can use: read it first. `tools.meh/plugin.schema.json` checks `plugin.json`. Leave both as they are.
+- `tools.meh/main.ts` is the panel. It's about this thread, whose project, repository, pull request and branch it knows without asking. For something about the whole project, write a `page` with a `render` in place of `panel`, or both, in it and in `plugin.json`.
+- `plugin.json` has its name, a Lucide icon, and in `scopes` what it needs: `"read": ["coverage/"]` to read and list files there or `true` for any, which `search` needs, `"changes": true`, `"threads": true` to list threads, and `"say": true` to message this thread or start another. They see all of it before they agree, so ask for no more than it needs.
+- It's drawn again when you save, and when something it read is different. There's no `fetch`, and no timers, Node or npm in `main.ts`.
+- Only a panel and settings have `actions`. A panel's can send, start or save something, once somebody clicks. A page only shows things: what they open or pick draws it again with that as `at`.
+- `ui.pick` without `does` draws it again with the choice's `value` as `at`. With `does`, the action gets the whole choice, or nothing for `none`. `ui.button(label, does, { ask })` asks for text first, and the action gets `{ text, about }` with 1 to 80 characters. After a click it's drawn again, and an `Error` that an action throws is shown as you wrote it.
+- `ui.rows(rows, { find: "Find files" })` has a search box in which meh finds rows that are there. `ui.search` is only for a panel, to look for more: it draws it again with its `open` and what they typed in `at.typed`. `ui.under(at, view)` draws the view with a way back to that `at`, not in settings.
+- To read from a service they sign in to, give `plugin.json` an `account` as its schema has it, with the hosts that get the sign-in. They sign in with OAuth and PKCE. `client` is the ID of an app at the service that has no secret and allows http://127.0.0.1/auth/callback with any port. Only they can make one: ask for its ID, and never for a key.
+- Only two views can use the account. A page of all they have there is `extension<Account>({ page: { render({ account, get }, at) {…} } })`, with `"page": {"of": "account"}`. What they set up there is `settings`, with `"settings": {"writes": true}` so that a click can change something with `its.post`. meh keeps no choice from either. When the service refuses, `get(url)` throws an `Error` with its `status`. Both have to say something while `account.signed_in` is false: meh has the button for that, in Settings > Extensions.
+- `test/main.ts` has its tests, and in `samples` what each part is drawn with here: pretend threads, projects, accounts and what a service answers. Write a test for each thing somebody can click, pick or look for. Tests see only what they pretend, and aren't kept with it. In `answers`, an address answers every method, and `"POST https://…"` wins over it for that one. On what a test drew, `requests` has what the last drawing read, and what was sent is in `effects.posted`.
+- With Node, `npx -y -p typescript tsc -p <its folder>` finds mistakes in code that no test runs. Use it before you're done.
+- `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{"mcpServers": {"coverage": {"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]}}}`. Name each of its files like that, and give npx packages an exact version. One at an address is `{"type": "http", "url": "https://…"}`, and works once it's kept.
+- Once kept it's in every thread, also of other projects, and a page is for every project. Leave out text that repeats a name, or says what the panel is for or that things will show up in it.
+- Call extension_try again after each change. It says what each part drew, which tests fail, and what goes wrong in odd situations, such as a chat without changes or a service that refuses. Reading a file or listing a folder that isn't there throws. They'd see those words, so catch it and say what's missing with ui.nothing.
+- https://meh.tools/docs/extensions/building/ has more about each part, if you can open it.
+- When they like it, they click Keep it beside this thread. Then this folder isn't needed. Don't commit it unless they ask you to."##;
 const NOT_CHECKED: &str =
     "Its tests, samples and odd situations didn't run: they need the gateway's meh updated.";
 const HAS_THE_OLD_SHAPE: &str = "\
@@ -394,22 +401,40 @@ fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result
     if manifest.exists() || code.exists() {
         return Ok(Made::Already);
     }
-    let write = |file, text: &str| fs::write(file, text).map_err(say);
-    fs::create_dir_all(root.join(CODE).parent().unwrap_or(&root)).map_err(say)?;
-    write(root.join(TYPES), ALL_TYPES)?;
-    if let Some(kept) = kept {
-        write(code, &kept.code)?;
-        for (path, text) in &kept.files {
-            let file = within(tree, &format!("{folder}/{path}"))?;
-            fs::create_dir_all(file.parent().unwrap_or(&root)).map_err(say)?;
-            write(file, text)?;
+    let mut files: Vec<_> = TO_CHECK_WITH
+        .map(|(file, text)| (file, text.to_owned()))
+        .into();
+    let made = match kept {
+        Some(kept) => {
+            files.push((CODE, kept.code.to_string()));
+            let more = kept.files.iter();
+            files.extend(more.map(|(path, text)| (&**path, text.to_string())));
+            files.push((MANIFEST, kept.manifest.to_string()));
+            Made::FromKept
         }
-        write(manifest, &kept.manifest)?;
-        return Ok(Made::FromKept);
+        None => {
+            files.push((CODE, STARTER.to_owned()));
+            files.push((TEST, ITS_TESTS.to_owned()));
+            files.push((MANIFEST, format!("{:#}\n", starting_with(name))));
+            Made::New
+        }
+    };
+    let places = files.into_iter().map(|(file, text)| {
+        let place = within(tree, &format!("{folder}/{file}"))?;
+        match fs::symlink_metadata(&place) {
+            Ok(_) => Err(format!(
+                "{folder}/{file} is there already, and it would be overwritten. Give another folder"
+            )),
+            Err(_) => Ok((place, text)),
+        }
+    });
+    let places: Vec<_> = places.collect::<Result<_, String>>()?;
+    for (place, text) in places {
+        fs::create_dir_all(place.parent().unwrap_or(&root)).map_err(say)?;
+        let mut file = fs::File::create_new(place).map_err(say)?;
+        file.write_all(text.as_bytes()).map_err(say)?;
     }
-    write(code, STARTER)?;
-    write(manifest, &format!("{:#}\n", starting_with(name)))?;
-    Ok(Made::New)
+    Ok(made)
 }
 
 fn starting_with(name: &str) -> Value {
@@ -418,7 +443,7 @@ fn starting_with(name: &str) -> Value {
     let first = letters.next().map(|first| first.to_ascii_uppercase());
     let title: String = first.into_iter().chain(letters).collect();
     json!({
-        "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        "$schema": format!("./{SCHEMA}"),
         "name": name,
         "description": "What this panel is for",
         "extensions": {"tools.meh": {
@@ -443,10 +468,37 @@ mod tests {
         assert_eq!(manifest["name"], "test-coverage");
         let ours = &manifest["extensions"]["tools.meh"];
         assert_eq!(ours["panel"]["name"], "Test coverage");
-        assert_eq!(at(TYPES).unwrap(), ALL_TYPES);
+        for (file, text) in TO_CHECK_WITH.into_iter().chain([(TEST, ITS_TESTS)]) {
+            assert_eq!(at(file).unwrap(), text, "{file}");
+        }
+        let named = manifest["$schema"].as_str().unwrap();
+        assert_eq!(at(named).unwrap(), TO_CHECK_WITH[1].1);
         fs::write(tree.join("ui/test-coverage").join(CODE), "mine").unwrap();
         assert_eq!(make(), Ok(Made::Already));
         assert_eq!(at(CODE).unwrap(), "mine");
+    }
+
+    #[test]
+    fn a_file_that_is_there_already_is_never_overwritten() {
+        let kept = Package::new("{}", "kept");
+        for file in ["tsconfig.json", TEST, SCHEMA] {
+            for kept in [None, Some(&kept)] {
+                let tree = meh_testing::Folder::new();
+                let its = tree.join("web").join(file);
+                fs::create_dir_all(its.parent().unwrap()).unwrap();
+                fs::write(&its, "theirs").unwrap();
+                let made = make(&tree, "web", "web", kept);
+                if file == TEST && kept.is_some() {
+                    assert_eq!(made, Ok(Made::FromKept));
+                } else {
+                    let why = made.unwrap_err();
+                    assert!(why.starts_with(&format!("web/{file} is there")), "{why}");
+                    let left = fs::read_dir(tree.join("web")).unwrap().count();
+                    assert_eq!(left, 1, "nothing else is made");
+                }
+                assert_eq!(fs::read_to_string(&its).unwrap(), "theirs");
+            }
+        }
     }
 
     #[test]
@@ -457,15 +509,6 @@ mod tests {
         assert_eq!(made, Ok(Made::FromKept));
         let code = fs::read_to_string(tree.join("coverage").join(CODE));
         assert_eq!(code.unwrap(), "kept");
-    }
-
-    #[test]
-    fn nothing_is_made_outside_the_thread_s_folder() {
-        let tree = meh_testing::Folder::new();
-        for folder in ["../coverage", "/tmp/coverage", ".git/coverage"] {
-            let why = make(&tree, folder, "coverage", None).unwrap_err();
-            assert!(why.starts_with("that's outside"), "{folder}: {why}");
-        }
     }
 
     #[test]
@@ -481,6 +524,15 @@ mod tests {
         let failed = found("Its tests", Err("1 of 2 failed".to_owned()));
         let all = in_words(&[drew, failed]);
         assert!(all.starts_with("Not all of it works. Look at: Its tests.\n\n## Its panel"));
+    }
+
+    #[test]
+    fn nothing_is_made_outside_the_thread_s_folder() {
+        let tree = meh_testing::Folder::new();
+        for folder in ["../coverage", "/tmp/coverage", ".git/coverage"] {
+            let why = make(&tree, folder, "coverage", None).unwrap_err();
+            assert!(why.starts_with("that's outside"), "{folder}: {why}");
+        }
     }
 
     #[test]

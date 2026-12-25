@@ -56,3 +56,11 @@ fn each_example_passes_its_own_tests() {
         passes(name, &package, &its(TEST));
     }
 }
+
+#[test]
+fn what_a_new_one_starts_from_passes_its_own_tests() {
+    let its = here("starter");
+    let manifest = here("api/16/examples")("starter", "plugin.json").unwrap();
+    let package = Package::new(manifest, its(".", CODE).unwrap());
+    passes("starter", &package, &its(".", TEST).unwrap());
+}

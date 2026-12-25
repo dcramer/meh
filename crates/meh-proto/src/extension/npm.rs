@@ -12,6 +12,8 @@ const REGISTRY: &str = "https://registry.npmjs.org";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "FileInside"))]
 pub enum Inside {
     OnEach(String),
     By(BTreeMap<String, String>),

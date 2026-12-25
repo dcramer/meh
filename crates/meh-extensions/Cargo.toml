@@ -27,7 +27,9 @@ wasmtime = { version = "51", default-features = false, features = ["all-arch", "
 
 [dev-dependencies]
 wasmtime = { version = "51", default-features = false, features = ["runtime", "std", "pulley"] }
+jsonschema = { version = "0.67", default-features = false }
 meh-bundle.workspace = true
+meh-proto = { workspace = true, features = ["schema"] }
 meh-testing.workspace = true
 tokio.workspace = true
 proptest.workspace = true

@@ -1,0 +1,199 @@
+use super::{API, Said, command};
+use crate::schema::{also, written};
+use serde_json::{Value, json};
+
+const SINCE_A_SCHEMA: u32 = 16;
+const NOT_BLANK: &str = r"\S";
+const NAME: &str = "^[a-z0-9-]{1,40}$";
+const PLAIN: &str = r"^[!#-\[\]-~]+$";
+const POINTER: &str = r"^/[!#-\[\]-~]*$";
+const WORD: &str = "^(Basic )?(?![Bb][Aa][Ss][Ii][Cc]$)[A-Za-z0-9-]{1,40}$";
+const VERSION: &str = r"^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]*)?$";
+const PATH: &str = r"^(?!(.*/)?\.+(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$";
+const PACKAGE: &str =
+    r"^(@[a-z0-9][a-z0-9._-]*/)?([a-z0-9]|\$\{SYSTEM\})([a-z0-9._-]|\$\{SYSTEM\})*(@.*)?$";
+const REPOSITORY: &str = r"^(?!\.+/)[A-Za-z0-9._-]{1,100}/(?!\.+$)[A-Za-z0-9._-]{1,100}$";
+const SYSTEM: &str = "^(linux|darwin)-(x64|arm64)$";
+const VARIABLE: &str = "^(?!MEH_|[Nn][Oo]_[Pp][Rr][Oo][Xx][Yy]$)[A-Za-z_][A-Za-z0-9_]*$";
+const PROGRAM: &str = "^ *[A-Za-z0-9_+][A-Za-z0-9 ._+-]*$";
+const LABEL: &str = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?";
+const LAST_LABEL: &str = "[a-z]([a-z0-9-]{0,61}[a-z0-9])?";
+const NEVER_PUBLIC: &str = r"(?![^/]*\.(localhost|local|internal|arpa)(/|$))";
+
+fn host() -> String {
+    format!(r"{NEVER_PUBLIC}({LABEL}\.)+{LAST_LABEL}")
+}
+
+fn address() -> Value {
+    json!({"pattern": format!(r"^https://{}(/[!$->@-\[\]-~]*)?$", host()), "maxLength": 500})
+}
+
+fn has(part: &str, its: Value) -> Value {
+    json!({"required": [part], "properties": {part: its}})
+}
+
+fn needs(what: Value, needs: Value) -> Value {
+    json!({"if": what, "then": needs})
+}
+
+fn has_a_name(part: &str) -> Value {
+    let named = has("name", json!({"pattern": NOT_BLANK}));
+    json!({"properties": {part: {"anyOf": [{"type": "null"}, named]}}})
+}
+
+fn is_named() -> Value {
+    let on_top = has("name", json!({"type": "string", "pattern": NOT_BLANK}));
+    let screens = has_a_name("screens");
+    let there = json!({"type": "object"});
+    let has_a_part = [
+        has("panel", there.clone()),
+        has("page", there.clone()),
+        has("server", has("screens", there)),
+    ];
+    let in_each = json!({"allOf": [has_a_name("panel"), has_a_name("page"),
+        {"properties": {"server": screens}}, {"anyOf": has_a_part}]});
+    json!({"anyOf": [on_top, in_each]})
+}
+
+pub fn schema() -> Value {
+    let mut all = written::<Said>(
+        "What plugin.json of an extension has for meh",
+        |generator| generator.subschema_for::<command::Said>(),
+    );
+    let there = json!({"type": "object"});
+    let its_account = has("page", has("of", json!({"const": "account"})));
+    let has_an_account = has("account", there.clone());
+    also(
+        &mut all,
+        "/definitions/Ours",
+        json!({"additionalProperties": false, "allOf": [
+            is_named(),
+            needs(has("settings", there), has_an_account.clone()),
+            needs(its_account, has_an_account),
+        ]}),
+    );
+    let word = json!({"type": "string", "pattern": WORD});
+    let git = json!({"items": {"pattern": format!(r"^(\*\.)?{}$", host())}, "maxItems": 16,
+        "if": {"minItems": 1}, "then": {"contains": {"pattern": r"^[^*]"}}});
+    let host = json!({"pattern": format!("^{}$", host()), "maxLength": 253});
+    let of_a_system = json!({"propertyNames": {"pattern": SYSTEM}, "minProperties": 1});
+    let text = json!({"type": "string"});
+    let programs = json!({"pattern": PROGRAM});
+    for (at, more) in [
+        (
+            "Ours/properties/api",
+            json!({"minimum": SINCE_A_SCHEMA, "maximum": API}),
+        ),
+        (
+            "Reads/anyOf/1/items",
+            json!({"minLength": 1, "pattern": r"^[^\u0000-\u001f\u007f-\u009f]+$"}),
+        ),
+        (
+            "Panel/properties/opens",
+            json!({"enum": ["file", "change", null]}),
+        ),
+        ("Account/properties/authorize", address()),
+        ("Account/properties/token", address()),
+        (
+            "Account/properties/client",
+            json!({"pattern": PLAIN, "maxLength": 500}),
+        ),
+        (
+            "Account/properties/scopes/items",
+            json!({"pattern": PLAIN, "maxLength": 500}),
+        ),
+        (
+            "Account/properties/scopes",
+            json!({"maxItems": 100, "uniqueItems": false}),
+        ),
+        (
+            "Account/properties/hosts",
+            json!({"propertyNames": host, "additionalProperties": word, "minProperties": 1, "maxProperties": 16}),
+        ),
+        (
+            "Account/properties",
+            json!({"commands": {"type": "object", "propertyNames": {"pattern": NAME}, "additionalProperties": {"$ref": "#/definitions/Command"}}}),
+        ),
+        ("Who/properties/url", address()),
+        (
+            "Who/properties/pointer",
+            json!({"pattern": POINTER, "maxLength": 500}),
+        ),
+        (
+            "Command",
+            json!({"oneOf": [
+                {"required": ["npm", "since"], "properties": {"npm": text, "since": text, "github": false, "version": false, "get": false},
+                    "if": has("npm", json!({"pattern": r"\$\{SYSTEM\}"})),
+                    "then": has("file", json!({"type": ["string", "object"]})),
+                    "else": {"properties": {"file": {"type": "null"}}}},
+                {"required": ["github", "since", "file"], "properties": {"github": text, "since": text, "npm": false, "version": false, "get": false, "file": {"type": "object"}}},
+                {"required": ["version", "get"], "properties": {"version": text, "get": {"type": "object"}, "npm": false, "github": false, "since": false, "file": false}},
+            ]}),
+        ),
+        (
+            "Command/properties/npm",
+            json!({"pattern": PACKAGE, "maxLength": 200}),
+        ),
+        ("Command/properties/github", json!({"pattern": REPOSITORY})),
+        ("Command/properties/since", json!({"pattern": VERSION})),
+        ("Command/properties/version", json!({"pattern": VERSION})),
+        ("Command/properties/get", of_a_system),
+        ("Command/properties/git", git),
+        (
+            "Command/properties/files",
+            json!({"propertyNames": {"pattern": PATH, "maxLength": 100}}),
+        ),
+        (
+            "Command/properties/env",
+            json!({"propertyNames": {"pattern": VARIABLE}}),
+        ),
+        (
+            "Command/properties/env/additionalProperties",
+            json!({"maxLength": 500}),
+        ),
+        (
+            "FileInside/anyOf/1",
+            json!({"propertyNames": {"pattern": SYSTEM}, "minProperties": 1}),
+        ),
+        ("Download/properties/url", address()),
+        (
+            "Download/properties/sha256",
+            json!({"pattern": "^[0-9a-f]{64}$"}),
+        ),
+        (
+            "Download/properties/file",
+            json!({"pattern": PATH, "maxLength": 100}),
+        ),
+        ("Server/properties/requires", json!({"maxItems": 8})),
+        (
+            "Needed/properties/from",
+            json!({"pattern": r"^https://\S*$"}),
+        ),
+        (
+            "Needed/properties/version",
+            json!({"pattern": r"^[0-9]+(\.[0-9]+)*$"}),
+        ),
+        ("Needed/properties/name", programs.clone()),
+        ("Names/anyOf/0", programs.clone()),
+        ("Names/anyOf/1", json!({"minItems": 1, "maxItems": 16})),
+        ("Names/anyOf/1/items", programs),
+    ] {
+        also(&mut all, &format!("/definitions/{at}"), more);
+    }
+    let ours = json!({"$ref": "#/definitions/Ours"});
+    also(
+        &mut all,
+        "",
+        json!({
+            "type": "object",
+            "required": ["name", "description", "extensions"],
+            "properties": {
+                "$schema": {"type": "string"},
+                "name": {"type": "string", "pattern": NAME},
+                "description": {"type": "string"},
+                "extensions": {"type": "object", "required": ["tools.meh"], "properties": {"tools.meh": ours}},
+            },
+        }),
+    );
+    all
+}

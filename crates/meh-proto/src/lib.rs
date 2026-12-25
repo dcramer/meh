@@ -17,6 +17,8 @@ pub mod profile;
 pub mod quota;
 pub mod readable;
 pub mod remote;
+#[cfg(feature = "schema")]
+pub(crate) mod schema;
 pub mod skills;
 pub mod speech;
 pub mod system;

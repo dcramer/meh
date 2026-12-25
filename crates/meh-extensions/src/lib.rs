@@ -825,4 +825,6 @@ mod contract;
 #[cfg(all(test, has_the_older_engine))]
 mod older;
 #[cfg(test)]
+mod schemas;
+#[cfg(test)]
 mod tests;

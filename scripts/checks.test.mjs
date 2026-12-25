@@ -38,7 +38,7 @@ test('agents lint with what the checks do, so nothing is linted twice', () => {
 });
 
 test('workspace dependencies declare their features once, and no crate builds a staticlib by default', () => {
-  const testOnly = new Set(['test', 'test-util', 'typescript']);
+  const testOnly = new Set(['schema', 'test', 'test-util', 'typescript']);
   for (const folder of crates) {
     const manifest = readFileSync(join(folderOf(folder), 'Cargo.toml'), 'utf8');
     let section = '';

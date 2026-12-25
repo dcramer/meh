@@ -23,6 +23,8 @@ mod page;
 mod panel;
 mod program;
 mod provider;
+#[cfg(feature = "schema")]
+mod schema;
 mod scopes;
 mod server;
 mod settings;
@@ -56,12 +58,15 @@ pub use server::{AroundServer, FoundPrograms, Needed, Needs, PROGRAMS, RunsOn, l
 pub use settings::{Exports, Settings};
 
 use account::WithCommands;
+#[cfg(feature = "schema")]
+pub use schema::schema;
 use spelling::{Manifest, Spelled};
 pub use spelling::{ONE_SHAPE, as_written};
 
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
+pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
 pub const API: u32 = 16;
@@ -107,6 +112,8 @@ pub struct Ours {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Ours"))]
 struct Said {
     api: u32,
     #[serde(default)]
@@ -121,24 +128,31 @@ struct Said {
     page: Option<Page>,
     #[serde(default)]
     settings: Option<Settings>,
+    #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(default)]
     options: Options,
     #[serde(default)]
     server: AroundServer,
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<account::Said>"))]
     account: Option<WithCommands>,
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     agent: Option<Agent>,
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     provider: Option<Provider>,
     #[serde(default, rename = "display")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     _display: Value,
     #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     others: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Named {
     pub name: String,
     pub icon: String,

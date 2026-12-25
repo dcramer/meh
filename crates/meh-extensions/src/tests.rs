@@ -76,7 +76,7 @@ async fn what_a_new_one_starts_from_works() {
     let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
         "api": 11, "panel": {"name": "Toy", "icon": "box"}, "scopes": {"changes": true, "say": true},
     }}});
-    let code = include_str!("../starter/main.ts");
+    let code = include_str!("../starter/tools.meh/main.ts");
     let it = Extension::own(&Package::new(manifest.to_string(), code)).unwrap();
     assert_eq!(it.id, "own:toy");
     let host = async |ask| match ask {

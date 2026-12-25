@@ -8,6 +8,8 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Platform"))]
 pub enum Needs {
     Mac,
 }
@@ -20,11 +22,14 @@ pub enum RunsOn {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Server"))]
 pub struct AroundServer {
     pub platform: Option<Needs>,
     pub requires: Vec<Needed>,
     pub check: bool,
     pub screens: Option<Named>,
+    #[cfg_attr(feature = "schema", schemars(skip))]
     pub runs_on: Option<RunsOn>,
 }
 

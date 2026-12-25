@@ -1,0 +1,550 @@
+use crate::{
+    Call, Drawn, Extension,
+    api::{examples, frozen, package, within},
+    kit::{Kit, Part},
+};
+use grows::lost;
+use jsonschema::Validator;
+use meh_proto::{
+    extension::{self, API, Package, TEST},
+    ui,
+};
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+mod grows;
+
+const SINCE_A_SCHEMA: u64 = 16;
+const PLUGIN: &str = "plugin.schema.json";
+const VIEW: &str = "view.schema.json";
+
+fn folder() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn now(name: &str) -> Value {
+    match name {
+        PLUGIN => extension::schema(),
+        VIEW => ui::schema(),
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn the_schemas_are_what_rust_reads() {
+    let writes = std::env::var_os("MEH_WRITE_TYPES").is_some();
+    for name in [PLUGIN, VIEW] {
+        let (file, text) = (folder().join(name), format!("{:#}\n", now(name)));
+        if writes {
+            fs::write(&file, &text).unwrap();
+        }
+        let is_same = fs::read_to_string(&file).unwrap_or_default() == text;
+        assert!(is_same, "{file:?} is old: run mise types");
+    }
+}
+
+fn checks(schema: &Value) -> Validator {
+    jsonschema::draft7::new(schema).unwrap()
+}
+
+fn kept(example: &str) -> Package {
+    let number = frozen().join(API.to_string());
+    package(&number.join("examples").join(example))
+}
+
+fn manifest(ours: &Value) -> Value {
+    json!({"name": "acme", "description": "Acme", "extensions": {"tools.meh": ours}})
+}
+
+fn gateway_takes(manifest: &Value) -> Result<(), String> {
+    let mut package = Package::new(manifest.to_string(), "export default 1;");
+    if !manifest["extensions"]["tools.meh"]["server"]["screens"].is_null() {
+        package.files = kept("screens").files;
+    }
+    Extension::own(&package)?;
+    package.can_be_yours()
+}
+
+fn places(of: &Value, at: &str, all: &mut Vec<String>) {
+    let inside = |its: &Value, name: &str, all: &mut Vec<String>| {
+        let name = name.replace('~', "~0").replace('/', "~1");
+        places(its, &format!("{at}/{name}"), all);
+    };
+    match of {
+        Value::Object(its) => {
+            if let Some(Value::Object(properties)) = its.get("properties") {
+                let named = properties
+                    .keys()
+                    .map(|name| format!("{at}/properties/{name}"));
+                all.extend(named.filter(|its| !its.contains("/allOf/")));
+            }
+            its.iter().for_each(|(name, its)| inside(its, name, all));
+        }
+        Value::Array(its) => {
+            let its = its.iter().enumerate();
+            its.for_each(|(at, its)| inside(its, &at.to_string(), all));
+        }
+        _ => {}
+    }
+}
+
+fn is_all_used(schema: &Value, fine: &[Value]) {
+    let mut all = Vec::new();
+    places(&schema["definitions"], "/definitions", &mut all);
+    let is_a_rule = |at: &str| {
+        let after = at.trim_start_matches("/definitions/");
+        ["/if/", "/then/", "/else/", "/not/", "/allOf/"]
+            .iter()
+            .any(|its| after.contains(its))
+            || (after.starts_with("Command/oneOf") || after.starts_with("Ours/anyOf"))
+            || (after.starts_with("View/oneOf") && after.contains("/anyOf/"))
+    };
+    let mut unused = Vec::new();
+    for at in all.iter().filter(|at| !is_a_rule(at)) {
+        let mut without = schema.clone();
+        *without.pointer_mut(at).unwrap() = Value::Bool(false);
+        let without = checks(&without);
+        if fine.iter().all(|its| without.is_valid(its)) {
+            unused.push(at);
+        }
+    }
+    assert!(unused.is_empty(), "no example has {unused:#?}");
+}
+
+fn changed(from: &Value, at: &str, to: Value) -> Value {
+    let mut all = from.clone();
+    let (parent, name) = at.rsplit_once('/').unwrap();
+    let parent = all.pointer_mut(parent).unwrap_or_else(|| panic!("{at}"));
+    match (parent, to) {
+        (Value::Object(its), Value::Null) => drop(its.remove(name)),
+        (Value::Object(its), to) => drop(its.insert(name.to_owned(), to)),
+        (its, to) => its[name.parse::<usize>().unwrap()] = to,
+    }
+    all
+}
+
+fn since_nothing(whole: &Value) -> Value {
+    let mut all = whole.clone();
+    all["account"]["commands"]["acme"]["since"] = Value::Null;
+    manifest(&all)
+}
+
+fn whole() -> Value {
+    json!({
+        "api": API,
+        "name": "Acme",
+        "icon": "box",
+        "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true},
+        "panel": {"name": "Checks", "icon": "box", "opens": "change"},
+        "page": {"name": "Errors", "icon": "bug", "of": "account"},
+        "settings": {"writes": true},
+        "server": {
+            "platform": "mac",
+            "check": true,
+            "requires": [{"program": ["acme", "acme2"], "app": "Acme", "name": "Acme 2", "version": "4.2", "from": "https://acme.dev/download"}],
+        },
+        "account": {
+            "authorize": "https://acme.dev/oauth/authorize",
+            "token": "https://acme.dev/oauth/token",
+            "client": "meh",
+            "scopes": ["org:read"],
+            "who": {"url": "https://api.acme.dev/me", "pointer": "/id"},
+            "hosts": {"api.acme.dev": "Bearer", "acme.dev": "Basic token"},
+            "commands": {
+                "acme": {"npm": "@acme/cli-${SYSTEM}", "since": "1.2.0", "file": "bin/acme", "git": ["api.acme.dev"], "files": {"config.json": "{}"}, "env": {"ACME_HOME": "${FILES}"}},
+                "acme2": {"github": "acme/cli", "since": "1.2.0", "file": {"linux-x64": "acme"}},
+                "acme3": {"version": "1.2.0", "get": {"darwin-arm64": {"url": "https://acme.dev/acme.tar.gz", "sha256": "0".repeat(64), "file": "bin/acme"}}},
+            },
+        },
+    })
+}
+
+#[test]
+fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
+    let schema = now(PLUGIN);
+    let its = checks(&schema);
+    let whole = whole();
+    let named = json!({"name": "Toy", "icon": "box"});
+    let mut fine = vec![
+        whole.clone(),
+        json!({"api": API, "panel": named}),
+        json!({"api": API, "name": "Toy", "page": {}}),
+        json!({"api": API, "name": "Toy", "page": {"of": "project"}, "scopes": {"read": false}}),
+        json!({"api": API, "panel": {"name": "Toy"}, "scopes": {"read": true}}),
+    ];
+    let same = |at: &str, to: Value| changed(&whole, at, to);
+    fine.extend([
+        same("/account/hosts/git.b-c.dev", json!("PRIVATE-TOKEN")),
+        same(
+            "/account/commands/acme/git",
+            json!(["*.acme.dev", "acme.dev"]),
+        ),
+        same("/account/who", Value::Null),
+        same("/account/commands", Value::Null),
+        same("/server/requires/0/program", json!("acme")),
+        same("/settings", json!({})),
+        same("/server/screens", json!({"name": "Acme", "icon": "box"})),
+    ]);
+    let fine: Vec<_> = fine.iter().map(manifest).collect();
+    let mut odd = Vec::new();
+    for one in &fine {
+        let refused = its.validate(one).err().map(|why| why.to_string());
+        if let Some(why) = gateway_takes(one).err().or(refused) {
+            odd.push(format!("{why}, and it's fine: {one}"));
+        }
+    }
+    assert!(odd.is_empty(), "\n{}", odd.join("\n"));
+    is_all_used(&schema, &fine);
+
+    let long = "a".repeat(41);
+    let wrong = [
+        ("/api", json!(10)),
+        ("/api", json!("16")),
+        ("/api", json!(API + 1)),
+        ("/api", Value::Null),
+        ("/colour", json!("red")),
+        ("/agent", json!({})),
+        ("/provider", json!({})),
+        ("/scopes/writes", json!(true)),
+        ("/scopes/read", json!("src")),
+        ("/scopes/read", json!([""])),
+        ("/scopes/changes", json!("yes")),
+        ("/panel/title", json!("Checks")),
+        ("/panel/opens", json!("diff")),
+        ("/page/of", json!("thread")),
+        ("/page/opens", json!("file")),
+        ("/settings/reads", json!(true)),
+        ("/server/platform", json!("linux")),
+        ("/server/runs_on", json!("the_device")),
+        ("/server/command", json!("node")),
+        ("/server/requires/0/from", json!("http://acme.dev")),
+        ("/server/requires/0/from", Value::Null),
+        ("/server/requires/0/program", json!([])),
+        ("/server/requires/0/program", json!("a/b")),
+        ("/server/requires/0/version", json!("4.x")),
+        ("/account", Value::Null),
+        ("/account/token", Value::Null),
+        ("/account/authorize", json!("http://acme.dev/oauth")),
+        ("/account/authorize", json!("https://acme.local/oauth")),
+        ("/account/authorize", json!("https://acme.dev:444/oauth")),
+        ("/account/client", json!("a b")),
+        ("/account/scopes", json!([""])),
+        ("/account/secret", json!("s")),
+        ("/account/who/url", json!("https://localhost/me")),
+        ("/account/who/pointer", json!("id")),
+        ("/account/hosts", json!({})),
+        ("/account/hosts", json!({"acme": "Bearer"})),
+        ("/account/hosts", json!({"127.0.0.1": "Bearer"})),
+        ("/account/hosts/acme.dev", json!("Bearer to")),
+        (
+            "/account/commands/Acme",
+            json!({"npm": "acme", "since": "1.0.0"}),
+        ),
+        ("/account/commands/acme/since", Value::Null),
+        ("/account/commands/acme/since", json!("1.2")),
+        ("/account/commands/acme/file", Value::Null),
+        ("/account/commands/acme/npm", json!("acme")),
+        ("/account/commands/acme/version", json!("1.2.0")),
+        ("/account/commands/acme/npm", json!("Acme")),
+        ("/account/commands/acme/git", json!(["*"])),
+        ("/account/commands/acme/git", json!(["*.acme.dev"])),
+        ("/account/commands/acme/files", json!({"../a": ""})),
+        ("/account/commands/acme/env", json!({"MEH_KEY": "1"})),
+        ("/account/commands/acme/env", json!({"A-B": "1"})),
+        ("/account/commands/acme2/github", json!("acme")),
+        ("/account/commands/acme2/file", Value::Null),
+        (
+            "/account/commands/acme2/file",
+            json!({"windows-x64": "acme"}),
+        ),
+        ("/account/commands/acme3/get", json!({})),
+        (
+            "/account/commands/acme3/get/darwin-arm64/sha256",
+            json!("0"),
+        ),
+        (
+            "/account/commands/acme3/get/darwin-arm64/file",
+            json!("../acme"),
+        ),
+    ];
+    let wrong = wrong
+        .into_iter()
+        .map(|(at, to)| manifest(&changed(&whole, at, to)));
+    let named = |name: &str| changed(&fine[1], "/name", json!(name));
+    let wrong = wrong.chain([
+        named(""),
+        named("Acme"),
+        named(&long),
+        changed(&fine[1], "/name", Value::Null),
+        manifest(&json!({"api": API, "panel": {}})),
+        manifest(&json!({"api": API, "name": " ", "panel": {}})),
+        manifest(&json!({"api": API, "name": "Toy", "page": {"of": "account"}})),
+        changed(&fine[1], "/description", Value::Null),
+        since_nothing(&whole),
+        json!({"name": "acme", "description": "Acme"}),
+        json!({"name": "acme", "description": "Acme", "extensions": {}}),
+    ]);
+    for one in wrong {
+        for (who, takes_it) in [
+            ("the gateway", gateway_takes(&one).is_ok()),
+            ("the schema", its.is_valid(&one)),
+        ] {
+            if takes_it {
+                odd.push(format!("{who} takes {one}"));
+            }
+        }
+    }
+    assert!(odd.is_empty(), "\n{}", odd.join("\n"));
+}
+
+#[test]
+fn what_the_schema_cant_say_or_leaves_out_is_only_this() {
+    let its = checks(&now(PLUGIN));
+    let whole = whole();
+    let panel = json!({"name": "Toy", "icon": "box"});
+    let same = |at: &str, to: Value| manifest(&changed(&whole, at, to));
+    let only_the_gateway_refuses = [
+        same("/account/token", json!("https://acme.org/oauth/token")),
+        same("/account/who/url", json!("https://acme.org/me")),
+        same("/account/commands/acme/files", json!({"a": "", "a/b": ""})),
+        same("/account/commands/acme/files", json!({"a": "${WHAT}"})),
+        same("/account/commands/acme/files", json!({"gitconfig": ""})),
+        same(
+            "/account/commands/acme/env",
+            json!({"GIT_CONFIG_COUNT": "1"}),
+        ),
+        manifest(&json!({"api": API, "name": "Its mcp.json may have tools"})),
+        manifest(
+            &json!({"api": API, "name": "Its mcp.json may use it", "panel": {},
+            "account": changed(&whole["account"], "/commands", Value::Null)}),
+        ),
+    ];
+    let only_the_schema_refuses = [
+        json!({"api": 11, "panel": panel}),
+        json!({"api": API, "panel": panel, "display": {"experimental": true}}),
+        json!({"api": API, "panel": panel, "options": {"careful": {"name": "Be careful"}}}),
+        json!({"api": API, "panel": {"name": "Toy", "draws": ["graph"]}}),
+        changed(&whole, "/settings/exports", json!("sentry")),
+    ];
+    for one in only_the_gateway_refuses {
+        assert!(gateway_takes(&one).is_err(), "the gateway takes {one}");
+        assert!(its.is_valid(&one), "the schema refuses {one}");
+    }
+    for one in only_the_schema_refuses.iter().map(manifest) {
+        assert_eq!(gateway_takes(&one), Ok(()), "{one}");
+        assert!(!its.is_valid(&one), "the schema takes {one}");
+    }
+}
+
+fn examples_draw() -> (Extension, Vec<Value>) {
+    let its = frozen().join(API.to_string()).join("examples/every-part");
+    let test = fs::read_to_string(its.join(TEST)).unwrap();
+    let package = package(&its);
+    let kit = Kit::of(&package, &test).unwrap();
+    let big = json!({"files": {"src/cart.ts": {"too_big": true}}});
+    let gone = json!({"changes": []});
+    let as_is = json!({});
+    let lists = json!([["open", "Lists"], ["open", "cart.ts"]]);
+    let all = [
+        (Part::Panel, &as_is, json!([])),
+        (
+            Part::Panel,
+            &as_is,
+            json!([["open", "Words"], ["search", "cart"]]),
+        ),
+        (Part::Panel, &as_is, json!([["open", "Lists"]])),
+        (Part::Panel, &as_is, json!([["open", "What it knows"]])),
+        (Part::Panel, &as_is, json!([["open", "src/cart.ts"]])),
+        (Part::Panel, &as_is, lists.clone()),
+        (Part::Panel, &big, lists),
+        (Part::Panel, &gone, json!([])),
+        (Part::Page, &as_is, json!([])),
+    ];
+    let drew = all
+        .iter()
+        .map(|(part, but, steps)| kit.sample(*part, but, steps).unwrap().data);
+    let drew = drew.collect();
+    (Extension::own(&package).unwrap(), drew)
+}
+
+#[test]
+fn a_schema_and_the_gateway_take_and_refuse_the_same_views() {
+    let schema = now(VIEW);
+    let its = checks(&schema);
+    let (it, drew) = examples_draw();
+    let gateway_takes = |view: &Value| {
+        let drawn: Drawn = serde_json::from_value(view.clone()).map_err(|why| why.to_string())?;
+        it.may_be_drawn(&Call::Panel { at: Value::Null }, &drawn)
+    };
+    let mut odd = Vec::new();
+    for one in &drew {
+        let refused = its.validate(one).err().map(|why| why.to_string());
+        if let Some(why) = gateway_takes(one).err().or(refused) {
+            odd.push(format!("{why}, and it's fine: {one}"));
+        }
+    }
+    assert!(odd.is_empty(), "\n{}", odd.join("\n"));
+    is_all_used(&schema, &drew);
+
+    let button = json!({"label": "Go", "action": {"does": "goes"}});
+    let row = |its: Value| json!({"view": "rows", "rows": [its]});
+    let table = |head: Value, rows: Value| json!({"view": "table", "head": head, "rows": rows});
+    let around = |its: Value| {
+        let mut all = json!({"view": "text", "text": "Fine"});
+        all.as_object_mut()
+            .unwrap()
+            .extend(its.as_object().unwrap().clone());
+        all
+    };
+    let pick =
+        json!({"view": "pick", "label": "Days", "choices": [{"label": "A week", "value": 7}]});
+    let wrong = [
+        json!({}),
+        json!("text"),
+        json!({"view": "text"}),
+        json!({"view": "text", "text": 3}),
+        json!({"view": "column", "children": [{"view": "heading"}]}),
+        json!({"view": "facts", "rows": [["Branch", "main", "1"]]}),
+        json!({"view": "facts", "rows": {"Branch": "main"}}),
+        row(json!({"title": "a", "counts": [1]})),
+        row(json!({"title": "a", "counts": [1, -1]})),
+        row(json!({"title": "a", "indent": -1})),
+        row(json!({"title": "a", "trend": [{"value": 1}]})),
+        row(json!({"title": "a", "open": {"at": 1}, "thread": "t_1"})),
+        row(json!({"title": "a", "buttons": [changed(&button, "/ask", json!({"label": "Name"}))]})),
+        json!({"view": "buttons", "buttons": [{"label": "Go"}]}),
+        json!({"view": "buttons", "buttons": [{"action": {"does": "goes"}}]}),
+        json!({"view": "buttons", "buttons": [changed(&button, "/ask", json!({}))]}),
+        table(json!(["Page"]), json!([["/"]])),
+        table(json!(["1", "2", "3", "4", "5", "6"]), json!([])),
+        table(json!(["Page", "Time"]), json!([["/"]])),
+        table(json!(["Page", "Time"]), json!([["/", "1", "2"]])),
+        table(
+            json!(["Page", "Time", "Size"]),
+            json!([["/", "1", "2"], ["/", "1"]]),
+        ),
+        table(json!(["Page", "Time"]), json!([["/", 1.2]])),
+        json!({"view": "graph", "boxes": [{"thread": "t_1"}]}),
+        json!({"view": "graph", "boxes": [{"thread": "0000000001000000000000000I"}]}),
+        json!({"view": "graph", "boxes": [{"thread": "0000000001000000000000000a"}]}),
+        json!({"view": "meter", "label": "Covered", "percent": "81"}),
+        json!({"view": "shares", "shares": [{"label": "Commands", "value": 3}]}),
+        json!({"view": "code", "path": "a.ts", "text": "", "line": -1}),
+        json!({"view": "nothing", "text": "It has no title"}),
+        changed(&pick, "/choices", Value::Null),
+        changed(&pick, "/choices/0/value", Value::Null),
+        changed(&pick, "/create", json!({"label": "New one"})),
+        around(json!({"trail": [{"open": null}]})),
+        around(json!({"search": {"typed": "a"}})),
+        around(json!({"search": {"label": "Find", "open": "a"}})),
+    ];
+    let only_the_schema_refuses = [
+        row(json!({"title": "a", "colour": "red"})),
+        row(json!({"title": "a", "buttons": [changed(&button, "/colour", json!("red"))]})),
+        json!({"view": "buttons", "buttons": [changed(&button, "/action", json!(3))]}),
+        json!({"view": "buttons", "buttons": [changed(&button, "/action", json!({}))]}),
+        json!({"view": "buttons", "buttons": [changed(&button, "/action/more", json!(1))]}),
+        json!({"view": "graph", "boxes": [{}]}),
+        json!({"view": "graph", "boxes": [{"id": "a", "detail": "It has no title"}]}),
+        changed(&pick, "/choices/0/colour", json!("red")),
+        json!({"view": "column", "children": [around(json!({"up": null}))]}),
+        json!({"view": "column", "children": [around(json!({"search": {"label": "Find"}}))]}),
+    ];
+    for one in only_the_schema_refuses {
+        assert_eq!(gateway_takes(&one), Ok(()), "{one}");
+        assert!(!its.is_valid(&one), "the schema takes {one}");
+    }
+    let nobody_refuses = json!({"view": "text", "text": "a", "colour": "red"});
+    assert!(its.is_valid(&nobody_refuses) && gateway_takes(&nobody_refuses).is_ok());
+    for one in wrong {
+        for (who, takes_it) in [
+            ("the gateway", gateway_takes(&one).is_ok()),
+            ("the schema", its.is_valid(&one)),
+        ] {
+            if takes_it {
+                odd.push(format!("{who} takes {one}"));
+            }
+        }
+    }
+    assert!(odd.is_empty(), "\n{}", odd.join("\n"));
+}
+
+#[test]
+fn nothing_that_an_older_schema_has_is_gone_or_needed_or_limited_now() {
+    const ONLY_MEHS: [&str; 4] = ["/options", "/display", "/settings/exports", "/panel/draws"];
+    for number in within(&frozen()) {
+        for name in [PLUGIN, VIEW] {
+            let then = fs::read_to_string(number.join(name)).unwrap();
+            let lost = lost(&serde_json::from_str(&then).unwrap(), &now(name));
+            assert!(
+                lost.is_empty(),
+                "{number:?}/{name}: {lost:#?}, and an interface only grows"
+            );
+        }
+        let its = checks(&now(PLUGIN));
+        for example in examples(&number) {
+            let manifest: Value = serde_json::from_str(&package(&example).manifest).unwrap();
+            if manifest["extensions"]["tools.meh"]["api"].as_u64() < Some(SINCE_A_SCHEMA) {
+                continue;
+            }
+            let ours = ONLY_MEHS.map(|at| format!("/extensions/tools.meh{at}"));
+            let is_there = |at: &&String| manifest.pointer(at).is_some();
+            let without = |all, at: &String| changed(&all, at, Value::Null);
+            let manifest = ours.iter().filter(is_there).fold(manifest.clone(), without);
+            let why = its.validate(&manifest).err().map(|why| why.to_string());
+            assert_eq!(why, None, "{example:?}");
+        }
+    }
+}
+
+#[test]
+fn a_mistake_in_a_manifest_says_its_place() {
+    let whole = whole();
+    let said = |at: &str, to: Value| {
+        let why = gateway_takes(&manifest(&changed(&whole, at, to))).unwrap_err();
+        why.replace("plugin.json can't be read: ", "")
+    };
+    for (at, to, why) in [
+        (
+            "/panel/title",
+            json!("Checks"),
+            "panel.title: unknown field `title`, expected one of",
+        ),
+        (
+            "/scopes/changes",
+            json!("yes"),
+            "scopes.changes: invalid type: string \"yes\"",
+        ),
+        (
+            "/server/requires/0/from",
+            Value::Null,
+            "server.requires[0]: missing field `from`",
+        ),
+        (
+            "/account/token",
+            Value::Null,
+            "account: missing field `token`",
+        ),
+        (
+            "/account/who/url",
+            json!(3),
+            "account: who.url: invalid type",
+        ),
+        (
+            "/account/commands/acme/since",
+            Value::Null,
+            "account: commands: acme: each needs npm",
+        ),
+        (
+            "/colour",
+            json!("red"),
+            "plugin.json: this meh doesn't know colour",
+        ),
+    ] {
+        let said = said(at, to);
+        assert!(said.starts_with(why), "{at}: {said}");
+    }
+    let its = Package::new("{\n  \"name\": \"acme\",\n}", "");
+    let why = Extension::own(&its).err().unwrap();
+    assert!(why.contains("line 3 column 1"), "{why}");
+}
