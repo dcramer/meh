@@ -5,9 +5,9 @@ use super::{
 use crate::{
     arriving::Incoming,
     files::{CanSee, Names, link},
+    gateway_client::DownloadError,
     habitat::{NotTaken, Taken, Wants, read_up_to},
     spare::{has_room, why_not_written},
-    way::NotSent,
     words::say,
 };
 use axum::body::Body;
@@ -302,7 +302,7 @@ impl Outpost {
     ) -> Result<(), String> {
         let incoming = Incoming::start(to, file.size, &file.sum);
         let mut incoming = incoming.map_err(|error| why_not_written(&error))?;
-        let way = self.way().ok_or(NO_GATEWAY)?;
+        let gateway_client = self.gateway_client().ok_or(NO_GATEWAY)?;
         let mut gives_up = Instant::now() + BACK_WITHIN;
         while !incoming.is_whole() {
             let had = incoming.at();
@@ -313,13 +313,13 @@ impl Outpost {
                 from: had,
                 mark: file.sum.clone(),
             };
-            let broke_off = match way.enclosed(asked).await {
+            let broke_off = match gateway_client.download_attachment(asked).await {
                 Ok((_, body)) => takes(&mut incoming, body).await?,
-                Err(NotSent {
-                    why,
-                    may_work_later: false,
-                }) => return Err(why),
-                Err(NotSent { why, .. }) => Some(why),
+                Err(DownloadError {
+                    message,
+                    retryable: false,
+                }) => return Err(message),
+                Err(DownloadError { message, .. }) => Some(message),
             };
             let Some(why) = broke_off else { continue };
             if incoming.at() > had {

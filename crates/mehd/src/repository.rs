@@ -13,7 +13,7 @@ mod uncommitted;
 
 use crate::{
     git::{self, GitError, Result, commit_at, git, git_with, run},
-    passage::Passage,
+    git_proxy::GitProxy,
 };
 use meh_proto::remote::github_repository;
 use std::{
@@ -158,8 +158,8 @@ pub fn would_start_at(repo: &Path) -> Option<String> {
     main(repo).or_else(|| commit_at(repo, "HEAD"))
 }
 
-pub fn start_point(repo: &Path, passage: Option<&Passage>) -> Result<String> {
-    let fetched = fetch(repo, passage);
+pub fn start_point(repo: &Path, git_proxy: Option<&GitProxy>) -> Result<String> {
+    let fetched = fetch(repo, git_proxy);
     if let Some(main) = main(repo) {
         return Ok(main);
     }
@@ -185,7 +185,7 @@ fn has_commit(repo: &Path, commit: &str) -> bool {
     run(git, repo, ["cat-file", "-e", commit]).is_ok()
 }
 
-pub fn clone(remote: &str, to: &Path, passage: Option<&Passage>) -> Result<()> {
+pub fn clone(remote: &str, to: &Path, git_proxy: Option<&GitProxy>) -> Result<()> {
     let args = [
         "clone".as_ref(),
         "--quiet".as_ref(),
@@ -193,7 +193,7 @@ pub fn clone(remote: &str, to: &Path, passage: Option<&Passage>) -> Result<()> {
         remote.as_ref(),
         to.as_os_str(),
     ];
-    git_with(Path::new("."), args, passage).map(drop)
+    git_with(Path::new("."), args, git_proxy).map(drop)
 }
 
 pub fn top(path: &Path) -> Result<PathBuf> {

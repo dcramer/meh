@@ -225,8 +225,10 @@ pub async fn take_over(outpost: &Outpost, take: TakeOver) -> Result<(), String> 
 }
 
 async fn brings(outpost: &Outpost, size: u64) -> Result<Carried, String> {
-    let way = outpost.way().ok_or("it isn't linked to that gateway")?;
-    let database = way.database().await?;
+    let gateway_client = outpost
+        .gateway_client()
+        .ok_or("it isn't linked to that gateway")?;
+    let database = gateway_client.download_database().await?;
     let received = Carried::received(&outpost.home().0, Some(size), database).await;
     received.map_err(|error| why_not_written(&error))
 }

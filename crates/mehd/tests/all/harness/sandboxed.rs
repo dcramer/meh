@@ -291,7 +291,7 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     new.sandbox = Some(NewSandbox {
         room: Room::of(&its.home.rooms(), thread),
         stores: its.home.stores(),
-        passage: None,
+        git_proxy: None,
     });
     first.worker.create(new).await.unwrap();
     let end = ends(&mut updates).await;

@@ -49,6 +49,7 @@ pub use crate::proxy::At;
 use crate::{
     adapter::Catalog,
     connectors::Connectors,
+    gateway_client::GatewayClient,
     harness::{Described, has_an_adapter},
     home::Home,
     one_at_a_time::OneAtATime,
@@ -58,7 +59,6 @@ use crate::{
     runner::{Runtime, ServerInventory},
     search_path,
     update::Updates,
-    way::Way,
     words::say,
     worker::{Worker, WorkerError},
 };
@@ -126,7 +126,7 @@ struct Inner {
     making: tokio::sync::Mutex<()>,
     forgetting: tokio::sync::Mutex<()>,
     bringing_memory: Mutex<()>,
-    way: Mutex<Option<Way>>,
+    gateway_client: Mutex<Option<GatewayClient>>,
     skills: skills::Skills,
     found: mismatches::Found,
     trials: Trials,
@@ -243,7 +243,7 @@ impl Outpost {
             making: tokio::sync::Mutex::default(),
             forgetting: tokio::sync::Mutex::default(),
             bringing_memory: Mutex::default(),
-            way: Mutex::default(),
+            gateway_client: Mutex::default(),
             skills,
             found: mismatches::Found::default(),
             trials,

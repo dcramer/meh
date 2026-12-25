@@ -3,10 +3,11 @@ use super::{
     place::Place,
 };
 use crate::{
-    gateway::shared::signing_in::{comes_back_to_this_device, random},
+    gateway::shared::signing_in::comes_back_to_this_device,
     internet::{Internet, at_most},
     mcp::Token,
     now_ms,
+    random_token::random_token,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_link::{
@@ -294,8 +295,8 @@ fn begin_with(account: Account, redirect: String) -> Result<(String, Attempt)> {
         server: at.origin().ascii_serialization(),
         issuer: at.origin().ascii_serialization(),
         answers_name_it: false,
-        state: random(),
-        verifier: random(),
+        state: random_token(),
+        verifier: random_token(),
         redirect,
         scope: (!scopes.is_empty()).then(|| scopes.join(" ")),
         client: ClientAt {
@@ -585,8 +586,8 @@ impl Services {
             server: server.to_owned(),
             issuer: found.issuer,
             answers_name_it: found.authorization_response_iss_parameter_supported,
-            state: random(),
-            verifier: random(),
+            state: random_token(),
+            verifier: random_token(),
             redirect,
             scope,
             made_for: None,

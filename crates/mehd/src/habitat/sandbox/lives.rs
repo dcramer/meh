@@ -6,17 +6,17 @@ use super::{
     store,
 };
 use crate::{
+    gateway_client::GatewayClient,
     git::Result as Done,
+    git_proxy::GitProxy,
     habitat::{
         Habitat, Leaving, Look, NewTree, NotTaken, OnUnsaved, Pushed, Question, Reply, Repos,
         Restored, Taken, Wants,
         worktree::{self, Within, Worktree, why_off_its_own},
     },
-    passage::Passage,
     private::remove,
     repository::{self, ForAgents, Toward, for_agents, included, included_for_agents},
     runner::{NoAnswer, Runtime},
-    way::Way,
     worker::WorkerError,
 };
 use meh_link::api::Commits;
@@ -61,7 +61,7 @@ fn agent(error: impl ToString) -> WorkerError {
 pub struct NewSandbox {
     pub room: Room,
     pub stores: PathBuf,
-    pub passage: Option<Passage>,
+    pub git_proxy: Option<GitProxy>,
 }
 
 impl NewSandbox {
@@ -69,12 +69,12 @@ impl NewSandbox {
         let Self {
             room,
             stores,
-            passage,
+            git_proxy,
         } = self;
         let repository =
             super::refused::github_repository_of(&new.repo, &new.from).map_err(agent)?;
         let store = store::store_of(&stores, &repository);
-        if let Err(error) = store::bring_up_to_date(&store, &new.repo, passage.as_ref()) {
+        if let Err(error) = store::bring_up_to_date(&store, &new.repo, git_proxy.as_ref()) {
             if !store.exists() {
                 return Err(error.into());
             }
@@ -212,18 +212,21 @@ impl Sandbox {
         .await
     }
 
-    async fn asks_what_was_pushed(&self, way: Option<Way>) -> Outcome<Option<String>> {
-        let passage = match way {
-            Some(way) => {
+    async fn asks_what_was_pushed(
+        &self,
+        gateway_client: Option<GatewayClient>,
+    ) -> Outcome<Option<String>> {
+        let git_proxy = match gateway_client {
+            Some(gateway_client) => {
                 let repo = self
                     .in_repo(|repo, _| Ok::<_, WorkerError>(repo.to_owned()))
                     .await?;
-                Passage::toward(way, &repo, Toward::Fetching).await
+                GitProxy::start(gateway_client, &repo, Toward::Fetching).await
             }
             None => None,
         };
         self.in_repo(move |repo, its| {
-            commits::was_pushed(repo, &its.tree.branch, passage.as_ref()).map_err(agent)
+            commits::was_pushed(repo, &its.tree.branch, git_proxy.as_ref()).map_err(agent)
         })
         .await
     }
@@ -369,14 +372,14 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn was_pushed(&self, way: Option<Way>) -> Reply<'_, ()> {
+    fn was_pushed(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
         Box::pin(async move {
             self.comes_home().await?;
-            self.asks_what_was_pushed(way).await.map(drop)
+            self.asks_what_was_pushed(gateway_client).await.map(drop)
         })
     }
 
-    fn push(&self, way: Option<Way>) -> Reply<'_, Pushed> {
+    fn push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, Pushed> {
         Box::pin(async move {
             let question = Question::CheckedOut;
             let is: Option<(String, Option<String>)> =
@@ -392,7 +395,7 @@ impl Habitat for Sandbox {
             };
             let _: Value = self.inside(push).await?;
             let branch = self.tree.branch.clone();
-            if self.asks_what_was_pushed(way).await? != Some(commit) {
+            if self.asks_what_was_pushed(gateway_client).await? != Some(commit) {
                 return Err(agent(format!("{branch} on GitHub isn't what was pushed")));
             }
             self.in_repo(move |repo, _| {

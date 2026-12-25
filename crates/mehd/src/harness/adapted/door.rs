@@ -1,11 +1,11 @@
 use crate::{
     harness::model_service::paths_of,
+    http_response::text_response,
     internet::Internet,
     ports::Block,
     runner::ProviderSpec,
     streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
-    way::said,
 };
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use axum::{
@@ -159,16 +159,16 @@ impl Inside {
     }
 
     async fn answers(&self, request: Request) -> Response {
-        let failed = |why: &str| said(StatusCode::BAD_GATEWAY, why);
+        let failed = |why: &str| text_response(StatusCode::BAD_GATEWAY, why);
         let (mut parts, body) = request.into_parts();
         if !self.knows(&parts.headers) {
-            return said(StatusCode::UNAUTHORIZED, "this is for one agent of meh's");
+            return text_response(StatusCode::UNAUTHORIZED, "this is for one agent of meh's");
         }
         let Some(at) = self.leads_to(&parts.method, &parts.uri) else {
-            return said(StatusCode::FORBIDDEN, "that's not for models");
+            return text_response(StatusCode::FORBIDDEN, "that's not for models");
         };
         let Ok(_place) = self.space.try_acquire() else {
-            return said(StatusCode::SERVICE_UNAVAILABLE, "that's too much at once");
+            return text_response(StatusCode::SERVICE_UNAVAILABLE, "that's too much at once");
         };
         let key = &self.service.key;
         let its_own = self.service.headers.iter();

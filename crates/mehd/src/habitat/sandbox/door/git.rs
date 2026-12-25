@@ -1,5 +1,5 @@
 use super::{Inside, Keeper, Why, decisions::GITHUB};
-use crate::{passage::Errand, proxied::ENCRYPTED};
+use crate::{git_request::GitRequest, proxied::ENCRYPTED};
 use axum::{
     body::{Body, BodyDataStream, Bytes},
     http::{Method, Request, Uri, header::CONTENT_TYPE},
@@ -55,11 +55,11 @@ fn without_mehs_access(asked: &Uri) -> Response {
     Redirect::temporary(&format!("https://{GITHUB}{path}")).into_response()
 }
 
-fn is_from_git(errand: &Errand) -> bool {
-    let kind = format!("application/x-{}-request", errand.rest);
-    let said = errand.headers.get(CONTENT_TYPE);
-    let is_its_kind = errand.method != Method::POST || said.is_some_and(|said| *said == *kind);
-    errand.is_known() && !errand.rest.starts_with(LARGE_FILES) && is_its_kind
+fn is_from_git(request: &GitRequest) -> bool {
+    let kind = format!("application/x-{}-request", request.path);
+    let said = request.headers.get(CONTENT_TYPE);
+    let is_its_kind = request.method != Method::POST || said.is_some_and(|said| *said == *kind);
+    request.is_allowed() && !request.path.starts_with(LARGE_FILES) && is_its_kind
 }
 
 impl Inside {
@@ -77,12 +77,12 @@ impl Inside {
                 false => no(Why::AnotherRepository(repository)),
             };
         }
-        let mut errand = Errand::to(self.lodger.repository.clone(), &rest, parts, body);
-        if !is_from_git(&errand) {
+        let mut request = GitRequest::new(self.lodger.repository.clone(), &rest, parts, body);
+        if !is_from_git(&request) {
             return no(Why::NotGit);
         }
-        if errand.is_a_push() {
-            let changes = timeout(SAYS_WHAT_IT_CHANGES_WITHIN, errand.would_change()).await;
+        if request.is_push() {
+            let changes = timeout(SAYS_WHAT_IT_CHANGES_WITHIN, request.pushed_refs()).await;
             let Ok(Some(names)) = changes else {
                 return no(Why::Unclear);
             };
@@ -90,9 +90,9 @@ impl Inside {
                 return no(why);
             }
         }
-        let is_a_push = errand.is_a_push();
-        let answer = self.keeper.carries(errand).await;
-        if !is_a_push {
+        let is_push = request.is_push();
+        let answer = self.keeper.proxy_git(request).await;
+        if !is_push {
             return answer;
         }
         let ends = Pushed {

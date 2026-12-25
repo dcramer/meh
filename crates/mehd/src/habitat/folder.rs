@@ -3,7 +3,9 @@ use super::{
     taken::find,
     worktree::{Leaving, Look},
 };
-use crate::{repository::ForAgents, store::Local, way::Way, worker::WorkerError};
+use crate::{
+    gateway_client::GatewayClient, repository::ForAgents, store::Local, worker::WorkerError,
+};
 use meh_link::api::Commits;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -83,11 +85,11 @@ impl Habitat for Folder {
         Box::pin(async { Ok(()) })
     }
 
-    fn was_pushed(&self, _way: Option<Way>) -> Reply<'_, ()> {
+    fn was_pushed(&self, _gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 
-    fn push(&self, _way: Option<Way>) -> Reply<'_, Pushed> {
+    fn push(&self, _gateway_client: Option<GatewayClient>) -> Reply<'_, Pushed> {
         Box::pin(async {
             Err(WorkerError::Agent(
                 "this project is a folder, not a git repository".to_owned(),

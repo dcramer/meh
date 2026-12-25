@@ -1,6 +1,6 @@
 use crate::{
     git::{GitError, Result, git_within},
-    passage::Passage,
+    git_proxy::GitProxy,
 };
 use std::{
     collections::HashMap,
@@ -22,10 +22,10 @@ type Last = Arc<Mutex<Option<Fetched>>>;
 
 static LAST: LazyLock<Mutex<HashMap<PathBuf, Last>>> = LazyLock::new(Mutex::default);
 
-pub fn fetch(repo: &Path, passage: Option<&Passage>) -> Result<()> {
+pub fn fetch(repo: &Path, git_proxy: Option<&GitProxy>) -> Result<()> {
     let args = GIVES_UP.into_iter().chain(["fetch", "--quiet", "origin"]);
     one_for_all_who_wait(repo, || {
-        git_within(ENDS_WITHIN, repo, args, passage).map(drop)
+        git_within(ENDS_WITHIN, repo, args, git_proxy).map(drop)
     })
 }
 

@@ -1,11 +1,13 @@
 use super::{State, knocking};
-use crate::gateway::{
-    GatewayError, Result, Step, View,
-    shared::{
-        access::{is_in, not_known},
-        devices::another_name,
-        signing_in::random,
+use crate::{
+    gateway::{
+        GatewayError, Result, Step, View,
+        shared::{
+            access::{is_in, not_known},
+            devices::another_name,
+        },
     },
+    random_token::random_token,
 };
 use meh_link::{
     api::{
@@ -76,7 +78,7 @@ pub fn start(view: &mut View, asked: &StartPairing, now_ms: u64) -> Result<Pairi
     let codes = what_counts(view)?;
     let open = codes.open.as_mut().ok_or(PairError::Expired)?;
     let (attempt, message) = open.offer.answer(&asked.message, asked.own_code, now_ms)?;
-    let pairing = random();
+    let pairing = random_token();
     codes.attempts.insert(pairing.clone(), attempt);
     Ok(PairingStarted { pairing, message })
 }

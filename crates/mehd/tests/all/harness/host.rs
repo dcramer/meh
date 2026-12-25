@@ -142,7 +142,7 @@ impl HostCall for Meh {
                     url: String::new(),
                 },
                 hosts: BTreeSet::new(),
-                way: Box::new(|| None),
+                gateway_client: Box::new(|| None),
                 around: asked.around,
             };
             let Opened { port, key } = door::open(leads, None, ()).await?;

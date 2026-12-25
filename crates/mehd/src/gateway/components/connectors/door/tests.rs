@@ -106,8 +106,8 @@ impl Runs {
             let name: HeaderName = name.parse().unwrap();
             (name, value.parse().unwrap())
         };
-        let errand = ThroughDoor {
-            asked: AskThroughDoor {
+        let request = ServiceRequest {
+            target: AskThroughDoor {
                 url: url.to_owned(),
                 ..self.asks.clone()
             },
@@ -115,7 +115,7 @@ impl Runs {
             headers: headers.iter().map(named).collect(),
             body: Body::from(body),
         };
-        carry(self.acme.gateway.clone(), worker, None, errand)
+        carry(self.acme.gateway.clone(), worker, None, request)
     }
 
     async fn gets(&self, url: &str) -> (u16, String) {

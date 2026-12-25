@@ -1,5 +1,5 @@
 use super::guarded::Guard;
-use crate::{habitat, passage::Passage, repository};
+use crate::{git_proxy::GitProxy, habitat, repository};
 use meh_link::{
     api::{CloneFolder, FoundRepository},
     shared::{self, same_remote},
@@ -102,11 +102,11 @@ pub fn is_unfinished(path: &Path) -> bool {
     name.starts_with(b".") && name.ends_with(UNFINISHED.as_bytes())
 }
 
-pub fn clone(remote: &str, to: &Path, passage: Option<&Passage>) -> Result<(), String> {
+pub fn clone(remote: &str, to: &Path, git_proxy: Option<&GitProxy>) -> Result<(), String> {
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let unfinished = to.with_file_name(format!(".{name}{UNFINISHED}"));
     let _ = std::fs::remove_dir_all(&unfinished);
-    let cloned = repository::clone(remote, &unfinished, passage)
+    let cloned = repository::clone(remote, &unfinished, git_proxy)
         .map_err(|error| format!("{error}. Does this device have access to it?"));
     let moved =
         cloned.and_then(|()| std::fs::rename(&unfinished, to).map_err(|error| error.to_string()));

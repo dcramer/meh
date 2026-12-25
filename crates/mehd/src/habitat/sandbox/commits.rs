@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     git::{self, GitError, commit_at, git, git_within, run},
+    git_proxy::GitProxy,
     habitat::worktree::{came_home, own_branch, where_it_ended},
-    passage::Passage,
     repository::{PUSHED, descends, fetch, one_at_a_time},
     scratch::Scratch,
 };
@@ -167,9 +167,13 @@ pub fn pack_for_a_room(store: &Path, repo: &Path, branch: &str) -> Result<Packed
     Ok(pack(repo, commit, &tips(store)?)?)
 }
 
-pub fn was_pushed(repo: &Path, branch: &str, passage: Option<&Passage>) -> Result<Option<String>> {
+pub fn was_pushed(
+    repo: &Path,
+    branch: &str,
+    git_proxy: Option<&GitProxy>,
+) -> Result<Option<String>> {
     let own = own_branch(branch);
-    let pushed = ask_the_remote(repo, passage, &[&own])?.refs.remove(&own);
+    let pushed = ask_the_remote(repo, git_proxy, &[&own])?.refs.remove(&own);
     let known = format!("refs/remotes/origin/{branch}");
     let Some(commit) = &pushed else {
         git(repo, ["update-ref", "-d", &known])?;
@@ -177,7 +181,7 @@ pub fn was_pushed(repo: &Path, branch: &str, passage: Option<&Passage>) -> Resul
     };
     let is_here = || git(repo, ["cat-file", "-e", commit]).is_ok();
     if !is_here() {
-        fetch(repo, passage)?;
+        fetch(repo, git_proxy)?;
     }
     git(repo, ["update-ref", "-m", PUSHED, &known, commit])?;
     Ok(pushed)

@@ -1,5 +1,5 @@
 use super::Inside;
-use crate::way::said;
+use crate::http_response::text_response;
 use axum::{http::StatusCode, response::Response};
 
 pub const GITHUB: &str = "github.com";
@@ -33,7 +33,7 @@ pub enum Why {
 
 impl Refused {
     pub fn answer(&self) -> Response {
-        said(StatusCode::FORBIDDEN, self.why.to_string())
+        text_response(StatusCode::FORBIDDEN, self.why.to_string())
     }
 }
 

@@ -4,9 +4,9 @@ mod tests;
 
 pub use challenges::Challenges;
 
-use crate::gateway::{
-    GatewayError, Result,
-    shared::{api::Room, signing_in::random},
+use crate::{
+    gateway::{GatewayError, Result, shared::api::Room},
+    random_token::random_token,
 };
 use challenges::Used;
 use meh_link::{
@@ -160,7 +160,7 @@ impl Access {
     }
 
     pub fn gives_a_token(&mut self, device: DeviceId) -> (Hidden, Duration) {
-        let token = random();
+        let token = random_token();
         (Hidden(token.clone()), self.gives(device, token))
     }
 
@@ -224,7 +224,7 @@ impl Access {
     }
 
     pub fn expect(&mut self, app: DeviceId, from: DeviceId) -> Hidden {
-        let ticket = Hidden(random());
+        let ticket = Hidden(random_token());
         self.expecting = Some(Expecting {
             app,
             from,

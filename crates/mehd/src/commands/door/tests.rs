@@ -61,7 +61,7 @@ fn leads(around: Around) -> Leads {
     Leads {
         ask,
         hosts: ["acme.dev".to_owned()].into(),
-        way: Box::new(|| None),
+        gateway_client: Box::new(|| None),
         around,
     }
 }

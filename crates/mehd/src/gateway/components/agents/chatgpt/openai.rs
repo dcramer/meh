@@ -1,7 +1,6 @@
 use crate::{
-    gateway::shared::signing_in::{comes_back_to_this_device, random},
-    internet::at_most,
-    now_ms,
+    gateway::shared::signing_in::comes_back_to_this_device, internet::at_most, now_ms,
+    random_token::random_token,
 };
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -220,9 +219,9 @@ impl OpenAi {
         }
         let endpoints = self.endpoints().await?;
         let attempt = Attempt {
-            state: random(),
-            nonce: random(),
-            verifier: random(),
+            state: random_token(),
+            nonce: random_token(),
+            verifier: random_token(),
             redirect,
             again,
         };

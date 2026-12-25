@@ -170,20 +170,25 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let commits = order::Commits { thread: two };
     let gone = outpost.ask(commits).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
-    let enclosed = GetEnclosed {
+    let attachment = GetEnclosed {
         thread: two,
         parcel: ParcelId::made_at(1),
         file: 0,
         from: 0,
         mark: String::new(),
     };
-    let Err(gone) = outpost.way().unwrap().enclosed(enclosed).await else {
+    let Err(gone) = outpost
+        .gateway_client()
+        .unwrap()
+        .download_attachment(attachment)
+        .await
+    else {
         panic!("it may not get the files of another project");
     };
     assert!(
-        !gone.may_work_later && gone.why.contains("no such thread"),
+        !gone.retryable && gone.message.contains("no such thread"),
         "{}",
-        gone.why
+        gone.message
     );
 
     change(&remote.app, [Asks::RemoveProject(project)]).await;

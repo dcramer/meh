@@ -253,7 +253,7 @@ impl Outpost {
         if !runtime.has_screen(asked.thread, &asked.by, &asked.id) {
             return Err("that closed".to_owned());
         }
-        let way = self.way().ok_or(NO_GATEWAY)?;
+        let gateway_client = self.gateway_client().ok_or(NO_GATEWAY)?;
         tokio::spawn(async move {
             let Ok(Followed { body, _sending }) = runtime
                 .follow_screen(asked.thread, &asked.by, &asked.id, asked.takes())
@@ -261,7 +261,7 @@ impl Outpost {
             else {
                 return;
             };
-            way.hand_on_live(&to, body).await;
+            gateway_client.forward_live_stream(&to, body).await;
         });
         Ok(())
     }

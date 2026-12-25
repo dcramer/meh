@@ -93,7 +93,7 @@ fn a_life() -> Life {
     let sandbox = NewSandbox {
         room,
         stores: home.stores(),
-        passage: None,
+        git_proxy: None,
     };
     let (tree, lodging) = sandbox.make(&new).unwrap();
     let project = Arc::new(OneProject {

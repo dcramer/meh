@@ -4,12 +4,12 @@ use super::{
     worktree::{self, Leaving, Look, Worktree},
 };
 use crate::{
+    gateway_client::GatewayClient,
     git,
-    passage::Passage,
+    git_proxy::GitProxy,
     repository::{self, ForAgents, Toward, for_agents, included, included_for_agents},
     search_path,
     store::Local,
-    way::Way,
     worker::WorkerError,
 };
 use meh_link::api::Commits;
@@ -112,18 +112,20 @@ impl Habitat for Host {
         Box::pin(async { Ok(()) })
     }
 
-    fn was_pushed(&self, _way: Option<Way>) -> Reply<'_, ()> {
+    fn was_pushed(&self, _gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 
-    fn push(&self, way: Option<Way>) -> Reply<'_, Pushed> {
+    fn push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, Pushed> {
         Box::pin(async move {
-            let passage = match way {
-                Some(way) => Passage::toward(way, &self.tree.path, Toward::Pushing).await,
+            let git_proxy = match gateway_client {
+                Some(gateway_client) => {
+                    GitProxy::start(gateway_client, &self.tree.path, Toward::Pushing).await
+                }
                 None => None,
             };
             search_path::now().await;
-            self.does(move |host| push(&host.tree, passage.as_ref()))
+            self.does(move |host| push(&host.tree, git_proxy.as_ref()))
                 .await
         })
     }
@@ -189,8 +191,8 @@ impl Habitat for Host {
     }
 }
 
-fn push(tree: &Worktree, passage: Option<&Passage>) -> git::Result<Pushed> {
-    worktree::push(tree, passage)?;
+fn push(tree: &Worktree, git_proxy: Option<&GitProxy>) -> git::Result<Pushed> {
+    worktree::push(tree, git_proxy)?;
     let on_github = |remote| github_repository(&repository::remote_called(&tree.path, remote)?);
     Ok(Pushed {
         branch: tree.branch.clone(),

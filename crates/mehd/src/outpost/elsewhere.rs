@@ -292,8 +292,8 @@ impl Outpost {
             commits.branch.trim_start_matches("meh/")
         );
         let to = name.clone();
-        let passage = self.passage(&repo, Toward::Fetching).await;
-        let receive = move || repository::receive(&repo, &commits, Some(&to), passage.as_ref());
+        let git_proxy = self.git_proxy(&repo, Toward::Fetching).await;
+        let receive = move || repository::receive(&repo, &commits, Some(&to), git_proxy.as_ref());
         meh_telemetry::blocking(receive)
             .await
             .map_err(say)?

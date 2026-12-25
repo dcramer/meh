@@ -41,8 +41,8 @@ message: >-
   A worker may run where no gateway is, so it uses nothing of it. It asks through its link, and reports what it knows. What
   both sides say goes beside them, such as refuses.rs.
 files:
-  - 'crates/mehd/src/{adapter,cli,commands,doctor,door,files,git,habitat,harness,let_in,load,names,open_files,outpost,panels,pc,post,programs,proxied,proxy,refuses,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}.rs'
-  - 'crates/mehd/src/{adapter,cli,commands,doctor,door,files,git,habitat,harness,let_in,load,names,open_files,outpost,panels,pc,post,programs,proxied,proxy,refuses,repository,runner,scratch,search_path,service,terminal,tools,traced,worker}/**'
+  - 'crates/mehd/src/{adapter,cli,commands,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,names,open_files,outpost,panels,pc,post,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,terminal,tools,traced,worker}.rs'
+  - 'crates/mehd/src/{adapter,cli,commands,doctor,door,files,git,git_proxy,git_request,habitat,harness,http_response,let_in,load,names,open_files,outpost,panels,pc,post,programs,proxied,proxy,random_token,refuses,repository,runner,scratch,search_path,service,service_request,terminal,tools,traced,worker}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   any:
@@ -64,5 +64,21 @@ rule:
         inside:
           kind: scoped_use_list
           has: { field: path, regex: '^(crate|(super::)*super)$' }
+  not:
+    inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
+---
+id: gateway-uses-no-client-of-its-own
+language: rust
+severity: error
+message: >-
+  gateway_client and git_proxy use the gateway, so neither it nor what it shares with them may use them. Put what both need
+  in a module beside them, such as git_request.rs.
+files:
+  - 'crates/mehd/src/{gateway,git_request,http_response,random_token,service_request}.rs'
+  - 'crates/mehd/src/{gateway,git_request}/**'
+ignores: ['**/tests.rs', '**/tests/**']
+rule:
+  kind: identifier
+  regex: '^(gateway_client|git_proxy)$'
   not:
     inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }

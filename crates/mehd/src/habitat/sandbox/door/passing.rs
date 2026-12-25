@@ -1,5 +1,5 @@
 use super::{Inside, QUIET_FOR, Target};
-use crate::{commands::door::HOP_BY_HOP, way::said};
+use crate::{commands::door::HOP_BY_HOP, http_response::text_response};
 use axum::{
     body::Body,
     http::{
@@ -51,6 +51,6 @@ impl Inside {
             Err(_) => "it said nothing for too long".to_owned(),
         };
         let why = format!("couldn't reach {}: {why}", to.host);
-        said(StatusCode::BAD_GATEWAY, why)
+        text_response(StatusCode::BAD_GATEWAY, why)
     }
 }

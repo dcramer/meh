@@ -12,9 +12,9 @@ use crate::{
             trouble::{Result as Sent, Trouble},
         },
     },
-    passage::{Errand, UNCLEAR, UNKNOWN, back, there},
+    git_request::{GitRequest, NOT_ALLOWED, UNREADABLE_PUSH, forward_response, request_headers},
+    http_response::text_response,
     streamed::{Moved, Replacing, passed_on, until},
-    way::said,
 };
 use axum::{
     body::Body,
@@ -48,14 +48,14 @@ pub async fn carry(
     gateway: Gateway,
     worker: DeviceId,
     until_out: Option<watch::Receiver<()>>,
-    mut errand: Errand,
+    mut request: GitRequest,
 ) -> Result<Response> {
     may_act(&gateway, worker)?;
-    if !errand.is_known() {
-        return Ok(no(UNKNOWN));
+    if !request.is_allowed() {
+        return Ok(no(NOT_ALLOWED));
     }
     let began_as = gateway.with(|core| account(&core.view()));
-    let repository = errand.repository.clone();
+    let repository = request.repository.clone();
     let may = move |view: &View| {
         view.still_works().map_err(|error| error.to_string())?;
         if !works_on(view.index(), worker, &repository) {
@@ -67,7 +67,7 @@ pub async fn carry(
     let moved = Moved::now();
     let passes =
         |body: Body| passed_on(body.into_data_stream(), Replacing::default(), moved.clone());
-    errand.body = passes(errand.body);
+    request.body = passes(request.body);
     let ends = once_it_may_not(
         gateway.clone(),
         worker,
@@ -76,7 +76,7 @@ pub async fn carry(
         may.clone(),
     );
     let mut ends = Box::pin(ends);
-    let answer = passes_on(&gateway, worker, errand, may);
+    let answer = passes_on(&gateway, worker, request, may);
     let answer = tokio::select! {
         biased;
         why = &mut ends => return Ok(no(&why)),
@@ -90,20 +90,20 @@ pub async fn carry(
 }
 
 fn no(words: &str) -> Response {
-    said(StatusCode::FORBIDDEN, words)
+    text_response(StatusCode::FORBIDDEN, words)
 }
 
 async fn passes_on(
     gateway: &Gateway,
     worker: DeviceId,
-    mut errand: Errand,
+    mut request: GitRequest,
     may: impl Fn(&View) -> Allowed<()>,
 ) -> Result<Allowed<Response>> {
     sign_ins::until_renewed(gateway, whose()).await;
-    let pushes = match errand.is_a_push() {
-        true => match errand.would_change().await {
+    let pushes = match request.is_push() {
+        true => match request.pushed_refs().await {
             Some(names) => names,
-            None => return Ok(Err(UNCLEAR.to_owned())),
+            None => return Ok(Err(UNREADABLE_PUSH.to_owned())),
         },
         false => vec![],
     };
@@ -120,23 +120,23 @@ async fn passes_on(
         Ok((github, token)) => (github, token?),
         Err(why) => return Ok(Err(why)),
     };
-    if errand.is_a_push() {
-        let repository = &errand.repository;
+    if request.is_push() {
+        let repository = &request.repository;
         let pushed = pushes.iter();
         let pushed = pushed.map(|name| format!("pushed {name} to {repository}"));
         note(gateway, &caller, &pushed.collect::<Vec<_>>());
     }
-    Ok(Ok(sends(&github, &token, errand).await?))
+    Ok(Ok(sends(&github, &token, request).await?))
 }
 
-async fn sends(github: &GitHub, token: &Hidden, errand: Errand) -> Sent<Response> {
-    let path = errand.path();
-    let headers = there(&errand.headers);
-    let is_first = errand.rest == "info/refs";
-    let repository = github.now_called(&errand.repository);
-    let body = reqwest::Body::wrap_stream(errand.body.into_data_stream());
+async fn sends(github: &GitHub, token: &Hidden, request: GitRequest) -> Sent<Response> {
+    let path = request.path_and_query();
+    let headers = request_headers(&request.headers);
+    let is_first = request.path == "info/refs";
+    let repository = github.now_called(&request.repository);
+    let body = reqwest::Body::wrap_stream(request.body.into_data_stream());
     let body = (!is_first).then_some(body);
-    let method = errand.method;
+    let method = request.method;
     let mut reply = git(
         github,
         token,
@@ -149,17 +149,17 @@ async fn sends(github: &GitHub, token: &Hidden, errand: Errand) -> Sent<Response
     .await?;
     if is_first
         && reply.status().is_redirection()
-        && let Some(name) = renamed(github, &errand.repository, reply.headers(), &path)
+        && let Some(name) = renamed(github, &request.repository, reply.headers(), &path)
     {
         reply = git(github, token, method, &name, &path, headers, None).await?;
     }
     Ok(match reply.status() {
-        StatusCode::UNAUTHORIZED => said(StatusCode::FORBIDDEN, NOT_LET_IN),
-        status if status.is_redirection() => said(
+        StatusCode::UNAUTHORIZED => text_response(StatusCode::FORBIDDEN, NOT_LET_IN),
+        status if status.is_redirection() => text_response(
             StatusCode::BAD_GATEWAY,
             "GitHub says that repository moved. Change its address in git",
         ),
-        _ => back(reply),
+        _ => forward_response(reply),
     })
 }
 

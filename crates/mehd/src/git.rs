@@ -1,4 +1,4 @@
-use crate::{passage::Passage, patience::output_within, search_path};
+use crate::{git_proxy::GitProxy, patience::output_within, search_path};
 use std::{
     ffi::OsStr,
     io,
@@ -53,25 +53,25 @@ pub fn git_bytes<S: AsRef<OsStr>>(
 pub fn git_with<S: AsRef<OsStr>>(
     dir: &Path,
     args: impl IntoIterator<Item = S>,
-    passage: Option<&Passage>,
+    git_proxy: Option<&GitProxy>,
 ) -> Result<Vec<u8>> {
-    run(through(passage), dir, args)
+    run(command_with_proxy(git_proxy), dir, args)
 }
 
 pub fn git_within<S: AsRef<OsStr>>(
     limit: Duration,
     dir: &Path,
     args: impl IntoIterator<Item = S>,
-    passage: Option<&Passage>,
+    git_proxy: Option<&GitProxy>,
 ) -> Result<Vec<u8>> {
-    run_within(limit, through(passage), dir, args)
+    run_within(limit, command_with_proxy(git_proxy), dir, args)
 }
 
-fn through(passage: Option<&Passage>) -> Command {
+fn command_with_proxy(git_proxy: Option<&GitProxy>) -> Command {
     let mut git = command();
-    if let Some(passage) = passage {
-        let (name, key) = passage.key();
-        git.args(passage.settings()).env(name, key);
+    if let Some(git_proxy) = git_proxy {
+        let (name, password) = git_proxy.credential();
+        git.args(git_proxy.git_config()).env(name, password);
     }
     git
 }

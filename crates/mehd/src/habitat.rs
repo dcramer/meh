@@ -8,7 +8,7 @@ mod taken;
 mod tests;
 mod worktree;
 
-use crate::{adapter, repository::ForAgents, way::Way, worker::WorkerError};
+use crate::{adapter, gateway_client::GatewayClient, repository::ForAgents, worker::WorkerError};
 pub use folder::Folder;
 pub use host::Host;
 use meh_link::api::Commits;
@@ -48,8 +48,8 @@ pub trait Habitat: Send + Sync {
     fn has_nothing_saved(&self) -> Reply<'_, bool>;
     fn comes_back_at(&self) -> Reply<'_, String>;
     fn comes_home(&self) -> Reply<'_, ()>;
-    fn was_pushed(&self, way: Option<Way>) -> Reply<'_, ()>;
-    fn push(&self, way: Option<Way>) -> Reply<'_, Pushed>;
+    fn was_pushed(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, ()>;
+    fn push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, Pushed>;
     fn pack(&self) -> Reply<'_, Commits>;
     fn hears_of(&self, branch: String) -> Reply<'_, ()>;
     fn for_agents(&self) -> Reply<'_, ForAgents>;

@@ -95,9 +95,9 @@ impl Outpost {
             is_original: its.is_original,
             from: if is_the_same { had.bytes } else { 0 },
         };
-        let way = self.way().ok_or(NO_GATEWAY)?;
+        let gateway_client = self.gateway_client().ok_or(NO_GATEWAY)?;
         let body = its.from(about.from);
-        tokio::spawn(async move { way.hand_on(&to, body).await });
+        tokio::spawn(async move { gateway_client.forward_stream(&to, body).await });
         Ok(about)
     }
 

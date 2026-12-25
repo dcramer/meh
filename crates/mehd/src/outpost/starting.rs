@@ -125,9 +125,9 @@ impl Outpost {
                 (Some(Ok((_, habitat))), _) => habitat.comes_back_at().await.map_err(say)?,
                 (Some(Err(_)), Some(commits)) => {
                     let commit = commits.commit.clone();
-                    let passage = self.passage(&at, Toward::Fetching).await;
+                    let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
                     let receive =
-                        move || repository::receive(&at, &commits, None, passage.as_ref());
+                        move || repository::receive(&at, &commits, None, git_proxy.as_ref());
                     meh_telemetry::blocking(receive)
                         .await
                         .map_err(say)?
@@ -136,11 +136,13 @@ impl Outpost {
                 }
                 (Some(Err(error)), None) => return Err(say(error).into()),
                 (None, _) => {
-                    let passage = self.passage(&at, Toward::Fetching).await;
-                    meh_telemetry::blocking(move || repository::start_point(&at, passage.as_ref()))
-                        .await
-                        .map_err(say)?
-                        .map_err(say)?
+                    let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
+                    meh_telemetry::blocking(move || {
+                        repository::start_point(&at, git_proxy.as_ref())
+                    })
+                    .await
+                    .map_err(say)?
+                    .map_err(say)?
                 }
             }
         };
@@ -209,7 +211,7 @@ impl Outpost {
         Ok(NewSandbox {
             room: Room::of(&home.rooms(), thread),
             stores: home.stores(),
-            passage: self.passage(repo, Toward::Fetching).await,
+            git_proxy: self.git_proxy(repo, Toward::Fetching).await,
         })
     }
 

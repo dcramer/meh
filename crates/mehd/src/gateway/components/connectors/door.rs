@@ -10,10 +10,11 @@ use crate::{
             sign_ins,
         },
     },
+    http_response::text_response,
     mcp::Token,
+    service_request::ServiceRequest,
     streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
-    way::{ThroughDoor, said},
 };
 use axum::{
     http::{HeaderValue, StatusCode, header::AUTHORIZATION},
@@ -84,29 +85,29 @@ fn signs(view: &View, worker: DeviceId, asked: &AskThroughDoor, at: &Url) -> All
 }
 
 fn no(why: &str) -> Response {
-    said(StatusCode::FORBIDDEN, why)
+    text_response(StatusCode::FORBIDDEN, why)
 }
 
 pub async fn carry(
     gateway: Gateway,
     worker: DeviceId,
     until_out: Option<watch::Receiver<()>>,
-    errand: ThroughDoor,
+    request: ServiceRequest,
 ) -> Response {
-    let ThroughDoor {
-        asked,
+    let ServiceRequest {
+        target,
         method,
         headers,
         body,
-    } = errand;
-    until_its_listed(&gateway, asked.thread).await;
-    let whose = Whose::Extension(asked.extension);
-    if let Err(why) = gateway.with(|core| may(&core.view(), worker, &asked)) {
+    } = request;
+    until_its_listed(&gateway, target.thread).await;
+    let whose = Whose::Extension(target.extension);
+    if let Err(why) = gateway.with(|core| may(&core.view(), worker, &target)) {
         return no(&why);
     }
     sign_ins::until_renewed(&gateway, whose).await;
-    let at = Url::parse(&asked.url).expect("it was just read");
-    let signed = gateway.with(|core| signs(&core.view(), worker, &asked, &at));
+    let at = Url::parse(&target.url).expect("it was just read");
+    let signed = gateway.with(|core| signs(&core.view(), worker, &target, &at));
     let Signed { http, token } = match signed {
         Ok(signed) => signed,
         Err(why) => return no(&why),
@@ -118,8 +119,8 @@ pub async fn carry(
     };
     let moved = Moved::now();
     let still_may = {
-        let asked = asked.clone();
-        move |view: &View| may(view, worker, &asked).map(drop)
+        let target = target.clone();
+        move |view: &View| may(view, worker, &target).map(drop)
     };
     let ends = once_it_may_not(gateway.clone(), worker, until_out, moved.clone(), still_may);
     let mut ends = Box::pin(ends);
@@ -146,7 +147,7 @@ pub async fn carry(
         }
         Ok(answer) if !is_plain(answer.headers()) => {
             let host = at.host_str().unwrap_or_default();
-            said(
+            text_response(
                 StatusCode::BAD_GATEWAY,
                 format!("{host} answered in a form meh can't check"),
             )
@@ -157,6 +158,6 @@ pub async fn carry(
             its.headers_mut().insert(FROM_THE_SERVICE, ours);
             its
         }
-        Err(why) => said(StatusCode::BAD_GATEWAY, why),
+        Err(why) => text_response(StatusCode::BAD_GATEWAY, why),
     }
 }

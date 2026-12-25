@@ -43,10 +43,10 @@ impl Outpost {
     }
 
     async fn sent_as(&self, sum: &str) -> Result<Vec<u8>, String> {
-        let way = self
-            .way()
+        let gateway_client = self
+            .gateway_client()
             .ok_or("this device isn't connected to the gateway")?;
-        way.skills(sum).await
+        gateway_client.download_skills(sum).await
     }
 
     pub async fn copy_of(&self, its: &GivenSkill) -> Result<Copy, String> {

@@ -10,11 +10,12 @@ mod tunnel;
 
 use crate::{
     adapter::Reply,
+    gateway_client::GatewayClient,
+    git_request::GitRequest,
     harness::model_service::{GetsToItsModels, ModelService},
+    http_response::text_response,
     internet::{Internet, Unreached},
-    passage::Errand,
     proxied::{self, Asked, ODD, Target, is_key, key_for},
-    way::{Way, said},
 };
 use axum::{
     body::Body,
@@ -57,7 +58,7 @@ const AFTER_A_FAILED_ACCEPT: Duration = Duration::from_millis(200);
 const OVER_HTTP: u16 = 80;
 
 pub trait Keeper: Send + Sync {
-    fn way(&self) -> Option<Way> {
+    fn gateway_client(&self) -> Option<GatewayClient> {
         None
     }
     fn branch(&self, room: ThreadId) -> Option<String>;
@@ -65,13 +66,16 @@ pub trait Keeper: Send + Sync {
     fn refused(&self, room: ThreadId, refused: Refused);
     fn pushed(&self, room: ThreadId);
 
-    fn carries(&self, errand: Errand) -> Pin<Box<dyn Future<Output = Response> + Send + '_>> {
+    fn proxy_git(
+        &self,
+        request: GitRequest,
+    ) -> Pin<Box<dyn Future<Output = Response> + Send + '_>> {
         Box::pin(async move {
-            match self.way() {
-                Some(way) => way.carry(errand).await,
+            match self.gateway_client() {
+                Some(gateway_client) => gateway_client.proxy_git(request).await,
                 None => {
                     let why = "this device isn't connected to the gateway";
-                    said(StatusCode::BAD_GATEWAY, why)
+                    text_response(StatusCode::BAD_GATEWAY, why)
                 }
             }
         })
@@ -200,7 +204,7 @@ impl RoomDoor {
 
 fn wants_the_secret() -> Response {
     let status = StatusCode::PROXY_AUTHENTICATION_REQUIRED;
-    let mut answer = said(status, "this needs the secret of the sandbox it's for");
+    let mut answer = text_response(status, "this needs the secret of the sandbox it's for");
     let how = HeaderValue::from_static("Basic realm=\"meh\"");
     answer.headers_mut().insert(PROXY_AUTHENTICATE, how);
     answer
@@ -278,9 +282,9 @@ impl Inside {
         }
         let asked = within.map_or(Asked::OfAProxy, Asked::Within);
         let to = match Target::of(&request, asked) {
-            Ok(to) if to.is_encrypted => return said(StatusCode::BAD_REQUEST, ODD),
+            Ok(to) if to.is_encrypted => return text_response(StatusCode::BAD_REQUEST, ODD),
             Ok(to) => to,
-            Err(why) => return said(StatusCode::BAD_REQUEST, why),
+            Err(why) => return text_response(StatusCode::BAD_REQUEST, why),
         };
         let handler = self.handles(&to);
         if request.method() == Method::CONNECT {
@@ -329,7 +333,7 @@ impl Inside {
             Err(Unreached::BehindAProxy) => Why::CantBeChecked,
             Err(Unreached::Names(names::Unreached::Failed(why))) => {
                 let why = format!("couldn't reach {host}: {why}");
-                return Err(said(StatusCode::BAD_GATEWAY, why));
+                return Err(text_response(StatusCode::BAD_GATEWAY, why));
             }
         };
         Err(self.refuses(host, port, why).answer())

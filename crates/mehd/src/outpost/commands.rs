@@ -459,7 +459,7 @@ impl Outpost {
                 url: String::new(),
             },
             hosts,
-            way: Box::new(move || Outpost(outpost.upgrade()?).way()),
+            gateway_client: Box::new(move || Outpost(outpost.upgrade()?).gateway_client()),
             around,
         };
         let Opened { port, key } = door::open(leads, socket.as_deref(), runs).await?;

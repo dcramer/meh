@@ -340,8 +340,8 @@ impl Outpost {
 
     async fn clone_at(&self, remote: String, to: PathBuf) -> Result<(), String> {
         let toward = Toward::Url(remote.clone());
-        let passage = self.passage(&self.0.user, toward).await;
-        let cloned = move || clones::clone(&remote, &to, passage.as_ref());
+        let git_proxy = self.git_proxy(&self.0.user, toward).await;
+        let cloned = move || clones::clone(&remote, &to, git_proxy.as_ref());
         meh_telemetry::blocking(cloned).await.map_err(say)?
     }
 

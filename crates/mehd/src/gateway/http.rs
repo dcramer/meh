@@ -13,7 +13,7 @@ use super::{
     },
     together::{self, for_agents, skill_files::skill_files},
 };
-use crate::{passage::Errand, ports, way::ThroughDoor};
+use crate::{git_request::GitRequest, ports, service_request::ServiceRequest};
 use axum::{
     Router,
     body::Bytes as Body,
@@ -304,15 +304,15 @@ async fn carry(
     request: Request,
 ) -> Result<Response> {
     let (parts, body) = request.into_parts();
-    let errand = Errand {
+    let request = GitRequest {
         method: parts.method,
         repository: format!("{owner}/{repository}"),
-        rest,
+        path: rest,
         query: parts.uri.query().map(str::to_owned),
         headers: parts.headers,
         body,
     };
-    github::carry(gateway, device, Some(until_out), errand).await
+    github::carry(gateway, device, Some(until_out), request).await
 }
 
 async fn through_door(
@@ -323,13 +323,13 @@ async fn through_door(
     request: Request,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let errand = ThroughDoor {
-        asked,
+    let request = ServiceRequest {
+        target: asked,
         method: parts.method,
         headers: parts.headers,
         body,
     };
-    connectors::carry(gateway, worker, Some(until_out), errand).await
+    connectors::carry(gateway, worker, Some(until_out), request).await
 }
 
 async fn streamed(

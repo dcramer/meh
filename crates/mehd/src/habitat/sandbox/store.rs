@@ -1,7 +1,7 @@
 use super::objects::{change_refs, exact, existing, fed, is_full_id, without_settings};
 use crate::{
     git::{Result, git, git_within, run},
-    passage::Passage,
+    git_proxy::GitProxy,
     repository::{fetch, one_at_a_time},
 };
 use std::{
@@ -38,13 +38,13 @@ pub fn tips(store: &Path) -> Result<Vec<String>> {
     Ok(all.into_iter().collect())
 }
 
-pub fn bring_up_to_date(store: &Path, repo: &Path, passage: Option<&Passage>) -> Result<()> {
+pub fn bring_up_to_date(store: &Path, repo: &Path, git_proxy: Option<&GitProxy>) -> Result<()> {
     let store = really(store)?;
     one_at_a_time(&store, || {
         make(&store)?;
-        let mut there = ask_the_remote(repo, passage, &["HEAD", "refs/heads/*", "refs/tags/*"])?;
+        let mut there = ask_the_remote(repo, git_proxy, &["HEAD", "refs/heads/*", "refs/tags/*"])?;
         if lacks_a_branch(repo, &there)?
-            && let Err(error) = fetch(repo, passage)
+            && let Err(error) = fetch(repo, git_proxy)
         {
             tracing::warn!("exception.message" = %error, "couldn't fetch what a sandbox's store lacks");
         }
@@ -92,12 +92,12 @@ pub struct There {
     pub refs: BTreeMap<String, String>,
 }
 
-pub fn ask_the_remote(repo: &Path, passage: Option<&Passage>, which: &[&str]) -> Result<There> {
+pub fn ask_the_remote(repo: &Path, git_proxy: Option<&GitProxy>, which: &[&str]) -> Result<There> {
     let ask = GIVES_UP
         .into_iter()
         .chain(["ls-remote", "--symref", "origin"]);
     let ask = ask.chain(which.iter().copied());
-    let said = git_within(ANSWERS_WITHIN, repo, ask, passage)?;
+    let said = git_within(ANSWERS_WITHIN, repo, ask, git_proxy)?;
     let mut there = There::default();
     for line in String::from_utf8_lossy(&said).lines() {
         let Some((what, name)) = line.split_once('\t') else {

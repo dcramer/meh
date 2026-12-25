@@ -4,9 +4,10 @@ mod tests;
 use super::{Around, outside::Outside};
 use crate::{
     door::bind_unix,
+    gateway_client::GatewayClient,
     proxied::{self, Asked, Target, is_key, key_for},
+    service_request::ServiceRequest,
     streamed::{Moved, Replacing, passed_on},
-    way::{ThroughDoor, Way},
 };
 use axum::{
     body::Body,
@@ -64,7 +65,7 @@ pub const HOP_BY_HOP: [HeaderName; 5] = [
 pub struct Leads {
     pub ask: AskThroughDoor,
     pub hosts: BTreeSet<String>,
-    pub way: Box<dyn Fn() -> Option<Way> + Send + Sync>,
+    pub gateway_client: Box<dyn Fn() -> Option<GatewayClient> + Send + Sync>,
     pub around: Around,
 }
 
@@ -368,12 +369,12 @@ impl Door {
     async fn asks_the_gateway(&self, host: &str, request: Request<Incoming>) -> Response<Body> {
         let (parts, body) = request.into_parts();
         let path = parts.uri.path_and_query().map_or("/", |path| path.as_str());
-        let Some(way) = (self.leads.way)() else {
+        let Some(gateway_client) = (self.leads.gateway_client)() else {
             let why = "this device isn't connected to the gateway";
             return refused(StatusCode::BAD_GATEWAY, why);
         };
-        let errand = ThroughDoor {
-            asked: AskThroughDoor {
+        let request = ServiceRequest {
+            target: AskThroughDoor {
                 url: format!("https://{host}{path}"),
                 ..self.leads.ask.clone()
             },
@@ -381,7 +382,7 @@ impl Door {
             headers: self.without_the_key(parts.headers),
             body: Body::new(body),
         };
-        let answer = way.through_door(errand).await;
+        let answer = gateway_client.send_to_service(request).await;
         let (mut parts, body) = answer.into_parts();
         HOP_BY_HOP
             .iter()

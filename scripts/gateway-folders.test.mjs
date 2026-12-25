@@ -268,6 +268,16 @@ test('the gateway and a worker use nothing of each other', () => {
   );
   each(
     [
+      [COMPONENT, 'use crate::{gateway_client::GatewayClient, now_ms};'],
+      ['http.rs', 'use crate::git_proxy::GitProxy;'],
+      ['../gateway.rs', 'fn a(client: &crate::gateway_client::GatewayClient) {}'],
+      ['../git_request.rs', 'use crate::{git_proxy, now_ms};'],
+      ['../git_request/push.rs', 'fn a() { assert!(crate::gateway_client::is_on()) }'],
+    ],
+    ['gateway-uses-no-client-of-its-own'],
+  );
+  each(
+    [
       [COMPONENT, 'mod store; use store::Kept; use crate::{gateway::shared::devices::store, refuses::ThreadRefuses};'],
       [COMPONENT, 'fn a(worker: DeviceId) { let store = store::open(worker); }'],
       [COMPONENT, '#[cfg(test)] mod tests { use crate::worker::Worker; }'],

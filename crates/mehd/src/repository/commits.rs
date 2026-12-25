@@ -1,8 +1,8 @@
 use super::{fetch, has_commit};
 use crate::{
     git::{GitError, Result, git, git_bytes},
+    git_proxy::GitProxy,
     habitat::where_it_ended,
-    passage::Passage,
     scratch::Scratch,
 };
 use meh_link::{api::Commits, pairing::Bytes};
@@ -43,7 +43,7 @@ pub fn receive(
     repo: &Path,
     commits: &Commits,
     name: Option<&str>,
-    passage: Option<&Passage>,
+    git_proxy: Option<&GitProxy>,
 ) -> Result<()> {
     let Commits {
         branch,
@@ -59,7 +59,7 @@ pub fn receive(
         false => take_in(repo, commit, &bundle.0),
     };
     if !known() && (unpack().is_err() || !known()) {
-        let _ = fetch(repo, passage);
+        let _ = fetch(repo, git_proxy);
         if !known() {
             unpack()?;
         }

@@ -37,7 +37,7 @@ impl Default for Kept {
 }
 
 impl Keeper for Kept {
-    fn way(&self) -> Option<Way> {
+    fn gateway_client(&self) -> Option<GatewayClient> {
         None
     }
 
@@ -59,9 +59,12 @@ impl Keeper for Kept {
         self.pushed.lock().unwrap().push(room);
     }
 
-    fn carries(&self, errand: Errand) -> Pin<Box<dyn Future<Output = Response> + Send + '_>> {
+    fn proxy_git(
+        &self,
+        request: GitRequest,
+    ) -> Pin<Box<dyn Future<Output = Response> + Send + '_>> {
         let github = self.github.as_ref().expect("this one has no repository");
-        Box::pin(github.answers(errand))
+        Box::pin(github.answers(request))
     }
 }
 

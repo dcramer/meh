@@ -3,7 +3,7 @@ mod looked_for;
 use super::*;
 use crate::gateway::bench::{Adds, Bench, Worker, on_the_internet, project, summary};
 use crate::gateway::components::extensions::App;
-use crate::{gateway::shared::github::whose, internet::Internet, passage::Errand};
+use crate::{gateway::shared::github::whose, git_request::GitRequest, internet::Internet};
 use axum::{
     Json, Router,
     body::{Body, to_bytes},
@@ -942,16 +942,16 @@ async fn the_gateway_before_this_one_changes_nothing_until_its_settled() {
     let gateway = &desk.bench.gateway;
     gateway.only(desk.worker.id);
     desk.opens().await.unwrap_err();
-    let errand = Errand {
+    let request = GitRequest {
         method: Method::GET,
         repository: "acme/api".into(),
-        rest: "info/refs".into(),
+        path: "info/refs".into(),
         query: Some("service=git-receive-pack".into()),
         headers: HeaderMap::new(),
         body: Body::empty(),
     };
     let gateway = gateway.clone();
-    let refused = carry(gateway, desk.worker.id, None, errand).await;
+    let refused = carry(gateway, desk.worker.id, None, request).await;
     refused.unwrap_err();
     let asked = desk.github.times("createPullRequest") + desk.github.times("git ");
     assert_eq!(asked, 0);
@@ -1041,15 +1041,15 @@ async fn nothing_is_pushed_for_a_project_that_goes_while_the_push_comes_in() {
         loses_its_project(&its.bench);
         "0000".to_owned()
     };
-    let errand = Errand {
+    let request = GitRequest {
         method: Method::POST,
         repository: "acme/api".into(),
-        rest: "git-receive-pack".into(),
+        path: "git-receive-pack".into(),
         query: None,
         headers: HeaderMap::new(),
         body: Body::from_stream(Slow(Some(Box::new(comes_in)))),
     };
-    let answer = carry(desk.bench.gateway.clone(), desk.worker.id, None, errand).await;
+    let answer = carry(desk.bench.gateway.clone(), desk.worker.id, None, request).await;
     let said = to_bytes(answer.unwrap().into_body(), 1024).await.unwrap();
     assert_eq!(said, "no project here has that repository\n");
     assert_eq!(desk.github.times("git "), 0);
@@ -1064,11 +1064,11 @@ fn signs_out_of_github(bench: &Bench) {
         .unwrap();
 }
 
-fn fetches() -> Errand {
-    Errand {
+fn fetches() -> GitRequest {
+    GitRequest {
         method: Method::POST,
         repository: "acme/api".into(),
-        rest: "git-upload-pack".into(),
+        path: "git-upload-pack".into(),
         query: None,
         headers: HeaderMap::new(),
         body: Body::from("0000"),
@@ -1076,9 +1076,9 @@ fn fetches() -> Errand {
 }
 
 impl Desk {
-    fn carries(&self, errand: Errand) -> JoinHandle<Result<Response>> {
+    fn carries(&self, request: GitRequest) -> JoinHandle<Result<Response>> {
         let gateway = self.bench.gateway.clone();
-        tokio::spawn(carry(gateway, self.worker.id, None, errand))
+        tokio::spawn(carry(gateway, self.worker.id, None, request))
     }
 
     async fn is_refused(&self, waits: JoinHandle<Result<Response>>) -> String {
@@ -1118,8 +1118,8 @@ async fn git_is_cut_off_as_soon_as_it_may_not() {
         assert!(said.contains(why), "{said}");
 
         let desk = Desk::for_a_project_at("acme/api").await;
-        let push = Errand {
-            rest: "git-receive-pack".into(),
+        let push = GitRequest {
+            path: "git-receive-pack".into(),
             body: Body::from_stream(Never),
             ..fetches()
         };

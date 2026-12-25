@@ -1,8 +1,8 @@
 use crate::{
     gateway::{Gateway, Orders},
+    gateway_client::GatewayClient,
     outpost::{Outpost, Refused, Session},
     update::Updates,
-    way::Way,
 };
 use meh_link::{
     api::{
@@ -59,7 +59,7 @@ pub struct Here {
 
 impl Here {
     pub fn joins(gateway: Gateway, outpost: Outpost) -> Self {
-        outpost.reach_through(Way::Here(gateway.clone()));
+        outpost.set_gateway_client(GatewayClient::Local(gateway.clone()));
         let joined = gateway.link(gateway.id());
         Self {
             gateway,
@@ -123,7 +123,7 @@ pub async fn stay_linked(
     updates: Updates,
     found: impl Fn(Vec<String>) + Sync,
 ) -> Moved {
-    outpost.reach_through(Way::There(client.clone()));
+    outpost.set_gateway_client(GatewayClient::Remote(client.clone()));
     let mut patience = Patience::of_a_device();
     let mut last_error = String::new();
     loop {

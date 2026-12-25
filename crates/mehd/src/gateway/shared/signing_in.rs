@@ -1,11 +1,6 @@
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_link::coming_back::PATH;
 
 pub const NOT_OPEN: &str = "that sign-in isn't open any more. Start again";
-
-pub fn random() -> String {
-    URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
-}
 
 pub fn comes_back_to_this_device(redirect: &str) -> bool {
     let port = redirect.strip_prefix("http://127.0.0.1:");

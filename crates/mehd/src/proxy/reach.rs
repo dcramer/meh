@@ -124,15 +124,15 @@ impl Reach {
 }
 
 async fn ask(outpost: &Outpost, thread: ThreadId, at: &At, method: &str, params: Value) -> Answer {
-    let way = outpost
-        .way()
+    let gateway_client = outpost
+        .gateway_client()
         .ok_or("this device isn't connected to your gateway")?;
     let connector = at
         .leads
         .clone()
         .ok_or("meh can't tell which connector that is")?;
     let asked = AskConnector { thread, connector };
-    way.connector(asked, method, params).await
+    gateway_client.call_connector(asked, method, params).await
 }
 
 pub async fn learn(

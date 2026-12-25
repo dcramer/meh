@@ -1,7 +1,7 @@
 use super::{Worktree, own_branch};
 use crate::{
     git::{GitError, Result, git, git_with},
-    passage::Passage,
+    git_proxy::GitProxy,
 };
 
 const HAS_OTHER_COMMITS: [&str; 2] = ["(non-fast-forward)", "(fetch first)"];
@@ -12,12 +12,12 @@ pub enum Within {
     ASandbox,
 }
 
-pub fn push(tree: &Worktree, passage: Option<&Passage>) -> Result<()> {
+pub fn push(tree: &Worktree, git_proxy: Option<&GitProxy>) -> Result<()> {
     is_on_its_own(tree, Within::ThisComputer)?;
     let own = own_branch(&tree.branch);
     let to = format!("{own}:{own}");
     let args = ["push", "--quiet", "--set-upstream", "origin", &to];
-    let pushed = git_with(&tree.path, args, passage);
+    let pushed = git_with(&tree.path, args, git_proxy);
     pushed.map(drop).map_err(|error| why_not(tree, error))
 }
 

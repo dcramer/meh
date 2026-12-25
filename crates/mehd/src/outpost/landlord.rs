@@ -1,6 +1,7 @@
 use super::{Outpost, accounts::provider_of};
 use crate::{
     adapter::Reply,
+    gateway_client::GatewayClient,
     habitat::{
         LivesIn,
         sandbox::{
@@ -10,7 +11,6 @@ use crate::{
     },
     harness::model_service::GetsToItsModels,
     internet,
-    way::Way,
     words::say,
 };
 use meh_proto::id::{ProfileId, ThreadId};
@@ -107,8 +107,8 @@ impl Outposts {
 }
 
 impl Keeper for Outposts {
-    fn way(&self) -> Option<Way> {
-        self.outpost.get()?.way()
+    fn gateway_client(&self) -> Option<GatewayClient> {
+        self.outpost.get()?.gateway_client()
     }
 
     fn branch(&self, room: ThreadId) -> Option<String> {

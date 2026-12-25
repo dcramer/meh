@@ -1,10 +1,10 @@
 use super::{After, Inside, Next, QUIET_FOR, Why};
 use crate::{
     harness::model_service::ModelService,
+    http_response::text_response,
     proxied::{ENCRYPTED, is_key},
     streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
-    way::said,
 };
 use axum::{
     body::Body,
@@ -26,7 +26,7 @@ fn wants_a_websocket(headers: &HeaderMap) -> bool {
 }
 
 fn failed(why: &str) -> Response {
-    said(StatusCode::BAD_GATEWAY, why)
+    text_response(StatusCode::BAD_GATEWAY, why)
 }
 
 impl Inside {
@@ -46,7 +46,7 @@ impl Inside {
         let shown = service.shown_in.the_one_in(request.headers());
         if !shown.is_some_and(|shown| is_key(shown, &expected)) {
             let why = "this sandbox has another key for its models";
-            return said(StatusCode::UNAUTHORIZED, why);
+            return text_response(StatusCode::UNAUTHORIZED, why);
         }
         let (thread, profile) = (self.lodger.thread, self.lodger.profile);
         let key = match self.keeper.model_key(thread, profile).await {

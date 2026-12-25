@@ -53,11 +53,11 @@ impl GitHub {
         runs(&self.folder.join("acme/api.git"), &["rev-parse", branch])
     }
 
-    pub async fn answers(&self, errand: Errand) -> Response {
-        let path = format!("{}.git/{}", errand.repository, errand.rest);
-        self.heard().push((path.clone(), errand.headers.clone()));
+    pub async fn answers(&self, request: GitRequest) -> Response {
+        let path = format!("{}.git/{}", request.repository, request.path);
+        self.heard().push((path.clone(), request.headers.clone()));
         let text = |name: &HeaderName| {
-            let value = errand.headers.get(name);
+            let value = request.headers.get(name);
             value.map_or("", |value| value.to_str().unwrap()).to_owned()
         };
         let mut server = Command::from(git::command());
@@ -67,8 +67,8 @@ impl GitHub {
             .env("GIT_HTTP_EXPORT_ALL", "1")
             .env("REMOTE_USER", "meh")
             .env("PATH_INFO", format!("/{path}"))
-            .env("REQUEST_METHOD", errand.method.as_str())
-            .env("QUERY_STRING", errand.query.clone().unwrap_or_default())
+            .env("REQUEST_METHOD", request.method.as_str())
+            .env("QUERY_STRING", request.query.clone().unwrap_or_default())
             .env("CONTENT_TYPE", text(&CONTENT_TYPE))
             .env(
                 "HTTP_CONTENT_ENCODING",
@@ -81,7 +81,7 @@ impl GitHub {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
         let mut server = server.spawn().unwrap();
-        let sent: Bytes = to_bytes(errand.body, usize::MAX).await.unwrap();
+        let sent: Bytes = to_bytes(request.body, usize::MAX).await.unwrap();
         let mut stdin = server.stdin.take().unwrap();
         let writes = async move {
             let _ = stdin.write_all(&sent).await;
@@ -204,7 +204,7 @@ async fn its_own_branch_is_pushed_also_by_force_and_away() {
     assert_eq!(inside.opened.kept.whys(), []);
     let secret = inside.opened.proof();
     for (path, headers) in inside.github().heard().iter() {
-        let sent = crate::passage::there(headers);
+        let sent = crate::git_request::request_headers(headers);
         assert!(!sent.values().any(|value| *value == *secret), "{path}");
     }
 }

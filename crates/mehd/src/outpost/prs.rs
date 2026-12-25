@@ -1,9 +1,9 @@
 use crate::{
+    gateway_client::GatewayClient,
+    git_proxy::GitProxy,
     install::Asks,
     outpost::{NO_GATEWAY, Outpost},
-    passage::Passage,
     repository::Toward,
-    way::Way,
     words::say,
     worker::WorkerError,
 };
@@ -100,24 +100,26 @@ impl Outpost {
         }
     }
 
-    pub fn way(&self) -> Option<Way> {
-        self.0.way.lock().unwrap().clone()
+    pub fn gateway_client(&self) -> Option<GatewayClient> {
+        self.0.gateway_client.lock().unwrap().clone()
     }
 
     pub fn asks_for_agents(&self) -> Asks {
         let outpost = Arc::downgrade(&self.0);
         Box::new(move |asked| {
-            let way = outpost.upgrade().and_then(|outpost| Outpost(outpost).way());
-            Box::pin(async move { way.ok_or(NO_GATEWAY)?.agent(asked).await })
+            let gateway_client = outpost
+                .upgrade()
+                .and_then(|outpost| Outpost(outpost).gateway_client());
+            Box::pin(async move { gateway_client.ok_or(NO_GATEWAY)?.agent_file(asked).await })
         })
     }
 
-    pub fn reach_through(&self, way: Way) {
-        *self.0.way.lock().unwrap() = Some(way);
+    pub fn set_gateway_client(&self, gateway_client: GatewayClient) {
+        *self.0.gateway_client.lock().unwrap() = Some(gateway_client);
     }
 
-    pub(super) async fn passage(&self, folder: &Path, toward: Toward) -> Option<Passage> {
-        Passage::toward(self.way()?, folder, toward).await
+    pub(super) async fn git_proxy(&self, folder: &Path, toward: Toward) -> Option<GitProxy> {
+        GitProxy::start(self.gateway_client()?, folder, toward).await
     }
 
     pub async fn open_pr(
@@ -129,7 +131,7 @@ impl Outpost {
     ) -> Result<(PrDetail, Opened), Failure> {
         self.uses_github()?;
         let habitat = self.worker().habitat(thread).map_err(say)?;
-        let pushed = habitat.push(self.way()).await.map_err(say)?;
+        let pushed = habitat.push(self.gateway_client()).await.map_err(say)?;
         if let Some(known) = self.open_pr_from(thread, &pushed.branch) {
             let id = known.id().ok_or("this thread has no pull request")?;
             let known = self.pr_at_most(thread, id, Duration::ZERO).await?;

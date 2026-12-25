@@ -250,9 +250,9 @@ impl Outpost {
             };
         };
         let fetch = async {
-            let passage = self.passage(&repo, Toward::Fetching).await;
+            let git_proxy = self.git_proxy(&repo, Toward::Fetching).await;
             let at = repo.clone();
-            meh_telemetry::blocking(move || repository::fetch(&at, passage.as_ref())).await
+            meh_telemetry::blocking(move || repository::fetch(&at, git_proxy.as_ref())).await
         };
         let _ = tokio::time::timeout(NEWEST_WITHIN, fetch).await;
         self.lay_out_for_agents(move || match repository::would_start_at(&repo) {

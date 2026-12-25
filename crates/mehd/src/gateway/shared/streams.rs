@@ -2,8 +2,9 @@ mod passing;
 
 pub use passing::passes;
 
-use super::{access::Caller, signing_in::random};
+use super::access::Caller;
 use crate::gateway::{Gateway, GatewayError, Result};
+use crate::random_token::random_token;
 use axum::body::{Body, BodyDataStream, Bytes};
 use futures_core::Stream;
 use meh_link::{
@@ -79,7 +80,7 @@ pub async fn comes<R: Request + Into<What>>(
         (name, view.mine::<State>().asked.clone())
     });
     let (body, comes) = oneshot::channel();
-    let to = random();
+    let to = random_token();
     asked.all().insert(to.clone(), Waits { device, body });
     let until = Until { asked, to };
     let what = asks(until.to.clone()).into();
