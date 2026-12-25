@@ -27,10 +27,9 @@ use meh_client::{
     compose,
     devices::{self, Act, Shows, Sign},
     found,
-    limits::capital,
     reach::{ISNT_ON_A_NETWORK, Reach},
     sidebar::Page,
-    words,
+    words::{self, capital},
 };
 use meh_desktop::moving;
 use meh_link::{

@@ -1,7 +1,7 @@
 use crate::{
     Named,
     load::ThreadLine,
-    words::{ago, all, bytes, local, span},
+    words::{ago, all, bytes, capital, local, span},
 };
 use meh_link::{
     api::{Index, Listed},
@@ -158,12 +158,6 @@ fn because(why: Why) -> &'static str {
     }
 }
 
-fn sentence(words: &str) -> String {
-    let mut letters = words.chars();
-    let first = letters.next().map(|first| first.to_uppercase());
-    first.into_iter().flatten().chain(letters).collect()
-}
-
 pub fn cleaned_up(index: &Index, report: &LoadReport, now_ms: u64) -> Option<CleanedUp> {
     let today = local(now_ms).date();
     let days_ago = |at_ms| (today - local(at_ms).date()).get_days();
@@ -183,7 +177,7 @@ pub fn cleaned_up(index: &Index, report: &LoadReport, now_ms: u64) -> Option<Cle
         } else {
             ""
         };
-        let when = sentence(&ago(it.at_ms, now_ms));
+        let when = capital(&ago(it.at_ms, now_ms));
         Some(ThreadLine {
             thread: it.thread,
             title,

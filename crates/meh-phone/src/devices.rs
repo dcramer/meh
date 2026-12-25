@@ -2,8 +2,8 @@ use crate::{sign_ins, view::icon};
 use meh_client::{
     asks::{self, About},
     devices::{self, hardware},
-    limits::capital,
     todos,
+    words::capital,
 };
 use meh_link::{
     api::{

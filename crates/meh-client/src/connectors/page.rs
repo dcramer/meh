@@ -1,4 +1,7 @@
-use crate::{limits::capital, servers, words};
+use crate::{
+    servers,
+    words::{self, capital},
+};
 use meh_link::{
     api::{
         Index,

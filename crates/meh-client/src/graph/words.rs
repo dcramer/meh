@@ -71,21 +71,11 @@ pub fn did_what(part: &Part, is_over: bool) -> String {
         some("used", of(StepKind::Other), "tool"),
     ];
     let all: Vec<_> = all.into_iter().flatten().collect();
-    upper(&words::all(&all))
+    words::capital(&words::all(&all))
 }
 
 fn of_kind(part: &Part, kind: StepKind) -> usize {
     part.steps.iter().filter(|did| did.kind == kind).count()
-}
-
-fn upper(text: &str) -> String {
-    let mut letters = text.chars();
-    let first = letters.next().map(|first| first.to_uppercase());
-    first
-        .into_iter()
-        .flatten()
-        .chain(letters)
-        .collect::<String>()
 }
 
 pub fn waits_for(index: &Index, listed: &Listed) -> Option<String> {

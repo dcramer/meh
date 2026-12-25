@@ -2,13 +2,13 @@ use super::{Looking, Quoted, results::name};
 use crate::{
     connectors::{self, WayIn},
     devices,
-    limits::{capital, meters},
+    limits::meters,
     paying, project_name,
     provider_keys::agents_on,
     sidebar::{Page, Place},
     skills,
     system::{System, device_icon},
-    words::{age, ago},
+    words::{age, ago, capital},
 };
 use meh_link::api::{Index, Listed};
 use meh_proto::{id::ThreadId, thread::State, words::when};

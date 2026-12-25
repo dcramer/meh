@@ -102,6 +102,13 @@ pub fn ago(ms: u64, now: u64) -> String {
     }
 }
 
+pub fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + letters.as_str()
+    })
+}
+
 pub fn count(n: u64, thing: &str) -> String {
     let ending = match thing {
         _ if n == 1 => "",

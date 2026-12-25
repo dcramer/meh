@@ -1,4 +1,4 @@
-use crate::{limits::capital, words};
+use crate::words::{self, capital};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{
@@ -52,21 +52,13 @@ pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> Strin
                 (None, None) => "Updates soon".to_owned(),
             }
         }
-        Updating::Failed {
-            version,
-            how: Failing::NotSent,
-            why,
-            again,
-            ..
-        } => {
-            let (version, why) = (named(version), capital(why.trim_end_matches('.')));
-            let again = match again {
-                Some(Again::At { at_ms }) => format!(" {}", next_try(*at_ms)),
-                _ => String::new(),
-            };
-            format!("{version} couldn't be sent. {why}.{again}")
+        failed @ Updating::Failed { again, .. } => {
+            let failure = capital(&failed.failure().unwrap_or_default());
+            match again {
+                Some(Again::At { at_ms }) => format!("{failure} {}", next_try(*at_ms)),
+                _ => failure,
+            }
         }
-        failed @ Updating::Failed { .. } => capital(&failed.failure().unwrap_or_default()),
         Updating::Blocked { by } => by.why(index.state.followed_channel()).to_owned(),
         Updating::Sending { .. }
         | Updating::Restarting { .. }

@@ -4,7 +4,7 @@ use meh_link::{
     api::{Index, agents::EVERY_DEVICE_TAKES},
     shared::{Profile, State},
 };
-pub use meh_proto::words::{ago, all, clock, count, grouped, local, some, tokens, when};
+pub use meh_proto::words::{ago, all, capital, clock, count, grouped, local, some, tokens, when};
 use meh_proto::{
     event::ModelChoice,
     id::ProfileId,
@@ -142,11 +142,7 @@ pub fn signed_in(state: &State, of: Harness, found: &Account) -> String {
 }
 
 fn plan_name(plan: &str) -> String {
-    let plan = plan.replace('_', " ");
-    let mut letters = plan.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str()
-    })
+    capital(&plan.replace('_', " "))
 }
 
 pub fn model(index: &Index, profile: ProfileId, id: &str) -> String {

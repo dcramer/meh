@@ -2,6 +2,7 @@ use super::NewVersion;
 use crate::{
     api::Index,
     release::{Channel, name as version_name},
+    words::sentence,
 };
 use meh_proto::{id::DeviceId, readable::if_known};
 use serde::{Deserialize, Serialize};
@@ -189,7 +190,7 @@ impl Updating {
         let said = match how {
             Failing::RolledBack => why,
             Failing::DidntWork => format!("{version} didn't work. {why}"),
-            Failing::NotSent => format!("{version} couldn't be sent. {why}"),
+            Failing::NotSent => format!("{version} couldn't be sent. {}", sentence(&why)),
             Failing::NotInstalled | Failing::Unknown => format!("{version} is out. {why}"),
         };
         Some(match (how, again) {

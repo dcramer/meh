@@ -390,18 +390,10 @@ impl Shell {
             .map(|(names, command)| (format!("On {names}"), command))
             .collect();
         let kept = match profile.account {
-            Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
-            Account::ApiKey { .. } | Account::Provider { .. } => {
-                "Your gateway deletes its copy of the key."
-            }
-            Account::AgentPlatform { .. } => "Google Cloud stays signed in on your devices.",
-            Account::OnDevice { .. } => "Nothing changes on your devices.",
-            Account::Subscription { .. } if sign_outs.is_empty() => {
-                "The account stays signed in on your devices."
-            }
-            Account::Subscription { .. } => {
+            Account::Subscription { .. } if !sign_outs.is_empty() => {
                 "You stay signed in on your devices. To sign out there too, run this first:"
             }
+            _ => compose::what_stays(&profile.account),
         };
         let does = compose::what_removing_does(index, id);
         lines.push(Line {

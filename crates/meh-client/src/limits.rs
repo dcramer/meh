@@ -1,6 +1,6 @@
 use crate::{
     harness,
-    words::{self, ago, clock, when},
+    words::{self, ago, capital, clock, when},
 };
 use meh_link::api::{
     Index,
@@ -93,13 +93,6 @@ fn at_or_on(at: u64, now: u64) -> String {
     } else {
         when(at, now)
     }
-}
-
-pub fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str()
-    })
 }
 
 fn pace(its: &Meter, past: &[Reading], now: u64) -> Option<String> {

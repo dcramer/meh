@@ -317,15 +317,7 @@ fn devices_for(
 }
 
 fn remove_summary(index: &Index, id: ProfileId, profile: &Profile) -> String {
-    let kept = match profile.account {
-        Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
-        Account::ApiKey { .. } | Account::Provider { .. } => {
-            "Your gateway deletes its copy of the key."
-        }
-        Account::AgentPlatform { .. } => "Google Cloud stays signed in on your devices.",
-        Account::OnDevice { .. } => "Nothing changes on your devices.",
-        Account::Subscription { .. } => "The account stays signed in on your devices.",
-    };
+    let kept = compose::what_stays(&profile.account);
     format!("{} {kept}", compose::what_removing_does(index, id))
 }
 

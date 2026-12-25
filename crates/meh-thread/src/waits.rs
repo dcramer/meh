@@ -233,11 +233,7 @@ fn its_time_is_up(wait: &Wait, now_ms: u64) -> Option<Over> {
     }
     let what = &wait.text;
     if wait.what == Awaited::Time {
-        let lasted = wait.lasts();
-        let mut letters = lasted.chars();
-        let first = letters.next().map(|first| first.to_ascii_uppercase());
-        let passed: String = first.into_iter().chain(letters).collect();
-        let passed = format!("{passed} passed.");
+        let passed = format!("{} passed.", words::capital(&wait.lasts()));
         let detail = match wait.reason() {
             None => passed.clone(),
             Some(_) => format!("{passed} Look whether it has happened."),

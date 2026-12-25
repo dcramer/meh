@@ -343,7 +343,7 @@ mod tests {
         let not_sent = Updating::Failed {
             version: "0.4.3".into(),
             how: Failing::NotSent,
-            why: "The disk is full.".into(),
+            why: "the disk is full".into(),
             again: Some(Again::At { at_ms: 9 }),
             at_ms: None,
         };

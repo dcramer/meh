@@ -5,6 +5,7 @@ use meh_client::{
     now_ms,
     outbox::Outbox,
     reach::nobody_answers_at,
+    words::capital,
 };
 use meh_link::{
     client::{self, ClientError, Paired},
@@ -85,13 +86,7 @@ pub fn invited(link: &str, code: &str) -> Result<(Vec<String>, Code), &'static s
 pub fn words(error: &ClientError) -> String {
     match error {
         ClientError::Unreachable { address } => nobody_answers_at(std::slice::from_ref(address)),
-        other => {
-            let said = other.to_string();
-            let mut letters = said.chars();
-            letters.next().map_or(said.clone(), |first| {
-                first.to_uppercase().chain(letters).collect()
-            })
-        }
+        other => capital(&other.to_string()),
     }
 }
 

@@ -21,7 +21,7 @@ use meh_link::{
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    profile::Harness,
+    profile::{Account, Harness},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -609,6 +609,18 @@ pub fn what_removing_does(index: &Index, id: ProfileId) -> String {
         }
     };
     format!("Threads that use it{within} can't go any further.{agent}")
+}
+
+pub fn what_stays(account: &Account) -> &'static str {
+    match account {
+        Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
+        Account::ApiKey { .. } | Account::Provider { .. } => {
+            "Your gateway deletes its copy of the key."
+        }
+        Account::AgentPlatform { .. } => "Google Cloud stays signed in on your devices.",
+        Account::OnDevice { .. } => "Nothing changes on your devices.",
+        Account::Subscription { .. } => "The account stays signed in on your devices.",
+    }
 }
 
 fn names(agents: &[Harness]) -> String {

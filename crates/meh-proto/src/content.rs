@@ -1,6 +1,6 @@
 pub mod frame;
 
-use crate::id::BlobId;
+use crate::{id::BlobId, words::capital};
 use frame::Hosts;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -318,11 +318,7 @@ impl Block {
             }
             Block::App { uri, .. } => {
                 let name = last(uri).trim_end_matches(".html").replace(['-', '_'], " ");
-                let mut letters = name.chars();
-                letters
-                    .next()
-                    .map(|first| first.to_uppercase().chain(letters).collect())
-                    .unwrap_or_default()
+                capital(&name)
             }
             Block::Structured { .. } => "Data".into(),
             Block::Text { .. } => "Text".into(),

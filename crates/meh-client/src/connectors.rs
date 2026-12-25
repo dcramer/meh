@@ -5,10 +5,9 @@ pub mod tools;
 mod way_in;
 
 use crate::{
-    limits::capital,
     now_ms,
     servers::{self, LeadsTo},
-    words,
+    words::{self, capital},
 };
 use meh_link::{
     api::{

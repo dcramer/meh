@@ -16,6 +16,7 @@ use meh_proto::{
         is_name, own_id, shortened,
     },
     id::{DeviceId, ThreadId},
+    words::capital,
 };
 use serde_json::{Value, json};
 use std::{
@@ -438,10 +439,7 @@ fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result
 }
 
 fn starting_with(name: &str) -> Value {
-    let words = name.replace('-', " ");
-    let mut letters = words.chars();
-    let first = letters.next().map(|first| first.to_ascii_uppercase());
-    let title: String = first.into_iter().chain(letters).collect();
+    let title = capital(&name.replace('-', " "));
     json!({
         "$schema": format!("./{SCHEMA}"),
         "name": name,

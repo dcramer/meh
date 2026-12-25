@@ -1,4 +1,7 @@
-use crate::{devices::Shows, limits::capital, words};
+use crate::{
+    devices::Shows,
+    words::{self, capital},
+};
 use meh_link::{
     api::{
         Index, NewestAgent, NewestAgents,

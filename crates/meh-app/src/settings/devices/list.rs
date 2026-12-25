@@ -15,8 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     devices::{self, Home, Shows},
-    limits::capital,
-    words,
+    words::{self, capital},
 };
 use meh_link::{
     api::devices::DeviceIs,
