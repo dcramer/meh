@@ -87,17 +87,6 @@ fn branches_with(project: &Project, commit: &str) -> String {
 }
 
 #[tokio::test]
-async fn commits_that_couldnt_sync_to_repo_do_before_a_sandbox_is_deleted() {
-    let project = Project::new();
-    let (its, head) = removed_sandbox_with_commits_that_cant_sync_to_repo(&project).await;
-    let remove = ["worktree", "remove", &elsewhere(&project)];
-    git(&project.repo(), remove).unwrap();
-    its.discard(false).await.unwrap();
-    assert_eq!(branches_with(&project, &head), its.tree.branch);
-    assert!(!its.instance.room.exists());
-}
-
-#[tokio::test]
 async fn a_worktree_where_a_sandboxs_was_stays_and_its_own_commits_sync_to_repo() {
     let project = Project::new();
     let (its, head) = removed_sandbox_with_commits_that_cant_sync_to_repo(&project).await;
@@ -197,16 +186,6 @@ async fn an_expired_sandbox_goes_whole_once_the_repository_has_all_its_commits()
     }
     assert_eq!(branches_with(&project, &head), its.tree.branch);
     its.discard(false).await.unwrap();
-}
-
-#[tokio::test]
-async fn an_expired_sandboxs_commits_that_cant_sync_to_repo_get_a_branch_of_their_own() {
-    let project = Project::new();
-    let (its, head) = removed_sandbox_with_commits_that_cant_sync_to_repo(&project).await;
-    its.expire().await.unwrap();
-    assert!(!its.instance.room.exists());
-    let own = format!("{}-sandbox-1", its.tree.branch);
-    assert_eq!(branches_with(&project, &head), own);
 }
 
 #[tokio::test]

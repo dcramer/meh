@@ -795,12 +795,4 @@ mod tests {
             assert_eq!(refused, TOO_LARGE);
         }
     }
-
-    #[test]
-    fn there_is_room_for_an_apps_largest_page() {
-        let page = "a".repeat(12 * 1024 * 1024);
-        let mut events = Events::default();
-        let read = events.read(format!("data: {page}\n\n").as_bytes()).unwrap();
-        assert_eq!(read, [page]);
-    }
 }

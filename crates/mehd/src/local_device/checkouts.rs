@@ -434,12 +434,8 @@ mod tests {
         assert_eq!((seq, number), (ended, 2), "it's handed over again");
         let made = made.unwrap();
         assert_eq!((made.commits, made.added, made.removed), (1, 2, 0));
-        let heard = std::iter::from_fn(|| updates.try_recv().ok());
-        assert!(
-            heard
-                .into_iter()
-                .any(|it| matches!(it, Update::CommitsCounted))
-        );
+        let mut heard = std::iter::from_fn(|| updates.try_recv().ok());
+        assert!(heard.any(|it| matches!(it, Update::CommitsCounted)));
         assert_eq!(shop.kept(), []);
     }
 

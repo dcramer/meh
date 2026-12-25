@@ -2,7 +2,7 @@ use super::*;
 use crate::git;
 use axum::{
     body::to_bytes,
-    http::{HeaderName, StatusCode},
+    http::{HeaderMap, HeaderName, StatusCode},
     response::{IntoResponse, Redirect},
 };
 use meh_testing::{GitQuery, GitServer, TestDir};
@@ -21,8 +21,6 @@ pub struct GitHub {
     heard: Mutex<Vec<(String, HeaderMap)>>,
     is_signed_out: AtomicBool,
 }
-
-type HeaderMap = axum::http::HeaderMap;
 
 fn runs(folder: &Path, args: &[&str]) -> String {
     git::git(folder, args).unwrap()

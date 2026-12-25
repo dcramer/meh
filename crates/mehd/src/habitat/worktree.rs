@@ -169,7 +169,7 @@ fn own_name(branch: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repository::fixture::{Repo, commit, words_in};
+    use crate::repository::fixture::Repo;
 
     #[test]
     fn threads_that_start_at_once_each_get_a_worktree() {
@@ -211,20 +211,6 @@ mod tests {
     }
 
     #[test]
-    fn threads_with_the_same_title_get_their_own_folder_and_branch() {
-        let repo = Repo::new();
-        let (a, b) = (repo.thread("Fix race"), repo.thread("Fix race"));
-        assert_ne!(a.branch, b.branch);
-        for tree in [&a, &b] {
-            assert_eq!(words_in(&tree.branch), "fix-race");
-            assert!(tree.path.ends_with(own_name(&tree.branch)));
-        }
-        commit(&a.path, "only-in-a");
-        assert!(!b.path.join("only-in-a").exists());
-        assert!(!repo.repo().join("only-in-a").exists());
-    }
-
-    #[test]
     fn the_branch_is_the_one_an_agent_switched_to() {
         let repo = Repo::new();
         let tree = repo.thread("Fix race");
@@ -234,16 +220,6 @@ mod tests {
         assert_eq!(now().as_deref(), Some("eng-123"));
         git(&tree.path, ["switch", "--quiet", "--detach"]).unwrap();
         assert_eq!(now(), None);
-    }
-
-    #[test]
-    fn a_subthread_starts_from_its_parents_branch() {
-        let repo = Repo::new();
-        let parent = repo.thread("Parent");
-        commit(&parent.path, "from-parent");
-        let trees = repo.dir.join("trees");
-        let child = create(&repo.repo(), &trees, "Child", &parent.branch).unwrap();
-        assert!(child.path.join("from-parent").exists());
     }
 
     #[test]

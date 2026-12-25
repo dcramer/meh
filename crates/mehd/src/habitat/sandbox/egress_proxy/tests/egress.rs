@@ -283,8 +283,8 @@ async fn there_is_an_end_to_how_many_are_open_and_to_a_quiet_one() {
 
 #[tokio::test]
 async fn dropping_proxy_closes_active_tunnels_and_listener() {
-    let RunningProxy { proxy, port, host } = start_proxy_to_site().await;
-    let opened = RunningProxy { proxy, port, host };
+    let opened = start_proxy_to_site().await;
+    let port = opened.port;
     let (mut stream, _) = opened.asks_to_connect(&format!("{SITE}:443")).await;
     drop(opened);
     is_closed(&mut stream).await;
