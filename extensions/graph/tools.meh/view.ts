@@ -432,7 +432,7 @@ const file = ({ path, added, removed }: Change, isWhole = false) => {
 };
 const planBar = ({ done, doing, of }: NonNullable<Work["plan"]>) =>
   make("div", "plan", ...Array.from({ length: of }, (_, index) => make("i", index < done ? "done" : index < done + doing ? "doing" : "")));
-const choicesOf = (choices: string[]) => (choices.length ? [make("div", "choices", ...choices.map((it) => make("span", "", it)))] : []);
+const choicesOf = (choices: string[]) => (choices.length ? [make("div", "choices", choices.join(" · "))] : []);
 const isDraft = ({ state, status }: Pr) => state === "draft" && status !== "conflicts";
 const pullRequests = (prs: Pr[], many: string) => {
   const first = prs[0];
