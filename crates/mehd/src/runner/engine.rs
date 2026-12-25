@@ -20,7 +20,7 @@ use crate::{
     repository::shared_skills,
     worker::WorkerError,
 };
-use meh_daemon_common::{home::Home, internet::Internet, mcp::Refusal};
+use meh_daemon_common::{home::Home, mcp::Refusal};
 use meh_harness::Host;
 use meh_link::{api::Takes, dev_overrides, pairing::Bytes, release::Version};
 use meh_proto::{
@@ -167,7 +167,7 @@ struct ScriptEntry {
     kind: ScriptKind,
     script: String,
     finished: Option<Result<(), String>>,
-    abort: Option<AbortHandle>,
+    abort: AbortHandle,
 }
 
 struct PendingCall {
@@ -195,14 +195,10 @@ impl Host for EngineHost {
 struct CallDropGuard {
     engine: Arc<Engine>,
     call_id: CallId,
-    active: bool,
 }
 
 impl Drop for CallDropGuard {
     fn drop(&mut self) {
-        if !self.active {
-            return;
-        }
         if let Some(call) = self.engine.take_call(&self.call_id) {
             if let Some(abort) = call.in_flight {
                 abort.abort();
@@ -615,10 +611,8 @@ impl Engine {
             }
             RunnerRequest::StartScript { spec } => self.start_script(spec),
             RunnerRequest::CancelScript { script_id } => {
-                if let Some(entry) = self.scripts.lock().unwrap().remove(&script_id)
-                    && let Some(abort) = entry.abort
-                {
-                    abort.abort();
+                if let Some(entry) = self.scripts.lock().unwrap().remove(&script_id) {
+                    entry.abort.abort();
                 }
                 RunnerReply::Ok
             }
@@ -785,10 +779,7 @@ impl Engine {
                         });
                     });
                     let sends = task.abort_handle();
-                    if let Some(previous) = watches.insert(watch_id, ScreenWatch { sends, wanted })
-                    {
-                        previous.sends.abort();
-                    }
+                    watches.insert(watch_id, ScreenWatch { sends, wanted });
                     RunnerReply::Ok
                 }
                 Err(message) => RunnerReply::Error { message },
@@ -920,7 +911,6 @@ impl Engine {
                 };
             };
             link.began = true;
-            link.detaching = false;
             let conn = link.conn.clone();
             self.says_which_closed(link);
 
@@ -943,18 +933,11 @@ impl Engine {
                         });
                     }
                     if state.ended && state.unacked.is_empty() {
-                        to_remove.push((run_id.clone(), entry.thread));
+                        to_remove.push(run_id.clone());
                     }
                 }
-                if !to_remove.is_empty() {
-                    let mut doors = self.doors.lock().unwrap();
-                    for (run_id, thread) in to_remove {
-                        sessions.remove(&run_id);
-                        if doors.get(&thread) == Some(&run_id) {
-                            doors.remove(&thread);
-                        }
-                        removed_any = true;
-                    }
+                for run_id in to_remove {
+                    removed_any |= self.forgets_session(&mut sessions, &run_id);
                 }
             }
 
@@ -1103,10 +1086,7 @@ impl Engine {
 
     fn push_using_paths(&self) {
         let paths = self.collect_using_paths();
-        let attached = self.attached.lock().unwrap();
-        if let Some(link) = attached.as_ref().filter(|link| link.began) {
-            let _ = link.conn.send_push(&RunnerPush::UsingPaths { paths });
-        }
+        self.push_if_began(&RunnerPush::UsingPaths { paths });
     }
 
     async fn may_go(&self) -> bool {
@@ -1169,15 +1149,21 @@ impl Engine {
             .map(|entry| entry.instructions.clone())
     }
 
-    fn session_for_thread(&self, thread: ThreadId) -> (RunId, u64) {
-        if let Some(entry) = self.door_entry(thread) {
+    fn new_call(&self, thread: ThreadId) -> PendingCallInfo {
+        let (run_id, after_seq) = if let Some(entry) = self.door_entry(thread) {
             let seq = entry.state.lock().unwrap().next_seq;
-            return (entry.run_id.clone(), seq);
+            (entry.run_id.clone(), seq)
+        } else if let Some(door) = self.pending_doors.lock().unwrap().get(&thread) {
+            (door.run_id.clone(), 0)
+        } else {
+            (String::new(), 0)
+        };
+        PendingCallInfo {
+            call_id: MessageId::made_at(now_ms()).to_string(),
+            thread,
+            run_id,
+            after_seq,
         }
-        if let Some(door) = self.pending_doors.lock().unwrap().get(&thread) {
-            return (door.run_id.clone(), 0);
-        }
-        (String::new(), 0)
     }
 
     async fn host_call(
@@ -1186,34 +1172,24 @@ impl Engine {
         name: String,
         arguments: Value,
     ) -> Value {
-        let (run_id, after_seq) = self.session_for_thread(thread);
-        let call_id = MessageId::made_at(now_ms()).to_string();
+        let info = self.new_call(thread);
         let request = HostRequest::ToolCall {
-            call_id: call_id.clone(),
+            call_id: info.call_id.clone(),
             thread,
-            run_id: run_id.clone(),
-            after_seq,
+            run_id: info.run_id.clone(),
+            after_seq: info.after_seq,
             replayed: false,
             name,
             arguments,
         };
-        let info = PendingCallInfo {
-            call_id: call_id.clone(),
-            thread,
-            run_id,
-            after_seq,
-        };
-        match self.submit_host_call(call_id, info, request).await {
+        match self.submit_host_call(info, request).await {
             Ok(HostReply::Tool { value }) => value,
-            Ok(HostReply::Error { message }) => {
-                json!({"isError": true, "content": [{"type": "text", "text": message}]})
-            }
             Ok(
                 HostReply::Server { .. } | HostReply::Command { .. } | HostReply::Elicited { .. },
             ) => {
                 json!({"isError": true, "content": [{"type": "text", "text": "unexpected host reply"}]})
             }
-            Err(message) => {
+            Ok(HostReply::Error { message }) | Err(message) => {
                 json!({"isError": true, "content": [{"type": "text", "text": message}]})
             }
         }
@@ -1226,31 +1202,23 @@ impl Engine {
         method: String,
         params: Value,
     ) -> Result<Value, Refusal> {
-        let (run_id, after_seq) = self.session_for_thread(thread);
-        let call_id = MessageId::made_at(now_ms()).to_string();
+        let info = self.new_call(thread);
         let request = HostRequest::ServerCall {
-            call_id: call_id.clone(),
+            call_id: info.call_id.clone(),
             thread,
-            run_id: run_id.clone(),
-            after_seq,
+            run_id: info.run_id.clone(),
+            after_seq: info.after_seq,
             replayed: false,
             name,
             method,
             params,
         };
-        let info = PendingCallInfo {
-            call_id: call_id.clone(),
-            thread,
-            run_id,
-            after_seq,
-        };
-        match self.submit_host_call(call_id, info, request).await {
+        match self.submit_host_call(info, request).await {
             Ok(HostReply::Server { result }) => result.map_err(Refusal::from),
-            Ok(HostReply::Error { message }) => Err(message.into()),
             Ok(HostReply::Tool { .. } | HostReply::Command { .. } | HostReply::Elicited { .. }) => {
                 Err("unexpected host reply".into())
             }
-            Err(message) => Err(message.into()),
+            Ok(HostReply::Error { message }) | Err(message) => Err(message.into()),
         }
     }
 
@@ -1259,16 +1227,9 @@ impl Engine {
         thread: ThreadId,
         asked: AskToRun,
     ) -> Result<Option<Run>, String> {
-        let (run_id, after_seq) = self.session_for_thread(thread);
-        let call_id = MessageId::made_at(now_ms()).to_string();
-        let info = PendingCallInfo {
-            call_id: call_id.clone(),
-            thread,
-            run_id,
-            after_seq,
-        };
+        let info = self.new_call(thread);
         let request = HostRequest::RunCommand { thread, asked };
-        match self.submit_host_call(call_id, info, request).await? {
+        match self.submit_host_call(info, request).await? {
             HostReply::Command { result } => result,
             HostReply::Error { message } => Err(message),
             HostReply::Tool { .. } | HostReply::Server { .. } | HostReply::Elicited { .. } => {
@@ -1279,10 +1240,10 @@ impl Engine {
 
     async fn submit_host_call(
         self: &Arc<Self>,
-        call_id: CallId,
         info: PendingCallInfo,
         request: HostRequest,
     ) -> Result<HostReply, String> {
+        let call_id = info.call_id.clone();
         let (tx, rx) = oneshot::channel();
         let conn = {
             let attached = self.attached.lock().unwrap();
@@ -1302,19 +1263,15 @@ impl Engine {
             );
             conn
         };
-        let mut guard = CallDropGuard {
+        let _guard = CallDropGuard {
             engine: self.clone(),
             call_id: call_id.clone(),
-            active: true,
         };
         if let Some(conn) = conn {
             self.dispatch_host_call(conn, call_id, request);
         }
-        let reply = rx
-            .await
-            .map_err(|_| "meh stopped before answering".to_owned());
-        guard.active = false;
-        reply
+        rx.await
+            .map_err(|_| "meh stopped before answering".to_owned())
     }
 
     fn dispatch_host_call(self: &Arc<Self>, conn: Connection, call_id: CallId, req: HostRequest) {
@@ -1348,7 +1305,7 @@ impl Engine {
     async fn start_session(
         self: &Arc<Self>,
         asked_by: u64,
-        spec: StartSession,
+        mut spec: StartSession,
         program_match: Option<ProgramMatch>,
     ) -> RunnerReply {
         self.starting.fetch_add(1, Ordering::SeqCst);
@@ -1389,13 +1346,10 @@ impl Engine {
             agent_socket: self.agent_socket.socket().to_path_buf(),
             host: Arc::new(EngineHost(self.clone())),
         };
-        let mut spec = spec;
         let shared = shared_skills(&self.home, harness, &spec.folder).await;
         spec.skills.extend(shared);
         let starting = match spec.adapter.take() {
-            Some(adapter) => {
-                adapted::start(&env, Internet::usual(), adapter, spec, environment).await
-            }
+            Some(adapter) => adapted::start(&env, adapter, spec, environment).await,
             None => {
                 let its = self.harnesses.of(harness);
                 match its {
@@ -1542,14 +1496,11 @@ impl Engine {
     }
 
     fn push_ephemeral(&self, run_id: &str, thread: ThreadId, output: EphemeralOutput) {
-        let attached = self.attached.lock().unwrap();
-        if let Some(link) = attached.as_ref().filter(|link| link.began) {
-            let _ = link.conn.send_push(&RunnerPush::SessionOutput {
-                run_id: run_id.to_owned(),
-                thread,
-                output: SessionOutput::Ephemeral(output),
-            });
-        }
+        self.push_if_began(&RunnerPush::SessionOutput {
+            run_id: run_id.to_owned(),
+            thread,
+            output: SessionOutput::Ephemeral(output),
+        });
     }
 
     fn drops_what_nobody_took(&self, entry: &SessionEntry) {
@@ -1832,6 +1783,21 @@ impl Engine {
         }
     }
 
+    fn forgets_session(
+        &self,
+        sessions: &mut HashMap<RunId, Arc<SessionEntry>>,
+        run_id: &str,
+    ) -> bool {
+        let Some(entry) = sessions.remove(run_id) else {
+            return false;
+        };
+        let mut doors = self.doors.lock().unwrap();
+        if doors.get(&entry.thread).is_some_and(|id| id == run_id) {
+            doors.remove(&entry.thread);
+        }
+        true
+    }
+
     async fn close_and_dismiss(&self, entry: &SessionEntry) -> Result<(), String> {
         let result = timeout(ENDS_WITHIN, entry.agent.close())
             .await
@@ -1844,14 +1810,10 @@ impl Engine {
         }
         {
             let mut sessions = self.sessions.lock().unwrap();
-            if sessions.remove(&entry.run_id).is_none() {
+            if !self.forgets_session(&mut sessions, &entry.run_id) {
                 return result;
             }
             entry.state.lock().unwrap().dismissed = true;
-            let mut doors = self.doors.lock().unwrap();
-            if doors.get(&entry.thread) == Some(&entry.run_id) {
-                doors.remove(&entry.thread);
-            }
         }
         self.push_using_paths();
         result
@@ -1911,25 +1873,14 @@ impl Engine {
     fn ack(&self, run_id: &str, seq: u64) {
         let removed = {
             let mut sessions = self.sessions.lock().unwrap();
-            let remove = if let Some(entry) = sessions.get(run_id) {
+            let is_done = sessions.get(run_id).is_some_and(|entry| {
                 let mut state = entry.state.lock().unwrap();
                 state.acked = state.acked.max(seq);
                 let acked = state.acked;
                 state.unacked.retain(|item| item.seq > acked);
-                (state.ended && state.unacked.is_empty()).then_some(entry.thread)
-            } else {
-                None
-            };
-            if let Some(thread) = remove {
-                sessions.remove(run_id);
-                let mut doors = self.doors.lock().unwrap();
-                if doors.get(&thread).is_some_and(|id| id == run_id) {
-                    doors.remove(&thread);
-                }
-                true
-            } else {
-                false
-            }
+                state.ended && state.unacked.is_empty()
+            });
+            is_done && self.forgets_session(&mut sessions, run_id)
         };
         if removed {
             self.push_using_paths();
@@ -1945,21 +1896,11 @@ impl Engine {
         let script = spec.script.clone();
         let mut scripts = self.scripts.lock().unwrap();
         let task = tokio::spawn(async move {
-            let limit = Duration::from_millis(spec.limit_ms);
-            let result = scripts::run_script(
-                &spec.script,
-                &spec.folder,
-                spec.thread,
-                spec.port,
-                spec.path.as_deref(),
-                limit,
-            )
-            .await;
+            let result = scripts::run_script(&spec).await;
             let attached = engine.attached.lock().unwrap();
             let mut scripts = engine.scripts.lock().unwrap();
             if let Some(entry) = scripts.get_mut(&id) {
                 entry.finished = Some(result.clone());
-                entry.abort = None;
                 if let Some(link) = attached.as_ref().filter(|link| link.began) {
                     let _ = link.conn.send_push(&RunnerPush::ScriptFinished {
                         script_id: id,
@@ -1977,7 +1918,7 @@ impl Engine {
                 kind,
                 script,
                 finished: None,
-                abort: Some(task.abort_handle()),
+                abort: task.abort_handle(),
             },
         );
         RunnerReply::ScriptStarted { script_id }
@@ -1997,9 +1938,9 @@ impl Engine {
         processes::remember_whose_is_what().await;
         let mut threads = BTreeSet::new();
         for entry in scripts {
-            if let Some(abort) = entry.abort {
+            if entry.finished.is_none() {
                 threads.insert(entry.thread);
-                abort.abort();
+                entry.abort.abort();
             }
         }
         self.pending_calls.lock().unwrap().clear();

@@ -100,8 +100,7 @@ impl HostCall for ThreadScopedHostCall {
         }
     }
 
-    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Option<Run>, String>> {
-        drop(asked);
+    fn run_command(&self, thread: ThreadId, _: AskToRun) -> Work<Result<Option<Run>, String>> {
         let why = match self.matches_thread(thread) {
             true => NO_SANDBOX_COMMANDS,
             false => WRONG_THREAD_ERROR,
@@ -162,7 +161,7 @@ fn is_sandbox_extension_server(
 ) -> bool {
     let is_open = |runners: &Arc<Runners>, lifetime: ServerLifetime| {
         let slot = lifetime.slot(thread, by);
-        !runners.runtime().local_server_is_closed(&slot)
+        !runners.local_server_is_closed(&slot)
     };
     is_open(sandbox_runners, ServerLifetime::Thread)
         && !is_open(host_runners, ServerLifetime::Device)
@@ -201,8 +200,7 @@ impl MultiRuntime {
 
     fn forward_events(&self, runners: &Arc<Runners>, only: Option<ThreadId>) {
         let allows = move |thread: Option<ThreadId>| only.is_none() || thread == only;
-        let runtime = runners.runtime();
-        if let Some(mut rx) = runtime.terminal_output() {
+        if let Some(mut rx) = runners.terminal_output() {
             let tx = self.terminal_output.clone();
             tokio::spawn(async move {
                 loop {
@@ -267,16 +265,11 @@ impl MultiRuntime {
         Ok(runners)
     }
 
-    fn runtime_for_thread(&self, thread: ThreadId) -> Result<Arc<dyn Runtime>, String> {
-        Ok(self.runners_for_thread(thread)?.runtime())
-    }
-
-    fn runtimes_for_thread(&self, thread: ThreadId) -> Result<Vec<Arc<dyn Runtime>>, String> {
+    fn all_runners_for_thread(&self, thread: ThreadId) -> Result<Vec<Arc<Runners>>, String> {
         let thread_runners = self.runners_for_thread(thread)?;
         let host_runners =
             (!Arc::ptr_eq(&thread_runners, &self.host_runners)).then(|| self.host_runners.clone());
-        let all = host_runners.into_iter().chain([thread_runners]);
-        Ok(all.map(|runners| runners.runtime()).collect())
+        Ok(host_runners.into_iter().chain([thread_runners]).collect())
     }
 
     fn screens_for_thread(&self, thread: ThreadId) -> Result<Vec<OnScreen>, String> {
@@ -292,20 +285,20 @@ impl MultiRuntime {
         Ok(all)
     }
 
-    fn runtime_for_screen(&self, thread: ThreadId, by: &str) -> Result<Arc<dyn Runtime>, String> {
+    fn runners_for_screen(&self, thread: ThreadId, by: &str) -> Result<Arc<Runners>, String> {
         let thread_runners = self.runners_for_thread(thread)?;
         let in_sandbox = !Arc::ptr_eq(&thread_runners, &self.host_runners)
             && is_sandbox_extension_server(&thread_runners, &self.host_runners, thread, by);
         Ok(match in_sandbox {
-            true => thread_runners.runtime(),
-            false => self.host_runners.runtime(),
+            true => thread_runners,
+            false => self.host_runners.clone(),
         })
     }
 
-    fn runtime_for_id(&self, id: &str) -> Result<Arc<dyn Runtime>, String> {
+    fn runners_for_id(&self, id: &str) -> Result<Arc<Runners>, String> {
         match parse_thread_id(id) {
-            Some(thread) => self.runtime_for_thread(thread),
-            None => Ok(self.host_runners.runtime()),
+            Some(thread) => self.runners_for_thread(thread),
+            None => Ok(self.host_runners.clone()),
         }
     }
 
@@ -444,16 +437,15 @@ impl Runtime for Arc<MultiRuntime> {
                 Some(sandbox) => sandbox.prepare_session(spec).await?,
                 None => spec,
             };
-            let runtime = self.runtime_for_thread(spec.thread)?;
-            runtime.start_session(spec, program_match).await
+            let runners = self.runners_for_thread(spec.thread)?;
+            runners.start_session(spec, program_match).await
         })
     }
 
-    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
+    fn start_script(&self, mut spec: StartScript) -> Reply<'_, RunningScript> {
         Box::pin(async move {
-            let mut spec = spec;
             self.rewrite_thread_path(Some(spec.thread), spec.path.as_mut())?;
-            self.runtime_for_thread(spec.thread)?
+            self.runners_for_thread(spec.thread)?
                 .start_script(spec)
                 .await
         })
@@ -470,13 +462,12 @@ impl Runtime for Arc<MultiRuntime> {
                 match self.sandboxes.sandbox_for(*thread) {
                     Ok(None) => host_threads.push(*thread),
                     Ok(Some(_)) => {
-                        let runtime = self.runtime_for_thread(*thread)?;
-                        runtime
+                        let runners = self.runners_for_thread(*thread)?;
+                        runners
                             .stop_processes(&[*thread], program_match.clone())
                             .await?;
                         if program_match.is_none() {
-                            let host = self.host_runners.runtime();
-                            host.stop_thread_servers(*thread).await?;
+                            self.host_runners.stop_thread_servers(*thread).await?;
                         }
                     }
                     Err(error) => {
@@ -484,8 +475,9 @@ impl Runtime for Arc<MultiRuntime> {
                     }
                 }
             }
-            let host = self.host_runners.runtime();
-            host.stop_processes(&host_threads, program_match).await
+            self.host_runners
+                .stop_processes(&host_threads, program_match)
+                .await
         })
     }
 
@@ -519,7 +511,7 @@ impl Runtime for Arc<MultiRuntime> {
         Box::pin(async move {
             match self.sandboxes.sandbox_for(thread)? {
                 Some(_) => {
-                    self.runtime_for_thread(thread)?
+                    self.runners_for_thread(thread)?
                         .sandbox_request(thread, request)
                         .await
                 }
@@ -560,7 +552,7 @@ impl Runtime for Arc<MultiRuntime> {
 
     fn stop_server(&self, thread: ThreadId, port: u16) -> Reply<'_, ()> {
         Box::pin(async move {
-            self.runtime_for_thread(thread)?
+            self.runners_for_thread(thread)?
                 .stop_server(thread, port)
                 .await
         })
@@ -568,15 +560,14 @@ impl Runtime for Arc<MultiRuntime> {
 
     fn runners(&self) -> Vec<u32> {
         let all = self.all_runners().into_iter();
-        all.flat_map(|runners| runners.runtime().runners())
-            .collect()
+        all.flat_map(|runners| runners.runners()).collect()
     }
 
     fn uses(&self) -> Reply<'_, Uses> {
         Box::pin(async move {
-            let mut all = self.host_runners.runtime().uses().await?;
+            let mut all = self.host_runners.uses().await?;
             for (thread, runners) in self.sandbox_runners_snapshot() {
-                let Ok(mut sandbox_uses) = runners.runtime().uses().await else {
+                let Ok(mut sandbox_uses) = runners.uses().await else {
                     continue;
                 };
                 sandbox_uses.keep_only(|one| one == thread);
@@ -588,45 +579,44 @@ impl Runtime for Arc<MultiRuntime> {
 
     fn ack(&self, run_id: &str, seq: u64) {
         for runners in self.all_runners() {
-            runners.runtime().ack(run_id, seq);
+            runners.ack(run_id, seq);
         }
     }
 
     fn ack_script(&self, script_id: &str) {
         for runners in self.all_runners() {
-            runners.runtime().ack_script(script_id);
+            runners.ack_script(script_id);
         }
     }
 
     fn is_runner_old(&self, runner_id: &str) -> bool {
         let mut all = self.all_runners().into_iter();
-        all.any(|runners| runners.runtime().is_runner_old(runner_id))
+        all.any(|runners| runners.is_runner_old(runner_id))
     }
 
     fn using_paths(&self) -> Vec<PathBuf> {
         let all = self.all_runners().into_iter();
-        all.flat_map(|runners| runners.runtime().using_paths())
-            .collect()
+        all.flat_map(|runners| runners.using_paths()).collect()
     }
 
     fn open_harnesses(&self) -> BTreeSet<Harness> {
         let all = self.all_runners().into_iter();
-        all.flat_map(|runners| runners.runtime().open_harnesses())
-            .collect()
+        all.flat_map(|runners| runners.open_harnesses()).collect()
     }
 
     fn set_tokens(&self, tokens: BTreeMap<String, String>) {
-        self.host_runners.runtime().set_tokens(tokens);
+        self.host_runners.set_tokens(tokens);
     }
 
-    fn start_local_server(&self, spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
+    fn start_local_server(
+        &self,
+        mut spec: LocalServerSpec,
+    ) -> Reply<'_, StartedLocalServer, Refusal> {
         Box::pin(async move {
-            let mut spec = spec;
             let thread = parse_thread_id(&spec.slot);
-            self.rewrite_thread_path(thread, spec.environment.get_mut(PATH))
-                .map_err(Refusal::from)?;
-            let runtime = self.runtime_for_id(&spec.slot).map_err(Refusal::from)?;
-            runtime.start_local_server(spec).await
+            self.rewrite_thread_path(thread, spec.environment.get_mut(PATH))?;
+            let runners = self.runners_for_id(&spec.slot).map_err(Refusal::from)?;
+            runners.start_local_server(spec).await
         })
     }
 
@@ -638,8 +628,8 @@ impl Runtime for Arc<MultiRuntime> {
         elicitation: Option<meh_proto::id::QuestionId>,
     ) -> Reply<'a, Value, Refusal> {
         Box::pin(async move {
-            let runtime = self.runtime_for_id(slot).map_err(Refusal::from)?;
-            runtime
+            let runners = self.runners_for_id(slot).map_err(Refusal::from)?;
+            runners
                 .local_server_request_with(slot, method, params, elicitation)
                 .await
         })
@@ -647,29 +637,29 @@ impl Runtime for Arc<MultiRuntime> {
 
     fn local_server_list_tools<'a>(&'a self, slot: &'a str) -> Reply<'a, Vec<Value>, Refusal> {
         Box::pin(async move {
-            let runtime = self.runtime_for_id(slot).map_err(Refusal::from)?;
-            runtime.local_server_list_tools(slot).await
+            let runners = self.runners_for_id(slot).map_err(Refusal::from)?;
+            runners.local_server_list_tools(slot).await
         })
     }
 
     fn local_server_is_closed(&self, slot: &str) -> bool {
-        self.runtime_for_id(slot)
-            .map_or(true, |runtime| runtime.local_server_is_closed(slot))
+        self.runners_for_id(slot)
+            .map_or(true, |runners| runners.local_server_is_closed(slot))
     }
 
     fn local_server_tools_changed(&self, slot: &str) -> bool {
-        self.runtime_for_id(slot)
-            .is_ok_and(|runtime| runtime.local_server_tools_changed(slot))
+        self.runners_for_id(slot)
+            .is_ok_and(|runners| runners.local_server_tools_changed(slot))
     }
 
     fn stop_local_server<'a>(&'a self, slot: &'a str) -> Reply<'a, ()> {
-        Box::pin(async move { self.runtime_for_id(slot)?.stop_local_server(slot).await })
+        Box::pin(async move { self.runners_for_id(slot)?.stop_local_server(slot).await })
     }
 
     fn stop_thread_servers(&self, thread: ThreadId) -> Reply<'_, ()> {
         Box::pin(async move {
-            for runtime in self.runtimes_for_thread(thread)? {
-                runtime.stop_thread_servers(thread).await?;
+            for runners in self.all_runners_for_thread(thread)? {
+                runners.stop_thread_servers(thread).await?;
             }
             Ok(())
         })
@@ -684,14 +674,14 @@ impl Runtime for Arc<MultiRuntime> {
     }
 
     fn all_screens(&self) -> BTreeMap<ThreadId, BTreeSet<ScreenRef>> {
-        let mut all = self.host_runners.runtime().all_screens();
+        let mut all = self.host_runners.all_screens();
         all.retain(|thread, _| self.runners_for_thread(*thread).is_ok());
         for (thread, runners) in self.sandbox_runners_snapshot() {
             let current = self.runners_for_thread(thread);
             if !current.is_ok_and(|current| Arc::ptr_eq(&current, &runners)) {
                 continue;
             }
-            let open = runners.runtime().all_screens().remove(&thread);
+            let open = runners.all_screens().remove(&thread);
             let mut open = open.unwrap_or_default();
             open.retain(|screen| {
                 is_sandbox_extension_server(&runners, &self.host_runners, thread, &screen.by)
@@ -706,8 +696,8 @@ impl Runtime for Arc<MultiRuntime> {
     }
 
     fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {
-        self.runtime_for_screen(thread, by)
-            .is_ok_and(|runtime| runtime.has_screen(thread, by, id))
+        self.runners_for_screen(thread, by)
+            .is_ok_and(|runners| runners.has_screen(thread, by, id))
     }
 
     fn follow_screen<'a>(
@@ -718,8 +708,8 @@ impl Runtime for Arc<MultiRuntime> {
         takes: Takes,
     ) -> Reply<'a, ScreenStream> {
         Box::pin(async move {
-            let runtime = self.runtime_for_screen(thread, by)?;
-            runtime.follow_screen(thread, by, id, takes).await
+            let runners = self.runners_for_screen(thread, by)?;
+            runners.follow_screen(thread, by, id, takes).await
         })
     }
 
@@ -731,8 +721,8 @@ impl Runtime for Arc<MultiRuntime> {
         drew: Drew,
     ) -> Reply<'a, ()> {
         Box::pin(async move {
-            let runtime = self.runtime_for_screen(thread, by)?;
-            runtime.drew_screen(thread, by, id, drew).await
+            let runners = self.runners_for_screen(thread, by)?;
+            runners.drew_screen(thread, by, id, drew).await
         })
     }
 
@@ -743,8 +733,8 @@ impl Runtime for Arc<MultiRuntime> {
         id: &'a str,
     ) -> Reply<'a, Option<Bytes>> {
         Box::pin(async move {
-            let runtime = self.runtime_for_screen(thread, by)?;
-            runtime.look_at_screen(thread, by, id).await
+            let runners = self.runners_for_screen(thread, by)?;
+            runners.look_at_screen(thread, by, id).await
         })
     }
 
@@ -757,51 +747,50 @@ impl Runtime for Arc<MultiRuntime> {
         in_turn: Option<InTurn>,
     ) -> Reply<'a, Option<Said>> {
         Box::pin(async move {
-            let runtime = self.runtime_for_screen(thread, by)?;
-            runtime.use_screen(thread, by, id, inputs, in_turn).await
+            let runners = self.runners_for_screen(thread, by)?;
+            runners.use_screen(thread, by, id, inputs, in_turn).await
         })
     }
 
-    fn start_terminal(&self, spec: TerminalSpec) -> Reply<'_, ()> {
+    fn start_terminal(&self, mut spec: TerminalSpec) -> Reply<'_, ()> {
         Box::pin(async move {
-            let mut spec = spec;
             self.rewrite_thread_path(parse_thread_id(&spec.id), spec.environment.get_mut(PATH))?;
-            self.runtime_for_id(&spec.id)?.start_terminal(spec).await
+            self.runners_for_id(&spec.id)?.start_terminal(spec).await
         })
     }
 
     fn is_terminal_open(&self, id: &str) -> bool {
-        self.runtime_for_id(id)
-            .is_ok_and(|runtime| runtime.is_terminal_open(id))
+        self.runners_for_id(id)
+            .is_ok_and(|runners| runners.is_terminal_open(id))
     }
 
     fn has_terminal_succeeded(&self, id: &str) -> bool {
-        self.runtime_for_id(id)
-            .is_ok_and(|runtime| runtime.has_terminal_succeeded(id))
+        self.runners_for_id(id)
+            .is_ok_and(|runners| runners.has_terminal_succeeded(id))
     }
 
     fn take_terminal_success(&self, id: &str) -> bool {
-        self.runtime_for_id(id)
-            .is_ok_and(|runtime| runtime.take_terminal_success(id))
+        self.runners_for_id(id)
+            .is_ok_and(|runners| runners.take_terminal_success(id))
     }
 
     fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<Replay>> {
-        Box::pin(async move { self.runtime_for_id(id)?.replay_terminal(id).await })
+        Box::pin(async move { self.runners_for_id(id)?.replay_terminal(id).await })
     }
 
     fn write_terminal<'a>(&'a self, id: &'a str, bytes: Vec<u8>) -> Reply<'a, ()> {
-        Box::pin(async move { self.runtime_for_id(id)?.write_terminal(id, bytes).await })
+        Box::pin(async move { self.runners_for_id(id)?.write_terminal(id, bytes).await })
     }
 
     fn resize_terminal(&self, id: &str, rows: u16, columns: u16) {
-        if let Ok(runtime) = self.runtime_for_id(id) {
-            runtime.resize_terminal(id, rows, columns);
+        if let Ok(runners) = self.runners_for_id(id) {
+            runners.resize_terminal(id, rows, columns);
         }
     }
 
     fn close_terminal(&self, id: &str) {
-        if let Ok(runtime) = self.runtime_for_id(id) {
-            runtime.close_terminal(id);
+        if let Ok(runners) = self.runners_for_id(id) {
+            runners.close_terminal(id);
         }
     }
 
@@ -820,7 +809,7 @@ impl Runtime for Arc<MultiRuntime> {
     }
 
     fn extension_works(&self) -> Work<(String, Works)> {
-        self.host_runners.runtime().extension_works()
+        self.host_runners.extension_works()
     }
 }
 

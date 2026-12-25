@@ -2,7 +2,6 @@ use super::{ProgramMatch, RunningScript, StartScript};
 use crate::processes::{self, Uses};
 use meh_proto::id::ThreadId;
 use std::{
-    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -45,17 +44,7 @@ pub async fn uses() -> Result<Uses, String> {
 pub fn start_script(spec: StartScript) -> RunningScript {
     let (done_tx, done_rx) = oneshot::channel();
     let task = tokio::spawn(async move {
-        let limit = Duration::from_millis(spec.limit_ms);
-        let result = run_script(
-            &spec.script,
-            &spec.folder,
-            spec.thread,
-            spec.port,
-            spec.path.as_deref(),
-            limit,
-        )
-        .await;
-        let _ = done_tx.send(result);
+        let _ = done_tx.send(run_script(&spec).await);
     });
     let abort = task.abort_handle();
     RunningScript::new(
@@ -64,20 +53,14 @@ pub fn start_script(spec: StartScript) -> RunningScript {
     )
 }
 
-pub async fn run_script(
-    script: &str,
-    folder: &Path,
-    thread: ThreadId,
-    port: Option<u16>,
-    path: Option<&str>,
-    limit: Duration,
-) -> Result<(), String> {
-    let environment = processes::environment(thread, port);
+pub async fn run_script(spec: &StartScript) -> Result<(), String> {
+    let limit = Duration::from_millis(spec.limit_ms);
+    let environment = processes::environment(spec.thread, spec.port);
     let mut command = tokio::process::Command::new("sh");
     command
-        .args(["-c", &format!("exec 2>&1\n{script}")])
-        .current_dir(folder)
-        .envs(path.map(|path| ("PATH", path)))
+        .args(["-c", &format!("exec 2>&1\n{}", spec.script)])
+        .current_dir(&spec.folder)
+        .envs(spec.path.as_ref().map(|path| ("PATH", path)))
         .envs(&environment)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -101,7 +84,7 @@ pub async fn run_script(
         }
         Ok(Err(error)) => return Err(error.to_string()),
         Err(_) => {
-            stop_processes(&[thread], None).await;
+            stop_processes(&[spec.thread], None).await;
             let minutes = limit.as_secs() / 60;
             let why = format!("It wasn't done after {minutes} minutes, so meh stopped it.");
             (why, true)

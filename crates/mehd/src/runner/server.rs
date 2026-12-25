@@ -123,7 +123,7 @@ pub async fn run(
         Part::RunsOnStdin => Hears::InARoom(handed_on_stdin()?),
         _ => Hears::OnTheHost(listens_at(&home, &args.id)?),
     };
-    let leaves = serve_on(
+    Ok(serve_on(
         hears,
         &home,
         Runner {
@@ -135,8 +135,7 @@ pub async fn run(
         DETACHED_TIMEOUT,
         stop,
     )
-    .await?;
-    Ok(leaves)
+    .await?)
 }
 
 fn handed_on_stdin() -> io::Result<UnixListener> {
