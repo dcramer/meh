@@ -245,7 +245,7 @@ final class HtmlTests: PhoneTests {
         phone.gone(page(in: phone), "the panel")
         phone.shown(phone.named("Overview"), "the other thread")
         phone.shoot("graph-page-other-thread")
-        phone.tap("Back")
+        if Phone.isPad { phone.tap("Back") } else { phone.swipeBack() }
         phone.shown(opens, "the panel, once back")
         phone.closePanel()
         phone.shown(phone.named("Message box"), "the first thread")

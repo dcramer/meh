@@ -228,7 +228,7 @@ struct Shell: View {
         }
     }
 
-    private var isPushed: Bool { !navPath.isEmpty || !trail.abovePage.isEmpty }
+    private var isPushed: Bool { !navPath.isEmpty || trail.behind.isEmpty && !trail.abovePage.isEmpty }
 
     private func show(_ routes: [SettingsRoute]) {
         guard !navPath.isEmpty || !routes.isEmpty else { return }
@@ -291,6 +291,11 @@ struct Shell: View {
         withoutMoving { trail.backToPanel() }
     }
 
+    private func backInPage() {
+        Keyboard.dismiss()
+        trail.backInPage()
+    }
+
     private func turnPanel() {
         Keyboard.dismiss()
         if trail.panel?.path.isEmpty == true {
@@ -317,10 +322,7 @@ struct Shell: View {
     private var main: some View {
         if trail.page != nil {
             PageStack(trail: $trail) { thread in
-                screen(of: thread) {
-                    Keyboard.dismiss()
-                    trail.backInPage()
-                }
+                screen(of: thread, back: toPanel ?? { backInPage() })
             }
         } else {
             others
