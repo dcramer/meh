@@ -104,8 +104,8 @@ if (values.shown) {
   const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
   console.log(`conversation.html ${kb(html.length)}, ${kb(gzipSync(html).length)} gzipped: script ${kb(js)}, style ${kb(css)}, fonts ${kb(fonts)}. model.html ${kb(model)}`);
   if (values.serve) {
-    const { serve } = await import("./dev/server.ts");
-    const { url } = await serve({ port: 4173 });
-    console.log(`Open ${url}`);
+    import("./dev/server.ts")
+      .then(({ serve }) => serve({ port: 4173 }))
+      .then(({ url }) => console.log(`Open ${url}`));
   }
 }

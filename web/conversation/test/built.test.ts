@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,17 @@ test("the page is the same wherever it's built from and to", async (context) => 
   execFileSync(process.execPath, [BUILD, one], { cwd: folder });
   execFileSync(process.execPath, [BUILD, two], { cwd: import.meta.dirname });
   for (const file of ["conversation.html", "conversation.map"]) assert.ok((await readFile(join(one, file), "utf8")) === (await readFile(join(two, file), "utf8")), file);
+});
+
+test("it can be served to work on it", async (context) => {
+  const serving = spawn(process.execPath, [BUILD, "--serve"], { stdio: ["ignore", "pipe", "pipe"] });
+  context.after(() => serving.kill());
+  let said = "";
+  await new Promise<void>((done) => {
+    for (const from of [serving.stdout, serving.stderr]) from.on("data", (more) => (said += more).includes("Open http://localhost:") && done());
+    serving.on("close", () => done());
+  });
+  assert.match(said, /Open http:\/\/localhost:|EADDRINUSE/);
 });
 
 test("what goes before a shown page is up to date", async () => {
