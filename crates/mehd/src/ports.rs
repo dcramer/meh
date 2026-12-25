@@ -279,7 +279,8 @@ mod tests {
 
     #[test]
     fn a_port_is_free_at_once_even_while_a_program_is_being_started() {
-        let (port, mut sockets) = bind_first(&HERE, PORTS).unwrap();
+        let socket = open_at((HERE[0], 0).into()).unwrap();
+        let port = socket.local_addr().unwrap().port();
         let (mut starts, mut says_it_starts) = io::pipe().unwrap();
         let (mut waits, mut goes_on) = io::pipe().unwrap();
         let mut program = Command::new("true");
@@ -290,7 +291,7 @@ mod tests {
         unsafe { program.pre_exec(before_it_runs) };
         let starting = std::thread::spawn(move || program.status());
         starts.read_exact(&mut [0]).unwrap();
-        close_every_copy(sockets.remove(0));
+        close_every_copy(socket);
         let again = TcpListener::bind((HERE[0], port));
         goes_on.write_all(b"1").unwrap();
         assert!(starting.join().unwrap().unwrap().success());
