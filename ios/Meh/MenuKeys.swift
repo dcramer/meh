@@ -1,11 +1,23 @@
 import SwiftUI
 
-struct KeepsFocus: View {
+struct MenuKeys: View {
     let isOpen: Bool
     let isShown: Bool
+    let back: () -> Void
 
     var body: some View {
-        Keeper(isOpen: isOpen, isShown: isShown).frame(width: 0, height: 0).accessibilityHidden(true)
+        ZStack {
+            Keeper(isOpen: isOpen, isShown: isShown).frame(width: 0, height: 0)
+            if isOpen { escape }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var escape: some View {
+        Button("", action: back)
+            .keyboardShortcut(.cancelAction)
+            .opacity(0)
+            .allowsHitTesting(false)
     }
 }
 
@@ -22,6 +34,19 @@ private final class FocusKeeper: UIView {
     private weak var before: UIView?
     private var isOpen = false
     private var isShown = false
+
+    init() {
+        super.init(frame: .zero)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(isKey), name: UIWindow.didBecomeKeyNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private var isCovered: Bool {
+        guard let over = window?.rootViewController?.presentedViewController else { return false }
+        return !over.isBeingDismissed
+    }
 
     override var canBecomeFirstResponder: Bool { true }
 
@@ -42,7 +67,7 @@ private final class FocusKeeper: UIView {
     }
 
     private func take() {
-        guard isShown, Keyboard.isHardware, !isFirstResponder else { return }
+        guard isShown, Keyboard.isHardware, !isFirstResponder, !isCovered else { return }
         if before == nil { before = window?.focused }
         becomeFirstResponder()
     }
@@ -53,6 +78,11 @@ private final class FocusKeeper: UIView {
             if before?.window == nil || before?.becomeFirstResponder() != true { resignFirstResponder() }
         }
         before = nil
+    }
+
+    @objc private func isKey(_ note: Notification) {
+        guard note.object as? UIWindow === window else { return }
+        Task { take() }
     }
 
     @objc private func stay() {}

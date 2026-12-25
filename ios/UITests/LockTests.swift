@@ -36,17 +36,28 @@ final class LockTests: PhoneTests {
         phone.openThread("Add a subtract function")
         let words = phone.see(phone.page(saying: "Nothing has changed yet"), "the conversation")
 
-        let system = Phone.system
-        let edge = system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.998))
-        let middle = system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        edge.press(forDuration: 0.05, thenDragTo: middle, withVelocity: .slow, thenHoldForDuration: 1.5)
+        phone.tabStaysInTheMenu(opened: "More", with: "Archive") {
+            let middle = showAppSwitcher()
+            phone.see(phone.named("Unlock"), "the cover, over the menu")
+            middle.tap()
+            phone.choice("Archive")
+        }
+
+        let middle = showAppSwitcher()
         phone.see(phone.named("Unlock"), "the cover in the app switcher")
         XCTAssertFalse(words.exists, "nothing under the cover can be read out")
-        phone.shoot("app-switcher", of: system)
+        phone.shoot("app-switcher", of: Phone.system)
 
         middle.tap()
         phone.see(words, "the conversation again")
         phone.shoot("back-from-the-app-switcher")
+    }
+
+    private func showAppSwitcher() -> XCUICoordinate {
+        let edge = Phone.system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.998))
+        let middle = Phone.system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: middle, withVelocity: .slow, thenHoldForDuration: 1.5)
+        return middle
     }
 
     func testNotNowIsAskedOnlyOnce() {

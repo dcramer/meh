@@ -22,8 +22,15 @@ final class ThreadTests: PhoneTests {
     func testAModelIsPickedForANewThreadAndForOneThatRuns() {
         let phone = Phone(paired: true)
         phone.tap("New thread")
-        tabStaysInTheMenu(phone, opened: "Project", with: "Model")
+        phone.tabStaysInTheMenu(opened: "Project", with: "Model")
         phone.tap("Project")
+        phone.choice("Model").tap()
+        phone.choice("More models").tap()
+        phone.choice("Sonnet 5")
+        for row in ["More models", "Model"] {
+            phone.pressEscape()
+            phone.choice(row)
+        }
         phone.choice("Model").tap()
         phone.choice("More models")
         phone.shoot("models")
@@ -36,7 +43,7 @@ final class ThreadTests: PhoneTests {
         phone.see(phone.page(saying: "say which model"), "the thread it started")
         phone.see(phone.page(saying: "how it's done now"), "the answer")
         phone.gone(phone.named("Stop"), "Stop, once the agent finished")
-        tabStaysInTheMenu(phone, opened: "More", with: "Archive")
+        phone.tabStaysInTheMenu(opened: "More", with: "Archive")
         phone.tap("More")
         phone.tap("Model")
         phone.choice("Effort")
@@ -44,7 +51,7 @@ final class ThreadTests: PhoneTests {
         phone.shoot("thread-model")
         phone.choice("Effort").tap()
         phone.choice("Low")
-        phone.app.typeKey(".", modifierFlags: .command)
+        phone.pressEscape()
         phone.choice("Effort")
         phone.pick("Opus 5.5", closing: false)
         let its = NSPredicate(format: "identifier == 'Model' AND label CONTAINS 'Opus 5.5'")
@@ -53,23 +60,6 @@ final class ThreadTests: PhoneTests {
         phone.closeTheMenu()
         phone.see(phone.page(saying: "Switched to Opus 5.5, extra high effort."), "that it switched")
         phone.shoot("model-switched")
-    }
-
-    private func tabStaysInTheMenu(_ phone: Phone, opened button: String, with row: String) {
-        guard XCUIDevice.shared.hinge == nil else { return }
-        let message = phone.named("Message")
-        message.tap()
-        phone.tap(button)
-        phone.choice(row)
-        phone.app.typeKey("\t", modifierFlags: [])
-        phone.app.typeKey("a", modifierFlags: [])
-        phone.app.typeKey(".", modifierFlags: .command)
-        phone.menuCloses("with a key")
-        phone.app.typeKey("b", modifierFlags: [])
-        Phone.comes("the message box never had the keys back, with only what you typed there") {
-            (message.value as? String)?.lowercased() == "b"
-        }
-        phone.clear()
     }
 
     func testAProfileBringsItsOwnModel() {
@@ -154,7 +144,7 @@ final class ThreadTests: PhoneTests {
         if XCUIDevice.shared.hinge != nil {
             XCTAssertEqual(phone.window.maxY - back.maxY, 16, accuracy: 0.5, "the full screen ends off a Duo's bottom line")
         }
-        phone.choice("Back").tap()
+        phone.pressEscape()
         phone.choice("All devices").tap()
         phone.shown(search, "the search").tap()
         phone.shown(phone.keyboard, "the keyboard, once you tap the search")

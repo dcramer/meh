@@ -130,7 +130,7 @@ struct ChoiceMenu: View {
 
     var body: some View {
         ZStack {
-            KeepsFocus(isOpen: choosing.isOpen, isShown: isShown)
+            MenuKeys(isOpen: choosing.isOpen, isShown: isShown, back: choosing.back)
             if isShown { menu.transition(.opacity) }
         }
         .follows(isShown)
@@ -149,7 +149,6 @@ struct ChoiceMenu: View {
             }
             .buttonStyle(.plain)
             .ignoresSafeArea()
-            .keyboardShortcut(.cancelAction)
             .accessibilityLabel("Close the menu")
             .named("Close the menu")
             GeometryReader { space in cards(in: space.frame(in: .global)) }

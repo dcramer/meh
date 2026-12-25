@@ -141,6 +141,29 @@ final class Phone {
         menuCloses("once you tap beside it", file: file, line: line)
     }
 
+    func pressEscape() {
+        guard XCUIDevice.shared.hinge == nil else { return choice("Back").tap() }
+        app.typeKey(".", modifierFlags: .command)
+    }
+
+    func tabStaysInTheMenu(opened button: String, with row: String, after what: () -> Void = {}) {
+        guard XCUIDevice.shared.hinge == nil else { return }
+        let message = named("Message")
+        message.tap()
+        tap(button)
+        choice(row)
+        what()
+        app.typeKey("\t", modifierFlags: [])
+        app.typeKey("a", modifierFlags: [])
+        pressEscape()
+        menuCloses("with a key")
+        app.typeKey("b", modifierFlags: [])
+        Self.comes("the message box never had the keys back, with only what you typed there") {
+            (message.value as? String)?.lowercased() == "b"
+        }
+        clear()
+    }
+
     func startThread(in project: String, file: StaticString = #filePath, line: UInt = #line) {
         tap("New thread", file: file, line: line)
         tap("Project", file: file, line: line)

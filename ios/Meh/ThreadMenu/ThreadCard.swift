@@ -98,8 +98,7 @@ struct OpenThreadCard: View {
 
     var body: some View {
         ZStack {
-            KeepsFocus(isOpen: card.isOpen, isShown: isShown)
-            if card.isOpen { escape }
+            MenuKeys(isOpen: card.isOpen, isShown: isShown && card.turnsOn == nil, back: card.back)
             if isShown, let button = card.button { veil(around: button) }
             GeometryReader { space in
                 if isShown, let thread = card.thread, let info, let button = card.button {
@@ -116,14 +115,6 @@ struct OpenThreadCard: View {
         .follows(isShown)
         .onChange(of: card.isOpen && !card.hasPage(gateway)) { _, isGone in if isGone { card.settle(gateway) } }
         .modifier(TurnsOnModels(its: $card.turnsOn))
-    }
-
-    private var escape: some View {
-        Button("", action: card.back)
-            .keyboardShortcut(.cancelAction)
-            .opacity(0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 
     private func veil(around button: ThreadCard.Anchor) -> some View {
