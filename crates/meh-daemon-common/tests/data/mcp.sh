@@ -113,7 +113,6 @@ while IFS= read -r line; do
       card=$(printf '%s' "$line" | sed 's/.*"card":\({[^}]*}\).*/\1/')
       answer '"content":[{"type":"text","text":"drew it"}],"structuredContent":{"a":1},"_meta":{"tools.meh/card":'"$card"',"b":2}'
       ;;
-    draws-*'"file://hangs"'*) ;;
     draws-*'"file://gone"'* | draws-*'"ui://gone"'*) refuse '{"code":-32002,"message":"no such file"}' ;;
     draws-*'"file://still"'*) answer '"contents":[{"uri":"a",'"$gif"'}]' ;;
     draws-*'"file://page"'*) answer '"contents":[{"uri":"a","mimeType":"text/html","text":"<p>hi"}]' ;;

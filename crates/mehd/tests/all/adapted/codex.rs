@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 const RESETS_IN: u64 = 6000;
 const ITS_FILE: &str = "signed-in/auth.json";
 
-#[derive(Default)]
 struct Plan {
     service: Arc<Service>,
     used: AtomicU64,

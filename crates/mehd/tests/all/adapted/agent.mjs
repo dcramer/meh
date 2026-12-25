@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const NOT_SIGNED_IN = 1;
@@ -171,15 +171,12 @@ const FOR = {
       return { given_back };
     },
     stop: () => (turn ? turn.abort() : refuse(-1, 'nothing is running')),
-    stop_task: () => refuse(-1, 'nothing in the background'),
-    answer: () => {},
   },
   probe: {
     open: (given) => void (at = given),
     who: () => ({ who: whoIs() }),
     limits: () => LIMITS,
     models: () => ({ models: (at.provider?.models ?? [PLANS]).map(({ id, name, efforts }) => ({ id, name, efforts })) }),
-    skills: ({ skills }) => ({ skills: skills.map((path) => ({ name: basename(path) })) }),
     ask: async ({ text, choice }) => ({ text: (await asks([{ role: 'user', content: text }], [], choice)).content }),
     what_it_heard: ({ session, messages }) => {
       if (!existsSync(fileOf(session))) refuse(GONE, 'no such session');

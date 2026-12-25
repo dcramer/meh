@@ -238,14 +238,6 @@ class Session {
     await this.#codex.peer.ask('turn/interrupt', { threadId: this.#thread, turnId: this.#turn });
   }
 
-  stop_task() {
-    refuse(REFUSED, 'nothing in the background');
-  }
-
-  answer() {
-    refuse(REFUSED, 'Codex asked nothing');
-  }
-
   async close() {
     rmSync(this.#hook, { force: true });
     await this.#codex?.stop();

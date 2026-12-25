@@ -28,10 +28,10 @@ let wantsWhole = true;
 let fits = Infinity;
 let filming;
 const drawsNext = () => {
-  const [began, { id = "a", bytes, takes }] = [Date.now(), draws];
+  const [began, { bytes, takes }] = [Date.now(), draws];
   setTimeout(() => {
     const picture = Buffer.concat([PNG, Buffer.from(`${began}\n`), Buffer.alloc(bytes)]).toString("base64");
-    send({ screen: id, picture, width: 1280, height: 800 });
+    send({ screen: "a", picture, width: 1280, height: 800 });
   }, takes);
 };
 createInterface({ input: screen }).on("line", (line) => {
@@ -61,20 +61,20 @@ const tools = {
     return process.env.PLUGIN_DATA;
   },
   heard: async ({ what }) => JSON.stringify(await has(what)),
-  film: ({ id = "a", frames }) => {
+  film: ({ frames }) => {
     for (const [video, whole] of frames)
-      send({ screen: id, video: Buffer.from(video).toString("base64"), whole, width: 1280, height: 800 });
+      send({ screen: "a", video: Buffer.from(video).toString("base64"), whole, width: 1280, height: 800 });
     return "";
   },
   draws: (how) => {
     draws = how;
     return "";
   },
-  records: ({ id = "a", bytes, whole, each }) => {
+  records: ({ bytes, whole, each }) => {
     clearInterval(filming);
     filming = setInterval(() => {
       const video = Buffer.concat([PNG, Buffer.from(`${Date.now()}\n`), Buffer.alloc(wantsWhole ? whole : Math.min(bytes, (fits / 8 / 1000) * each))]).toString("base64");
-      send({ screen: id, video, whole: wantsWhole, width: 1280, height: 800 });
+      send({ screen: "a", video, whole: wantsWhole, width: 1280, height: 800 });
       wantsWhole = false;
     }, each);
     return "";
