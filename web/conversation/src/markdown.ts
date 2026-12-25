@@ -30,6 +30,7 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
 const RULE = /^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(?:(\s+)(.*))?$/;
+const ITEM_MARKS = /^(?:\s*(?:[-*+]|\d{1,9}[.)])\s+)+/;
 const QUOTE = /^ {0,3}> ?/;
 const CALLOUT = /^\s*\[!(note|tip|important|warning|caution)\][-+]?\s*(.*)$/i;
 const FOLD = /^ {0,3}<details(?:\s[^<>]*)?>/i;
@@ -94,8 +95,18 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
       }
       if (QUOTE.test(line)) {
         const inner: string[] = [];
-        while (i < lines.length && (QUOTE.test(lines[i]!) || (lines[i]!.trim() && !startsBlock(lines, i)))) {
-          inner.push(lines[i++]!.replace(QUOTE, ""));
+        let close: RegExp | null = null;
+        let isInWords = false;
+        let isInTable = false;
+        while (i < lines.length && (QUOTE.test(lines[i]!) || (isInWords && lines[i]!.trim() && !startsBlock(lines, i)))) {
+          const said = lines[i++]!.replace(QUOTE, "");
+          inner.push(said);
+          const bare = said.replace(ITEM_MARKS, "").trimStart();
+          const mark = FENCE.exec(bare)?.[1];
+          isInTable = said.includes("|") && (isInTable || (inner.length > 1 && isTable(inner, inner.length - 2)));
+          isInWords = !close && !mark && !isInTable && !!said.trim() && !HEADING.test(said) && !RULE.test(said);
+          if (close?.test(bare)) close = null;
+          else if (!close && mark) close = closing(mark);
         }
         const callout = CALLOUT.exec(inner[0]!);
         const of = blocks(callout ? inner.slice(1) : inner, options, depth + 1);

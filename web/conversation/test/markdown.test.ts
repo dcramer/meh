@@ -102,6 +102,18 @@ test("quotes, rules and tables", () => {
   assert.equal(md("a | b\nnot a table"), "<p>a | b not a table</p>");
 });
 
+test("a quote ends after a line without words, unless the next one is quoted too", () => {
+  assert.equal(md("> a\n>\nafter"), "<quote><p>a</p></quote><p>after</p>");
+  assert.equal(md("> a\nstill\n> b"), "<quote><p>a still b</p></quote>");
+  assert.equal(md("> - a\nstill"), "<quote><ul><li><p>a still</p></></quote>");
+  assert.equal(md("> ```\n> a\n>\n> b\n> ```\nafter"), "<quote><pre >a\n\nb</pre></quote><p>after</p>");
+  assert.equal(md("> ```\n> a\nafter"), "<quote><pre >a</pre></quote><p>after</p>");
+  assert.equal(md("> | a |\n> |---|\n> | 1 |\nafter"), "<quote><table>a/1</table></quote><p>after</p>");
+  assert.equal(md("> - ```\n>   a\n>   ```\n>\n> b\nstill"), "<quote><ul><li><pre >a</pre></><p>b still</p></quote>");
+  assert.equal(md("> # a\nafter"), "<quote><h1>a</h></quote><p>after</p>");
+  assert.equal(md("> [!NOTE]\n> a\n>\nafter"), "<quote><p><strong>Note</strong></p><p>a</p></quote><p>after</p>");
+});
+
 test("details fold, with whatever is in them", () => {
   assert.equal(md("<details><summary>All of `it`</summary>\n\n```\nlog\n```\n\n</details>\n\nafter"), "<fold All of <code>it</code>><pre >log</pre></fold><p>after</p>");
   assert.equal(md("Before\n<details>\n<summary>\n<b>More</b>\n</summary>\ntext\n</details>"), "<p>Before</p><fold <strong>More</strong>><p>text</p></fold>");
@@ -213,7 +225,7 @@ test("text made to be slow isn't", () => {
   const n = 20_000;
   const slow = [
     "*a ".repeat(n), "**".repeat(n), "_a".repeat(n), "~~a ".repeat(n), "[".repeat(n), "[a](".repeat(n), "![".repeat(n),
-    "`a ``b ".repeat(n / 4), Array.from({ length: 200 }, (_, i) => "`".repeat(i + 1)).join(" "), "> ".repeat(n), "- ".repeat(n),
+    "`a ``b ".repeat(n / 4), Array.from({ length: 200 }, (_, i) => "`".repeat(i + 1)).join(" "), "> ".repeat(n), "- ".repeat(n), "> " + "- ".repeat(n),
     `# ${" ".repeat(n)}x`, `|\n${"-".repeat(n)}x`, `|\n${" ".repeat(n)}-x`, "a|b\n".repeat(n), "- a\n".repeat(n), "* * ".repeat(n) + "x",
     "(".repeat(n), `[a](${"(".repeat(n)}`, "https://x.test/" + ")".repeat(2000), "\\".repeat(n), "<https://".repeat(n), "1. a\n\n".repeat(n / 4),
     `[a](${"a(".repeat(2000)}`, "- a\n" + "\n".repeat(n) + "b",
