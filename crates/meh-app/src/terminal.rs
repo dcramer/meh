@@ -19,7 +19,7 @@ use meh_client::{
 };
 use meh_link::api::terminals::TerminalNews;
 use meh_proto::id::DeviceId;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, env::consts::OS, rc::Rc};
 
 const LINE: Pixels = px(19.);
 const PAD: Pixels = px(12.);
@@ -236,7 +236,7 @@ impl Terminal {
             }
             None => {}
         }
-        if let Some(bytes) = encode(keystroke, *self.term.mode()) {
+        if let Some(bytes) = encode(keystroke, *self.term.mode(), OS) {
             cx.stop_propagation();
             self.typed(bytes, cx);
         }
@@ -431,7 +431,7 @@ fn clipboard_key(keystroke: &Keystroke) -> Option<ClipboardKey> {
     }
 }
 
-fn encode(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
+fn encode(keystroke: &Keystroke, mode: TermMode, system: &str) -> Option<Vec<u8>> {
     let Modifiers {
         control,
         alt,
@@ -494,6 +494,10 @@ fn encode(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
         } else {
             escaped(text.into_bytes())
         });
+    }
+    let is_composed = system == "macos" && alt;
+    if let Some(typed) = keystroke.key_char.as_ref().filter(|_| is_composed) {
+        return Some(typed.clone().into_bytes());
     }
     if control {
         let key = keystroke
@@ -710,7 +714,7 @@ mod tests {
 
     fn sends(key: &'static str, mode: TermMode) -> Option<String> {
         let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
-        encode(&keystroke, mode).map(|bytes| String::from_utf8(bytes).unwrap())
+        encode(&keystroke, mode, OS).map(|bytes| String::from_utf8(bytes).unwrap())
     }
 
     #[test]
@@ -732,6 +736,20 @@ mod tests {
         }
         assert_eq!(sends("up", TermMode::APP_CURSOR).as_deref(), Some("\x1bOA"));
         assert_eq!(sends("cmd-k", plain), None);
+    }
+
+    fn composes(key: &'static str, char: &str, system: &str) -> String {
+        let mut keystroke = Keystroke::parse(key).unwrap();
+        keystroke.key_char = Some(char.to_owned());
+        String::from_utf8(encode(&keystroke, TermMode::empty(), system).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn option_types_its_character_on_a_mac() {
+        assert_eq!(composes("alt-l", "@", "macos"), "@");
+        assert_eq!(composes("alt-enter", "\n", "macos"), "\x1b\r");
+        assert_eq!(composes("alt-b", "b", "linux"), "\x1bb");
+        assert_eq!(composes("alt-b", "b", "windows"), "\x1bb");
     }
 
     fn printed(text: &str) -> Term<Asked> {
