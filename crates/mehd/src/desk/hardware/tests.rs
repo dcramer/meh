@@ -442,7 +442,7 @@ async fn in_wsl_its_windows_own_tool_or_else_the_one_on_path() {
 
 fn on(its: &Computer, folder: &Folder) -> Desk {
     let desk = no_agents::desk(folder);
-    *desk.0.finder.lock().unwrap() = its.finder();
+    *desk.0.hardware.0.lock().unwrap() = its.finder();
     desk
 }
 

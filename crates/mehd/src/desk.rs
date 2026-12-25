@@ -73,7 +73,7 @@ use extensions::Here;
 use folders::Folders;
 use found_servers::{Found, Places};
 use guarded::Guard;
-use hardware::{Asks, Finder, Heard};
+use hardware::OwnHardware;
 pub use janitor::Tried;
 use known_folders::KnownFolders;
 use meh_link::{
@@ -138,7 +138,6 @@ const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 const THREADS_AT_ONCE: usize = 8;
 const BETWEEN_HELLOS: Duration = Duration::from_secs(2);
-const HELLO_WAITS: Duration = Duration::from_secs(10);
 const MOST_ANSWERS: usize = 1024;
 const MOST_REPORTS: usize = 1024;
 
@@ -184,7 +183,7 @@ struct Inner {
     found: mismatches::Found,
     trials: Trials,
     here: Here,
-    finder: Mutex<Finder>,
+    hardware: OwnHardware,
     commands: commands::Commands,
     offered: Mutex<parcels::Offered>,
     receiving: Mutex<OneAtATime<(ThreadId, ParcelId)>>,
@@ -297,8 +296,7 @@ impl Desk {
         }
         let clones_to = repos::clones_folder(&worker, &home)?;
         let here = Here::load(&worker)?;
-        let mut finder = Finder::new();
-        let hardware = finder.look();
+        let (own_hardware, hardware) = OwnHardware::first_look();
         let info = WorkerInfo {
             is_getting_ready: true,
             agents: AgentsThere {
@@ -427,7 +425,7 @@ impl Desk {
             found: mismatches::Found::default(),
             trials,
             here,
-            finder: Mutex::new(finder),
+            hardware: own_hardware,
             commands: commands::Commands::default(),
             offered: Mutex::default(),
             receiving: Mutex::default(),
@@ -1105,37 +1103,6 @@ impl Desk {
             held.info = info.clone();
             self.report(Report::Info { info });
         }
-    }
-
-    async fn looks_at_its_hardware(&self) {
-        if let Some(asks) = self.looks(None).await {
-            let answer = tokio::spawn(self.clone().asks_nvidia(asks));
-            let _ = tokio::time::timeout(HELLO_WAITS, answer).await;
-        }
-    }
-
-    async fn asks_nvidia(self, mut asks: Asks) {
-        while let Some(again) = self.looks(Some(asks.answer().await)).await {
-            asks = again;
-        }
-    }
-
-    async fn looks(&self, heard: Option<Heard>) -> Option<Asks> {
-        let desk = self.clone();
-        let looked = meh_telemetry::blocking(move || {
-            let mut finder = desk.0.finder.lock().unwrap();
-            match heard {
-                Some(heard) => finder.hears(heard),
-                None => finder.doubts_what_it_didnt_find(),
-            }
-            let hardware = finder.look();
-            desk.set_info(|info| {
-                info.tags = tags::automatic(&hardware);
-                info.hardware = Some(hardware);
-            });
-            finder.asks()
-        });
-        log_error("couldn't look at the hardware", looked.await)?
     }
 
     pub(crate) fn set_state(&self, state: State) {

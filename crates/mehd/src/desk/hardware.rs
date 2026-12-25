@@ -2,17 +2,20 @@ mod cards;
 mod names;
 mod nvidia;
 
-use crate::search_path;
+use super::{Desk, tags};
+use crate::{log_error, search_path};
 use cards::{Card, Cards};
 use meh_link::hardware::{Compute, Gpu, Hardware, Maker, RunsOn, Use, whole_gb};
-pub use nvidia::{Asks, Heard};
-use nvidia::{Listed, Nvidia};
+use nvidia::{Asks, Heard, Listed, Nvidia};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
 };
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 
+const HELLO_WAITS: Duration = Duration::from_secs(10);
 const NO_DRIVER: &str = "none";
 const NVIDIAS_DRIVER: &str = "nvidia";
 const TO_COMPUTE_ON_AMD: &str = "dev/kfd";
@@ -21,7 +24,7 @@ const THROUGH_WINDOWS: &str = "dev/dxg";
 
 type OnPath = dyn Fn(&str) -> Option<PathBuf> + Send;
 
-pub struct Finder {
+struct Finder {
     is_on_a_mac: bool,
     root: PathBuf,
     on_path: Box<OnPath>,
@@ -31,14 +34,14 @@ pub struct Finder {
 }
 
 impl Finder {
-    pub fn new() -> Self {
+    fn new() -> Self {
         Self {
             is_on_a_mac: cfg!(target_os = "macos"),
             ..Self::within(Path::new("/"), Box::new(search_path::found))
         }
     }
 
-    pub fn within(root: &Path, on_path: Box<OnPath>) -> Self {
+    fn within(root: &Path, on_path: Box<OnPath>) -> Self {
         Self {
             is_on_a_mac: false,
             root: root.to_owned(),
@@ -49,7 +52,7 @@ impl Finder {
         }
     }
 
-    pub fn look(&mut self) -> Hardware {
+    fn look(&mut self) -> Hardware {
         match self.is_on_a_mac {
             true => of_this_mac(),
             false => self.of_this_linux(),
@@ -77,19 +80,62 @@ impl Finder {
         hardware
     }
 
-    pub fn asks(&mut self) -> Option<Asks> {
+    fn asks(&mut self) -> Option<Asks> {
         let asks = self.unasked.take().filter(|_| !self.is_asking)?;
         self.is_asking = true;
         Some(asks)
     }
 
-    pub fn hears(&mut self, heard: Heard) {
+    fn hears(&mut self, heard: Heard) {
         self.heard = Some(heard);
         self.is_asking = false;
     }
 
-    pub fn doubts_what_it_didnt_find(&mut self) {
+    fn doubts_what_it_didnt_find(&mut self) {
         self.heard = self.heard.take().filter(Heard::has_every_card);
+    }
+}
+
+pub(super) struct OwnHardware(Mutex<Finder>);
+
+impl OwnHardware {
+    pub(super) fn first_look() -> (Self, Hardware) {
+        let mut finder = Finder::new();
+        let hardware = finder.look();
+        (Self(Mutex::new(finder)), hardware)
+    }
+}
+
+impl Desk {
+    pub(super) async fn looks_at_its_hardware(&self) {
+        if let Some(asks) = self.looks(None).await {
+            let answer = tokio::spawn(self.clone().asks_nvidia(asks));
+            let _ = tokio::time::timeout(HELLO_WAITS, answer).await;
+        }
+    }
+
+    async fn asks_nvidia(self, mut asks: Asks) {
+        while let Some(again) = self.looks(Some(asks.answer().await)).await {
+            asks = again;
+        }
+    }
+
+    async fn looks(&self, heard: Option<Heard>) -> Option<Asks> {
+        let desk = self.clone();
+        let looked = meh_telemetry::blocking(move || {
+            let mut finder = desk.0.hardware.0.lock().unwrap();
+            match heard {
+                Some(heard) => finder.hears(heard),
+                None => finder.doubts_what_it_didnt_find(),
+            }
+            let hardware = finder.look();
+            desk.set_info(|info| {
+                info.tags = tags::automatic(&hardware);
+                info.hardware = Some(hardware);
+            });
+            finder.asks()
+        });
+        log_error("couldn't look at the hardware", looked.await)?
     }
 }
 
