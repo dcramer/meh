@@ -147,10 +147,7 @@ impl Home {
     }
 
     pub async fn is_deleted(&self, thread: ThreadId) {
-        let by = self
-            .gateway()
-            .lets_in(self.laptop, &[Scope::Admin])
-            .unwrap();
+        let by = self.by(self.laptop);
         let asked = delete_thread(self.gateway().clone(), by, DeleteThread { thread });
         asked.await.unwrap();
     }

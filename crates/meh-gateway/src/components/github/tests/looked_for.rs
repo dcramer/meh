@@ -43,11 +43,7 @@ impl Waiting {
 
     async fn rests(&self) {
         let key = JobKey::new(meh_link::api::background_jobs::JobKind::PullRequests, "");
-        let is_looking = async || {
-            let gateway = &self.bench.gateway;
-            gateway.with(|core| core.view().work(|work| work.joins(&key)).is_some())
-        };
-        meh_testing::until(is_looking, |is_looking| !is_looking).await;
+        ends(&self.bench, &key).await;
     }
 
     fn looked(&self, ago_ms: u64) {

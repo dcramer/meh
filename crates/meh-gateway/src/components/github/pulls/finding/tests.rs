@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     bench::{Bench, Worker, summary},
-    components::github::tests::{HOUR, Open, Pretend, has_a_project, is_signed_in, with},
+    components::github::tests::{HOUR, Open, Pretend, ends, has_a_project, is_signed_in, with},
 };
 use meh_link::api::{
     GatewayRequest, Report, WorkerInfo,
@@ -105,14 +105,7 @@ impl Desk {
     async fn asks(&self, times: usize) {
         let asked = async || self.github.times(BRANCHES);
         meh_testing::until(asked, |asked| *asked >= times).await;
-        let is_over = async || {
-            let joins = |core: &mut crate::Core| {
-                let mut view = core.view();
-                view.work(|work| work.joins(&key())).is_none()
-            };
-            self.bench.gateway.with(joins)
-        };
-        meh_testing::until(is_over, |is_over| *is_over).await;
+        ends(&self.bench, &key()).await;
         assert_eq!(self.github.times(BRANCHES), times);
     }
 

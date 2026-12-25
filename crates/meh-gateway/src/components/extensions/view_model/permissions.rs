@@ -55,7 +55,7 @@ impl AgentCapabilities {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RequestedPermissions {
     capabilities: Vec<Capability>,
     agent: Option<AgentCapabilities>,
@@ -406,15 +406,8 @@ mod tests {
             "Sign in to acme.dev and read from your account: It's also used at eu.acme.dev and mcp.acme.dev"
         );
         let build = |hosts| RequestedPermissions {
-            agent: None,
-            provider: None,
-            capabilities: vec![],
-            scopes: Scopes::default(),
-            program: None,
             account: Some(acme(hosts)),
-            commands: Commands::new(),
-            exports_threads: false,
-            writes_settings: false,
+            ..RequestedPermissions::default()
         };
         let previous = build(&["acme.dev"]);
         let is_new = |next| diff_from(&next, &previous).may[0].is_new;
@@ -424,15 +417,9 @@ mod tests {
 
     fn format_scopes(scopes: &Scopes, program: Option<ProgramSpec>) -> Vec<String> {
         format_all(&RequestedPermissions {
-            agent: None,
-            provider: None,
-            capabilities: vec![],
             scopes: scopes.clone(),
             program,
-            account: None,
-            commands: Commands::new(),
-            exports_threads: false,
-            writes_settings: false,
+            ..RequestedPermissions::default()
         })
     }
 
@@ -445,15 +432,9 @@ mod tests {
     #[test]
     fn export_and_settings_write_render_separate_rows() {
         let build = |exports_threads| RequestedPermissions {
-            agent: None,
-            provider: None,
-            capabilities: vec![],
-            scopes: Scopes::default(),
-            program: None,
             account: Some(acme(&["acme.dev"])),
-            commands: Commands::new(),
             exports_threads,
-            writes_settings: false,
+            ..RequestedPermissions::default()
         };
         let row = "Choose where at acme.dev your threads are sent";
         assert_eq!(
@@ -465,8 +446,6 @@ mod tests {
             ["Sign in to acme.dev and read from your account"]
         );
         let writes = RequestedPermissions {
-            agent: None,
-            provider: None,
             writes_settings: true,
             ..build(false)
         };
@@ -490,15 +469,9 @@ mod tests {
     #[test]
     fn command_warns_of_full_sign_in_scope_and_marks_new_versions() {
         let build = |commands| RequestedPermissions {
-            agent: None,
-            provider: None,
-            capabilities: vec![],
-            scopes: Scopes::default(),
-            program: None,
             account: Some(acme(&["acme.dev"])),
             commands,
-            exports_threads: false,
-            writes_settings: false,
+            ..RequestedPermissions::default()
         };
         let row = "Give your agents the acme command: It can do anything your sign-in can";
         let previous = build(command("1.2.3"));
@@ -611,13 +584,7 @@ mod tests {
             let asked = describe(&RequestedPermissions {
                 capabilities: Capability::plan_for(&agent).into_iter().collect(),
                 agent: Some(agent),
-                provider: None,
-                scopes: Scopes::default(),
-                program: None,
-                account: None,
-                commands: Commands::new(),
-                exports_threads: false,
-                writes_settings: false,
+                ..RequestedPermissions::default()
             });
             let all = asked.brings.iter().chain(&asked.may);
             all.map(|item| item.words.clone()).collect::<Vec<_>>()
@@ -717,10 +684,7 @@ mod tests {
                 ..Scopes::default()
             },
             program: program(command),
-            account: None,
-            commands: Commands::new(),
-            exports_threads: false,
-            writes_settings: false,
+            ..RequestedPermissions::default()
         };
         let previous = build(false, "node server.mjs", false);
         let new_rows = |next: RequestedPermissions| {

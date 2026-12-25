@@ -1,18 +1,10 @@
 use super::{
-    super::requests::remove_device,
     home::{Home, ITS_OWN, OURS, has, on},
+    removing::is_removed,
 };
-use crate::bench::{Worker, at_once};
-use meh_link::api::{Report, UpdateThere, WorkerInfo, members::RemoveDevice};
+use crate::bench::Worker;
+use meh_link::api::{Report, UpdateThere, WorkerInfo};
 use meh_proto::id::ThreadId;
-
-fn is_removed(home: &Home) {
-    let asked = RemoveDevice {
-        device: home.old.id,
-    };
-    let by = home.by(home.laptop);
-    at_once(remove_device(home.gateway().clone(), by, asked)).unwrap();
-}
 
 fn is_listed(home: &Home, thread: ThreadId) -> bool {
     home.listed().contains_key(&thread)
@@ -30,7 +22,7 @@ async fn a_deleted_thread_stays_deleted_when_the_device_it_was_on_is_removed() {
             home.new.reports(home.gateway(), has("tower", &OURS));
         }
         assert_eq!(home.bench.still_to_delete(home.new.id), [OURS[1]]);
-        is_removed(&home);
+        is_removed(&home).unwrap();
         home.new_comes_back_with(&OURS);
         assert!(!is_listed(&home, OURS[1]));
         let its = [OURS[0], OURS[2]];
@@ -122,7 +114,7 @@ async fn a_thread_another_device_has_too_never_leaves_the_list_when_its_own_is_r
     let mut home = Home::whose_new_one_has(&OURS);
     let unread = |home: &Home| home.gateway().index().notifications.unread.clone();
     assert!(unread(&home).contains_key(&OURS[0]));
-    is_removed(&home);
+    is_removed(&home).unwrap();
     assert_eq!(on(home.gateway(), home.new.id).len(), OURS.len());
     assert_eq!(home.bench.after_a_restart(), home.bench.shown());
     home.new_comes_back_with(&OURS);
@@ -149,7 +141,7 @@ async fn a_thread_a_third_device_has_keeps_its_notification_after_a_replacement(
 #[tokio::test]
 async fn replacing_one_that_was_only_removed_isnt_done() {
     let home = Home::whose_new_one_has(&OURS);
-    is_removed(&home);
+    is_removed(&home).unwrap();
     let gone = home.replaces().unwrap_err();
     assert_eq!(gone.to_string(), "that device was removed");
 }

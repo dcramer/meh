@@ -4,25 +4,20 @@ use super::{
 };
 use crate::{
     Gateway, GatewayError, Result,
-    bench::{Adds, Bench, Worker, at_once, hello},
+    bench::{Bench, Worker, at_once},
     components::agents::have_some_leftover,
     shared::access::Caller,
 };
-use meh_link::{
-    api::{
-        GatewayEnvelope, News, Scope, WorkerInfo,
-        members::{Leave, RemoveDevice, SuspendDevice},
-    },
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
+use meh_link::api::{
+    News, Scope,
+    members::{Leave, RemoveDevice, SuspendDevice},
 };
 use meh_proto::id::DeviceId;
 use std::collections::BTreeSet;
-use tokio::sync::mpsc;
 
 type Asks = fn(&Home) -> Result<()>;
 
-fn is_removed(home: &Home) -> Result<()> {
+pub fn is_removed(home: &Home) -> Result<()> {
     let asked = RemoveDevice {
         device: home.old.id,
     };
@@ -196,35 +191,16 @@ async fn a_suspended_device_keeps_its_threads() {
     assert!(again.index().workers[&id].gone_ms.is_some());
 }
 
-fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, mpsc::Receiver<GatewayEnvelope>) {
-    let device = Introduction {
-        id: DeviceId::made_at(at),
-        key: DeviceKey::generate().public(),
-        name: format!("device {at}"),
-        kind: DeviceKind::Computer,
-    };
-    let id = device.id;
-    bench.gateway.set(Adds::Device { device }).unwrap();
-    (id, link_on_one_machine(bench, id))
-}
-
-fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> mpsc::Receiver<GatewayEnvelope> {
-    let (link, orders) = bench.gateway.link(worker);
-    let info = WorkerInfo {
-        machine: Some("one-machine".into()),
-        ..WorkerInfo::default()
-    };
-    let says = vec![hello(info, [])];
-    bench.gateway.report(worker, link, says).unwrap();
-    orders
-}
-
 #[test]
 fn the_other_worker_on_a_removed_devices_machine_is_offline_until_it_links_again() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
-    let (first, _first_orders) = pair_on_one_machine(&bench, 2);
-    let (second, mut orders) = pair_on_one_machine(&bench, 3);
+    let [first, mut worker] = [2, 3].map(|at| {
+        let worker = Worker::joins(gateway, at);
+        worker.reports(gateway, has("one-machine", &[]));
+        worker
+    });
+    let second = worker.id;
     let is_online = || {
         let shown = gateway.index().workers[&second].online;
         assert_eq!(shown, gateway.is_linked(second));
@@ -233,9 +209,9 @@ fn the_other_worker_on_a_removed_devices_machine_is_offline_until_it_links_again
     assert!(is_online());
 
     let (_, mut news) = gateway.news();
-    gateway.set(RemoveDevice { device: first }).unwrap();
-    while orders.try_recv().is_ok() {}
-    assert!(orders.is_closed(), "it has to link again");
+    gateway.set(RemoveDevice { device: first.id }).unwrap();
+    while worker.orders.try_recv().is_ok() {}
+    assert!(worker.orders.is_closed(), "it has to link again");
     assert!(!is_online());
     assert!(gateway.index().workers[&second].gone_ms.is_some());
     let mut all = std::iter::from_fn(|| news.try_recv().ok());
@@ -243,6 +219,7 @@ fn the_other_worker_on_a_removed_devices_machine_is_offline_until_it_links_again
         |(_, it)| matches!(it, News::Worker { worker, info } if worker == second && !info.online);
     assert!(all.any(went), "apps hear of it");
 
-    let _orders = link_on_one_machine(&bench, second);
+    worker.comes_back(gateway);
+    worker.reports(gateway, has("one-machine", &[]));
     assert!(is_online());
 }

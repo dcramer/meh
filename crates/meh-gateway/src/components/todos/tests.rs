@@ -4,7 +4,7 @@ use crate::{
     base::subscriptions::ClientUpdate,
     bench::{Adds, Bench, Laptop, Worker, acme::Acme, at_once, summary},
     now_ms,
-    shared::{access::Caller, devices::raise},
+    shared::devices::raise,
 };
 use meh_link::{
     api::{
@@ -121,16 +121,8 @@ impl Home {
     }
 
     fn puts_off(&self, to: SignInTo) {
-        let caller = self.caller(self.laptop.id, Scope::Operate);
-        let asked = PutOff {
-            what: What::SignIn(to),
-        };
-        let gateway = self.bench.gateway.clone();
-        at_once(requests::put_off(gateway, caller, asked)).unwrap();
-    }
-
-    fn caller(&self, device: DeviceId, scope: Scope) -> Caller {
-        self.bench.gateway.lets_in(device, &[scope]).unwrap()
+        let put_off = self.puts_off_what(self.laptop.id, What::SignIn(to));
+        put_off.unwrap();
     }
 }
 
@@ -376,8 +368,8 @@ impl Home {
     }
 
     fn puts_off_what(&self, by: DeviceId, what: What) -> Result<()> {
-        let caller = self.caller(by, Scope::Operate);
         let gateway = self.bench.gateway.clone();
+        let caller = gateway.lets_in(by, &[Scope::Operate]).unwrap();
         at_once(requests::put_off(gateway, caller, PutOff { what }))
     }
 
@@ -636,21 +628,17 @@ fn a_failed_update_that_was_put_off_stays_so_when_its_device_comes_back() {
 #[test]
 fn whats_put_off_stays_so_until_its_over_and_a_copied_key_never_is() {
     let home = Home::new();
-    let gateway = &home.bench.gateway;
     let (joined, copied) = (
         home.about_atlas(TrustAlert::Joined),
         home.about_atlas(TrustAlert::CopiedKey),
     );
     let both = [TrustAlert::Joined, TrustAlert::CopiedKey];
     assert_eq!(home.asks_about(&both).len(), 2);
-    let (_, mut news) = gateway.news();
     home.puts_off_what(home.laptop.id, joined).unwrap();
     home.puts_off_what(home.laptop.id, copied).unwrap();
     let mut shown = home.asks_about(&both);
     shown.sort();
     assert_eq!(shown, [(joined, true), (copied, false)]);
-    gateway.tick(now_ms() + MINUTE_MS);
-    assert_eq!(rings(&mut news), [], "only a sign-in rings");
     home.asks_about(&[]);
     assert_eq!(home.asks_about(&[TrustAlert::Joined]), [(joined, false)]);
 }

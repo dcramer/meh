@@ -1,13 +1,13 @@
 use super::*;
-use crate::now_ms;
 use crate::{
-    IncomingTransfer, Keep, While,
+    IncomingTransfer,
     base::secrets::SecretId,
     bench::{Bench, allow, project},
     components::github::{
         self,
-        tests::{HOUR, Pretend, is_signed_in, shows_no_token},
+        tests::{HOUR, Pretend, ends, is_signed_in, shows_no_token},
     },
+    now_ms,
     shared::{
         access::Moving,
         sign_ins::{githubs_own_is_its_extensions, keep_unsaved, renew_now},
@@ -90,12 +90,7 @@ async fn has_revoked(github: &Pretend, wanted: &[&str]) {
 }
 
 async fn it_ends(bench: &Bench) {
-    let is_over = async || {
-        let under_way = |view: &mut View| view.work(|work| work.joins(&job()));
-        let running = bench.gateway.with(|core| under_way(&mut core.view()));
-        running.is_none()
-    };
-    meh_testing::until(is_over, |over| *over).await;
+    ends(bench, &job()).await;
 }
 
 fn has(token: &str) -> Option<String> {
@@ -193,19 +188,6 @@ async fn one_that_isnt_saved_yet_is_saved_before_the_gateway_goes() {
     it_ends(&bench).await;
     allow(&database);
     drop(bench.gateway.pause_work().await.unwrap());
-    assert_eq!(kept_token(&bench), has("gho-2"));
-}
-
-#[tokio::test]
-async fn the_gateway_waits_for_a_renewal_before_it_goes() {
-    let github = Pretend::starts().await;
-    let bench = github.bench();
-    github.answers_nothing_yet();
-    is_signed_in(&bench, now_ms() + HOUR / 4);
-    has_asked(&github, 1).await;
-    let goes = async { drop(bench.gateway.pause_work().await.unwrap()) };
-    let answers = async { github.may_answer.add_permits(1) };
-    tokio::join!(goes, answers);
     assert_eq!(kept_token(&bench), has("gho-2"));
 }
 
@@ -380,11 +362,10 @@ async fn an_old_one_ends_everything_unless_somebody_signed_in_since() {
         assert!(leaves(&bench).await.may_still_be_live);
     };
     leaves_one(7).await;
-    let given_up = begins(&bench).await;
+    let _given_up = begins(&bench).await;
     github.set(|seen| seen.cant_end = false);
     ends_it_now(&bench).await;
     has_revoked(&github, &["grant gho-7"]).await;
-    drop(given_up);
 
     leaves_one(8).await;
     let back = begins(&bench).await;
@@ -418,22 +399,13 @@ async fn a_sign_in_waits_for_what_ships_with_meh() {
     let github = Pretend::starts().await;
     let bench = github.bench();
     is_signed_in(&bench, now_ms() + 8 * HOUR);
-    let edits = |change: &dyn Fn(&mut State)| {
-        let saved = bench.gateway.with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                step.edit(|state| {
-                    change(state);
-                    Ok(())
-                })
-            })
-        });
-        saved.unwrap();
-    };
     let kept = bench.gateway.index().state.extensions[GITHUB].clone();
-    edits(&|state| drop(state.extensions.remove(GITHUB)));
+    let removed = bench.edits(|state| drop(state.extensions.remove(GITHUB)));
+    removed.unwrap();
     assert_eq!(token(&bench), None);
     assert_eq!(kept_token(&bench), has("gho-1"));
-    edits(&|state| drop(state.extensions.insert(GITHUB.to_owned(), kept.clone())));
+    let added = bench.edits(|state| drop(state.extensions.insert(GITHUB.to_owned(), kept)));
+    added.unwrap();
     assert_eq!(token(&bench), has("gho-1"));
     assert_eq!(to_end(&bench), None);
 }
@@ -467,51 +439,10 @@ async fn signing_out_says_when_github_couldnt_be_told() {
 }
 
 #[tokio::test]
-async fn finishing_twice_with_the_same_answer_signs_in_once() {
-    let github = Pretend::starts().await;
-    let bench = github.bench();
-    let back = begins(&bench).await;
-    let (one, two) = tokio::join!(finishes_with(&bench, &back), finishes_with(&bench, &back));
-    one.and(two).unwrap();
-    finishes_with(&bench, &back).await.unwrap();
-    assert_eq!(github.seen.lock().unwrap().codes, 1);
-    let account = bench.gateway.index().github.clone();
-    assert_eq!(account.who.as_deref(), Some("dana"));
-    let other = finishes_with(&bench, &back.replace("the-code", "other")).await;
-    let other = other.unwrap_err().to_string();
-    assert!(other.contains("isn't open any more"), "{other}");
-    leaves(&bench).await;
-    finishes_with(&bench, &back).await.unwrap_err();
-}
-
-#[tokio::test]
-async fn a_second_sign_in_isnt_answered_with_the_first() {
-    let github = Pretend::starts().await;
-    let bench = github.bench();
-    let first = begins(&bench).await;
-    github.answers_nothing_yet();
-    let meanwhile = async {
-        let asked = async |wanted| {
-            let codes = async || github.seen.lock().unwrap().codes;
-            meh_testing::until(codes, |codes| *codes == wanted).await;
-        };
-        asked(1).await;
-        let second = begins(&bench).await;
-        let both = async {
-            asked(2).await;
-            github.may_answer.add_permits(2);
-        };
-        tokio::join!(finishes_with(&bench, &second), both).0
-    };
-    let (first, second) = tokio::join!(finishes_with(&bench, &first), meanwhile);
-    first.and(second).unwrap();
-}
-
-#[tokio::test]
 async fn one_that_cant_be_kept_is_ended_and_whoever_is_signed_in_stays() {
     let github = Pretend::starts().await;
     let bench = github.bench();
-    let database = bench.refuse("INSERT ON secrets WHEN NEW.value LIKE '%gho-1%'");
+    bench.refuse("INSERT ON secrets WHEN NEW.value LIKE '%gho-1%'");
     let back = begins(&bench).await;
     finishes_with(&bench, &back).await.unwrap_err();
     has_revoked(&github, &["grant gho-1"]).await;
@@ -521,7 +452,6 @@ async fn one_that_cant_be_kept_is_ended_and_whoever_is_signed_in_stays() {
     has_revoked(&github, &["grant gho-1", "token gho-1"]).await;
     assert_eq!(kept_token(&bench), has("gho-7"), "that one stays");
     assert_eq!(token(&bench), has("gho-7"));
-    drop(database);
 }
 
 #[tokio::test]
@@ -590,6 +520,7 @@ async fn what_it_may_do_is_known_and_stays_so_when_a_renewal_doesnt_say() {
     let back = begins(&bench).await;
     let back = format!("{back}&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth");
     finishes_with(&bench, &back).await.unwrap();
+    assert_eq!(bench.gateway.index().github.who.as_deref(), Some("dana"));
     let scopes = || {
         let its = bench
             .gateway

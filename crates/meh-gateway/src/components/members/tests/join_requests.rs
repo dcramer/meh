@@ -102,10 +102,7 @@ fn the_right_code_lets_it_in_and_a_wrong_one_says_so_and_can_be_typed_again() {
     its.request_join(mac, "MacBook");
     its.request_join(other, "ThinkPad");
     its.types("AAAAAA", mac);
-    let is_wrong = |answer| {
-        let refused = GatewayError::Pairing(PairError::Mismatch);
-        matches!(answer, Err(why) if format!("{why:?}") == format!("{refused:?}"))
-    };
+    let is_wrong = |answer| matches!(answer, Err(GatewayError::Pairing(PairError::Mismatch)));
     assert!(is_wrong(its.comes_in(other, &"BBBBBB".parse().unwrap())));
     assert_eq!(
         its.waiting(),

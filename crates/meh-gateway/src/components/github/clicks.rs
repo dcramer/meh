@@ -62,8 +62,9 @@ mod tests {
 
     #[test]
     fn a_click_counts_once_for_exactly_what_was_clicked_and_not_for_long() {
+        let [one, another] = [1, 2].map(DeviceId::made_at);
         let click = |worker, number, change| Click {
-            worker: DeviceId::made_at(worker),
+            worker,
             pr: PrId::new("acme/api", number).unwrap(),
             change,
         };
@@ -71,13 +72,13 @@ mod tests {
             seen: Some(commit.into()),
         };
         let mut clicks = Clicks::default();
-        let merge = click(1, 7, merges("a"));
+        let merge = click(one, 7, merges("a"));
         clicks.add(merge.clone(), 1_000);
         for other in [
-            click(2, 7, merges("a")),
-            click(1, 8, merges("a")),
-            click(1, 7, merges("b")),
-            click(1, 7, PrChange::Ready),
+            click(another, 7, merges("a")),
+            click(one, 8, merges("a")),
+            click(one, 7, merges("b")),
+            click(one, 7, PrChange::Ready),
         ] {
             assert!(!clicks.take(&other, 1_000), "{other:?}");
         }
@@ -88,9 +89,9 @@ mod tests {
         assert!(!clicks.take(&merge, 121_000), "it was too long ago");
 
         clicks.add(merge.clone(), 1_000);
-        clicks.went(DeviceId::made_at(1));
+        clicks.went(another);
         assert_eq!(clicks.0.len(), 1, "another device went");
-        clicks.went(merge.worker);
+        clicks.went(one);
         assert!(!clicks.take(&merge, 1_000), "its device went");
     }
 }

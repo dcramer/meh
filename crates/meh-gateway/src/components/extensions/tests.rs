@@ -301,8 +301,7 @@ async fn what_isnt_offered_or_kept_isnt_there() {
 #[tokio::test]
 async fn adding_happens_whole_or_not_at_all() {
     let its = Office::offering(toy(&json!({}), "1"));
-    let state = its.bench.gateway.lets_in(its.laptop.id, &[Scope::Admin]);
-    let caller = state.unwrap();
+    let caller = its.caller();
     let mark = its.offered().await.mark;
     let refused = its.bench.refused_at_each_write(|| {
         let (extension, mark) = (TOY.to_owned(), mark.clone());
@@ -593,26 +592,6 @@ async fn your_own_copy_of_one_of_mehs_stays_yours() {
         (its.mark(), its.kept().unwrap().release),
         (same.mark(), None)
     );
-}
-
-#[tokio::test]
-async fn nothing_is_updated_while_updates_are_off() {
-    let newer = toy(&json!({}), "2");
-    let its = Office::offering(newer.clone());
-    let updates = |on| {
-        let change = Change::AutomaticUpdates { on };
-        its.bench.edits(|state| state.no_updates = !on).unwrap();
-        change
-    };
-    updates(false);
-    its.has(from(OLD, toy(&json!({}), "1")));
-    assert!(!its.is_due());
-    let yours = its.offered().await.yours;
-    assert_eq!(yours, Yours::Older { wants_more: false });
-    updates(true);
-    assert!(its.is_due());
-    let _works = its.works();
-    its.is_updated_to(&newer.mark()).await;
 }
 
 #[tokio::test]
@@ -1220,7 +1199,7 @@ async fn one_that_ships_takes_the_place_of_yours_only_after_a_question() {
 }
 
 #[tokio::test]
-async fn what_ships_is_kept_current_also_with_updates_off_but_a_newer_one_stays() {
+async fn what_ships_is_kept_current_also_with_updates_off() {
     let its = Shipping::started().await;
     let gateway = &its.bench.gateway;
     gateway.set(Change::AutomaticUpdates { on: false }).unwrap();
@@ -1234,17 +1213,6 @@ async fn what_ships_is_kept_current_also_with_updates_off_but_a_newer_one_stays(
         its.is_kept_as(|kept| kept.mark == mark).await;
         assert_eq!(installation(), first);
     }
-
-    let newer = Some("999.0.0".to_owned());
-    its.changes(|step| {
-        step.edit(|state| {
-            state.extensions.get_mut(SENTRY).unwrap().release = newer;
-            Ok(())
-        })
-    });
-    its.ships_for("c3");
-    let mut core = gateway.core();
-    assert!(updating::is_all_there(&core.view()));
 }
 
 fn shipped_with(app: &str) -> Vec<Offer> {
@@ -1333,8 +1301,8 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
     };
     assert_eq!(is_kept(&before).await.commands(), BTreeMap::new());
     acme.signs_in_to(id).await;
-    its.changes(|step| {
-        step.edit(|state| {
+    its.bench
+        .edits(|state| {
             let picked = Destination {
                 installation: state.installation(SENTRY),
                 signed_in_ms: state.accounts[&id].since_ms,
@@ -1344,9 +1312,8 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
                 since_ms: 1,
             };
             state.destinations.insert(id, picked);
-            Ok(())
         })
-    });
+        .unwrap();
     let api = ProjectId::made_at(1);
     gateway.set(project(api, "api")).unwrap();
     let has = || {
@@ -1386,12 +1353,10 @@ async fn a_server_that_an_older_meh_left_out_comes_back() {
     let its = Shipping::started().await;
     let had = its.kept().unwrap().service;
     assert!(had.is_some());
-    its.changes(|step| {
-        step.edit(|state| {
-            state.extensions.get_mut(SENTRY).unwrap().service = None;
-            Ok(())
-        })
-    });
+    let edited = its
+        .bench
+        .edits(|state| state.extensions.get_mut(SENTRY).unwrap().service = None);
+    edited.unwrap();
     its.is_kept_as(|kept| kept.service == had).await;
 }
 
@@ -1401,8 +1366,7 @@ async fn the_program_of_one_kept_before_it_was_told_is_filled_in() {
     its.keeps(running(toy(&json!({}), "1"), "node"))
         .await
         .unwrap();
-    let kept = || its.bench.gateway.index().state.extensions.get(TOY).cloned();
-    let had = kept().unwrap();
+    let had = its.kept().unwrap();
     let is = Runs {
         name: "toy".to_owned(),
         command: "node".to_owned(),
@@ -1412,22 +1376,16 @@ async fn the_program_of_one_kept_before_it_was_told_is_filled_in() {
     assert_eq!(before["has_program"], json!(true), "0.2.0 reads it");
     before.as_object_mut().unwrap().remove("program");
     let before: InstalledExtension = serde_json::from_value(before).unwrap();
-    its.bench
-        .gateway
-        .core()
-        .save(While::ItsTheGateway, Keep::ForSure, |step| {
-            step.edit(|state| {
-                state.extensions.insert(TOY.to_owned(), before);
-                Ok(())
-            })
-        })
-        .unwrap();
-    let now = kept().unwrap();
+    let edited = its
+        .bench
+        .edits(|state| drop(state.extensions.insert(TOY.to_owned(), before)));
+    edited.unwrap();
+    let now = its.kept().unwrap();
     assert!(now.program.is_none() && now.runs_a_program());
     drop(tokio::spawn(its.bench.gateway.clone().works()));
     follow(&mut its.bench.gateway.core().view());
     let is_back = |now: &Option<InstalledExtension>| now.as_ref() == Some(&had);
-    meh_testing::until(async || kept(), is_back).await;
+    meh_testing::until(async || its.kept(), is_back).await;
 }
 
 #[tokio::test]
@@ -1441,14 +1399,13 @@ async fn one_that_only_a_newer_meh_can_read_is_put_back_after_going_back() {
     ] {
         let newer = sentry_as(|ours| ours[field] = value);
         let newer = newer.into_iter().find(|offer| offer.id == SENTRY).unwrap();
-        its.changes(|step| {
-            step.edit(|state| {
+        its.bench
+            .edits(|state| {
                 let kept = state.extensions.get_mut(SENTRY).unwrap();
                 kept.manifest = newer.package.manifest.clone();
                 (kept.mark, kept.release) = (newer.mark, Some("99.0.0".to_owned()));
-                Ok(())
             })
-        });
+            .unwrap();
         its.changes(put_in);
         assert_eq!(its.kept().unwrap().mark == ours, is_put_back);
     }

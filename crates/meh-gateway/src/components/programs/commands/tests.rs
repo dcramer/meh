@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{Gateway, Keep, While, bench::Bench, now_ms};
 use axum::{Json, Router, routing::get};
-use meh_daemon_common::agent_releases::release_policy::ReleasePolicy;
+use meh_daemon_common::agent_releases::{release_policy::ReleasePolicy, tests::Npm};
 use meh_link::api::settings::Change;
 use meh_proto::formatting::read_time;
 use serde_json::{Value, json};
@@ -287,41 +287,29 @@ async fn a_gateway_follows_what_you_use_until_a_notice_holds_it_back() {
     works.abort();
 }
 
+async fn with_npm(list: Value) -> Bench {
+    let npm = Npm::start().await;
+    npm.lists.lock().unwrap().insert("sentry".to_owned(), list);
+    Bench::with_npm(npm.url())
+}
+
 #[tokio::test]
 async fn one_from_npm_is_followed_there_by_the_same_rules() {
-    let (old, just_now) = (PUBLISHED, "2999-01-01T00:00:00Z");
-    let versions = Arc::new(Mutex::new(vec![("4.900.0", old), ("4.901.0", just_now)]));
-    let says = versions.clone();
-    let lists = async move || {
-        let all = says.lock().unwrap();
-        let each: BTreeMap<_, _> = all.iter().map(|(its, _)| (*its, json!({}))).collect();
-        let time: BTreeMap<_, _> = all.iter().copied().collect();
-        Json(json!({"name": "sentry", "versions": each, "time": time}))
-    };
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let at = format!("http://{}", listener.local_addr().unwrap());
-    let router = Router::new().route("/sentry", get(lists));
-    tokio::spawn(async move { axum::serve(listener, router).await });
-
-    let bench = Bench::with_npm(&at);
+    let bench = with_npm(json!({
+        "name": "sentry", "versions": {"4.900.0": {}, "4.901.0": {}},
+        "time": {"4.900.0": PUBLISHED, "4.901.0": "2999-01-01T00:00:00Z"},
+    }))
+    .await;
     let from_before = json!({"version": "4.950.0", "get": {}});
     let from_before: CommandUpdate = serde_json::from_value(from_before).unwrap();
-    bench.gateway.with(|core| {
-        let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            step.edit(|state| {
-                let all = &mut state.newer_commands;
-                all.insert("sentry".to_owned(), from_before);
-                Ok(())
-            })
-        });
-        saved.unwrap();
+    let saved = bench.edits(|state| {
+        let all = &mut state.newer_commands;
+        all.insert("sentry".to_owned(), from_before);
     });
+    saved.unwrap();
     bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
     let works = tokio::spawn(bench.gateway.clone().works());
-    let runs = |gateway: &Gateway| {
-        let its = gateway.index().state.newest_of("sentry", shipped("sentry"));
-        its.version().to_owned()
-    };
+    let runs = |gateway: &Gateway| runs(gateway, "sentry");
     let becomes = async |version: &str| {
         meh_testing::until(async || runs(&bench.gateway), |its| its == version).await
     };
@@ -454,15 +442,10 @@ async fn without_updates_the_first_one_and_one_for_a_notice_still_come_by_themse
 
 #[tokio::test]
 async fn one_that_waits_is_taken_once_updates_are_on() {
-    let list = json!({
+    let bench = with_npm(json!({
         "name": "sentry", "versions": {"4.900.0": {}}, "time": {"4.900.0": PUBLISHED},
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let at = format!("http://{}", listener.local_addr().unwrap());
-    let router = Router::new().route("/sentry", get(async move || Json(list.clone())));
-    tokio::spawn(async move { axum::serve(listener, router).await });
-
-    let bench = Bench::with_npm(&at);
+    }))
+    .await;
     without_updates(&bench, true);
     bench.is_signed_in_to("sentry", "dana", 1, now_ms() + HOUR);
     let works = tokio::spawn(bench.gateway.clone().works());
@@ -489,37 +472,22 @@ fn another_repository_or_a_newer_need_is_looked_for_at_once() {
 
 #[tokio::test]
 async fn nothing_past_a_notice_comes_back_with_its_account() {
-    let list = json!({
+    let bench = with_npm(json!({
         "name": "sentry", "versions": {"4.900.0": {}, "4.950.0": {}},
         "time": {"4.900.0": PUBLISHED, "4.950.0": PUBLISHED},
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let at = format!("http://{}", listener.local_addr().unwrap());
-    let router = Router::new().route("/sentry", get(async move || Json(list.clone())));
-    tokio::spawn(async move { axum::serve(listener, router).await });
-
-    let bench = Bench::with_npm(&at);
+    }))
+    .await;
     let finds = |version: &str| {
         let its = json!({"version": version, "get": {}});
         let its: CommandUpdate = serde_json::from_value(its).unwrap();
-        let saved = bench.gateway.with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                step.edit(|state| {
-                    state.no_updates = true;
-                    let kept_as = kept_for("sentry", &shipped("sentry")).unwrap();
-                    state.newer_commands.insert(kept_as, its);
-                    Ok(())
-                })
-            })
+        let saved = bench.edits(|state| {
+            state.no_updates = true;
+            let kept_as = kept_for("sentry", &shipped("sentry")).unwrap();
+            state.newer_commands.insert(kept_as, its);
         });
         saved.unwrap();
     };
-    let runs = || {
-        let its = bench.gateway.index().state;
-        its.newest_of("sentry", shipped("sentry"))
-            .version()
-            .to_owned()
-    };
+    let runs = || runs(&bench.gateway, "sentry");
     finds("4.950.0");
     holds_back(&bench.gateway, "sentry", Some("4.900.0"));
     assert!(bench.gateway.index().state.newer_commands.is_empty());

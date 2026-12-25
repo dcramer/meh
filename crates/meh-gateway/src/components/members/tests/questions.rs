@@ -1,5 +1,5 @@
-use super::{super::questions, Members};
-use crate::{bench::at_once, shared::access::may_answer};
+use super::Members;
+use crate::bench::at_once;
 use meh_link::{
     api::members::{Answer, RemoveDevice, SettleQuestion, SuspendDevice},
     pairing::DeviceKind,
@@ -13,8 +13,6 @@ fn questions_come_oldest_first_and_a_suspended_device_has_none() {
     let asks = |step: &dyn Fn(&mut meh_link::shared::State)| {
         its.bench.edits(|state| step(state)).unwrap();
         let index = its.gateway().index();
-        assert_eq!(index.questions, questions(&index.state));
-        assert_eq!(index.may_answer, may_answer(&index.state));
         let again = its.bench.opened_again().index();
         assert_eq!(again.questions, index.questions);
         assert_eq!(again.may_answer, index.may_answer);

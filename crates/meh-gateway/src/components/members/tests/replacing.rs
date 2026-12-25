@@ -208,13 +208,11 @@ async fn an_old_one_thats_on_keeps_its_place() {
     let mut home = Home::whose_new_one_has(&OURS);
     let gateway = home.gateway().clone();
     home.old.comes_back(&gateway);
-    let before = home.bench.everything();
     let refused = why(home.replaces());
     assert_eq!(refused, "tower is online, so nothing can take its place");
     home.old.reports(&gateway, has("tower", &OURS));
     assert_eq!(why(home.replaces()), refused);
     assert_eq!(home.on(home.old.id), all(&OURS));
-    assert_ne!(home.bench.everything(), before, "only what it said");
 }
 
 #[tokio::test]

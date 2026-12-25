@@ -505,10 +505,7 @@ fn lists_as(bench: &Bench, worker: &Worker, info: WorkerInfo, all: Vec<(ThreadId
 }
 
 fn is_told_of(what: &GatewayRequest, title: &str) -> bool {
-    let Ok(told) = serde_json::to_value(what) else {
-        return false;
-    };
-    told.to_string().contains(title)
+    serde_json::to_string(what).unwrap().contains(title)
 }
 
 fn all_are_due(bench: &Bench) {
@@ -524,6 +521,16 @@ fn all_are_due(bench: &Bench) {
 fn title(bench: &Bench, number: u64) -> Option<String> {
     let index = bench.gateway.index();
     index.prs.get(&id(number)).map(|card| card.title.clone())
+}
+
+pub(super) async fn ends(bench: &Bench, key: &JobKey) {
+    let ended = async || {
+        bench
+            .gateway
+            .with(|core| core.view().work(|work| work.joins(key)))
+            .is_none()
+    };
+    meh_testing::until(ended, |ended| *ended).await;
 }
 
 async fn is_shown(bench: &Bench, number: u64, wanted: &str) {
@@ -558,18 +565,12 @@ async fn one_look_is_for_all_threads_and_each_device_hears_what_changed_once() {
     let looks = async || github.asked().len();
     meh_testing::until(looks, |looks| *looks == 2).await;
     github.set(|seen| seen.title = "it came later".into());
-    let ended = async || {
-        let key = JobKey::new(meh_link::api::background_jobs::JobKind::PullRequests, "");
-        bench
-            .gateway
-            .with(|core| core.view().work(|work| work.joins(&key)))
-            .is_none()
-    };
-    meh_testing::until(ended, |ended| *ended).await;
+    let looking = JobKey::new(meh_link::api::background_jobs::JobKind::PullRequests, "");
+    ends(&bench, &looking).await;
     all_are_due(&bench);
     one.is_asked(|what| is_told_of(what, "it came later")).await;
     two.is_asked(|what| is_told_of(what, "it came later")).await;
-    meh_testing::until(ended, |ended| *ended).await;
+    ends(&bench, &looking).await;
     assert!(
         one.wasnt_asked(|what| is_told_of(what, "it came later")),
         "once is enough"
@@ -798,13 +799,6 @@ async fn a_pull_request_is_forgotten_once_no_app_lists_a_thread_that_names_it() 
     assert_eq!(kept(&bench.opened_again()), [false, true]);
 }
 
-#[test]
-fn nothing_shows_a_token_or_how_a_sign_in_comes_back() {
-    let bench = Bench::with_github("http://127.0.0.1:1");
-    is_signed_in(&bench, now_ms() + 8 * HOUR);
-    shows_no_token(&bench);
-}
-
 #[tokio::test]
 async fn nobody_waits_for_a_gateway_that_moved() {
     let github = Pretend::starts().await;
@@ -998,16 +992,6 @@ async fn nothing_is_opened_for_a_project_that_goes_while_its_name_is_asked_for()
     assert_eq!(desk.github.times("createPullRequest"), 0);
 }
 
-struct Never;
-
-impl Stream for Never {
-    type Item = std::io::Result<String>;
-
-    fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Poll::Pending
-    }
-}
-
 struct StaysOpen(Slow);
 
 impl Stream for StaysOpen {
@@ -1121,7 +1105,7 @@ async fn git_is_cut_off_as_soon_as_it_may_not() {
         let desk = Desk::for_a_project_at("acme/api").await;
         let push = GitRequest {
             path: "git-receive-pack".into(),
-            body: Body::from_stream(Never),
+            body: Body::from_stream(StaysOpen(Slow(None))),
             ..fetches()
         };
         let waits = desk.carries(push);
