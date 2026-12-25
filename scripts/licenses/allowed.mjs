@@ -15,6 +15,7 @@ export const ALLOWED = [
   'MIT-0',
   'NCSA',
   'OFL-1.1',
+  'SCOWL',
   'Unicode-3.0',
   'Unlicense',
   'Zlib',

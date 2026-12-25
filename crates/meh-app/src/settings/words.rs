@@ -14,7 +14,7 @@ use meh_link::{
 };
 
 const NAME: &str = "Names and words";
-const FIELD: &str = "A name or word it gets wrong";
+const FIELD: &str = "A name or word you use";
 
 #[derive(Default)]
 pub struct Adds {
@@ -50,7 +50,7 @@ impl Shell {
         let head = Head::new(NAME)
             .below(At::Words, &cx.weak_entity(), cx)
             .about(ui::quiet(
-                "Say what speech to text writes instead of each, and all your devices correct it.",
+                "Speech to text writes these when it hears something like them, on all your devices.",
                 cx,
             ))
             .render();
