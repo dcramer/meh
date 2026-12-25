@@ -564,7 +564,7 @@ impl Shell {
             .lit(selected.then_some(look.pick), look.hover)
             .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
-            .child(self.spots.record(id.into()))
+            .child(self.spots.record(id.clone().into()))
             .children(bent_line(&row, &look))
             .child(
                 div().flex_1().min_w_0().child(
@@ -611,6 +611,15 @@ impl Shell {
                     },
                 ))
             })
+            .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
+                let pressed = &event.keystroke;
+                if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {
+                    cx.stop_propagation();
+                    let at = shell.spots.menu(id.clone());
+                    shell.show_thread_menu(thread, at, window, cx);
+                    shell.menu_is_of(thread);
+                }
+            }))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.go(At::Thread(thread), window, cx);
             }))
