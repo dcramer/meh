@@ -114,6 +114,7 @@ pub struct Translator {
     helpers: HashMap<String, String>,
     jobs: Vec<Job>,
     workflows: BTreeMap<String, Progress>,
+    workflow_commands: HashSet<String>,
     has_asked: bool,
     just_ended: bool,
     watches: bool,
@@ -175,6 +176,7 @@ impl Translator {
             background: vec![],
             helpers: HashMap::new(),
             workflows: BTreeMap::new(),
+            workflow_commands: HashSet::new(),
             jobs: vec![],
             has_asked: false,
             just_ended: false,
@@ -369,7 +371,7 @@ impl Translator {
             Some("system") if message["subtype"] == "background_tasks_changed" => {
                 self.background(&message["tasks"])
             }
-            Some("system") if message["subtype"] == "task_started" => self.helper_began(message),
+            Some("system") if message["subtype"] == "task_started" => self.task_started(message),
             Some("system") if message["subtype"] == "task_progress" => {
                 self.update_workflow(message);
                 vec![]
@@ -377,6 +379,7 @@ impl Translator {
             Some("system") if message["subtype"] == "task_notification" => {
                 let task = message["task_id"].as_str().unwrap_or_default();
                 self.helpers.remove(task);
+                self.workflow_commands.remove(task);
                 vec![]
             }
             Some("system") if message["subtype"] == "api_retry" => {
@@ -544,6 +547,29 @@ impl Translator {
         }
     }
 
+    fn task_started(&mut self, message: &Value) -> Vec<Output> {
+        let is_command = message["task_type"] == "local_bash";
+        let has_parent = message["parent_task_id"].is_string();
+        if is_command && message["owned_by_subagent"] == true && !has_parent {
+            return self.workflow_command_started(message);
+        }
+        self.helper_began(message)
+    }
+
+    fn workflow_command_started(&mut self, message: &Value) -> Vec<Output> {
+        let Some(id) = message["task_id"].as_str() else {
+            return vec![];
+        };
+        self.workflow_commands.insert(id.to_owned());
+        let listed = self.background.len();
+        self.background.retain(|task| task.id != id);
+        if self.background.len() == listed {
+            return vec![];
+        }
+        let tasks = self.background.clone();
+        vec![Output::Event(EventKind::Background { tasks })]
+    }
+
     fn helper_began(&mut self, message: &Value) -> Vec<Output> {
         let is_agent = message["task_type"] == "local_agent";
         let task = message["task_id"].as_str().filter(|_| is_agent);
@@ -601,6 +627,9 @@ impl Translator {
             .filter(|task| !is_watcher(task))
             .filter_map(|task| {
                 let id = task["task_id"].as_str()?;
+                if self.workflow_commands.contains(id) {
+                    return None;
+                }
                 Some(BackgroundTask {
                     id: id.to_owned(),
                     subject: gist::line(task["description"].as_str().unwrap_or_default())
@@ -1544,6 +1573,39 @@ mod tests {
             events(claude.message(&changed(json!([watcher])), NOW)),
             [EventKind::Background { tasks: vec![] }]
         );
+    }
+
+    #[test]
+    fn a_command_of_a_workflows_agent_isnt_listed_beside_the_workflow() {
+        let mut claude = Translator::new("/work");
+        let command =
+            |id: &str| json!({"task_id": id, "task_type": "local_bash", "description": "make"});
+        let workflow =
+            json!({"task_id": "w1", "task_type": "local_workflow", "description": "Fix"});
+        let lists = |tasks: Value| json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks});
+        let begins = |id: &str, more: Value| {
+            let mut began = json!({"type": "system", "subtype": "task_started", "task_id": id,
+                "tool_use_id": "t", "task_type": "local_bash", "is_backgrounded": true});
+            let more = more.as_object().unwrap().clone();
+            began.as_object_mut().unwrap().extend(more);
+            began
+        };
+        let listed = |claude: &Translator| {
+            let ids = claude.background.iter().map(|task| task.id.clone());
+            ids.collect::<Vec<_>>()
+        };
+        let all = lists(json!([command("main"), workflow, command("agents")]));
+        claude.message(&all, NOW);
+        claude.message(&begins("main", json!({})), NOW);
+        assert_eq!(listed(&claude), ["main", "w1", "agents"]);
+        let owned = begins("agents", json!({"owned_by_subagent": true}));
+        assert_eq!(claude.message(&owned, NOW).len(), 1);
+        assert_eq!(listed(&claude), ["main", "w1"]);
+        assert_eq!(claude.message(&all, NOW), [], "it's still left out");
+
+        let known = json!({"owned_by_subagent": true, "parent_task_id": "h1"});
+        claude.message(&begins("main", known), NOW);
+        assert_eq!(listed(&claude), ["main", "w1"], "a subagent's stays");
     }
 
     #[test]
