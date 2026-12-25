@@ -86,7 +86,6 @@ async fn an_agents_update_waits_for_its_turns_but_not_for_one_that_is_only_open(
     };
     assert_eq!(now(), (false, false));
 
-    simulation.runtime.is_led(true);
     let thread = simulation.thread(LOCAL_DEVICE, "Fix race", None).await;
     assert_eq!(now(), (true, true));
 

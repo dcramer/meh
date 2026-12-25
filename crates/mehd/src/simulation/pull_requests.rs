@@ -91,7 +91,7 @@ impl Watched {
         let mut simulation = Simulation::not_started(1);
         simulation.fixes_itself = is_on;
         simulation.github = FakeGitHub::has(sample_open_pr());
-        simulation.start(&simulation.folder.clone(), true);
+        simulation.start(true);
         let thread = simulation.thread(LOCAL_DEVICE, "One", None).await;
         simulation.ends(LOCAL_DEVICE, thread, "One").await;
         let its = Self {
@@ -100,11 +100,7 @@ impl Watched {
             first_checkpoint: 0,
         };
         its.hears(&sample_open_pr()).await;
-        let first_checkpoint = its.simulation.checkpoints.lock().unwrap().len() - 1;
-        Self {
-            first_checkpoint,
-            ..its
-        }
+        its.begins_here()
     }
 
     async fn hears(&self, pr: &PrDetail) {
@@ -440,11 +436,7 @@ async fn failed_checks_never_start_a_stopped_thread_wherever_mehd_stops() {
     let worker = its.simulation.devices[LOCAL_DEVICE].worker();
     worker.stop_turn(its.thread).await.unwrap();
     its.simulation.until_idle(LOCAL_DEVICE, its.thread).await;
-    let from = its.simulation.checkpoints.lock().unwrap().len() - 1;
-    let its = Watched {
-        first_checkpoint: from,
-        ..its
-    };
+    let its = its.begins_here();
     let last = failed(approved(sample_open_pr()));
     its.hears(&last).await;
     its.at_every_checkpoint(async |its| {

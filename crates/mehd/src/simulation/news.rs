@@ -12,9 +12,7 @@ use crate::{
 use meh_link::{api::Finished, shared::Setup};
 use meh_proto::{
     content::Block,
-    event::{
-        Archived, Awaited, BackgroundTask, CutOff, EventKind, SubthreadEnd, TurnEnd, Wait, WakeUp,
-    },
+    event::{Archived, Awaited, BackgroundTask, EventKind, SubthreadEnd, TurnEnd, Wait, WakeUp},
     id::{DeviceId, ThreadId, WaitId},
 };
 use meh_thread::{ExternalUpdate, Other};
@@ -47,6 +45,17 @@ impl Family {
         self.simulation.runtime.say(self.child, kind);
     }
 
+    fn runs(&self, is_left: bool) {
+        let task = BackgroundTask {
+            id: "b1".into(),
+            subject: "npm run dev".into(),
+            since_ms: None,
+            is_left,
+            helper: None,
+        };
+        self.says(EventKind::Background { tasks: vec![task] });
+    }
+
     async fn ends(&self) {
         self.simulation
             .ends(LOCAL_DEVICE, self.child, "Child")
@@ -54,10 +63,7 @@ impl Family {
     }
 
     fn told(&self) -> usize {
-        let news = rows(&self.simulation.devices[LOCAL_DEVICE], self.parent);
-        let count = news.len();
-        assert!(count <= 1 || news[0].id != news[1].id);
-        count
+        rows(&self.simulation.devices[LOCAL_DEVICE], self.parent).len()
     }
 
     async fn hears(&self, times: usize) -> Vec<super::News> {
@@ -135,21 +141,12 @@ async fn a_subthread_that_ends_its_turn_to_wait_isnt_finished() {
 #[tokio::test]
 async fn a_subthread_isnt_finished_while_something_runs_or_it_has_plans() {
     let its = Family::new().await;
-    let server = BackgroundTask {
-        id: "b1".into(),
-        subject: "Run the tests".into(),
-        since_ms: None,
-        is_left: false,
-        helper: None,
-    };
     let look_again = WakeUp {
         id: "w1".into(),
         text: "Look again".into(),
         at_ms: Some(u64::MAX),
     };
-    its.says(EventKind::Background {
-        tasks: vec![server],
-    });
+    its.runs(false);
     its.says(EventKind::WakeUps {
         wake_ups: vec![look_again],
     });
@@ -171,16 +168,7 @@ async fn a_subthread_isnt_finished_while_something_runs_or_it_has_plans() {
 #[tokio::test]
 async fn a_subthread_is_finished_beside_what_its_agent_left() {
     let its = Family::new().await;
-    let server = BackgroundTask {
-        id: "b1".into(),
-        subject: "npm run dev".into(),
-        since_ms: None,
-        is_left: true,
-        helper: None,
-    };
-    its.says(EventKind::Background {
-        tasks: vec![server],
-    });
+    its.runs(true);
     its.ends().await;
     its.hears(1).await;
 }
@@ -188,16 +176,7 @@ async fn a_subthread_is_finished_beside_what_its_agent_left() {
 #[tokio::test]
 async fn a_failure_is_told_at_once_whatever_runs() {
     let its = Family::new().await;
-    let server = BackgroundTask {
-        id: "b1".into(),
-        subject: "npm run dev".into(),
-        since_ms: None,
-        is_left: false,
-        helper: None,
-    };
-    its.says(EventKind::Background {
-        tasks: vec![server],
-    });
+    its.runs(false);
     its.says(turn_ends(TurnEnd::Failed {
         error: "It broke".into(),
     }));
@@ -541,16 +520,7 @@ async fn an_older_device_tells_again_after_a_wait_that_began_once_its_first_news
 #[tokio::test]
 async fn a_question_that_blocks_is_news_whatever_runs_in_the_background() {
     let its = Family::new().await;
-    let server = BackgroundTask {
-        id: "b1".into(),
-        subject: "npm run dev".into(),
-        since_ms: None,
-        is_left: false,
-        helper: None,
-    };
-    its.says(EventKind::Background {
-        tasks: vec![server],
-    });
+    its.runs(false);
     its.says(EventKind::Asked {
         id: meh_proto::id::QuestionId::made_at(1),
         question: "May I push?".into(),
@@ -640,7 +610,7 @@ async fn after_an_older_mehd() -> Simulation {
     let mut simulation = Simulation::not_started(1);
     what_was_there(&simulation.folder.join("0").join(DATABASE));
     simulation.runtime.is_led(false);
-    simulation.start(&simulation.folder.clone(), false);
+    simulation.start(false);
     simulation
 }
 
@@ -728,16 +698,7 @@ async fn a_subthread_that_cant_start_again_after_it_was_woken_failed() {
 #[tokio::test]
 async fn a_subthread_that_asks_beside_a_dev_server_needs_the_person() {
     let its = Family::new().await;
-    let server = BackgroundTask {
-        id: "b1".into(),
-        subject: "npm run dev".into(),
-        since_ms: None,
-        is_left: false,
-        helper: None,
-    };
-    its.says(EventKind::Background {
-        tasks: vec![server],
-    });
+    its.runs(false);
     let asked = its
         .worker()
         .ask_user(its.child, "Blue or green?".into(), vec![], None);

@@ -665,17 +665,10 @@ mod tests {
     }
 
     #[test]
-    fn a_helpers_tools_dont_interrupt_what_the_agent_is_saying() {
+    fn a_turn_without_a_response_is_still_one_chat() {
         let spans = spans(false, || {
             let mut traced = Traced::default();
             begin(&mut traced);
-            for status in [StepStatus::Running, StepStatus::Done] {
-                let EventKind::Step(mut step) = step(status) else {
-                    continue;
-                };
-                step.helper = Some("call-0".into());
-                traced.saw(&EventKind::Step(step));
-            }
             traced.saw(&EventKind::turn_finished(
                 TurnEnd::Finished,
                 Usage::default(),

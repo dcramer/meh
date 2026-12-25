@@ -456,7 +456,7 @@ async fn carry_letters(from: LocalDevice, to: Vec<LocalDevice>) {
 impl Simulation {
     fn new(devices: usize) -> Self {
         let mut simulation = Self::not_started(devices);
-        simulation.start(&simulation.folder.clone(), true);
+        simulation.start(true);
         simulation
     }
 
@@ -501,13 +501,14 @@ impl Simulation {
             checkpoints: Arc::default(),
             running: JoinSet::new(),
         };
-        simulation.start(&checkpoint.folder, false);
+        simulation.start(false);
         simulation
     }
 
-    fn start(&mut self, folder: &Path, is_copied: bool) {
-        let count = std::fs::read_dir(folder).unwrap().count();
-        let homes: Vec<_> = (0..count).map(|at| folder.join(at.to_string())).collect();
+    fn start(&mut self, is_copied: bool) {
+        let count = std::fs::read_dir(&self.folder).unwrap().count();
+        let homes = (0..count).map(|at| self.folder.join(at.to_string()));
+        let homes: Vec<_> = homes.collect();
         let databases: Vec<_> = homes.iter().map(|home| home.join(DATABASE)).collect();
         for (at, home) in homes.into_iter().enumerate() {
             let mut store = Store::open(&databases[at]).unwrap();
@@ -556,7 +557,7 @@ impl Simulation {
     async fn restart(&mut self) {
         self.running.shutdown().await;
         self.devices.clear();
-        self.start(&self.folder.clone(), false);
+        self.start(false);
     }
 
     async fn thread(&self, on: usize, title: &str, parent: Option<ThreadId>) -> ThreadId {

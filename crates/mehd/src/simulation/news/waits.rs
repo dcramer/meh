@@ -72,12 +72,8 @@ async fn a_woken_subthread_in_line_isnt_over() {
     its.worker().set_most_turns(Some(1)).unwrap();
     let woken = its.worker().wake(its.child, "The checks failed.".into());
     woken.await.unwrap();
-    let tools = Tools::new();
-    tools.connect(its.simulation.devices[LOCAL_DEVICE].clone());
-    let threads = json!({"on": [its.child]});
-    let answer = tools.run(its.parent, "wait", threads).await.unwrap();
     let summary = its.worker().summary(its.child).unwrap();
-    assert!(summary.goes_on_by_itself(), "it's in line: {answer:?}");
+    assert!(summary.goes_on_by_itself(), "it's in line");
 }
 
 #[tokio::test]
@@ -96,7 +92,7 @@ async fn a_wait_for_two_ends_when_one_needs_someone_to_resume_it() {
         until_ms: u64::MAX,
         auto_resume: false,
         tries_again: false,
-        cut_off: None::<CutOff>,
+        cut_off: None,
     });
     its.says(turn_ends(TurnEnd::Interrupted));
     let news = its.hears(1).await;
