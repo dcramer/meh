@@ -1,8 +1,18 @@
+#[cfg(target_os = "macos")]
+#[path = "../../src/web/accessibility.rs"]
+mod accessibility;
+#[cfg(target_os = "macos")]
+#[path = "../../src/web/around.rs"]
+#[expect(dead_code, reason = "the app has the rest")]
+mod around;
 #[path = "../../src/web/crashes.rs"]
 mod crashes;
 #[path = "../../src/fence.rs"]
 #[expect(dead_code, unused_imports, reason = "the app has the rest")]
 mod fence;
+#[cfg(target_os = "macos")]
+#[path = "../../src/web/holder.rs"]
+mod holder;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 mod window;
@@ -24,20 +34,33 @@ use wry::{WebView, http::Response};
 
 const NAMED_HOSTS: &str = "a_page_only_gets_to_a_host_its_connector_named";
 const CRASHES: &str = "a_page_that_crashed_says_so_and_loads_again";
+#[cfg(target_os = "macos")]
+const READ: &str = "a_screen_reader_finds_the_page";
+const TESTS: &[&str] = &[
+    NAMED_HOSTS,
+    CRASHES,
+    #[cfg(target_os = "macos")]
+    READ,
+];
 
 pub fn runs() {
     let asked: Vec<_> = std::env::args().skip(1).collect();
     let has = |what: &str| asked.iter().any(|one| one == what);
     if has("--list") {
         if !has("--ignored") {
-            println!("{NAMED_HOSTS}: test\n{CRASHES}: test");
+            TESTS.iter().for_each(|name| println!("{name}: test"));
         }
     } else if std::env::var_os(INTERNET).is_some() {
         a_page_only_gets_to_a_host_its_connector_named();
     } else if std::env::var_os(CRASHING).is_some() {
         a_page_that_crashed_says_so_and_loads_again();
     } else {
-        let is_wanted = |name| !(has(NAMED_HOSTS) || has(CRASHES)) || has(name);
+        let is_chosen = TESTS.iter().any(|name| has(name));
+        let is_wanted = |name| !is_chosen || has(name);
+        #[cfg(target_os = "macos")]
+        if is_wanted(READ) {
+            a_screen_reader_finds_the_page();
+        }
         if is_wanted(NAMED_HOSTS) {
             again_with_a_pretend_internet();
         }
@@ -268,6 +291,20 @@ fn a_page_that_crashed_says_so_and_loads_again() {
     hears(&["ready", "crashed"]);
     view.load_url(ADDRESS).unwrap();
     hears(&["ready", "crashed", "ready"]);
+}
+
+#[cfg(target_os = "macos")]
+fn a_screen_reader_finds_the_page() {
+    let shown = never_shown();
+    let reader = window::ScreenReader::on(&shown);
+    let mut context = None;
+    let builder = finishes(fence::inside(&mut context)).builder;
+    let view = builder.with_html("<button>Send</button>");
+    let view = view.build_as_child(&shown).unwrap();
+    waits_for("the page's accessible content", || {
+        window::accessible_content(&view)
+    });
+    window::a_screen_reader_finds_the_page(&view, &shown, &reader);
 }
 
 fn a_page_only_gets_to_a_host_its_connector_named() {

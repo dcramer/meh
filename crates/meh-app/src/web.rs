@@ -10,11 +10,17 @@ use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
 };
 
+#[cfg(target_os = "macos")]
+#[path = "web/accessibility.rs"]
+mod accessibility;
 #[cfg(any(target_os = "macos", test))]
 #[path = "web/around.rs"]
 mod around;
 #[path = "web/crashes.rs"]
 mod crashes;
+#[cfg(target_os = "macos")]
+#[path = "web/holder.rs"]
+mod holder;
 #[cfg_attr(target_os = "linux", path = "web/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "web/mac.rs")]
 #[cfg_attr(windows, path = "web/windows.rs")]
