@@ -14,7 +14,7 @@ use crate::{
     host_environment,
     install::{self, Installer},
     internet::Internet,
-    link, load, log_error,
+    link, log_error,
     mdns_advertiser::MdnsAdvertiser,
     now_ms,
     outpost::{Outpost, landlord::Outposts, models::Retries},
@@ -23,6 +23,7 @@ use crate::{
     runner::{client::Runners, everywhere::Everywhere},
     search_path,
     store::Store,
+    system_load,
     tools::Tools,
     update::{
         Updater, pass_on_each,
@@ -391,7 +392,7 @@ impl Daemon {
         );
         let its = outpost.clone();
         keep("measuring how busy this device is", move || {
-            load::measure(its.clone())
+            system_load::measure(its.clone())
         });
         let its = outpost.clone();
         keep("looking for what threads left running", move || {

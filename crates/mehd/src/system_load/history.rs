@@ -2,13 +2,13 @@ use crate::processes::Uses;
 use meh_link::load::{Load, Moment, day_until, moment_of};
 
 #[derive(Default)]
-pub struct Day {
+pub struct LoadHistory {
     moments: Vec<Moment>,
     cpu: Vec<u8>,
     threads_cpu: Vec<u8>,
 }
 
-impl Day {
+impl LoadHistory {
     pub fn moments(&self) -> &[Moment] {
         &self.moments
     }
@@ -40,7 +40,7 @@ impl Day {
         }
     }
 
-    pub fn is_handed_over_until(&mut self, at_ms: u64) {
+    pub fn prune_before(&mut self, at_ms: u64) {
         self.moments.retain(|it| it.at_ms >= at_ms);
     }
 }
@@ -80,10 +80,10 @@ mod tests {
 
     #[test]
     fn a_moment_has_the_average_cpu_and_the_most_memory() {
-        let mut day = Day::default();
-        day.add(NOON, &load(10, 40), &uses(5, None));
-        day.add(NOON + MINUTE, &load(90, 80), &uses(60, Some(70)));
-        day.add(NOON + 14 * MINUTE, &load(20, 50), &uses(50, Some(10)));
+        let mut history = LoadHistory::default();
+        history.add(NOON, &load(10, 40), &uses(5, None));
+        history.add(NOON + MINUTE, &load(90, 80), &uses(60, Some(70)));
+        history.add(NOON + 14 * MINUTE, &load(20, 50), &uses(50, Some(10)));
         let only = Moment {
             at_ms: NOON,
             cpu_percent: 40,
@@ -91,9 +91,9 @@ mod tests {
             memory_bytes: 80,
             threads_bytes: 60,
         };
-        assert_eq!(day.moments(), [only]);
-        day.add(NOON + 15 * MINUTE, &load(7, 30), &uses(90, None));
-        let next = day.moments()[1];
+        assert_eq!(history.moments(), [only]);
+        history.add(NOON + 15 * MINUTE, &load(7, 30), &uses(90, None));
+        let next = history.moments()[1];
         assert_eq!((next.cpu_percent, next.memory_bytes), (7, 30));
         assert_eq!(next.threads_cpu_percent, None, "it wasn't measured");
         assert_eq!(next.threads_bytes, 30, "threads can't use more than all");
@@ -101,28 +101,28 @@ mod tests {
 
     #[test]
     fn only_the_last_24_hours_are_kept() {
-        let mut day = Day::default();
+        let mut history = LoadHistory::default();
         for at in 0..200 {
-            day.add(NOON + at * MOMENT_MS, &load(1, 1), &Uses::default());
+            history.add(NOON + at * MOMENT_MS, &load(1, 1), &Uses::default());
         }
-        assert_eq!(day.moments().len(), MOMENTS);
-        let (first, last) = (day.moments()[0], day.moments()[MOMENTS - 1]);
+        assert_eq!(history.moments().len(), MOMENTS);
+        let (first, last) = (history.moments()[0], history.moments()[MOMENTS - 1]);
         assert_eq!(last.at_ms - first.at_ms, 24 * 60 * MINUTE - MOMENT_MS);
-        day.add(NOON, &load(1, 1), &Uses::default());
-        assert_eq!(day.moments().len(), 1, "the clock went back");
+        history.add(NOON, &load(1, 1), &Uses::default());
+        assert_eq!(history.moments().len(), 1, "the clock went back");
     }
 
     #[test]
     fn whats_handed_over_goes_but_the_last_one_goes_on() {
-        let mut day = Day::default();
+        let mut history = LoadHistory::default();
         for at in 0..3 {
-            day.add(NOON + at * MOMENT_MS, &load(10, 40), &Uses::default());
+            history.add(NOON + at * MOMENT_MS, &load(10, 40), &Uses::default());
         }
         let last = NOON + 2 * MOMENT_MS;
-        day.is_handed_over_until(last);
-        day.add(last + MINUTE, &load(30, 20), &Uses::default());
-        let [only] = day.moments() else {
-            panic!("{:?}", day.moments())
+        history.prune_before(last);
+        history.add(last + MINUTE, &load(30, 20), &Uses::default());
+        let [only] = history.moments() else {
+            panic!("{:?}", history.moments())
         };
         assert_eq!(
             (only.at_ms, only.cpu_percent, only.memory_bytes),

@@ -1,6 +1,6 @@
-mod day;
+mod history;
 
-pub use day::Day;
+pub use history::LoadHistory;
 
 use crate::{host_environment::is_wsl, log_error, now_ms, outpost::Outpost};
 use meh_link::{
@@ -14,25 +14,26 @@ use std::{
 };
 use sysinfo::System;
 
-const EVERY: Duration = Duration::from_secs(15);
-const A_MINUTE: usize = 4;
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
+const SAMPLES_PER_MINUTE: usize = 4;
 const WINDOWS_DRIVE: &str = "/mnt/c";
 
 pub async fn measure(outpost: Outpost) {
     let folder = outpost.home().0.clone();
-    let Some(mut meter) = log_error("couldn't measure how busy it is", Meter::new(folder)) else {
+    let Some(mut sampler) = log_error("couldn't measure how busy it is", Sampler::new(folder))
+    else {
         return;
     };
-    let mut readings = (0..A_MINUTE).cycle();
+    let mut readings = (0..SAMPLES_PER_MINUTE).cycle();
     loop {
-        tokio::time::sleep(meter.wait()).await;
+        tokio::time::sleep(sampler.wait()).await;
         let is_a_minute_on = readings.next() == Some(0);
         let measured = meh_telemetry::blocking(move || {
-            let load = meter.read();
-            (meter, load)
+            let load = sampler.read();
+            (sampler, load)
         });
         let (back, load) = measured.await.expect("measuring doesn't panic");
-        meter = back;
+        sampler = back;
         let uses = match is_a_minute_on {
             true => outpost.runtime().uses().await.ok(),
             false => None,
@@ -49,48 +50,48 @@ pub async fn measure(outpost: Outpost) {
     }
 }
 
-struct Meter {
+struct Sampler {
     system: System,
     folder: PathBuf,
-    busy: VecDeque<f32>,
+    cpu_samples: VecDeque<f32>,
 }
 
-impl Meter {
+impl Sampler {
     fn new(folder: PathBuf) -> Result<Self, sysinfo::Error> {
         let mut system = System::new()?;
         system.refresh_cpu_usage();
         Ok(Self {
             system,
             folder,
-            busy: VecDeque::new(),
+            cpu_samples: VecDeque::new(),
         })
     }
 
     fn wait(&self) -> Duration {
-        match self.busy.is_empty() {
+        match self.cpu_samples.is_empty() {
             true => sysinfo::MINIMUM_CPU_UPDATE_INTERVAL,
-            false => EVERY,
+            false => SAMPLE_INTERVAL,
         }
     }
 
     fn read(&mut self) -> Load {
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
-        self.busy.push_back(self.system.global_cpu_usage());
-        if self.busy.len() > A_MINUTE {
-            self.busy.pop_front();
+        self.cpu_samples.push_back(self.system.global_cpu_usage());
+        if self.cpu_samples.len() > SAMPLES_PER_MINUTE {
+            self.cpu_samples.pop_front();
         }
-        let busy = self.busy.iter().sum::<f32>() / self.busy.len() as f32;
+        let cpu = self.cpu_samples.iter().sum::<f32>() / self.cpu_samples.len() as f32;
         let average = System::load_average().map_or(0., |average| average.five);
         Load {
             cores: self.system.cpus().len() as u32,
-            cpu_percent: busy.round().clamp(0., 100.) as u8,
+            cpu_percent: cpu.round().clamp(0., 100.) as u8,
             average: (average * 10.).round() / 10.,
             memory: Room {
-                left_bytes: rounded(self.system.available_memory()),
+                left_bytes: round_bytes(self.system.available_memory()),
                 all_bytes: self.system.total_memory(),
             },
-            disk: disk(&self.folder),
+            disk: disk_usage(&self.folder),
             most_turns: 0,
         }
     }
@@ -98,30 +99,32 @@ impl Meter {
 
 pub fn is_disk_low(folder: &Path) -> bool {
     let load = Load {
-        disk: disk(folder),
+        disk: disk_usage(folder),
         ..Load::default()
     };
     load.short_of().contains(&Short::Disk)
 }
 
-fn disk(folder: &Path) -> Room {
-    let own = room(folder).unwrap_or_default();
-    let windows = is_wsl().then(|| room(Path::new(WINDOWS_DRIVE))).flatten();
+fn disk_usage(folder: &Path) -> Room {
+    let own = filesystem_space(folder).unwrap_or_default();
+    let windows = is_wsl()
+        .then(|| filesystem_space(Path::new(WINDOWS_DRIVE)))
+        .flatten();
     match windows {
         Some(windows) if windows.left_bytes < own.left_bytes => windows,
         _ => own,
     }
 }
 
-fn room(folder: &Path) -> Option<Room> {
+fn filesystem_space(folder: &Path) -> Option<Room> {
     let disk = rustix::fs::statvfs(folder).ok()?;
     Some(Room {
-        left_bytes: rounded(disk.f_bavail.saturating_mul(disk.f_frsize)),
+        left_bytes: round_bytes(disk.f_bavail.saturating_mul(disk.f_frsize)),
         all_bytes: disk.f_blocks.saturating_mul(disk.f_frsize),
     })
 }
 
-fn rounded(bytes: u64) -> u64 {
+fn round_bytes(bytes: u64) -> u64 {
     const STEP: u64 = 50_000_000;
     bytes / STEP * STEP
 }
@@ -132,29 +135,33 @@ mod tests {
 
     #[test]
     fn this_computer_can_be_measured() {
-        let mut meter = Meter::new(std::env::temp_dir()).unwrap();
-        let load = meter.read();
+        let mut sampler = Sampler::new(std::env::temp_dir()).unwrap();
+        let load = sampler.read();
         assert!(load.cores >= 1, "{load:?}");
         for room in [load.memory, load.disk] {
             assert!(room.all_bytes > 0, "{load:?}");
             assert!(room.left_bytes <= room.all_bytes, "{load:?}");
         }
-        assert_eq!(meter.wait(), EVERY, "only the first time is quick");
+        assert_eq!(
+            sampler.wait(),
+            SAMPLE_INTERVAL,
+            "only the first time is quick"
+        );
     }
 
     #[test]
     fn cpu_use_is_that_of_the_last_minute() {
-        let mut meter = Meter::new(std::env::temp_dir()).unwrap();
-        meter.busy = VecDeque::from([400.; A_MINUTE]);
-        for _ in 0..A_MINUTE {
-            meter.read();
+        let mut sampler = Sampler::new(std::env::temp_dir()).unwrap();
+        sampler.cpu_samples = VecDeque::from([400.; SAMPLES_PER_MINUTE]);
+        for _ in 0..SAMPLES_PER_MINUTE {
+            sampler.read();
         }
-        assert_eq!(meter.busy.len(), A_MINUTE);
-        assert!(meter.busy.iter().all(|busy| *busy <= 100.));
+        assert_eq!(sampler.cpu_samples.len(), SAMPLES_PER_MINUTE);
+        assert!(sampler.cpu_samples.iter().all(|cpu| *cpu <= 100.));
     }
 
     #[test]
     fn a_folder_that_is_gone_has_no_room_known() {
-        assert_eq!(room(Path::new("/nowhere/at/all")), None);
+        assert_eq!(filesystem_space(Path::new("/nowhere/at/all")), None);
     }
 }

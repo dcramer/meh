@@ -1,5 +1,5 @@
 use super::{Outpost, TRY_AGAIN};
-use crate::{load::Day, runner::Uses, words::say};
+use crate::{runner::Uses, system_load::LoadHistory, words::say};
 use meh_link::{
     api::{Report, ask},
     disk::{CleanUp, Own, Taken},
@@ -12,7 +12,7 @@ type Sizes = BTreeMap<ThreadId, Taken>;
 
 #[derive(Default)]
 pub(super) struct Measured {
-    day: Day,
+    day: LoadHistory,
     uses: Option<Uses>,
     folders: Option<Sizes>,
     own: Option<Own>,
@@ -171,7 +171,7 @@ impl Outpost {
         had.own = own.or(had.own);
         had.cleaned = cleaned.or(had.cleaned.take());
         self.0.measured.send_if_modified(|measured| {
-            measured.day.is_handed_over_until(last);
+            measured.day.prune_before(last);
             false
         });
         Ok(())

@@ -1,8 +1,9 @@
 use super::Tried;
 use crate::{
     habitat::{self, LivesIn},
-    load, log_error, now_ms,
+    log_error, now_ms,
     outpost::Outpost,
+    system_load,
     worker::{Cleanup, OnUnsaved, WorkerError},
 };
 use meh_link::{
@@ -201,7 +202,7 @@ impl Outpost {
             TemporaryLimit::Bytes(most) => Ok(all_bytes > most),
             TemporaryLimit::Automatic => {
                 let folder = self.home().0.clone();
-                Ok(meh_telemetry::blocking(move || load::is_disk_low(&folder)).await?)
+                Ok(meh_telemetry::blocking(move || system_load::is_disk_low(&folder)).await?)
             }
         }
     }
