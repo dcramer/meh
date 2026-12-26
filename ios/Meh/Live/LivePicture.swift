@@ -17,7 +17,7 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     private let pinch = UIPinchGestureRecognizer()
     private var latest: Still?
     private var isStill = false
-    private var pinched = CGPoint.zero
+    private var pinched: CGPoint?
     private var isScrolling = false
     private var link: CADisplayLink?
 
@@ -191,12 +191,15 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     @objc private func pinches(_ pinch: UIPinchGestureRecognizer) {
         let at = pinch.location(in: self)
         if pinch.state == .began {
-            pinched = at
             drag.isEnabled = false
             drag.isEnabled = true
         }
-        guard pinch.state == .changed, pinch.numberOfTouches > 1 else { return }
-        does("pinches", at: at, ["by": pinch.scale, "dx": at.x - pinched.x, "dy": at.y - pinched.y])
+        guard pinch.state == .changed, pinch.numberOfTouches > 1 else {
+            pinched = nil
+            return
+        }
+        let before = pinched ?? at
+        does("pinches", at: at, ["by": pinch.scale, "dx": at.x - before.x, "dy": at.y - before.y])
         pinch.scale = 1
         pinched = at
     }
