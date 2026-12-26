@@ -1,4 +1,4 @@
-use super::{Book, capped, id};
+use super::{Book, Parents, capped, id, latest_parents};
 use crate::gateway::base::db::{self, Stored as Kept};
 use meh_link::api::{
     activity::{Activity, Amounts, Details, GetActivity, MOST_ROWS, Part},
@@ -6,7 +6,7 @@ use meh_link::api::{
     usage::{Did, Made, TurnUsed},
 };
 use meh_proto::id::{DeviceId, ProfileId, ThreadId};
-use rusqlite::{Connection, OptionalExtension, Row, ToSql, params, types::ValueRef};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt::Display,
@@ -162,7 +162,7 @@ fn amounts(row: &Row, at: usize) -> rusqlite::Result<Amounts> {
 struct Only([Option<String>; 4]);
 
 pub struct Knows {
-    pub parents: HashMap<ThreadId, ThreadId>,
+    pub parents: Parents,
     pub same_key: HashMap<ProfileId, BTreeSet<ProfileId>>,
 }
 
@@ -318,41 +318,37 @@ fn parts(
 ) -> Kept<()> {
     let devices = devices(db)?;
     let mut query = db.prepare_cached(&format!(
-        "SELECT thread, max(parent), project, profile, coalesce(nullif(model, ''), chose), source,
+        "SELECT thread, project, profile, coalesce(nullif(model, ''), chose), source,
              {AMOUNTS}
-         FROM used WHERE {ASKED_FOR} GROUP BY 1, 3, 4, 5, 6"
+         FROM used WHERE {ASKED_FOR} GROUP BY 1, 2, 3, 4, 5"
     ))?;
     let mut rows = query.query(&whole[..])?;
     let (mut threads, mut projects, mut profiles) =
         (HashMap::new(), HashMap::new(), HashMap::new());
     let (mut by_project, mut by_profile, mut by_model) = (Sums::new(), Sums::new(), Sums::new());
     let mut by_device = Sums::new();
-    let mut parents: HashMap<ThreadId, ThreadId> = HashMap::new();
+    let parents = latest_parents(db, &knows.parents)?;
     let mut each = vec![];
     while let Some(row) = rows.next()? {
         let Some(thread) = known::<ThreadId>(&mut threads, db::text(row, 0)?) else {
             continue;
         };
-        let has_parent = !matches!(row.get_ref(1)?, ValueRef::Null);
-        let parent = has_parent.then(|| db::text(row, 1)).transpose()?;
-        let parent = parent.and_then(|text| known(&mut threads, text));
-        let its = amounts(row, 6)?;
-        parents.extend(parent.map(|parent| (thread, parent)));
-        if let Some(id) = known(&mut projects, db::text(row, 2)?) {
+        let its = amounts(row, 5)?;
+        if let Some(id) = known(&mut projects, db::text(row, 1)?) {
             by_project.add(id, thread, &its);
         }
-        if let Some(id) = known(&mut profiles, db::text(row, 3)?) {
+        if let Some(id) = known(&mut profiles, db::text(row, 2)?) {
             by_profile.add(knows.one_of_its_key(id), thread, &its);
         }
-        by_model.add(db::text(row, 4)?, thread, &its);
-        if let Some(id) = devices.get(&row.get::<_, i64>(5)?) {
+        by_model.add(db::text(row, 3)?, thread, &its);
+        if let Some(id) = devices.get(&row.get::<_, i64>(4)?) {
             by_device.add(*id, thread, &its);
         }
         each.push((thread, its));
     }
     let root = |thread: ThreadId| {
-        let parent = |id| parents.get(&id).or_else(|| knows.parents.get(&id)).copied();
-        ancestors(thread, parent).last().unwrap_or(thread)
+        let above = ancestors(thread, |id| parents.get(&id).copied());
+        above.last().unwrap_or(thread)
     };
     let mut by_thread = Sums::new();
     let mut all = Sums::new();
@@ -360,7 +356,9 @@ fn parts(
         by_thread.add(root(*thread), *thread, its);
         all.add((), *thread, its);
     }
-    found.details.subthreads = parents.len() as u64;
+    let subthreads: HashSet<_> = each.iter().map(|(id, _)| id).collect();
+    let subthreads = subthreads.iter().filter(|id| parents.contains_key(id));
+    found.details.subthreads = subthreads.count() as u64;
     found.all = all.0.remove(&()).map(|(sum, _)| sum).unwrap_or_default();
     found.projects = by_project.most();
     found.profiles = by_profile.most();

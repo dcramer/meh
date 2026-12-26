@@ -159,3 +159,17 @@ fn it_says_how_many_turns_were_blocked_of_those_its_known_for() {
     let unknown = "Blocks by safeguards aren't known for over 99% of turns".to_owned();
     assert_eq!(blocked(1, 1), (says("100%"), vec![unknown]));
 }
+
+#[test]
+fn an_answer_is_old_once_a_thread_moved() {
+    let mut bench = crate::sidebar::tests::Bench::new();
+    let [one, other] = ["One", "Other"].map(|title| bench.thread(title, |_| ()));
+    let child = bench.thread("Child", |its| its.parent = Some(one));
+    let mut version = |parent| {
+        bench.index.threads.get_mut(&child).unwrap().summary.parent = parent;
+        Asked::default().version(&bench.index)
+    };
+    let [below_one, below_other, top_level] = [Some(one), Some(other), None].map(&mut version);
+    assert_ne!(below_one, below_other);
+    assert_ne!(below_one, top_level);
+}

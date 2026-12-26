@@ -13,7 +13,7 @@ use meh_proto::{
 };
 use meh_testing::Folder;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Debug,
     str::FromStr,
 };
@@ -222,13 +222,49 @@ fn a_family_counts_under_the_thread_on_top_and_a_circle_ends() {
     book.take(id(1), "a", &turns).unwrap();
     book.take(id(1), "a", &[circle]).unwrap();
     let not_ended = Knows {
-        parents: HashMap::from([(id(2), id(1))]),
+        parents: HashMap::from([(id(2), Some(id(1)))]),
         ..knows_nothing()
     };
     let found = book.activity(&asks(&[0]), &not_ended).unwrap();
     let top = found.threads.iter().find(|it| it.id == id(1));
     assert_eq!(top.unwrap().amounts.threads, 2);
     assert_eq!(found.details.subthreads, 3);
+}
+
+#[test]
+fn a_threads_work_counts_under_whoever_is_above_it_now() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let below = |number, thread, parent| TurnUsed {
+        parent: Some(id(parent)),
+        ..turn(number, thread, HOUR, used(1))
+    };
+    let turns = [
+        turn(1, 1, HOUR, used(1)),
+        turn(2, 2, HOUR, used(1)),
+        below(3, 3, 1),
+        below(4, 3, 2),
+        turn(5, 4, HOUR, used(1)),
+    ];
+    book.take(id(1), "a", &turns).unwrap();
+    let tokens = |now: &[(u64, Option<u64>)]| {
+        let now = now.iter();
+        let parents = now.map(|(thread, parent)| (id(*thread), parent.map(id)));
+        let knows = Knows {
+            parents: parents.collect(),
+            ..knows_nothing()
+        };
+        let found = book.activity(&asks(&[0]), &knows).unwrap();
+        let threads = found.threads.iter();
+        let threads: BTreeMap<_, _> = threads.map(|it| (it.id, it.amounts.tokens)).collect();
+        (threads, found.details.subthreads)
+    };
+    let of = |all: &[(u64, u64)]| all.iter().map(|(it, sum)| (id(*it), *sum)).collect();
+    let back_below_the_first = [(3, Some(1)), (4, Some(3))];
+    assert_eq!(tokens(&back_below_the_first), (of(&[(1, 4), (2, 1)]), 2));
+    let top_level = [(3, None), (4, Some(3))];
+    assert_eq!(tokens(&top_level), (of(&[(1, 1), (2, 1), (3, 3)]), 1));
+    assert_eq!(tokens(&[]), (of(&[(1, 1), (2, 3), (4, 1)]), 1));
 }
 
 #[test]

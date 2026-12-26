@@ -9,16 +9,19 @@ use crate::{
         base::db::{self, Stored as Kept},
     },
 };
-use meh_link::api::usage::{TurnUsed, Used};
+use meh_link::api::{
+    Families,
+    usage::{TurnUsed, Used},
+};
 use meh_proto::{
     event::Usage,
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
     thread::UnderWay,
 };
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::ValueRef};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     str::FromStr,
     sync::Arc,
@@ -101,15 +104,31 @@ pub const RESTS: &str = "ALTER TABLE used ADD COLUMN by_itself INTEGER NOT NULL 
      ALTER TABLE used ADD COLUMN rests TEXT NOT NULL DEFAULT '[]';
      UPDATE used_from SET had = 0;";
 
-macro_rules! family {
-    () => {
-        "WITH RECURSIVE family (id) AS (
-             SELECT ?1
-             UNION
-             SELECT used.thread FROM used JOIN family ON used.parent = family.id
-         )
-         "
-    };
+pub type Parents = HashMap<ThreadId, Option<ThreadId>>;
+
+fn latest_parents(db: &Connection, now: &Parents) -> Kept<HashMap<ThreadId, ThreadId>> {
+    let mut query = db.prepare_cached("SELECT DISTINCT thread FROM used")?;
+    let mut last = db.prepare_cached(
+        "SELECT parent FROM used WHERE thread = ?1 ORDER BY seq DESC, ended_ms DESC LIMIT 1",
+    )?;
+    let now_below = now
+        .iter()
+        .filter_map(|(id, parent)| Some((*id, (*parent)?)));
+    let mut found: HashMap<_, _> = now_below.collect();
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let thread: Option<ThreadId> = db::unless_unread("used", id(row, 0))?;
+        let Some(thread) = thread.filter(|id| !now.contains_key(id)) else {
+            continue;
+        };
+        let mut last = last.query([thread.to_string()])?;
+        let Some(row) = last.next()? else { continue };
+        if !matches!(row.get_ref(0)?, ValueRef::Null) {
+            let parent: Option<ThreadId> = db::unless_unread("used", id(row, 0))?;
+            found.extend(parent.map(|parent| (thread, parent)));
+        }
+    }
+    Ok(found)
 }
 
 #[derive(Clone)]
@@ -213,16 +232,21 @@ impl Book {
         })
     }
 
-    pub fn by_profile(&self, thread: ThreadId) -> Kept<BTreeMap<ProfileId, Usage>> {
+    pub fn below(&self, thread: ThreadId, now: &Parents) -> Kept<Vec<ThreadId>> {
+        let parents = self.reads.with(|db| latest_parents(db, now))?;
+        let parents = parents.into_iter().map(|(id, parent)| (id, Some(parent)));
+        Ok(Families::new(parents).below(thread))
+    }
+
+    pub fn by_profile(&self, threads: &[ThreadId]) -> Kept<BTreeMap<ProfileId, Usage>> {
         self.reads.with(|db| {
-            let mut query = db.prepare_cached(concat!(
-                family!(),
+            let mut query = db.prepare_cached(
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
                      sum(cost_micros), profile
-                 FROM used WHERE thread = ?1 OR parent IN (SELECT id FROM family)
-                 GROUP BY profile"
-            ))?;
-            let mut rows = query.query([thread.to_string()])?;
+                 FROM used WHERE thread IN (SELECT value FROM json_each(?1))
+                 GROUP BY profile",
+            )?;
+            let mut rows = query.query([db::json(&threads)])?;
             let mut found = BTreeMap::new();
             while let Some(row) = rows.next()? {
                 let profile = db::unless_unread("used", id(row, 5))?;
@@ -232,16 +256,15 @@ impl Book {
         })
     }
 
-    pub fn below(&self, thread: ThreadId) -> Kept<Vec<(ThreadId, Usage)>> {
+    pub fn by_thread(&self, threads: &[ThreadId]) -> Kept<Vec<(ThreadId, Usage)>> {
         self.reads.with(|db| {
-            let mut query = db.prepare_cached(concat!(
-                family!(),
+            let mut query = db.prepare_cached(
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
                      sum(cost_micros), thread
-                 FROM used WHERE parent IN (SELECT id FROM family) AND thread != ?1
-                 GROUP BY thread"
-            ))?;
-            let mut rows = query.query([thread.to_string()])?;
+                 FROM used WHERE thread IN (SELECT value FROM json_each(?1))
+                 GROUP BY thread",
+            )?;
+            let mut rows = query.query([db::json(&threads)])?;
             let mut found = vec![];
             while let Some(row) = rows.next()? {
                 let thread = db::unless_unread("used", id(row, 5))?;
@@ -251,15 +274,14 @@ impl Book {
         })
     }
 
-    pub fn turns_with_those_below(&self, thread: ThreadId) -> Kept<Vec<Past>> {
+    pub fn past_turns(&self, threads: &[ThreadId]) -> Kept<Vec<Past>> {
         self.reads.with(|db| {
-            let mut query = db.prepare_cached(concat!(
-                family!(),
+            let mut query = db.prepare_cached(
                 "SELECT thread, began_ms, ended_ms, by_itself, rests
-                 FROM used WHERE thread = ?1 OR parent IN (SELECT id FROM family)
-                 GROUP BY thread, seq ORDER BY ended_ms"
-            ))?;
-            let mut rows = query.query([thread.to_string()])?;
+                 FROM used WHERE thread IN (SELECT value FROM json_each(?1))
+                 GROUP BY thread, seq ORDER BY ended_ms",
+            )?;
+            let mut rows = query.query([db::json(&threads)])?;
             let mut found = vec![];
             while let Some(row) = rows.next()? {
                 let past = || {
@@ -552,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_knows_its_turns_and_all_that_ran_below_it() {
+    fn everything_a_thread_did_counts_where_it_is_now() {
         let bench = Bench::new();
         let [top, child, grandchild, other] = [1, 2, 3, 4].map(ThreadId::made_at);
         let turn = |number, thread, parent, used| TurnUsed {
@@ -565,20 +587,48 @@ mod tests {
             turn(2, child, Some(top), 2),
             turn(3, grandchild, Some(child), 4),
             turn(4, other, None, 8),
-            turn(5, top, None, 16),
-            turn(6, child, Some(top), 32),
-            turn(7, child, None, 64),
-            turn(8, other, Some(top), 128),
-            turn(9, top, Some(other), 256),
+            turn(5, child, Some(other), 32),
+            turn(6, top, None, 16),
         ];
         bench.book.take(DeviceId::made_at(1), "a", &turns).unwrap();
         let used = |all: Vec<Usage>| all.iter().map(|it| it.output).collect::<Vec<_>>();
-        assert_eq!(used(bench.book.turns(top).unwrap()), [1, 16, 256]);
-        let below = |thread| bench.book.below(thread).unwrap();
+        assert_eq!(used(bench.book.turns(top).unwrap()), [1, 16]);
         let of_both = [(child, output(34)), (grandchild, output(4))];
-        assert_eq!(below(top), [&of_both[..], &[(other, output(128))]].concat());
-        assert_eq!(below(child), [(grandchild, output(4))]);
-        assert_eq!(below(other), [&[(top, output(256))], &of_both[..]].concat());
+        let below = |thread, now: &[(ThreadId, Option<ThreadId>)]| {
+            let below = bench.book.below(thread, &now.iter().copied().collect());
+            bench.book.by_thread(&below.unwrap()).unwrap()
+        };
+        let adopted = [(child, Some(top)), (grandchild, Some(child))];
+        let top_level = [(child, None), (grandchild, Some(child))];
+        let child_is_deleted = [(top, None), (other, None), (grandchild, Some(child))];
+        for (now, of_top, of_other) in [
+            (&adopted[..], &of_both[..], &[][..]),
+            (&top_level, &[], &[]),
+            (&child_is_deleted, &[], &of_both),
+            (&[], &[], &of_both),
+        ] {
+            assert_eq!(below(top, now), of_top, "{now:?}");
+            assert_eq!(below(other, now), of_other, "{now:?}");
+            assert_eq!(below(child, now), of_both[1..], "{now:?}");
+        }
+    }
+
+    #[test]
+    fn a_parent_that_cant_be_read_doesnt_hide_the_others() {
+        let bench = Bench::new();
+        let [top, child, odd] = [1, 2, 3].map(ThreadId::made_at);
+        let turn = |number, thread| TurnUsed {
+            thread,
+            parent: Some(top),
+            ..bench.turn(number, 10 * number, output(1))
+        };
+        let turns = [turn(1, child), turn(2, odd)];
+        bench.book.take(DeviceId::made_at(1), "a", &turns).unwrap();
+        bench.book.writes.with(|db| {
+            let unread = "UPDATE used SET parent = CAST(x'ff' AS TEXT) WHERE thread = ?1";
+            db.execute(unread, [odd.to_string()]).unwrap();
+        });
+        assert_eq!(bench.book.below(top, &Parents::new()).unwrap(), [child]);
     }
 
     #[test]
@@ -612,7 +662,7 @@ mod tests {
                 rests,
             },
         };
-        let kept = bench.book.turns_with_those_below(bench.its.0).unwrap();
+        let kept = bench.book.past_turns(&[bench.its.0]).unwrap();
         assert_eq!(kept, [expected]);
     }
 

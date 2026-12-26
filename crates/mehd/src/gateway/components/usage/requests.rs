@@ -1,4 +1,4 @@
-use super::{Book, Knows, time};
+use super::{Book, Knows, Parents, time};
 use crate::{
     gateway::{
         Gateway, Result, View,
@@ -10,7 +10,7 @@ use meh_link::api::{
     activity::{Activity, GetActivity},
     usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, iter::once};
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -23,12 +23,15 @@ fn book(view: &View) -> Book {
     view.mine::<Book>().clone()
 }
 
+fn parents(view: &View) -> Parents {
+    let threads = view.index().threads.iter();
+    threads.map(|(id, its)| (*id, its.summary.parent)).collect()
+}
+
 pub async fn get_activity(gateway: Gateway, _: Caller, asked: GetActivity) -> Result<Activity> {
     let (book, knows) = gateway.with(|core| {
         let view = core.view();
-        let threads = view.index().threads.iter();
-        let parents = threads.filter_map(|(id, its)| Some((*id, its.summary.parent?)));
-        let parents = parents.collect();
+        let parents = parents(&view);
         let state = &view.index().state;
         let ids = state.profiles.keys();
         let same_key = ids.map(|id| (*id, state.with_the_same_key(*id))).collect();
@@ -79,10 +82,15 @@ pub async fn get_thread_usage(
     asked: GetThreadUsage,
 ) -> Result<ThreadUsed> {
     let GetThreadUsage { thread } = asked;
-    let book = gateway.with(|core| book(&core.view()));
-    let (turns, below) = (book.turns(thread)?, book.below(thread)?);
-    let by_profile = book.by_profile(thread)?;
-    let past = book.turns_with_those_below(thread)?;
+    let (book, parents) = gateway.with(|core| {
+        let view = core.view();
+        (book(&view), parents(&view))
+    });
+    let below = book.below(thread, &parents)?;
+    let family: Vec<_> = once(thread).chain(below.iter().copied()).collect();
+    let (turns, below) = (book.turns(thread)?, book.by_thread(&below)?);
+    let by_profile = book.by_profile(&family)?;
+    let past = book.past_turns(&family)?;
     let (below, time) = gateway.with(|core| {
         let view = core.view();
         let title = |thread| {

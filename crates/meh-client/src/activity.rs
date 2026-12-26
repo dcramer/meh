@@ -268,7 +268,10 @@ impl Query for Asked {
         let ended = index.threads.values().map(|its| its.summary.last_active_ms);
         let starts = self.range.starts(crate::now_ms());
         let when = (starts.first(), starts.last());
-        Version::newest_of((when, index.threads.len(), ended.max()))
+        let threads = index.threads.iter();
+        let parents = threads.filter_map(|(id, its)| Some((id, its.summary.parent?)));
+        let parents: Vec<_> = parents.collect();
+        Version::newest_of((when, index.threads.len(), ended.max(), parents))
     }
 
     fn at_most_every_ms(&self, _: &Index) -> u64 {
