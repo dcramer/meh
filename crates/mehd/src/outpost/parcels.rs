@@ -143,12 +143,11 @@ impl Outpost {
         &self,
         thread: ThreadId,
         given: &str,
-        limits: ExportLimits,
+        mut limits: ExportLimits,
     ) -> Result<Result<ExportedFile, ExportError>, String> {
         let habitat = self.worker().habitat(thread).map_err(error_string)?;
-        if self.holds_a_secret_at(&habitat.runs_in().join(given)) {
-            return Ok(Err(ExportError::IsASecret));
-        }
+        limits.home = Some(self.0.user.clone());
+        limits.files_root = Some(self.home().files().root().to_owned());
         habitat
             .take_out(given.to_owned(), limits)
             .await

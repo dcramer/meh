@@ -95,8 +95,24 @@ fn look_in_folder(root: &Path, look: &Look) -> Result<Value, String> {
     })
 }
 
+pub fn is_home_path(path: &str) -> bool {
+    path == "~" || path.starts_with("~/") || path.starts_with("~\\")
+}
+
+pub fn is_external_spelling(path: &str) -> bool {
+    Path::new(path).is_absolute()
+        || is_home_path(path)
+        || path == ".."
+        || path.starts_with("../")
+        || path.starts_with("..\\")
+        || in_wsl(path).is_some()
+}
+
 pub fn within(root: &Path, path: &str) -> Result<PathBuf, String> {
     let outside = || "that's outside this thread's folder".to_owned();
+    if is_home_path(path) {
+        return Err(outside());
+    }
     let relative = Path::new(path);
     let is_plain = |part| matches!(part, Component::Normal(name) if name != ".git");
     if !relative.components().all(is_plain) {
@@ -113,15 +129,24 @@ pub fn within(root: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 fn find(root: &Path, link: &str) -> Result<Option<Place>, String> {
+    let outside = || "that's outside this thread's folder".to_owned();
+    if is_home_path(link) {
+        return Ok(None);
+    }
     let written = inside(root, link).ok();
     let is_there = |path: &String| root.join(path).exists();
-    let (path, line) = match (without_line(link), written) {
-        (Some((path, line)), written) if !written.as_ref().is_some_and(is_there) => {
-            (inside(root, path).ok(), Some(line))
+    let (candidate, path, line) = match (without_line(link), written) {
+        (Some((candidate, line)), written) if !written.as_ref().is_some_and(is_there) => {
+            (candidate, inside(root, candidate).ok(), Some(line))
         }
-        (_, written) => (written, None),
+        (_, written) => (link, written, None),
     };
-    let Some(path) = path else { return Ok(None) };
+    let Some(path) = path else {
+        if !is_external_spelling(candidate) || lexically_inside(root, candidate) {
+            return Err(outside());
+        }
+        return Ok(None);
+    };
     let full = there(root, &path)?;
     let saves = cant_show(&full);
     let mime = sniff_mime(&full);
@@ -131,6 +156,16 @@ fn find(root: &Path, link: &str) -> Result<Option<Place>, String> {
         saves,
         mime,
     }))
+}
+
+fn lexically_inside(folder: &Path, path: &str) -> bool {
+    let path = in_wsl(path).unwrap_or_else(|| path.to_owned());
+    let path = Path::new(&path);
+    if !path.is_absolute() {
+        return false;
+    }
+    let real = folder.canonicalize().ok();
+    path.starts_with(folder) || real.as_deref().is_some_and(|root| path.starts_with(root))
 }
 
 pub fn sniff_mime(path: &Path) -> Option<String> {
@@ -294,12 +329,25 @@ mod tests {
                 Look::Read { path },
             ];
             for link in links {
-                assert_eq!(find(&tree.path, &link), Ok(None), "{link}");
+                let is_external =
+                    is_external_spelling(&link) && !lexically_inside(&tree.path, &link);
+                match is_external {
+                    true => assert_eq!(find(&tree.path, &link), Ok(None), "{link}"),
+                    false => {
+                        let why = find(&tree.path, &link).unwrap_err();
+                        assert!(why.starts_with("that's outside"), "{link}: {why}");
+                    }
+                }
             }
             for look in looks {
                 let why = look_in(&tree, &look).unwrap_err();
                 assert!(why.starts_with("that's outside"), "{look:?}: {why}");
             }
+        }
+        for home_link in ["~/.local/share/report.md", "~/report.md:4", "~\\report.md"] {
+            assert_eq!(find(&tree.path, home_link), Ok(None), "{home_link}");
+            let why = look_in(&tree, &read(home_link)).unwrap_err();
+            assert!(why.starts_with("that's outside"), "{home_link}: {why}");
         }
     }
 

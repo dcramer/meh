@@ -110,8 +110,14 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
         }) => {
             answer(command, async |command| match command {
                 ThreadCommand::Send {
-                    id, content, from, ..
+                    id,
+                    mut content,
+                    from,
+                    ..
                 } => {
+                    content.retain(|block| {
+                        !matches!(block, meh_proto::content::Block::ResourceLink { .. })
+                    });
                     let sent = Sent {
                         id: id.unwrap_or_else(|| MessageId::made_at(now_ms())),
                         content,
@@ -243,10 +249,15 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
     let did = format!("started subthread {}", start.id);
     let noted = gateway.with(|core| core.note(&by, &[did]));
     log_error("couldn't write the audit log", noted);
-    let start = StartThread {
+    let mut start = StartThread {
         habitat: None,
         ..*start
     };
+    if start.on != (Where::Computer { id: device }) {
+        start
+            .content
+            .retain(|block| !matches!(block, meh_proto::content::Block::ResourceLink { .. }));
+    }
     let is_checked = |view: &View| waits_for_a_check(view, &start);
     comes_back(gateway, LINKS_AGAIN_WITHIN, is_checked).await;
     starts(gateway, None, start, from, parcel).await

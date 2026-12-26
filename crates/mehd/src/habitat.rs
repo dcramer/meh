@@ -9,13 +9,16 @@ mod tests;
 mod worktree;
 
 use crate::{adapter, gateway_client::GatewayClient, repository::ForAgents, worker::WorkerError};
-pub use exported_file::{ExportError, ExportLimits, ExportedFile, read_up_to};
+pub use exported_file::{
+    ExportError, ExportLimits, ExportedFile, expand_home, is_procfs, read_up_to,
+};
 pub use folder::Folder;
 pub use host::Host;
 use meh_link::api::Commits;
 use meh_proto::{event::FileChange, folder::Look as InFolder, id::ThreadId};
 pub use question::{
-    LARGEST_SHOWN, Question, cant_show, in_wsl, read_file, sniff_mime, within, without_line,
+    LARGEST_SHOWN, Question, cant_show, in_wsl, is_external_spelling, is_home_path, read_file,
+    sniff_mime, within, without_line,
 };
 pub use sandbox::{NewSandbox, SandboxInstance};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

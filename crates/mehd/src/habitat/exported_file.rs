@@ -9,22 +9,28 @@ use std::{
 
 const MAX_APP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ExportLimits {
     pub allow_directory: bool,
     pub max_bytes: u64,
+    pub home: Option<PathBuf>,
+    pub files_root: Option<PathBuf>,
 }
 
 impl ExportLimits {
     pub const APP: Self = Self {
         allow_directory: true,
         max_bytes: MAX_APP_BYTES,
+        home: None,
+        files_root: None,
     };
 
     pub const fn file(max_bytes: u64) -> Self {
         Self {
             allow_directory: false,
             max_bytes,
+            home: None,
+            files_root: None,
         }
     }
 }
@@ -96,13 +102,42 @@ impl ExportError {
     }
 }
 
+pub fn is_procfs(path: &Path) -> bool {
+    cfg!(target_os = "linux") && path.starts_with("/proc")
+}
+
+pub fn expand_home(home: Option<&Path>, given: &str) -> PathBuf {
+    let rest = given
+        .strip_prefix("~/")
+        .or_else(|| given.strip_prefix("~\\"));
+    match (rest, home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ if given == "~" => home.map_or_else(|| PathBuf::from(given), Path::to_path_buf),
+        _ => PathBuf::from(given),
+    }
+}
+
 pub fn resolve_path(
     root: &Path,
     path: &str,
     allow_directory: bool,
 ) -> Result<PathBuf, ExportError> {
+    let home = std::env::home_dir();
+    resolve_path_with_home(root, home.as_deref(), path, allow_directory)
+}
+
+pub fn resolve_path_with_home(
+    root: &Path,
+    home: Option<&Path>,
+    path: &str,
+    allow_directory: bool,
+) -> Result<PathBuf, ExportError> {
+    let path = expand_home(home, path);
     let resolved = root.join(path).canonicalize();
     let resolved = resolved.map_err(|_| ExportError::IsMissing)?;
+    if is_procfs(&resolved) {
+        return Err(ExportError::IsNoFile);
+    }
     match (resolved.is_dir(), resolved.is_file()) {
         (true, _) if allow_directory => Ok(resolved),
         (true, _) => Err(ExportError::IsAFolder),

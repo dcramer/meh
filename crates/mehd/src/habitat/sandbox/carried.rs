@@ -6,7 +6,8 @@ use super::{
 };
 use crate::{
     disk_reserve::{check_room, describe_write_error},
-    habitat::exported_file::{ExportError, ExportLimits, ExportedFile},
+    files::path_touches_secrets,
+    habitat::exported_file::{ExportError, ExportLimits, ExportedFile, expand_home, is_procfs},
     runner::NoAnswer,
     temp_dir::TempDir,
     worker::WorkerError,
@@ -53,7 +54,7 @@ async fn blocking<T: Send + 'static>(
     Ok(done.map_err(WorkerError::from)??)
 }
 
-fn checked(listing: &Listing, limits: ExportLimits) -> Result<u64, ExportError> {
+fn checked(listing: &Listing, limits: &ExportLimits) -> Result<u64, ExportError> {
     let Listing { entries, .. } = listing;
     let is_one = matches!(
         entries.as_slice(),
@@ -113,19 +114,54 @@ impl Sandbox {
     }
 
     async fn copies(&self, path: String, limits: ExportLimits) -> Result<ExportedFile, Stops> {
+        let home = self.instance.room.home_dir();
+        let path = expand_home(Some(&home), &path)
+            .to_string_lossy()
+            .into_owned();
         let action = SandboxAction::List {
             path: path.clone(),
             may_be_a_folder: limits.allow_directory,
         };
         let listed: Result<Listing, ExportError> = match self.send_request(action).await {
             Err(NoAnswer::IsOlder) => {
+                let secrets_dir = limits
+                    .files_root
+                    .as_ref()
+                    .map(|root| root.join(self.thread.to_string()).join("secrets"));
+                if secrets_dir.as_ref().is_some_and(|dir| dir.exists()) {
+                    return Err(ExportError::WaitsForRest.into());
+                }
                 let bytes = older::take_out(self, path.clone(), limits).await?;
+                if secrets_dir.as_ref().is_some_and(|dir| dir.exists()) {
+                    return Err(ExportError::WaitsForRest.into());
+                }
                 return self.keeps(path, bytes).await;
             }
             said => said.map_err(WorkerError::from)?,
         };
         let listing = listed?;
-        let bytes = checked(&listing, limits)?;
+        if is_procfs(&listing.within) {
+            return Err(ExportError::IsNoFile.into());
+        }
+        let agent = self.instance.room.agent_dir();
+        let touches_agent = listing.within.starts_with(&agent)
+            || listing
+                .entries
+                .iter()
+                .any(|entry| listing.within.join(&entry.name).starts_with(&agent));
+        if touches_agent {
+            return Err(ExportError::IsASecret.into());
+        }
+        if let Some(files_root) = limits.files_root.as_deref() {
+            let touches = path_touches_secrets(files_root, &listing.within)
+                || listing.entries.iter().any(|entry| {
+                    path_touches_secrets(files_root, &listing.within.join(&entry.name))
+                });
+            if touches {
+                return Err(ExportError::IsASecret.into());
+            }
+        }
+        let bytes = checked(&listing, &limits)?;
         let copy = self.makes_a_place(bytes).await?;
         let Listing { within, entries } = listing;
         let first = copy.join(&entries[0].name);

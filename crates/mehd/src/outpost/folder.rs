@@ -1,5 +1,8 @@
 use super::Outpost;
-use crate::{formatting::error_string, habitat::Question};
+use crate::{
+    formatting::error_string,
+    habitat::{Question, is_external_spelling},
+};
 use meh_link::answer::{Answer, FailureKind};
 use meh_proto::{
     folder::{Found, Look, Seen, Watched},
@@ -7,16 +10,12 @@ use meh_proto::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::{fmt::Write as _, path::Path, time::Duration};
+use std::{fmt::Write as _, time::Duration};
 use tokio::time::Instant;
 
 const EVERY: Duration = Duration::from_secs(1);
 const REST_FOR_WORK: u32 = 20;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
-
-fn is_elsewhere(path: &str) -> bool {
-    Path::new(path).is_absolute() || path.starts_with("~/") || path.starts_with("../")
-}
 
 impl Outpost {
     pub async fn look_in_folder(&self, thread: ThreadId, look: Look) -> Result<Seen, String> {
@@ -43,7 +42,7 @@ impl Outpost {
                 let found = self.finds(thread, link).await;
                 Some(found.map(|place| json!(place)))
             }
-            Look::List { path } | Look::Read { path } if is_elsewhere(path) => {
+            Look::List { path } | Look::Read { path } if is_external_spelling(path) => {
                 let is_listed = matches!(look, Look::List { .. });
                 let read = self.reads_elsewhere(thread, path).await.transpose()?;
                 Some(read.map(|file| match is_listed {

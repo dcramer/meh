@@ -106,7 +106,15 @@ impl Rights<'_> {
             ThreadCommand::Send { from, .. } => {
                 let from = from.as_ref();
                 let is_its_own = from.is_some_and(|from| self.runs(from.thread));
-                only_if(is_its_own, NOT_ITS_OWN)
+                only_if(is_its_own, NOT_ITS_OWN)?;
+                let threads = &self.view.index().threads;
+                let from_sandboxed = from
+                    .and_then(|from| threads.get(&from.thread))
+                    .is_some_and(|listed| listed.summary.is_sandboxed);
+                let to_sandboxed = threads
+                    .get(&told.thread)
+                    .is_some_and(|listed| listed.summary.is_sandboxed);
+                only_if(!from_sandboxed || to_sandboxed, NOT_FOR_AGENTS)
             }
             _ => only_if(false, NOT_FOR_AGENTS),
         }

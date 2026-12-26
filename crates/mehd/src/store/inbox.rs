@@ -1021,12 +1021,133 @@ impl Item {
     }
 }
 
+fn is_home_spelling(path: &str) -> bool {
+    path == "~" || path.starts_with("~/") || path.starts_with("~\\")
+}
+
+fn percent_decode_once(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let hex = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    };
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let Some((hi, lo)) = bytes.get(i + 1).zip(bytes.get(i + 2))
+            && let (Some(hi), Some(lo)) = (hex(*hi), hex(*lo))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
+fn markdown_link_destinations(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            let mut depth = 0_usize;
+            let mut at = i;
+            let end_limit = (i + 1000).min(bytes.len());
+            let mut close = None;
+            while at < end_limit {
+                match bytes[at] {
+                    b'\\' => at += 2,
+                    b'[' => {
+                        depth += 1;
+                        at += 1;
+                    }
+                    b']' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            close = Some(at);
+                            break;
+                        }
+                        at += 1;
+                    }
+                    _ => at += 1,
+                }
+            }
+            if let Some(close) = close
+                && bytes.get(close + 1) == Some(&b'(')
+            {
+                let limit = text.floor_char_boundary((close + 2 + 4096).min(text.len()));
+                let rest = &text[close + 2..limit];
+                let trimmed = rest.trim_start();
+                let dest = if let Some(after) = trimmed.strip_prefix('<') {
+                    after
+                        .find(['>', '\n'])
+                        .and_then(|end| (after.as_bytes()[end] == b'>').then_some(&after[..end]))
+                } else {
+                    let mut parens = 0_usize;
+                    let mut end = 0;
+                    let rb = trimmed.as_bytes();
+                    while end < rb.len() {
+                        match rb[end] {
+                            b'\\' => end = (end + 2).min(rb.len()),
+                            b'(' => {
+                                parens += 1;
+                                end += 1;
+                            }
+                            b')' if parens == 0 => break,
+                            b')' => {
+                                parens -= 1;
+                                end += 1;
+                            }
+                            b' ' | b'\t' | b'\n' | b'\r' => break,
+                            _ => end += 1,
+                        }
+                    }
+                    let after = trimmed[end..].trim_start();
+                    let closed = after.starts_with(')')
+                        || (after.starts_with(['"', '\'']) && after[1..].contains(')'));
+                    (end > 0 && closed).then_some(&trimmed[..end])
+                };
+                if let Some(dest) = dest {
+                    let decoded = percent_decode_once(dest.trim());
+                    let normalized = decoded
+                        .strip_prefix("file://localhost")
+                        .or_else(|| decoded.strip_prefix("file://"))
+                        .unwrap_or(&decoded);
+                    out.push(normalized.to_owned());
+                }
+                i = close + 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 fn names_path(text: &str, path: &str) -> bool {
+    if !path.contains(['/', '\\']) {
+        return false;
+    }
+    let in_markdown_link = markdown_link_destinations(text).into_iter().any(|dest| {
+        dest == path || crate::habitat::without_line(&dest).is_some_and(|(bare, _)| bare == path)
+    });
+    if in_markdown_link {
+        return true;
+    }
+    if is_home_spelling(path) {
+        return false;
+    }
     let encoded = path.replace(' ', "%20");
-    let is_part_of_a_name = |c: char| c.is_alphanumeric() || "_-/~".contains(c);
+    let is_part_of_a_name = |c: char| c.is_alphanumeric() || "_-/\\~@".contains(c);
     let stands_alone = |written: &str, at: usize| {
         let (before, after) = (&text[..at], &text[at + written.len()..]);
-        let begins = !before.ends_with(|c| is_part_of_a_name(c) || c == '.');
+        let begins = !before.ends_with(|c| is_part_of_a_name(c) || c == '.' || c == '=');
         let mut after = after.chars();
         let ends = match after.next() {
             Some('.') => !after.next().is_some_and(is_part_of_a_name),
@@ -1038,7 +1159,7 @@ fn names_path(text: &str, path: &str) -> bool {
         let mut places = text.match_indices(written);
         places.any(|(at, _)| stands_alone(written, at))
     };
-    path.contains('/') && (is_written(path) || is_written(&encoded))
+    is_written(path) || is_written(&encoded)
 }
 
 #[cfg(test)]
@@ -1062,8 +1183,24 @@ mod tests {
             "/var/tmp/my report.pdf",
             "~/tmp/my report.pdf",
             "/tmp/my report",
+            "https://x.dev/?next=/tmp/my report.pdf",
+            "/tmp/my report.pdf@bak",
         ] {
             assert!(!names_path(text, "/tmp/my report.pdf"), "{text}");
+        }
+        for text in [
+            "[Report](~/.local/share/report.md)",
+            "[Report](~/.local/share/report.md#L10)",
+            "[Report](<~/.local/share/report.md>)",
+        ] {
+            assert!(names_path(text, "~/.local/share/report.md"), "{text}");
+        }
+        for text in [
+            "I didn't touch ~/.local/share/report.md",
+            "`~/.local/share/report.md`",
+            r"C:\repo\~/.local/share/report.md",
+        ] {
+            assert!(!names_path(text, "~/.local/share/report.md"), "{text}");
         }
         assert!(!names_path("read passwd", "passwd"));
     }

@@ -1,6 +1,6 @@
 use super::{
     ExportError, ExportLimits, ExportedFile, Habitat, OnUnsaved, Pushed, Question, Reply, Restored,
-    exported_file::resolve_path,
+    exported_file::resolve_path_with_home,
     worktree::{StagedDeletion, WorktreeStatus},
 };
 use crate::{
@@ -68,8 +68,23 @@ impl Habitat for Folder {
         limits: ExportLimits,
     ) -> Reply<'_, Result<ExportedFile, ExportError>> {
         self.does(move |root| {
-            let resolved = resolve_path(root, &path, limits.allow_directory);
-            Ok::<_, WorkerError>(resolved.map(ExportedFile::in_place))
+            let resolved = resolve_path_with_home(
+                root,
+                limits.home.as_deref(),
+                &path,
+                limits.allow_directory,
+            );
+            let resolved = resolved.and_then(|found| {
+                let is_secret = limits
+                    .files_root
+                    .as_deref()
+                    .is_some_and(|files_root| crate::files::path_touches_secrets(files_root, &found));
+                match is_secret {
+                    true => Err(ExportError::IsASecret),
+                    false => Ok(ExportedFile::in_place(found)),
+                }
+            });
+            Ok::<_, WorkerError>(resolved)
         })
     }
 

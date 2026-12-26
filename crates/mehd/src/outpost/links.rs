@@ -5,8 +5,8 @@ use super::{
 use crate::{
     formatting::error_string,
     habitat::{
-        ExportError, ExportLimits, ExportedFile, LARGEST_SHOWN, Question, cant_show, in_wsl,
-        read_file, sniff_mime, without_line,
+        ExportError, ExportLimits, ExportedFile, LARGEST_SHOWN, Question, cant_show, expand_home,
+        in_wsl, is_external_spelling, is_procfs, read_file, sniff_mime, within, without_line,
     },
 };
 use meh_link::answer::{Failure, FailureKind};
@@ -45,7 +45,48 @@ pub(super) fn why_not(why: ExportError) -> Failure {
     }
 }
 
+const DENIED_HOME_PATHS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".config/gh",
+    ".config/gcloud",
+    ".docker/config.json",
+    ".kube/config",
+];
+
+fn is_under(path: &Path, root: &Path) -> bool {
+    let real_root = root.canonicalize().ok();
+    let real_path = path.canonicalize().ok();
+    fn strip(x: &Path) -> &Path {
+        x.strip_prefix("/System/Volumes/Data").unwrap_or(x)
+    }
+    let check = |p: &Path, r: &Path| {
+        if cfg!(target_os = "macos") {
+            let p = strip(p).to_string_lossy().to_lowercase();
+            let r = strip(r).to_string_lossy().to_lowercase();
+            p == r || p.starts_with(&format!("{r}/"))
+        } else {
+            p.starts_with(r)
+        }
+    };
+    check(path, root)
+        || real_root.as_deref().is_some_and(|r| check(path, r))
+        || real_path.as_deref().is_some_and(|p| check(p, root))
+        || real_path
+            .as_deref()
+            .zip(real_root.as_deref())
+            .is_some_and(|(p, r)| check(p, r))
+}
+
 fn is_a_file(path: PathBuf) -> Result<ExportedFile, Failure> {
+    if is_procfs(&path) || path.canonicalize().is_ok_and(|real| is_procfs(&real)) {
+        return Err(why_not(ExportError::IsNoFile));
+    }
     match path.metadata() {
         Ok(is) if is.is_file() => Ok(ExportedFile::in_place(path)),
         Ok(is) if is.is_dir() => Err(why_not(ExportError::IsAFolder)),
@@ -97,6 +138,9 @@ impl Outpost {
         }
         let folder = self.worker().habitat_of(thread, &local).runs_in();
         for (path, line) in ways.iter().rev() {
+            if !is_external_spelling(path) {
+                continue;
+            }
             let is_named = self.worker().names(thread, path).map_err(error_string)?;
             if is_named && !Path::new(path).starts_with(&folder) {
                 let place = place(path, *line);
@@ -110,11 +154,42 @@ impl Outpost {
         })
     }
 
-    fn file_at(&self, path: PathBuf) -> Result<ExportedFile, Failure> {
-        match self.holds_a_secret_at(&path) {
-            true => Err(why_not(ExportError::IsASecret)),
-            false => is_a_file(path),
+    fn is_denied_named_path(&self, path: &Path) -> bool {
+        if is_procfs(path) || self.holds_a_secret_at(path) || is_under(path, &self.home().0) {
+            return true;
         }
+        let user = &self.0.user;
+        DENIED_HOME_PATHS
+            .iter()
+            .any(|denied| is_under(path, &user.join(denied)))
+    }
+
+    fn file_at(
+        &self,
+        thread: ThreadId,
+        path: PathBuf,
+        is_named: bool,
+    ) -> Result<ExportedFile, Failure> {
+        if self.holds_a_secret_at(&path) {
+            return Err(why_not(ExportError::IsASecret));
+        }
+        let canonical = path
+            .canonicalize()
+            .map_err(|_| why_not(ExportError::IsMissing))?;
+        if self.holds_a_secret_at(&canonical) {
+            return Err(why_not(ExportError::IsASecret));
+        }
+        if is_named {
+            if self.is_denied_named_path(&canonical) || self.is_denied_named_path(&path) {
+                return Err(OUTSIDE.into());
+            }
+        } else if is_under(&canonical, &self.home().0)
+            && !is_under(&canonical, &self.home().files().of(thread))
+            && !is_under(&canonical, &self.home().worktrees())
+        {
+            return Err(OUTSIDE.into());
+        }
+        is_a_file(canonical)
     }
 
     pub(super) fn holds_a_secret_at(&self, path: &Path) -> bool {
@@ -141,20 +216,38 @@ impl Outpost {
         let path = &linked.place.path;
         let on_it = in_wsl(path).unwrap_or_else(|| path.clone());
         if linked.is == Is::Given {
-            return self.file_at(on_it.into()).map(Ok);
+            return self.file_at(thread, on_it.into(), false).map(Ok);
         }
         let is_sandboxed = self.worker().is_sandboxed(thread).map_err(error_string)?;
         if linked.is == Is::Named && !is_sandboxed {
             let user = self.0.user.clone();
-            let path = match on_it.strip_prefix("~/") {
-                Some(rest) => user.join(rest),
-                None => {
-                    let habitat = self.worker().habitat(thread).map_err(error_string)?;
-                    habitat.runs_in().join(on_it)
-                }
+            let folder = self
+                .worker()
+                .habitat(thread)
+                .map_err(error_string)?
+                .runs_in();
+            let expanded = expand_home(Some(&user), &on_it);
+            let path = match expanded.is_absolute() {
+                true => expanded,
+                false => folder.join(expanded),
             };
             let outpost = self.clone();
-            let opened = move || outpost.file_at(openable(&user, &path)?);
+            let opened = move || {
+                let resolved = openable(&user, &path)?;
+                if is_under(&resolved, &folder) {
+                    let root = folder.canonicalize().unwrap_or_else(|_| folder.clone());
+                    let rel = resolved
+                        .strip_prefix(&folder)
+                        .or_else(|_| resolved.strip_prefix(&root))
+                        .ok()
+                        .and_then(|rel| rel.to_str());
+                    match rel {
+                        Some(rel) => within(&folder, rel).map_err(|_| Failure::from(OUTSIDE))?,
+                        None => return Err(OUTSIDE.into()),
+                    };
+                }
+                outpost.file_at(thread, resolved, true)
+            };
             return meh_telemetry::blocking(opened)
                 .await
                 .map_err(error_string)?

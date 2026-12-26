@@ -163,3 +163,46 @@ async fn a_key_isnt_shown_or_passed_on_and_goes_with_its_thread_or_its_time() {
     remote.outpost.forget_old_secrets(later).await.unwrap();
     assert!(!gone.exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn named_fallback_never_bypasses_within_or_reads_meh_home() {
+    let remote = remote().await;
+    remote.ready().await;
+    let thread = remote.start("one").await;
+    let folder = remote.outpost.worker().habitat(thread).unwrap().runs_in();
+    let outside = remote.net.dir.join("outside-key.pem");
+    std::fs::write(&outside, "PRIVATE KEY").unwrap();
+    std::fs::create_dir_all(folder.join("docs")).unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("docs/readme.md")).unwrap();
+
+    let device_key = remote.outpost.home().0.join("device.key");
+    if !device_key.exists() {
+        std::fs::write(&device_key, "32-byte-key").unwrap();
+    }
+    let said = format!(
+        "See docs/readme.md, .git/config and [key]({}).",
+        device_key.display()
+    );
+    let named = EventKind::Replied {
+        id: MessageId::made_at(1),
+        content: vec![Block::text(said)],
+    };
+    remote.outpost.worker().record(thread, named).await.unwrap();
+
+    for link in [
+        "docs/readme.md".to_owned(),
+        ".git/config".to_owned(),
+        device_key.display().to_string(),
+    ] {
+        let asked = GetFile {
+            thread,
+            link: link.clone(),
+            from: 0,
+            mark: String::new(),
+        };
+        let Err(why) = remote.app.passed(&asked).await else {
+            panic!("{link} should have been refused");
+        };
+        assert!(why.to_string().contains("outside"), "{link}: {why}");
+    }
+}

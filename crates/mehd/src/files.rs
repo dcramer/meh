@@ -126,6 +126,10 @@ impl Files {
         names.filter_map(io::Result::transpose).collect()
     }
 
+    pub fn root(&self) -> &Path {
+        &self.0
+    }
+
     pub fn of(&self, thread: ThreadId) -> PathBuf {
         self.0.join(thread.to_string())
     }
@@ -134,7 +138,7 @@ impl Files {
         self.of(thread).join(parcel.to_string())
     }
 
-    fn secrets(&self, thread: ThreadId) -> PathBuf {
+    pub fn secrets(&self, thread: ThreadId) -> PathBuf {
         self.of(thread).join(SECRETS)
     }
 
@@ -187,12 +191,10 @@ impl Files {
     }
 
     pub fn holds_a_secret_at(&self, path: &Path) -> bool {
-        let (Ok(all), Ok(path)) = (self.0.canonicalize(), path.canonicalize()) else {
-            return false;
-        };
-        let within = path.strip_prefix(all).ok();
-        let kind = within.and_then(|path| path.components().nth(1));
-        kind.is_some_and(|kind| kind.as_os_str() == SECRETS)
+        path_touches_secrets(&self.0, path)
+            || path
+                .canonicalize()
+                .is_ok_and(|real| path_touches_secrets(&self.0, &real))
     }
 
     pub fn keep(&self, thread: ThreadId, name: &str, from: &Path) -> io::Result<PathBuf> {
@@ -295,6 +297,55 @@ fn path_of(block: &Block) -> Option<PathBuf> {
     };
     let uri = Url::parse(uri).ok()?;
     uri.to_file_path().ok()
+}
+
+pub fn path_touches_secrets(files_root: &Path, path: &Path) -> bool {
+    let real_root = files_root.canonicalize().ok();
+    let roots = std::iter::once(files_root).chain(real_root.as_deref());
+    let mut roots = roots;
+    roots.any(|root| touches_secrets(root, path))
+}
+
+fn normalized_components(path: &Path) -> Vec<String> {
+    let path = if cfg!(target_os = "macos") {
+        path.strip_prefix("/System/Volumes/Data").unwrap_or(path)
+    } else {
+        path
+    };
+    let mut parts = vec![];
+    for part in path.components() {
+        match part {
+            std::path::Component::Normal(name) => {
+                let name = name.to_string_lossy();
+                parts.push(match cfg!(target_os = "macos") {
+                    true => name.to_lowercase(),
+                    false => name.into_owned(),
+                });
+            }
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            std::path::Component::RootDir
+            | std::path::Component::CurDir
+            | std::path::Component::Prefix(_) => {}
+        }
+    }
+    parts
+}
+
+fn touches_secrets(files_root: &Path, path: &Path) -> bool {
+    if !path.is_absolute() || !files_root.is_absolute() {
+        return false;
+    }
+    let root = normalized_components(files_root);
+    let candidate = normalized_components(path);
+    let Some(within) = candidate.strip_prefix(root.as_slice()) else {
+        return false;
+    };
+    match within {
+        [] | [_] => true,
+        [_, kind, ..] => kind == SECRETS,
+    }
 }
 
 pub fn as_paths(content: Vec<Block>) -> Vec<Block> {
@@ -409,5 +460,34 @@ mod tests {
         }
         assert_eq!(std::fs::read(there.join("a")).unwrap(), b"first");
         assert_eq!(std::fs::read_dir(files.folder()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn folders_that_contain_secrets_count_as_secrets() {
+        let folder = meh_testing::Folder::new();
+        let files = Files::new(folder.join("files"));
+        let thread = ThreadId::made_at(1);
+        make(&files.secrets(thread)).unwrap();
+        let key = files.secret(thread, "KEY");
+        std::fs::write(&key, "secret").unwrap();
+        let parcel = files.of_parcel(thread, ParcelId::made_at(2)).join("a.bin");
+        make(parcel.parent().unwrap()).unwrap();
+        std::fs::write(&parcel, "ok").unwrap();
+
+        for secret in [
+            files.root().to_path_buf(),
+            files.of(thread),
+            files.secrets(thread),
+            key,
+        ] {
+            assert!(files.holds_a_secret_at(&secret), "{}", secret.display());
+            assert!(
+                path_touches_secrets(files.root(), &secret),
+                "{}",
+                secret.display()
+            );
+        }
+        assert!(!files.holds_a_secret_at(&parcel));
+        assert!(!path_touches_secrets(files.root(), &parcel));
     }
 }

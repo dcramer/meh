@@ -90,6 +90,7 @@ async fn what_cant_be_taken_says_why_and_leaves_nothing() {
     let small = |allow_directory| ExportLimits {
         allow_directory,
         max_bytes: 8,
+        ..ExportLimits::APP
     };
     let too_big = ExportError::IsTooBig { bytes: 9, most: 8 };
     for (path, limits, why) in [
@@ -154,4 +155,68 @@ async fn an_older_room_gives_a_file_and_an_app_waits_until_it_rests() {
         ExportError::IsTooBig { bytes: 4, most: 3 }
     );
     assert_eq!(its.left(), 0);
+}
+
+#[tokio::test]
+async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused() {
+    let its = Life::new();
+    let home = its.sandbox.instance.room.home_dir();
+    fs::create_dir_all(home.join(".local/share")).unwrap();
+    fs::write(home.join(".local/share/report.md"), "ok").unwrap();
+    fs::create_dir_all(its.sandbox.instance.room.agent_dir()).unwrap();
+    fs::write(its.sandbox.instance.room.agent_dir().join("state"), "private").unwrap();
+    let files_root = its._project.fixture.dir.join("files");
+    let secrets = files_root
+        .join(its.sandbox.thread.to_string())
+        .join("secrets");
+    fs::create_dir_all(&secrets).unwrap();
+    fs::write(secrets.join("KEY"), "shh").unwrap();
+
+    let mut limits = A_FILE;
+    limits.files_root = Some(files_root.clone());
+    let exported = its
+        .takes("~/.local/share/report.md", limits.clone())
+        .await
+        .unwrap();
+    assert_eq!(fs::read(exported.path()).unwrap(), b"ok");
+    drop(exported);
+
+    assert_eq!(
+        its.takes("~/agent/state", limits.clone()).await.unwrap_err(),
+        ExportError::IsASecret
+    );
+    assert_eq!(
+        its.takes(&secrets.join("KEY").display().to_string(), limits.clone())
+            .await
+            .unwrap_err(),
+        ExportError::IsASecret
+    );
+
+    let mut folder_limits = ExportLimits::APP;
+    folder_limits.files_root = Some(files_root.clone());
+    assert_eq!(
+        its.takes(
+            &files_root
+                .join(its.sandbox.thread.to_string())
+                .display()
+                .to_string(),
+            folder_limits
+        )
+        .await
+        .unwrap_err(),
+        ExportError::IsASecret
+    );
+
+    let older = Life::with(true, |_| {});
+    let older_files = older._project.fixture.dir.join("files");
+    let older_secrets = older_files
+        .join(older.sandbox.thread.to_string())
+        .join("secrets");
+    fs::create_dir_all(&older_secrets).unwrap();
+    let mut older_limits = A_FILE;
+    older_limits.files_root = Some(older_files);
+    assert_eq!(
+        older.takes("Toy.app/Toy", older_limits).await.unwrap_err(),
+        ExportError::WaitsForRest
+    );
 }
