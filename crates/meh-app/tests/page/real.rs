@@ -299,7 +299,7 @@ fn a_screen_reader_finds_the_page() {
     let shown = never_shown();
     let reader = window::ScreenReader::on(&shown);
     let mut context = None;
-    let builder = finishes(fence::inside(&mut context)).builder;
+    let builder = finishes(fence::inside(Reaches::WhatACardNames, &mut context)).builder;
     let view = builder.with_html("<button>Send</button>");
     let view = view.build_as_child(&shown).unwrap();
     waits_for("the page's accessible content", || {
