@@ -1,10 +1,10 @@
 use super::{NEWEST_WITHIN, make_a_plugin};
 use crate::{
     adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
+    formatting::error_string,
     outpost::Outpost,
     packs::sum_of,
     repository::{included_in_a_new_one, uncommitted_skills},
-    words::say,
 };
 use meh_proto::id::ProjectId;
 use std::{
@@ -38,13 +38,13 @@ impl Outpost {
         });
         let found = tokio::time::timeout(NEWEST_WITHIN, look).await;
         let found = found.map_err(|_| "looking for them took too long")?;
-        let skills = found.map_err(say)?.map_err(say)?;
+        let skills = found.map_err(error_string)?.map_err(error_string)?;
         if skills.is_empty() {
             return Ok(None);
         }
-        let sum = sum_of(&serde_json::to_vec(&skills).map_err(say)?);
+        let sum = sum_of(&serde_json::to_vec(&skills).map_err(error_string)?);
         let name = format!("{UNCOMMITTED}-{}", &sum[..16]);
-        let put = async |folder: &Path| link(&skills, &sum, folder).map_err(say);
+        let put = async |folder: &Path| link(&skills, &sum, folder).map_err(error_string);
         self.0.skills.laid_out(&name, put).await.map(Some)
     }
 }

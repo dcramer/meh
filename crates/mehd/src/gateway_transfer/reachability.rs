@@ -1,7 +1,7 @@
 use crate::{
+    formatting,
     gateway::{Gateway, GatewayError},
     gateway_transfer::refusal,
-    words,
 };
 use meh_link::{
     api::{Moved, for_worker},
@@ -44,7 +44,7 @@ pub(super) async fn check_all_devices(
             }
             false => "Put them on the same network, or remove what you don't use anymore",
         };
-        let cut_off = words::all(&cut_off);
+        let cut_off = formatting::join_list(&cut_off);
         return Err(refusal(format!(
             "{cut_off} can't reach {}. {what_helps}",
             new.name

@@ -8,6 +8,7 @@ pub use tidying::Leftover;
 
 use super::Outpost;
 use crate::{
+    formatting::error_string,
     group_access::{GroupAccess, check_path},
     habitat::{LivesIn, Lodging},
     mcp::{self, Start},
@@ -15,7 +16,6 @@ use crate::{
     processes::{self, Environment},
     program_lookup,
     search_path::{self, Answer, Variable},
-    words::say,
     worker::WorkerError,
 };
 use meh_proto::{
@@ -73,8 +73,8 @@ impl Ready {
         let making = move || folders.iter().try_for_each(fs::create_dir_all);
         meh_telemetry::blocking(making)
             .await
-            .map_err(say)?
-            .map_err(say)
+            .map_err(error_string)?
+            .map_err(error_string)
     }
 
     fn starts(
@@ -83,7 +83,7 @@ impl Ready {
         path: Option<Variable>,
         more: Environment,
     ) -> Result<Start, String> {
-        let servers = fs::read_to_string(self.root.join(SERVERS)).map_err(say)?;
+        let servers = fs::read_to_string(self.root.join(SERVERS)).map_err(error_string)?;
         let program = Server::read(&servers)?.program();
         let program = program.ok_or("it has no program")?;
         let mut environment = more;
@@ -160,7 +160,7 @@ impl Ready {
         let ended = asked.await;
         Process::new(child).end().await;
         let ended = ended.map_err(|_| "it took over a minute".to_owned())?;
-        match ended.map_err(say)?.success() {
+        match ended.map_err(error_string)?.success() {
             true => Checked::said(&String::from_utf8_lossy(&said)),
             false => Err("it stopped with an error".to_owned()),
         }
@@ -230,7 +230,8 @@ impl Outpost {
             .code_of_extensions()
             .join(here::code_of(id))
             .join(mark);
-        let (data, cache, opens) = match self.worker().local(thread).map_err(say)?.lives_in {
+        let (data, cache, opens) = match self.worker().local(thread).map_err(error_string)?.lives_in
+        {
             LivesIn::Sandbox(Lodging { room, .. }) if !package.runs_on_the_device() => {
                 (room.data_of(&folder), room.cache_of(&folder), None)
             }
@@ -261,7 +262,7 @@ impl Outpost {
             .gateway_client()
             .ok_or("this device isn't connected to the gateway")?;
         let sent = gateway_client.download_extension(mark).await?;
-        let whole: Package = serde_json::from_slice(&sent).map_err(say)?;
+        let whole: Package = serde_json::from_slice(&sent).map_err(error_string)?;
         match whole.to_fetch.is_none() && whole.mark() == *mark {
             true => Ok(whole),
             false => Err("the gateway sent other files than it said".to_owned()),
@@ -274,7 +275,7 @@ impl Outpost {
         }
         let (whole, root) = (self.whole_extension(package).await?, root.to_owned());
         let unpacking = meh_telemetry::blocking(move || unpack(&whole, &root));
-        unpacking.await.map_err(say)?.map_err(say)
+        unpacking.await.map_err(error_string)?.map_err(error_string)
     }
 
     pub(super) async fn forget_notes_of_removed(&self) -> Result<(), WorkerError> {

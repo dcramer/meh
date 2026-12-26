@@ -1,5 +1,6 @@
 use super::{At, Server, Setup, didnt_work};
 use crate::{
+    formatting::error_string,
     mcp::{
         Refusal, Run,
         skills::{NotWhole, fetch},
@@ -7,7 +8,6 @@ use crate::{
     outpost::Outpost,
     process::Programs,
     secrets::heard,
-    words::say,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_link::{
@@ -174,7 +174,7 @@ pub async fn copy_of_a_skill(
     let copy: Result<_, Failure> = timeout(LONGEST, fetching)
         .await
         .map_err(|_| "it took too long to answer")?;
-    Ok(STANDARD.encode(copy?.written().map_err(say)?))
+    Ok(STANDARD.encode(copy?.written().map_err(error_string)?))
 }
 
 #[cfg(test)]

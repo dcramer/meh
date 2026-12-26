@@ -4,12 +4,12 @@ mod wanted;
 
 use super::{At, Proxy};
 use crate::{
+    formatting::error_string,
     outpost::{
         Outpost,
         skills::{kept::File, offered::Offered},
     },
     packs::copy::Copy,
-    words::say,
 };
 use meh_proto::id::ThreadId;
 use serde_json::Value;
@@ -92,7 +92,7 @@ impl Proxy {
             let place = outpost.lays_out(thread, &offered, &files)?;
             io::Result::Ok(answer::told(&offered.from(), &place, &files))
         });
-        tells.await.map_err(say)?.map_err(say)
+        tells.await.map_err(error_string)?.map_err(error_string)
     }
 }
 

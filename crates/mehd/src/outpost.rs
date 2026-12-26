@@ -49,6 +49,7 @@ pub use crate::proxy::At;
 use crate::{
     adapter::Catalog,
     connector_cache::ConnectorCache,
+    formatting::error_string,
     gateway_client::GatewayClient,
     harness::Described,
     home::Home,
@@ -60,7 +61,6 @@ use crate::{
     runner::{Runtime, ServerInventory},
     search_path,
     update::Updater,
-    words::say,
     worker::{Worker, WorkerError},
 };
 use about::About;

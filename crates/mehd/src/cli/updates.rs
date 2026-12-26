@@ -4,9 +4,8 @@ use super::{
     reach::{self, Reach},
 };
 use crate::{
-    now_ms,
+    formatting, now_ms,
     problem::{Exit, Problem, Result},
-    words,
 };
 use meh_link::{
     api::{
@@ -29,7 +28,7 @@ pub enum Whose {
 }
 
 pub fn say(is: &Updating, name_of: impl Fn(DeviceId) -> String, now: u64) -> Option<String> {
-    let next_try = |at| format!("Next try: {}", words::when(at, now));
+    let next_try = |at| format!("Next try: {}", formatting::relative_time(at, now));
     let its = version_name(is.version()?);
     Some(match is {
         Updating::Ready { .. } => format!("{its} is ready, waiting for your go-ahead"),
@@ -191,7 +190,7 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
             } else {
                 Exit::Failed
             };
-            let text = format!("{} couldn't be updated", words::all(&names));
+            let text = format!("{} couldn't be updated", formatting::join_list(&names));
             let why = many
                 .iter()
                 .map(|(name, why)| format!("{name}: {}", why.text));

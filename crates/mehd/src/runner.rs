@@ -22,11 +22,11 @@ pub use wire::*;
 use crate::{
     adapter::{Reply, Work},
     commands::{AskToRun, Run},
+    formatting::error_string,
     habitat::sandbox::Asked,
     ports::takes_connections,
     processes::{self, Environment},
     tools::definitions::INSTRUCTIONS,
-    words::say,
     worker::WorkerError,
 };
 use meh_link::{
@@ -311,7 +311,7 @@ pub trait Runtime: Send + Sync {
     fn stop_left(&self, thread: ThreadId, only: Option<String>) -> Reply<'_, Vec<String>> {
         let runners = self.runners();
         let stops = move || processes::stop_left(thread, only.as_deref(), &runners);
-        Box::pin(async { meh_telemetry::blocking(stops).await.map_err(say) })
+        Box::pin(async { meh_telemetry::blocking(stops).await.map_err(error_string) })
     }
     fn ack(&self, _run_id: &str, _seq: u64) {}
     fn ack_script(&self, _script_id: &str) {}

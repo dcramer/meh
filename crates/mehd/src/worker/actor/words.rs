@@ -3,10 +3,10 @@ use super::{
     question::{Open, Unanswered},
 };
 use crate::{
+    formatting::format_question,
     harness::on_device,
     now_ms,
     store::inbox::{Body, GoesOn, Item, Kept},
-    words::asked,
     worker::offers,
 };
 use meh_link::api::{Asks, Finished};
@@ -258,7 +258,7 @@ pub(super) fn news_of(finished: &Finished) -> String {
 }
 
 fn asked_by_a_subthread(title: &str, thread: ThreadId, asks: &Asks) -> String {
-    let asked = asked(asks);
+    let asked = format_question(asks);
     let who_answers = match asks.only_the_person {
         true => "Only the person can answer it.".to_owned(),
         false => format!(

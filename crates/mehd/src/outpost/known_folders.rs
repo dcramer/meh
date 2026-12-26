@@ -3,7 +3,7 @@ use super::{
     found_servers::Places,
     guarded::{Chosen, Guard, Way},
 };
-use crate::{repository, words::say};
+use crate::{formatting::error_string, repository};
 use meh_link::api::{CloneFolder, CloneFolders, FoundRepository};
 use std::{
     collections::BTreeMap,
@@ -170,7 +170,7 @@ impl Outpost {
         let own = clones::shown(&self.0.home.repositories(), &self.0.user);
         let known = self.known_folders()?;
         let found = meh_telemetry::blocking(move || known.for_clones());
-        let found = found.await.map_err(say)?;
+        let found = found.await.map_err(error_string)?;
         Ok(CloneFolders { own, found })
     }
 }

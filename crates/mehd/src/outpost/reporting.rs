@@ -1,7 +1,9 @@
 mod parts;
 
 use super::Outpost;
-use crate::{log_error, runner::Runtime, store::ends_a_turn, words::say, worker::Update};
+use crate::{
+    formatting::error_string, log_error, runner::Runtime, store::ends_a_turn, worker::Update,
+};
 use meh_link::{
     answer::Answer,
     api::{Ask, ErrorCode, Report, TerminalChunk},
@@ -152,7 +154,7 @@ impl Outpost {
     }
 
     fn hello(&self, at_once: Option<usize>) -> Result<Vec<Report>, String> {
-        let its_projects = self.0.worker.projects().map_err(say)?;
+        let its_projects = self.0.worker.projects().map_err(error_string)?;
         let held = self.0.held.lock().unwrap();
         let (info, there) = (held.about.now().clone(), held.folders.clone());
         let projects = its_projects
@@ -168,7 +170,8 @@ impl Outpost {
             .map(|(id, profile)| (*id, profile.clone()))
             .collect::<BTreeMap<_, _>>();
         drop(held);
-        let (mut reports, last) = parts::of(self.0.worker.all().map_err(say)?, there, at_once);
+        let (mut reports, last) =
+            parts::of(self.0.worker.all().map_err(error_string)?, there, at_once);
         reports.push(Report::Hello {
             info,
             threads: last.threads,

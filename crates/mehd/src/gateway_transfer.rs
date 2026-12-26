@@ -9,6 +9,7 @@ use crate::{
     config::{self, Before, Config, Role},
     database_copy::DatabaseCopy,
     disk_reserve::describe_write_error,
+    formatting::error_string,
     gateway::{Gateway, GatewayError, delete_unfinished_copies, empty_secrets},
     gateway_client::GatewayClient,
     home::Home,
@@ -17,7 +18,6 @@ use crate::{
     ports::{self, PORTS},
     private::{self, remove_or_report},
     update::{self, rollback},
-    words::say,
     worker::Worker,
 };
 use meh_link::{
@@ -91,9 +91,9 @@ pub(crate) fn request_restart(wait: Duration) {
 }
 
 pub fn reserve_address(home: &Home, own: DeviceId) -> Result<Moved, String> {
-    let config = Config::load(home).map_err(say)?;
-    let key = DeviceKey::load_or_create(&home.0.join("device.key")).map_err(say)?;
-    let certificate = GatewayCertificate::load_or_create(&home.0).map_err(say)?;
+    let config = Config::load(home).map_err(error_string)?;
+    let key = DeviceKey::load_or_create(&home.0.join("device.key")).map_err(error_string)?;
+    let certificate = GatewayCertificate::load_or_create(&home.0).map_err(error_string)?;
     let there = |addresses: &[SocketAddr], name| Moved {
         gateway: own,
         key: key.public(),
@@ -124,7 +124,7 @@ pub fn reserve_address(home: &Home, own: DeviceId) -> Result<Moved, String> {
     };
     held.keep_for(TRY_IT);
     let addresses = held.sockets.iter().map(TcpListener::local_addr);
-    let addresses: Vec<_> = addresses.collect::<io::Result<_>>().map_err(say)?;
+    let addresses: Vec<_> = addresses.collect::<io::Result<_>>().map_err(error_string)?;
     Ok(there(&addresses, config.name))
 }
 
@@ -136,7 +136,7 @@ pub async fn take_over(
 ) -> Result<(), String> {
     let _lock = OperationLock::try_transfer("this device")?;
     let TakeOver { to, size } = take;
-    let config = Config::load(home).map_err(say)?;
+    let config = Config::load(home).map_err(error_string)?;
     let Role::Worker { paired, hosted } = config.role else {
         return Err("this device doesn't belong to that gateway".into());
     };

@@ -3,7 +3,8 @@ mod for_workers;
 
 use super::reporting::Session;
 use crate::{
-    gateway_transfer, log_error, store::StoreError, tools, words::say, worker::WorkerError,
+    formatting::error_string, gateway_transfer, log_error, store::StoreError, tools,
+    worker::WorkerError,
 };
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
@@ -82,7 +83,10 @@ impl Session {
                 fine(())
             }),
             What::Notice(notice) => answer_now(notice, |its| {
-                outpost.updates().take_notice(&its.notice).map_err(say)
+                outpost
+                    .updates()
+                    .take_notice(&its.notice)
+                    .map_err(error_string)
             }),
             What::NewestAgents(agents) => answer_now(agents, |its| {
                 outpost.catalog().hear_newest(its.newest);
@@ -136,7 +140,7 @@ impl Session {
                     outpost
                         .hears_of_a_build(its.at_ms, its.is)
                         .await
-                        .map_err(say)
+                        .map_err(error_string)
                 })
                 .await
             }

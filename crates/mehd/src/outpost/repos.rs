@@ -4,10 +4,10 @@ use super::{
     guarded::Guard,
 };
 use crate::{
+    formatting::error_string,
     habitat,
     home::Home,
     log_error, repository,
-    words::say,
     worker::{Worker, WorkerError},
 };
 use meh_link::{
@@ -124,7 +124,7 @@ fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
 
 impl Outpost {
     pub(super) fn clones_folder(&self) -> Result<PathBuf, String> {
-        clones_folder(&self.0.worker, &self.0.home).map_err(say)
+        clones_folder(&self.0.worker, &self.0.home).map_err(error_string)
     }
 
     fn shown(&self, path: &Path) -> String {
@@ -177,7 +177,7 @@ impl Outpost {
         let (folder, user) = (folder.to_owned(), self.0.user.clone());
         let own = self.0.home.0.clone();
         let ready = move || clones::make_ready(&folder, &user, &own);
-        meh_telemetry::blocking(ready).await.map_err(say)?
+        meh_telemetry::blocking(ready).await.map_err(error_string)?
     }
 
     pub(super) async fn clone_to(
@@ -197,7 +197,10 @@ impl Outpost {
         for (project, path) in &moves {
             self.can_move(*project, path)?;
         }
-        self.0.worker.set_setting(CLONES_TO, &folder).map_err(say)?;
+        self.0
+            .worker
+            .set_setting(CLONES_TO, &folder)
+            .map_err(error_string)?;
         let shown = self.shown(&to);
         self.set_info(|info| info.projects.clones_to = Some(shown.clone()));
         self.match_up(&mut self.0.held.lock().unwrap());
@@ -247,7 +250,7 @@ impl Outpost {
             let worker = &outpost.0.worker;
             worker
                 .set_setting(MOVING, &Some((&from, &to)))
-                .map_err(say)?;
+                .map_err(error_string)?;
             let moved = worker.repo_moves(&from, &to, || repository::move_to(&from, &to));
             if moved.is_ok() {
                 let mut held = outpost.0.held.lock().unwrap();
@@ -256,10 +259,10 @@ impl Outpost {
             }
             worker
                 .set_setting(MOVING, &None::<(PathBuf, PathBuf)>)
-                .map_err(say)?;
-            moved.map_err(say)
+                .map_err(error_string)?;
+            moved.map_err(error_string)
         });
-        let moved: Result<(), String> = moved.await.map_err(say)?;
+        let moved: Result<(), String> = moved.await.map_err(error_string)?;
         moved.map_err(|why| format!("couldn't move {shown}: {why}"))
     }
 
@@ -284,7 +287,7 @@ impl Outpost {
         if to == now {
             return Ok(shown);
         }
-        let is_free = repository::is_free(&to).map_err(say)?;
+        let is_free = repository::is_free(&to).map_err(error_string)?;
         if move_repo || is_free {
             self.make_ready(to.parent().ok_or("choose a folder")?)
                 .await?;
@@ -312,11 +315,13 @@ impl Outpost {
         let shown = self.shown(&to);
         let user = self.0.user.clone();
         let look = move || {
-            let top = repository_at(&to.display().to_string(), &user).map_err(say)?;
+            let top = repository_at(&to.display().to_string(), &user).map_err(error_string)?;
             let remote = repository::remote(&top);
             Ok::<_, String>((top, remote))
         };
-        let (top, remote) = meh_telemetry::blocking(look).await.map_err(say)??;
+        let (top, remote) = meh_telemetry::blocking(look)
+            .await
+            .map_err(error_string)??;
         let is_it = match (&its, &remote) {
             (Some(its), Some(remote)) => same_remote(its, remote),
             (its, remote) => its.is_none() && remote.is_none(),
@@ -342,7 +347,9 @@ impl Outpost {
         let toward = Toward::Url(remote.clone());
         let git_proxy = self.git_proxy(&self.0.user, toward).await;
         let cloned = move || clones::clone(&remote, &to, git_proxy.as_ref());
-        meh_telemetry::blocking(cloned).await.map_err(say)?
+        meh_telemetry::blocking(cloned)
+            .await
+            .map_err(error_string)?
     }
 
     async fn clone_here(&self, name: &str, remote: String) -> Result<PathBuf, String> {
@@ -357,7 +364,7 @@ impl Outpost {
         let own_name = clones::repository_name(&remote, name);
         let (user, address) = (self.0.user.clone(), remote.clone());
         let look = move || clones::spot(&Guard::of(&user), &folder, &own_name, &address);
-        let spot = meh_telemetry::blocking(look).await.map_err(say)?;
+        let spot = meh_telemetry::blocking(look).await.map_err(error_string)?;
         let cloned = match spot {
             None => Err("every name for it is taken".to_owned()),
             Some(Spot::Here(path)) => Ok(path),
@@ -393,7 +400,7 @@ impl Outpost {
         let Some(gone) = gone.filter(|path| !path.is_dir()) else {
             return Ok(());
         };
-        let trees = self.0.worker.worktrees_of(&gone).map_err(say)?;
+        let trees = self.0.worker.worktrees_of(&gone).map_err(error_string)?;
         let found = self.known_folders()?.look().into_iter();
         let found = found.filter(|found| !found.is_guarded);
         let found: Vec<_> = found
@@ -406,7 +413,7 @@ impl Outpost {
             .collect();
         let is_it = |path: &Path| habitat::has_any_of(path, &trees).unwrap_or(false);
         if let Some((path, _)) = found.iter().find(|(path, _)| is_it(path)) {
-            follow(&self.0.worker, &gone, path).map_err(say)?;
+            follow(&self.0.worker, &gone, path).map_err(error_string)?;
             let mut held = self.0.held.lock().unwrap();
             held.checkouts.point(&gone, path);
             return self.save_checkouts(&mut held);
@@ -430,7 +437,7 @@ impl Outpost {
         let worker = &self.0.worker;
         let parent = parent.filter(|it| worker.project(*it).is_ok_and(|its| its == project));
         match parent {
-            Some(parent) => Ok(worker.local(parent).map_err(say)?.repo),
+            Some(parent) => Ok(worker.local(parent).map_err(error_string)?.repo),
             None => Ok(repo),
         }
     }
@@ -461,7 +468,7 @@ impl Outpost {
         let outpost = self.clone();
         meh_telemetry::blocking(move || outpost.follow_to_where_it_is(project))
             .await
-            .map_err(say)??;
+            .map_err(error_string)??;
         if let Some(path) = self.known_checkout(project)? {
             return Ok(Some(path));
         }
@@ -471,7 +478,7 @@ impl Outpost {
         let (outpost, missing) = (self.clone(), [(project, remote)]);
         meh_telemetry::blocking(move || outpost.look_for(&missing))
             .await
-            .map_err(say)??;
+            .map_err(error_string)??;
         self.known_checkout(project)
     }
 
@@ -491,7 +498,7 @@ impl Outpost {
     }
 
     fn save_checkouts(&self, held: &mut Held) -> Result<(), String> {
-        held.checkouts.save(&self.0.worker).map_err(say)?;
+        held.checkouts.save(&self.0.worker).map_err(error_string)?;
         self.match_up(held);
         Ok(())
     }
@@ -523,7 +530,7 @@ impl Outpost {
             return self.set_checkout(project, folder);
         }
         let top = meh_telemetry::blocking(move || repository_at(&path, &user));
-        let top = top.await.map_err(say)?.map_err(say)?;
+        let top = top.await.map_err(error_string)?.map_err(error_string)?;
         self.set_checkout(project, top)
     }
 
@@ -548,7 +555,7 @@ impl Outpost {
             let remote = repository::remote(&top);
             Ok::<_, Failure>((top, remote))
         });
-        let (top, remote) = looking.await.map_err(say)??;
+        let (top, remote) = looking.await.map_err(error_string)??;
         self.refuse_files_without_a_commit(&top).await?;
         let name = top.file_name().unwrap_or(top.as_os_str());
         let name = name.to_string_lossy().into_owned();

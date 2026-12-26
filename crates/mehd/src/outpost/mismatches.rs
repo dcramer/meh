@@ -1,5 +1,5 @@
 use super::{Outpost, TRY_AGAIN};
-use crate::{log_error, now_ms, words::say, worker::WorkerError};
+use crate::{formatting::error_string, log_error, now_ms, worker::WorkerError};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
@@ -138,13 +138,13 @@ impl Outpost {
         let found = self.change_waiting(|waiting, putting_back| {
             waiting.clone().before(putting_back.first().copied())
         });
-        let found = found.map_err(say)?;
+        let found = found.map_err(error_string)?;
         if found.is_empty() {
             return Ok(());
         }
         let through = self.ask(ask::Mismatches { found }).await?;
         let told = self.change_waiting(|waiting, _| waiting.are_told_through(through));
-        Ok(told.map_err(say)?)
+        Ok(told.map_err(error_string)?)
     }
 }
 

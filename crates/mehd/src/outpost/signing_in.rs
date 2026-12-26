@@ -4,6 +4,7 @@ use super::{
     sandboxes::{ANOTHER_ACCOUNT, signs_in_apart},
 };
 use crate::{
+    formatting::error_string,
     habitat::delete,
     install::kept_as,
     log_error,
@@ -11,7 +12,6 @@ use crate::{
     now_ms,
     runner::{SignInSpec, TerminalSpec},
     search_path,
-    words::say,
 };
 use meh_link::{
     api::{
@@ -451,10 +451,10 @@ impl Outpost {
         } else {
             let name = format!("{}-{}", kept_as(harness), now_ms());
             let folder = self.0.home.accounts().join(name);
-            std::fs::create_dir_all(&folder).map_err(say)?;
+            std::fs::create_dir_all(&folder).map_err(error_string)?;
             held.places.push(Place::new(harness, Some(folder.clone())));
             let saved = self.0.worker.set_setting("places", &held.places);
-            saved.map_err(say)?;
+            saved.map_err(error_string)?;
             Some(folder)
         };
         let its = SigningIn {

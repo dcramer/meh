@@ -1,5 +1,5 @@
 use super::{Outpost, TRY_AGAIN};
-use crate::{runner::Uses, system_load::LoadHistory, words::say};
+use crate::{formatting::error_string, runner::Uses, system_load::LoadHistory};
 use meh_link::{
     api::{Report, ask},
     disk::{CleanUp, Own, Taken},
@@ -166,7 +166,7 @@ impl Outpost {
         };
         let (taken, cleaned) = (measured.taken.clone(), measured.cleaned.clone());
         let own = measured.own;
-        self.ask(measured).await.map_err(say)?;
+        self.ask(measured).await.map_err(error_string)?;
         had.folders = taken.or(had.folders.take());
         had.own = own.or(had.own);
         had.cleaned = cleaned.or(had.cleaned.take());

@@ -5,9 +5,8 @@ use super::{
     reach::{self, Reach},
 };
 use crate::{
-    config, doctor, now_ms,
+    config, doctor, formatting, now_ms,
     problem::{Problem, Result},
-    words,
 };
 use meh_link::{
     api::{
@@ -91,7 +90,9 @@ pub fn say(its: &DeviceState, now: u64) -> String {
         (DeviceIs::Online, _) => "online".to_owned(),
         (DeviceIs::Restarting, _) => "updating, and back soon".to_owned(),
         (DeviceIs::Suspended, _) => "suspended".to_owned(),
-        (DeviceIs::Offline, Some(ms)) => format!("offline since {}", words::when(ms, now)),
+        (DeviceIs::Offline, Some(ms)) => {
+            format!("offline since {}", formatting::relative_time(ms, now))
+        }
         (DeviceIs::Offline, None) => "offline".to_owned(),
         (DeviceIs::Unknown, _) => String::new(),
     }
@@ -151,7 +152,7 @@ pub fn isnt_there(name: &str, its: &DeviceState) -> Problem {
     if its.is == DeviceIs::Restarting {
         return Problem::unreachable(format!("{name} is updating, and back soon"));
     }
-    let text = words::offline(name, None, its.seen_ms, now_ms());
+    let text = formatting::format_offline_device(name, None, its.seen_ms, now_ms());
     Problem::unreachable(text.trim_end_matches('.'))
         .detail("Check that it's on, and on the same network or VPN as your gateway.")
         .hint(format!(
@@ -197,6 +198,6 @@ async fn elsewhere(reach: &Reach, id: DeviceId, out: Out) -> Result<()> {
     out.data(&json!({"device": id, "report": report}));
     match problems {
         0 => Ok(()),
-        count => Err(format!("{} on {name}", words::count(count, "problem")).into()),
+        count => Err(format!("{} on {name}", formatting::pluralize(count, "problem")).into()),
     }
 }

@@ -3,12 +3,12 @@ use super::{
     guarded::{Chosen, Guard},
 };
 use crate::{
+    formatting::error_string,
     harness::{
         on_device,
         servers::{self, Known, OwnSettings, Server},
     },
     repository,
-    words::say,
 };
 use meh_link::{
     api::{FoundServer, Lent},
@@ -155,7 +155,7 @@ impl Outpost {
         let places = self.places_of_the_agents();
         meh_telemetry::blocking(move || places.look())
             .await
-            .map_err(say)
+            .map_err(error_string)
     }
 
     pub(super) async fn secrets_of_found(

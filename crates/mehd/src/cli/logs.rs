@@ -3,9 +3,8 @@ use super::{
     reach::{self, Reach},
 };
 use crate::{
-    config, log,
+    config, formatting, log,
     problem::{Problem, Result},
-    words,
 };
 use meh_link::api::members::{Did, GetLog};
 use serde_json::json;
@@ -78,7 +77,7 @@ pub async fn audit(limit: u32, out: Out) -> Result<()> {
     };
     let newest_last = || all.iter().rev();
     let rows = newest_last().map(|it| {
-        let at = words::stamp(it.at_ms);
+        let at = formatting::format_timestamp(it.at_ms);
         vec![at, name(&it.device), it.what.clone()]
     });
     out.table(&rows.collect::<Vec<_>>());

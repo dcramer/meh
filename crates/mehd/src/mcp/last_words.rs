@@ -1,7 +1,7 @@
 use super::hidden::Hidden;
 use crate::{
+    formatting::truncate,
     rpc::{self, Said},
-    words::truncate,
 };
 use std::{
     collections::VecDeque,

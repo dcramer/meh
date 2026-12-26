@@ -1,10 +1,10 @@
 use crate::{
+    formatting::error_string,
     gateway_client::GatewayClient,
     git_proxy::GitProxy,
     install::Asks,
     outpost::{NO_GATEWAY, Outpost},
     repository::Toward,
-    words::say,
     worker::WorkerError,
 };
 use meh_link::{
@@ -69,7 +69,7 @@ impl Outpost {
     }
 
     pub async fn pr_at_hand(&self, thread: ThreadId) -> Result<Option<PullRequest>, Failure> {
-        let summary = self.worker().summary(thread).map_err(say)?;
+        let summary = self.worker().summary(thread).map_err(error_string)?;
         if let Some(only) = summary.works_on() {
             return Ok(Some(only.clone()));
         }
@@ -130,8 +130,11 @@ impl Outpost {
         draft: bool,
     ) -> Result<(PrDetail, Opened), Failure> {
         self.uses_github()?;
-        let habitat = self.worker().habitat(thread).map_err(say)?;
-        let pushed = habitat.push(self.gateway_client()).await.map_err(say)?;
+        let habitat = self.worker().habitat(thread).map_err(error_string)?;
+        let pushed = habitat
+            .push(self.gateway_client())
+            .await
+            .map_err(error_string)?;
         if let Some(known) = self.open_pr_from(thread, &pushed.branch) {
             let id = known.id().ok_or("this thread has no pull request")?;
             let known = self.pr_at_most(thread, id, Duration::ZERO).await?;
@@ -158,7 +161,7 @@ impl Outpost {
             draft,
         });
         let opened = self.ask(ask::OpenPr { new }).await?;
-        self.take_pr(thread, &opened).await.map_err(say)?;
+        self.take_pr(thread, &opened).await.map_err(error_string)?;
         Ok((opened.is, Opened::Now))
     }
 
@@ -175,7 +178,7 @@ impl Outpost {
         self.uses_github()?;
         let at_most_ms = old.as_millis() as u64;
         let known = self.ask(ask::Pr { pr, at_most_ms }).await?;
-        self.take_pr(thread, &known).await.map_err(say)?;
+        self.take_pr(thread, &known).await.map_err(error_string)?;
         Ok(known)
     }
 
@@ -187,7 +190,7 @@ impl Outpost {
     ) -> Result<PrDetail, Failure> {
         self.uses_github()?;
         let known = self.ask(ask::ChangePr { pr, change }).await?;
-        self.take_pr(thread, &known).await.map_err(say)?;
+        self.take_pr(thread, &known).await.map_err(error_string)?;
         Ok(known.is)
     }
 

@@ -1,6 +1,7 @@
 use super::{Outpost, accounts::provider_of};
 use crate::{
     adapter::Reply,
+    formatting::error_string,
     gateway_client::GatewayClient,
     habitat::{
         LivesIn,
@@ -11,7 +12,6 @@ use crate::{
     },
     harness::model_service::GetsToItsModels,
     internet,
-    words::say,
 };
 use meh_proto::id::{ProfileId, ThreadId};
 use std::{
@@ -39,11 +39,11 @@ impl Outpost {
     }
 
     fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
-        let local = self.0.worker.local(thread).map_err(say)?;
+        let local = self.0.worker.local(thread).map_err(error_string)?;
         let LivesIn::Sandbox(lodging) = local.lives_in else {
             return Err("that thread has no sandbox".to_owned());
         };
-        let profile = self.0.worker.summary(thread).map_err(say)?.profile;
+        let profile = self.0.worker.summary(thread).map_err(error_string)?.profile;
         Ok(Lodger {
             thread,
             profile,
@@ -54,10 +54,10 @@ impl Outpost {
     }
 
     pub async fn may_open(&self, thread: ThreadId, address: &str) -> Result<(), String> {
-        if !self.0.worker.is_sandboxed(thread).map_err(say)? {
+        if !self.0.worker.is_sandboxed(thread).map_err(error_string)? {
             return Ok(());
         }
-        let port = self.0.worker.local(thread).map_err(say)?.port;
+        let port = self.0.worker.local(thread).map_err(error_string)?.port;
         let is_led_in = self.0.runtime.leads_in(thread).is_some();
         let its_own = |its: &Url| {
             let here = matches!(its.host_str(), Some("localhost" | "127.0.0.1"));

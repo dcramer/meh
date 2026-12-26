@@ -1,6 +1,7 @@
 use super::{UNCOMMITTED, make_a_plugin};
 use crate::{
     adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
+    formatting::error_string,
     harness::on_device,
     mcp_servers::{
         ServerConfig,
@@ -9,7 +10,6 @@ use crate::{
     outpost::Outpost,
     packs::{about::for_agents_at_most, sum_of},
     proxy::skills::TOOL,
-    words::say,
 };
 use meh_link::{
     api::order::GivenSkill,
@@ -228,7 +228,9 @@ impl Outpost {
             let texts: Vec<_> = all.iter().map(|its| its.stand_ins()).collect();
             let sum = sum_of(json!([label, texts]).to_string().as_bytes());
             let name = format!("{label}-{}", &sum[..SUM]);
-            let put = async |folder: &Path| put_stand_ins(&all, &label, &sum, folder).map_err(say);
+            let put = async |folder: &Path| {
+                put_stand_ins(&all, &label, &sum, folder).map_err(error_string)
+            };
             ready.push(self.0.skills.laid_out(&name, put).await);
         }
         ready

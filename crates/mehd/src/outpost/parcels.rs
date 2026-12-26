@@ -5,10 +5,10 @@ use super::{
 use crate::{
     disk_reserve::{check_room, describe_write_error},
     files::{CanSee, Names, link},
+    formatting::error_string,
     gateway_client::DownloadError,
     habitat::{NotTaken, Taken, Wants, read_up_to},
     incoming_file::IncomingFile,
-    words::say,
 };
 use axum::body::Body;
 use futures_core::Stream as _;
@@ -90,7 +90,7 @@ fn name_of(given: &str) -> String {
 
 pub fn links(files: &[Found]) -> Result<Vec<Block>, String> {
     let links = files.iter().map(|file| link(&file.path));
-    links.collect::<io::Result<_>>().map_err(say)
+    links.collect::<io::Result<_>>().map_err(error_string)
 }
 
 fn enclose(files: Vec<Found>) -> Result<(Vec<Enclosed>, Vec<Arc<OnOffer>>), String> {
@@ -145,11 +145,14 @@ impl Outpost {
         given: &str,
         wants: Wants,
     ) -> Result<Result<Taken, NotTaken>, String> {
-        let habitat = self.worker().habitat(thread).map_err(say)?;
+        let habitat = self.worker().habitat(thread).map_err(error_string)?;
         if self.holds_a_secret_at(&habitat.runs_in().join(given)) {
             return Ok(Err(NotTaken::IsASecret));
         }
-        habitat.take_out(given.to_owned(), wants).await.map_err(say)
+        habitat
+            .take_out(given.to_owned(), wants)
+            .await
+            .map_err(error_string)
     }
 
     async fn take_a_file(
@@ -179,7 +182,8 @@ impl Outpost {
                     let size = taken.path().metadata()?.len();
                     Ok((files.keep(thread, &name, taken.path())?, size))
                 };
-                let kept: io::Result<_> = meh_telemetry::blocking(keep).await.map_err(say)?;
+                let kept: io::Result<_> =
+                    meh_telemetry::blocking(keep).await.map_err(error_string)?;
                 let (kept, size) = kept.map_err(|error| describe_write_error(&error))?;
                 left = left.saturating_sub(size);
                 path = kept;
@@ -197,7 +201,7 @@ impl Outpost {
     ) -> Result<Contents, Problem> {
         let taken = self.take_a_file(thread, given, most).await?;
         let read = meh_telemetry::blocking(move || read_up_to(most, taken.path()));
-        let (name, bytes) = (name_of(given), read.await.map_err(say)?);
+        let (name, bytes) = (name_of(given), read.await.map_err(error_string)?);
         let bytes = bytes.map_err(|why| why_not(given, why))?;
         Ok(Contents { name, bytes })
     }
@@ -208,7 +212,7 @@ impl Outpost {
             fits(&files, most)?;
             enclose(files)
         });
-        let (enclosed, files) = enclosed.await.map_err(say)??;
+        let (enclosed, files) = enclosed.await.map_err(error_string)??;
         let parcel = Parcel {
             id: ParcelId::made_at(crate::now_ms()),
             from,
@@ -221,7 +225,7 @@ impl Outpost {
     }
 
     pub fn can_see(&self, thread: ThreadId) -> Result<CanSee, String> {
-        let is_sandboxed = self.worker().is_sandboxed(thread).map_err(say)?;
+        let is_sandboxed = self.worker().is_sandboxed(thread).map_err(error_string)?;
         Ok(CanSee::of_one(is_sandboxed))
     }
 
@@ -243,7 +247,7 @@ impl Outpost {
     ) -> Result<Vec<Block>, String> {
         let files = self.home().files();
         let links = paths.map(|path| link(&files.share(thread, with, path, can_see)?));
-        links.collect::<io::Result<_>>().map_err(say)
+        links.collect::<io::Result<_>>().map_err(error_string)
     }
 
     fn on_offer(&self, from: ThreadId, parcel: ParcelId) -> Option<Offer> {
@@ -290,7 +294,7 @@ impl Outpost {
             coming.becomes(&there).map_err(not_written)?;
         }
         let links = picked.iter().map(|name| link(&there.join(name)));
-        links.collect::<io::Result<_>>().map_err(say)
+        links.collect::<io::Result<_>>().map_err(error_string)
     }
 
     async fn fetch(
@@ -330,7 +334,7 @@ impl Outpost {
             tokio::time::sleep(LOOKS_EVERY).await;
         }
         let finished = meh_telemetry::blocking(move || incoming.finish());
-        finished.await.map_err(say)?
+        finished.await.map_err(error_string)?
     }
 
     pub(super) async fn with_its_files(

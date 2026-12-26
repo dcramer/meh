@@ -1,4 +1,4 @@
-use crate::{git::git_within, words::say};
+use crate::{formatting::error_string, git::git_within};
 use meh_proto::folder::Words;
 use std::{
     collections::VecDeque,
@@ -22,7 +22,7 @@ pub(super) fn in_worktree(root: &Path, words: &str) -> Result<Vec<String>, Strin
         "--exclude-standard",
         "-z",
     ];
-    let said = git_within(LISTS_WITHIN, root, ask, None).map_err(say)?;
+    let said = git_within(LISTS_WITHIN, root, ask, None).map_err(error_string)?;
     let all = said.split(|byte| *byte == 0).take(MOST_LOOKED_THROUGH);
     let all = all.filter_map(|path| str::from_utf8(path).ok());
     Ok(best(root, all, &words))

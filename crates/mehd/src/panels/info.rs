@@ -1,5 +1,5 @@
 use super::{Context, Panel, show};
-use crate::{adapter::Reply, habitat::LivesIn, words::say};
+use crate::{adapter::Reply, formatting::error_string, habitat::LivesIn};
 use meh_link::answer::Failure;
 use meh_proto::ui::{Glance, Shown, Tab, View};
 use serde_json::Value;
@@ -34,7 +34,7 @@ impl Panel for Info {
             let Context {
                 outpost, thread, ..
             } = context;
-            let local = outpost.worker().local(thread).map_err(say)?;
+            let local = outpost.worker().local(thread).map_err(error_string)?;
             let mut code = vec!["Branch".to_owned()];
             let folder = if local.removed {
                 "Cleaned up. Send a message to bring it back.".to_owned()

@@ -2,7 +2,7 @@ use super::{
     search,
     worktree::{self, Worktree},
 };
-use crate::{git::GitError, words::say, worker::WorkerError};
+use crate::{formatting::error_string, git::GitError, worker::WorkerError};
 use meh_proto::folder::{Entry, File, Look, Place};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -61,16 +61,16 @@ fn is_untouched(tree: &Worktree) -> Result<bool, GitError> {
 
 fn look_in(tree: &Worktree, look: &Look) -> Result<Value, String> {
     Ok(match look {
-        Look::Changes => json!(worktree::changes(tree).map_err(say)?),
+        Look::Changes => json!(worktree::changes(tree).map_err(error_string)?),
         Look::Diff { path } => {
             within(&tree.path, path)?;
-            json!(worktree::diff(tree, path).map_err(say)?)
+            json!(worktree::diff(tree, path).map_err(error_string)?)
         }
         Look::List { path } => json!(entries(&there(&tree.path, path)?)?),
         Look::Read { path } => json!(read_file(&there(&tree.path, path)?)?),
         Look::Find { link } => json!(find(&tree.path, link)?),
         Look::Search { words } => json!(search::in_worktree(&tree.path, words)?),
-        Look::Branch => json!(worktree::checked_out(tree).map_err(say)?),
+        Look::Branch => json!(worktree::checked_out(tree).map_err(error_string)?),
     })
 }
 
@@ -96,7 +96,7 @@ pub fn within(root: &Path, path: &str) -> Result<PathBuf, String> {
     if !relative.components().all(is_plain) {
         return Err(outside());
     }
-    let root = root.canonicalize().map_err(say)?;
+    let root = root.canonicalize().map_err(error_string)?;
     let full = root.join(relative);
     let there = full.ancestors().find_map(|it| it.canonicalize().ok());
     if there.is_some_and(|it| it.starts_with(&root)) {
@@ -146,7 +146,7 @@ pub fn without_line(link: &str) -> Option<(&str, u32)> {
 fn inside(folder: &Path, path: &str) -> Result<String, String> {
     let path = in_wsl(path).unwrap_or_else(|| path.to_owned());
     let path = Path::new(&path);
-    let root = folder.canonicalize().map_err(say)?;
+    let root = folder.canonicalize().map_err(error_string)?;
     let relative = [folder, root.as_path()]
         .iter()
         .find_map(|root| path.strip_prefix(root).ok())
@@ -191,7 +191,7 @@ fn entries(folder: &Path) -> Result<Option<Vec<Entry>>, String> {
     if folder.is_file() {
         return Ok(None);
     }
-    let all = fs::read_dir(folder).map_err(say)?.flatten();
+    let all = fs::read_dir(folder).map_err(error_string)?.flatten();
     let mut all: Vec<_> = all
         .filter(|entry| entry.file_name() != ".git")
         .map(|entry| Entry {
@@ -204,10 +204,10 @@ fn entries(folder: &Path) -> Result<Option<Vec<Entry>>, String> {
 }
 
 pub fn read_file(path: &Path) -> Result<File, String> {
-    if path.metadata().map_err(say)?.len() > LARGEST_SHOWN {
+    if path.metadata().map_err(error_string)?.len() > LARGEST_SHOWN {
         return Ok(File::TooBig(true));
     }
-    Ok(shown(fs::read(path).map_err(say)?))
+    Ok(shown(fs::read(path).map_err(error_string)?))
 }
 
 fn shown(bytes: Vec<u8>) -> File {

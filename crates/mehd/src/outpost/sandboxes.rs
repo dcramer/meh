@@ -1,11 +1,11 @@
 use super::{Held, Outpost};
 use crate::{
     files::ONLY_YOU,
+    formatting::error_string,
     habitat::{delete, sandbox::away_from_the_keychain},
     harness::{Described, model_service::GetsToItsModels},
     log_error,
     native_agents::uses_adapter,
-    words::say,
 };
 use meh_link::{
     habitat::{HabitatsThere, Sandboxes},
@@ -116,14 +116,14 @@ impl Outpost {
         if !new.symlink_metadata().is_ok_and(|its| its.is_file()) {
             return Err("it left no sign-in for sandboxes".to_owned());
         }
-        only_yours(folder).map_err(say)?;
+        only_yours(folder).map_err(error_string)?;
         if uses_adapter(profile.harness) {
-            leaves_only(folder, Some(file)).map_err(say)?;
+            leaves_only(folder, Some(file)).map_err(error_string)?;
         }
         if to.is_dir() && !to.is_symlink() {
-            delete(&to).map_err(say)?;
+            delete(&to).map_err(error_string)?;
         }
-        std::fs::rename(new, &to).map_err(say)
+        std::fs::rename(new, &to).map_err(error_string)
     }
 
     pub(super) fn forgets_sign_ins_for_sandboxes(&self, held: &Held) {
@@ -164,9 +164,9 @@ impl Outpost {
         harness: Harness,
         folder: &Path,
     ) -> Result<crate::adapter::Command, String> {
-        only_yours(&self.0.home.sign_ins_of_sandboxes()).map_err(say)?;
+        only_yours(&self.0.home.sign_ins_of_sandboxes()).map_err(error_string)?;
         let mut makes = DirBuilder::new();
-        makes.mode(ONLY_YOU).create(folder).map_err(say)?;
+        makes.mode(ONLY_YOU).create(folder).map_err(error_string)?;
         let (command, environment) = self.0.catalog.sign_in(harness, Some(folder))?;
         Ok((away_from_the_keychain(command), environment))
     }

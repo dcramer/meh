@@ -1,9 +1,9 @@
 use crate::{
+    formatting::error_string,
     habitat::{Taken, Wants},
     mcp::Refusal,
     mcp_servers::{ServerConfig, ServerLifetime},
     outpost::Outpost,
-    words::say,
 };
 use meh_proto::id::ThreadId;
 use serde::Deserialize;
@@ -41,7 +41,7 @@ pub async fn prepare(
     if serving.runs == ServerLifetime::Device {
         let takes = tool["_meta"].get(TAKES).cloned();
         let takes = takes.map(serde_json::from_value).transpose();
-        let Takes { files, addresses } = takes.map_err(say)?.unwrap_or_default();
+        let Takes { files, addresses } = takes.map_err(error_string)?.unwrap_or_default();
         for name in files {
             let Some(path) = given(&mut params, &name)? else {
                 continue;

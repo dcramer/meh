@@ -1,5 +1,5 @@
 use super::Outpost;
-use crate::{habitat::Question, words::say};
+use crate::{formatting::error_string, habitat::Question};
 use meh_link::answer::{Answer, FailureKind};
 use meh_proto::{
     folder::{Found, Look, Seen, Watched},
@@ -20,7 +20,7 @@ fn is_elsewhere(path: &str) -> bool {
 
 impl Outpost {
     pub async fn look_in_folder(&self, thread: ThreadId, look: Look) -> Result<Seen, String> {
-        let local = self.worker().local(thread).map_err(say)?;
+        let local = self.worker().local(thread).map_err(error_string)?;
         let found = match self.looks_elsewhere(thread, &look).await {
             Some(Err(why)) if local.removed && why.kind == FailureKind::Gone => Found::Gone,
             Some(found) => found.map_or_else(|why| Found::Failed(why.words), Found::Answer),
@@ -28,7 +28,7 @@ impl Outpost {
             None => {
                 let habitat = self.worker().habitat_of(thread, &local);
                 let found = habitat.ask(Question::Folder(look)).await;
-                found.map_or_else(|error| Found::Failed(say(error)), Found::Answer)
+                found.map_or_else(|error| Found::Failed(error_string(error)), Found::Answer)
             }
         };
         Ok(Seen {

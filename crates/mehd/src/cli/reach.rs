@@ -346,7 +346,7 @@ fn one<K: Copy + ToString>(all: impl Iterator<Item = (K, String)>, wanted: &str)
             let none = if known.is_empty() {
                 none
             } else {
-                none.detail(format!("There's {}.", crate::words::all(&known)))
+                none.detail(format!("There's {}.", crate::formatting::join_list(&known)))
             };
             Err(none.hint("meh device"))
         }

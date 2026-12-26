@@ -1,9 +1,9 @@
 use crate::{
+    formatting::error_string,
     log_error, now_ms,
     outpost::Outpost,
     store::SavedToolCall,
     tools::{find, find_here, in_another, ok_answer, state, work},
-    words::say,
     worker::{Update, WorkerError},
 };
 use meh_link::{
@@ -150,7 +150,7 @@ impl Outpost {
         self.worker()
             .wait_tool(thread, waits, tool_call)
             .await
-            .map_err(say)?;
+            .map_err(error_string)?;
         Ok(ends)
     }
 
@@ -158,7 +158,7 @@ impl Outpost {
         if ids.contains(&thread) {
             return Err("a thread can't wait for itself".into());
         }
-        let project = self.worker().project(thread).map_err(say)?;
+        let project = self.worker().project(thread).map_err(error_string)?;
         let mut titles = vec![];
         for id in &ids {
             titles.push(find(self, thread, project, *id).await?.summary.title);
@@ -184,7 +184,7 @@ impl Outpost {
         }
         let outpost = self.clone();
         let push = meh_telemetry::blocking(move || outpost.last_push(thread)).await;
-        let push = push.map_err(say)?.map_err(say)?;
+        let push = push.map_err(error_string)?.map_err(error_string)?;
         match (push, pr) {
             (Some(of), _) => self.on_a_build(thread, of),
             (None, Some(pr)) => Ok(checks_on(&pr)),
@@ -201,7 +201,7 @@ impl Outpost {
 
     fn on_a_link(&self, thread: ThreadId, link: &str) -> Result<For, Failure> {
         self.uses_github()?;
-        let summary = self.worker().summary(thread).map_err(say)?;
+        let summary = self.worker().summary(thread).map_err(error_string)?;
         let of = Watched::of_url(link).ok_or_else(|| {
             format!("{link} isn't a link to a run, a whole commit or a pull request on GitHub")
         })?;

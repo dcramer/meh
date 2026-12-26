@@ -11,6 +11,7 @@ use crate::{
         door::{self, Leads, Opened},
         shell, stand_in,
     },
+    formatting::error_string,
     install::{
         InstallError, Installer,
         folders::{InUse, Turns, comes_whole},
@@ -19,7 +20,6 @@ use crate::{
     log_error,
     processes::Environment,
     search_path,
-    words::say,
 };
 use meh_link::{
     api::door::{AskThroughDoor, opened_for},
@@ -278,9 +278,9 @@ impl Commands {
                 .brings(&name, &version, installer.as_ref(), &root)
                 .await;
             let program = got.map_err(|why| format!("couldn't get {name} {version}: {why}"))?;
-            Runs::begins(&root, program, &runs, &in_use).map_err(say)
+            Runs::begins(&root, program, &runs, &in_use).map_err(error_string)
         });
-        gets.await.map_err(say)?
+        gets.await.map_err(error_string)?
     }
 
     fn remove_unused(
@@ -410,7 +410,7 @@ impl Outpost {
         asked: AskToRun,
     ) -> Result<Option<Run>, String> {
         let AskToRun { name, around } = asked;
-        let project = self.0.worker.project(thread).map_err(say)?;
+        let project = self.0.worker.project(thread).map_err(error_string)?;
         let is_off = |state: &State| {
             let brought = all_brought(state).remove(&name);
             let its = brought.map(|its| its.extension);
@@ -473,7 +473,7 @@ impl Outpost {
         let its = brought.command.files(&filled_in);
         let into = files.clone();
         let written = meh_telemetry::blocking(move || writes(&into, its)).await;
-        written.map_err(say)?.map_err(say)?;
+        written.map_err(error_string)?.map_err(error_string)?;
         Ok(Some(Run {
             program,
             environment: brought.command.env(&filled_in),

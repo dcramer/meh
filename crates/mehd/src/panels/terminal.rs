@@ -3,8 +3,8 @@ mod on_screen;
 use super::{Context, Panel, show};
 use crate::{
     adapter::Reply,
+    formatting::error_string,
     runner::{TerminalSpec, everywhere::terminal_of},
-    words::say,
 };
 use meh_link::answer::Failure;
 use meh_proto::ui::{Shown, TERMINAL_PANEL, View};
@@ -30,8 +30,12 @@ impl Panel for Terminal {
             let Context {
                 outpost, thread, ..
             } = context;
-            let local = outpost.worker().local(thread).map_err(say)?;
-            let has_expired = outpost.worker().summary(thread).map_err(say)?.has_expired();
+            let local = outpost.worker().local(thread).map_err(error_string)?;
+            let has_expired = outpost
+                .worker()
+                .summary(thread)
+                .map_err(error_string)?
+                .has_expired();
             if local.removed || has_expired {
                 return Ok(show(View::no_folder()));
             }
@@ -54,7 +58,7 @@ impl Panel for Terminal {
     fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, Failure> {
         Box::pin(async move {
             let local = context.outpost.worker().local(context.thread);
-            if local.map_err(say)?.removed {
+            if local.map_err(error_string)?.removed {
                 return Ok(View::no_folder().in_words());
             }
             let id = terminal_of(context.thread);
@@ -63,7 +67,7 @@ impl Panel for Terminal {
                 return Ok("No shell is running here".to_owned());
             };
             let on_screen = meh_telemetry::blocking(move || on_screen::read(&replay));
-            Ok(on_screen.await.map_err(say)?)
+            Ok(on_screen.await.map_err(error_string)?)
         })
     }
 }

@@ -1,6 +1,6 @@
 use super::{Context, Panel, plural, show};
 use crate::adapter::Reply;
-use crate::words::{say, whole_sentence};
+use crate::formatting::{capitalize_sentence, error_string};
 use meh_link::{
     answer::Failure,
     shared::{GITHUB, State},
@@ -105,14 +105,18 @@ impl Panel for PullRequest {
         Box::pin(async move {
             let has_done_it = !action.is_null();
             if has_done_it {
-                perform(&context, serde_json::from_value(action).map_err(say)?).await?;
+                perform(
+                    &context,
+                    serde_json::from_value(action).map_err(error_string)?,
+                )
+                .await?;
             }
             context.outpost.look_for_pushes(vec![context.thread]).await;
             let view = overview(&context).await;
             match view {
                 Err(why) if has_done_it => Ok(show(View::nothing_since(
                     "That worked, but this can't be shown now",
-                    whole_sentence(&why.words),
+                    capitalize_sentence(&why.words),
                 ))),
                 shown => shown,
             }
@@ -230,7 +234,7 @@ async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
         ..
     } = *context;
     let which = || {
-        let summary = outpost.worker().summary(thread).map_err(say)?;
+        let summary = outpost.worker().summary(thread).map_err(error_string)?;
         let mut its = summary.pull_requests();
         let pr = match (&asked.pr, its.next(), its.next()) {
             (Some(id), ..) => summary.pull_request(id),
@@ -263,7 +267,7 @@ async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
     let sent = outpost
         .worker()
         .send(thread, vec![Block::text(text)], device);
-    sent.await.map_err(say)?;
+    sent.await.map_err(error_string)?;
     Ok(())
 }
 
@@ -357,7 +361,7 @@ async fn overview(context: &Context<'_>) -> Result<Shown, Failure> {
     if let Some(view) = not_signed_in(&outpost.state()) {
         return Ok(show(view));
     }
-    let summary = outpost.worker().summary(*thread).map_err(say)?;
+    let summary = outpost.worker().summary(*thread).map_err(error_string)?;
     let all: Vec<_> = summary.pull_requests().collect();
     let looks_at = At::deserialize(at).unwrap_or_default();
     let chosen = looks_at.pr.and_then(|id| summary.pull_request(&id));
@@ -475,7 +479,10 @@ fn note(pr: &PrDetail) -> String {
             let who = merging.set_by.as_ref();
             who.map(|who| format!("{who} turned on auto-merge"))
         }
-        PrStatus::Dropped => merging.dropped.and_then(Dropped::why).map(whole_sentence),
+        PrStatus::Dropped => merging
+            .dropped
+            .and_then(Dropped::why)
+            .map(capitalize_sentence),
         _ => None,
     };
     note.unwrap_or_default()

@@ -1,11 +1,11 @@
 use super::{Outpost, lending::secrets_for};
 use crate::{
     connector_cache::ConnectorCache,
+    formatting::error_string,
     mcp::{Hidden, Refusal},
     mcp_servers::{self, ServerConfig, ServerSource},
     proxy::{self, At},
     secrets::Hears,
-    words::say,
 };
 use meh_link::{
     answer::Failure,
@@ -68,7 +68,7 @@ impl Outpost {
             None => format!("this project has no server called {name}"),
         })?;
         let (secrets, token, signed_in_ms) = self.lent_for(&serving)?;
-        let local = self.0.worker.local(thread).map_err(say)?;
+        let local = self.0.worker.local(thread).map_err(error_string)?;
         Ok(proxy::Setup {
             serving,
             secrets,

@@ -10,12 +10,12 @@ use self::{offered::Offered, uncommitted::UNCOMMITTED};
 use super::{Outpost, last_used};
 use crate::{
     adapter::skills::in_packs,
+    formatting::error_string,
     git::GitError,
     home::Home,
     log_error,
     packs::{about::shortened, is_a_name, is_a_sum, sum_of},
     repository::{self, ForAgents, Toward, for_agents, included_for_agents, included_in_a_new_one},
-    words::say,
 };
 use meh_link::{
     api::{for_worker, order::GivenSkill},
@@ -128,9 +128,9 @@ impl Skills {
             let coming = format!("{name}.{:x}.coming", rand::random::<u64>());
             let coming = ready.join(coming);
             lay_out(&coming).await?;
-            std::fs::rename(&coming, &folder).map_err(say)?;
+            std::fs::rename(&coming, &folder).map_err(error_string)?;
         }
-        last_used::is_now(&folder).map_err(say)?;
+        last_used::is_now(&folder).map_err(error_string)?;
         Ok(folder)
     }
 
@@ -274,12 +274,12 @@ impl Outpost {
             let name = format!("project-{}", &sum_of(&its.whats_in_it()?)[..16]);
             Ok::<_, GitError>((name, its))
         };
-        let found = meh_telemetry::blocking(find).await.map_err(say)?;
-        let (name, its) = found.map_err(say)?;
+        let found = meh_telemetry::blocking(find).await.map_err(error_string)?;
+        let (name, its) = found.map_err(error_string)?;
         let lay_out = async |folder: &Path| {
             let folder = folder.to_owned();
             let put = meh_telemetry::blocking(move || its.put_in(&folder)).await;
-            put.map_err(say)?.map_err(say)
+            put.map_err(error_string)?.map_err(error_string)
         };
         self.0.skills.laid_out(&name, lay_out).await
     }
@@ -295,7 +295,7 @@ impl Outpost {
                 if let Some(folder) = opened.flatten() {
                     return Ok(folder);
                 }
-                let its = habitat.for_agents().await.map_err(say)?;
+                let its = habitat.for_agents().await.map_err(error_string)?;
                 self.lay_out_for_agents(|| Ok(its)).await
             }
             None => self.as_a_new_thread_has_it(of.project).await,
@@ -337,7 +337,7 @@ impl Outpost {
             }
             all
         };
-        meh_telemetry::blocking(look).await.map_err(say)
+        meh_telemetry::blocking(look).await.map_err(error_string)
     }
 }
 
@@ -378,7 +378,7 @@ mod tests {
         let skills = Skills::new(&home, Known::default());
         let lays = async |_: &Path| Err("nothing lays it out".to_owned());
         assert!(skills.laid_out("its", lays).await.is_err());
-        let makes = async |folder: &Path| std::fs::create_dir_all(folder).map_err(say);
+        let makes = async |folder: &Path| std::fs::create_dir_all(folder).map_err(error_string);
         let folder = skills.laid_out("its", makes).await.unwrap();
         assert_eq!(skills.laid_out("its", lays).await.unwrap(), folder);
         skills.forget_unused().await.unwrap();

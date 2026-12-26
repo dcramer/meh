@@ -1,8 +1,8 @@
 use crate::{
     cli::devices::say,
+    formatting::relative_time,
     gateway::whats_news,
     tools::{self, devices::State},
-    words::when,
 };
 use meh_client::{devices, notifications::unread, sidebar, subthreads};
 use meh_link::{
@@ -291,7 +291,7 @@ fn an_archived_thread_is_that_and_nothing_else() {
 #[test]
 fn the_apps_the_command_and_the_agents_say_the_same_of_a_device() {
     let (id, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
-    let since = when(1_000, 2_000);
+    let since = relative_time(1_000, 2_000);
     let gone = format!("offline since {since}");
     let table = [
         ((true, false), ["Online", "online"], State::Online),

@@ -1,5 +1,5 @@
 use super::{Answer, or_none};
-use crate::{outpost::Outpost, problem, problem::Problem, words::say};
+use crate::{formatting::error_string, outpost::Outpost, problem, problem::Problem};
 use meh_link::{
     api::ask::{self, ProjectBeside},
     place,
@@ -11,11 +11,11 @@ use meh_proto::{
 
 fn own_that_reaches_others(outpost: &Outpost, thread: ThreadId) -> problem::Result<ProjectId> {
     let worker = outpost.worker();
-    if worker.is_sandboxed(thread).map_err(say)? {
+    if worker.is_sandboxed(thread).map_err(error_string)? {
         let why = "a thread in a sandbox can't reach other projects";
         return Err(Problem::refused(why).hint("the same without a project"));
     }
-    Ok(worker.project(thread).map_err(say)?)
+    Ok(worker.project(thread).map_err(error_string)?)
 }
 
 async fn known(
@@ -36,7 +36,7 @@ pub fn looks_in(
     wanted: Option<&str>,
 ) -> problem::Result<ProjectId> {
     let Some(wanted) = named(wanted) else {
-        return Ok(outpost.worker().project(thread).map_err(say)?);
+        return Ok(outpost.worker().project(thread).map_err(error_string)?);
     };
     let own = own_that_reaches_others(outpost, thread)?;
     Ok(called(&place::all_beside(&outpost.state(), own), wanted)?.id)

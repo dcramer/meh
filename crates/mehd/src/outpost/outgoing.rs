@@ -1,5 +1,5 @@
 use super::{NO_GATEWAY, Outpost, links::why_not};
-use crate::{habitat::Taken, http_stream::file_range_body, words::say};
+use crate::{formatting::error_string, habitat::Taken, http_stream::file_range_body};
 use axum::body::{Body, Bytes};
 use meh_link::{
     answer::{Failure, FailureKind},
@@ -123,7 +123,7 @@ impl Outpost {
                     .await?
                     .map_err(why_not)?;
                 let opened = meh_telemetry::blocking(move || Outgoing::file(&taken));
-                Ok(opened.await.map_err(say)?.map_err(say)?)
+                Ok(opened.await.map_err(error_string)?.map_err(error_string)?)
             }
             Wanted::Attached { thread, blob } => {
                 let gone = || Failure::new(FailureKind::Gone, "that file is gone");

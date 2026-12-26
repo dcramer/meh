@@ -1,12 +1,12 @@
 use super::{CACHE, DATA, ONE_AT_A_TIME, Ready, here, within};
 use crate::{
+    formatting::error_string,
     log_error, mcp_servers,
     outpost::{
         Outpost, commands,
         janitor::{Owners, Part, Tried},
     },
     private, processes,
-    words::say,
     worker::WorkerError,
 };
 use meh_link::shared::State;
@@ -129,7 +129,7 @@ impl Outpost {
     async fn clean_up(&self, left: &Leftover) -> Result<(), String> {
         let (home, folder) = (self.home(), &left.folder);
         let (all, name) = (home.extensions(), here::name_in(folder));
-        let code = within(&self.home().code_of_extensions().join(name)).map_err(say)?;
+        let code = within(&self.home().code_of_extensions().join(name)).map_err(error_string)?;
         let mut code = code.into_iter().map(|(_, root)| root);
         let root = code.find(|root| root.join(SERVERS).is_file());
         let ready = Ready {
@@ -141,12 +141,12 @@ impl Outpost {
             opens: None,
         };
         let made = made_by(&ready.data, &home.0);
-        let marked = processes::environment(left.thread.parse().map_err(say)?, None);
+        let marked = processes::environment(left.thread.parse().map_err(error_string)?, None);
         ready.clean_up(name, marked).await?;
         if made.iter().any(|path| path.exists()) {
             return Err(format!("{name} left something it made"));
         }
-        private::remove(&ready.data.join(CLEAN_UP)).map_err(say)
+        private::remove(&ready.data.join(CLEAN_UP)).map_err(error_string)
     }
 }
 

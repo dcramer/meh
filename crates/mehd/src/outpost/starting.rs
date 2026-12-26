@@ -1,10 +1,10 @@
 use super::Outpost;
 use crate::{
     files::CanSee,
+    formatting::error_string,
     habitat::{self, LivesIn, NewSandbox, sandbox::room::Room},
     repository::{self, Toward},
     search_path,
-    words::say,
     worker::{NewThread, WorkerError},
 };
 use meh_link::{
@@ -122,7 +122,9 @@ impl Outpost {
             String::new()
         } else {
             match (parent, from) {
-                (Some(Ok((_, habitat))), _) => habitat.comes_back_at().await.map_err(say)?,
+                (Some(Ok((_, habitat))), _) => {
+                    habitat.comes_back_at().await.map_err(error_string)?
+                }
                 (Some(Err(_)), Some(commits)) => {
                     let commit = commits.commit.clone();
                     let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
@@ -130,19 +132,19 @@ impl Outpost {
                         move || repository::receive(&at, &commits, None, git_proxy.as_ref());
                     meh_telemetry::blocking(receive)
                         .await
-                        .map_err(say)?
-                        .map_err(say)?;
+                        .map_err(error_string)?
+                        .map_err(error_string)?;
                     commit
                 }
-                (Some(Err(error)), None) => return Err(say(error).into()),
+                (Some(Err(error)), None) => return Err(error_string(error).into()),
                 (None, _) => {
                     let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
                     meh_telemetry::blocking(move || {
                         repository::start_point(&at, git_proxy.as_ref())
                     })
                     .await
-                    .map_err(say)?
-                    .map_err(say)?
+                    .map_err(error_string)?
+                    .map_err(error_string)?
                 }
             }
         };
@@ -152,7 +154,7 @@ impl Outpost {
             (false, false) => self.0.home.worktrees().join(habitat::slug(&project.name)),
         };
         if !is_folder {
-            std::fs::create_dir_all(&root).map_err(say)?;
+            std::fs::create_dir_all(&root).map_err(error_string)?;
         }
         let sandbox = match is_sandboxed {
             false => None,
@@ -219,7 +221,7 @@ impl Outpost {
         let repo = self.0.home.chat_repositories().join(thread.to_string());
         let at = repo.clone();
         let started = meh_telemetry::blocking(move || habitat::start_chat(&at)).await;
-        started.map_err(say)?.map_err(say)?;
+        started.map_err(error_string)?.map_err(error_string)?;
         Ok(repo)
     }
 }

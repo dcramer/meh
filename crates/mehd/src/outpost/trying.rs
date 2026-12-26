@@ -1,12 +1,12 @@
 use super::Outpost;
 use crate::{
+    formatting::error_string,
     habitat::within,
     log_error,
     mcp_servers::{self, ServerConfig},
     panels::extension::not_from_the_gateway,
     problem::{self, Problem},
     tools::html::{self, PageShots},
-    words::say,
     worker::WorkerError,
 };
 use meh_link::{api::ask, pairing::DeviceKind};
@@ -185,8 +185,8 @@ impl Outpost {
             let words = "the folder's name can only have lowercase letters, digits and hyphens";
             return Err(Problem::usage(words).hint("coverage"));
         }
-        let habitat = self.worker().habitat(thread).map_err(say)?;
-        let tree = habitat.opened().map_err(say)?;
+        let habitat = self.worker().habitat(thread).map_err(error_string)?;
+        let tree = habitat.opened().map_err(error_string)?;
         let kept = self.state().extensions.remove(&own_id(name));
         let kept = kept.and_then(|kept| kept.package());
         let kept = match kept {
@@ -200,16 +200,21 @@ impl Outpost {
         let made = {
             let (folder, name) = (folder.to_owned(), name.to_owned());
             let make = move || make(&tree, &folder, &name, kept.as_ref());
-            meh_telemetry::blocking(make).await.map_err(say)??
+            meh_telemetry::blocking(make)
+                .await
+                .map_err(error_string)??
         };
         let changing = self.0.trials.changing.lock().await;
-        let trying = self.worker().summary(thread).map_err(say)?.trying;
+        let trying = self.worker().summary(thread).map_err(error_string)?.trying;
         if trying.is_none_or(|it| it.folder != folder) {
             let begun = EventKind::Trying {
                 folder: Some(folder.to_owned()),
                 agreed: None,
             };
-            self.worker().record(thread, begun).await.map_err(say)?;
+            self.worker()
+                .record(thread, begun)
+                .await
+                .map_err(error_string)?;
             self.0.proxy.end_replaced_servers(self);
         }
         drop(changing);
@@ -300,7 +305,7 @@ impl Outpost {
             return Err("only you can agree to that, in the desktop app".to_owned());
         }
         let _changing = self.0.trials.changing.lock().await;
-        let trying = self.worker().summary(thread).map_err(say)?.trying;
+        let trying = self.worker().summary(thread).map_err(error_string)?.trying;
         let trying = trying.ok_or("nobody is trying it any more")?;
         let package = self.package_in(thread, &trying.folder).await?;
         if package.mark() != mark {
@@ -308,7 +313,7 @@ impl Outpost {
         }
         package.can_be_yours()?;
         let agreed = Agreed::to(package)?;
-        let project = self.worker().project(thread).map_err(say)?;
+        let project = self.worker().project(thread).map_err(error_string)?;
         let serving = agreed.serving.clone();
         if !mcp_servers::servers_for_project(
             &state,
@@ -322,14 +327,20 @@ impl Outpost {
             return Err(format!("this project has another server called {name}"));
         }
         self.change_agreed(|all| drop(all.insert(thread, agreed)))
-            .map_err(say)?;
+            .map_err(error_string)?;
         let runs = EventKind::Trying {
             folder: Some(trying.folder),
             agreed: Some(mark.to_owned()),
         };
-        self.worker().record(thread, runs).await.map_err(say)?;
+        self.worker()
+            .record(thread, runs)
+            .await
+            .map_err(error_string)?;
         self.0.proxy.end_replaced_servers(self);
-        self.worker().renew_agent(thread).await.map_err(say)?;
+        self.worker()
+            .renew_agent(thread)
+            .await
+            .map_err(error_string)?;
         self.0.trials.has_begun.notify_one();
         Ok(())
     }
@@ -481,9 +492,9 @@ fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result
     });
     let places: Vec<_> = places.collect::<Result<_, String>>()?;
     for (place, text) in places {
-        fs::create_dir_all(place.parent().unwrap_or(&root)).map_err(say)?;
-        let mut file = fs::File::create_new(place).map_err(say)?;
-        file.write_all(text.as_bytes()).map_err(say)?;
+        fs::create_dir_all(place.parent().unwrap_or(&root)).map_err(error_string)?;
+        let mut file = fs::File::create_new(place).map_err(error_string)?;
+        file.write_all(text.as_bytes()).map_err(error_string)?;
     }
     Ok(made)
 }

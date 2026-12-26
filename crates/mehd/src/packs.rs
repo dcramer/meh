@@ -1,7 +1,7 @@
 pub mod copy;
 pub mod listed;
 
-use crate::words::truncate;
+use crate::formatting::truncate;
 pub use meh_harness::skills::about;
 use meh_link::{
     build::{hex, unpack_at_most},

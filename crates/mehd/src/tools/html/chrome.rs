@@ -1,9 +1,9 @@
 use crate::{
+    formatting::error_string,
     problem::{self, Exit, Problem},
     process::{Process, pipes},
     program_lookup, search_path,
     temp_dir::TempDir,
-    words::say,
 };
 use meh_proto::{
     content::frame::{Hosts, policy},
@@ -127,9 +127,9 @@ pub async fn within_chrome<T>(
     within: Duration,
     does: impl AsyncFnOnce(&mut Chrome) -> Result<T, String>,
 ) -> problem::Result<T> {
-    let turn = DRAWING.acquire().await.map_err(say)?;
-    let profile = Profile(TempDir::new().map_err(say)?);
-    let errors = File::create(profile.0.join(ERRORS)).map_err(say)?;
+    let turn = DRAWING.acquire().await.map_err(error_string)?;
+    let profile = Profile(TempDir::new().map_err(error_string)?);
+    let errors = File::create(profile.0.join(ERRORS)).map_err(error_string)?;
     let mut child = Command::new("sh")
         .args(["-c", WITH_ITS_PIPES])
         .arg(program)
@@ -144,7 +144,7 @@ pub async fn within_chrome<T>(
         .process_group(0)
         .kill_on_drop(true)
         .spawn()
-        .map_err(say)?;
+        .map_err(error_string)?;
     let (output, input) = pipes(&mut child)?;
     let process = Process::new(child);
     let (running, is_over) = oneshot::channel::<()>();
@@ -166,7 +166,7 @@ pub async fn within_chrome<T>(
     };
     let done = timeout(within, does(&mut chrome)).await;
     drop(running);
-    let (profile, _turn) = closing.await.map_err(say)?;
+    let (profile, _turn) = closing.await.map_err(error_string)?;
     let why = match done {
         Ok(Ok(done)) => return Ok(done),
         Ok(Err(why)) if why != STOPPED => return Err(why.into()),
@@ -283,7 +283,7 @@ impl Chrome {
 
     async fn draw(&mut self, page: &Page) -> Result<Drawn, String> {
         let look = page.look();
-        let mut address = url::Url::parse(ADDRESS).map_err(say)?;
+        let mut address = url::Url::parse(ADDRESS).map_err(error_string)?;
         address.set_fragment(Some(&encoded(&look.to_string())));
         let pages = BTreeMap::from([(ADDRESS.to_owned(), page.answer())]);
         let sized = ((page.width, FIRST_HEIGHT), page.is_dark);
@@ -295,7 +295,10 @@ impl Chrome {
         self.waits_for = "its size";
         let size = self.evaluate(SIZE).await?;
         let of = |at: usize| u32::try_from(size[at].as_u64().unwrap_or_default());
-        let (content_width, height) = (of(0).map_err(say)?, of(1).map_err(say)?.max(1));
+        let (content_width, height) = (
+            of(0).map_err(error_string)?,
+            of(1).map_err(error_string)?.max(1),
+        );
         let pictured = height.min(PICTURE_HEIGHT * MOST_PICTURES);
         self.waits_for = "a frame at its full height";
         self.resize(page.width, pictured).await?;
@@ -377,11 +380,11 @@ impl Chrome {
     async fn hear(&mut self) -> Result<Value, String> {
         let mut bytes = vec![];
         let read = self.output.read_until(0, &mut bytes).await;
-        if read.map_err(say)? == 0 {
+        if read.map_err(error_string)? == 0 {
             return Err(STOPPED.to_owned());
         }
         bytes.pop();
-        let message: Value = serde_json::from_slice(&bytes).map_err(say)?;
+        let message: Value = serde_json::from_slice(&bytes).map_err(error_string)?;
         let params = &message["params"];
         match message["method"].as_str().unwrap_or_default() {
             "Page.loadEventFired" => self.is_loaded = true,

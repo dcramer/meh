@@ -6,11 +6,10 @@ use super::{
 };
 use crate::{
     config::{self, Config, Role},
-    doctor,
+    doctor, formatting,
     home::Home,
     now_ms,
     problem::{Exit, Problem, Result},
-    words,
 };
 use meh_link::{
     api::{
@@ -140,7 +139,7 @@ fn say_what_runs(status: &Value, out: Out) {
     out.say(if running == 0 {
         "No threads are running here.".to_owned()
     } else {
-        format!("{} running here.", words::count(running, "thread"))
+        format!("{} running here.", formatting::pluralize(running, "thread"))
     });
 }
 
@@ -267,7 +266,7 @@ fn wrong_with(
         hint,
     };
     if !its.is_there() {
-        let since = words::offline(name, None, its.seen_ms, now);
+        let since = formatting::format_offline_device(name, None, its.seen_ms, now);
         return vec![wrong(since, Some(format!("meh doctor {typed}")))];
     }
     let problems = its.problems.iter();

@@ -1,7 +1,7 @@
 use super::Outpost;
 use crate::{
+    formatting::error_string,
     thread_validation::ThreadValidationError,
-    words::say,
     worker::{Said, WorkerError},
 };
 use meh_link::{
@@ -56,13 +56,13 @@ impl Outpost {
     ) -> Result<(), String> {
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
-        if worker.summary(thread).map_err(say)?.has_expired() {
+        if worker.summary(thread).map_err(error_string)?.has_expired() {
             return Err(ThreadValidationError::Expired.to_string());
         }
-        let open = worker.suggestions(thread).map_err(say)?;
+        let open = worker.suggestions(thread).map_err(error_string)?;
         let suggestion = open.into_iter().find(|suggestion| suggestion.id == id);
         let Some(suggestion) = suggestion else {
-            let ended = worker.how_it_ended(thread, id).map_err(say)?;
+            let ended = worker.how_it_ended(thread, id).map_err(error_string)?;
             return match ended {
                 Some(EventKind::SuggestionOver { end, .. }) if is_what_came_of(act, &end) => Ok(()),
                 _ => Err(WorkerError::NoSuggestion.to_string()),
@@ -74,7 +74,7 @@ impl Outpost {
                 id: Some(the_same(id)?),
                 ..Said::new(content, Some(person))
             };
-            worker.hear(thread, said).await.map_err(say)?;
+            worker.hear(thread, said).await.map_err(error_string)?;
         }
         let end = match act {
             SuggestionAct::Start => {
@@ -90,7 +90,10 @@ impl Outpost {
             SuggestionAct::Here => SuggestionEnd::Here,
             SuggestionAct::Dismiss => SuggestionEnd::Dismissed,
         };
-        worker.end_suggestion(thread, id, end).await.map_err(say)
+        worker
+            .end_suggestion(thread, id, end)
+            .await
+            .map_err(error_string)
     }
 
     async fn split_off(
@@ -100,8 +103,8 @@ impl Outpost {
         task: Offer,
         person: DeviceId,
     ) -> Result<(), String> {
-        let own = self.worker().summary(thread).map_err(say)?;
-        let its_own = self.worker().project(thread).map_err(say)?;
+        let own = self.worker().summary(thread).map_err(error_string)?;
+        let its_own = self.worker().project(thread).map_err(error_string)?;
         let project = match task.project {
             Some(other) if !place::is_beside(&self.state(), its_own, other.id) => {
                 let name = other.name;
@@ -112,7 +115,7 @@ impl Outpost {
             Some(other) => other.id,
             None => its_own,
         };
-        let least = match self.worker().is_sandboxed(thread).map_err(say)? {
+        let least = match self.worker().is_sandboxed(thread).map_err(error_string)? {
             true => HabitatKind::Sandbox,
             false => HabitatKind::Worktree,
         };
@@ -133,7 +136,7 @@ impl Outpost {
             habitat: Some(habitat),
         };
         let started = self.start(new, None, None, Some(person)).await;
-        started.map(drop).map_err(say)
+        started.map(drop).map_err(error_string)
     }
 }
 
@@ -159,7 +162,7 @@ fn is_what_came_of(act: SuggestionAct, end: &SuggestionEnd) -> bool {
 }
 
 fn the_same<Id: FromStr<Err: Display>>(id: impl ToString) -> Result<Id, String> {
-    id.to_string().parse().map_err(say)
+    id.to_string().parse().map_err(error_string)
 }
 
 #[cfg(test)]

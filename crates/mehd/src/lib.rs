@@ -13,6 +13,7 @@ mod database_copy;
 mod disk_reserve;
 mod doctor;
 mod files;
+mod formatting;
 pub mod gateway;
 mod gateway_client;
 pub mod gateway_server;
@@ -76,7 +77,6 @@ mod thread_validation;
 pub mod tools;
 mod traced;
 pub mod update;
-mod words;
 pub mod worker;
 #[cfg(test)]
 mod world;

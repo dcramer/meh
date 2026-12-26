@@ -1,8 +1,9 @@
 use crate::{
-    doctor, gateway_transfer,
+    doctor,
+    formatting::error_string,
+    gateway_transfer,
     outpost::Outpost,
     runner::{Cloud, Replay},
-    words::say,
 };
 use meh_link::{
     answer::{Answer, answer, answer_now, fine},
@@ -19,7 +20,7 @@ impl Outpost {
             WorkerCommand::KnownRepositories(known) => {
                 let outpost = self.clone();
                 let looking = meh_telemetry::blocking(move || outpost.known_repositories());
-                answer(known, async |_| looking.await.map_err(say)?).await
+                answer(known, async |_| looking.await.map_err(error_string)?).await
             }
             WorkerCommand::KnownCloneFolders(known) => {
                 answer(known, |_| self.clone_folders()).await
@@ -118,7 +119,7 @@ impl Outpost {
             WorkerCommand::TakePart(take) => {
                 answer(take, async |its| {
                     let part = match its.packed {
-                        true => unpack(&its.bytes.0).map_err(say)?,
+                        true => unpack(&its.bytes.0).map_err(error_string)?,
                         false => its.bytes.0,
                     };
                     updates.take_part(its.at, &part).await
@@ -144,7 +145,11 @@ impl Outpost {
                         outpost.check_extension(&its.extension, true).await;
                         outpost.extension_there(&its.extension)
                     };
-                    fine(tokio::spawn(checks.in_current_span()).await.map_err(say)?)
+                    fine(
+                        tokio::spawn(checks.in_current_span())
+                            .await
+                            .map_err(error_string)?,
+                    )
                 })
                 .await
             }

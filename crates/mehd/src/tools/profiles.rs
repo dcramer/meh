@@ -1,10 +1,10 @@
 use super::{Answer, or_none};
 use crate::{
+    formatting::{error_string, relative_time},
     now_ms,
     outpost::Outpost,
     problem,
     problem::Problem,
-    words::{say, when},
 };
 use meh_link::{
     api::{UsableProfile, ask, profiles::Room},
@@ -33,7 +33,11 @@ async fn usable(
 }
 
 pub async fn list(outpost: &Outpost, thread: ThreadId, project: ProjectId) -> Answer {
-    let own = outpost.worker().summary(thread).map_err(say)?.profile;
+    let own = outpost
+        .worker()
+        .summary(thread)
+        .map_err(error_string)?
+        .profile;
     let all = usable(outpost, project, None).await?;
     let now = now_ms();
     Ok(or_none(
@@ -108,7 +112,7 @@ fn left(its: &Room, now: u64) -> String {
         Room::Left {
             resets_at_ms: Some(at),
             ..
-        } => format!("{}, resets {}", room(its, now), when(*at, now)),
+        } => format!("{}, resets {}", room(its, now), relative_time(*at, now)),
         Room::Left { .. } | Room::Out { .. } | Room::PerUse => room(its, now),
         Room::Unknown => "Unknown what's left".to_owned(),
     }
@@ -299,8 +303,8 @@ mod tests {
             ]),
             ..ProfileState::default()
         };
-        let plan = format!("38% of 5-hour left, resets {}", when(soon, NOW));
-        let less = format!(". 12% of week left, resets {}", when(later, NOW));
+        let plan = format!("38% of 5-hour left, resets {}", relative_time(soon, NOW));
+        let less = format!(". 12% of week left, resets {}", relative_time(later, NOW));
         assert_eq!(says(general), shown(&plan, &less, ""));
 
         let by_model = ProfileState {
@@ -312,8 +316,8 @@ mod tests {
             ]),
             ..ProfileState::default()
         };
-        let out = format!(". Out until {}", when(soon, NOW));
-        let most = format!(". 90% of week left, resets {}", when(later, NOW));
+        let out = format!(". Out until {}", relative_time(soon, NOW));
+        let most = format!(". 90% of week left, resets {}", relative_time(later, NOW));
         let each = "Each model has its own limit";
         assert_eq!(says(by_model), shown(each, &out, &most));
 

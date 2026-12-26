@@ -1,4 +1,4 @@
-use super::{Outpost, clones, say};
+use super::{Outpost, clones, error_string};
 use crate::{
     habitat,
     repository::{self, FoundInFolder},
@@ -100,7 +100,7 @@ fn folder_name(project: &str) -> String {
 }
 
 fn make_a_folder_called(name: &str, within: &Path) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(within).map_err(say)?;
+    std::fs::create_dir_all(within).map_err(error_string)?;
     for n in 1..=MOST_NAMES {
         let path = within.join(match n {
             1 => name.to_owned(),
@@ -129,7 +129,7 @@ fn start(folder: &Path, ground: Ground, with_files: bool) -> Result<(), String> 
     if begun.is_err() && ground == Ground::Nothing {
         let _ = std::fs::remove_dir(folder);
     }
-    begun.map_err(say)
+    begun.map_err(error_string)
 }
 
 impl Outpost {
@@ -165,7 +165,7 @@ impl Outpost {
         }
         let at = path.clone();
         let ground = meh_telemetry::blocking(move || places.ground(&at));
-        let ground = ground.await.map_err(say)??;
+        let ground = ground.await.map_err(error_string)??;
         let (files, has_repositories) = match ground {
             Ground::Nothing => (None, false),
             Ground::Folder | Ground::Repository => {
@@ -202,7 +202,10 @@ impl Outpost {
         }
         let at = top.to_owned();
         let is_new = move || repository::has_no_commits(&at) && repository::remote(&at).is_none();
-        if !meh_telemetry::blocking(is_new).await.map_err(say)? {
+        if !meh_telemetry::blocking(is_new)
+            .await
+            .map_err(error_string)?
+        {
             return Ok(());
         }
         let files = repository::loose_files(top, true).await;
@@ -230,7 +233,7 @@ impl Outpost {
                 !at.join(".git").exists() || repository::has_no_commits(&at)
             })
             .await
-            .map_err(say)?;
+            .map_err(error_string)?;
             return Ok(MadeProject {
                 path: path.display().to_string(),
                 is_folder,
@@ -244,7 +247,7 @@ impl Outpost {
                 let path = meh_telemetry::blocking(move || {
                     let path = make_a_folder_called(&folder, &within)?;
                     start(&path, Ground::Nothing, false)?;
-                    repository::top(&path).map_err(say)
+                    repository::top(&path).map_err(error_string)
                 })
                 .await;
                 (path, false)
@@ -269,16 +272,16 @@ impl Outpost {
                 }
                 let path = meh_telemetry::blocking(move || {
                     if ground == Ground::Nothing {
-                        std::fs::create_dir_all(&path).map_err(say)?;
+                        std::fs::create_dir_all(&path).map_err(error_string)?;
                     }
                     start(&path, ground, with_files)?;
-                    repository::top(&path).map_err(say)
+                    repository::top(&path).map_err(error_string)
                 })
                 .await;
                 (path, false)
             }
         };
-        let path = path.map_err(say)?;
+        let path = path.map_err(error_string)?;
         let path = path.map_err(|why: String| format!("couldn't start {name}: {why}"))?;
         self.set_checkout(make.project, path.clone())?;
         Ok(MadeProject {

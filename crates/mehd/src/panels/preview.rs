@@ -1,6 +1,6 @@
 use super::{Context, Panel, show};
 use crate::adapter::Reply;
-use crate::words::say;
+use crate::formatting::error_string;
 use meh_link::{
     answer::Failure,
     api::{Fetch, Fetched},
@@ -48,7 +48,9 @@ impl Panel for Preview {
             let mut url = None;
             let mut after = 0;
             loop {
-                let page = worker.after(context.thread, after, 500).map_err(say)?;
+                let page = worker
+                    .after(context.thread, after, 500)
+                    .map_err(error_string)?;
                 let Some(last) = page.last() else { break };
                 after = last.seq;
                 for event in page {
@@ -61,7 +63,7 @@ impl Panel for Preview {
                 }
             }
             if url.is_none()
-                && let Some(port) = worker.local(context.thread).map_err(say)?.port
+                && let Some(port) = worker.local(context.thread).map_err(error_string)?.port
                 && context.outpost.runtime().leads_in(context.thread).is_some()
                 && serves(&context, port).await?
             {
@@ -75,7 +77,7 @@ impl Panel for Preview {
 async fn serves(context: &Context<'_>, port: u16) -> Result<bool, String> {
     let (runtime, thread) = (context.outpost.runtime_arc(), context.thread);
     let looks = meh_telemetry::blocking(move || runtime.serves(thread, port));
-    looks.await.map_err(say)?
+    looks.await.map_err(error_string)?
 }
 
 async fn stop(context: &Context<'_>) -> Result<(), Failure> {
@@ -83,7 +85,7 @@ async fn stop(context: &Context<'_>) -> Result<(), Failure> {
         .outpost
         .worker()
         .local(context.thread)
-        .map_err(say)?;
+        .map_err(error_string)?;
     let Some(port) = local.port else {
         return Ok(());
     };
@@ -129,7 +131,7 @@ pub async fn fetch(host: &str, fetch: Fetch) -> Result<Fetched, String> {
             .build()
             .expect("these settings are valid")
     });
-    let method: reqwest::Method = fetch.method.parse().map_err(say)?;
+    let method: reqwest::Method = fetch.method.parse().map_err(error_string)?;
     let path = fetch.path.trim_start_matches('/');
     let mut request = http.request(method, format!("http://{host}:{}/{path}", fetch.port));
     for (name, value) in &fetch.headers {
@@ -141,7 +143,7 @@ pub async fn fetch(host: &str, fetch: Fetch) -> Result<Fetched, String> {
         if error.is_connect() {
             format!("nothing is listening on port {}", fetch.port)
         } else {
-            say(error)
+            error_string(error)
         }
     })?;
     let header = |(name, value): (&reqwest::header::HeaderName, &reqwest::header::HeaderValue)| {
@@ -151,7 +153,7 @@ pub async fn fetch(host: &str, fetch: Fetch) -> Result<Fetched, String> {
     let headers = response.headers().iter().filter_map(header).collect();
     let status = response.status().as_u16();
     let mut body = vec![];
-    while let Some(chunk) = response.chunk().await.map_err(say)? {
+    while let Some(chunk) = response.chunk().await.map_err(error_string)? {
         body.extend_from_slice(&chunk);
         if body.len() > LARGEST {
             return Err("that's too big to preview".to_owned());

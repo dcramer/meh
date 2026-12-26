@@ -10,6 +10,7 @@ mod search;
 use crate::{
     adapter::Work,
     commands::{AskToRun, Run},
+    formatting::{self, error_string},
     log_error,
     mcp::Refusal,
     names::{self, Named},
@@ -25,7 +26,6 @@ use crate::{
     runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup, SignInSpec},
     store::SavedToolCall,
     traced,
-    words::{self, say},
     worker::{Said, WorkerError},
 };
 use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions};
@@ -297,7 +297,7 @@ impl Tools {
             | "thread_adopt" | "profile_list" | "device_list" => {
                 projects::looks_in(outpost, thread, wanted)?
             }
-            _ => worker.project(thread).map_err(say)?,
+            _ => worker.project(thread).map_err(error_string)?,
         };
         name_threads(outpost, thread, project, &mut arguments).await?;
         match name {
@@ -316,9 +316,9 @@ impl Tools {
                 let shown = links(&files)?;
                 let from = Sender {
                     thread,
-                    title: worker.summary(thread).map_err(say)?.title,
+                    title: worker.summary(thread).map_err(error_string)?.title,
                 };
-                let own = worker.project(thread).map_err(say)?;
+                let own = worker.project(thread).map_err(error_string)?;
                 let words = match listed.project == own {
                     true => from.introduces(&message),
                     false => {
@@ -342,8 +342,8 @@ impl Tools {
                         from,
                         ..Said::new(content, None)
                     };
-                    worker.hear(to, said).await.map_err(say)?;
-                    sent(worker.summary(to).map_err(say)?.waits_for_you)
+                    worker.hear(to, said).await.map_err(error_string)?;
+                    sent(worker.summary(to).map_err(error_string)?.waits_for_you)
                 } else {
                     let sending = offer(outpost, thread, project, files).await?;
                     let command = ThreadCommand::Send {
@@ -397,7 +397,7 @@ impl Tools {
                 }
                 let from = Sender {
                     thread,
-                    title: worker.summary(thread).map_err(say)?.title,
+                    title: worker.summary(thread).map_err(error_string)?.title,
                 };
                 let command = ThreadCommand::AnswerAsThread {
                     question,
@@ -420,7 +420,7 @@ impl Tools {
                 let which = which.unwrap_or(thread);
                 let from = Sender {
                     thread,
-                    title: worker.summary(thread).map_err(say)?.title,
+                    title: worker.summary(thread).map_err(error_string)?.title,
                 };
                 let (command, reply) = match (title, archive) {
                     (Some(title), false) => {
@@ -461,7 +461,7 @@ impl Tools {
                         worker.brings_commits(which, thread).await,
                     );
                     let said = describe(outpost, which, limit, at).await?;
-                    match listed.project == worker.project(thread).map_err(say)? {
+                    match listed.project == worker.project(thread).map_err(error_string)? {
                         true => said,
                         false => format!("{said}\n\n{}", in_another(outpost, &listed)),
                     }
@@ -482,7 +482,7 @@ impl Tools {
                 worker
                     .record_tool(thread, read, saved_call(call_id, &said))
                     .await
-                    .map_err(say)?;
+                    .map_err(error_string)?;
                 Ok(said)
             }
             "thread_search" => {
@@ -503,7 +503,10 @@ impl Tools {
                     return Err(problem.hint("thread_list, to see them"));
                 };
                 if below.listed.worker == outpost.own() {
-                    worker.stop_turn_for_a_thread(which).await.map_err(say)?;
+                    worker
+                        .stop_turn_for_a_thread(which)
+                        .await
+                        .map_err(error_string)?;
                 } else {
                     tell(outpost, which, ThreadCommand::Stop).await?;
                 }
@@ -515,7 +518,7 @@ impl Tools {
                 worker
                     .record_tool(thread, stopped, saved_call(call_id, &reply))
                     .await
-                    .map_err(say)?;
+                    .map_err(error_string)?;
                 Ok(reply)
             }
             "user_ask" => {
@@ -536,7 +539,7 @@ impl Tools {
                 worker
                     .ask_user_tool(thread, question, choices, pick, saved_call(call_id, &reply))
                     .await
-                    .map_err(say)?;
+                    .map_err(error_string)?;
                 Ok(reply)
             }
             "user_secret" => {
@@ -554,7 +557,7 @@ impl Tools {
                 worker
                     .ask_secret(thread, name, why, minutes, saved_call(call_id, &reply))
                     .await
-                    .map_err(say)?;
+                    .map_err(error_string)?;
                 Ok(reply)
             }
             "goal_update" => {
@@ -574,7 +577,7 @@ impl Tools {
                 let (end, reply) = status.means();
                 let saved = saved_call(call_id, reply);
                 let updated = worker.update_goal(thread, goal, end, note, saved).await;
-                updated.map_err(say)?;
+                updated.map_err(error_string)?;
                 Ok(reply.to_owned())
             }
             "plan_update" => plan::update(outpost, thread, read(arguments)?, call_id).await,
@@ -596,7 +599,7 @@ impl Tools {
                 worker
                     .record_tool(thread, kind, saved_call(call_id, &reply))
                     .await
-                    .map_err(say)?;
+                    .map_err(error_string)?;
                 Ok(reply)
             }
             "user_notify" => {
@@ -608,7 +611,7 @@ impl Tools {
                 worker
                     .record_tool(thread, EventKind::note(text), saved_call(call_id, &reply))
                     .await
-                    .map_err(say)?;
+                    .map_err(error_string)?;
                 Ok(reply)
             }
             "html_show" | "image_show" => {
@@ -625,7 +628,7 @@ impl Tools {
                         saved_call(call_id, &reply),
                     )
                     .await
-                    .map_err(say)?;
+                    .map_err(error_string)?;
                 Ok(reply)
             }
             "page_open" => {
@@ -653,7 +656,7 @@ impl Tools {
                         saved_call(call_id, &reply),
                     )
                     .await
-                    .map_err(say)?;
+                    .map_err(error_string)?;
                 Ok(reply)
             }
             "panel_list" => Ok(reading::list(outpost, thread).await),
@@ -687,7 +690,7 @@ impl Tools {
             "pr_status" => {
                 let of: Of = read(arguments)?;
                 let none = || Problem::from("this thread has no pull request").hint("pr_open");
-                let summary = worker.summary(thread).map_err(say)?;
+                let summary = worker.summary(thread).map_err(error_string)?;
                 let pr = match of.number {
                     Some(number) => {
                         let mut its = summary.pull_requests();
@@ -699,7 +702,7 @@ impl Tools {
                 };
                 let id = pr.and_then(|pr| pr.id()).ok_or_else(none)?;
                 let pr = outpost.read_pr(thread, id).await?;
-                Ok(serde_json::to_string_pretty(&pr).map_err(say)?)
+                Ok(serde_json::to_string_pretty(&pr).map_err(error_string)?)
             }
             _ => Err(Problem::usage(format!("meh has no tool called {name}"))),
         }
@@ -988,7 +991,7 @@ async fn name_threads(
         return Ok(());
     }
     let known = everyone(outpost, own, project).await?;
-    let is_own = outpost.worker().project(own).map_err(say)? == project;
+    let is_own = outpost.worker().project(own).map_err(error_string)? == project;
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
         let found = names::find(&known.all, wanted).or_else(|problem| match problem.exit {
@@ -1043,17 +1046,17 @@ async fn everyone(
     own: ThreadId,
     project: ProjectId,
 ) -> problem::Result<Everyone> {
-    let is_own = outpost.worker().project(own).map_err(say)? == project;
+    let is_own = outpost.worker().project(own).map_err(error_string)? == project;
     let known = match is_own {
         true => outpost.with_families(project).await,
         false => outpost.project_threads(project).await,
     };
-    let known = known.map_err(say)?;
+    let known = known.map_err(error_string)?;
     let why_not_all = known.why_not_all().cloned();
     let state = outpost.state();
     let mut threads = known.those_known();
     let mut family: BTreeSet<_> = family(&threads, own).into_iter().collect();
-    let may_reach_others = !outpost.worker().is_sandboxed(own).map_err(say)?;
+    let may_reach_others = !outpost.worker().is_sandboxed(own).map_err(error_string)?;
     threads.retain(|id, its| {
         let is_beside = || place::shares_a_group(&state, project, its.project);
         its.project == project || may_reach_others && family.contains(id) && is_beside()
@@ -1087,7 +1090,7 @@ async fn everyone(
 fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
     let deadline = match &arguments["deadline"] {
         Value::Null => return Ok(arguments),
-        Value::String(text) => words::minutes(text).map_err(Problem::usage)?,
+        Value::String(text) => formatting::parse_duration_minutes(text).map_err(Problem::usage)?,
         other => other
             .as_f64()
             .ok_or("the deadline isn't a length of time")?,
@@ -1206,7 +1209,7 @@ pub fn find_here(
     to: ThreadId,
 ) -> Result<Option<Listed>, Failure> {
     let worker = outpost.worker();
-    let project = worker.project(from).map_err(say)?;
+    let project = worker.project(from).map_err(error_string)?;
     if !worker.can_reach(from, to) {
         return Err(nothing());
     }
@@ -1214,7 +1217,7 @@ pub fn find_here(
         return Ok(None);
     };
     if its != project {
-        if worker.is_sandboxed(from).map_err(say)? {
+        if worker.is_sandboxed(from).map_err(error_string)? {
             return Err(nothing());
         }
         let state = outpost
@@ -1224,7 +1227,7 @@ pub fn find_here(
             return Err(nothing());
         }
     }
-    let summary = worker.summary(to).map_err(say)?;
+    let summary = worker.summary(to).map_err(error_string)?;
     Ok(Some(outpost.listed(to, its, summary)))
 }
 
@@ -1289,7 +1292,10 @@ async fn nowhere(
     wanted: &str,
     why: Failure,
 ) -> Problem {
-    let problem = Problem::from(Failure::new(why.kind, words::sentence(&why.words)));
+    let problem = Problem::from(Failure::new(
+        why.kind,
+        formatting::lowercase_leading_article(&why.words),
+    ));
     let Ok(all) = known_computers(outpost, project).await else {
         return problem;
     };
@@ -1302,7 +1308,7 @@ async fn nowhere(
     let offline = fitting.iter().filter(|computer| !computer.its.online);
     let offline = offline.map(|computer| (computer.its.name.as_str(), computer.gone_ms));
     let is_one_ready = fitting.iter().any(|computer| computer.its.online);
-    let problem = words::no_device(problem.text, on, offline.collect(), is_one_ready);
+    let problem = formatting::no_device_problem(problem.text, on, offline.collect(), is_one_ready);
     problem.hint(if wanted.eq_ignore_ascii_case("anywhere") {
         "device_list, to see them"
     } else {
@@ -1346,8 +1352,8 @@ async fn start(
     call_id: Option<&str>,
 ) -> Answer {
     let worker = outpost.worker();
-    let own = worker.summary(parent).map_err(say)?;
-    let its_own = worker.project(parent).map_err(say)?;
+    let own = worker.summary(parent).map_err(error_string)?;
+    let its_own = worker.project(parent).map_err(error_string)?;
     let state = outpost.state();
     if !state.projects.contains_key(&its_own) {
         return Err("this project was removed".into());
@@ -1362,7 +1368,7 @@ async fn start(
     let all = outpost
         .with_families(its_own)
         .await
-        .map_err(say)?
+        .map_err(error_string)?
         .those_known();
     let most = worker.advanced().subthreads as usize;
     if !all.contains_key(&new_id) && going_below(&all, parent) >= most {
@@ -1390,9 +1396,9 @@ async fn start(
         None => profiles::usual_choice(outpost, project, profile, start.effort).await?,
     };
     if worker.is_chat(parent) && !is_in_another {
-        let habitat = worker.habitat(parent).map_err(say)?;
+        let habitat = worker.habitat(parent).map_err(error_string)?;
         let commit = habitat.commit_all("What a subthread starts from");
-        commit.await.map_err(say)?;
+        commit.await.map_err(error_string)?;
     }
     let files = outpost.find_files(parent, &start.files).await?;
     let shown = links(&files)?;
@@ -1401,7 +1407,7 @@ async fn start(
         .on
         .as_deref()
         .map_or_else(|| here.clone(), |on| place::named(&state, on));
-    if on != here && worker.is_sandboxed(parent).map_err(say)? {
+    if on != here && worker.is_sandboxed(parent).map_err(error_string)? {
         let why = "a thread in a sandbox only starts others on its own device";
         return Err(Problem::refused(why).hint("the same without on"));
     }
@@ -1509,7 +1515,7 @@ async fn adopt(
     }
     let parent = Some(Sender {
         thread: own,
-        title: worker.summary(own).map_err(say)?.title,
+        title: worker.summary(own).map_err(error_string)?.title,
     });
     let asked = ask::Thread {
         thread: which,
@@ -1542,7 +1548,7 @@ pub async fn describe(
     limit: usize,
     at: Option<u64>,
 ) -> Result<String, String> {
-    let local = outpost.worker().local(thread).map_err(say)?;
+    let local = outpost.worker().local(thread).map_err(error_string)?;
     let changes = match local.removed {
         true => None,
         false => {
@@ -1553,7 +1559,7 @@ pub async fn describe(
     let outpost = outpost.clone();
     let describing =
         meh_telemetry::blocking(move || described(&outpost, thread, changes.as_deref(), limit, at));
-    describing.await.map_err(say)?
+    describing.await.map_err(error_string)?
 }
 
 fn described(
@@ -1564,13 +1570,13 @@ fn described(
     at: Option<u64>,
 ) -> Result<String, String> {
     let worker = outpost.worker();
-    let summary = worker.summary(thread).map_err(say)?;
-    let project = worker.project(thread).map_err(say)?;
+    let summary = worker.summary(thread).map_err(error_string)?;
+    let project = worker.project(thread).map_err(error_string)?;
     let listed = outpost.listed(thread, project, summary);
     let mut messages = vec![];
     let mut after = 0;
     loop {
-        let page = worker.after(thread, after, 500).map_err(say)?;
+        let page = worker.after(thread, after, 500).map_err(error_string)?;
         let Some(last) = page.last() else { break };
         after = last.seq;
         for event in page {
@@ -1591,7 +1597,7 @@ fn described(
         .map(|(_, said)| said.as_str())
         .collect();
     let wanted = wanted.join("\n\n");
-    let local = worker.local(thread).map_err(say)?;
+    let local = worker.local(thread).map_err(error_string)?;
     let line = |f: &FileChange| format!("  {} +{} -{}", f.path, f.added, f.removed);
     let changes = match changes {
         None => "  its worktree was cleaned up. What it committed is on its branch, or merged if that's gone".to_owned(),
@@ -1607,7 +1613,7 @@ fn described(
         true => format!("\"{title}\", {state}"),
         false => format!("\"{title}\", {state}, on branch {branch}"),
     };
-    let asks = worker.asks(thread).map_err(say)?.map(|asks| {
+    let asks = worker.asks(thread).map_err(error_string)?.map(|asks| {
         let is_only_for_the_person = asks.only_the_person || listed.summary.parent.is_none();
         let who_answers = match is_only_for_the_person {
             true => "Only the person can answer it.".to_owned(),
@@ -1617,7 +1623,10 @@ fn described(
                 asks.id
             ),
         };
-        format!("\n\nIt asks: {}\n\n{who_answers}", words::asked(&asks))
+        format!(
+            "\n\nIt asks: {}\n\n{who_answers}",
+            formatting::format_question(&asks)
+        )
     });
     let asks = asks.unwrap_or_default();
     Ok(format!(
@@ -1641,7 +1650,7 @@ async fn list(outpost: &Outpost, own: ThreadId, project: ProjectId, whole_projec
         why_not_all,
         ..
     } = everyone(outpost, own, project).await?;
-    let again = give_it_again(outpost, own, project).map_err(say)?;
+    let again = give_it_again(outpost, own, project).map_err(error_string)?;
     let whole_project = whole_project || again.is_some();
     let is_wanted = |thread: &&Named| {
         let is_in_reach = if whole_project {

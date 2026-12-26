@@ -1,8 +1,8 @@
 use crate::{
+    formatting::error_string,
     habitat,
     outpost::Outpost,
     repository::{self, Toward},
-    words::say,
     worker::WorkerError,
 };
 use meh_link::{
@@ -278,8 +278,8 @@ impl Outpost {
     }
 
     pub async fn commits(&self, thread: ThreadId) -> Result<Commits, String> {
-        let habitat = self.worker().habitat(thread).map_err(say)?;
-        habitat.pack().await.map_err(say)
+        let habitat = self.worker().habitat(thread).map_err(error_string)?;
+        habitat.pack().await.map_err(error_string)
     }
 
     pub async fn bring(
@@ -289,7 +289,7 @@ impl Outpost {
         listed: &Listed,
     ) -> Result<String, Failure> {
         let commits = self.ask(order::Commits { thread }).await?;
-        let repo = self.worker().local(here).map_err(say)?.repo;
+        let repo = self.worker().local(here).map_err(error_string)?.repo;
         let computer = habitat::slug(&self.computer(listed));
         let name = format!(
             "{}/{computer}/{}",
@@ -301,8 +301,8 @@ impl Outpost {
         let receive = move || repository::receive(&repo, &commits, Some(&to), git_proxy.as_ref());
         meh_telemetry::blocking(receive)
             .await
-            .map_err(say)?
-            .map_err(say)?;
+            .map_err(error_string)?
+            .map_err(error_string)?;
         Ok(name)
     }
 }

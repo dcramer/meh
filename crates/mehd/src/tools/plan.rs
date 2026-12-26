@@ -1,9 +1,9 @@
 use super::{Answer, projects, saved_call};
 use crate::{
+    formatting::error_string,
     now_ms,
     outpost::Outpost,
     problem::Problem,
-    words::say,
     worker::{
         offers::{MOST_SUGGESTIONS, MayOffer},
         plans::advanced,
@@ -155,7 +155,7 @@ pub async fn update(
             let items = whole(items)?;
             if update.scope == Some(Scope::NewTask)
                 && !worker.is_chat(thread)
-                && worker.may_offer(thread).map_err(say)? == MayOffer::Yes
+                && worker.may_offer(thread).map_err(error_string)? == MayOffer::Yes
             {
                 let why = "a new task starts with a question, not a plan: the person decides \
                            if it gets a thread of its own";
@@ -166,7 +166,7 @@ pub async fn update(
             }
             items
         }
-        None => moved_on(worker.plan(thread).map_err(say)?, &update)?,
+        None => moved_on(worker.plan(thread).map_err(error_string)?, &update)?,
     };
     let said = standing(&items);
     let reply = format!("{said}{hint}");
@@ -174,7 +174,7 @@ pub async fn update(
     worker
         .record_tool(thread, plan, saved_call(call_id, &reply))
         .await
-        .map_err(say)?;
+        .map_err(error_string)?;
     Ok(reply)
 }
 
@@ -205,7 +205,7 @@ pub async fn offer(
     if worker.is_chat(thread) && offer.project.is_none() {
         return Err(Problem::refused("a chat can be about anything. Do it here"));
     }
-    let why_not = match worker.may_offer(thread).map_err(say)? {
+    let why_not = match worker.may_offer(thread).map_err(error_string)? {
         MayOffer::NobodyAsked => Some("Not asked, because no person started this turn."),
         MayOffer::Settled => Some("Not asked again: the person already answered."),
         MayOffer::Yes => None,
@@ -219,7 +219,7 @@ pub async fn offer(
     worker
         .offer_tool(thread, offer, saved_call(call_id, &reply))
         .await
-        .map_err(say)?;
+        .map_err(error_string)?;
     Ok(reply)
 }
 
@@ -234,7 +234,7 @@ pub async fn suggest(
     let why = filled(&noticed.why, "why")?;
     let prompt = filled(&noticed.prompt, "prompt")?;
     let project = projects::other(outpost, thread, noticed.project.as_deref()).await?;
-    let open = worker.suggestions(thread).map_err(say)?;
+    let open = worker.suggestions(thread).map_err(error_string)?;
     let same = open
         .iter()
         .find(|its| its.title.eq_ignore_ascii_case(&title));
@@ -246,7 +246,11 @@ pub async fn suggest(
         }
         return Ok("You suggested that already, and it's still there. Carry on.".to_owned());
     }
-    if worker.suggested_in_this_turn(thread).map_err(say)? >= MOST_SUGGESTIONS {
+    if worker
+        .suggested_in_this_turn(thread)
+        .map_err(error_string)?
+        >= MOST_SUGGESTIONS
+    {
         let why = format!("{MOST_SUGGESTIONS} suggestions in a turn are the most there can be");
         return Err(Problem::refused(why).hint("mentioning it in your answer"));
     }
@@ -263,7 +267,7 @@ pub async fn suggest(
     let suggested = worker
         .suggest_tool(thread, suggestion, saved_call(call_id, &reply))
         .await;
-    suggested.map_err(say)?;
+    suggested.map_err(error_string)?;
     Ok(reply)
 }
 
@@ -274,7 +278,7 @@ pub async fn unsuggest(
     call_id: Option<&str>,
 ) -> Answer {
     let worker = outpost.worker();
-    let open = worker.suggestions(thread).map_err(say)?;
+    let open = worker.suggestions(thread).map_err(error_string)?;
     let title = stale.title.trim();
     let its = open
         .iter()
@@ -288,7 +292,7 @@ pub async fn unsuggest(
     let ended = worker
         .end_suggestion_tool(thread, its.id, end, saved_call(call_id, &reply))
         .await;
-    ended.map_err(say)?;
+    ended.map_err(error_string)?;
     Ok(reply)
 }
 

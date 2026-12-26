@@ -1,9 +1,9 @@
 use super::{Answer, everyone, give_it_again};
 use crate::{
+    formatting::{error_string, relative_time},
     names, now_ms,
     outpost::Outpost,
     problem::Problem,
-    words::{say, when},
 };
 use meh_link::{
     api::{ask, threads::SearchThreads},
@@ -35,7 +35,7 @@ pub async fn search(
             let thread = all.iter().find(|thread| thread.id == hit.thread)?;
             let (name, title) = (names::name(&all, thread), &thread.summary().title);
             let (best, now) = (&hit.best, now_ms());
-            let (when, at, line) = (when(best.at_ms, now), best.seq, &best.line);
+            let (when, at, line) = (relative_time(best.at_ms, now), best.seq, &best.line);
             let by = match best.by {
                 By::Thread => ", from another thread",
                 _ => "",
@@ -46,7 +46,7 @@ pub async fn search(
     if lines.is_empty() {
         lines.push("Nothing found.".to_owned());
     } else {
-        lines.extend(give_it_again(outpost, own, project).map_err(say)?);
+        lines.extend(give_it_again(outpost, own, project).map_err(error_string)?);
     }
     let devices = outpost.state().devices;
     let silent = found.no_answer.iter().filter_map(|id| devices.get(id));

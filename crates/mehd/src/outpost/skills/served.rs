@@ -3,9 +3,9 @@ use super::{
     offered::Offered,
 };
 use crate::{
+    formatting::error_string,
     outpost::Outpost,
     packs::{Saved, copy::Copy},
-    words::say,
 };
 use meh_link::api::{mismatches::Mismatch, order::GivenSkill};
 use meh_proto::id::ThreadId;
@@ -50,9 +50,9 @@ impl Outpost {
     }
 
     pub async fn copy_of(&self, its: &GivenSkill) -> Result<Copy, String> {
-        let (kept, sum) = (self.keeps_skills().map_err(say)?, its.sum.clone());
+        let (kept, sum) = (self.keeps_skills().map_err(error_string)?, its.sum.clone());
         let look = meh_telemetry::blocking(move || (kept.copy(&sum), kept, sum));
-        let (copy, kept, sum) = look.await.map_err(say)?;
+        let (copy, kept, sum) = look.await.map_err(error_string)?;
         match copy {
             Saved::AsItWas(copy) => return Ok(copy),
             Saved::Differs => self.found_a_mismatch(Mismatch::Copy {
@@ -63,7 +63,7 @@ impl Outpost {
         }
         let sent = self.sent_as(&sum).await?;
         let keep = meh_telemetry::blocking(move || kept.keep(&sum, &sent));
-        keep.await.map_err(say)?.map_err(say)
+        keep.await.map_err(error_string)?.map_err(error_string)
     }
 
     pub(super) async fn forget_served(&self) -> io::Result<()> {

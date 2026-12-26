@@ -4,9 +4,9 @@ use super::{
 };
 use crate::{
     adapter::skills::{BY_ITSELF, InAProject, called, in_a_project, leads_inside},
+    formatting::truncate,
     harness::on_device,
     packs::{NOT_TEXT, about::whole, as_shown, as_text, stays_inside},
-    words::truncate,
 };
 use meh_link::api::{
     connector_skills::{FileToReview, SkillToReview},

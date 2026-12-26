@@ -1,8 +1,8 @@
 use super::last_used;
 use crate::{
+    formatting::error_string,
     outpost::Outpost,
     repository::guide::{self, guide, part},
-    words::say,
 };
 use meh_link::api::{
     connector_skills::{SkillFile, SkillToReview},
@@ -29,7 +29,7 @@ impl Outpost {
         let Laid { folder, sum } = self.lays_out_guide(project).await?;
         let is_all_for_agents = !self.is_folder(project);
         let look = move || guide(&folder, is_all_for_agents);
-        let its = meh_telemetry::blocking(look).await.map_err(say)?;
+        let its = meh_telemetry::blocking(look).await.map_err(error_string)?;
         Ok(ProjectGuide {
             sum,
             instructions: its.instructions,
@@ -43,7 +43,7 @@ impl Outpost {
     ) -> Result<SkillToReview, String> {
         let laid = self.guide_with(asked.project, &asked.sum).await?;
         let look = move || part(&laid.folder, laid.sum, &asked.path);
-        meh_telemetry::blocking(look).await.map_err(say)?
+        meh_telemetry::blocking(look).await.map_err(error_string)?
     }
 
     pub(in crate::outpost) async fn read_guide_file(
@@ -55,7 +55,9 @@ impl Outpost {
             return Err(CHANGED_SINCE.to_owned());
         }
         let look = move || guide::file(&laid.folder, &asked.path, &asked.file);
-        let text = meh_telemetry::blocking(look).await.map_err(say)??;
+        let text = meh_telemetry::blocking(look)
+            .await
+            .map_err(error_string)??;
         Ok(SkillFile { text })
     }
 
@@ -70,7 +72,7 @@ impl Outpost {
                 .skills_laid_out()
                 .join(format!("{LAID_OUT}{sum}"));
             if folder.is_dir() {
-                last_used::is_now(&folder).map_err(say)?;
+                last_used::is_now(&folder).map_err(error_string)?;
                 let sum = sum.to_owned();
                 return Ok(Laid { folder, sum });
             }

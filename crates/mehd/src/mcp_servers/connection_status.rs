@@ -1,6 +1,6 @@
 use crate::{
+    formatting::truncate,
     mcp::{Cause, Refusal},
-    words::truncate,
 };
 use meh_link::{api::ConnectorUse, seen};
 use serde::{Deserialize, Serialize};

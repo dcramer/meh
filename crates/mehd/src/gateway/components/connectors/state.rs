@@ -4,8 +4,8 @@ use super::{
     known, servers, serving,
 };
 use crate::{
+    formatting::truncate,
     gateway::{View, shared::sign_ins},
-    words::truncate,
 };
 use meh_link::{
     api::{

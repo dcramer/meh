@@ -1,9 +1,9 @@
 use super::Actor;
 use crate::{
+    formatting::capitalize_sentence,
     now_ms,
     runner::CloseWhen,
     store::{Change, Local, SavedRun, Store, StoreError, Written, ends_a_turn},
-    words::whole_sentence,
     worker::{Result, Update},
 };
 use meh_proto::{
@@ -340,7 +340,7 @@ impl Actor {
 pub(super) fn failed(error: &str) -> EventKind {
     EventKind::turn_finished(
         TurnEnd::Failed {
-            error: whole_sentence(error),
+            error: capitalize_sentence(error),
         },
         Usage::default(),
     )
@@ -353,7 +353,7 @@ pub(super) fn stopped() -> EventKind {
 pub(super) fn didnt_get(name: &str, why: &str) -> EventKind {
     EventKind::note(format!(
         "The agent didn't get \"{name}\". {}",
-        whole_sentence(why)
+        capitalize_sentence(why)
     ))
 }
 

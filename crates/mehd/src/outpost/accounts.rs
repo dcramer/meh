@@ -1,6 +1,7 @@
 use super::{Held, Outpost};
 use crate::{
     adapter::sessions::{self, Search},
+    formatting::error_string,
     harness::{SignOfASignIn, model_service::GetsToItsModels, on_device},
     log_error,
     native_agents::{AdditionalAccountKind, agent_accepting, uses_adapter},
@@ -8,7 +9,6 @@ use crate::{
     runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},
     secrets::{account_name, chatgpt_name, cloud_name, is_chatgpt, key_name, provider_key},
     store::tidying::OpenThread,
-    words::say,
 };
 use meh_link::{
     api::{AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, WorkerInfo},
@@ -669,7 +669,7 @@ impl Outpost {
     async fn sign_in_of_its_own(&self, harness: Harness, name: &str) -> Result<SignInSpec, String> {
         self.need_agent(harness).await?;
         let home = self.0.home.accounts().join(name);
-        std::fs::create_dir_all(&home).map_err(say)?;
+        std::fs::create_dir_all(&home).map_err(error_string)?;
         Ok(SignInSpec {
             home: Some(home),
             ..SignInSpec::default()
