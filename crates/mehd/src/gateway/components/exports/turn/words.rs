@@ -124,7 +124,7 @@ pub(super) fn meh_tool(kind: &EventKind) -> Option<(&str, Value, Option<ThreadId
         EventKind::Replied { content, .. } => {
             ("user_reply", json!({"content": parts(content)}), None)
         }
-        EventKind::Shown { content, by } => {
+        EventKind::Shown { content, by, .. } => {
             let first = content.first();
             let is_a_tools =
                 |block: &Block| matches!(block, Block::App { .. }) || block.card().is_some();

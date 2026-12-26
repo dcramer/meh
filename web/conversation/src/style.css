@@ -226,6 +226,8 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .subthread p .link { position: relative; z-index: 1; }
 .subthread p .link:focus-visible { outline-offset: -2px; }
 .subthread p code { font-size: 12px; }
+.subthread-file { grid-column: 2 / -1; justify-self: start; position: relative; z-index: 1; margin-top: 4px; }
+.subthread-file[hidden] { display: none; }
 .subthread .facts { text-align: right; }
 .card-button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: calc(100% - var(--hang, 0px)); padding: 8px var(--bleed); border-radius: var(--corner-card); background: var(--raise); font-size: 12px; line-height: 18px; color: var(--quiet); text-align: left; }
 .card-button:hover { background: var(--raise-2); }
@@ -727,6 +729,8 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .kept .code { padding-right: 44px; }
   .asking-line { padding-block: 11px; }
   :is(.going, .subthreads) > li { padding-block: 7px; }
+  .subthread-file { height: 34px; padding: 0 11px 0 9px; }
+  .subthread-file::after { content: ""; position: absolute; inset: -5px 0; }
   .task.is-agents .bar { padding: 0 0 5px var(--indent); }
   .workflow li { padding-block: 12px; }
   .workflow .about { padding-block: 0 12px; }

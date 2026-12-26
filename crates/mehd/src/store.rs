@@ -1644,6 +1644,7 @@ pub mod tests {
         let shown = EventKind::Shown {
             content: sent.clone(),
             by: "show".into(),
+            title: None,
         };
         let (event, _) = store.append(thread, 2, shown).unwrap();
         let EventKind::Shown { mut content, .. } = event.kind else {
@@ -1680,6 +1681,7 @@ pub mod tests {
         let shown = EventKind::Shown {
             content: sent.clone(),
             by: "rows".into(),
+            title: None,
         };
         let (event, _) = store.append(thread, 2, shown).unwrap();
         let mut content = event.kind.content().to_vec();

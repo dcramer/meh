@@ -4,6 +4,7 @@ use gpui_kit::*;
 use meh_client::{
     board::Brought,
     returning::{Left, Place, Returning},
+    tabs::Tab,
 };
 use meh_desktop::prefs::Prefs;
 use meh_proto::id::ThreadId;
@@ -19,6 +20,7 @@ pub(super) struct Coming {
     thread: ThreadId,
     by: By,
     finds: Option<(u64, Vec<String>)>,
+    opens: Option<Tab>,
 }
 
 pub(super) fn returning_to(prefs: &Prefs) -> Option<Returning> {
@@ -70,6 +72,7 @@ impl Shell {
             thread,
             by,
             finds: None,
+            opens: None,
         });
         self.tell_whats_open(window, cx);
         self.hub
@@ -105,7 +108,13 @@ impl Shell {
     }
 
     fn it_came(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Coming { thread, by, finds }) = self.coming.take() else {
+        let Some(Coming {
+            thread,
+            by,
+            finds,
+            opens,
+        }) = self.coming.take()
+        else {
             return;
         };
         match by {
@@ -115,6 +124,23 @@ impl Shell {
         if let Some((seq, words)) = finds {
             self.page
                 .update(cx, |page, _| page.find(thread, seq, words));
+        }
+        if let Some(tab) = opens {
+            self.open_tab_in(thread, tab, window, cx);
+        }
+    }
+
+    pub fn go_and_open(
+        &mut self,
+        thread: ThreadId,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.go(At::Thread(thread), window, cx);
+        match &mut self.coming {
+            Some(coming) => coming.opens = Some(tab),
+            None => self.open_tab_in(thread, tab, window, cx),
         }
     }
 

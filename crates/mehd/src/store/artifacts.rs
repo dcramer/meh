@@ -233,6 +233,7 @@ mod tests {
         EventKind::Shown {
             content: names.iter().map(picture).collect(),
             by: "show".into(),
+            title: None,
         }
     }
 
@@ -278,6 +279,7 @@ mod tests {
         let shows = |content| EventKind::Shown {
             content,
             by: "show".into(),
+            title: None,
         };
         let all = (1..=7).map(|at| page(format!("https://acme.dev/{at}")));
         store.append(thread, 1, shows(all.collect())).unwrap();

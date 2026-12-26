@@ -486,6 +486,27 @@ fn what_you_open_from_the_conversation_is_a_page_of_the_panel_and_no_news() {
     its.draws();
     assert_eq!(its.hears("open_link")["url"], "https://acme.dev/");
     its.news(false);
+
+    let subthread = ThreadId::made_at(42);
+    let delivery = json!({
+        "call": "openSubthreadThing",
+        "subthread": subthread,
+        "at": {"seq": 9, "index": 0},
+        "title": "Critic report",
+        "kind": "text",
+    });
+    says(&mut its.bench, thread, delivery);
+    its.draws();
+    assert_eq!(
+        its.hears("open_panel"),
+        json!({
+            "heard": "open_panel",
+            "thread": subthread,
+            "thing": "9.0",
+            "title": "Critic report",
+            "about": "Text",
+        })
+    );
 }
 
 #[test]

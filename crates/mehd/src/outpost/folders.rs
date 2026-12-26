@@ -148,6 +148,7 @@ mod tests {
         EventKind::Shown {
             content: vec![block],
             by: "show".into(),
+            title: None,
         }
     }
 

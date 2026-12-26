@@ -583,13 +583,19 @@ pub const TOOLS: &[Tool] = &[
         about: "Show files in the conversation: reports, images, 3D models, tables or data. One \
                 call is one delivery, and links in Markdown open sibling files shown with it. A \
                 path in text isn't a delivery.",
-        arguments: &[argument(
-            "files",
-            Kind::List,
-            "Paths of files to show (Markdown, images, .glb, CSV, JSON, code, audio, or any file). \
-             Relative links inside a Markdown file open sibling files included in the same call",
-        )
-        .required()],
+        arguments: &[
+            argument(
+                "files",
+                Kind::List,
+                "Paths of files to show (Markdown, images, .glb, CSV, JSON, code, audio, or any file). \
+                 Relative links inside a Markdown file open sibling files included in the same call",
+            )
+            .required(),
+            text(
+                "title",
+                "A short label for what you're showing, such as Critic report",
+            ),
+        ],
         before: &[renamed("image_show")],
     },
     Tool {

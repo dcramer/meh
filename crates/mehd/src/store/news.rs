@@ -1,11 +1,12 @@
 use super::{Result, last_message, last_of};
 use meh_link::api::{Asks, Finished};
 use meh_proto::{
-    event::{EventKind, SubthreadEnd, TurnEnd},
+    event::{Delivered, EventKind, SubthreadEnd, TurnEnd},
     id::ThreadId,
+    thing::{At, Kind},
     thread::{Summary, WaitsForYou},
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 const LONGEST: usize = 200;
 
@@ -23,6 +24,10 @@ pub fn of(
         Some(what) => (SubthreadEnd::Finished, what),
         None => how_it_ended(db, thread, summary)?,
     };
+    let shown = match end == SubthreadEnd::Finished {
+        true => last_shown_in_turn(db, thread)?,
+        false => None,
+    };
     Ok(Finished {
         thread,
         parent,
@@ -33,7 +38,35 @@ pub fn of(
         line: Some(summary.seq),
         question: question.map(Box::new),
         from_project: None,
+        shown,
     })
+}
+
+fn last_shown_in_turn(db: &Connection, thread: ThreadId) -> Result<Option<Delivered>> {
+    let sql = "SELECT seq, place, kind, title FROM things
+         WHERE thread = ?1 AND used_by IS NULL AND url IS NULL
+         AND seq > coalesce((
+             SELECT seq FROM events
+             WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
+             ORDER BY seq DESC LIMIT 1
+         ), 0)
+         ORDER BY seq DESC, place ASC LIMIT 1";
+    let row = db
+        .query_row(sql, [thread.to_string()], |row| {
+            let seq = row.get::<_, i64>(0)?.cast_unsigned();
+            let index = row.get::<_, i64>(1)? as usize;
+            let kind: String = row.get(2)?;
+            let title: Option<String> = row.get(3)?;
+            Ok((At { seq, index }, kind, title))
+        })
+        .optional()?;
+    Ok(row.map(|(at, kind, title)| {
+        let kind = serde_json::from_value(kind.into()).unwrap_or(Kind::File);
+        let title = title
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| kind.word().to_owned());
+        Delivered { at, title, kind }
+    }))
 }
 
 pub fn is_for_you(finished: &Finished, parent: &Summary) -> bool {
@@ -53,6 +86,7 @@ pub fn of_deleted(thread: ThreadId, parent: ThreadId, summary: &Summary) -> Fini
         line: Some(summary.seq + 1),
         question: None,
         from_project: None,
+        shown: None,
     }
 }
 
@@ -226,5 +260,115 @@ mod tests {
             long.ends_with("word…") && long.chars().count() <= LONGEST,
             "{long}"
         );
+    }
+
+    #[test]
+    fn finished_carries_what_was_shown_in_the_last_turn_only() {
+        use crate::store::{Store, tests::with_thread};
+        use meh_proto::{
+            content::{Block, Data, Looks},
+            event::Usage,
+        };
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let parent = ThreadId::made_at(99);
+        let report = Block::Resource {
+            uri: "meh://shown/report.md".into(),
+            mime: "text/markdown".into(),
+            data: Data::Text("# Critic".into()),
+            looks: Looks::default(),
+            card: None,
+        };
+        let page = Block::ResourceLink {
+            uri: "http://localhost:3000/".into(),
+            name: "Dev".into(),
+            mime: None,
+            bytes: None,
+        };
+        store.append(thread, 1, EventKind::TurnStarted).unwrap();
+        let (shown_ev, _) = store
+            .append(
+                thread,
+                2,
+                EventKind::Shown {
+                    content: vec![report],
+                    by: "show".into(),
+                    title: Some("Critic report".into()),
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                thread,
+                3,
+                EventKind::Shown {
+                    content: vec![page],
+                    by: "preview".into(),
+                    title: None,
+                },
+            )
+            .unwrap();
+        let (_, summary) = store
+            .append(
+                thread,
+                4,
+                EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+            )
+            .unwrap();
+        let finished = of(&store.db, thread, parent, &summary, &[]).unwrap();
+        assert_eq!(
+            finished.shown,
+            Some(Delivered {
+                at: At {
+                    seq: shown_ev.seq,
+                    index: 0,
+                },
+                title: "Critic report".into(),
+                kind: Kind::Text,
+            })
+        );
+
+        store.append(thread, 5, EventKind::TurnStarted).unwrap();
+        let (_, summary) = store
+            .append(
+                thread,
+                6,
+                EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+            )
+            .unwrap();
+        let next = of(&store.db, thread, parent, &summary, &[]).unwrap();
+        assert_eq!(next.shown, None);
+
+        store.append(thread, 7, EventKind::TurnStarted).unwrap();
+        store
+            .append(
+                thread,
+                8,
+                EventKind::Shown {
+                    content: vec![Block::Image {
+                        mime: "image/png".into(),
+                        data: Data::Base64(String::new()),
+                        name: Some("shot.png".into()),
+                        looks: Looks::default(),
+                    }],
+                    by: "show".into(),
+                    title: None,
+                },
+            )
+            .unwrap();
+        let (_, failed) = store
+            .append(
+                thread,
+                9,
+                EventKind::turn_finished(
+                    TurnEnd::Failed {
+                        error: "boom".into(),
+                    },
+                    Usage::default(),
+                ),
+            )
+            .unwrap();
+        let failed = of(&store.db, thread, parent, &failed, &[]).unwrap();
+        assert_eq!(failed.shown, None);
     }
 }

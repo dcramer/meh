@@ -116,7 +116,14 @@ pub fn events(app: DeviceId, start_ms: u64) -> Vec<(u64, EventKind)> {
         }
         for block in shows {
             let (content, by) = (vec![block], "show".to_owned());
-            then(2, EventKind::Shown { content, by });
+            then(
+                2,
+                EventKind::Shown {
+                    content,
+                    by,
+                    title: None,
+                },
+            );
         }
         then(
             4,

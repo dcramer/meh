@@ -1401,6 +1401,7 @@ async fn linked_files_and_galleries_open_through_the_shared_viewer() {
                 name: Some("shot.png".into()),
                 looks: Looks::default(),
             }],
+            title: None,
         },
     };
     let at = BlockRef { seq: 42, index: 0 };

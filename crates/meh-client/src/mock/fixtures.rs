@@ -929,6 +929,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                 .into(),
             end: SubthreadEnd::Finished,
             waits_for_you: false,
+            shown: None,
         },
     );
     parent_log.push(

@@ -10,6 +10,7 @@ const UNTITLED: &str = "untitled";
 const LONGEST_WORDS: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(type = "string"))]
 #[serde(try_from = "String", into = "String")]
 pub struct At {
     pub seq: u64,
@@ -50,7 +51,8 @@ impl From<At> for String {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ThingKind"))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Page,
@@ -59,6 +61,7 @@ pub enum Kind {
     Chart,
     Text,
     Picture,
+    #[default]
     #[serde(other)]
     File,
 }
@@ -112,7 +115,20 @@ impl Thing {
             index,
         };
         match &event.kind {
-            EventKind::Shown { content, .. } => {
+            EventKind::Shown { content, title, .. } => {
+                let title = title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+                let grouped = title.is_some()
+                    || (content.len() > 1 && !matches!(content.first(), Some(Block::Image { .. })));
+                if grouped {
+                    let Some(first) = content.first() else {
+                        return vec![];
+                    };
+                    let mut thing = Self::shown(at(0), event.at_ms, first);
+                    if let Some(title) = title {
+                        thing.title = Some(in_short(title));
+                    }
+                    return vec![thing];
+                }
                 let all = content.iter().enumerate();
                 all.map(|(index, block)| Self::shown(at(index), event.at_ms, block))
                     .collect()
@@ -301,5 +317,51 @@ mod tests {
             serde_json::from_str::<Kind>("\"video\"").unwrap(),
             Kind::File
         );
+    }
+
+    #[test]
+    fn a_titled_or_non_image_delivery_groups_into_one_thing() {
+        let report = Block::Resource {
+            uri: "meh://shown/report.md".into(),
+            mime: "text/markdown".into(),
+            data: Data::Text("# Report".into()),
+            looks: Looks::default(),
+            card: None,
+        };
+        let sheet = Block::Image {
+            mime: "image/jpeg".into(),
+            data: Data::Base64(String::new()),
+            name: Some("21.jpg".into()),
+            looks: Looks::default(),
+        };
+        let event = |content, title: Option<&str>| Event {
+            seq: 5,
+            at_ms: 1,
+            kind: EventKind::Shown {
+                content,
+                by: "show".into(),
+                title: title.map(str::to_owned),
+            },
+        };
+        let titled = Thing::all_in(&event(
+            vec![report.clone(), sheet.clone()],
+            Some("  Critic report  "),
+        ));
+        assert_eq!(titled.len(), 1);
+        assert_eq!(titled[0].at, At { seq: 5, index: 0 });
+        assert_eq!(titled[0].title.as_deref(), Some("Critic report"));
+        assert_eq!(titled[0].kind, Kind::Text);
+
+        let untitled_report = Thing::all_in(&event(vec![report, sheet.clone()], None));
+        assert_eq!(untitled_report.len(), 1);
+        assert_eq!(untitled_report[0].title.as_deref(), Some("report.md"));
+
+        let untitled_images = Thing::all_in(&event(vec![sheet.clone(), sheet.clone()], Some("  ")));
+        assert_eq!(untitled_images.len(), 2);
+
+        let titled_images = Thing::all_in(&event(vec![sheet.clone(), sheet], Some("Sheets")));
+        assert_eq!(titled_images.len(), 1);
+        assert_eq!(titled_images[0].title.as_deref(), Some("Sheets"));
+        assert_eq!(titled_images[0].kind, Kind::Picture);
     }
 }

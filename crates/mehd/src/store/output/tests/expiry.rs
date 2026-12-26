@@ -307,7 +307,11 @@ fn an_app_that_shows(rows: &str) -> Vec<Block> {
 
 fn shows(content: Vec<Block>) -> EventKind {
     let by = "board".into();
-    EventKind::Shown { content, by }
+    EventKind::Shown {
+        content,
+        by,
+        title: None,
+    }
 }
 
 #[test]
@@ -459,6 +463,7 @@ fn it_goes_in_small_pieces_and_the_file_gets_smaller() {
         let shown = EventKind::Shown {
             content: vec![picture(&noise(500_000 + n))],
             by: "show".into(),
+            title: None,
         };
         store.append(old.thread, 9, shown).unwrap();
     }

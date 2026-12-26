@@ -133,6 +133,7 @@ impl ResultDisplayLoader<'_> {
         let shown = EventKind::Shown {
             content: vec![block],
             by: self.target.name.clone(),
+            title: None,
         };
         Ok((shown, note))
     }

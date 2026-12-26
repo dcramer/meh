@@ -2319,6 +2319,24 @@ impl Actor {
                 self.tell_each(writing::taken(&self.board, &Of::Thread(thread), &typed))
             }
             Wants::Thread(thread) => self.go(thread),
+            Wants::ThreadThing {
+                thread,
+                at,
+                title,
+                kind,
+            } => {
+                let at = At {
+                    seq: at.seq,
+                    index: at.index,
+                };
+                self.tell(json!({
+                    "heard": "open_panel",
+                    "thread": thread,
+                    "thing": ShownId::Block(at),
+                    "title": title,
+                    "about": kind.word(),
+                }));
+            }
             Wants::Link(url) => {
                 self.open_link(&url);
                 self.sees(thread, &Key::Page(url));

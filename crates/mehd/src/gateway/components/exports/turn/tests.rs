@@ -759,6 +759,7 @@ fn a_subthread_is_linked_to_the_trace_of_its_first_turn() {
         summary: "Found it".into(),
         end: SubthreadEnd::Finished,
         waits_for_you: false,
+        shown: None,
     };
     let started = EventKind::SubthreadStarted {
         thread: below,
@@ -918,6 +919,7 @@ fn what_a_tool_showed_is_named_after_its_server_and_lists_its_files() {
     let shown = |content: Value| EventKind::Shown {
         content: serde_json::from_value(content).unwrap(),
         by: "Board".into(),
+        title: None,
     };
     let kind = shown(content);
     let (name, said, _) = words::meh_tool(&kind).unwrap();

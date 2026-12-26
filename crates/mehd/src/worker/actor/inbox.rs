@@ -138,6 +138,7 @@ impl Actor {
                 summary: finished.summary.clone(),
                 end: finished.end,
                 waits_for_you: finished.waits_for_you,
+                shown: finished.shown.clone(),
             });
             if !is_covered {
                 still_waiting.push(item);

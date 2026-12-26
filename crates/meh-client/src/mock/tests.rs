@@ -375,7 +375,14 @@ async fn it_says_whats_new_until_one_app_opened_it() {
     };
     let (thread, content) = (threads[0], vec![block]);
     let by = "show".into();
-    mock.append_event(thread, EventKind::Shown { content, by });
+    mock.append_event(
+        thread,
+        EventKind::Shown {
+            content,
+            by,
+            title: None,
+        },
+    );
     let mut other = mock.link(Handle::current()).follow();
     let mut hears = async |board: &mut Board, is_it: bool| {
         while is_new(board, thread) != is_it {

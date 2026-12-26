@@ -54,7 +54,7 @@ impl Panel for Preview {
                 let Some(last) = page.last() else { break };
                 after = last.seq;
                 for event in page {
-                    if let EventKind::Shown { content, by } = event.kind
+                    if let EventKind::Shown { content, by, .. } = event.kind
                         && by == "preview"
                         && let Some(Block::ResourceLink { uri, .. }) = content.into_iter().next()
                     {

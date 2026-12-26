@@ -2530,3 +2530,31 @@ test("live thoughts and the file being read or edited show on the status line an
   await tell(finished);
   assert.equal(await now(), undefined);
 });
+
+test("a finished subthread's shown delivery chip opens that thing directly without opening only the thread", async () => {
+  const { tab, scene } = await host.open("heardBack");
+  const tell = teller(tab, scene);
+  const subthread = "01JTHREADCRITIC00000000000";
+  await tell({
+    kind: "subthread_finished",
+    thread: subthread,
+    title: "Fresh critic: play it, judge it",
+    summary: "[Report](~/.local/share/holdouts-models/critic/report.md) is ready.",
+    end: "finished",
+    shown: { at: "12.0", title: "Critic report", kind: "text" },
+  });
+  const chip = await tab.run<{ text: string; hidden: boolean; links: number }>(
+    `const row = [...document.querySelectorAll(".subthreads .subthread")].at(-1);
+     const button = row.querySelector(".subthread-file");
+     return { text: button.innerText.trim(), hidden: button.hidden, links: row.querySelectorAll("p .link").length };`,
+  );
+  assert.deepEqual(chip, { text: "Critic report", hidden: false, links: 0 });
+  await tab.run(`posted.length = 0; [...document.querySelectorAll(".subthreads .subthread")].at(-1).querySelector(".subthread-file").click();`);
+  assert.deepEqual(await tab.run("return posted.map(({ token, thread, ...rest }) => rest)"), [
+    { call: "openSubthreadThing", subthread, at: { seq: 12, index: 0 }, title: "Critic report", kind: "text" },
+  ]);
+  await tab.run(`posted.length = 0; [...document.querySelectorAll(".subthreads .subthread")].at(-1).querySelector(".title").click();`);
+  assert.deepEqual(await tab.run("return posted.map(({ token, thread, ...rest }) => rest)"), [
+    { call: "openPanel", name: "thread", detail: subthread },
+  ]);
+});

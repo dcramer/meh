@@ -552,13 +552,13 @@ export class Turns {
     return this.last ?? this.#open("0");
   }
 
-  #showResult({ thread, title, summary, end, waits_for_you }: Extract<EventKind, { kind: "subthread_finished" }>, turn: Turn, key: string, at: number) {
+  #showResult({ thread, title, summary, end, waits_for_you, shown }: Extract<EventKind, { kind: "subthread_finished" }>, turn: Turn, key: string, at: number) {
     const now = this.#now[thread] ?? null;
     const known = this.#began.get(thread);
     const began = known?.at ?? now?.began_ms;
     const result: Result = {
       thread, title: known?.title ?? (title || now?.title || "Subthread"), tookMs: began === undefined ? null : Math.max(0, at - began),
-      end, said: summary, asks: waits_for_you ?? false, isLatest: true, now,
+      end, said: summary, asks: waits_for_you ?? false, isLatest: true, now, shown: shown ?? null,
     };
     const before = this.#results.get(thread) ?? [];
     for (const one of before) {

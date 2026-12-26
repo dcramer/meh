@@ -28,6 +28,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::is_own,
+    id::ThreadId,
     pr::{PULL_REQUEST_PANEL, PrId, drawn::Drawn},
     ui::Tab as Plugin,
 };
@@ -62,6 +63,18 @@ impl Shell {
         self.side.is_brief = !self.kept.panel_open;
         self.side.tabs.open(tab);
         self.show_side(window, cx);
+    }
+
+    pub(crate) fn open_tab_in(
+        &mut self,
+        thread: ThreadId,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.side.thread == Some(thread) {
+            self.open_tab(tab, window, cx);
+        }
     }
 
     pub fn open_tool(

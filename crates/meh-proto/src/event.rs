@@ -740,6 +740,15 @@ impl PullRequest {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Delivered {
+    pub at: crate::thing::At,
+    pub title: String,
+    #[serde(default)]
+    pub kind: crate::thing::Kind,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -818,6 +827,9 @@ pub enum EventKind {
     Shown {
         content: Vec<Block>,
         by: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        title: Option<String>,
     },
     ScreenUsed {
         by: String,
@@ -910,6 +922,9 @@ pub enum EventKind {
         end: SubthreadEnd,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits_for_you: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        shown: Option<Delivered>,
     },
     ThreadTold {
         thread: ThreadId,

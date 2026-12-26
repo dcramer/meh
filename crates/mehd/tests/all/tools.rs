@@ -399,19 +399,20 @@ async fn an_agent_shows_images_by_their_paths() {
     let reply = place.use_tool(
         &own,
         "file_show",
-        json!({"files": [report.to_str().unwrap(), sheet.to_str().unwrap()]}),
+        json!({"files": [report.to_str().unwrap(), sheet.to_str().unwrap()], "title": "Critic report"}),
     );
     assert_eq!(reply, "Shown.");
     let events = place.events(race).await;
-    let delivery = events
+    let (delivery, delivery_title) = events
         .into_iter()
         .filter_map(|event| match event.kind {
-            EventKind::Shown { content, .. } => Some(content),
+            EventKind::Shown { content, title, .. } => Some((content, title)),
             _ => None,
         })
         .last()
         .unwrap();
     assert_eq!(delivery.len(), 2);
+    assert_eq!(delivery_title.as_deref(), Some("Critic report"));
     assert!(matches!(
         &delivery[0],
         Block::Resource { uri, mime, .. } if uri == "meh://shown/report.md" && mime == "text/markdown"
@@ -420,6 +421,58 @@ async fn an_agent_shows_images_by_their_paths() {
         &delivery[1],
         Block::Image { mime, name, .. } if mime == "image/gif" && name.as_deref() == Some("sheets/21.gif")
     ));
+    let things = place
+        .person()
+        .ask(meh_link::api::threads::ListThings::newest(race))
+        .await
+        .unwrap();
+    assert_eq!(things.items[0].title.as_deref(), Some("Critic report"));
+    assert_eq!(things.items[0].kind, meh_proto::thing::Kind::Text);
+    assert_eq!(things.total, 2);
+
+    let started = place.use_tool(
+        &own,
+        "thread_start",
+        json!({"prompt": "Review it", "title": "Critic"}),
+    );
+    assert!(started.contains("Started"), "{started}");
+    let child = place
+        .index()
+        .await
+        .threads
+        .iter()
+        .find(|(_, listed)| listed.summary.parent == Some(race))
+        .map(|(&id, _)| id)
+        .unwrap();
+    place.until_in_a_turn(child).await;
+    let child_own = place.key_of_the_last_thread();
+    assert_eq!(
+        place.use_tool(
+            &child_own,
+            "file_show",
+            json!({"files": [report.to_str().unwrap(), sheet.to_str().unwrap()], "title": "Critic report"}),
+        ),
+        "Shown."
+    );
+    place.ends_its_turn(child, &child_own).await;
+    place
+        .until_event(
+            race,
+            |kind| matches!(kind, EventKind::SubthreadFinished { thread, .. } if *thread == child),
+        )
+        .await;
+    let delivered = place
+        .events(race)
+        .await
+        .into_iter()
+        .find_map(|event| match event.kind {
+            EventKind::SubthreadFinished { thread, shown, .. } if thread == child => shown,
+            _ => None,
+        })
+        .expect("subthread delivery");
+    assert_eq!(delivered.title, "Critic report");
+    assert_eq!(delivered.kind, meh_proto::thing::Kind::Text);
+    assert_eq!(delivered.at.index, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

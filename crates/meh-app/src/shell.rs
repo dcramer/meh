@@ -1111,6 +1111,25 @@ impl Shell {
             }
             Wants::Queues { .. } => cx.notify(),
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
+            Wants::ThreadThing {
+                thread,
+                at,
+                title,
+                kind,
+            } => {
+                let thing = meh_proto::thing::Thing {
+                    at: meh_proto::thing::At {
+                        seq: at.seq,
+                        index: at.index,
+                    },
+                    at_ms: 0,
+                    kind: *kind,
+                    title: Some(title.clone()),
+                    url: None,
+                    used: None,
+                };
+                self.go_and_open(*thread, meh_client::tabs::Tab::thing(&thing), window, cx);
+            }
             Wants::Link(url) => self.open_link(url, window, cx),
             Wants::Panel(name, detail) => self.open_from_page(*name, detail, window, cx),
             Wants::Gallery { items, at } => self.open_gallery(items.clone(), *at, window, cx),

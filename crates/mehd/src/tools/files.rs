@@ -17,16 +17,23 @@ const UNKNOWN_KIND: &str = "application/octet-stream";
 #[derive(Deserialize)]
 pub struct Show {
     files: Vec<String>,
+    title: Option<String>,
 }
 
 pub async fn shown(
     outpost: &Outpost,
     thread: ThreadId,
     show: &Show,
-) -> problem::Result<Vec<Block>> {
+) -> problem::Result<(Vec<Block>, Option<String>)> {
     if show.files.is_empty() {
         return Err(Problem::usage("give at least one file"));
     }
+    let title = show
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned);
     let rels = relative_names(&show.files);
     let mut left = MOST_DELIVERY;
     let mut all = Vec::with_capacity(show.files.len());
@@ -39,7 +46,7 @@ pub async fn shown(
             bytes: read.bytes,
         })?);
     }
-    Ok(all)
+    Ok((all, title))
 }
 
 fn normalize_path(raw: &str) -> Vec<String> {

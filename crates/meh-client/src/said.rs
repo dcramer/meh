@@ -115,6 +115,12 @@ pub enum Said {
         name: Opens,
         detail: String,
     },
+    OpenSubthreadThing {
+        subthread: ThreadId,
+        at: BlockRef,
+        title: String,
+        kind: meh_proto::thing::Kind,
+    },
     OpenGallery {
         items: Vec<GalleryItem>,
         at: usize,
@@ -332,6 +338,7 @@ impl Said {
             | Self::StopTask { .. }
             | Self::AskToFix { .. } => true,
             Self::OpenPanel { .. }
+            | Self::OpenSubthreadThing { .. }
             | Self::OpenGallery { .. }
             | Self::OpenScreen { .. }
             | Self::OpenLink { .. }

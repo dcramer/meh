@@ -168,6 +168,9 @@ struct Shell: View {
             gateway.panelOpen = nil
             Keyboard.dismiss()
             panelWide = false
+            if trail.place.thread != incoming.open.thread {
+                go(to: .thread(incoming.open.thread))
+            }
             if trail.panel == nil { trail.open(incoming.open) } else { withoutMoving { trail.open(incoming.open) } }
         }
         .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in

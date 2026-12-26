@@ -451,6 +451,7 @@ fn from_elsewhere(thread: ThreadId, parent: ThreadId, line: Option<u64>) -> Fini
         waits_for_you: false,
         line,
         from_project: None,
+        shown: None,
     }
 }
 

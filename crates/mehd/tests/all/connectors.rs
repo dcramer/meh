@@ -612,7 +612,7 @@ async fn a_tools_card_is_kept_with_all_its_files_and_the_agent_only_gets_the_wor
     let (&thread, _) = place.index().await.threads.iter().next().unwrap();
     let log = place.events(thread).await.into_iter();
     let shown = log.filter_map(|event| match event.kind {
-        EventKind::Shown { content, by } => Some((serde_json::to_value(content).unwrap(), by)),
+        EventKind::Shown { content, by, .. } => Some((serde_json::to_value(content).unwrap(), by)),
         _ => None,
     });
     let [(table, by), (board, _)] = &shown.collect::<Vec<_>>()[..] else {

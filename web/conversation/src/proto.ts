@@ -12,6 +12,8 @@ export type AppReply = { "result": unknown } | { "error": string };
 
 export type Archived = "by_hand" | "merged" | "closed" | "empty" | "unused" | "with_parent" | "by_thread" | "unknown";
 
+export type At = string;
+
 export type Awaited =
   | { "what": "threads", threads: Array<Id> }
   | { "what": "checks", pr?: string }
@@ -44,6 +46,7 @@ export type Call =
   | { "call": "dismissQuestion", question: Id }
   | { "call": "giveSecret", request: Id, value: string | null }
   | { "call": "openPanel", name: Opens, detail: string }
+  | { "call": "openSubthreadThing", subthread: Id, at: BlockRef, title: string, kind: ThingKind }
   | { "call": "openGallery", items: Array<GalleryItem>, at: number }
   | { "call": "openScreen", screen: ScreenRef }
   | { "call": "openLink", url: string }
@@ -109,6 +112,8 @@ export type CutOff = "meh" | "agent" | "unknown";
 
 export type Data = { "text": string } | { "base64": string } | { "blob": { id: Id, bytes: number, text?: boolean } };
 
+export type Delivered = { at: At, title: string, kind: ThingKind };
+
 export type Drawn = { uri: string, mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string };
 
 export type Ended = "done" | "taken" | "refused";
@@ -137,7 +142,7 @@ export type EventKind =
   | { "kind": "blocked" } & Blocked
   | { "kind": "background", tasks: Array<BackgroundTask> }
   | { "kind": "wake_ups", wake_ups: Array<WakeUp> }
-  | { "kind": "shown", content: Array<Block>, by: string }
+  | { "kind": "shown", content: Array<Block>, by: string, title?: string }
   | { "kind": "screen_used", by: string, id: string, title: string, about?: string, content: Array<Block> }
   | { "kind": "note", text: string, waits_for_you?: boolean }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
@@ -153,7 +158,7 @@ export type EventKind =
   | { "kind": "subthread_started", thread: Id, title: string, files?: Array<Block> }
   | { "kind": "subthread_adopted", thread: Id, title: string }
   | { "kind": "parent_changed", parent?: Sender }
-  | { "kind": "subthread_finished", thread: Id, title: string, summary: string, end: SubthreadEnd, waits_for_you?: boolean }
+  | { "kind": "subthread_finished", thread: Id, title: string, summary: string, end: SubthreadEnd, waits_for_you?: boolean, shown?: Delivered }
   | { "kind": "thread_told", thread: Id, title: string, message: string, files?: Array<Block> }
   | { "kind": "thread_read", thread: Id, title: string }
   | { "kind": "thread_stopped", thread: Id, title: string }
@@ -488,6 +493,8 @@ export type Tell =
 export type Tests = { passed: number, failed: number };
 
 export type Theme = "dark" | "light";
+
+export type ThingKind = "page" | "drawing" | "table" | "chart" | "text" | "picture" | "file";
 
 export type Tone = "quiet" | "open" | "failed" | "queued" | "merged";
 

@@ -3495,6 +3495,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
         summary: summary.into(),
         end,
         waits_for_you: false,
+        shown: None,
     };
     let finished_as = |title, summary| ended(title, summary, SubthreadEnd::Finished);
     let pr = PullRequest {
@@ -3560,6 +3561,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
             line: Some(title.len() as u64),
             question: None,
             from_project: None,
+            shown: None,
         };
         let commits = (title == "Kid").then(|| "Its commits are here as kid.".to_owned());
         bench.worker.put_news(news, commits).unwrap();

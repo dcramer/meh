@@ -28,7 +28,7 @@ export class ResultsView implements ItemView {
     const all = shownResults(this.#item);
     const isOpen = this.#context.opened.has(this.#key);
     const results = isMany(all.length) && !isOpen ? mostTelling(all) : all;
-    for (const result of results) this.#row(result).show({ title: result.title, mark: MARKS[result.end], said: result.said, project: result.now?.project ?? "", device: result.now?.device ?? "", facts: beside(result.now, took(result.tookMs)), pr: result.now?.pr ?? null });
+    for (const result of results) this.#row(result).show({ title: result.title, mark: MARKS[result.end], said: result.said, project: result.now?.project ?? "", device: result.now?.device ?? "", facts: beside(result.now, took(result.tookMs)), pr: result.now?.pr ?? null, shown: result.shown });
     const rows = results.map((result) => this.#row(result).el);
     if (isMany(all.length)) {
       this.#rest.show(`${all.length - results.length} more`, isOpen);

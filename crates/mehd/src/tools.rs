@@ -615,8 +615,11 @@ impl Tools {
                 Ok(reply)
             }
             "html_show" | "file_show" => {
-                let content = match name {
-                    "html_show" => vec![html::shown(outpost, thread, read(arguments)?).await?],
+                let (content, title) = match name {
+                    "html_show" => (
+                        vec![html::shown(outpost, thread, read(arguments)?).await?],
+                        None,
+                    ),
                     _ => files::shown(outpost, thread, &read(arguments)?).await?,
                 };
                 let by = "show".to_owned();
@@ -624,7 +627,7 @@ impl Tools {
                 worker
                     .record_tool(
                         thread,
-                        EventKind::Shown { content, by },
+                        EventKind::Shown { content, by, title },
                         saved_call(call_id, &reply),
                     )
                     .await
@@ -652,7 +655,11 @@ impl Tools {
                 worker
                     .record_tool(
                         thread,
-                        EventKind::Shown { content, by },
+                        EventKind::Shown {
+                            content,
+                            by,
+                            title: None,
+                        },
                         saved_call(call_id, &reply),
                     )
                     .await

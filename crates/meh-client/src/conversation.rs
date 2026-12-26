@@ -147,6 +147,12 @@ pub enum Wants {
         typed: String,
     },
     Thread(ThreadId),
+    ThreadThing {
+        thread: ThreadId,
+        at: BlockRef,
+        title: String,
+        kind: meh_proto::thing::Kind,
+    },
     Link(String),
     Panel(Opens, String),
     Gallery {
@@ -1142,6 +1148,7 @@ impl<V: View> Conversation<V> {
             kind: EventKind::Shown {
                 by: String::new(),
                 content: vec![block.clone()],
+                title: None,
             },
         };
         self.lock().only = vec![event];
@@ -2029,6 +2036,17 @@ impl<V: View> Conversation<V> {
             Said::OpenPanel { name, detail } => match name {
                 Opens::Thread => Wants::Thread(detail.parse().ok()?),
                 name => Wants::Panel(name, detail),
+            },
+            Said::OpenSubthreadThing {
+                subthread,
+                at,
+                title,
+                kind,
+            } => Wants::ThreadThing {
+                thread: subthread,
+                at,
+                title,
+                kind,
             },
             Said::OpenGallery { items, at } => Wants::Gallery { items, at },
             Said::OpenScreen { screen } => Wants::Screen(screen),

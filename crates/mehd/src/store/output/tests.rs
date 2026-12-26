@@ -110,6 +110,7 @@ fn every_kind_of_output() -> Vec<EventKind> {
                 card: None,
             }],
             by: "show".into(),
+            title: None,
         },
         EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
         EventKind::TurnStarted,
@@ -587,6 +588,7 @@ fn deleting_a_thread_deletes_its_output_and_gives_the_room_back() {
     let picture = EventKind::Shown {
         content: vec![picture(&noise(40_000))],
         by: "show".into(),
+        title: None,
     };
     store
         .create(other, project, 5, vec![created, picture], &local)

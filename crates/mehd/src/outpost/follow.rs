@@ -159,7 +159,11 @@ mod tests {
         };
         let changes = |content| {
             let by = "show".into();
-            let kind = EventKind::Shown { content, by };
+            let kind = EventKind::Shown {
+                content,
+                by,
+                title: None,
+            };
             let (seq, at_ms) = (1, 1);
             changes_whats_newest(&Event { seq, at_ms, kind })
         };

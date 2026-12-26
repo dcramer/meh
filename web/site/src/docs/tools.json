@@ -573,6 +573,12 @@
           "kind": "string[]",
           "required": true,
           "about": "Paths of files to show (Markdown, images, .glb, CSV, JSON, code, audio, or any file). Relative links inside a Markdown file open sibling files included in the same call"
+        },
+        {
+          "name": "title",
+          "kind": "string",
+          "required": false,
+          "about": "A short label for what you're showing, such as Critic report"
         }
       ]
     },

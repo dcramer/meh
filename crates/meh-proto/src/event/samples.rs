@@ -335,6 +335,7 @@ pub fn every_kind() -> Vec<EventKind> {
         EventKind::Shown {
             content: content(),
             by: text(),
+            title: Some(text()),
         },
         EventKind::ScreenUsed {
             by: text(),
@@ -450,6 +451,11 @@ pub fn every_kind() -> Vec<EventKind> {
             summary: text(),
             end: SubthreadEnd::Stopped,
             waits_for_you: true,
+            shown: Some(Delivered {
+                at: crate::thing::At { seq: 1, index: 0 },
+                title: text(),
+                kind: crate::thing::Kind::Text,
+            }),
         },
         EventKind::ThreadTold {
             thread,

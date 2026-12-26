@@ -242,6 +242,7 @@ pub(super) fn news_of(finished: &Finished) -> String {
         waits_for_you,
         question,
         thread,
+        shown,
         ..
     } = finished;
     if let Some(asks) = question {
@@ -249,7 +250,13 @@ pub(super) fn news_of(finished: &Finished) -> String {
     }
     match end {
         _ if *waits_for_you => format!("Your subthread \"{title}\" needs the person. {summary}"),
-        SubthreadEnd::Finished => format!("Your subthread \"{title}\" finished: {summary}"),
+        SubthreadEnd::Finished => match shown {
+            Some(shown) => format!(
+                "Your subthread \"{title}\" finished: {summary} It showed {}.",
+                shown.title
+            ),
+            None => format!("Your subthread \"{title}\" finished: {summary}"),
+        },
         SubthreadEnd::Stopped => format!("Your subthread \"{title}\" was stopped."),
         SubthreadEnd::Failed => {
             format!("Your subthread \"{title}\" didn't finish. {summary}")

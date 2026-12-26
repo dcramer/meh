@@ -459,7 +459,11 @@ mod tests {
         Event {
             seq,
             at_ms: seq * 1000,
-            kind: EventKind::Shown { content, by },
+            kind: EventKind::Shown {
+                content,
+                by,
+                title: None,
+            },
         }
     }
 
