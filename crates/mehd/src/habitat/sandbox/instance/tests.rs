@@ -24,13 +24,13 @@ impl Repos for OneRepo {
 
 fn a_sandbox(project: &Project) -> Sandbox {
     let thread = ThreadId::made_at(1);
-    let room = SandboxLayout::for_thread(&project.fixture.dir.join("rooms"), thread);
-    room.create_dirs().unwrap();
+    let layout = SandboxLayout::for_thread(&project.fixture.dir.join("rooms"), thread);
+    layout.create_dirs().unwrap();
     let tree = create(&New {
         store: &project.store,
         repo: &project.repo(),
         root: &project.fixture.dir.join("trees"),
-        git: &room.git_dir(),
+        git: &layout.git_dir(),
         title: "Fix race",
         from: "main",
     });
@@ -46,7 +46,7 @@ fn a_sandbox(project: &Project) -> Sandbox {
         }),
         tree: tree.unwrap(),
         instance: SandboxInstance {
-            room,
+            room: layout,
             store: project.store.clone(),
             repository: "acme/api".to_owned(),
         },
@@ -144,8 +144,8 @@ async fn the_name_of_a_branch_means_its_new_end_once_a_sandbox_came_back() {
             commit(&repo, "by-the-person");
             git(&repo, ["branch", "--force", &its.tree.branch]).unwrap();
         }
-        let leaving = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
-        leaving.delete().unwrap();
+        let staged = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
+        staged.delete().unwrap();
         if is_dropped {
             git(&repo, ["branch", "--quiet", "-D", &its.tree.branch]).unwrap();
         }

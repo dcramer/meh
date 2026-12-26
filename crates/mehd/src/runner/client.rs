@@ -256,7 +256,7 @@ impl Runners {
         Self::made(starts, run_dir, host, own_version, news, None)
     }
 
-    pub fn in_a_room(
+    pub fn in_sandbox(
         starts: Arc<dyn Starts>,
         run_dir: PathBuf,
         host: Arc<dyn HostCall>,

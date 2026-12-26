@@ -43,7 +43,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn a_room_keeps_its_keys_so_an_agent_goes_on_when_mehd_restarts() {
+    fn persists_proxy_keys_with_owner_only_permissions_and_regenerates_corrupt_file() {
         let folder = meh_testing::Folder::new();
         let file = folder.join("keys.json");
         let keys = ProxyKeys::load_or_create(&file).unwrap();

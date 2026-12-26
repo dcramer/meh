@@ -1,6 +1,6 @@
 use super::{
     Worktree, off_branch,
-    record::{Record, is_leaving},
+    record::{Record, is_staged_for_deletion},
     submodules,
 };
 use crate::git::{GitError, Result, git};
@@ -127,7 +127,7 @@ pub fn worktree_exists(tree: &Worktree) -> Result<bool> {
 fn inspect_missing(repo: &Path, tree: &Worktree) -> Result<WorktreeStatus> {
     let record = Record::of(repo, tree)?;
     let has_work = match record {
-        Some(record) => !is_leaving(tree, &record)? && record.has_work(tree)?,
+        Some(record) => !is_staged_for_deletion(tree, &record)? && record.has_work(tree)?,
         None => false,
     };
     Ok(match has_work {
@@ -247,11 +247,11 @@ mod tests {
     }
 
     #[test]
-    fn one_look_asks_git_each_thing_once() {
+    fn inspect_runs_each_git_command_once() {
         let repo = Repo::new();
         let tree = repo.thread("Look");
         let spans = meh_telemetry::testing::spans(false, || {
-            let _look = tracing::info_span!("look").entered();
+            let _span = tracing::info_span!("look").entered();
             inspect(&repo.repo(), &tree).unwrap();
         });
         let asked = spans.iter().filter(|span| span.op == "process");

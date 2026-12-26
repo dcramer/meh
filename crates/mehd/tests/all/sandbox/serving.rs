@@ -5,7 +5,7 @@ use mehd::{
     adapter::Reply,
     habitat::SandboxInstance,
     habitat::sandbox::{
-        Grounds, InRoom, Landlord,
+        Grounds, Landlord, SandboxLauncher,
         egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
         layout::SandboxLayout,
     },
@@ -48,8 +48,8 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     let held = crate::Port::reserve();
     let port = held.number;
     let thread = ThreadId::made_at(1);
-    let room = SandboxLayout::for_thread(&folder.join("rooms"), thread);
-    room.create_dirs().unwrap();
+    let layout = SandboxLayout::for_thread(&folder.join("rooms"), thread);
+    layout.create_dirs().unwrap();
     let work = folder.join("work");
     fs::create_dir_all(&work).unwrap();
     fs::write(work.join("hello"), "from inside").unwrap();
@@ -58,11 +58,11 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
         ..grounds(Home(folder.join("meh")), Internet::nowhere())
     };
     let instance = SandboxInstance {
-        room,
+        room: layout,
         store: folder.join("store"),
         repository: "acme/api".to_owned(),
     };
-    let its = Arc::new(InRoom::new(
+    let its = Arc::new(SandboxLauncher::new(
         Arc::new(grounds),
         thread,
         instance,

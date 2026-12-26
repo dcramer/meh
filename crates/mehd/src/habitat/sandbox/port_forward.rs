@@ -126,7 +126,7 @@ mod tests {
         let (nobody_waits, from) = start_forwarder().await;
         assert_eq!(probe_echo(from).await, None, "its runner rests");
         drop(nobody_waits);
-        relay::is_dialled_from(socket_path.clone());
+        relay::start_port_forward_relay(socket_path.clone());
         for _ in 0..2 {
             let (_forwarder, from) = start_forwarder().await;
             let said = until(async || probe_echo(from).await, Option::is_some).await;

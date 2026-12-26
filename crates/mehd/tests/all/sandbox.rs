@@ -20,7 +20,7 @@ use mehd::{
     adapter::{Reply, Work},
     habitat::SandboxInstance,
     habitat::sandbox::{
-        Grounds, InRoom, Landlord,
+        Grounds, Landlord, SandboxLauncher,
         egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
         isolation::platform_backend,
         layout::SandboxLayout,
@@ -58,9 +58,9 @@ impl HostCall for Nobody {
 struct Sandboxed {
     folder: Arc<meh_testing::Folder>,
     thread: ThreadId,
-    room: SandboxLayout,
+    layout: SandboxLayout,
     work: PathBuf,
-    its: Arc<InRoom>,
+    its: Arc<SandboxLauncher>,
     runners: Arc<Runners>,
 }
 
@@ -178,23 +178,28 @@ pub fn grounds(home: Home, internet: Internet) -> Grounds {
     }
 }
 
-fn in_room(
+fn sandbox_launcher(
     folder: &Path,
     thread: ThreadId,
-    room: &SandboxLayout,
+    layout: &SandboxLayout,
     work: &Path,
     internet: Internet,
-) -> Arc<InRoom> {
+) -> Arc<SandboxLauncher> {
     let grounds = Arc::new(grounds(Home(folder.join("meh")), internet));
     let instance = SandboxInstance {
-        room: room.clone(),
+        room: layout.clone(),
         store: folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
     };
-    Arc::new(InRoom::new(grounds, thread, instance, work.to_owned()))
+    Arc::new(SandboxLauncher::new(
+        grounds,
+        thread,
+        instance,
+        work.to_owned(),
+    ))
 }
 
-fn runners(its: &Arc<InRoom>) -> Arc<Runners> {
+fn runners(its: &Arc<SandboxLauncher>) -> Arc<Runners> {
     Runners::started_by(
         its.clone(),
         its.socket_dir(),
@@ -211,24 +216,30 @@ impl Sandboxed {
     fn with(internet: Internet) -> Self {
         let folder = Arc::new(meh_testing::Folder::new());
         let thread = ThreadId::made_at(1);
-        let room = SandboxLayout::for_thread(&folder.join("rooms"), thread);
-        room.create_dirs().unwrap();
+        let layout = SandboxLayout::for_thread(&folder.join("rooms"), thread);
+        layout.create_dirs().unwrap();
         let work = folder.join("work");
         fs::create_dir_all(&work).unwrap();
-        let its = in_room(&folder, thread, &room, &work, internet);
+        let its = sandbox_launcher(&folder, thread, &layout, &work, internet);
         let runners = runners(&its);
         Self {
             folder,
             thread,
-            room,
+            layout,
             work,
             its,
             runners,
         }
     }
 
-    fn again(&self, internet: Internet) -> Arc<InRoom> {
-        in_room(&self.folder, self.thread, &self.room, &self.work, internet)
+    fn again(&self, internet: Internet) -> Arc<SandboxLauncher> {
+        sandbox_launcher(
+            &self.folder,
+            self.thread,
+            &self.layout,
+            &self.work,
+            internet,
+        )
     }
 
     fn script(&self, script: &str) -> StartScript {
@@ -258,7 +269,9 @@ impl Sandboxed {
     }
 
     fn runners_there(&self) -> Vec<String> {
-        let all = fs::read_dir(self.room.sockets_dir()).into_iter().flatten();
+        let all = fs::read_dir(self.layout.sockets_dir())
+            .into_iter()
+            .flatten();
         let names = all.map(|entry| entry.unwrap().file_name().into_string().unwrap());
         names
             .filter(|name| name.starts_with("r-") && name.ends_with(".sock"))
@@ -383,12 +396,12 @@ async fn it_reads_what_an_extension_needs_but_never_a_folder_with_everything() {
         ..grounds(Home(home), Internet::nowhere())
     };
     let instance = SandboxInstance {
-        room: its.room.clone(),
+        room: its.layout.clone(),
         store: its.folder.join("store"),
         repository: "acme/api".to_owned(),
     };
-    let room = InRoom::new(Arc::new(grounds), its.thread, instance, its.work.clone());
-    its.runners = runners(&Arc::new(room));
+    let launcher = SandboxLauncher::new(Arc::new(grounds), its.thread, instance, its.work.clone());
+    its.runners = runners(&Arc::new(launcher));
     assert_eq!(its.says(&tool.display().to_string()).await, "It works\n");
     let writes = format!("echo changed > '{}'", app.join("data").display());
     assert!(its.runs(&writes).await.is_err());
@@ -397,14 +410,14 @@ async fn it_reads_what_an_extension_needs_but_never_a_folder_with_everything() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_thread_works_behind_the_wall() {
+async fn sandbox_isolation_allows_work_dir_and_home_writes() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     assert_eq!(its.says("echo made > here; cat here").await, "made\n");
     assert_eq!(fs::read_to_string(its.work.join("here")).unwrap(), "made\n");
     let kept = "echo kept > \"$HOME/kept\"; cat \"$HOME/kept\"";
     assert_eq!(its.says(kept).await, "kept\n");
-    assert!(its.room.home_dir().join("kept").exists());
+    assert!(its.layout.home_dir().join("kept").exists());
     assert_eq!(its.runs("exit 3").await, Err("exit status: 3".to_owned()));
 }
 
@@ -415,7 +428,7 @@ async fn whats_outside_cant_be_read_written_or_reached() {
     let secret = its.folder.join("secret");
     fs::write(&secret, "a secret").unwrap();
     let real_home = std::env::var("HOME").unwrap();
-    let (secret, doors) = (secret.display(), its.room.proxy_dir());
+    let (secret, proxy_dir) = (secret.display(), its.layout.proxy_dir());
     let other = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = other.local_addr().unwrap().port();
 
@@ -432,8 +445,8 @@ async fn whats_outside_cant_be_read_written_or_reached() {
     for place in ["/usr/planted", "/etc/planted", "/planted"] {
         assert!(its.runs(&format!("echo x > {place}")).await.is_err());
     }
-    let door = format!("echo x > {}/planted", doors.display());
-    assert!(its.runs(&door).await.is_err());
+    let write_proxy_dir = format!("echo x > {}/planted", proxy_dir.display());
+    assert!(its.runs(&write_proxy_dir).await.is_err());
     let reach = |to: &str| format!("exec 3<>/dev/tcp/{to}");
     let localhost = format!("bash -c '{}'", reach(&format!("127.0.0.1/{port}")));
     assert!(its.runs(&localhost).await.is_err());
@@ -466,7 +479,7 @@ async fn it_sees_no_other_process_and_ends_with_all_it_started() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_a_thread_left_running_can_be_stopped_while_its_room_stays() {
+async fn stopping_thread_processes_keeps_sandbox_alive() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let left = its.leaves_running("nohup").await;
@@ -506,7 +519,7 @@ async fn only_what_it_left_is_stopped_from_outside() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_thread_that_kills_its_runner_ends_its_room() {
+async fn killing_sandbox_runner_terminates_all_sandbox_processes() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
@@ -515,7 +528,7 @@ async fn a_thread_that_kills_its_runner_ends_its_room() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_next_mehd_finds_the_room_and_what_runs_in_it() {
+async fn restarted_mehd_reattaches_to_running_sandbox() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let spec = its.script("until [ -e go ]; do sleep 0.05; done; echo went > said");
@@ -539,7 +552,7 @@ async fn the_next_mehd_finds_the_room_and_what_runs_in_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_room_doesnt_rest_while_something_runs_in_it() {
+async fn sandbox_does_not_rest_with_background_process() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
@@ -555,7 +568,7 @@ async fn a_room_doesnt_rest_while_something_runs_in_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_update_never_makes_a_second_one_for_the_same_room() {
+async fn updated_mehd_reuses_existing_sandbox_runner_until_idle() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
@@ -574,7 +587,7 @@ async fn an_update_never_makes_a_second_one_for_the_same_room() {
         runners: next,
         its: again,
         folder: its.folder.clone(),
-        room: its.room.clone(),
+        layout: its.layout.clone(),
         work: its.work.clone(),
         thread: its.thread,
     };
@@ -687,11 +700,11 @@ async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
         was_updated: was_updated.clone(),
     });
     let instance = SandboxInstance {
-        room: its.room.clone(),
+        room: its.layout.clone(),
         store: its.folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
     };
-    its.its = Arc::new(InRoom::new(
+    its.its = Arc::new(SandboxLauncher::new(
         Arc::new(grounds),
         its.thread,
         instance,
@@ -832,7 +845,7 @@ async fn a_key_you_gave_can_be_read_before_and_after_a_sandbox_rests() {
     let read = format!("cat {}", path.display());
     assert_eq!(its.says(&read).await, value.0);
     meh_testing::until(async || its.runners.rests().await, |rests| *rests).await;
-    its.room.cleanup_ephemeral();
+    its.layout.cleanup_ephemeral();
     assert_eq!(its.says(&read).await, value.0);
     let changes = format!("echo x > {}", path.display());
     assert!(its.runs(&changes).await.is_err());

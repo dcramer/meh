@@ -150,7 +150,7 @@ impl Internet {
         })
     }
 
-    pub fn through_a_sandboxes_door() -> Self {
+    pub fn through_sandbox_proxy() -> Self {
         let sender = Sender::made(as_meh_asks(tls::internet()), Follows::Never);
         Self {
             sender: sender.ok(),

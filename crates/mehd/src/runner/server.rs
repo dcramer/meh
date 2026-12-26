@@ -115,9 +115,9 @@ pub async fn run(
             _ = interrupt.recv() => {}
         }
     };
-    if let Some(door) = args.door {
-        relay::is_dialled_from(door.with_file_name(relay::DIALLED));
-        relay::leads_to(door).await?;
+    if let Some(proxy_socket) = args.door {
+        relay::start_port_forward_relay(proxy_socket.with_file_name(relay::DIALLED));
+        relay::leads_to(proxy_socket).await?;
     }
     let hears = match args.part {
         Part::RunsOnStdin => Hears::InARoom(handed_on_stdin()?),

@@ -61,13 +61,13 @@ impl Starts for CantStart {
     }
 }
 
-struct OneRoom {
+struct SingleSandboxProvider {
     thread: ThreadId,
     lost: ThreadId,
     sockets: PathBuf,
 }
 
-impl SandboxProvider for OneRoom {
+impl SandboxProvider for SingleSandboxProvider {
     fn check_available(&self) -> Reply<'_, (), WhyNot> {
         Box::pin(async { Ok(()) })
     }
@@ -239,12 +239,12 @@ impl Setting {
         let host = Runner::answers(home.0.join("run"), says).await;
         let heard = Arc::new(Heard::default());
         let on_host = Runners::new(home, PathBuf::from("mehd"), heard.clone());
-        let rooms = Arc::new(OneRoom {
+        let sandboxes = Arc::new(SingleSandboxProvider {
             thread: its,
             lost,
             sockets,
         });
-        let multi_runtime = MultiRuntime::new(on_host, rooms, heard.clone());
+        let multi_runtime = MultiRuntime::new(on_host, sandboxes, heard.clone());
         let attached = multi_runtime.attach_all(false).await.unwrap();
         let (liar, host) = (liar.await, host.await);
         Self {
@@ -276,7 +276,7 @@ impl Setting {
 }
 
 #[tokio::test]
-async fn a_room_has_only_its_own_threads_work() {
+async fn sandbox_attaches_only_its_own_thread_state() {
     let it = Setting::new().await;
     let sessions: Vec<_> = it.attached.sessions.keys().collect();
     assert_eq!(sessions, [&it.its]);
@@ -293,7 +293,7 @@ async fn a_room_has_only_its_own_threads_work() {
 }
 
 #[tokio::test]
-async fn a_room_cant_use_a_tool_as_another_thread() {
+async fn sandbox_cannot_call_tools_for_another_thread() {
     let it = Setting::new().await;
     let answer = it.liar_calls_for(it.its).await;
     assert!(answer.to_string().contains("answered"), "{answer}");
@@ -304,7 +304,7 @@ async fn a_room_cant_use_a_tool_as_another_thread() {
 }
 
 #[tokio::test]
-async fn a_room_never_hears_a_token() {
+async fn sandbox_never_receives_host_tokens() {
     let it = Setting::new().await;
     let tokens = BTreeMap::from([("work".to_owned(), "a-real-token".to_owned())]);
     it.multi_runtime
@@ -321,7 +321,7 @@ async fn a_room_never_hears_a_token() {
 }
 
 #[tokio::test]
-async fn a_room_hears_only_what_was_saved_of_its_own_thread() {
+async fn sandbox_receives_only_acked_seqs_for_its_own_thread() {
     let it = Setting::new().await;
     let saved = [(it.its, "its", 3), (it.other, "not-its", 7)];
     let saved = saved.map(|(thread, run, seq)| (thread, (run.to_owned(), seq)));
@@ -350,7 +350,7 @@ async fn a_thread_whose_place_is_unknown_runs_nowhere() {
 }
 
 #[tokio::test]
-async fn only_its_room_says_what_a_thread_serves() {
+async fn sandbox_port_liveness_checks_delegate_to_sandbox_handle() {
     let it = Setting::new().await;
     let runtime = it.multi_runtime.runtime();
     let here = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -362,7 +362,7 @@ async fn only_its_room_says_what_a_thread_serves() {
 }
 
 #[tokio::test]
-async fn a_thread_shows_what_runs_in_its_room_and_beside_it() {
+async fn thread_screens_combine_sandbox_and_host_extensions() {
     let it = Setting::new().await;
     let runtime = it.multi_runtime.runtime();
     let open = runtime.see_screens(it.its, 0).await.unwrap();
@@ -384,7 +384,7 @@ async fn a_thread_shows_what_runs_in_its_room_and_beside_it() {
 }
 
 #[tokio::test]
-async fn what_a_thread_runs_ends_in_its_room_and_beside_it() {
+async fn stopping_thread_servers_and_processes_stops_both_sandbox_and_host() {
     let it = Setting::new().await;
     let runtime = it.multi_runtime.runtime();
     runtime.stop_thread_servers(it.its).await.unwrap();
@@ -399,7 +399,7 @@ async fn what_a_thread_runs_ends_in_its_room_and_beside_it() {
 }
 
 #[tokio::test]
-async fn a_room_from_before_an_update_says_what_it_cant_do() {
+async fn older_sandbox_runner_reports_unsupported_request() {
     let it = Setting::new().await;
     let tree = json!({"path": "/work", "branch": "meh/one", "base": "main"});
     let asked = json!({"tree": tree, "what": {"ask": "look"}});

@@ -247,7 +247,7 @@ impl MultiRuntime {
             thread,
             host: self.host_call.clone(),
         });
-        let runners = Runners::in_a_room(
+        let runners = Runners::in_sandbox(
             sandbox.clone(),
             sandbox.socket_dir(),
             host,

@@ -85,7 +85,7 @@ mod tests {
     use meh_proto::id::ThreadId;
 
     #[test]
-    fn a_room_keeps_its_name_and_its_port_unless_nothing_runs_and_the_port_is_taken() {
+    fn reuses_seatbelt_tag_and_proxy_port_until_idle_port_is_busy() {
         let folder = meh_testing::Folder::new();
         let layout = SandboxLayout::for_thread(&folder, ThreadId::made_at(1));
         let (state, listener) = SeatbeltState::open_or_create(&layout).unwrap();

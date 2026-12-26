@@ -1,7 +1,7 @@
 use super::{
     egress_proxy::{EgressProxyConfig, ProxyHost},
     layout::{SandboxLayout, list_sandbox_threads},
-    starting::{Grounds, InRoom},
+    starting::{Grounds, SandboxLauncher},
 };
 use crate::{
     adapter::Reply,
@@ -31,7 +31,7 @@ pub trait Landlord: ProxyHost {
 pub struct OnDevice {
     grounds: Arc<Grounds>,
     lodgers: Arc<dyn Lodgers>,
-    known: Mutex<HashMap<ThreadId, Option<Arc<InRoom>>>>,
+    known: Mutex<HashMap<ThreadId, Option<Arc<SandboxLauncher>>>>,
 }
 
 impl OnDevice {
@@ -43,7 +43,7 @@ impl OnDevice {
         }
     }
 
-    fn place_of(&self, thread: ThreadId) -> Result<Option<Arc<InRoom>>, String> {
+    fn place_of(&self, thread: ThreadId) -> Result<Option<Arc<SandboxLauncher>>, String> {
         if let Some(known) = self.known.lock().unwrap().get(&thread) {
             return Ok(known.clone());
         }
@@ -57,7 +57,9 @@ impl OnDevice {
             LivesIn::Host | LivesIn::Folder => None,
             LivesIn::Sandbox(instance) => {
                 let (grounds, work) = (self.grounds.clone(), measured(&tree));
-                Some(Arc::new(InRoom::new(grounds, thread, instance, work)))
+                Some(Arc::new(SandboxLauncher::new(
+                    grounds, thread, instance, work,
+                )))
             }
         };
         let mut known = self.known.lock().unwrap();
@@ -76,7 +78,7 @@ impl SandboxProvider for OnDevice {
 
     fn sandbox_for(&self, thread: ThreadId) -> Result<Option<Arc<dyn SandboxHandle>>, String> {
         let place = self.place_of(thread)?;
-        Ok(place.map(|room| room as Arc<dyn SandboxHandle>))
+        Ok(place.map(|sandbox| sandbox as Arc<dyn SandboxHandle>))
     }
 
     fn forget_thread(&self, thread: ThreadId) {

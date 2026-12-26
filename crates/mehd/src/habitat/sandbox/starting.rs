@@ -47,21 +47,21 @@ pub struct Grounds {
     pub internet: Internet,
 }
 
-struct Opened {
+struct SandboxNetwork {
     proxy: EgressProxy,
     port: u16,
-    relays_to: Option<PathBuf>,
-    leads_in: Option<&'static str>,
+    relay_socket: Option<PathBuf>,
+    preview_host: Option<&'static str>,
     _forwarder: Option<PortForwarder>,
 }
 
-pub struct InRoom {
+pub struct SandboxLauncher {
     grounds: Arc<Grounds>,
     thread: ThreadId,
     layout: SandboxLayout,
     store: PathBuf,
     work: PathBuf,
-    opened: Mutex<Option<Arc<Opened>>>,
+    network: Mutex<Option<Arc<SandboxNetwork>>>,
 }
 
 fn said(error: io::Error) -> String {
@@ -74,7 +74,7 @@ struct OwnSignIn {
     told_in: Option<&'static str>,
 }
 
-impl InRoom {
+impl SandboxLauncher {
     pub fn new(
         grounds: Arc<Grounds>,
         thread: ThreadId,
@@ -87,14 +87,14 @@ impl InRoom {
             layout: instance.room,
             store: instance.store,
             work,
-            opened: Mutex::default(),
+            network: Mutex::default(),
         }
     }
 
-    fn door(&self) -> Result<Arc<Opened>, String> {
-        let mut opened = self.opened.lock().unwrap();
-        if let Some(opened) = &*opened {
-            return Ok(opened.clone());
+    fn open_network(&self) -> Result<Arc<SandboxNetwork>, String> {
+        let mut slot = self.network.lock().unwrap();
+        if let Some(network) = &*slot {
+            return Ok(network.clone());
         }
         let landlord = &self.grounds.landlord;
         let config = landlord.proxy_config(self.thread)?;
@@ -116,26 +116,26 @@ impl InRoom {
                 });
         let internet = self.grounds.internet.clone();
         let proxy = EgressProxy::start(binding.listener, config, keys, landlord.clone(), internet);
-        let its = Arc::new(Opened {
+        let network = Arc::new(SandboxNetwork {
             proxy,
             port: binding.port,
-            relays_to: binding.relay_socket,
-            leads_in: match &forwarder {
+            relay_socket: binding.relay_socket,
+            preview_host: match &forwarder {
                 Some(_) => Some(ONLY_THIS_ONE),
                 None => binds_it_itself.then_some(LOCALHOST),
             },
             _forwarder: forwarder,
         });
-        *opened = Some(its.clone());
-        Ok(its)
+        *slot = Some(network.clone());
+        Ok(network)
     }
 
     pub fn closes(&self) {
-        self.opened.lock().unwrap().take();
+        self.network.lock().unwrap().take();
     }
 
-    fn own_sign_in(&self, opened: &Opened) -> Result<Option<OwnSignIn>, String> {
-        let at_first = &opened.proxy.config().models;
+    fn own_sign_in(&self, network: &SandboxNetwork) -> Result<Option<OwnSignIn>, String> {
+        let at_first = &network.proxy.config().models;
         if !matches!(at_first, GetsToItsModels::Itself { .. }) {
             return Ok(None);
         }
@@ -151,11 +151,11 @@ impl InRoom {
         }))
     }
 
-    fn environment(&self, opened: &Opened) -> Environment {
+    fn environment(&self, network: &SandboxNetwork) -> Environment {
         let own = |path: &Path| path.display().to_string();
         let path = search_path::latest().map_or_else(|| PLAIN_PATH.to_owned(), |(_, path)| path);
         let path = self.rewrite_path(path);
-        let mut all = opened.proxy.environment(opened.port);
+        let mut all = network.proxy.environment(network.port);
         let its = [
             ("PATH", path),
             ("HOME", own(&self.layout.home_dir())),
@@ -190,10 +190,10 @@ impl InRoom {
         reads
     }
 
-    fn sandbox_spec(&self, opened: &Opened) -> io::Result<SandboxSpec> {
+    fn sandbox_spec(&self, network: &SandboxNetwork) -> io::Result<SandboxSpec> {
         fs::create_dir_all(self.grounds.home.files().of(self.thread))?;
         let mut write_paths = vec![];
-        if let Ok(Some(OwnSignIn { folder, .. })) = self.own_sign_in(opened) {
+        if let Ok(Some(OwnSignIn { folder, .. })) = self.own_sign_in(network) {
             fs::create_dir_all(&folder)?;
             fs::set_permissions(&folder, fs::Permissions::from_mode(ONLY_YOU))?;
             write_paths.push(folder);
@@ -203,17 +203,17 @@ impl InRoom {
             work_dir: self.work.clone(),
             read_paths: self.reads(),
             write_paths,
-            dev_port: opened.proxy.config().dev_server_port,
-            environment: self.environment(opened),
+            dev_port: network.proxy.config().dev_server_port,
+            environment: self.environment(network),
         })
     }
 
     async fn starts(&self, new: New<'_>) -> Result<u32, String> {
-        let opened = self.door()?;
+        let network = self.open_network()?;
         self.layout.create_dirs().map_err(said)?;
         self.layout.clear_cached_status().map_err(said)?;
         fs::create_dir_all(&self.work).map_err(said)?;
-        let spec = self.sandbox_spec(&opened).map_err(said)?;
+        let spec = self.sandbox_spec(&network).map_err(said)?;
         let listener = UnixListener::bind(&new.socket).map_err(said)?;
         let (isolation, program) = (&self.grounds.isolation, &self.grounds.program);
         let mut command = vec![
@@ -227,8 +227,8 @@ impl InRoom {
             program.clone().into(),
             isolation.runner_mode_flag().into(),
         ];
-        if let Some(door) = &opened.relays_to {
-            command.extend(["--door".into(), door.into()]);
+        if let Some(relay_socket) = &network.relay_socket {
+            command.extend(["--door".into(), relay_socket.into()]);
         }
         let launch = LaunchCommand {
             command,
@@ -268,15 +268,15 @@ impl InRoom {
     }
 
     fn fit_in(&self, mut spec: StartSession) -> Result<StartSession, String> {
-        let opened = self.door()?;
+        let network = self.open_network()?;
         spec.path = spec.path.map(|path| self.rewrite_path(path));
         spec.commands = None;
         spec.skills = self.gives_skills(&spec.skills).map_err(said)?;
         let models = self.gives_models(&spec).map_err(said)?;
         let headers = spec.sign_in.provider.as_ref();
         let headers = headers.map(|its| its.headers.clone()).unwrap_or_default();
-        spec.told = opened.proxy.model_config(models.as_deref(), &headers);
-        let own = self.own_sign_in(&opened)?;
+        spec.told = network.proxy.model_config(models.as_deref(), &headers);
+        let own = self.own_sign_in(&network)?;
         if let Some((name, own)) = own.as_ref().and_then(|own| Some((own.told_in?, own))) {
             let folder = own.folder.display().to_string();
             spec.told.environment.insert(name.to_owned(), folder);
@@ -293,14 +293,14 @@ impl InRoom {
         }
         let has_a_key = spec.sign_in.api_key.is_some();
         let provider = spec.sign_in.provider.map(|its| ProviderSpec {
-            api: opened.proxy.models_base_url().unwrap_or_default(),
-            key: opened.proxy.placeholder().to_owned(),
-            apis: opened.proxy.rewrite_provider_apis(&its.apis),
+            api: network.proxy.models_base_url().unwrap_or_default(),
+            key: network.proxy.placeholder().to_owned(),
+            apis: network.proxy.rewrite_provider_apis(&its.apis),
             ..its
         });
         spec.sign_in = SignInSpec {
             home: Some(self.layout.agent_dir()),
-            api_key: has_a_key.then(|| opened.proxy.placeholder().to_owned()),
+            api_key: has_a_key.then(|| network.proxy.placeholder().to_owned()),
             plan: spec.sign_in.plan,
             provider,
             cloud: None,
@@ -314,7 +314,7 @@ impl InRoom {
     }
 }
 
-impl Starts for InRoom {
+impl Starts for SandboxLauncher {
     fn start<'a>(&'a self, new: New<'a>) -> Reply<'a, u32> {
         Box::pin(self.starts(new))
     }
@@ -341,17 +341,17 @@ impl Starts for InRoom {
     }
 }
 
-impl SandboxHandle for InRoom {
+impl SandboxHandle for SandboxLauncher {
     fn socket_dir(&self) -> PathBuf {
         self.layout.sockets_dir()
     }
 
     fn ensure_proxy_open(&self) -> Result<(), String> {
-        self.door().map(drop)
+        self.open_network().map(drop)
     }
 
     fn preview_host(&self) -> Option<&'static str> {
-        self.opened.lock().unwrap().as_ref()?.leads_in
+        self.network.lock().unwrap().as_ref()?.preview_host
     }
 
     fn is_port_listening(&self, port: u16) -> Result<bool, String> {
@@ -368,10 +368,10 @@ impl SandboxHandle for InRoom {
     }
 
     fn passes_sign_in_precheck(&self) -> bool {
-        let Ok(opened) = self.door() else {
+        let Ok(network) = self.open_network() else {
             return true;
         };
-        let Ok(Some(own)) = self.own_sign_in(&opened) else {
+        let Ok(Some(own)) = self.own_sign_in(&network) else {
             return true;
         };
         let kept = own.folder.join(own.file).symlink_metadata();

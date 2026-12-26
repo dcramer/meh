@@ -53,7 +53,7 @@ async fn whats_said_in_a_tunnel_is_passed_on_as_it_is() {
 }
 
 #[tokio::test]
-async fn a_plain_request_is_passed_on_without_whats_for_the_door() {
+async fn plain_http_request_strips_proxy_authorization_header() {
     let (listener, at) = listens().await;
     let echoes = async |request: axum::extract::Request| {
         let (parts, body) = request.into_parts();
@@ -80,7 +80,7 @@ async fn a_plain_request_is_passed_on_without_whats_for_the_door() {
 }
 
 #[tokio::test]
-async fn whats_only_for_the_door_stays_there_both_ways() {
+async fn strips_hop_by_hop_headers_in_both_directions() {
     let (listener, at) = listens().await;
     let opened = start_proxy(
         with_a_key(Harness::Codex),
@@ -214,7 +214,7 @@ async fn a_name_that_changes_is_looked_up_once_and_that_address_is_used() {
 }
 
 #[tokio::test]
-async fn only_the_rooms_own_secret_opens_it() {
+async fn requires_matching_proxy_authorization_secret() {
     let (one, other) = (start_proxy_to_site().await, start_proxy_to_site().await);
     let to = format!("{SITE}:443");
     for proof in [
@@ -282,7 +282,7 @@ async fn there_is_an_end_to_how_many_are_open_and_to_a_quiet_one() {
 }
 
 #[tokio::test]
-async fn it_ends_with_its_room_and_so_does_what_goes_through() {
+async fn dropping_proxy_closes_active_tunnels_and_listener() {
     let RunningProxy { proxy, port, host } = start_proxy_to_site().await;
     let opened = RunningProxy { proxy, port, host };
     let (mut stream, _) = opened.asks_to_connect(&format!("{SITE}:443")).await;

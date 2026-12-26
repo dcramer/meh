@@ -221,8 +221,8 @@ impl Sandboxed {
         let store = Store::open(&threads).unwrap();
         let on_host = Runners::new(self.home.clone(), program, bench.meh.clone());
         bench.runners.known.lock().unwrap().push(on_host.clone());
-        let rooms = Arc::new(OnDevice::new(grounds, Arc::new(Saved(threads))));
-        let multi_runtime = MultiRuntime::new(on_host, rooms, bench.meh.clone());
+        let sandboxes = Arc::new(OnDevice::new(grounds, Arc::new(Saved(threads))));
+        let multi_runtime = MultiRuntime::new(on_host, sandboxes, bench.meh.clone());
         let attached = multi_runtime.attach_all(false).await.unwrap();
         let programs = Programs {
             openai: String::new(),

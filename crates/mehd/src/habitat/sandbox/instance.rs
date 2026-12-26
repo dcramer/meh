@@ -136,7 +136,7 @@ impl Sandbox {
     }
 
     async fn capture_idle_status(&self) -> Outcome<CachedStatus> {
-        let look = self.request(SandboxAction::Look).await?;
+        let status = self.request(SandboxAction::Look).await?;
         let mut answers = vec![];
         for question in CACHED_IDLE_QUESTIONS {
             let action = SandboxAction::Question {
@@ -144,7 +144,10 @@ impl Sandbox {
             };
             answers.push((question, self.request(action).await?));
         }
-        Ok(CachedStatus { answers, look })
+        Ok(CachedStatus {
+            answers,
+            look: status,
+        })
     }
 
     async fn in_repo<T, E>(

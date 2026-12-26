@@ -21,4 +21,4 @@ pub use instance::{NewSandbox, Sandbox, SandboxInstance};
 pub use isolation::restrict_macos_keychain_lookups;
 pub use on_device::{Landlord, Lodgers, OnDevice};
 pub use requests::SandboxRequest;
-pub use starting::{Grounds, InRoom};
+pub use starting::{Grounds, SandboxLauncher};

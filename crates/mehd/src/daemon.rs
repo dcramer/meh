@@ -102,8 +102,8 @@ impl Daemon {
         let lodgers = Arc::new(BlockingMutex::new(
             store.reader()?.ok_or("threads have no file")?,
         ));
-        let rooms = OnDevice::new(grounds, lodgers);
-        let runners = MultiRuntime::new(on_host, Arc::new(rooms), host);
+        let sandboxes = OnDevice::new(grounds, lodgers);
+        let runners = MultiRuntime::new(on_host, Arc::new(sandboxes), host);
         let mut attached = runners.attach_all(threads_restored).await?;
         if threads_restored {
             rollback::clear_threads_restored(&home);

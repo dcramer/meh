@@ -32,7 +32,7 @@ use mehd::{
     habitat::{
         SandboxInstance,
         sandbox::{
-            Grounds, InRoom, Landlord,
+            Grounds, Landlord, SandboxLauncher,
             egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
             isolation::platform_backend,
             layout::SandboxLayout,
@@ -352,7 +352,7 @@ fn small_agent() -> Harness {
     Harness::added("small-agent").unwrap()
 }
 
-fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<InRoom> {
+fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<SandboxLauncher> {
     let person = PathBuf::from(std::env::var("HOME").unwrap());
     let node = real_node().canonicalize().unwrap();
     let grounds = Grounds {
@@ -374,7 +374,12 @@ fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<InRoo
     };
     instance.room.create_dirs().unwrap();
     let work = folder.join("work");
-    Arc::new(InRoom::new(Arc::new(grounds), thread, instance, work))
+    Arc::new(SandboxLauncher::new(
+        Arc::new(grounds),
+        thread,
+        instance,
+        work,
+    ))
 }
 
 struct Place<'a> {
@@ -385,7 +390,7 @@ struct Place<'a> {
     service: Arc<Service>,
     meh: Arc<Meh>,
     runners: Arc<Runners>,
-    room: Option<Arc<InRoom>>,
+    sandbox: Option<Arc<SandboxLauncher>>,
     account: Option<Account>,
 }
 
@@ -411,11 +416,14 @@ impl<'a> Place<'a> {
         let home = Home(folder.join("meh"));
         std::fs::create_dir_all(&home.0).unwrap();
         let meh = Arc::<Meh>::default();
-        let room = has_a_sandbox.then(|| in_a_sandbox(&folder, agent, internet));
-        let runners = match &room {
-            Some(room) => {
-                Runners::started_by(room.clone(), room.socket_dir(), meh.clone(), Version::own())
-            }
+        let sandbox = has_a_sandbox.then(|| in_a_sandbox(&folder, agent, internet));
+        let runners = match &sandbox {
+            Some(sandbox) => Runners::started_by(
+                sandbox.clone(),
+                sandbox.socket_dir(),
+                meh.clone(),
+                Version::own(),
+            ),
             None => Runners::new(home, mehd, meh.clone()),
         };
         runners.attach_all(false).await.unwrap();
@@ -428,7 +436,7 @@ impl<'a> Place<'a> {
             service,
             meh,
             runners,
-            room,
+            sandbox,
             account: None,
         }
     }
@@ -499,8 +507,8 @@ impl<'a> Place<'a> {
             "tools": [{"name": "user_notify", "description": "Tell them", "inputSchema": {"type": "object"}}],
         });
         let mut spec: StartSession = serde_json::from_value(spec).unwrap();
-        if let Some(room) = &self.room {
-            spec = room.clone().prepare_session(spec).await.unwrap();
+        if let Some(sandbox) = &self.sandbox {
+            spec = sandbox.clone().prepare_session(spec).await.unwrap();
             assert!(!format!("{:?}", spec.sign_in).contains(REAL));
         }
         self.runners.start_session(spec, None).await.unwrap()

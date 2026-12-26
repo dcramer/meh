@@ -64,17 +64,19 @@ fn really(path: &Path) -> PathBuf {
     its.unwrap_or_else(|| path.to_owned())
 }
 
-pub fn is_leaving(tree: &Worktree, record: &Record) -> Result<bool> {
+pub fn is_staged_for_deletion(tree: &Worktree, record: &Record) -> Result<bool> {
     let (Some(above), Some(name)) = (tree.path.parent(), tree.path.file_name()) else {
         return Ok(false);
     };
     let made_ms = record.made_ms()?;
-    let left = format!("{STAGED_DELETE_PREFIX}{}-", name.to_string_lossy());
+    let staged_prefix = format!("{STAGED_DELETE_PREFIX}{}-", name.to_string_lossy());
     for entry in fs::read_dir(above)? {
         let name = entry?.file_name();
         let name = name.to_string_lossy();
-        let left_ms = name.strip_prefix(&left).and_then(|ms| ms.parse().ok());
-        if left_ms.is_some_and(|left_ms: u64| left_ms >= made_ms) {
+        let staged_ms = name
+            .strip_prefix(&staged_prefix)
+            .and_then(|ms| ms.parse().ok());
+        if staged_ms.is_some_and(|staged_ms: u64| staged_ms >= made_ms) {
             return Ok(true);
         }
     }

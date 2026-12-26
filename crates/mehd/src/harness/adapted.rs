@@ -143,7 +143,7 @@ pub(crate) async fn start(
     environment: Environment,
 ) -> Result<LiveStart, String> {
     let internet = match adapter.in_a_sandbox {
-        true => Internet::through_a_sandboxes_door(),
+        true => Internet::through_sandbox_proxy(),
         false => internet,
     };
     let provider = spec.sign_in.provider.as_ref();

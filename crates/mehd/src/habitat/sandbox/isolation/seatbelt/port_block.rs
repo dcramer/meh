@@ -154,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn who_only_talks_to_a_room_isnt_taken_for_one_that_listens() {
+    fn ignores_connected_sockets_when_parsing_lsof_listeners() {
         let output = "p10\nf3\nn127.0.0.1:55555->127.0.0.1:30001\np11\nf4\nn*:30002\n";
         assert_eq!(parse_lsof_listeners(output).collect::<Vec<_>>(), [11]);
     }

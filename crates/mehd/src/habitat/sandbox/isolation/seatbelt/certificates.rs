@@ -134,7 +134,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_room_trusts_only_what_macos_trusts_for_sites() {
+    fn filters_system_root_certificates_to_tls_trusted_anchors() {
         let cert = |name: &str| format!("{PEM_BEGIN}\n{}\n{PEM_END}\n", STANDARD.encode(name));
         let anchor = |name: &str, whose: &str, oids: &[&str]| {
             let hash = cert_sha256_hex(&STANDARD.encode(name))

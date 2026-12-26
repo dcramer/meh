@@ -3,7 +3,7 @@ use meh_proto::id::ThreadId;
 use mehd::{
     habitat::{
         SandboxInstance,
-        sandbox::{Grounds, InRoom, restrict_macos_keychain_lookups},
+        sandbox::{Grounds, SandboxLauncher, restrict_macos_keychain_lookups},
     },
     home::Home,
     internet::Internet,
@@ -34,8 +34,8 @@ fn links_into(its: &Sandboxed) -> Vec<PathBuf> {
         .iter()
         .flat_map(|folder| fs::read_dir(folder).unwrap());
     let all = all.flatten().map(|entry| entry.path());
-    let room = its.room.inside_dir().canonicalize().unwrap();
-    all.filter(|path| fs::read_link(path).is_ok_and(|to| to.starts_with(&room)))
+    let inside = its.layout.inside_dir().canonicalize().unwrap();
+    all.filter(|path| fs::read_link(path).is_ok_and(|to| to.starts_with(&inside)))
         .collect()
 }
 
@@ -47,7 +47,7 @@ const NOT_THERE: &str = "meh.made.up";
 const BLOCKS: std::ops::Range<u16> = 30_000..49_152;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_program_that_wants_any_port_gets_one_of_its_rooms_from_every_shell() {
+async fn ephemeral_binds_allocate_from_sandbox_port_block_across_shells() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     fs::write(its.work.join("listens.py"), LISTENS).unwrap();
@@ -71,7 +71,7 @@ async fn a_program_that_wants_any_port_gets_one_of_its_rooms_from_every_shell() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nothing_in_a_running_room_holds_a_port_that_no_program_took() {
+async fn unused_port_in_sandbox_port_block_stays_free() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let first = its.says("echo ${MEH_PORTS%%+*}").await;
@@ -92,7 +92,7 @@ async fn mehd_can_open_more_files_than_launchd_lets_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_rooms_reach_neither_each_other_nor_each_others_door() {
+async fn two_sandboxes_cannot_reach_each_others_ports_proxy_or_processes() {
     needs_a_sandbox().await;
     let (one, other) = (Sandboxed::new(), Sandboxed::new());
     let serves = "echo served > index.html
@@ -103,10 +103,10 @@ async fn two_rooms_reach_neither_each_other_nor_each_others_door() {
     let asks = format!("curl -s --noproxy '*' http://127.0.0.1:{port}/");
     assert_eq!(one.says(&asks).await, "served\n");
     assert!(other.runs(&asks).await.is_err());
-    let door = one.says("echo ${http_proxy##*:}").await;
+    let proxy_port = one.says("echo ${http_proxy##*:}").await;
     let knocks = |port: &str| format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{}'", port.trim());
-    assert!(one.runs(&knocks(&door)).await.is_ok());
-    assert!(other.runs(&knocks(&door)).await.is_err());
+    assert!(one.runs(&knocks(&proxy_port)).await.is_ok());
+    assert!(other.runs(&knocks(&proxy_port)).await.is_err());
     let theirs = who_works_in(&one.work);
     for pid in &theirs {
         assert!(other.runs(&format!("kill -0 {pid}")).await.is_err());
@@ -118,18 +118,18 @@ async fn two_rooms_reach_neither_each_other_nor_each_others_door() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_room_has_its_door_at_the_same_port_after_mehd_restarts() {
+async fn sandbox_keeps_same_proxy_port_after_mehd_restart() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
-    let door = its.says("echo ${http_proxy##*:}").await;
-    let port = door.trim().parse::<u16>().unwrap();
+    let proxy_port = its.says("echo ${http_proxy##*:}").await;
+    let port = proxy_port.trim().parse::<u16>().unwrap();
     assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
     its.its.closes();
     let again = its.again(Internet::nowhere());
     again.ensure_proxy_open().unwrap();
     assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
     let kept = its
-        .room
+        .layout
         .isolation_dir()
         .join("kept.json")
         .display()
@@ -139,7 +139,7 @@ async fn a_room_has_its_door_at_the_same_port_after_mehd_restarts() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
+async fn restarted_mehd_cleans_up_sandbox_processes_after_guard_killed() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
@@ -155,7 +155,7 @@ async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
     next.clears().await.unwrap();
     all_end(&left).await;
     assert!(links_into(&its).is_empty());
-    let kept = fs::read_dir(its.room.isolation_dir()).unwrap().flatten();
+    let kept = fs::read_dir(its.layout.isolation_dir()).unwrap().flatten();
     let kept: Vec<_> = kept.map(|entry| entry.file_name()).collect();
     assert_eq!(kept, ["kept.json"]);
 }
@@ -175,7 +175,7 @@ async fn swift_runs_macros_also_when_xcode_starts_it_without_a_temporary_folder(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_folder_a_room_cant_read_isnt_where_it_looks_for_programs() {
+async fn unreadable_directories_are_stripped_from_sandbox_path() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let hidden = its.folder.join("hidden");
@@ -189,7 +189,7 @@ async fn a_folder_a_room_cant_read_isnt_where_it_looks_for_programs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn python_is_the_same_one_in_a_room_as_outside() {
+async fn sandbox_uses_same_python_binary_as_host() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let path = its.says("printf %s \"${PATH#*:}\"").await;
@@ -203,7 +203,7 @@ async fn python_is_the_same_one_in_a_room_as_outside() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_systems_git_knows_where_it_is_also_without_a_rooms_environment() {
+async fn system_git_works_inside_sandbox_with_empty_env() {
     needs_a_sandbox().await;
     let git = "/usr/bin/git --version";
     let outside = Command::new("/bin/sh").args(["-c", git]).output().unwrap();
@@ -215,7 +215,7 @@ async fn the_systems_git_knows_where_it_is_also_without_a_rooms_environment() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_room_starts_also_if_mehd_is_a_link_that_leads_over_another() {
+async fn sandbox_starts_through_chained_mehd_symlinks() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let built = Path::new(env!("CARGO_BIN_EXE_mehd")).parent().unwrap();
@@ -227,19 +227,19 @@ async fn a_room_starts_also_if_mehd_is_a_link_that_leads_over_another() {
         ..grounds(Home(its.folder.join("meh")), Internet::nowhere())
     };
     let instance = SandboxInstance {
-        room: its.room.clone(),
+        room: its.layout.clone(),
         store: its.folder.join("store"),
         repository: "acme/api".to_owned(),
     };
-    let room = InRoom::new(Arc::new(grounds), its.thread, instance, its.work.clone());
-    let runners = runners(&Arc::new(room));
+    let launcher = SandboxLauncher::new(Arc::new(grounds), its.thread, instance, its.work.clone());
+    let runners = runners(&Arc::new(launcher));
     let script = runners.runtime().start_script(its.script("true")).await;
     (&mut script.unwrap().done).await.unwrap();
     runners.shutdown_all().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_room_reads_which_sites_macos_trusts_and_cant_add_one() {
+async fn sandbox_reads_trusted_macos_root_certs_read_only() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     for name in ["SSL_CERT_FILE", "GIT_SSL_CAINFO", "CARGO_HTTP_CAINFO"] {

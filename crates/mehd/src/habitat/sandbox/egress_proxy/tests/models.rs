@@ -87,7 +87,7 @@ impl RunningProxy {
 
 #[tokio::test]
 async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
-    for (room, path, header) in [
+    for (config, path, header) in [
         (with_a_key(Harness::Codex), "/v1/responses", "authorization"),
         (on_a_plan(), "/v1/responses", "authorization"),
         (
@@ -97,7 +97,7 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
         ),
     ] {
         let company = Company::default();
-        let opened = company.opens(room).await;
+        let opened = company.opens(config).await;
         let service = match &opened.proxy.state.config.models {
             GetsToItsModels::ThroughMeh { service, .. } => service,
             GetsToItsModels::Itself { .. } => panic!("meh handles this one"),
@@ -190,7 +190,7 @@ async fn a_key_that_was_renewed_is_used_at_once() {
 }
 
 #[tokio::test]
-async fn anything_but_the_rooms_placeholder_gets_nowhere() {
+async fn rejects_requests_without_matching_placeholder_credential() {
     let company = Company::default();
     let opened = company.opens(with_a_key(Harness::Codex)).await;
     let another = company.opens(with_a_key(Harness::Codex)).await;
