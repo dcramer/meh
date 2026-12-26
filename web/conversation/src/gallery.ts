@@ -156,7 +156,7 @@ export class Tiles {
       redraw(() => this.update(this.#pictures));
     };
     const resized = () => redraw(() => this.update(this.#pictures));
-    const view = new PictureView(picture.block, { alt: name, waits: true, found, resized });
+    const view = new PictureView(picture.block, { alt: name, path: picture.path, waits: true, found, resized });
     const tile = el("button", { class: "tile", label: name ? `Look at ${name}` : "Look at this image", onclick: () => {
       const pictures = this.here;
       this.#context.look(pictures, pictures.findIndex((one) => one.key === picture.key), tile);
@@ -180,8 +180,8 @@ function shape({ el: tile, view }: Tile, picture: Picture, alone: boolean, talle
   tile.style.width = alone && size ? `${Math.min(size.width, (tallest * size.width) / size.height)}px` : "";
 }
 
-export function src({ block }: Picture): string {
-  return apart(block)?.preview ?? (block.type === "image" || block.type === "resource" ? address(block.mime, block.data) : "");
+export function src({ block, path }: Picture): string {
+  return apart(block, path)?.preview ?? (block.type === "image" || block.type === "resource" ? address(block.mime, block.data) : "");
 }
 
 export function nameOf({ block }: Picture): string {

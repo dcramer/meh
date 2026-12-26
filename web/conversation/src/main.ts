@@ -10,7 +10,7 @@ import { el, icon, setIcon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
-import { awaited } from "./items.ts";
+import { awaited, type Picture } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { MessageMenu } from "./message-menu.ts";
 import { messageNear } from "./message-view.ts";
@@ -18,7 +18,7 @@ import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./missing.ts";
-import type { Absent, AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Made, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
+import type { Absent, AppReply, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
@@ -27,7 +27,8 @@ import { type Does, Tray } from "./tray.ts";
 import { type Queued, type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
 import { areHere, comesFromHere, tellsWhenDrawn } from "./picture.ts";
-import { Viewer } from "./viewer.ts";
+import { Viewer, drawWholeGallery } from "./viewer.ts";
+import type { Stage } from "./viewer/stage.ts";
 import { Waits } from "./waits.ts";
 import { type Mood, agentName, whyNotGoing } from "./words.ts";
 import { wear } from "./wear.ts";
@@ -114,12 +115,22 @@ function openWhole({ seq, index }: BlockRef) {
   send({ call: "openPanel", name: "attachment", detail: `${seq}/${index}` });
 }
 
+function openGallery(items: GalleryItem[], at: number) {
+  send({ call: "openGallery", items, at });
+}
+
+function asPicture({ at, block, path }: GalleryEntry, index: number): Picture {
+  return { block, ref: at, key: path ?? `${at.seq}/${at.index}/${index}`, by: "", ...(path && { path }) };
+}
+
 const panel: Panel = {
   get hasPanel() {
     return host.platform === "desktop";
   },
   openWhole,
+  openGallery,
 };
+let wholeStage: Stage | null = null;
 const viewer = new Viewer(send, panel, tellClosable);
 const menu = new MessageMenu(send, tellClosable, () => host.platform !== "mobile");
 const opened = new Set<string>();
@@ -159,6 +170,7 @@ const context: ViewContext = {
   keep: (node, change, isGrowing) => scroll.keep(node, change, isGrowing),
   reading: (node) => scroll.isReading(node),
   openWhole,
+  openGallery,
   look: (pictures, at, from) => viewer.look(pictures, at, from),
 };
 const conversation = new Conversation(context);
@@ -595,6 +607,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     waiting.clear();
     frames.clear();
     leaveAll();
+    wholeStage = null;
     if (id !== thread) tray.clear();
     menu.close();
     if (viewer.open) viewer.close();
@@ -628,7 +641,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     tellMotion();
     tellDrawn(began);
   },
-  only({ thread: id, hasExpired, at, block }) {
+  only({ thread: id, hasExpired, at, block, path }) {
     const began = performance.now();
     thread = id;
     setThread(id);
@@ -636,8 +649,31 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     areHere([]);
     frames.clear();
     leaveAll();
-    document.body.replaceChildren(drawWhole(block, at, { send, frames }));
+    wholeStage = null;
+    document.body.replaceChildren(drawWhole(block, at, { send, frames, path }));
     tellDrawn(began);
+  },
+  gallery({ thread: id, hasExpired, pictures, at }) {
+    const began = performance.now();
+    thread = id;
+    setThread(id);
+    setExpired(hasExpired);
+    areHere([]);
+    frames.clear();
+    leaveAll();
+    const items = pictures.map(asPicture);
+    const { el: node, stage } = drawWholeGallery(items, at, send);
+    wholeStage = stage;
+    document.body.replaceChildren(node);
+    tellDrawn(began);
+  },
+  viewPictures({ pictures, at }) {
+    if (!pictures.length) return;
+    const from = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+    viewer.look(pictures.map(asPicture), at, from);
+  },
+  showAt({ at }) {
+    wholeStage?.go(at);
   },
   step({ seq, step }) {
     wholeSteps.came(seq, step);
@@ -813,6 +849,7 @@ document.addEventListener("keydown", (event) => {
     if (plain && viewer.key(key)) event.preventDefault();
     return;
   }
+  if (wholeStage && plain && wholeStage.key(key)) return event.preventDefault();
   if (!typing) {
     if (OWN_KEYS.test(key) && !(ctrl && key === "Tab")) return;
     if (plain && (key === " " || key === "Enter")) return;

@@ -1,22 +1,101 @@
 [
-  { "kind": "picture", "thing": "picture", "types": ["image/"], "endings": [], "has_preview": true, "is_copied": true },
-  { "kind": "model", "thing": "drawing", "types": ["model/gltf-binary"], "endings": [], "has_preview": true, "is_copied": false },
-  { "kind": "html", "thing": "drawing", "types": ["text/html", "application/xhtml+xml"], "endings": [], "has_preview": false, "is_copied": true },
-  { "kind": "app", "thing": "drawing", "types": [], "endings": [], "has_preview": false, "is_copied": false },
-  { "kind": "sound", "thing": "file", "types": ["audio/"], "endings": [], "has_preview": false, "is_copied": false },
-  { "kind": "prose", "thing": "text", "types": ["text/markdown", "text/x-markdown"], "endings": ["md", "mdx"], "has_preview": false, "is_copied": true },
-  { "kind": "table", "thing": "table", "types": ["text/csv", "application/csv", "text/tab-separated-values"], "endings": [], "has_preview": false, "is_copied": true },
-  { "kind": "chart", "thing": "chart", "types": ["application/vnd.meh.chart+json"], "endings": [], "has_preview": false, "is_copied": true },
-  { "kind": "diff", "thing": "text", "types": ["text/x-diff", "text/x-patch", "text/diff", "text/patch"], "endings": ["diff", "patch"], "has_preview": false, "is_copied": true },
-  { "kind": "data", "thing": "text", "types": ["application/json", "text/json", "+json"], "endings": [], "has_preview": false, "is_copied": true },
+  {
+    "kind": "picture",
+    "thing": "picture",
+    "types": ["image/"],
+    "endings": [],
+    "files": {
+      "png": "image/png",
+      "jpg": "image/jpeg",
+      "jpeg": "image/jpeg",
+      "webp": "image/webp",
+      "gif": "image/gif",
+      "svg": "image/svg+xml"
+    },
+    "has_preview": true,
+    "is_copied": true
+  },
+  {
+    "kind": "model",
+    "thing": "drawing",
+    "types": ["model/gltf-binary"],
+    "endings": [],
+    "files": { "glb": "model/gltf-binary" },
+    "has_preview": true,
+    "is_copied": false
+  },
+  {
+    "kind": "html",
+    "thing": "drawing",
+    "types": ["text/html", "application/xhtml+xml"],
+    "endings": [],
+    "files": { "html": "text/html", "htm": "text/html", "xhtml": "application/xhtml+xml" },
+    "has_preview": false,
+    "is_copied": true
+  },
+  { "kind": "app", "thing": "drawing", "types": [], "endings": [], "files": {}, "has_preview": false, "is_copied": false },
+  {
+    "kind": "sound",
+    "thing": "file",
+    "types": ["audio/"],
+    "endings": [],
+    "files": {
+      "mp3": "audio/mpeg",
+      "wav": "audio/wav",
+      "ogg": "audio/ogg",
+      "m4a": "audio/mp4",
+      "flac": "audio/flac",
+      "aac": "audio/aac"
+    },
+    "has_preview": false,
+    "is_copied": false
+  },
+  {
+    "kind": "prose",
+    "thing": "text",
+    "types": ["text/markdown", "text/x-markdown"],
+    "endings": ["md", "mdx"],
+    "files": { "md": "text/markdown", "mdx": "text/markdown" },
+    "has_preview": false,
+    "is_copied": true
+  },
+  {
+    "kind": "table",
+    "thing": "table",
+    "types": ["text/csv", "application/csv", "text/tab-separated-values"],
+    "endings": [],
+    "files": { "csv": "text/csv", "tsv": "text/tab-separated-values" },
+    "has_preview": false,
+    "is_copied": true
+  },
+  { "kind": "chart", "thing": "chart", "types": ["application/vnd.meh.chart+json"], "endings": [], "files": {}, "has_preview": false, "is_copied": true },
+  {
+    "kind": "diff",
+    "thing": "text",
+    "types": ["text/x-diff", "text/x-patch", "text/diff", "text/patch"],
+    "endings": ["diff", "patch"],
+    "files": { "diff": "text/x-diff", "patch": "text/x-patch" },
+    "has_preview": false,
+    "is_copied": true
+  },
+  {
+    "kind": "data",
+    "thing": "text",
+    "types": ["application/json", "text/json", "+json"],
+    "endings": [],
+    "files": { "json": "application/json" },
+    "has_preview": false,
+    "is_copied": true
+  },
   {
     "kind": "code",
     "thing": "text",
     "types": ["text/", "application/xml", "+xml", "application/yaml", "+yaml", "application/toml", "application/javascript", "application/typescript", "application/x-sh"],
     "endings": [],
+    "files": {},
     "has_preview": false,
     "is_copied": true
   },
-  { "kind": "link", "thing": "page", "types": [], "endings": [], "has_preview": false, "is_copied": false },
-  { "kind": "file", "thing": "file", "types": [], "endings": [], "has_preview": false, "is_copied": false }
+  { "kind": "link", "thing": "page", "types": [], "endings": [], "files": {}, "has_preview": false, "is_copied": false },
+  { "kind": "file", "thing": "file", "types": [], "endings": [], "files": {}, "has_preview": false, "is_copied": false }
 ]

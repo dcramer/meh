@@ -138,6 +138,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     case nothing(title: String, text: String, button: PanelButton?)
     case unfolds(rows: [PanelRow], find: String?, most: Int)
     case picture(path: String, name: String, mark: String)
+    case file(thing: String, name: String)
     case pick(PanelPick)
     case shares([PanelShare])
     case table(head: [String], rows: [[String]])
@@ -148,7 +149,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case view, children, text, rows, code, find, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most, shares, head
+        case view, children, text, rows, code, find, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most, shares, head, thing
     }
 
     init(from decoder: Decoder) throws {
@@ -213,6 +214,11 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
                 path: try c.decodeIfPresent(String.self, forKey: .path) ?? "",
                 name: try c.decodeIfPresent(String.self, forKey: .name) ?? "",
                 mark: try c.decodeIfPresent(String.self, forKey: .mark) ?? ""
+            )
+        case "file":
+            self = .file(
+                thing: try c.decodeIfPresent(String.self, forKey: .thing) ?? "",
+                name: try c.decodeIfPresent(String.self, forKey: .name) ?? ""
             )
         case "pick":
             self = .pick(try PanelPick(from: decoder))

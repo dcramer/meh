@@ -107,6 +107,7 @@ fn elsewhere(name: &str, look: &Look) -> Option<Value> {
             path: format!("{FILES}{name}"),
             line: None,
             saves,
+            mime: meh_proto::cards::mime_of(name).map(str::to_owned),
         }),
         Look::Read { .. } if saves.is_some() => json!(File::NotText(true)),
         Look::Read { .. } => json!(File::Text(NOTES.to_owned())),
@@ -238,6 +239,7 @@ fn answer(files: &[(&str, &str)], look: &Look) -> Option<Value> {
                 path: path.to_owned(),
                 line,
                 saves: None,
+                mime: meh_proto::cards::mime_of(path).map(str::to_owned),
             })
         }
         Look::Search { words } => {

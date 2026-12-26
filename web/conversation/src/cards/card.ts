@@ -2,7 +2,7 @@ import { type IconName, el, icon, iconButton } from "../dom.ts";
 import { copyButton, type Send } from "../markdown-view.ts";
 import { target } from "../markdown.ts";
 import { blobUrl, drawCleared, isCleared, wentWithThread } from "../missing.ts";
-import type { Block, BlockRef, Data } from "../proto.ts";
+import type { Block, BlockRef, Data, GalleryItem } from "../proto.ts";
 import { app } from "./app.ts";
 import { chart } from "./chart.ts";
 import { code } from "./code.ts";
@@ -29,6 +29,7 @@ const COMPONENTS: Record<Kind, Component> = {
 export interface Panel {
   readonly hasPanel: boolean;
   openWhole(ref: BlockRef): void;
+  openGallery(items: GalleryItem[], at: number): void;
 }
 
 export interface CardContext extends Panel {
@@ -96,13 +97,13 @@ function appCard(block: App, ref: BlockRef, context: CardContext): HTMLElement {
   return card;
 }
 
-export function drawWhole(block: Block, ref: BlockRef, { send, frames }: Draws): HTMLElement {
+export function drawWhole(block: Block, ref: BlockRef, { send, frames, path }: Draws & { path?: string }): HTMLElement {
   const name = nameOf(block);
   const { draws, whole } = COMPONENTS[kindOf(block)];
   const inPlace = () => el("div", { class: "still" }, clearedCard(block));
   if (wentWithThread(block)) return el("div", { class: "whole", label: name }, inPlace());
   const cleared = () => all.replaceChildren(inPlace());
-  const its: Its = { ref, name, isWhole: true, most: WHOLE, send, frames, cleared };
+  const its: Its = { ref, name, ...(path && { path }), isWhole: true, most: WHOLE, send, frames, cleared };
   if (whole) return whole(block, its);
   const all = el(
     "div",

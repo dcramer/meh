@@ -3,11 +3,17 @@ use super::{
     worktree::{self, Worktree},
 };
 use crate::{formatting::error_string, git::GitError, worker::WorkerError};
-use meh_proto::folder::{Entry, File, Look, Place};
+use meh_cards::{is_one, picture_type};
+use meh_proto::{
+    cards::mime_of,
+    content::MODEL,
+    folder::{Entry, File, Look, Place},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::Read as _,
     path::{Component, Path, PathBuf},
 };
 
@@ -116,8 +122,30 @@ fn find(root: &Path, link: &str) -> Result<Option<Place>, String> {
         (_, written) => (written, None),
     };
     let Some(path) = path else { return Ok(None) };
-    let saves = cant_show(&there(root, &path)?);
-    Ok(Some(Place { path, line, saves }))
+    let full = there(root, &path)?;
+    let saves = cant_show(&full);
+    let mime = sniff_mime(&full);
+    Ok(Some(Place {
+        path,
+        line,
+        saves,
+        mime,
+    }))
+}
+
+pub fn sniff_mime(path: &Path) -> Option<String> {
+    let mut head = [0_u8; 16];
+    let read = fs::File::open(path)
+        .and_then(|mut file| file.read(&mut head))
+        .unwrap_or(0);
+    let head = &head[..read];
+    if let Some(mime) = picture_type(head) {
+        return Some(mime.to_owned());
+    }
+    if is_one(head) {
+        return Some(MODEL.to_owned());
+    }
+    mime_of(&path.to_string_lossy()).map(str::to_owned)
 }
 
 pub fn cant_show(path: &Path) -> Option<u64> {
@@ -368,5 +396,22 @@ mod tests {
             look_in(&tree, &read("gone")),
             Err("gone isn't there".into())
         );
+    }
+
+    #[test]
+    fn sniff_mime_uses_magic_bytes_before_file_endings() {
+        let dir = meh_testing::Folder::new();
+        let glb = dir.join("model.bin");
+        fs::write(&glb, b"glTF\x02\x00\x00\x00").unwrap();
+        assert_eq!(sniff_mime(&glb).as_deref(), Some(MODEL));
+        let jpeg = dir.join("shot.png");
+        fs::write(&jpeg, b"\xff\xd8\xff\xe0\x00\x10JFIF").unwrap();
+        assert_eq!(sniff_mime(&jpeg).as_deref(), Some("image/jpeg"));
+        let svg = dir.join("logo.svg");
+        fs::write(&svg, b"<svg/>").unwrap();
+        assert_eq!(sniff_mime(&svg).as_deref(), Some("image/svg+xml"));
+        let unknown = dir.join("archive.zip");
+        fs::write(&unknown, b"PK\x03\x04").unwrap();
+        assert_eq!(sniff_mime(&unknown), None);
     }
 }

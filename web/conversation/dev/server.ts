@@ -77,6 +77,16 @@ export async function serve({ port = 0 } = {}) {
       if (!html || !("text" in html)) return reply(404, "text/plain", "No such frame");
       return framed(block?.type === "resource" ? beforeShown + html.text : html.text, (block?.type === "app" && block.hosts) || undefined);
     }
+    if (url.pathname.startsWith("/file/")) {
+      const encoded = url.pathname.split("/").slice(3).join("/");
+      const path = decodeURIComponent(encoded);
+      const name = path.split("/").pop() ?? "";
+      const stem = name.replace(/\.[^.]+$/, "");
+      const blob = blobs[name] ?? blobs[stem] ?? blobs[path];
+      return blob
+        ? reply(200, blob.mime, blob.isBase64 ? Buffer.from(blob.body, "base64") : blob.body, { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" })
+        : reply(404, "text/plain", "No such file");
+    }
     if (/^\/(?:blob|preview|light)\//.test(url.pathname)) {
       const isPreview = url.pathname.startsWith("/preview/");
       const id = decodeURIComponent(url.pathname.split("/")[3]!);

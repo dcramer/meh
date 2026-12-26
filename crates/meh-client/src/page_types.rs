@@ -15,7 +15,7 @@ use crate::{
     pull_request::Together,
     said::{About, BlockRef, Place, Said},
     sidebar, subthreads,
-    tells::{Answering, AppReply, Comes, Host, Platform, Tells},
+    tells::{Answering, AppReply, Comes, GalleryEntry, Host, Platform, Tells},
     workflow::WorkflowProgress,
 };
 use meh_link::{
@@ -619,7 +619,37 @@ fn tells() -> String {
             has_expired: false,
             at: BlockRef { seq, index: 0 },
             block: &content[0],
+            path: None,
         },
+        Tells::Gallery {
+            thread,
+            has_expired: false,
+            pictures: &[GalleryEntry {
+                at: BlockRef { seq, index: 0 },
+                block: Block::Image {
+                    mime: "image/png".into(),
+                    data: Data::Base64("aGk=".into()),
+                    name: Some("text".into()),
+                    looks: Looks::default(),
+                },
+                path: None,
+            }],
+            at: 0,
+        },
+        Tells::ViewPictures {
+            pictures: &[GalleryEntry {
+                at: BlockRef { seq, index: 0 },
+                block: Block::Image {
+                    mime: "image/png".into(),
+                    data: Data::Base64("aGk=".into()),
+                    name: Some("text".into()),
+                    looks: Looks::default(),
+                },
+                path: Some("text".into()),
+            }],
+            at: 0,
+        },
+        Tells::ShowAt { at: 0 },
         Tells::Append {
             event: &events[0],
             summary,

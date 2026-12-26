@@ -1,6 +1,6 @@
 use crate::{content::Block, thing};
 use serde::Deserialize;
-use std::sync::LazyLock;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 static LIST: LazyLock<Vec<Listed>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("cards.json")).expect("cards.json lists every kind of card")
@@ -30,12 +30,27 @@ struct Listed {
     thing: thing::Kind,
     types: Vec<String>,
     endings: Vec<String>,
+    #[serde(default)]
+    files: BTreeMap<String, String>,
     has_preview: bool,
 }
 
 pub fn plain(mime: &str) -> String {
     let mime = mime.split(';').next().unwrap_or_default();
     mime.trim().to_ascii_lowercase()
+}
+
+pub fn ending_of(uri: &str) -> Option<String> {
+    let name = uri.split(['?', '#']).next().unwrap_or_default();
+    let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let (_, ending) = last.rsplit_once('.')?;
+    Some(ending.to_ascii_lowercase())
+}
+
+pub fn mime_of(uri: &str) -> Option<&'static str> {
+    let ending = ending_of(uri)?;
+    LIST.iter()
+        .find_map(|its| its.files.get(&ending).map(String::as_str))
 }
 
 fn fits(mime: &str, its: &str) -> bool {
@@ -75,12 +90,17 @@ impl Kind {
             None if !is_words => Self::File,
             Some(kind) if kind != Self::Code => kind,
             _ => {
-                let name = uri.split(['?', '#']).next().unwrap_or_default();
-                let ending = name.rsplit_once('.').map(|(_, ending)| ending);
-                let ending = ending.unwrap_or_default().to_ascii_lowercase();
+                let ending = ending_of(uri).unwrap_or_default();
                 by(|its| its.endings.contains(&ending)).unwrap_or(Self::Code)
             }
         }
+    }
+
+    pub fn is_text(self) -> bool {
+        matches!(
+            self,
+            Self::Prose | Self::Table | Self::Chart | Self::Diff | Self::Data | Self::Code
+        )
     }
 
     fn listed(self) -> &'static Listed {
@@ -120,5 +140,27 @@ mod tests {
         }
         assert!(Kind::Picture.has_preview() && Kind::Model.has_preview());
         assert!(!Kind::Html.has_preview());
+    }
+
+    #[test]
+    fn known_file_endings_map_to_their_mime_types() {
+        for (path, mime) in [
+            ("seventh-pair-compare.jpg", Some("image/jpeg")),
+            ("/tmp/A.PNG", Some("image/png")),
+            ("logo.svg", Some("image/svg+xml")),
+            ("pawn.glb", Some("model/gltf-binary")),
+            ("clip.wav", Some("audio/wav")),
+            ("voice.mp3", Some("audio/mpeg")),
+            ("report.html?v=1", Some("text/html")),
+            ("notes.md#top", Some("text/markdown")),
+            ("data.csv", Some("text/csv")),
+            ("table.tsv", Some("text/tab-separated-values")),
+            ("config.json", Some("application/json")),
+            ("fix.patch", Some("text/x-patch")),
+            ("archive.zip", None),
+            ("dir.png/noext", None),
+        ] {
+            assert_eq!(mime_of(path), mime, "{path}");
+        }
     }
 }

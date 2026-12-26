@@ -42,6 +42,7 @@ export type Call =
   | { "call": "dismissQuestion", question: Id }
   | { "call": "giveSecret", request: Id, value: string | null }
   | { "call": "openPanel", name: Opens, detail: string }
+  | { "call": "openGallery", items: Array<GalleryItem>, at: number }
   | { "call": "openScreen", screen: ScreenRef }
   | { "call": "openLink", url: string }
   | { "call": "dontResume" }
@@ -68,6 +69,8 @@ export type Call =
   | { "call": "copy", text: string }
   | { "call": "copyBlock", block: BlockRef }
   | { "call": "saveBlock", block: BlockRef }
+  | { "call": "copyFile", path: string }
+  | { "call": "saveFile", path: string }
   | { "call": "bringMedia", file: string, bytes: number, again: boolean }
   | { "call": "leaveMedia", file: string }
   | { "call": "mediaDrawn", what: MediaIs, ms: number, wasHere: boolean }
@@ -193,6 +196,12 @@ export type FrameEvent =
   | { "type": "navigated_away", document: number };
 
 export type FrameOf = { "is": "card", at: BlockRef } | { "is": "model" };
+
+export type GalleryEntry = { at: BlockRef, block: Block, path?: string };
+
+export type GalleryItem =
+  | { "is": "block", seq: number, index: number }
+  | { "is": "file", path: string, mime?: string, bytes?: number };
 
 export type Goal = {
   id: Id;
@@ -438,7 +447,10 @@ export type Summary = {
 export type Tell =
   | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names }
   | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending>, picturesHere: Array<string> }
-  | { "tell": "only", thread: Id, hasExpired: boolean, at: BlockRef, block: Block }
+  | { "tell": "only", thread: Id, hasExpired: boolean, at: BlockRef, block: Block, path?: string }
+  | { "tell": "gallery", thread: Id, hasExpired: boolean, pictures: Array<GalleryEntry>, at: number }
+  | { "tell": "viewPictures", pictures: Array<GalleryEntry>, at: number }
+  | { "tell": "showAt", at: number }
   | { "tell": "append", event: Event, summary: Summary }
   | { "tell": "older", events: Array<Event> }
   | { "tell": "turn", seq: number, events: Array<Event> | null }

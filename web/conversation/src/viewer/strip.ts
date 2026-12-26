@@ -24,7 +24,7 @@ export class Strip {
 
   #small(picture: Picture, i: number): HTMLElement {
     const name = nameOf(picture) || `Image ${i + 1}`;
-    const button = el("button", { title: name, label: name, onclick: () => this.#go(i) }, new PictureView(picture.block, { waits: true }).el);
+    const button = el("button", { title: name, label: name, onclick: () => this.#go(i) }, new PictureView(picture.block, { path: picture.path, waits: true }).el);
     button.tabIndex = -1;
     return button;
   }

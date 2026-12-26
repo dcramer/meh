@@ -81,6 +81,8 @@ struct PanelContent: View {
             CodeView(lines: lines, targetLine: line)
         case .picture(let path, let name, let mark):
             PanelPicture(on: on, path: path, name: name, mark: mark, isAlone: true).id([on.place.thread, path])
+        case .file(let thing, _):
+            PanelFile(thread: on.place.thread ?? "", thing: thing, again: on.again).id([on.place.thread, thing])
         default:
             ScrollView {
                 PanelNodeView(on: on, node: node)
@@ -196,6 +198,8 @@ struct PanelNodeView: View {
             .padding(.vertical, 24)
         case .picture(let path, let name, let mark):
             PanelPicture(on: on, path: path, name: name, mark: mark, isAlone: false).id([on.place.thread, path])
+        case .file(let thing, _):
+            PanelFile(thread: on.place.thread ?? "", thing: thing, again: on.again).id([on.place.thread, thing])
         case .pick(let pick):
             PanelPickView(on: on, pick: pick)
         case .shares(let shares):
@@ -216,6 +220,29 @@ struct PanelNodeView: View {
         case (_, .quiet): 10
         default: 14
         }
+    }
+}
+
+private struct PanelFile: View {
+    let thread: String
+    let thing: String
+    let again: () -> Void
+    @Environment(Gateway.self) private var gateway
+
+    private var shown: ShownThing? { gateway.looks.thing(thing, in: thread) }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let trouble = shown?.trouble {
+                PanelFailure(words: trouble, again: again).padding(Layout.margin)
+            } else {
+                DrawnThing(at: thing)
+            }
+            if shown?.isLoading == true { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear { gateway.tell(["ask": "open_thing", "thread": thread, "thing": thing]) }
+        .onDisappear { gateway.tell(["ask": "close_thing"]) }
     }
 }
 

@@ -13,6 +13,7 @@ let hasExpired = false;
 let resize = (change: () => void) => change();
 
 export const blobUrl = ({ blob }: Extract<Data, { blob: unknown }>, mark?: string) => `/blob/${thread}/${encodeURIComponent(blob.id)}${mark ? `/${mark}` : ""}`;
+export const fileUrl = (path: string) => `/file/${thread}/${encodeURIComponent(path)}`;
 
 export function setThread(next: Id) {
   thread = next;
@@ -59,7 +60,7 @@ export function address(mime: string, data: Data, mark?: string): string {
     : `data:${type};charset=utf-8,${encodeURIComponent(data.text)}`;
 }
 
-const fileAt = (from: string) => from.split("/").slice(2, 4).join("/");
+const fileAt = (from: string) => (from.startsWith("/file/") ? from : from.split("/").slice(2, 4).join("/"));
 
 export const isCleared = (from: string) => cleared.has(fileAt(from));
 export const wasCleared = (from: string) => void cleared.add(fileAt(from));

@@ -358,7 +358,6 @@ impl Shell {
                     HubEvent::Reconnected => shell.reopen(cx),
                     HubEvent::Back => {
                         shell.search_again(cx);
-                        shell.show_picture_again(window, cx);
                     }
                     HubEvent::Unsent(thread, problem) => {
                         if shell.is_the_last_used(window, cx) {
@@ -1115,6 +1114,7 @@ impl Shell {
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::Link(url) => self.open_link(url, window, cx),
             Wants::Panel(name, detail) => self.open_from_page(*name, detail, window, cx),
+            Wants::Gallery { items, at } => self.open_gallery(items.clone(), *at, window, cx),
             Wants::Screen(screen) => self.open_screen(screen, window, cx),
             Wants::SignIn => {
                 let threads = &self.hub.read(cx).index.threads;
@@ -1147,6 +1147,17 @@ impl Shell {
             Wants::SaveBlock(block) => {
                 let asked = page.read(cx).saves_block(*block);
                 self.gets_block(asked, window, cx, Self::save_block);
+            }
+            Wants::CopyFile(path) => {
+                let asked = page.read(cx).copies_file(path.clone());
+                self.gets_block(asked, window, cx, Self::copy_block);
+            }
+            Wants::SaveFile(path) => {
+                let linked = meh_client::files::Linked {
+                    thread,
+                    path: path.clone(),
+                };
+                self.save_file(linked, window, cx);
             }
             Wants::Place(place) => {
                 let place = place.clone();
@@ -1267,7 +1278,7 @@ impl Shell {
         }
     }
 
-    fn gets_block<T: 'static>(
+    pub(crate) fn gets_block<T: 'static>(
         &mut self,
         asked: Option<(T, Asked<Vec<u8>>)>,
         window: &mut Window,

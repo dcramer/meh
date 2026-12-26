@@ -3,11 +3,14 @@ use crate::shell::{At, Shell};
 use gpui_kit::*;
 use meh_client::{
     files::Opened,
-    said::{BlockRef, Opens},
-    tabs::Tab,
+    said::{BlockRef, GalleryItem, Opens},
+    tabs::{Key, Tab},
     views::{CHANGE, FILE, what_opens},
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{
+    cards::{self, Kind},
+    id::ThreadId,
+};
 use serde_json::{Value, json};
 
 impl Side {
@@ -74,9 +77,62 @@ impl Shell {
                 };
                 self.open_with(FILE, at, window, cx);
             }
-            Opened::Picture { path, .. } => self.open_tab(Tab::picture(&path), window, cx),
+            Opened::View {
+                path,
+                mime,
+                kind: Kind::Picture,
+                size,
+            } => {
+                self.page
+                    .update(cx, |page, _| page.look_at_file(path, mime, size));
+            }
+            Opened::View {
+                path,
+                mime,
+                kind,
+                size,
+            } => {
+                self.side
+                    .file_meta
+                    .insert(path.clone(), (mime.clone(), size));
+                self.open_tab(Tab::file(&path, kind, Some(mime)), window, cx);
+            }
             Opened::Saves { .. } => {}
         }
+    }
+
+    pub fn open_gallery(
+        &mut self,
+        items: Vec<GalleryItem>,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        if items.len() == 1 {
+            match items.into_iter().next().unwrap() {
+                GalleryItem::Block { at } => self.open_block(at, window, cx),
+                GalleryItem::File { path, mime, bytes } => {
+                    let mime = mime
+                        .or_else(|| cards::mime_of(&path).map(str::to_owned))
+                        .unwrap_or_else(|| "image/png".to_owned());
+                    self.side
+                        .file_meta
+                        .insert(path.clone(), (mime.clone(), bytes.unwrap_or(0)));
+                    self.open_tab(Tab::file(&path, Kind::Picture, Some(mime)), window, cx);
+                }
+            }
+            return;
+        }
+        let key = Key::Gallery(items.clone());
+        if let Some(large) = self.side.larges.get(&key) {
+            large.show_at(at, cx);
+        } else {
+            self.side.gallery_at.insert(key, at);
+        }
+        self.open_tab(Tab::gallery(items), window, cx);
     }
 
     pub fn open_from_page(

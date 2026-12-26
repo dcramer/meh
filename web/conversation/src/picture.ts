@@ -1,6 +1,7 @@
 import { thumbHashToDataURL } from "thumbhash";
 import { el } from "./dom.ts";
-import { address, ask, blobUrl, isCleared, wasCleared, wentWithThread } from "./missing.ts";
+import { target } from "./markdown.ts";
+import { address, ask, blobUrl, fileUrl, isCleared, wasCleared, wentWithThread } from "./missing.ts";
 import type { Block, MediaIs, Size } from "./proto.ts";
 import { bytes } from "./words.ts";
 
@@ -29,7 +30,14 @@ export function areHere(keys: Iterable<string>) {
 
 const looksOf = (block: Block) => (block.type === "image" || block.type === "resource" ? block : null);
 
-export function apart(block: Block): Apart | null {
+export function apart(block: Block, path?: string): Apart | null {
+  if (block.type === "resource_link") {
+    const to = target(block.uri);
+    const resolved = path ?? (to && "path" in to ? to.path : null);
+    if (!resolved) return null;
+    const original = fileUrl(resolved);
+    return { key: original, bytes: block.bytes ?? 0, preview: original, light: original, original };
+  }
   const its = looksOf(block);
   if (!its || !("blob" in its.data)) return null;
   const { id: blob, bytes } = its.data.blob;
@@ -123,12 +131,12 @@ export class PictureView {
   #resized: () => void;
   #natural: Size | null;
 
-  constructor(block: Block, does: { alt?: string; waits?: boolean; found?(trouble: Trouble): void; resized?(): void } = {}) {
+  constructor(block: Block, does: { alt?: string; path?: string; waits?: boolean; found?(trouble: Trouble): void; resized?(): void } = {}) {
     this.#block = block;
     this.#alt = does.alt ?? "";
     this.#found = does.found ?? (() => {});
     this.#resized = does.resized ?? (() => {});
-    this.apart = apart(block);
+    this.apart = apart(block, does.path);
     this.#natural = looksOf(block)?.size ?? null;
     this.#shape();
     const isHere = !this.apart || here.has(this.apart.key);
@@ -149,13 +157,14 @@ export class PictureView {
     const began = performance.now();
     const its = this.apart;
     if (!its) {
-      const block = looksOf(this.#block)!;
+      const block = looksOf(this.#block);
+      if (!block) return this.#found("not now");
       this.isOriginal = await this.#draw(address(block.mime, block.data), false);
       if (!this.isOriginal) this.#found("not now");
       return;
     }
     if (here.has(its.key) && !isCleared(its.original)) {
-      if (await this.#draw(its.preview, false)) return says({ what: "preview", ms: performance.now() - began, wasHere: true });
+      if (await this.#draw(its.preview, false, its.preview === its.original)) return says({ what: "preview", ms: performance.now() - began, wasHere: true });
       here.delete(its.key);
     }
     const came = await askOnce(its);
@@ -164,7 +173,7 @@ export class PictureView {
       if (came.trouble === "no preview") this.#saysItsSize(its.bytes);
       return this.#found(came.trouble);
     }
-    if (await this.#draw(came.src, true)) says({ what: "preview", ms: performance.now() - began, wasHere: false });
+    if (await this.#draw(came.src, true, its.preview === its.original)) says({ what: "preview", ms: performance.now() - began, wasHere: false });
     else this.#found("not now");
   }
 

@@ -39,7 +39,6 @@ impl Shell {
         self.side.things = things;
         for shown_again in self.side.tabs.arrive(&self.side.things.items) {
             self.side.larges.remove(&shown_again);
-            self.side.pictures.remove(&shown_again);
             if let Some(page) = self.side.pages.get(&shown_again) {
                 page.web().reload();
             }

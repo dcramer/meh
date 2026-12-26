@@ -1,16 +1,18 @@
 pub mod in_view;
 
-use crate::{attached::picture, link::Link};
+use crate::link::Link;
 use meh_link::{
     api::{files::GetFile, threads::LookInFolder},
     client::ClientError,
 };
 use meh_proto::{
+    cards::{self, Kind},
     folder::{Found, Look, Place},
     id::ThreadId,
 };
 
-const LARGEST_PICTURE: u64 = 20 * 1024 * 1024;
+pub const LARGEST_VIEWED: u64 = 20 * 1024 * 1024;
+pub const LARGEST_WORDS: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Linked {
@@ -20,9 +22,19 @@ pub struct Linked {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opened {
-    Text { path: String, line: Option<u32> },
-    Picture { path: String, mime: &'static str },
-    Saves { path: String },
+    Text {
+        path: String,
+        line: Option<u32>,
+    },
+    View {
+        path: String,
+        mime: String,
+        kind: Kind,
+        size: u64,
+    },
+    Saves {
+        path: String,
+    },
 }
 
 impl Linked {
@@ -60,14 +72,64 @@ pub fn safe(name: &str) -> String {
     }
 }
 
-fn opened(Place { path, line, saves }: Place) -> Opened {
-    let Some(size) = saves else {
-        return Opened::Text { path, line };
-    };
-    match picture(&path).filter(|_| size <= LARGEST_PICTURE) {
-        Some(mime) => Opened::Picture { path, mime },
-        None => Opened::Saves { path },
+pub fn viewed_kind(path: &str) -> Option<(Kind, String)> {
+    let mime = cards::mime_of(path)?;
+    let kind = Kind::of_file(mime, path, false);
+    (!matches!(kind, Kind::File | Kind::Link)).then(|| (kind, mime.to_owned()))
+}
+
+pub fn size_limit(kind: Kind) -> u64 {
+    if kind.is_text() {
+        LARGEST_WORDS
+    } else {
+        LARGEST_VIEWED
     }
+}
+
+fn default_mime(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Prose => "text/markdown",
+        Kind::Table => "text/csv",
+        Kind::Chart => "application/vnd.meh.chart+json",
+        Kind::Diff => "text/x-diff",
+        Kind::Data => "application/json",
+        Kind::Html => "text/html",
+        Kind::Code => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
+
+fn opened(
+    Place {
+        path,
+        line,
+        saves,
+        mime,
+    }: Place,
+) -> Opened {
+    let is_words = saves.is_none();
+    let known = mime.or_else(|| cards::mime_of(&path).map(str::to_owned));
+    let kind = match &known {
+        Some(mime) => Kind::of_file(mime, &path, is_words),
+        None if is_words => Kind::of_file("text/plain", &path, true),
+        None => Kind::File,
+    };
+    if is_words && (line.is_some() || kind == Kind::Code) {
+        return Opened::Text { path, line };
+    }
+    if !matches!(kind, Kind::File | Kind::Link) {
+        let size = saves.unwrap_or(0);
+        if size <= size_limit(kind) {
+            let mime = known.unwrap_or_else(|| default_mime(kind).to_owned());
+            return Opened::View {
+                path,
+                mime,
+                kind,
+                size,
+            };
+        }
+    }
+    Opened::Saves { path }
 }
 
 pub async fn open(link: &Link, linked: Linked) -> Result<Opened, ClientError> {
@@ -90,7 +152,7 @@ pub async fn open(link: &Link, linked: Linked) -> Result<Opened, ClientError> {
 pub async fn whole(link: &Link, linked: Linked) -> Result<Vec<u8>, ClientError> {
     let mut coming = link.passed(&linked.asked()).await?;
     let about = coming.about().clone();
-    if about.size > LARGEST_PICTURE {
+    if about.size > LARGEST_VIEWED {
         return Err(ClientError::GaveUp("it's too big to show".into()));
     }
     let mut all = vec![];
@@ -108,25 +170,99 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_meh_cant_show_is_saved() {
-        let place = |path: &str, saves| Place {
+    fn files_open_with_their_matching_viewer_or_save_when_unsupported() {
+        let place = |path: &str, line, saves, mime: Option<&str>| Place {
             path: path.into(),
-            line: Some(4),
+            line,
             saves,
+            mime: mime.map(str::to_owned),
         };
-        let text = Opened::Text {
-            path: "a.rs".into(),
-            line: Some(4),
-        };
-        assert_eq!(opened(place("a.rs", None)), text);
-        let picture = Opened::Picture {
-            path: "/tmp/A.PNG".into(),
-            mime: "image/png",
-        };
-        assert_eq!(opened(place("/tmp/A.PNG", Some(5))), picture);
-        for (path, size) in [("a.png", LARGEST_PICTURE + 1), ("mehd-linux-x64", 5)] {
+        assert_eq!(
+            opened(place("a.rs", Some(4), None, None)),
+            Opened::Text {
+                path: "a.rs".into(),
+                line: Some(4),
+            }
+        );
+        assert_eq!(
+            opened(place("notes.md", Some(12), None, Some("text/markdown"))),
+            Opened::Text {
+                path: "notes.md".into(),
+                line: Some(12),
+            }
+        );
+        assert_eq!(
+            opened(place("notes.md", None, None, None)),
+            Opened::View {
+                path: "notes.md".into(),
+                mime: "text/markdown".into(),
+                kind: Kind::Prose,
+                size: 0,
+            }
+        );
+        assert_eq!(
+            opened(place("report.html", None, None, None)),
+            Opened::View {
+                path: "report.html".into(),
+                mime: "text/html".into(),
+                kind: Kind::Html,
+                size: 0,
+            }
+        );
+        assert_eq!(
+            opened(place("/tmp/A.PNG", None, Some(5), None)),
+            Opened::View {
+                path: "/tmp/A.PNG".into(),
+                mime: "image/png".into(),
+                kind: Kind::Picture,
+                size: 5,
+            }
+        );
+        assert_eq!(
+            opened(place("/tmp/pawn.glb", None, Some(44_000), None)),
+            Opened::View {
+                path: "/tmp/pawn.glb".into(),
+                mime: "model/gltf-binary".into(),
+                kind: Kind::Model,
+                size: 44_000,
+            }
+        );
+        assert_eq!(
+            opened(place("/tmp/clip.wav", None, Some(1024), None)),
+            Opened::View {
+                path: "/tmp/clip.wav".into(),
+                mime: "audio/wav".into(),
+                kind: Kind::Sound,
+                size: 1024,
+            }
+        );
+        assert_eq!(
+            opened(place("logo.svg", None, None, None)),
+            Opened::View {
+                path: "logo.svg".into(),
+                mime: "image/svg+xml".into(),
+                kind: Kind::Picture,
+                size: 0,
+            }
+        );
+        assert_eq!(
+            opened(place("data.csv", None, Some(LARGEST_WORDS), None)),
+            Opened::View {
+                path: "data.csv".into(),
+                mime: "text/csv".into(),
+                kind: Kind::Table,
+                size: LARGEST_WORDS,
+            }
+        );
+        for (path, size) in [
+            ("a.png", LARGEST_VIEWED + 1),
+            ("pawn.glb", LARGEST_VIEWED + 1),
+            ("data.csv", LARGEST_WORDS + 1),
+            ("mehd-linux-x64", 5),
+            ("archive.zip", 5),
+        ] {
             let saves = Opened::Saves { path: path.into() };
-            assert_eq!(opened(place(path, Some(size))), saves);
+            assert_eq!(opened(place(path, None, Some(size), None)), saves, "{path}");
         }
     }
 

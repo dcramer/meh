@@ -1,4 +1,4 @@
-use super::picture;
+use crate::attached::picture;
 use meh_proto::ui::View;
 use std::collections::VecDeque;
 

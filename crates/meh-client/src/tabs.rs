@@ -1,8 +1,9 @@
-use crate::files::name_of;
+use crate::{files::name_of, said::GalleryItem};
 use meh_link::api::{
     InPanel, Listed, OnScreen, threads::NEWEST, views::BeingTried, whats_new::is_the_same_page,
 };
 use meh_proto::{
+    cards::Kind as CardKind,
     content::Block,
     pr::{PULL_REQUEST_PANEL, PrId},
     thing::{At, Kind, Thing},
@@ -16,6 +17,8 @@ pub enum Key {
     Page(String),
     Block { seq: u64, index: usize },
     Picture(String),
+    File(String),
+    Gallery(Vec<GalleryItem>),
     Screen { by: String, id: String },
     Things,
     PullRequest(PrId),
@@ -58,7 +61,11 @@ impl Key {
                 let its = InPanel::Trial { since };
                 listed.new_trial().filter(|new| *new == its)
             }
-            Self::Picture(_) | Self::Things | Self::PullRequest(_) => None,
+            Self::Picture(_)
+            | Self::File(_)
+            | Self::Gallery(_)
+            | Self::Things
+            | Self::PullRequest(_) => None,
         }
     }
 }
@@ -70,6 +77,8 @@ pub struct Tab {
     pub icon: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shows: Option<Kind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
 }
 
 impl Tab {
@@ -79,6 +88,7 @@ impl Tab {
             name: name.into(),
             icon: icon.into(),
             shows: None,
+            mime: None,
         }
     }
 
@@ -99,9 +109,17 @@ impl Tab {
         Self::new(Key::Page(url.to_owned()), address(url), icon_of(Kind::Page))
     }
 
-    pub fn picture(path: &str) -> Self {
-        let key = Key::Picture(path.to_owned());
-        Self::new(key, name_of(path), icon_of(Kind::Picture))
+    pub fn file(path: &str, kind: CardKind, mime: Option<String>) -> Self {
+        let key = Key::File(path.to_owned());
+        Self {
+            mime,
+            ..Self::new(key, name_of(path), icon_of(kind.thing()))
+        }
+    }
+
+    pub fn gallery(items: Vec<GalleryItem>) -> Self {
+        let name = format!("{} images", items.len());
+        Self::new(Key::Gallery(items), name, icon_of(Kind::Picture))
     }
 
     pub fn block(seq: u64, index: usize, block: &Block) -> Self {
@@ -167,12 +185,21 @@ pub struct Tabs {
     met: Vec<Key>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pull_requests: Vec<KeptPullRequest>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    kept_tabs: Vec<KeptTab>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct KeptPullRequest {
     id: PrId,
     name: String,
+    place: usize,
+    is_here: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct KeptTab {
+    tab: Tab,
     place: usize,
     is_here: bool,
 }
@@ -259,20 +286,52 @@ impl Tabs {
             })
         });
         kept.pull_requests = own.collect();
-        let is_own = |key: &Key| matches!(key, Key::PullRequest(_));
+        let extra = kept
+            .open
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| matches!(tab.key, Key::File(_) | Key::Gallery(_)))
+            .map(|(place, tab)| KeptTab {
+                tab: tab.clone(),
+                place,
+                is_here: kept.at.as_ref() == Some(&tab.key),
+            });
+        kept.kept_tabs = extra.collect();
+        let is_own =
+            |key: &Key| matches!(key, Key::PullRequest(_) | Key::File(_) | Key::Gallery(_));
         kept.open.retain(|tab| !is_own(&tab.key));
         kept.at.take_if(|at| is_own(at));
         kept
     }
 
     pub fn restored(mut self) -> Self {
-        for its in std::mem::take(&mut self.pull_requests) {
-            let mut tab = Tab::pull_request(its.id, "");
-            tab.name = its.name;
-            if its.is_here {
+        for tab in &mut self.open {
+            if let Key::Picture(path) = &tab.key {
+                tab.key = Key::File(path.clone());
+            }
+        }
+        if let Some(Key::Picture(path)) = &self.at {
+            self.at = Some(Key::File(path.clone()));
+        }
+        let mut extras: Vec<(usize, Tab, bool)> = std::mem::take(&mut self.pull_requests)
+            .into_iter()
+            .map(|its| {
+                let mut tab = Tab::pull_request(its.id, "");
+                tab.name = its.name;
+                (its.place, tab, its.is_here)
+            })
+            .chain(
+                std::mem::take(&mut self.kept_tabs)
+                    .into_iter()
+                    .map(|its| (its.place, its.tab, its.is_here)),
+            )
+            .collect();
+        extras.sort_by_key(|(place, _, _)| *place);
+        for (place, tab, is_here) in extras {
+            if is_here {
                 self.at = Some(tab.key.clone());
             }
-            self.open.insert(its.place.min(self.open.len()), tab);
+            self.open.insert(place.min(self.open.len()), tab);
         }
         self
     }
@@ -791,5 +850,53 @@ mod tests {
         tabs.open(tool("changes"));
         let json = serde_json::to_string(&tabs).unwrap();
         assert_eq!(serde_json::from_str::<Tabs>(&json).unwrap(), tabs);
+    }
+
+    #[test]
+    fn file_and_gallery_tabs_round_trip_and_preserve_legacy_picture_keys_until_restored() {
+        let items = vec![
+            GalleryItem::File {
+                path: "/tmp/a.jpg".into(),
+                mime: Some("image/jpeg".into()),
+                bytes: Some(100),
+            },
+            GalleryItem::File {
+                path: "/tmp/b.jpg".into(),
+                mime: Some("image/jpeg".into()),
+                bytes: Some(200),
+            },
+        ];
+        let mut tabs = Tabs::default();
+        tabs.open(Tab::file(
+            "/tmp/model.bin",
+            CardKind::Model,
+            Some("model/gltf-binary".into()),
+        ));
+        tabs.open(Tab::page(DOCS));
+        tabs.open(Tab::gallery(items.clone()));
+        let kept = tabs.kept();
+        assert_eq!(kept.open, [Tab::page(DOCS)]);
+        assert_eq!(kept.at, None);
+        let json = serde_json::to_string(&kept).unwrap();
+        let again: Tabs = serde_json::from_str(&json).unwrap();
+        let restored = again.restored();
+        assert_eq!(restored, tabs);
+        assert_eq!(restored.open[0].mime.as_deref(), Some("model/gltf-binary"));
+
+        let legacy = serde_json::json!({
+            "open": [{"key": {"picture": "/tmp/shot.png"}, "name": "shot.png", "icon": "image"}],
+            "at": {"picture": "/tmp/shot.png"}
+        });
+        let loaded: Tabs = serde_json::from_value(legacy).unwrap();
+        let resaved = serde_json::to_string(&loaded).unwrap();
+        assert!(resaved.contains(r#""picture":"/tmp/shot.png""#));
+        assert!(!resaved.contains(r#""file""#));
+        let migrated = loaded.restored();
+        assert_eq!(migrated.at, Some(Key::File("/tmp/shot.png".into())));
+        assert_eq!(migrated.open[0].key, Key::File("/tmp/shot.png".into()));
+        let kept_migrated = migrated.kept();
+        assert!(kept_migrated.open.is_empty());
+        assert_eq!(kept_migrated.at, None);
+        assert_eq!(kept_migrated.restored(), migrated);
     }
 }

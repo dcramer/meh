@@ -65,6 +65,17 @@ pub enum Comes {
     Failed,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryEntry {
+    pub at: BlockRef,
+    pub block: Block,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub path: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Tell"))]
 #[serde(
@@ -93,6 +104,22 @@ pub enum Tells<'a> {
         has_expired: bool,
         at: BlockRef,
         block: &'a Block,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        path: Option<&'a str>,
+    },
+    Gallery {
+        thread: ThreadId,
+        has_expired: bool,
+        pictures: &'a [GalleryEntry],
+        at: usize,
+    },
+    ViewPictures {
+        pictures: &'a [GalleryEntry],
+        at: usize,
+    },
+    ShowAt {
+        at: usize,
     },
     Append {
         event: &'a Event,

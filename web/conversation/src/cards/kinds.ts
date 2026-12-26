@@ -15,12 +15,28 @@ const OF_A_BLOCK: Record<Exclude<Block["type"], "resource">, Kind> = {
 const fits = (type: string, its: string) => (its.endsWith("/") ? type.startsWith(its) : its.startsWith("+") ? type.endsWith(its) : type === its);
 const kindBy = (is: (its: (typeof list)[number]) => boolean) => list.find(is)?.kind as Kind | undefined;
 
+export function endingOf(uri: string): string {
+  const path = uri.split(/[?#]/)[0]!;
+  const last = path.split(/[/\\]/).pop() ?? "";
+  return /\.([^.]*)$/.exec(last)?.[1]!.toLowerCase() ?? "";
+}
+
+export function mimeOf(uri: string): string | null {
+  const ending = endingOf(uri);
+  if (!ending) return null;
+  for (const its of list) {
+    const mime = (its.files as Record<string, string>)[ending];
+    if (mime) return mime;
+  }
+  return null;
+}
+
 export function kindOfFile(mime: string, uri: string, isWords: boolean): Kind {
   const type = mime.split(";")[0]!.trim().toLowerCase();
   const kind = kindBy(({ types }) => types.some((its) => fits(type, its)));
   if (kind && kind !== "code") return kind;
   if (!kind && !isWords) return "file";
-  const ending = /\.([^.]*)$/.exec(uri.split(/[?#]/)[0]!)?.[1]!.toLowerCase() ?? "";
+  const ending = endingOf(uri);
   return kindBy(({ endings }) => (endings as string[]).includes(ending)) ?? "code";
 }
 

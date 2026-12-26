@@ -89,10 +89,11 @@ fun PanelContent(on: OnPanel, node: JSONObject, step: Step? = null, unfolds: (Li
     if (step != null && children.any { it.str("view") == "unfolds" }) {
         return UnfoldingFiles(on, children, step, unfolds)
     }
-    val waits = node.str("view") == "picture" || children.any { it.str("view") == "picture" }
+    val waits = node.str("view") == "picture" || node.str("view") == "file" || children.any { it.str("view") == "picture" }
     if (!waits) SideEffect { on.gateway.panelReady = true }
     when (node.str("view")) {
         "picture" -> PanelPicture(on, node)
+        "file" -> PanelFile(on, node)
         "code" -> {
             val lines = remember(node) { node.str("text").lines() }
             val target = node.optInt("line")
@@ -253,6 +254,27 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
             node.obj("button")?.let { Box(Modifier.padding(top = 8.dp)) { PanelButton(on, it) } }
         }
         else -> Text("Open this in meh on your computer.", style = Type.control, color = look.quiet)
+    }
+}
+
+@Composable
+private fun PanelFile(on: OnPanel, node: JSONObject) {
+    val thread = on.thread ?: return
+    val which = node.str("thing")
+    val open = { on.gateway.ask("open_thing", "thread" to thread, "thing" to which) }
+    DisposableEffect(thread, which) {
+        on.gateway.panelReady = false
+        open()
+        onDispose {
+            on.gateway.panelReady = false
+            on.gateway.ask("close_thing")
+        }
+    }
+    val thing = on.gateway.thing(thread, which)
+    val trouble = thing?.str("trouble").orEmpty()
+    Box(Modifier.fillMaxSize()) {
+        if (trouble.isEmpty()) PageView(on.gateway, which, node.str("name")) else PanelFailure(trouble, open)
+        if (thing?.bool("is_loading") == true) PanelLoading()
     }
 }
 

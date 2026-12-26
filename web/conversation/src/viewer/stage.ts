@@ -74,6 +74,18 @@ export class Stage {
     return this.#pictures[this.#at]!;
   }
 
+  get pictures(): readonly Picture[] {
+    return this.#pictures;
+  }
+
+  get at(): number {
+    return this.#at;
+  }
+
+  go(to: number) {
+    this.#go(to);
+  }
+
   show(pictures: Picture[], at: number) {
     this.#pictures = [...pictures];
     this.#cells.clear();
@@ -135,7 +147,7 @@ export class Stage {
     const cell = el("div", { class: "viewer-cell" });
     cell.style.left = `${i * 100}%`;
     const resized = () => cell === this.#cells.get(this.#at)?.el && this.#see(this.#zoom, false);
-    const view = new PictureView(picture.block, { alt: nameOf(picture), resized });
+    const view = new PictureView(picture.block, { alt: nameOf(picture), path: picture.path, resized });
     cell.append(view.el);
     this.#cells.set(i, { el: cell, view });
     this.#track.append(cell);
@@ -245,8 +257,16 @@ export class Stage {
 }
 
 export function copyAndSave(send: Send, stage: Stage): HTMLElement[] {
-  const block = () => stage.picture.ref;
-  return [copyButton(() => send({ call: "copyBlock", block: block() })), iconButton("save", "Save", () => send({ call: "saveBlock", block: block() }))];
+  return [
+    copyButton(() => {
+      const { path, ref } = stage.picture;
+      send(path ? { call: "copyFile", path } : { call: "copyBlock", block: ref });
+    }),
+    iconButton("save", "Save", () => {
+      const { path, ref } = stage.picture;
+      send(path ? { call: "saveFile", path } : { call: "saveBlock", block: ref });
+    }),
+  ];
 }
 
 function again(kind: IconName, label: string, act: () => void): HTMLButtonElement {

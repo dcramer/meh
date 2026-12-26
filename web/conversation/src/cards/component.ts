@@ -11,6 +11,7 @@ export type Files = Extract<Block, { type: "resource" }>;
 export interface Its {
   ref: BlockRef;
   name: string;
+  path?: string;
   isWhole: boolean;
   most: Most;
   send: Send;

@@ -126,7 +126,9 @@ pub struct Side {
     following: Option<Task<()>>,
     pub pages: BTreeMap<Key, Preview>,
     larges: BTreeMap<Key, Large>,
-    pictures: BTreeMap<Key, Arc<Image>>,
+    file_view: Option<(String, Large)>,
+    file_meta: BTreeMap<String, (String, u64)>,
+    gallery_at: BTreeMap<Key, usize>,
     files: files::InView,
     files_to_come: VecDeque<String>,
     tries: Option<u64>,
@@ -140,7 +142,10 @@ impl Side {
     pub fn webs(&self, cx: &App) -> Vec<(Rc<Web>, Region)> {
         let pages = self.pages.values();
         let pages = pages.map(|page| (page.web().clone(), page.bounds.clone()));
-        let larges = self.larges.values();
+        let larges = self
+            .larges
+            .values()
+            .chain(self.file_view.as_ref().map(|(_, large)| large));
         let larges = larges.map(|large| (large.web(cx), large.bounds.clone()));
         pages.chain(larges).collect()
     }
@@ -152,11 +157,22 @@ impl Side {
             let names = large.page.read(cx).names();
             (names, large.bounds.clone(), Some(tab.name.clone()))
         });
-        names.collect()
+        let file = self.file_view.as_ref().map(|(path, large)| {
+            let names = large.page.read(cx).names();
+            (
+                names,
+                large.bounds.clone(),
+                Some(meh_client::files::name_of(path)),
+            )
+        });
+        names.chain(file).collect()
     }
 
     pub fn blocks(&self) -> impl Iterator<Item = &Entity<Page>> {
-        self.larges.values().map(|large| &large.page)
+        self.larges
+            .values()
+            .chain(self.file_view.as_ref().map(|(_, large)| large))
+            .map(|large| &large.page)
     }
 
     pub fn has_a_thread(&self) -> bool {
@@ -215,6 +231,7 @@ impl Side {
         self.shown_at = Value::Null;
         self.clicked = None;
         self.line = Line::default();
+        self.file_view = None;
         self.files.clear();
         self.files_to_come.clear();
         self.screen = None;
@@ -280,7 +297,6 @@ impl Shell {
             look.asks_again();
         }
         self.side.following = None;
-        self.show_picture_again(window, cx);
         self.follow_screens(window, cx);
         if self.is_terminal_shown() {
             self.start_terminal(window, cx);
@@ -450,8 +466,8 @@ impl Shell {
                     shell.show_tool(up, window, cx);
                 }))
         });
-        let save = self.file_on_screen(cx);
-        let mut save = save.map(|linked| self.render_save(linked, cx));
+        let save = self.save_on_screen(cx);
+        let mut save = save.map(|action| self.render_save_action(action, cx));
         let find = self.render_find(cx);
         let has_a_way = !self.side.around.trail.is_empty();
         let way = has_a_way.then(|| self.render_way(save.take(), across, cx));
@@ -480,11 +496,14 @@ impl Shell {
                 .child(ui::quiet(trouble, cx))
                 .into_any_element(),
             _ if let Some(Key::Page(url)) = &at => self.render_page(url, cx),
-            _ if let Some(Key::Block { .. }) = &at => {
+            _ if matches!(
+                &at,
+                Some(Key::Block { .. } | Key::File(_) | Key::Picture(_) | Key::Gallery(_))
+            ) =>
+            {
                 let large = at.as_ref().and_then(|at| self.side.larges.get(at));
                 large.map_or_else(|| div().into_any_element(), |large| large.render(cx))
             }
-            _ if let Some(key @ Key::Picture(_)) = &at => self.render_picture(key, cx),
             _ if let Some(Key::Screen { by, id }) = &at => self.render_screen(by, id, cx),
             _ if Self::is_html_page(shown.as_ref()) => self.render_html_page(cx),
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),

@@ -13,7 +13,9 @@ pub use folder::Folder;
 pub use host::Host;
 use meh_link::api::Commits;
 use meh_proto::{event::FileChange, folder::Look as InFolder, id::ThreadId};
-pub use question::{LARGEST_SHOWN, Question, cant_show, in_wsl, read_file, within, without_line};
+pub use question::{
+    LARGEST_SHOWN, Question, cant_show, in_wsl, read_file, sniff_mime, within, without_line,
+};
 pub use sandbox::{Lodging, NewSandbox};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;

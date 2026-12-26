@@ -17,11 +17,30 @@ use serde_json::Value;
 
 const CARRY_ON: &str = "Carry on where you left off.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BlockRef {
     pub seq: u64,
     pub index: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum GalleryItem {
+    Block {
+        #[serde(flatten)]
+        at: BlockRef,
+    },
+    File {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        mime: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional, type = "number"))]
+        bytes: Option<u64>,
+    },
 }
 
 impl BlockRef {
@@ -95,6 +114,10 @@ pub enum Said {
     OpenPanel {
         name: Opens,
         detail: String,
+    },
+    OpenGallery {
+        items: Vec<GalleryItem>,
+        at: usize,
     },
     OpenScreen {
         screen: ScreenRef,
@@ -170,6 +193,12 @@ pub enum Said {
     },
     SaveBlock {
         block: BlockRef,
+    },
+    CopyFile {
+        path: String,
+    },
+    SaveFile {
+        path: String,
     },
     BringMedia {
         file: String,
@@ -303,6 +332,7 @@ impl Said {
             | Self::StopTask { .. }
             | Self::AskToFix { .. } => true,
             Self::OpenPanel { .. }
+            | Self::OpenGallery { .. }
             | Self::OpenScreen { .. }
             | Self::OpenLink { .. }
             | Self::SignIn
@@ -314,6 +344,8 @@ impl Said {
             | Self::Copy { .. }
             | Self::CopyBlock { .. }
             | Self::SaveBlock { .. }
+            | Self::CopyFile { .. }
+            | Self::SaveFile { .. }
             | Self::BringMedia { .. }
             | Self::LeaveMedia { .. }
             | Self::MediaDrawn { .. }

@@ -1,7 +1,7 @@
 import type { Frames } from "./cards/frames.ts";
 import type { Asking } from "./asking.ts";
 import type { Asks, WholeSteps } from "./asks.ts";
-import type { Block, BlockRef, Names, PullRequest, Sender } from "./proto.ts";
+import type { Block, BlockRef, GalleryItem, Names, PullRequest, Sender } from "./proto.ts";
 import { drawCard } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
@@ -27,6 +27,7 @@ export interface ViewContext {
   keep(node: Element, change: () => void, isGrowing?: boolean): void;
   reading(node: Element): boolean;
   openWhole(ref: BlockRef): void;
+  openGallery(items: GalleryItem[], at: number): void;
   look(pictures: Picture[], at: number, from: HTMLElement): void;
 }
 

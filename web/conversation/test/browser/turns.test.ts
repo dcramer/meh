@@ -1435,7 +1435,7 @@ test("a picture alone has no arrows and nothing below", async () => {
 
 const toPanel = '.viewer [aria-label="Move to the side panel"]';
 
-test("a picture you look at moves to the side panel, and the conversation is back", async () => {
+test("a picture you look at moves its gallery to the side panel, and the conversation is back", async () => {
   const tab = await looksAt(2);
   await tab.key("ArrowRight");
   await tab.mouse(".viewer [aria-label=Copy]");
@@ -1443,8 +1443,118 @@ test("a picture you look at moves to the side panel, and the conversation is bac
   assert.equal((await seen(tab)).open, false);
   const all = await calls(tab);
   const [looked] = all.flatMap((call) => (call.call === "copyBlock" ? [call.block] : []));
-  const opened = all.flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
-  assert.deepEqual(opened, [["attachment", `${looked!.seq}/${looked!.index}`]]);
+  const opened = all.flatMap((call) => (call.call === "openGallery" ? [call] : []));
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0]!.items.length, 3);
+  assert.deepEqual(opened[0]!.items[opened[0]!.at], { is: "block", seq: looked!.seq, index: looked!.index });
+});
+
+test("image file chips open the lightbox with siblings, while other files open via the panel", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const chip = (name: string, bytes: number) => ({ type: "resource_link" as const, uri: `file:///work/${name}`, name, bytes });
+  await tell({
+    kind: "user_message",
+    id: "m-files",
+    device: null,
+    from: { thread: "01JOTHER", title: "Vehicles" },
+    content: [
+      chip("blob-screen-0.png", 12_000),
+      chip("pawn.glb", 44_000),
+      chip("blob-screen-1.png", 14_000),
+      { type: "text", text: "From the thread \"Vehicles\", not the person:\n\nSheets and model." },
+    ],
+  });
+  await tab.run(atRest);
+  await tab.run("document.querySelectorAll('.theirs .file')[1].click()");
+  const openedFile = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
+  assert.deepEqual(openedFile, [["file", "/work/pawn.glb"]]);
+
+  await tab.run("document.querySelectorAll('.theirs .file')[2].click()");
+  assert.equal(await tab.run("return document.querySelector('.viewer').open"), true);
+  assert.equal(await tab.run("return document.querySelectorAll('.viewer-strip button').length"), 2);
+  assert.equal(await tab.run("return document.querySelector('.viewer-name').innerText"), "blob-screen-1.png");
+  await tab.run("for (const label of ['Copy', 'Save']) document.querySelector(`.viewer [aria-label=${label}]`).click()");
+  await tab.mouse(toPanel);
+  const all = await calls(tab);
+  const fileActs = all.flatMap((call) => (call.call === "copyFile" || call.call === "saveFile" ? [[call.call, call.path]] : []));
+  assert.deepEqual(fileActs, [["copyFile", "/work/blob-screen-1.png"], ["saveFile", "/work/blob-screen-1.png"]]);
+  const gallery = all.find((call) => call.call === "openGallery");
+  assert.deepEqual(gallery && { at: gallery.at, items: gallery.items }, {
+    at: 1,
+    items: [
+      { is: "file", path: "/work/blob-screen-0.png", bytes: 12_000 },
+      { is: "file", path: "/work/blob-screen-1.png", bytes: 14_000 },
+    ],
+  });
+});
+
+test("relative markdown images request their relative path, unsized image chips resolve via the panel, and mixed message images share one gallery", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  await tab.run(`
+    window.__fetched = [];
+    const origOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      window.__fetched.push(String(url));
+      return origOpen.call(this, method, url, ...rest);
+    };
+  `);
+  await tab.run(`meh.hear({
+    tell: "viewPictures",
+    pictures: [{
+      at: { seq: 0, index: 0 },
+      block: { type: "resource_link", uri: "file:///assets/shot.png", name: "shot.png", mime: "image/png", bytes: 100 },
+      path: "assets/shot.png",
+    }],
+    at: 0,
+  })`);
+  await tab.run(atRest);
+  const fetched = await tab.run<string[]>("return window.__fetched");
+  assert.ok(fetched.some((url) => url.endsWith(`/file/${scene.thread}/assets%2Fshot.png`)), `${fetched}`);
+  await tab.run("document.querySelector('.viewer [aria-label=Close]').click()");
+
+  await tell({
+    kind: "user_message",
+    id: "m-mixed",
+    device: null,
+    content: [
+      shot(0),
+      { type: "resource_link", uri: "file:///work/unsized.png", name: "unsized.png" },
+      { type: "resource_link", uri: "file:///work/blob-screen-1.png", name: "blob-screen-1.png", bytes: 14_000 },
+      { type: "text", text: "Mixed attachments." },
+    ],
+  });
+  await tab.run(atRest);
+  await tab.run("document.querySelectorAll('.turn:last-child .file')[0].click()");
+  const unsized = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
+  assert.deepEqual(unsized, [["file", "/work/unsized.png"]]);
+
+  await tab.run("document.querySelector('.turn:last-child .tile').click()");
+  assert.equal(await tab.run("return document.querySelector('.viewer').open"), true);
+  assert.equal(await tab.run("return document.querySelectorAll('.viewer-strip button').length"), 2);
+  await tab.run("document.querySelector('.viewer [aria-label=Close]').click()");
+  await tab.run(atRest);
+
+  await tab.run("document.querySelectorAll('.turn:last-child .file')[1].click()");
+  assert.equal(await tab.run("return document.querySelector('.viewer').open"), true);
+  assert.equal(await tab.run("return document.querySelectorAll('.viewer-strip button').length"), 2);
+  assert.equal(await tab.run("return document.querySelector('.viewer-name').innerText"), "blob-screen-1.png");
+});
+
+test("a gallery in the side panel navigates siblings and responds to showAt", async () => {
+  const { tab, scene } = await host.open("gallery", { isOneBlock: true, width: 440 });
+  const pictures = [
+    { at: { seq: 7, index: 0 }, block: shot(0) },
+    { at: { seq: 7, index: 1 }, block: shot(1) },
+  ];
+  await tab.run(`meh.hear({ tell: "gallery", thread: ${JSON.stringify(scene.thread)}, hasExpired: false, pictures: ${JSON.stringify(pictures)}, at: 1 })`);
+  await tab.until(isDrawn);
+  assert.equal(await tab.run("return document.querySelector('.whole-picture .viewer-name').innerText"), "settings-2.png");
+  assert.equal(await tab.run("return document.querySelectorAll('.whole-picture .viewer-strip button').length"), 2);
+  await tab.run("meh.hear({ tell: 'showAt', at: 0 })");
+  await tab.run(atRest);
+  assert.equal(await tab.run("return document.querySelector('.whole-picture .viewer-name').innerText"), "settings-1.png");
 });
 
 test("a phone has no side panel to move a picture to", async () => {

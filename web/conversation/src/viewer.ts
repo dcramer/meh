@@ -3,6 +3,7 @@ import { el, iconButton } from "./dom.ts";
 import { nameOf } from "./gallery.ts";
 import type { Picture, Placed } from "./items.ts";
 import type { Send } from "./markdown-view.ts";
+import type { GalleryItem } from "./proto.ts";
 import { Stage, copyAndSave } from "./viewer/stage.ts";
 
 export class Viewer {
@@ -20,9 +21,17 @@ export class Viewer {
     this.#changed = changed;
     this.el.tabIndex = -1;
     this.#toPanel = iconButton("panel", "Move to the side panel", () => {
-      const { ref } = this.#stage.picture;
+      const items: GalleryItem[] = this.#stage.pictures.map((picture) => {
+        if (picture.path) {
+          const mime = picture.block.type === "resource_link" ? picture.block.mime : undefined;
+          const bytes = picture.block.type === "resource_link" ? picture.block.bytes : undefined;
+          return { is: "file", path: picture.path, ...(mime && { mime }), ...(bytes !== undefined && { bytes }) };
+        }
+        return { is: "block", seq: picture.ref.seq, index: picture.ref.index };
+      });
+      const at = this.#stage.at;
       this.close();
-      panel.openWhole(ref);
+      panel.openGallery(items, at);
     });
     const bar = el(
       "div",
@@ -70,13 +79,29 @@ export class Viewer {
   }
 }
 
-export function drawWholePicture(placed: Placed, send: Send): HTMLElement {
+export function drawWholeGallery(pictures: Picture[], at: number, send: Send): { el: HTMLElement; stage: Stage } {
   const all = el("div", { class: "whole-picture" });
-  const picture = { ...placed, key: "", by: "" };
-  const stage = new Stage(all, {});
+  const name = el("p", { class: "viewer-name", hidden: pictures.length < 2 });
+  const stage = new Stage(all, {
+    shows: (picture) => {
+      const label = nameOf(picture) || "Image";
+      name.textContent = label;
+      name.title = label;
+      all.setAttribute("aria-label", label);
+    },
+  });
   all.setAttribute("role", "group");
-  all.setAttribute("aria-label", nameOf(picture) || "Image");
-  all.append(el("div", { class: "viewer-bar" }, stage.zoom, el("div", { class: "viewer-acts" }, ...copyAndSave(send, stage))), stage.el, stage.line);
-  stage.show([picture], 0);
-  return all;
+  all.append(
+    el("div", { class: "viewer-bar" }, name, stage.zoom, el("div", { class: "viewer-acts" }, ...copyAndSave(send, stage))),
+    stage.el,
+    stage.line,
+    stage.strip.el,
+  );
+  stage.show(pictures, at);
+  return { el: all, stage };
+}
+
+export function drawWholePicture(placed: Placed, send: Send, path?: string): HTMLElement {
+  const picture: Picture = { ...placed, key: path ?? "", by: "", ...(path && { path }) };
+  return drawWholeGallery([picture], 0, send).el;
 }

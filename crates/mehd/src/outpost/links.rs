@@ -5,11 +5,13 @@ use super::{
 use crate::{
     formatting::error_string,
     habitat::{
-        LARGEST_SHOWN, NotTaken, Question, Taken, Wants, cant_show, in_wsl, read_file, without_line,
+        LARGEST_SHOWN, NotTaken, Question, Taken, Wants, cant_show, in_wsl, read_file, sniff_mime,
+        without_line,
     },
 };
 use meh_link::answer::{Failure, FailureKind};
 use meh_proto::{
+    cards::mime_of,
     folder::{File, Look, Place},
     id::ThreadId,
 };
@@ -72,6 +74,7 @@ impl Outpost {
             path: path.to_owned(),
             line,
             saves: None,
+            mime: None,
         };
         for (path, line) in &ways {
             if self.was_given(thread, path)? {
@@ -166,16 +169,20 @@ impl Outpost {
         if linked.is == Is::InTheFolder {
             return Ok(linked.place);
         }
-        let saves = match self.take(thread, &linked, LARGEST_SHOWN).await? {
+        let (saves, mime) = match self.take(thread, &linked, LARGEST_SHOWN).await? {
             Ok(taken) => {
-                let looks = move || cant_show(taken.path());
+                let looks = move || (cant_show(taken.path()), sniff_mime(taken.path()));
                 meh_telemetry::blocking(looks).await.map_err(error_string)?
             }
-            Err(NotTaken::IsTooBig { bytes, .. }) => Some(bytes),
+            Err(NotTaken::IsTooBig { bytes, .. }) => {
+                let mime = mime_of(&linked.place.path).map(str::to_owned);
+                (Some(bytes), mime)
+            }
             Err(why) => return Err(why_not(why)),
         };
         Ok(Place {
             saves,
+            mime,
             ..linked.place
         })
     }

@@ -110,7 +110,7 @@ struct ThingPage: View {
     }
 }
 
-private struct DrawnThing: View {
+struct DrawnThing: View {
     let at: String
     @State private var host: PageHost?
     @Environment(Gateway.self) private var gateway

@@ -221,7 +221,7 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
         val frame = url.scheme == "meh-app" && url.authority == "frame"
         val ask = when {
             frame -> json("ask" to "frame", "path" to path, "of" to of.ifEmpty { null })
-            url.scheme == "meh" && url.authority == "page" && listOf("/preview/", "/light/", "/blob/").any(path::startsWith) ->
+            url.scheme == "meh" && url.authority == "page" && listOf("/preview/", "/light/", "/blob/", "/file/").any(path::startsWith) ->
                 json("ask" to "served", "path" to path, "of" to of.ifEmpty { null })
             else -> return missing()
         }

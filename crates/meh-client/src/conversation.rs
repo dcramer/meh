@@ -8,6 +8,7 @@ use crate::{
     crashes::Crashes,
     drafts::{Of, Origin, Written, Wrote},
     fence::Gates,
+    files::Linked,
     frames,
     holds::{self, Held},
     link::{Asked, Following, Link, Since},
@@ -20,11 +21,11 @@ use crate::{
     outbox::is_starting,
     printed::Printed,
     read_link,
-    said::{self, About, BlockRef, FrameOf, Heard, MediaIs, Opens, Place, Said},
+    said::{self, About, BlockRef, FrameOf, GalleryItem, Heard, MediaIs, Opens, Place, Said},
     saving,
     sending::Sending,
     subthreads,
-    tells::{Answering, AppReply, Comes, Host, Tells},
+    tells::{Answering, AppReply, Comes, GalleryEntry, Host, Tells},
     workflow::WorkflowProgress,
 };
 use meh_link::{
@@ -38,9 +39,9 @@ use meh_link::{
     client::ClientError,
 };
 use meh_proto::{
-    cards::Kind,
+    cards::{self, Kind},
     content::{
-        Block, Data,
+        Block, Data, Looks,
         frame::{Hosts, policy},
     },
     event::{Event, EventKind, Live, Step},
@@ -73,8 +74,11 @@ fn away_since_ms(index: &Index, listed: &Listed) -> Option<u64> {
     is_away.then(|| gone().unwrap_or(listed.summary.last_active_ms))
 }
 
+mod files;
 #[cfg(test)]
 mod tests;
+
+use files::{LinkedFiles, file_uri, parse_url, wait_for};
 
 const DRAW: &str = "draw";
 const GONE: &str = "it isn't there anymore";
@@ -145,6 +149,10 @@ pub enum Wants {
     Thread(ThreadId),
     Link(String),
     Panel(Opens, String),
+    Gallery {
+        items: Vec<GalleryItem>,
+        at: usize,
+    },
     Screen(ScreenRef),
     SignIn,
     TurnOn,
@@ -152,6 +160,8 @@ pub enum Wants {
     Copy(String),
     CopyBlock(BlockRef),
     SaveBlock(BlockRef),
+    CopyFile(String),
+    SaveFile(String),
     Place(Option<Place>),
     Key {
         key: String,
@@ -184,6 +194,7 @@ enum What {
     Turn(u64, Option<Turn>),
     Media(String, Comes),
     Only(BlockRef, Result<EventList, ClientError>),
+    Gallery(Vec<GalleryItem>, usize, Result<Vec<Event>, ClientError>),
     AppAnswered(AppCall, Result<Value, ClientError>),
     SecretTold(SecretRequestId, Result<(), ClientError>),
     Settled(Option<(About, Option<MessageId>)>, Ended, Option<EditId>),
@@ -210,19 +221,22 @@ impl Mail {
 struct Open {
     addresses: Addresses<FrameOf>,
     copies: Copies,
+    files: LinkedFiles,
     link: Option<Link>,
     thread: Option<ThreadId>,
     copy: Option<Copy>,
-    only: Option<Event>,
+    only: Vec<Event>,
     sending: Sending,
 }
 
 impl Open {
     fn events(&self) -> &[Event] {
-        match (&self.only, &self.copy) {
-            (Some(only), _) => std::slice::from_ref(only),
-            (None, Some(copy)) => &copy.events,
-            (None, None) => &[],
+        if !self.only.is_empty() {
+            &self.only
+        } else if let Some(copy) = &self.copy {
+            &copy.events
+        } else {
+            &[]
         }
     }
 }
@@ -284,13 +298,36 @@ impl Serves {
         then: impl FnOnce(Result<(String, Vec<u8>), NotShown>) + Send + 'static,
     ) {
         let not_here = || NotShown::NotNow(NOT_HERE.into());
+        if let Some(linked) = parse_url(path) {
+            let asked = {
+                let mut open = self.lock();
+                let is_its = open.thread == Some(linked.thread);
+                let link = open.link.clone().filter(|_| is_its);
+                link.map(|link| {
+                    let rx = open.files.hold(&link, linked, false);
+                    (link, rx)
+                })
+            };
+            let Some((link, rx)) = asked else {
+                return then(Err(not_here()));
+            };
+            link.spawn(async move {
+                let asked = wait_for(rx).await.map(|it| (it.mime, it.bytes));
+                then(asked.map_err(NotShown::from));
+            });
+            return;
+        }
         let preview = path.strip_prefix(PREVIEW).and_then(Which::read);
         let is_preview = preview.is_some();
         let Some(which) = preview.or_else(|| file_at(path)) else {
             return then(Err(not_here()));
         };
+        enum AskedMedia {
+            Blob(Link, Asked<Picture>),
+            File(Link, tokio::sync::watch::Receiver<Now>),
+        }
         let asked = {
-            let open = self.lock();
+            let mut open = self.lock();
             if let Some(unsent) = open.sending.blob(which.blob).cloned() {
                 drop(open);
                 let is_there = !is_preview || Kind::of_type(&unsent.0) == Kind::Picture;
@@ -298,21 +335,47 @@ impl Serves {
             }
             let is_its = open.thread == Some(which.thread);
             let link = open.link.clone().filter(|_| is_its);
-            link.map(|link| {
-                let asked = match is_preview {
-                    true => open.copies.preview(&link, which),
-                    false => open.copies.whole(&link, which),
-                };
-                (link, asked)
-            })
+            if let Some(linked) = open.files.by_id(which.blob) {
+                if is_preview {
+                    let known = open.files.mime_of(which.blob);
+                    let mime = known
+                        .as_deref()
+                        .or_else(|| cards::mime_of(&linked.path))
+                        .unwrap_or("");
+                    if Kind::of_type(mime) != Kind::Picture {
+                        drop(open);
+                        return then(Err(NotShown::NoPreview));
+                    }
+                }
+                link.map(|link| {
+                    let rx = open.files.hold(&link, linked, false);
+                    AskedMedia::File(link, rx)
+                })
+            } else {
+                link.map(|link| {
+                    let asked = match is_preview {
+                        true => open.copies.preview(&link, which),
+                        false => open.copies.whole(&link, which),
+                    };
+                    AskedMedia::Blob(link, asked)
+                })
+            }
         };
-        let Some((link, asked)) = asked else {
-            return then(Err(not_here()));
-        };
-        link.spawn(async move {
-            let asked = asked.await.map(|it| (it.mime, it.bytes));
-            then(asked.map_err(NotShown::from));
-        });
+        match asked {
+            None => then(Err(not_here())),
+            Some(AskedMedia::Blob(link, asked)) => {
+                link.spawn(async move {
+                    let asked = asked.await.map(|it| (it.mime, it.bytes));
+                    then(asked.map_err(NotShown::from));
+                });
+            }
+            Some(AskedMedia::File(link, rx)) => {
+                link.spawn(async move {
+                    let asked = wait_for(rx).await.map(|it| (it.mime, it.bytes));
+                    then(asked.map_err(NotShown::from));
+                });
+            }
+        }
     }
 
     pub fn frame(&self, path: &str, then: impl FnOnce(Result<Framed, String>) + Send + 'static) {
@@ -329,28 +392,44 @@ impl Serves {
                 return then(Ok(ours(html)));
             }
         };
+        enum FrameBytes {
+            Ready(Vec<u8>),
+            Blob(Asked<Picture>),
+            File(tokio::sync::watch::Receiver<Now>),
+        }
         let found = {
             let from = open.link.clone().zip(open.thread);
             from.and_then(|(link, thread)| {
-                let frame = frames::at(at, open.events())?;
-                let before = match frame.is_shown {
-                    true => meh_pages::BEFORE_A_SHOWN_PAGE,
-                    false => "",
+                let (hosts, before, data) = {
+                    let frame = frames::at(at, open.events())?;
+                    let before = match frame.is_shown {
+                        true => meh_pages::BEFORE_A_SHOWN_PAGE,
+                        false => "",
+                    };
+                    (
+                        frame.hosts,
+                        before,
+                        (frame.data.clone(), frame.mark.map(str::to_owned)),
+                    )
                 };
-                let data = match frame.data {
-                    Data::Text(text) => Ok(text.clone().into_bytes()),
-                    Data::Base64(text) => Ok(decode(text)?),
-                    Data::Blob { id, .. } => {
-                        let which = Which {
-                            thread,
-                            blob: *id,
-                            mark: frame.mark.and_then(Mark::read),
-                            is_light: false,
-                        };
-                        Err(open.copies.whole(&link, which))
-                    }
+                let (data, mark) = data;
+                let data = match data {
+                    Data::Text(text) => FrameBytes::Ready(text.into_bytes()),
+                    Data::Base64(text) => FrameBytes::Ready(decode(&text)?),
+                    Data::Blob { id, .. } => match open.files.by_id(id) {
+                        Some(linked) => FrameBytes::File(open.files.hold(&link, linked, false)),
+                        None => {
+                            let which = Which {
+                                thread,
+                                blob: id,
+                                mark: mark.as_deref().and_then(Mark::read),
+                                is_light: false,
+                            };
+                            FrameBytes::Blob(open.copies.whole(&link, which))
+                        }
+                    },
                 };
-                Some((link, frame.hosts, before, data))
+                Some((link, hosts, before, data))
             })
         };
         let Some((link, hosts, before, data)) = found else {
@@ -366,9 +445,13 @@ impl Serves {
             }
         };
         match data {
-            Ok(data) => then(Ok(framed(data))),
-            Err(asked) => link.spawn(async move {
+            FrameBytes::Ready(data) => then(Ok(framed(data))),
+            FrameBytes::Blob(asked) => link.spawn(async move {
                 let data = asked.await.map_err(|error| error.to_string());
+                then(data.map(|its| framed(its.bytes)));
+            }),
+            FrameBytes::File(rx) => link.spawn(async move {
+                let data = wait_for(rx).await.map_err(|error| error.to_string());
                 then(data.map(|its| framed(its.bytes)));
             }),
         }
@@ -427,6 +510,8 @@ pub struct Conversation<V> {
     held: Option<(ThreadId, Option<Held>)>,
     absent: Option<(ThreadId, Option<Absent>)>,
     only: Option<(BlockRef, Block)>,
+    only_file: Option<String>,
+    gallery: Option<(Vec<GalleryEntry>, usize)>,
     has_expired: bool,
     cant_show: Option<String>,
     answering: Option<Answering>,
@@ -480,10 +565,11 @@ impl<V: View> Conversation<V> {
         let open = Open {
             addresses: Addresses::new(own.gates.clone()),
             copies: copies.clone(),
+            files: LinkedFiles::default(),
             link: None,
             thread: None,
             copy: None,
-            only: None,
+            only: vec![],
             sending: Sending::default(),
         };
         let serves = Serves {
@@ -529,6 +615,8 @@ impl<V: View> Conversation<V> {
             held: None,
             absent: None,
             only: None,
+            only_file: None,
+            gallery: None,
             has_expired: false,
             cant_show: None,
             answering: None,
@@ -968,6 +1056,8 @@ impl<V: View> Conversation<V> {
     fn serve(&self, link: &Link, thread: ThreadId, copy: Option<Copy>) {
         let mut open = self.lock();
         open.addresses.clear();
+        open.files.clear();
+        open.only.clear();
         open.link = Some(link.clone());
         open.thread = Some(thread);
         open.copy = copy;
@@ -996,6 +1086,9 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn open_only(&mut self, link: &Link, thread: ThreadId, at: BlockRef, known: Option<Event>) {
+        self.only = None;
+        self.only_file = None;
+        self.gallery = None;
         self.serve(link, thread, None);
         self.opens(|| Opening::of(Screen::Block));
         if let Some(event) = known {
@@ -1010,6 +1103,192 @@ impl<V: View> Conversation<V> {
         self.bring(asked, move |events| What::Only(at, events));
     }
 
+    pub fn open_file(
+        &mut self,
+        link: &Link,
+        thread: ThreadId,
+        path: String,
+        mime: String,
+        size: u64,
+    ) {
+        self.only = None;
+        self.only_file = None;
+        self.gallery = None;
+        self.serve(link, thread, None);
+        self.opens(|| Opening::of(Screen::Block));
+        let linked = Linked {
+            thread,
+            path: path.clone(),
+        };
+        let id = self.lock().files.register(linked, Some(mime.clone()));
+        let text = Kind::of_file(&mime, &path, false).is_text();
+        let block = Block::Resource {
+            uri: file_uri(&path),
+            mime,
+            data: Data::Blob {
+                id,
+                bytes: size,
+                text,
+            },
+            looks: Looks::default(),
+            card: None,
+        };
+        let at = BlockRef { seq: 0, index: 0 };
+        let event = Event {
+            seq: 0,
+            at_ms: 0,
+            kind: EventKind::Shown {
+                by: String::new(),
+                content: vec![block.clone()],
+            },
+        };
+        self.lock().only = vec![event];
+        self.only = Some((at, block));
+        self.only_file = Some(path);
+        self.load();
+    }
+
+    pub fn open_gallery(
+        &mut self,
+        link: &Link,
+        thread: ThreadId,
+        items: Vec<GalleryItem>,
+        at: usize,
+        known_events: Vec<Event>,
+    ) {
+        self.only = None;
+        self.only_file = None;
+        self.gallery = None;
+        self.serve(link, thread, None);
+        self.opens(|| Opening::of(Screen::Block));
+        let mut missing: Vec<u64> = items
+            .iter()
+            .filter_map(|item| match item {
+                GalleryItem::Block { at }
+                    if known_events.iter().all(|event| event.seq != at.seq) =>
+                {
+                    Some(at.seq)
+                }
+                _ => None,
+            })
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        if missing.is_empty() {
+            return self.shows_gallery(items, at, known_events);
+        }
+        let link = link.clone();
+        let asked = link.clone().run(async move {
+            let mut events = known_events;
+            for seq in missing {
+                let got = link
+                    .ask(ListEvents {
+                        thread,
+                        after: seq.saturating_sub(1),
+                        limit: Some(1),
+                        whole: true,
+                    })
+                    .await?;
+                if let Some(event) = got.items.into_iter().find(|event| event.seq == seq) {
+                    events.push(event);
+                }
+            }
+            Ok(events)
+        });
+        self.bring(asked, move |events| What::Gallery(items, at, events));
+    }
+
+    fn shows_gallery(&mut self, items: Vec<GalleryItem>, at: usize, mut events: Vec<Event>) {
+        let Some(thread) = self.thread() else { return };
+        events.sort_by_key(|event| event.seq);
+        events.dedup_by_key(|event| event.seq);
+        let mut pictures = Vec::with_capacity(items.len());
+        let mut open = self.lock();
+        for item in items {
+            match item {
+                GalleryItem::Block { at } => {
+                    let block = events
+                        .iter()
+                        .find(|event| event.seq == at.seq)
+                        .and_then(|event| event.kind.content().get(at.index))
+                        .cloned();
+                    if let Some(block) = block {
+                        pictures.push(GalleryEntry {
+                            at,
+                            block,
+                            path: None,
+                        });
+                    }
+                }
+                GalleryItem::File { path, mime, bytes } => {
+                    let mime = mime
+                        .or_else(|| cards::mime_of(&path).map(str::to_owned))
+                        .unwrap_or_else(|| "image/png".to_owned());
+                    let id = open.files.register(
+                        Linked {
+                            thread,
+                            path: path.clone(),
+                        },
+                        Some(mime.clone()),
+                    );
+                    let block = Block::Resource {
+                        uri: file_uri(&path),
+                        mime,
+                        data: Data::Blob {
+                            id,
+                            bytes: bytes.unwrap_or(0),
+                            text: false,
+                        },
+                        looks: Looks::default(),
+                        card: None,
+                    };
+                    pictures.push(GalleryEntry {
+                        at: BlockRef { seq: 0, index: 0 },
+                        block,
+                        path: Some(path),
+                    });
+                }
+            }
+        }
+        open.only = events;
+        drop(open);
+        if pictures.is_empty() {
+            self.cant_show = Some(GONE.to_owned());
+            return;
+        }
+        let at = at.min(pictures.len() - 1);
+        self.gallery = Some((pictures, at));
+        self.load();
+    }
+
+    pub fn show_at(&mut self, at: usize) {
+        if let Some((pictures, current)) = &mut self.gallery
+            && !pictures.is_empty()
+        {
+            let at = at.min(pictures.len() - 1);
+            *current = at;
+            self.tell(&Tells::ShowAt { at });
+        }
+    }
+
+    pub fn look_at_file(&self, path: String, mime: String, size: u64) {
+        let block = Block::ResourceLink {
+            uri: file_uri(&path),
+            name: crate::files::name_of(&path),
+            mime: Some(mime),
+            bytes: Some(size),
+        };
+        let entry = GalleryEntry {
+            at: BlockRef { seq: 0, index: 0 },
+            block,
+            path: Some(path),
+        };
+        self.tell(&Tells::ViewPictures {
+            pictures: &[entry],
+            at: 0,
+        });
+    }
+
     fn shows_only(&mut self, at: BlockRef, event: Event) {
         let block = Some(&event).filter(|event| event.seq == at.seq);
         let block = block.and_then(|event| event.kind.content().get(at.index));
@@ -1017,17 +1296,29 @@ impl<V: View> Conversation<V> {
             self.cant_show = Some(GONE.to_owned());
             return;
         };
-        self.lock().only = Some(event);
+        self.lock().only = vec![event];
         self.only = Some((at, block));
         self.load();
     }
 
     pub fn shows_only_one(&self) -> bool {
-        self.only.is_some()
+        self.only.is_some() || self.gallery.is_some()
     }
 
     pub fn only(&self) -> Option<&Block> {
         self.only.as_ref().map(|(_, block)| block)
+    }
+
+    pub fn only_file(&self) -> Option<&str> {
+        self.only_file.as_deref()
+    }
+
+    pub fn only_ref(&self) -> Option<BlockRef> {
+        self.only.as_ref().map(|(at, _)| *at)
+    }
+
+    pub fn is_gallery(&self) -> bool {
+        self.gallery.is_some()
     }
 
     pub fn went_with_its_thread(&self) -> bool {
@@ -1111,6 +1402,7 @@ impl<V: View> Conversation<V> {
         let copy = {
             let mut open = self.lock();
             open.addresses.clear();
+            open.files.clear();
             open.link = None;
             open.thread = None;
             open.copy.take()
@@ -1128,11 +1420,24 @@ impl<V: View> Conversation<V> {
         if let (Some((at, block)), Some(thread)) = (&self.only, self.thread()) {
             let at = *at;
             let has_expired = self.has_expired;
+            let path = self.only_file.as_deref();
             self.tell(&Tells::Only {
                 thread,
                 has_expired,
                 at,
                 block,
+                path,
+            });
+            self.drawing = step(DRAW);
+            return;
+        }
+        if let (Some((pictures, at)), Some(thread)) = (&self.gallery, self.thread()) {
+            let has_expired = self.has_expired;
+            self.tell(&Tells::Gallery {
+                thread,
+                has_expired,
+                pictures,
+                at: *at,
             });
             self.drawing = step(DRAW);
             return;
@@ -1212,6 +1517,10 @@ impl<V: View> Conversation<V> {
                     Some(event) => self.shows_only(at, event),
                     None => self.cant_show = Some(GONE.to_owned()),
                 },
+                Err(error) => self.cant_show = Some(board.why(&error)),
+            },
+            What::Gallery(items, at, events) => match events {
+                Ok(events) => self.shows_gallery(items, at, events),
                 Err(error) => self.cant_show = Some(board.why(&error)),
             },
             What::Media(file, comes) => {
@@ -1671,6 +1980,7 @@ impl<V: View> Conversation<V> {
                 Opens::Thread => Wants::Thread(detail.parse().ok()?),
                 name => Wants::Panel(name, detail),
             },
+            Said::OpenGallery { items, at } => Wants::Gallery { items, at },
             Said::OpenScreen { screen } => Wants::Screen(screen),
             Said::SignIn => Wants::SignIn,
             Said::TurnOn => Wants::TurnOn,
@@ -1678,6 +1988,8 @@ impl<V: View> Conversation<V> {
             Said::Copy { text } => Wants::Copy(text),
             Said::CopyBlock { block } => Wants::CopyBlock(block),
             Said::SaveBlock { block } => Wants::SaveBlock(block),
+            Said::CopyFile { path } => Wants::CopyFile(path),
+            Said::SaveFile { path } => Wants::SaveFile(path),
             Said::Key {
                 key,
                 ctrl,
@@ -1700,26 +2012,42 @@ impl<V: View> Conversation<V> {
 
     fn brings_media(&mut self, link: &Link, of: ThreadId, file: String, size: u64, again: bool) {
         self.brings_media.retain(|(its, _)| *its != file);
-        let which = file_at(&file).filter(|which| which.thread == of);
-        let Some(which) = which else {
-            let (file, comes) = (&file, &Comes::Failed);
-            return self.tell(&Tells::Media { file, comes });
-        };
-        if self.lock().sending.blob(which.blob).is_some() {
-            let (file, comes) = (&file, &Comes::Here);
-            return self.tell(&Tells::Media { file, comes });
+        enum MediaFeed {
+            Blob(crate::copies::Holds),
+            File(tokio::sync::watch::Receiver<Now>),
         }
-        let mut held = match again {
-            true => self.copies.holds_again(link, which),
-            false => self.copies.hold(link, which),
+        let feed = if let Some(linked) = parse_url(&file).filter(|it| it.thread == of) {
+            MediaFeed::File(self.lock().files.hold(link, linked, again))
+        } else {
+            let which = file_at(&file).filter(|which| which.thread == of);
+            let Some(which) = which else {
+                let (file, comes) = (&file, &Comes::Failed);
+                return self.tell(&Tells::Media { file, comes });
+            };
+            if self.lock().sending.blob(which.blob).is_some() {
+                let (file, comes) = (&file, &Comes::Here);
+                return self.tell(&Tells::Media { file, comes });
+            }
+            let linked = self.lock().files.by_id(which.blob);
+            match linked {
+                Some(linked) => MediaFeed::File(self.lock().files.hold(link, linked, again)),
+                None => MediaFeed::Blob(match again {
+                    true => self.copies.holds_again(link, which),
+                    false => self.copies.hold(link, which),
+                }),
+            }
         };
         let mail = self.mail();
         let its = file.clone();
         let follows = link.following(|_| async move {
+            let mut feed = feed;
             let is_over = |now: &Now| matches!(now, Now::Here(_) | Now::Failed(_));
             let (mut so_far, mut is_stalled) = ((0, size), false);
             loop {
-                let now = held.now.borrow_and_update().clone();
+                let now = match &mut feed {
+                    MediaFeed::Blob(held) => held.now.borrow_and_update().clone(),
+                    MediaFeed::File(rx) => rx.borrow_and_update().clone(),
+                };
                 if let Now::Comes { bytes, of } = now {
                     so_far = (bytes, if of == 0 { size } else { of });
                 }
@@ -1731,13 +2059,30 @@ impl<V: View> Conversation<V> {
                 if is_over(&now) {
                     return std::future::pending().await;
                 }
-                let changed = match is_stalled {
-                    true => Ok(held.now.changed().await),
-                    false => tokio::time::timeout(STALLS_AFTER, held.now.changed()).await,
+                let changed = match (&mut feed, is_stalled) {
+                    (MediaFeed::Blob(held), true) => Ok(held.now.changed().await),
+                    (MediaFeed::File(rx), true) => Ok(rx.changed().await),
+                    (MediaFeed::Blob(held), false) => {
+                        tokio::time::timeout(STALLS_AFTER, held.now.changed()).await
+                    }
+                    (MediaFeed::File(rx), false) => {
+                        tokio::time::timeout(STALLS_AFTER, rx.changed()).await
+                    }
                 };
+                if matches!(changed, Ok(Err(_))) {
+                    mail.send(What::Media(its.clone(), Comes::Failed));
+                    return std::future::pending().await;
+                }
                 is_stalled = changed.is_err();
                 if was_told && !is_stalled {
-                    let _ = tokio::time::timeout(TELLS_EVERY, held.now.wait_for(is_over)).await;
+                    let _ = match &mut feed {
+                        MediaFeed::Blob(held) => {
+                            tokio::time::timeout(TELLS_EVERY, held.now.wait_for(is_over)).await
+                        }
+                        MediaFeed::File(rx) => {
+                            tokio::time::timeout(TELLS_EVERY, rx.wait_for(is_over)).await
+                        }
+                    };
                 }
             }
         });
@@ -1905,8 +2250,71 @@ impl<V: View> Conversation<V> {
         Some((frames::file_name(&block), asked))
     }
 
+    pub fn copies_file(&self, path: String) -> Option<(Block, Asked<Vec<u8>>)> {
+        let (link, thread) = (self.link()?, self.thread()?);
+        let mime = self
+            .known_file_mime(&path)
+            .or_else(|| cards::mime_of(&path).map(str::to_owned))
+            .unwrap_or_else(|| "application/octet-stream".to_owned());
+        let text = Kind::of_file(&mime, &path, false).is_text();
+        let rx = self.lock().files.hold(
+            &link,
+            Linked {
+                thread,
+                path: path.clone(),
+            },
+            false,
+        );
+        let block = Block::Resource {
+            uri: file_uri(&path),
+            mime,
+            data: Data::Blob {
+                id: meh_proto::id::BlobId::made_at(0),
+                bytes: 0,
+                text,
+            },
+            looks: Looks::default(),
+            card: None,
+        };
+        let asked = link.run(async move { Ok(wait_for(rx).await?.bytes) });
+        Some((block, asked))
+    }
+
+    fn known_file_mime(&self, path: &str) -> Option<String> {
+        let mime_of = |block: &Block| match block {
+            Block::Resource { mime, .. } | Block::Image { mime, .. } => Some(mime.clone()),
+            Block::ResourceLink { mime, .. } => mime.clone(),
+            _ => None,
+        };
+        if self.only_file.as_deref() == Some(path)
+            && let Some((_, block)) = &self.only
+        {
+            return mime_of(block);
+        }
+        self.gallery.as_ref().and_then(|(pictures, _)| {
+            pictures
+                .iter()
+                .find(|entry| entry.path.as_deref() == Some(path))
+                .and_then(|entry| mime_of(&entry.block))
+        })
+    }
+
+    pub fn events_for_gallery(&self, items: &[GalleryItem]) -> Vec<Event> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                GalleryItem::Block { at } => self.event_at(at.seq),
+                GalleryItem::File { .. } => None,
+            })
+            .collect()
+    }
+
     fn bytes(&self, whole: blocks::Whole) -> Option<Asked<Vec<u8>>> {
         let (link, thread) = (self.link()?, self.thread()?);
+        if let Some(linked) = whole.blob_id().and_then(|id| self.lock().files.by_id(id)) {
+            let rx = self.lock().files.hold(&link, linked, false);
+            return Some(link.run(async move { Ok(wait_for(rx).await?.bytes) }));
+        }
         Some(blocks::bytes(whole, &self.copies, &link, thread))
     }
 }

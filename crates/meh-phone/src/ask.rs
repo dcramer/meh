@@ -1,7 +1,11 @@
 use crate::{
     keys,
     menu::Pick,
-    panel::{self, Click, large::Opens as OpensThing, overview::Listing},
+    panel::{
+        self, Click,
+        large::{Opens as OpensThing, ShownId},
+        overview::Listing,
+    },
     profiles::adding,
     sign_ins::{BackFromChatGpt, ToAnAgent},
     skills,
@@ -12,18 +16,17 @@ use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, FileId, KeyId, ProfileId, ProjectId, QuestionId, ThreadId},
-    thing::At,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageOf {
     Html,
     #[serde(untagged)]
-    Thing(At),
+    Thing(ShownId),
 }
 
 #[derive(Debug, Deserialize)]

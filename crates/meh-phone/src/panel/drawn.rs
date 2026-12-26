@@ -1,5 +1,10 @@
+use crate::panel::large::ShownId;
 use meh_client::{
-    files::in_view::{ToBring, to_bring},
+    attached,
+    files::{
+        self,
+        in_view::{ToBring, to_bring},
+    },
     find::is_many,
     views::{
         CHANGE, FILE, Leads, Pick, Then, To, leads_to,
@@ -145,6 +150,17 @@ pub fn page(view: &View, around: &Around, asked: Option<&Value>) -> Drawn {
 }
 
 pub fn whole(view: &View, around: &Around) -> Value {
+    if let [View::File { path }] = parts(view)
+        && around.pictures.is_some()
+        && attached::picture(path).is_none()
+        && files::viewed_kind(path).is_some()
+    {
+        return json!({
+            "view": "file",
+            "thing": ShownId::File(path.clone()),
+            "name": last_of(path),
+        });
+    }
     let mut view = drawn(view, around);
     keeps_as_text(&mut view);
     view
@@ -555,5 +571,28 @@ mod tests {
         let shown = whole(&all);
         assert_eq!(shown["children"][0], json!({"view": "unknown"}));
         assert_eq!(shown["children"][1]["text"], "Hi");
+    }
+
+    #[test]
+    fn a_viewable_non_picture_file_opens_in_the_shared_viewer() {
+        let index = Index::default();
+        let tried = BTreeMap::new();
+        let pictures = Pictures {
+            thread: ThreadId::made_at(1),
+            as_of: "1",
+            tried: &tried,
+        };
+        let glb = View::File {
+            path: "assets/pawn.glb".into(),
+        };
+        let around = Around::of(&glb, &index, Some(pictures), None);
+        assert_eq!(
+            super::whole(&glb, &around),
+            json!({
+                "view": "file",
+                "thing": "file:assets/pawn.glb",
+                "name": "pawn.glb",
+            })
+        );
     }
 }

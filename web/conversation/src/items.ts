@@ -9,7 +9,7 @@ export type Answers = { question: string; device: Id | null };
 export type Result = { thread: Id; title: string; tookMs: number | null; end: SubthreadEnd; said: string; asks: boolean; isLatest: boolean; now: SubthreadNow | null };
 export type Going = SubthreadNow & { thread: Id };
 export type Suggested = Suggestion & { started: Id | null };
-export type Picture = Placed & { key: string; by: Step | string };
+export type Picture = Placed & { key: string; by: Step | string; path?: string };
 
 export type Item = { key: string; at: number; rev: number; workedMs: number } & (
   | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers }

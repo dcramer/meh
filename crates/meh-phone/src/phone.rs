@@ -15,7 +15,7 @@ use crate::{
     panel::{
         self, Click, Panel,
         html_page::HtmlView,
-        large::{Large, Opens as OpensThing},
+        large::{Large, Opens as OpensThing, ShownId},
         overview::{Around as AroundList, is_only_for_a_computer},
     },
     profiles,
@@ -328,6 +328,9 @@ struct Actor {
     you: You,
     told_new: Option<Value>,
     large: Option<Large<ToApp>>,
+    file_meta: std::collections::BTreeMap<String, (String, u64)>,
+    galleries: std::collections::BTreeMap<String, (Vec<meh_client::said::GalleryItem>, usize)>,
+    gallery_seq: u64,
     home: PathBuf,
     mock: Option<Mock>,
     ear: Ear,
@@ -434,6 +437,9 @@ impl Actor {
             you: You::were_in(Last::load(last::file(&home))),
             told_new: None,
             large: None,
+            file_meta: std::collections::BTreeMap::new(),
+            galleries: std::collections::BTreeMap::new(),
+            gallery_seq: 0,
             savings: Savings::new(&home),
             handed: AllHanded::new(&home),
             home,
@@ -910,9 +916,9 @@ impl Actor {
         if !self.is_looked_at() {
             return;
         }
-        let large = self.large.as_ref().map(|large| {
-            let At { seq, index } = large.its.thing;
-            (large.its.thread, Key::Block { seq, index })
+        let large = self.large.as_ref().and_then(|large| {
+            let At { seq, index } = large.its.thing.as_block()?;
+            Some((large.its.thread, Key::Block { seq, index }))
         });
         let watched = self.screens.all_watched().map(|(thread, by, id)| {
             let (by, id) = (by.clone(), id.clone());
@@ -962,20 +968,44 @@ impl Actor {
     }
 
     fn open_thing(&mut self, opens: OpensThing) {
-        let OpensThing { thread, thing } = opens;
-        let known = (self.page.thread() == Some(thread))
-            .then(|| self.page.event_at(thing.seq))
-            .flatten();
+        let OpensThing { thread, thing } = opens.clone();
         let to = ToApp {
             ear: self.ear.clone(),
-            of: Some(PageOf::Thing(thing)),
+            of: Some(PageOf::Thing(thing.clone())),
         };
         let gates = {
             let fence = self.fence.lock().unwrap_or_else(PoisonError::into_inner);
             fence.gates()
         };
         let page = page(to, self.copies.clone(), gates);
-        self.large = Large::new(&self.board, opens, known, page);
+        self.large = match thing {
+            ShownId::Block(at) => {
+                let known = (self.page.thread() == Some(thread))
+                    .then(|| self.page.event_at(at.seq))
+                    .flatten();
+                Large::new(&self.board, opens, known, page)
+            }
+            ShownId::File(path) => {
+                let (mime, size) = self.file_meta.get(&path).cloned().unwrap_or_else(|| {
+                    let mime = files::viewed_kind(&path)
+                        .map(|(_, mime)| mime)
+                        .unwrap_or_else(|| "application/octet-stream".to_owned());
+                    (mime, 0)
+                });
+                Large::new_file(&self.board, opens, path, mime, size, page)
+            }
+            ShownId::Gallery(id) => {
+                let Some((items, at)) = self.galleries.get(&id).cloned() else {
+                    return;
+                };
+                let known = if self.page.thread() == Some(thread) {
+                    self.page.events_for_gallery(&items)
+                } else {
+                    vec![]
+                };
+                Large::new_gallery(&self.board, opens, items, at, known, page)
+            }
+        };
         if let Some(large) = &mut self.large {
             large.page.set_up(&self.board, around(self.look));
         }
@@ -1551,7 +1581,7 @@ impl Actor {
                     self.dirty = true;
                 }
                 Some(PageOf::Thing(thing)) => {
-                    if let Some(large) = self.large.as_mut().filter(|large| large.is(thing)) {
+                    if let Some(large) = self.large.as_mut().filter(|large| large.is(&thing)) {
                         large.page.crashed();
                         self.dirty = true;
                     }
@@ -1901,7 +1931,25 @@ impl Actor {
                 let started = self.saves(Linked { thread, path });
                 return self.reply(id, started.map(|()| Value::Null));
             }
-            Ask::SaveThing(its) => self.save_block(Some(its.thing), its.at()),
+            Ask::SaveThing(its) => match its.thing {
+                ShownId::Block(at) => {
+                    self.save_block(
+                        Some(ShownId::Block(at)),
+                        BlockRef {
+                            seq: at.seq,
+                            index: at.index,
+                        },
+                    );
+                }
+                ShownId::File(path) => {
+                    let started = self.saves(Linked {
+                        thread: its.thread,
+                        path,
+                    });
+                    return self.reply(id, started.map(|()| Value::Null));
+                }
+                ShownId::Gallery(_) => {}
+            },
             Ask::StopSaving { saving } => {
                 self.savings.stops(saving);
                 self.tell(self.savings.said());
@@ -2084,7 +2132,7 @@ impl Actor {
         self.tell_panel();
     }
 
-    fn page_of(&self, of: Option<At>) -> Option<&Conversation<ToApp>> {
+    fn page_of(&self, of: Option<&ShownId>) -> Option<&Conversation<ToApp>> {
         let Some(thing) = of else {
             return Some(&self.page);
         };
@@ -2093,7 +2141,7 @@ impl Actor {
     }
 
     fn frame(&self, id: Option<u64>, of: Option<PageOf>, path: &str) {
-        let of = match of {
+        let of = match &of {
             None => None,
             Some(PageOf::Thing(thing)) => Some(thing),
             Some(PageOf::Html) => {
@@ -2110,7 +2158,7 @@ impl Actor {
     }
 
     fn serves(&self, id: Option<u64>, of: Option<PageOf>, path: &str) {
-        let page = match of {
+        let page = match &of {
             None => self.page_of(None),
             Some(PageOf::Thing(thing)) => self.page_of(Some(thing)),
             Some(PageOf::Html) => None,
@@ -2173,8 +2221,8 @@ impl Actor {
         }
     }
 
-    fn panels_page_said(&mut self, thing: At, said: Value) {
-        let Some(large) = self.large.as_mut().filter(|large| large.is(thing)) else {
+    fn panels_page_said(&mut self, thing: ShownId, said: Value) {
+        let Some(large) = self.large.as_mut().filter(|large| large.is(&thing)) else {
             return;
         };
         if let Some(wants) = large.page.heard(said, &mut self.board) {
@@ -2193,13 +2241,57 @@ impl Actor {
         self.tell(json!({
             "heard": "open_panel",
             "thread": thread,
-            "thing": at,
+            "thing": ShownId::Block(at),
             "title": row.as_ref().map(|row| &row.tab.name),
             "about": row.as_ref().map(|row| &row.about),
         }));
     }
 
-    fn wants(&mut self, thread: ThreadId, wants: Wants, of: Option<At>) {
+    fn opens_gallery(
+        &mut self,
+        thread: ThreadId,
+        items: Vec<meh_client::said::GalleryItem>,
+        at: usize,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        if items.len() == 1 {
+            match items.into_iter().next().unwrap() {
+                meh_client::said::GalleryItem::Block { at } => {
+                    self.opens_shown(thread, &format!("{}/{}", at.seq, at.index));
+                }
+                meh_client::said::GalleryItem::File { path, mime, bytes } => {
+                    let mime = mime
+                        .or_else(|| meh_proto::cards::mime_of(&path).map(str::to_owned))
+                        .unwrap_or_else(|| "image/png".to_owned());
+                    self.file_meta
+                        .insert(path.clone(), (mime, bytes.unwrap_or(0)));
+                    self.tell(json!({
+                        "heard": "open_panel",
+                        "thread": thread,
+                        "thing": ShownId::File(path.clone()),
+                        "title": files::name_of(&path),
+                        "about": meh_proto::thing::Kind::Picture.word(),
+                    }));
+                }
+            }
+            return;
+        }
+        self.gallery_seq += 1;
+        let id = self.gallery_seq.to_string();
+        let title = format!("{} images", items.len());
+        self.galleries.insert(id.clone(), (items, at));
+        self.tell(json!({
+            "heard": "open_panel",
+            "thread": thread,
+            "thing": ShownId::Gallery(id),
+            "title": title,
+            "about": meh_proto::thing::Kind::Picture.word(),
+        }));
+    }
+
+    fn wants(&mut self, thread: ThreadId, wants: Wants, of: Option<ShownId>) {
         match wants {
             Wants::Unsent(changed) => self.unsent_changed(changed),
             Wants::Answers { typed, .. } => {
@@ -2221,6 +2313,7 @@ impl Actor {
                     self.opens_file(link, Linked { thread, path });
                 }
             }
+            Wants::Gallery { items, at } => self.opens_gallery(thread, items, at),
             Wants::Screen(ScreenRef { by, id }) => {
                 self.tell(json!({
                     "heard": "open_panel",
@@ -2246,6 +2339,11 @@ impl Actor {
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
             Wants::CopyBlock(block) => self.copy_block(of, block),
             Wants::SaveBlock(block) => self.save_block(of, block),
+            Wants::CopyFile(path) => self.copy_file(of, path),
+            Wants::SaveFile(path) => {
+                let started = self.saves(Linked { thread, path });
+                self.reply(None, started.map(|()| Value::Null));
+            }
             Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
             Wants::Place(_) => self.you.scrolls(Instant::now()),
             Wants::Pressed | Wants::Key { .. } => self.you.uses(),
@@ -2262,8 +2360,8 @@ impl Actor {
         self.tell(json!({"heard": "trouble", "text": words}));
     }
 
-    fn copy_block(&self, of: Option<At>, at: BlockRef) {
-        let page = self.page_of(of);
+    fn copy_block(&self, of: Option<ShownId>, at: BlockRef) {
+        let page = self.page_of(of.as_ref());
         let Some((block, asked)) = page.and_then(|page| page.copies_block(at)) else {
             return;
         };
@@ -2282,8 +2380,28 @@ impl Actor {
         });
     }
 
-    fn save_block(&mut self, of: Option<At>, at: BlockRef) {
-        let page = self.page_of(of);
+    fn copy_file(&self, of: Option<ShownId>, path: String) {
+        let page = self.page_of(of.as_ref());
+        let Some((block, asked)) = page.and_then(|page| page.copies_file(path)) else {
+            return;
+        };
+        let (ear, handed) = (self.ear.clone(), self.handed.to_read_once.clone());
+        self.runtime.spawn(async move {
+            let bytes = asked.await;
+            meh_telemetry::blocking(move || {
+                let said = bytes
+                    .map_err(|error| paired::words(&error))
+                    .and_then(|bytes| {
+                        copied(&block, bytes, &handed).map_err(|error| error.to_string())
+                    });
+                let trouble = |text| json!({"heard": "trouble", "text": text});
+                ear(said.unwrap_or_else(trouble).to_string());
+            });
+        });
+    }
+
+    fn save_block(&mut self, of: Option<ShownId>, at: BlockRef) {
+        let page = self.page_of(of.as_ref());
         let Some((name, asked)) = page.and_then(|page| page.saves_block(at)) else {
             return;
         };
@@ -2359,11 +2477,40 @@ impl Actor {
                 let started = self.saves(Linked { thread, path });
                 return self.reply(None, started.map(|()| Value::Null));
             }
+            Opened::View {
+                path,
+                mime,
+                kind: meh_proto::cards::Kind::Picture,
+                size,
+            } => {
+                if self.page.thread() == Some(thread) {
+                    self.page.look_at_file(path, mime, size);
+                }
+                return;
+            }
+            Opened::View {
+                path,
+                mime,
+                kind,
+                size,
+            } => {
+                if self.page.thread() == Some(thread) {
+                    self.file_meta.insert(path.clone(), (mime, size));
+                    self.tell(json!({
+                        "heard": "open_panel",
+                        "thread": thread,
+                        "thing": ShownId::File(path.clone()),
+                        "title": files::name_of(&path),
+                        "about": kind.thing().word(),
+                    }));
+                }
+                return;
+            }
             Opened::Text {
                 path,
                 line: Some(line),
             } => json!({FILE: path, "line": line}),
-            Opened::Text { path, .. } | Opened::Picture { path, .. } => json!({FILE: path}),
+            Opened::Text { path, line: None } => json!({FILE: path}),
         };
         if self.page.thread() == Some(thread) {
             self.opens_panel(thread, FILE, Some(&at), None);

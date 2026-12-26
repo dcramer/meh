@@ -12,7 +12,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     drafts::Of,
-    files::Linked,
+    files,
     overview::icon_or_puzzle,
     query::Fresh,
     said::BlockRef,
@@ -250,7 +250,10 @@ impl Shell {
         }
         self.side.pages.remove(key);
         self.side.larges.remove(key);
-        self.side.pictures.remove(key);
+        self.side.gallery_at.remove(key);
+        if let Key::File(path) | Key::Picture(path) = key {
+            self.side.file_meta.remove(path);
+        }
         if *key == Key::Things {
             self.side.all = AllThings::default();
         }
@@ -380,11 +383,31 @@ impl Shell {
                 self.sync_screen(window, cx);
             }
             Key::Page(_) if self.side.pages.contains_key(&at) => return,
-            Key::Block { .. } if self.is_shown_large(&at, cx) => return,
-            Key::Picture(_) if self.side.pictures.contains_key(&at) => return,
-            Key::Picture(path) => {
-                let path = path.clone();
-                self.fill_picture(Linked { thread, path }, window, cx);
+            Key::Block { .. } | Key::File(_) | Key::Picture(_) | Key::Gallery(_)
+                if self.is_shown_large(&at, cx) =>
+            {
+                return;
+            }
+            Key::File(path) | Key::Picture(path) => {
+                let (mime, size) = self.side.file_meta.get(path).cloned().unwrap_or_else(|| {
+                    let mime = self
+                        .side
+                        .tabs
+                        .current()
+                        .and_then(|tab| tab.mime.clone())
+                        .or_else(|| files::viewed_kind(path).map(|(_, mime)| mime))
+                        .unwrap_or_else(|| "application/octet-stream".to_owned());
+                    (mime, 0)
+                });
+                let large =
+                    Large::new_file(path.clone(), mime, size, (&link, thread), self, window, cx);
+                self.side.larges.insert(at, large);
+            }
+            Key::Gallery(items) => {
+                let index = self.side.gallery_at.remove(&at).unwrap_or(0);
+                let large =
+                    Large::new_gallery(items.clone(), index, (&link, thread), self, window, cx);
+                self.side.larges.insert(at, large);
             }
             Key::Page(url) => {
                 let lives_in = self.hub.read(cx).index.lives_in(thread);
@@ -410,7 +433,11 @@ impl Shell {
     }
 
     pub fn has_waited_for(&mut self, page: &Entity<Page>) {
-        let mut larges = self.side.larges.values_mut();
+        let mut larges = self
+            .side
+            .larges
+            .values_mut()
+            .chain(self.side.file_view.as_mut().map(|(_, large)| large));
         if let Some(large) = larges.find(|large| large.page == *page) {
             large.has_waited();
         }
@@ -418,6 +445,17 @@ impl Shell {
 
     pub fn web_failed(&mut self, failed: &Weak<Web>, why: &str, cx: &mut Context<Self>) {
         let is_it = |web: &Rc<Web>| std::ptr::eq(Rc::as_ptr(web), failed.as_ptr());
+        if self
+            .side
+            .file_view
+            .as_ref()
+            .is_some_and(|(_, large)| is_it(&large.web(cx)))
+        {
+            self.side.file_view = None;
+            self.side.trouble = Some(sentence(why));
+            cx.notify();
+            return;
+        }
         let mut pages = self.side.pages.iter();
         let mut larges = self.side.larges.iter();
         let key = pages

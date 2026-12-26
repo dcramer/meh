@@ -1,9 +1,9 @@
 import { drawCard } from "./cards/card.ts";
 import { el, icon } from "./dom.ts";
-import { drawFiles } from "./files.ts";
+import { drawFiles, filePictures } from "./files.ts";
 import { Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
-import { type Item, type ItemOf, type Placed, answersOf, isFile, isPending, isPicture, textsOf } from "./items.ts";
+import { type Item, type ItemOf, type Picture, type Placed, answersOf, isFile, isPending, isPicture, textsOf } from "./items.ts";
 import { MarkdownView, drawSaid } from "./markdown-view.ts";
 import { Stamp } from "./stamp.ts";
 import { fully } from "./time.ts";
@@ -97,14 +97,24 @@ export class MessageView implements ItemView {
     this.#drawn = content.length;
     const what = this.#what;
     const pictures = content.filter(({ block }) => isPicture(block)).map((placed) => ({ ...placed, key: String(placed.ref.index), by: "" }));
+    const files = content.map(({ block }) => block).filter(isFile);
+    const linked = filePictures(files);
     if (pictures.length) {
-      this.#rest = new Tiles(this.#context);
+      const look = linked.length
+        ? (here: Picture[], at: number, from: HTMLElement) => this.#context.look([...here, ...linked], at, from)
+        : this.#context.look;
+      this.#rest = new Tiles({ ...this.#context, look });
       this.#rest.update(pictures);
       what.append(this.#rest.el, this.#rest.line);
     }
     for (const { block, ref } of content) if (!isPicture(block) && !isFile(block)) what.append(drawCard(block, ref, [], this.#context));
-    const files = content.map(({ block }) => block).filter(isFile);
-    if (files.length) what.append(drawFiles(files, this.#context));
+    if (files.length) {
+      const look = (pics: Picture[], at: number, from: HTMLElement) => {
+        const inline = this.#rest?.here ?? [];
+        this.#context.look([...inline, ...pics], inline.length + at, from);
+      };
+      what.append(drawFiles(files, { send: this.#context.send, look }));
+    }
   }
 
   placed() {

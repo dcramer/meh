@@ -1289,3 +1289,75 @@ async fn an_edit_thats_refused_goes_on_so_leaving_it_lets_the_message_go() {
     bench.comes(What::Settled(saves.about(), Ended::Done, edit));
     assert_ne!(bench.page.edit_of(&begins), edit);
 }
+
+#[tokio::test]
+async fn linked_files_and_galleries_open_through_the_shared_viewer() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    let link = bench.board.link.clone().unwrap();
+    bench.page.open_file(
+        &link,
+        thread,
+        "/tmp/pawn.glb".into(),
+        "model/gltf-binary".into(),
+        44_000,
+    );
+    let only = bench.told("only");
+    assert_eq!(only.len(), 1);
+    assert_eq!(only[0]["path"], "/tmp/pawn.glb");
+    assert_eq!(only[0]["block"]["mime"], "model/gltf-binary");
+    let blob_id = only[0]["block"]["data"]["blob"]["id"].as_str().unwrap();
+    let preview = format!("/preview/{thread}/{blob_id}");
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    bench.page.serves().media(&preview, move |found| {
+        let _ = tx.send(found);
+    });
+    assert_eq!(rx.await.unwrap(), Err(NotShown::NoPreview));
+
+    let items = vec![
+        GalleryItem::File {
+            path: "/tmp/a.jpg".into(),
+            mime: Some("image/jpeg".into()),
+            bytes: Some(100),
+        },
+        GalleryItem::File {
+            path: "/tmp/b.jpg".into(),
+            mime: Some("image/jpeg".into()),
+            bytes: Some(200),
+        },
+    ];
+    bench.page.open_gallery(&link, thread, items, 1, vec![]);
+    let galleries = bench.told("gallery");
+    assert_eq!(galleries.len(), 1);
+    assert_eq!(galleries[0]["at"], 1);
+    assert_eq!(galleries[0]["pictures"].as_array().unwrap().len(), 2);
+    bench.page.show_at(0);
+    let shown_at = bench.told("showAt");
+    assert_eq!(shown_at.last().unwrap()["at"], 0);
+
+    let event = Event {
+        seq: 42,
+        at_ms: 42_000,
+        kind: EventKind::Shown {
+            by: "show".into(),
+            content: vec![Block::Image {
+                mime: "image/png".into(),
+                data: Data::Base64("aGk=".into()),
+                name: Some("shot.png".into()),
+                looks: Looks::default(),
+            }],
+        },
+    };
+    let at = BlockRef { seq: 42, index: 0 };
+    bench.page.open_gallery(
+        &link,
+        thread,
+        vec![GalleryItem::Block { at }],
+        0,
+        vec![event],
+    );
+    assert!(bench.page.copies_block(at).is_some());
+    assert!(bench.page.saves_block(at).is_some());
+}

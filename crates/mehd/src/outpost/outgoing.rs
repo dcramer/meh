@@ -1,5 +1,9 @@
 use super::{NO_GATEWAY, Outpost, links::why_not};
-use crate::{formatting::error_string, habitat::Taken, http_stream::file_range_body};
+use crate::{
+    formatting::error_string,
+    habitat::{Taken, sniff_mime},
+    http_stream::file_range_body,
+};
 use axum::body::{Body, Bytes};
 use meh_link::{
     answer::{Failure, FailureKind},
@@ -52,7 +56,7 @@ impl Outgoing {
         let is = file.metadata()?;
         Ok(Self {
             name: name_of(&path.to_string_lossy()),
-            mime: UNKNOWN_KIND.to_owned(),
+            mime: sniff_mime(path).unwrap_or_else(|| UNKNOWN_KIND.to_owned()),
             size: is.len(),
             mark: match taken.is_a_copy() {
                 true => sum_of(path)?,

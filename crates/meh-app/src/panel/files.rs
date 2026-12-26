@@ -1,23 +1,37 @@
 use super::AROUND;
 use crate::{
+    large::Large,
     look::look,
     shell::Shell,
     ui::{self, sentence},
 };
 use gpui_kit::*;
 use meh_client::{
+    blocks,
     files::{
         self, Linked,
         in_view::{ToBring, the_one_that_saves, to_bring},
     },
+    frames,
+    said::BlockRef,
     tabs::Key,
 };
+use meh_proto::{cards::Kind, ui::View};
 use std::{collections::BTreeMap, sync::Arc};
 
 const MOST_AT_ONCE: usize = 8;
 
 type Picture = Result<Arc<Image>, String>;
 pub(super) type InView = BTreeMap<String, Picture>;
+
+pub(super) enum SaveAction {
+    File(Linked),
+    Block {
+        key: Key,
+        at: BlockRef,
+        name: String,
+    },
+}
 
 fn cant_show(view: &mut InView, path: String, why: String) {
     if !view.get(&path).is_some_and(Result::is_ok) {
@@ -47,6 +61,27 @@ impl Shell {
     }
 
     pub(super) fn follow_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(View::File { path }) = self.side.view()
+            && let Some((_, mime)) = files::viewed_kind(path)
+            && let (Some(thread), Some(link)) = (self.side.thread, self.link(cx))
+        {
+            let path = path.clone();
+            let same = self
+                .side
+                .file_view
+                .as_ref()
+                .is_some_and(|(shown, large)| shown == &path && !large.is_retryable(cx));
+            if !same {
+                let large =
+                    Large::new_file(path.clone(), mime, 0, (&link, thread), self, window, cx);
+                self.side.file_view = Some((path, large));
+                self.tell_pages_whats_around(cx);
+            }
+            self.side.files.clear();
+            self.side.files_to_come.clear();
+            return;
+        }
+        self.side.file_view = None;
         let ToBring { pictures, others } = self.side.view().map(to_bring).unwrap_or_default();
         self.side.files.retain(|path, _| pictures.contains(path));
         for (path, why) in others {
@@ -83,54 +118,12 @@ impl Shell {
         });
     }
 
-    pub(super) fn fill_picture(
-        &mut self,
-        linked: Linked,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (key, thread) = (Key::Picture(linked.path.clone()), linked.thread);
-        self.bring_picture(linked, window, cx, move |shell, picture, _, _| {
-            if shell.side.thread != Some(thread) {
-                return;
-            }
-            match picture {
-                Ok(picture) => {
-                    if shell.side.tabs.at.as_ref() == Some(&key) {
-                        shell.side.trouble = None;
-                    }
-                    shell.side.pictures.insert(key, picture);
-                }
-                Err(why) if shell.is_missing(&key) => {
-                    shell.side.trouble = Some(sentence(&why));
-                }
-                Err(_) => {}
-            }
-        });
-    }
-
-    fn is_missing(&self, picture: &Key) -> bool {
-        self.side.tabs.at.as_ref() == Some(picture) && !self.side.pictures.contains_key(picture)
-    }
-
-    pub fn show_picture_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let threads = &self.hub.read(cx).index.threads;
-        let is_there = self
-            .side
-            .thread
-            .is_some_and(|its| threads.contains_key(&its));
-        let is_a_picture = matches!(self.side.tabs.at, Some(Key::Picture(_)));
-        if is_there && is_a_picture {
-            self.fill_tab(window, cx);
-        }
-    }
-
-    pub(super) fn render_picture(&self, key: &Key, cx: &App) -> AnyElement {
-        let picture = self.side.pictures.get(key);
-        picture.map_or_else(|| div().into_any_element(), |its| in_the_middle(its, cx))
-    }
-
     pub(super) fn render_file_alone(&self, path: &str, cx: &mut Context<Self>) -> AnyElement {
+        if let Some((shown, large)) = &self.side.file_view
+            && shown == path
+        {
+            return large.render(cx);
+        }
         match self.side.files.get(path) {
             Some(Ok(picture)) => in_the_middle(picture, cx),
             Some(Err(_)) => div()
@@ -152,25 +145,83 @@ impl Shell {
         }
     }
 
-    pub(super) fn file_on_screen(&self, cx: &App) -> Option<Linked> {
+    pub(super) fn save_on_screen(&self, cx: &App) -> Option<SaveAction> {
         let thread = self
             .side
             .thread
             .filter(|_| self.side_trouble(cx).is_none())?;
-        let path = match &self.side.tabs.at {
-            Some(Key::Picture(path)) => path,
-            Some(Key::Tool(_)) => the_one_that_saves(self.side.view()?)?,
-            _ => return None,
-        };
-        let path = path.to_owned();
-        Some(Linked { thread, path })
+        match self.side.tabs.at.as_ref()? {
+            key @ (Key::File(path) | Key::Picture(path)) => {
+                let is_picture = self
+                    .side
+                    .larges
+                    .get(key)
+                    .and_then(|large| large.page.read(cx).only().map(Kind::of))
+                    == Some(Kind::Picture);
+                (!is_picture).then(|| {
+                    SaveAction::File(Linked {
+                        thread,
+                        path: path.clone(),
+                    })
+                })
+            }
+            key @ Key::Block { seq, index } => {
+                let large = self.side.larges.get(key)?;
+                let page = large.page.read(cx);
+                let block = page.only()?;
+                let can_save = !page.went_with_its_thread()
+                    && Kind::of(block) != Kind::Picture
+                    && blocks::saved(block).is_some();
+                can_save.then(|| SaveAction::Block {
+                    key: key.clone(),
+                    at: BlockRef {
+                        seq: *seq,
+                        index: *index,
+                    },
+                    name: frames::file_name(block),
+                })
+            }
+            Key::Tool(_) => {
+                let is_picture_file = self
+                    .side
+                    .file_view
+                    .as_ref()
+                    .and_then(|(_, large)| large.page.read(cx).only().map(Kind::of))
+                    == Some(Kind::Picture);
+                if is_picture_file {
+                    return None;
+                }
+                let path = the_one_that_saves(self.side.view()?)?.to_owned();
+                Some(SaveAction::File(Linked { thread, path }))
+            }
+            Key::Page(_)
+            | Key::Gallery(_)
+            | Key::Screen { .. }
+            | Key::Things
+            | Key::PullRequest(_) => None,
+        }
     }
 
-    pub(super) fn render_save(&self, linked: Linked, cx: &mut Context<Self>) -> AnyElement {
-        let name = format!("Save {}", linked.name());
+    pub(super) fn render_save_action(
+        &self,
+        action: SaveAction,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = match &action {
+            SaveAction::File(linked) => format!("Save {}", linked.name()),
+            SaveAction::Block { name, .. } => format!("Save {name}"),
+        };
         ui::icon_button("save-file", "download", name, &self.holes, cx)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.save_file(linked.clone(), window, cx);
+            .on_click(cx.listener(move |shell, _, window, cx| match &action {
+                SaveAction::File(linked) => shell.save_file(linked.clone(), window, cx),
+                SaveAction::Block { key, at, .. } => {
+                    let asked = shell
+                        .side
+                        .larges
+                        .get(key)
+                        .and_then(|large| large.page.read(cx).saves_block(*at));
+                    shell.gets_block(asked, window, cx, Self::save_block);
+                }
             }))
             .into_any_element()
     }

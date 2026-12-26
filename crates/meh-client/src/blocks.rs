@@ -29,6 +29,13 @@ impl Whole {
             mark: looks.mark.as_deref().and_then(Mark::read),
         }
     }
+
+    pub fn blob_id(&self) -> Option<meh_proto::id::BlobId> {
+        match self.data {
+            Data::Blob { id, .. } => Some(id),
+            _ => None,
+        }
+    }
 }
 
 pub fn copied(block: &Block) -> Whole {
