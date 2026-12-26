@@ -1,6 +1,6 @@
 use super::{
     SandboxInstance,
-    door::{Keys, RoomDoor},
+    egress_proxy::{EgressProxy, ProxyKeys},
     layout::SandboxLayout,
     on_device::Landlord,
     port_forward::PortForwarder,
@@ -46,7 +46,7 @@ pub struct Grounds {
 }
 
 struct Opened {
-    door: RoomDoor,
+    proxy: EgressProxy,
     port: u16,
     relays_to: Option<PathBuf>,
     leads_in: Option<&'static str>,
@@ -95,19 +95,19 @@ impl InRoom {
             return Ok(opened.clone());
         }
         let landlord = &self.grounds.landlord;
-        let lodger = landlord.lodger(self.thread)?;
+        let config = landlord.proxy_config(self.thread)?;
         self.layout.create_dirs().map_err(said)?;
-        let keys = Keys::kept_in(&self.layout.keys_file()).map_err(said)?;
+        let keys = ProxyKeys::load_or_create(&self.layout.keys_file()).map_err(said)?;
         let way = self.grounds.wall.opens(&self.layout).map_err(said)?;
         let binds_it_itself = way.dialled_at.is_none();
-        let forwarder = way.dialled_at.zip(lodger.port).and_then(|(at, port)| {
+        let forwarder = way.dialled_at.zip(config.port).and_then(|(at, port)| {
             let opened = PortForwarder::bind(port, &at);
             log_error("couldn't lead to what a sandbox serves", opened)
         });
         let internet = self.grounds.internet.clone();
-        let door = RoomDoor::open(way.listens, lodger, keys, landlord.clone(), internet);
+        let proxy = EgressProxy::start(way.listens, config, keys, landlord.clone(), internet);
         let its = Arc::new(Opened {
-            door,
+            proxy,
             port: way.port,
             relays_to: way.relays_to,
             leads_in: match &forwarder {
@@ -125,11 +125,11 @@ impl InRoom {
     }
 
     fn own_sign_in(&self, opened: &Opened) -> Result<Option<OwnSignIn>, String> {
-        let at_first = &opened.door.lodger().models;
+        let at_first = &opened.proxy.config().models;
         if !matches!(at_first, GetsToItsModels::Itself { .. }) {
             return Ok(None);
         }
-        let now = self.grounds.landlord.lodger(self.thread)?;
+        let now = self.grounds.landlord.proxy_config(self.thread)?;
         let GetsToItsModels::Itself { file, told_in } = now.models else {
             return Ok(None);
         };
@@ -145,7 +145,7 @@ impl InRoom {
         let own = |path: &Path| path.display().to_string();
         let path = search_path::latest().map_or_else(|| PLAIN_PATH.to_owned(), |(_, path)| path);
         let path = self.rewrite_path(path);
-        let mut all = opened.door.environment(opened.port);
+        let mut all = opened.proxy.environment(opened.port);
         let its = [
             ("PATH", path),
             ("HOME", own(&self.layout.home_dir())),
@@ -190,7 +190,7 @@ impl InRoom {
             work: self.work.clone(),
             reads: self.reads(),
             writes,
-            port: opened.door.lodger().port,
+            port: opened.proxy.config().port,
             environment: self.environment(opened),
         })
     }
@@ -262,7 +262,7 @@ impl InRoom {
         let models = self.gives_models(&spec).map_err(said)?;
         let headers = spec.sign_in.provider.as_ref();
         let headers = headers.map(|its| its.headers.clone()).unwrap_or_default();
-        spec.told = opened.door.tells(models.as_deref(), &headers);
+        spec.told = opened.proxy.model_config(models.as_deref(), &headers);
         let own = self.own_sign_in(&opened)?;
         if let Some((name, own)) = own.as_ref().and_then(|own| Some((own.told_in?, own))) {
             let folder = own.folder.display().to_string();
@@ -280,14 +280,14 @@ impl InRoom {
         }
         let has_a_key = spec.sign_in.api_key.is_some();
         let provider = spec.sign_in.provider.map(|its| ProviderSpec {
-            api: opened.door.models_address().unwrap_or_default(),
-            key: opened.door.placeholder().to_owned(),
-            apis: opened.door.instead_of(&its.apis),
+            api: opened.proxy.models_base_url().unwrap_or_default(),
+            key: opened.proxy.placeholder().to_owned(),
+            apis: opened.proxy.rewrite_provider_apis(&its.apis),
             ..its
         });
         spec.sign_in = SignInSpec {
             home: Some(self.layout.agent_dir()),
-            api_key: has_a_key.then(|| opened.door.placeholder().to_owned()),
+            api_key: has_a_key.then(|| opened.proxy.placeholder().to_owned()),
             plan: spec.sign_in.plan,
             provider,
             cloud: None,

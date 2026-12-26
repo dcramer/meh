@@ -33,7 +33,7 @@ use mehd::{
         SandboxInstance,
         sandbox::{
             Grounds, InRoom, Landlord,
-            door::{Keeper, Lodger, Refused},
+            egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
             layout::SandboxLayout,
             wall::of_this_system,
         },
@@ -308,7 +308,7 @@ struct Owner {
     api: Api,
 }
 
-impl Keeper for Owner {
+impl ProxyHost for Owner {
     fn branch(&self, _: ThreadId) -> Option<String> {
         None
     }
@@ -317,13 +317,13 @@ impl Keeper for Owner {
         Box::pin(async { Ok(REAL.to_owned()) })
     }
 
-    fn refused(&self, _: ThreadId, _: Refused) {}
+    fn on_blocked(&self, _: ThreadId, _: BlockedRequest) {}
 
-    fn pushed(&self, _: ThreadId) {}
+    fn on_git_push(&self, _: ThreadId) {}
 }
 
 impl Landlord for Owner {
-    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
         let its = json!({
             "apis": {(named(self.api)): {"url": AT}},
             "models": {"url": format!("{AT}/models")},
@@ -333,7 +333,7 @@ impl Landlord for Owner {
         let account = Account::at_provider("acme", KeyId::made_at(1), REAL);
         let models =
             Described::default().gets_to_its_models(small_agent(), &account, Some(&provider));
-        Ok(Lodger {
+        Ok(ProxyConfig {
             port: None,
             thread,
             profile: ProfileId::made_at(1),

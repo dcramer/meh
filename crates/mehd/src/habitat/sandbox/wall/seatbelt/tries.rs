@@ -2,7 +2,7 @@ use super::{Seatbelt, Started, block::PORTS, given::place, guard::PUTS_IT_BEHIND
 use crate::{
     habitat::sandbox::{
         layout::SandboxLayout,
-        wall::{Behind, Listens, Wall as _},
+        wall::{Behind, ProxyListener, Wall as _},
     },
     patience::answer_within,
     processes::Environment,
@@ -35,7 +35,7 @@ impl Seatbelt {
         fs::create_dir_all(&work).map_err(say)?;
         fs::write(&hidden, "hidden").map_err(say)?;
         let door = self.opens(&room).map_err(say)?;
-        let Listens::OnAPort(_door) = door.listens else {
+        let ProxyListener::Tcp(_door) = door.listens else {
             return Err("a sandbox on a Mac needs a port as its door".to_owned());
         };
         let outside = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(say)?;

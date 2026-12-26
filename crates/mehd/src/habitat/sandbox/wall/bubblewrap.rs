@@ -2,7 +2,7 @@ use super::{Behind, Raised, Runs, Wall, WayOut};
 use crate::{
     adapter::Reply,
     agent_socket::bind_unix,
-    habitat::sandbox::{door::Listens, layout::SandboxLayout},
+    habitat::sandbox::{egress_proxy::ProxyListener, layout::SandboxLayout},
     host_environment,
     patience::output_within,
     private,
@@ -358,7 +358,7 @@ impl Wall for Bubblewrap {
             private::remove(socket)?;
         }
         Ok(WayOut {
-            listens: Listens::OnASocket(bind_unix(&at)?),
+            listens: ProxyListener::Unix(bind_unix(&at)?),
             port: relay::PORT,
             relays_to: Some(at),
             dialled_at: Some(dialled_at),

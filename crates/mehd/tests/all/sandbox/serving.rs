@@ -6,7 +6,7 @@ use mehd::{
     habitat::SandboxInstance,
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
-        door::{Keeper, Lodger, Refused},
+        egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
         layout::SandboxLayout,
     },
     home::Home,
@@ -17,26 +17,26 @@ use std::{fs, sync::Arc};
 
 struct Serves(u16);
 
-impl Keeper for Serves {
-    fn branch(&self, room: ThreadId) -> Option<String> {
-        Owner.branch(room)
+impl ProxyHost for Serves {
+    fn branch(&self, thread: ThreadId) -> Option<String> {
+        Owner.branch(thread)
     }
 
     fn model_key(&self, profile: ProfileId) -> Reply<'_, String> {
         Owner.model_key(profile)
     }
 
-    fn refused(&self, _: ThreadId, _: Refused) {}
+    fn on_blocked(&self, _: ThreadId, _: BlockedRequest) {}
 
-    fn pushed(&self, _: ThreadId) {}
+    fn on_git_push(&self, _: ThreadId) {}
 }
 
 impl Landlord for Serves {
-    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
         let port = Some(self.0);
-        Ok(Lodger {
+        Ok(ProxyConfig {
             port,
-            ..Owner.lodger(thread)?
+            ..Owner.proxy_config(thread)?
         })
     }
 }

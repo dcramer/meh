@@ -85,18 +85,18 @@ impl GitHub {
 }
 
 struct Inside {
-    opened: Opened,
+    opened: RunningProxy,
     home: Folder,
 }
 
 impl Inside {
     async fn begins() -> Self {
-        let kept = Kept {
+        let host = FakeHost {
             github: Some(GitHub::has_a_repository()),
-            ..Kept::default()
+            ..FakeHost::default()
         };
-        let room = with_a_key(Harness::Codex);
-        let opened = opens(room, Internet::nowhere(), kept).await;
+        let cfg = with_a_key(Harness::Codex);
+        let opened = start_proxy(cfg, Internet::nowhere(), host).await;
         let its = Self {
             opened,
             home: Folder::new(),
@@ -110,7 +110,7 @@ impl Inside {
     }
 
     fn github(&self) -> &GitHub {
-        self.opened.kept.github.as_ref().unwrap()
+        self.opened.host.github.as_ref().unwrap()
     }
 
     fn checkout(&self) -> PathBuf {
@@ -158,7 +158,7 @@ impl Inside {
 #[tokio::test]
 async fn its_own_branch_is_pushed_also_by_force_and_away() {
     let inside = Inside::begins().await;
-    let told = || inside.opened.kept.pushed.lock().unwrap().len();
+    let told = || inside.opened.host.pushed.lock().unwrap().len();
     assert_eq!(told(), 0, "a clone is no push");
     inside.succeeds(&["push", "origin", "meh/own"]).await;
     until(async || told(), |told| *told == 1).await;
@@ -175,7 +175,7 @@ async fn its_own_branch_is_pushed_also_by_force_and_away() {
         .await;
     let left = inside.github().branches();
     assert_eq!(left, ["refs/heads/main", "refs/heads/other"]);
-    assert_eq!(inside.opened.kept.whys(), []);
+    assert_eq!(inside.opened.host.reasons(), []);
     let secret = inside.opened.proof();
     for (path, headers) in inside.github().heard().iter() {
         let sent = crate::git_request::request_headers(headers);
@@ -207,25 +207,25 @@ async fn nothing_else_is_pushed_however_its_hidden() {
     for (args, named) in cases {
         let all = [&["push", "origin"], args].concat();
         inside.fails(&all).await;
-        let last = inside.opened.kept.whys().pop().unwrap();
-        let why = Why::AnotherBranch(named.to_owned());
+        let last = inside.opened.host.reasons().pop().unwrap();
+        let why = BlockReason::AnotherBranch(named.to_owned());
         assert_eq!(last, ("github.com".to_owned(), why), "{args:?}");
-        inside.opened.door.inside.refused.lock().unwrap().clear();
+        inside.opened.proxy.state.blocked.lock().unwrap().clear();
     }
     let after = (inside.github().branches(), inside.github().at("main"));
     assert_eq!(after, before);
-    assert!(inside.opened.kept.pushed.lock().unwrap().is_empty());
+    assert!(inside.opened.host.pushed.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn a_branch_that_was_renamed_is_the_one_to_push() {
     let inside = Inside::begins().await;
-    *inside.opened.kept.branch.lock().unwrap() = Some("meh/fix-it".to_owned());
+    *inside.opened.host.branch.lock().unwrap() = Some("meh/fix-it".to_owned());
     inside.fails(&["push", "origin", "HEAD:meh/own"]).await;
     inside
         .succeeds(&["push", "origin", "HEAD:meh/fix-it"])
         .await;
-    *inside.opened.kept.branch.lock().unwrap() = None;
+    *inside.opened.host.branch.lock().unwrap() = None;
     inside.commits("two").await;
     inside.fails(&["push", "origin", "HEAD:meh/fix-it"]).await;
 }
@@ -241,9 +241,9 @@ async fn another_repository_is_read_without_mehs_access_and_never_pushed_to() {
         "ssh://git@github.com/acme/web",
     ] {
         inside.fails(&["push", from, "HEAD:meh/own"]).await;
-        let last = inside.opened.kept.whys().pop().unwrap().1;
+        let last = inside.opened.host.reasons().pop().unwrap().1;
         assert!(
-            matches!(last, Why::AnotherRepository(_)),
+            matches!(last, BlockReason::AnotherRepository(_)),
             "{from}: {last:?}"
         );
     }

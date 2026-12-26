@@ -1,6 +1,6 @@
+mod egress;
 mod git;
 mod models;
-mod outside;
 
 use super::*;
 use crate::{harness::on_device, open_files::lets_a_mac_open_enough, processes::Environment};
@@ -13,29 +13,29 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const SITE: &str = "files.acme.dev";
 const REAL: &str = "sk-the-real-one";
 
-struct Kept {
+struct FakeHost {
     branch: Mutex<Option<String>>,
     key: Mutex<Result<String, String>>,
     asked_for_a_key: Mutex<Vec<ProfileId>>,
-    refused: Mutex<Vec<(ThreadId, Refused)>>,
+    blocked: Mutex<Vec<(ThreadId, BlockedRequest)>>,
     pushed: Mutex<Vec<ThreadId>>,
     github: Option<git::GitHub>,
 }
 
-impl Default for Kept {
+impl Default for FakeHost {
     fn default() -> Self {
         Self {
             branch: Mutex::new(Some("meh/own".to_owned())),
             key: Mutex::new(Ok(REAL.to_owned())),
             asked_for_a_key: Mutex::default(),
-            refused: Mutex::default(),
+            blocked: Mutex::default(),
             pushed: Mutex::default(),
             github: None,
         }
     }
 }
 
-impl Keeper for Kept {
+impl ProxyHost for FakeHost {
     fn gateway_client(&self) -> Option<GatewayClient> {
         None
     }
@@ -50,12 +50,12 @@ impl Keeper for Kept {
         Box::pin(async move { key })
     }
 
-    fn refused(&self, room: ThreadId, refused: Refused) {
-        self.refused.lock().unwrap().push((room, refused));
+    fn on_blocked(&self, thread: ThreadId, blocked: BlockedRequest) {
+        self.blocked.lock().unwrap().push((thread, blocked));
     }
 
-    fn pushed(&self, room: ThreadId) {
-        self.pushed.lock().unwrap().push(room);
+    fn on_git_push(&self, thread: ThreadId) {
+        self.pushed.lock().unwrap().push(thread);
     }
 
     fn proxy_git(
@@ -67,24 +67,24 @@ impl Keeper for Kept {
     }
 }
 
-impl Kept {
-    fn whys(&self) -> Vec<(String, Why)> {
-        let refused = self.refused.lock().unwrap();
-        let whys = refused
+impl FakeHost {
+    fn reasons(&self) -> Vec<(String, BlockReason)> {
+        let blocked = self.blocked.lock().unwrap();
+        let reasons = blocked
             .iter()
             .map(|(_, it)| (it.host.clone(), it.why.clone()));
-        whys.collect()
+        reasons.collect()
     }
 }
 
-struct Opened {
-    door: RoomDoor,
+struct RunningProxy {
+    proxy: EgressProxy,
     port: u16,
-    kept: Arc<Kept>,
+    host: Arc<FakeHost>,
 }
 
-fn room(of: Harness, account: &Account) -> Lodger {
-    Lodger {
+fn config(of: Harness, account: &Account) -> ProxyConfig {
+    ProxyConfig {
         port: None,
         thread: ThreadId::made_at(1),
         profile: ProfileId::made_at(2),
@@ -93,32 +93,32 @@ fn room(of: Harness, account: &Account) -> Lodger {
     }
 }
 
-fn with_a_key(of: Harness) -> Lodger {
-    room(of, &Account::key(REAL))
+fn with_a_key(of: Harness) -> ProxyConfig {
+    config(of, &Account::key(REAL))
 }
 
-fn with_a_subscription() -> Lodger {
+fn with_a_subscription() -> ProxyConfig {
     let person = Account::Subscription {
         email: None,
         plan: None,
         organization: None,
     };
-    room(Harness::ClaudeCode, &person)
+    config(Harness::ClaudeCode, &person)
 }
 
-async fn opens(lodger: Lodger, internet: Internet, kept: Kept) -> Opened {
+async fn start_proxy(config: ProxyConfig, internet: Internet, host: FakeHost) -> RunningProxy {
     lets_a_mac_open_enough();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let kept = Arc::new(kept);
-    let door = RoomDoor::open(
-        Listens::OnAPort(listener),
-        lodger,
-        Keys::made(),
-        kept.clone(),
+    let host = Arc::new(host);
+    let proxy = EgressProxy::start(
+        ProxyListener::Tcp(listener),
+        config,
+        ProxyKeys::generate(),
+        host.clone(),
         internet,
     );
-    Opened { door, port, kept }
+    RunningProxy { proxy, port, host }
 }
 
 fn trusting() -> reqwest::ClientBuilder {
@@ -131,17 +131,17 @@ fn leads_to(at: SocketAddr) -> Internet {
     Internet::pretend(at, trusting())
 }
 
-impl Opened {
+impl RunningProxy {
     fn environment(&self) -> Environment {
-        self.door.environment(self.port)
+        self.proxy.environment(self.port)
     }
 
     fn proof(&self) -> String {
-        key_for(self.door.inside.secret.as_ref().unwrap())
+        key_for(self.proxy.state.secret.as_ref().unwrap())
     }
 
     fn client(&self) -> reqwest::Client {
-        let proxy = reqwest::Proxy::all(self.door.proxy(self.port)).unwrap();
+        let proxy = reqwest::Proxy::all(self.proxy.proxy_url(self.port)).unwrap();
         trusting().proxy(proxy).build().unwrap()
     }
 

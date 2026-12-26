@@ -11,7 +11,7 @@ mod tries;
 use super::{Behind, Raised, Runs, Wall, WayOut};
 use crate::{
     adapter::Reply,
-    habitat::sandbox::{door::Listens, layout::SandboxLayout},
+    habitat::sandbox::{egress_proxy::ProxyListener, layout::SandboxLayout},
     ports::takes_connections,
     processes::Environment,
 };
@@ -179,7 +179,7 @@ impl Wall for Seatbelt {
         let (kept, listener) = Kept::open(layout)?;
         listener.set_nonblocking(true)?;
         Ok(WayOut {
-            listens: Listens::OnAPort(TcpListener::from_std(listener)?),
+            listens: ProxyListener::Tcp(TcpListener::from_std(listener)?),
             port: kept.door,
             relays_to: None,
             dialled_at: None,

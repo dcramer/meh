@@ -23,7 +23,7 @@ use mehd::{
         LivesIn, NewSandbox, Worktree,
         sandbox::{
             Grounds, Landlord, Lodgers, OnDevice,
-            door::{Keeper, Lodger, Refused},
+            egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
             layout::SandboxLayout,
             wall::of_this_system,
         },
@@ -54,7 +54,7 @@ struct Owner {
     key: Arc<Mutex<String>>,
 }
 
-impl Keeper for Owner {
+impl ProxyHost for Owner {
     fn branch(&self, _: ThreadId) -> Option<String> {
         None
     }
@@ -63,14 +63,14 @@ impl Keeper for Owner {
         Box::pin(async { Ok(self.key.lock().unwrap().clone()) })
     }
 
-    fn refused(&self, _: ThreadId, _: Refused) {}
+    fn on_blocked(&self, _: ThreadId, _: BlockedRequest) {}
 
-    fn pushed(&self, _: ThreadId) {}
+    fn on_git_push(&self, _: ThreadId) {}
 }
 
 impl Landlord for Owner {
-    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
-        Ok(Lodger {
+    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
+        Ok(ProxyConfig {
             port: None,
             thread,
             profile: ProfileId::made_at(1),

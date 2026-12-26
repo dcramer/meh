@@ -27,7 +27,7 @@ struct Company {
 }
 
 impl Company {
-    async fn opens(&self, lodger: Lodger) -> Opened {
+    async fn opens(&self, cfg: ProxyConfig) -> RunningProxy {
         let its = self.clone();
         let answers = async move |mut asked: Asked| {
             let what = format!("{} {}", asked.method(), asked.uri());
@@ -51,7 +51,7 @@ impl Company {
             says.unwrap_or_else(|| "hello".into_response())
         };
         let at = Internet::serves_over_tls(Router::new().fallback(answers)).await;
-        opens(lodger, leads_to(at), Kept::default()).await
+        start_proxy(cfg, leads_to(at), FakeHost::default()).await
     }
 
     fn says(&self, answer: impl IntoResponse) {
@@ -63,18 +63,18 @@ impl Company {
     }
 }
 
-fn on_a_plan() -> Lodger {
+fn on_a_plan() -> ProxyConfig {
     let account = Account::ChatGpt {
         id: "oaiapp_1".to_owned(),
         email: None,
     };
-    room(Harness::Codex, &account)
+    config(Harness::Codex, &account)
 }
 
-impl Opened {
+impl RunningProxy {
     fn asks_codex(&self, path: &str) -> reqwest::RequestBuilder {
         let asks = self.client().post(format!("http://api.openai.com{path}"));
-        asks.bearer_auth(self.door.placeholder())
+        asks.bearer_auth(self.proxy.placeholder())
     }
 
     async fn says_no(&self, asks: reqwest::RequestBuilder) -> (u16, String) {
@@ -98,12 +98,12 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
     ] {
         let company = Company::default();
         let opened = company.opens(room).await;
-        let service = match &opened.door.inside.lodger.models {
+        let service = match &opened.proxy.state.config.models {
             GetsToItsModels::ThroughMeh { service, .. } => service,
             GetsToItsModels::Itself { .. } => panic!("meh handles this one"),
         };
         company.says(([("x-odd", REAL)], format!("your key is {REAL}, right?")));
-        let shown = service.shown_in.value(opened.door.placeholder());
+        let shown = service.shown_in.value(opened.proxy.placeholder());
         let asks = opened
             .client()
             .post(format!("{}{path}", service.over_http()))
@@ -129,17 +129,17 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
         for gone in ["cookie", "proxy-authorization"] {
             assert!(!headers.contains_key(gone), "{gone}");
         }
-        assert!(!format!("{headers:?}").contains(opened.door.placeholder()));
-        let asked = opened.kept.asked_for_a_key.lock().unwrap().clone();
-        assert_eq!(asked, [opened.door.inside.lodger.profile]);
+        assert!(!format!("{headers:?}").contains(opened.proxy.placeholder()));
+        let asked = opened.host.asked_for_a_key.lock().unwrap().clone();
+        assert_eq!(asked, [opened.proxy.state.config.profile]);
     }
 }
 
 #[tokio::test]
 async fn a_service_gets_the_key_in_the_headers_it_names_and_the_placeholder_in_none() {
     let company = Company::default();
-    let mut lodger = with_a_key(Harness::ClaudeCode);
-    let GetsToItsModels::ThroughMeh { service, .. } = &mut lodger.models else {
+    let mut cfg = with_a_key(Harness::ClaudeCode);
+    let GetsToItsModels::ThroughMeh { service, .. } = &mut cfg.models else {
         panic!("meh handles this one");
     };
     service.host = "models.acme.dev".to_owned();
@@ -147,9 +147,12 @@ async fn a_service_gets_the_key_in_the_headers_it_names_and_the_placeholder_in_n
     service.sends = [("authorization", "Bearer ${KEY}"), ("x-acme-key", "${KEY}")]
         .map(|(name, value)| (HeaderName::from_static(name), value.to_owned()))
         .into();
-    let opened = company.opens(lodger).await;
-    let at = &opened.door.tells(None, &Default::default()).environment["ANTHROPIC_BASE_URL"];
-    let own = opened.door.placeholder();
+    let opened = company.opens(cfg).await;
+    let at = &opened
+        .proxy
+        .model_config(None, &Default::default())
+        .environment["ANTHROPIC_BASE_URL"];
+    let own = opened.proxy.placeholder();
     let asks = opened.client().post(format!("{at}/v1/messages"));
     let asks = asks.header("x-api-key", own).header("x-acme-key", "mine");
     let answer = soon(asks.body("{}").send()).await.unwrap();
@@ -170,14 +173,14 @@ async fn a_key_that_was_renewed_is_used_at_once() {
     let company = Company::default();
     let opened = company.opens(on_a_plan()).await;
     for key in ["first", "second"] {
-        *opened.kept.key.lock().unwrap() = Ok(key.to_owned());
+        *opened.host.key.lock().unwrap() = Ok(key.to_owned());
         soon(opened.asks_codex("/v1/responses").send())
             .await
             .unwrap();
         let heard = company.heard();
         assert_eq!(heard[0].1[AUTHORIZATION], format!("Bearer {key}"));
     }
-    *opened.kept.key.lock().unwrap() = Err("Sign in to ChatGPT again".to_owned());
+    *opened.host.key.lock().unwrap() = Err("Sign in to ChatGPT again".to_owned());
     let (status, said) = opened.says_no(opened.asks_codex("/v1/responses")).await;
     assert!(
         status == 502 && said.contains("Sign in to ChatGPT again"),
@@ -192,10 +195,10 @@ async fn anything_but_the_rooms_placeholder_gets_nowhere() {
     let opened = company.opens(with_a_key(Harness::Codex)).await;
     let another = company.opens(with_a_key(Harness::Codex)).await;
     let asks = || opened.client().post("http://api.openai.com/v1/responses");
-    let own = opened.door.placeholder();
+    let own = opened.proxy.placeholder();
     for asks in [
         asks(),
-        asks().bearer_auth(another.door.placeholder()),
+        asks().bearer_auth(another.proxy.placeholder()),
         asks().bearer_auth("sk-somebody-elses"),
         asks().bearer_auth(own).bearer_auth("sk-somebody-elses"),
         asks().header("x-api-key", own),
@@ -203,7 +206,7 @@ async fn anything_but_the_rooms_placeholder_gets_nowhere() {
         assert_eq!(opened.says_no(asks).await.0, 401);
     }
     assert!(company.heard().is_empty());
-    assert!(opened.kept.asked_for_a_key.lock().unwrap().is_empty());
+    assert!(opened.host.asked_for_a_key.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -219,11 +222,11 @@ async fn only_what_is_for_models_gets_there() {
     ] {
         let head = format!(
             "POST http://api.openai.com{path} HTTP/1.1\r\nhost: api.openai.com\r\nauthorization: Bearer {}\r\n\r\n",
-            opened.door.placeholder()
+            opened.proxy.placeholder()
         );
         assert_eq!(opened.status(&head).await, 403, "{path}");
-        let why = Why::NotForModels(format!("POST {path}"));
-        let last = opened.kept.whys().pop();
+        let why = BlockReason::NotForModels(format!("POST {path}"));
+        let last = opened.host.reasons().pop();
         assert_eq!(last, Some(("api.openai.com".to_owned(), why)));
     }
     assert!(company.heard().is_empty());
@@ -259,7 +262,7 @@ async fn a_websocket_goes_both_ways() {
              connection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-key: abc\r\n\r\n"
         )
     };
-    let own = head(opened.door.placeholder());
+    let own = head(opened.proxy.placeholder());
     stream.write_all(own.as_bytes()).await.unwrap();
     let answer = head_of(&mut stream).await;
     assert_eq!(status_in(&answer), 101, "{answer}");
@@ -291,7 +294,7 @@ async fn a_redirect_a_packed_answer_or_a_lost_one_says_nothing_secret() {
     assert_eq!(company.heard().len(), 2);
 
     let gone = leads_to(([127, 0, 0, 1], 9).into());
-    let opened = opens(with_a_key(Harness::Codex), gone, Kept::default()).await;
+    let opened = start_proxy(with_a_key(Harness::Codex), gone, FakeHost::default()).await;
     let (status, said) = opened.says_no(opened.asks_codex("/v1/responses")).await;
     assert!(status == 502 && said.contains("couldn't reach api.openai.com"));
     assert!(!said.contains(REAL), "{said}");
@@ -301,7 +304,7 @@ async fn a_redirect_a_packed_answer_or_a_lost_one_says_nothing_secret() {
 async fn two_lengths_are_never_passed_on_as_two() {
     let company = Company::default();
     let opened = company.opens(with_a_key(Harness::Codex)).await;
-    let own = opened.door.placeholder();
+    let own = opened.proxy.placeholder();
     let head = format!(
         "POST http://api.openai.com/v1/responses HTTP/1.1\r\nhost: api.openai.com\r\nauthorization: Bearer {own}\r\n\
          content-length: 4\r\ntransfer-encoding: chunked\r\n\r\n0\r\n\r\nGET /v1/files HTTP/1.1\r\nhost: api.openai.com\r\n\r\n"
@@ -318,8 +321,8 @@ async fn two_lengths_are_never_passed_on_as_two() {
 async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
     let company = Company::default();
     let claude = company.opens(with_a_key(Harness::ClaudeCode)).await;
-    let told = claude.door.tells(None, &Default::default());
-    let own = claude.door.placeholder();
+    let told = claude.proxy.model_config(None, &Default::default());
+    let own = claude.proxy.placeholder();
     assert_eq!(
         told.environment["ANTHROPIC_BASE_URL"],
         "http://api.anthropic.com"
@@ -328,7 +331,7 @@ async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
     assert_eq!(told.settings, Vec::<String>::new());
 
     let codex = company.opens(with_a_key(Harness::Codex)).await;
-    let told = codex.door.tells(None, &Default::default());
+    let told = codex.proxy.model_config(None, &Default::default());
     assert_eq!(
         told.settings,
         ["-c", "openai_base_url=\"http://api.openai.com/v1\""]
@@ -336,7 +339,7 @@ async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
 
     let plan = company.opens(on_a_plan()).await;
     let models = std::path::Path::new("/room/models.json");
-    let told = plan.door.tells(Some(models), &Default::default());
+    let told = plan.proxy.model_config(Some(models), &Default::default());
     let provider = &told.settings[3];
     assert!(
         provider.contains("base_url=\"http://api.openai.com/v1\""),
@@ -347,11 +350,14 @@ async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
         "{provider}"
     );
     assert_eq!(told.settings[5], "model_catalog_json=\"/room/models.json\"");
-    assert_eq!(told.environment["MEH_MODELS_KEY"], plan.door.placeholder());
+    assert_eq!(told.environment["MEH_MODELS_KEY"], plan.proxy.placeholder());
 
     let own = company.opens(with_a_subscription()).await;
-    assert_eq!(own.door.tells(None, &Default::default()), Told::default());
-    let told = own.door.environment(4000);
-    assert_eq!(told["https_proxy"], own.door.proxy(4000));
+    assert_eq!(
+        own.proxy.model_config(None, &Default::default()),
+        Told::default()
+    );
+    let told = own.proxy.environment(4000);
+    assert_eq!(told["https_proxy"], own.proxy.proxy_url(4000));
     assert_eq!(told["NO_PROXY"], "localhost,127.0.0.1,::1");
 }

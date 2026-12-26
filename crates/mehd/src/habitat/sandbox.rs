@@ -1,7 +1,7 @@
 mod carried;
 mod clone;
 mod commits;
-pub mod door;
+pub mod egress_proxy;
 #[cfg(test)]
 mod fixture;
 mod inside;

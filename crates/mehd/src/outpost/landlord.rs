@@ -7,7 +7,7 @@ use crate::{
         LivesIn,
         sandbox::{
             Landlord,
-            door::{Keeper, Lodger, Refused},
+            egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
         },
     },
     harness::model_service::GetsToItsModels,
@@ -38,13 +38,13 @@ impl Outpost {
         })
     }
 
-    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
         let local = self.0.worker.local(thread).map_err(error_string)?;
         let LivesIn::Sandbox(instance) = local.lives_in else {
             return Err("that thread has no sandbox".to_owned());
         };
         let profile = self.0.worker.summary(thread).map_err(error_string)?.profile;
-        Ok(Lodger {
+        Ok(ProxyConfig {
             thread,
             profile,
             repository: instance.repository,
@@ -106,13 +106,13 @@ impl Outposts {
     }
 }
 
-impl Keeper for Outposts {
+impl ProxyHost for Outposts {
     fn gateway_client(&self) -> Option<GatewayClient> {
         self.outpost.get()?.gateway_client()
     }
 
-    fn branch(&self, room: ThreadId) -> Option<String> {
-        let local = self.outpost.get()?.worker().local(room).ok()?;
+    fn branch(&self, thread: ThreadId) -> Option<String> {
+        let local = self.outpost.get()?.worker().local(thread).ok()?;
         Some(local.worktree.branch)
     }
 
@@ -122,21 +122,21 @@ impl Keeper for Outposts {
         Box::pin(async { key })
     }
 
-    fn refused(&self, room: ThreadId, refused: Refused) {
-        let Refused { host, port, why } = refused;
-        tracing::info!(thread = %room, "server.address" = host, "server.port" = port, %why, "a sandbox was kept in");
+    fn on_blocked(&self, thread: ThreadId, blocked: BlockedRequest) {
+        let BlockedRequest { host, port, why } = blocked;
+        tracing::info!(thread = %thread, "server.address" = host, "server.port" = port, %why, "a sandbox was kept in");
     }
 
-    fn pushed(&self, room: ThreadId) {
+    fn on_git_push(&self, thread: ThreadId) {
         if let Some(outpost) = self.outpost.get() {
-            tokio::spawn(outpost.clone().hears_of_a_push(room));
+            tokio::spawn(outpost.clone().hears_of_a_push(thread));
         }
     }
 }
 
 impl Landlord for Outposts {
-    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
-        self.outpost.get().ok_or(NOT_STARTED)?.lodger(thread)
+    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
+        self.outpost.get().ok_or(NOT_STARTED)?.proxy_config(thread)
     }
 
     fn read_by_extensions(&self) -> Vec<PathBuf> {

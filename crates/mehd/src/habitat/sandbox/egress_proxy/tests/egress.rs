@@ -18,26 +18,31 @@ async fn listens() -> (TcpListener, SocketAddr) {
     (listener, at)
 }
 
-async fn opens_to_a_site() -> Opened {
+async fn start_proxy_to_site() -> RunningProxy {
     let internet = leads_to(a_site().await);
-    opens(with_a_key(Harness::Codex), internet, Kept::default()).await
+    start_proxy(with_a_key(Harness::Codex), internet, FakeHost::default()).await
 }
 
 #[tokio::test]
 async fn any_site_is_reached_also_on_another_port() {
-    let opened = opens_to_a_site().await;
+    let opened = start_proxy_to_site().await;
     for at in [SITE, "files.acme.dev:8443", "github.com", "api.openai.com"] {
         let asks = opened.client().get(format!("https://{at}/a")).send();
         let said = soon(asks).await.unwrap().text().await.unwrap();
         assert_eq!(said, format!("this is {at}"));
     }
-    assert_eq!(opened.kept.whys(), []);
+    assert_eq!(opened.host.reasons(), []);
 }
 
 #[tokio::test]
 async fn whats_said_in_a_tunnel_is_passed_on_as_it_is() {
     let (listener, at) = listens().await;
-    let opened = opens(with_a_key(Harness::Codex), leads_to(at), Kept::default()).await;
+    let opened = start_proxy(
+        with_a_key(Harness::Codex),
+        leads_to(at),
+        FakeHost::default(),
+    )
+    .await;
     let (mut here, status) = opened.asks_to_connect("db.acme.dev:5432").await;
     assert_eq!(status, 200);
     let (mut there, _) = soon(listener.accept()).await.unwrap();
@@ -60,7 +65,12 @@ async fn a_plain_request_is_passed_on_without_whats_for_the_door() {
     };
     let router = Router::new().fallback(echoes);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let opened = opens(with_a_key(Harness::Codex), leads_to(at), Kept::default()).await;
+    let opened = start_proxy(
+        with_a_key(Harness::Codex),
+        leads_to(at),
+        FakeHost::default(),
+    )
+    .await;
     let asks = opened.client().post(format!("http://{SITE}/a?b=c"));
     let answer = soon(asks.body("hello").send()).await.unwrap();
     assert_eq!(
@@ -72,7 +82,12 @@ async fn a_plain_request_is_passed_on_without_whats_for_the_door() {
 #[tokio::test]
 async fn whats_only_for_the_door_stays_there_both_ways() {
     let (listener, at) = listens().await;
-    let opened = opens(with_a_key(Harness::Codex), leads_to(at), Kept::default()).await;
+    let opened = start_proxy(
+        with_a_key(Harness::Codex),
+        leads_to(at),
+        FakeHost::default(),
+    )
+    .await;
     let site = async {
         let (mut there, _) = listener.accept().await.unwrap();
         let heard = head_of(&mut there).await;
@@ -107,7 +122,7 @@ async fn an_address_at_home_is_refused_as_a_name_is() {
         _ => vec!["127.0.0.1"],
     };
     let internet = Internet::led_by(trusting(), looks_up, None);
-    let opened = opens(with_a_key(Harness::Codex), internet, Kept::default()).await;
+    let opened = start_proxy(with_a_key(Harness::Codex), internet, FakeHost::default()).await;
     for to in ["127.0.0.1", "2130706433", "0x7f.1", "localhost", "nas"] {
         for port in [22, 80, 443, 7433] {
             let status = opened.asks_to_connect(&format!("{to}:{port}")).await.1;
@@ -116,13 +131,17 @@ async fn an_address_at_home_is_refused_as_a_name_is() {
         let plain = format!("GET http://{to}:7433/ HTTP/1.1\r\nhost: {to}:7433\r\n\r\n");
         assert_eq!(opened.status(&plain).await, 403, "{to}");
     }
-    let whys = opened.kept.whys();
-    assert!(whys.iter().all(|(_, why)| *why == Why::NotPublic));
+    let reasons = opened.host.reasons();
+    assert!(
+        reasons
+            .iter()
+            .all(|(_, why)| *why == BlockReason::NotPublic)
+    );
 }
 
 #[tokio::test]
 async fn requests_that_can_be_read_in_two_ways_are_refused() {
-    let opened = opens_to_a_site().await;
+    let opened = start_proxy_to_site().await;
     for odd in [
         "CONNECT files.acme.dev:443 HTTP/1.1\r\nhost: evil.dev:443\r\n\r\n",
         "CONNECT files.acme.dev:443 HTTP/1.1\r\nhost: files.acme.dev:8443\r\n\r\n",
@@ -142,7 +161,7 @@ async fn requests_that_can_be_read_in_two_ways_are_refused() {
     ] {
         assert_eq!(opened.status(odd).await, 400, "{odd}");
     }
-    assert_eq!(opened.kept.whys(), []);
+    assert_eq!(opened.host.reasons(), []);
 }
 
 #[tokio::test]
@@ -164,11 +183,15 @@ async fn a_name_that_leads_home_is_refused() {
         "2002:7f00:1::",
     ] {
         let internet = Internet::led_by(trusting(), move |_| vec![home], None);
-        let opened = opens(with_a_key(Harness::Codex), internet, Kept::default()).await;
+        let opened = start_proxy(with_a_key(Harness::Codex), internet, FakeHost::default()).await;
         let to = format!("{SITE}:443");
         assert_eq!(opened.asks_to_connect(&to).await.1, 403, "{home}");
-        let whys = opened.kept.whys();
-        assert_eq!(whys, [(SITE.to_owned(), Why::NotPublic)], "{home}");
+        let reasons = opened.host.reasons();
+        assert_eq!(
+            reasons,
+            [(SITE.to_owned(), BlockReason::NotPublic)],
+            "{home}"
+        );
     }
 }
 
@@ -182,7 +205,7 @@ async fn a_name_that_changes_is_looked_up_once_and_that_address_is_used() {
         _ => vec!["10.0.0.5"],
     };
     let internet = Internet::led_by(trusting(), changes, Some(at));
-    let opened = opens(with_a_key(Harness::Codex), internet, Kept::default()).await;
+    let opened = start_proxy(with_a_key(Harness::Codex), internet, FakeHost::default()).await;
     let asks = opened.client().get(format!("https://{SITE}/")).send();
     assert!(soon(asks).await.unwrap().status().is_success());
     assert_eq!(looked.load(SeqCst), 1);
@@ -192,7 +215,7 @@ async fn a_name_that_changes_is_looked_up_once_and_that_address_is_used() {
 
 #[tokio::test]
 async fn only_the_rooms_own_secret_opens_it() {
-    let (one, other) = (opens_to_a_site().await, opens_to_a_site().await);
+    let (one, other) = (start_proxy_to_site().await, start_proxy_to_site().await);
     let to = format!("{SITE}:443");
     for proof in [
         None,
@@ -214,17 +237,17 @@ async fn only_the_rooms_own_secret_opens_it() {
 async fn a_socket_says_whose_it_is_so_it_needs_no_secret() {
     let folder = Folder::new();
     let at = folder.join("door");
-    let listens = Listens::OnASocket(UnixListener::bind(&at).unwrap());
+    let listener = ProxyListener::Unix(UnixListener::bind(&at).unwrap());
     let internet = leads_to(a_site().await);
-    let room = with_a_key(Harness::Codex);
-    let door = RoomDoor::open(
-        listens,
-        room,
-        Keys::made(),
-        Arc::new(Kept::default()),
+    let cfg = with_a_key(Harness::Codex);
+    let proxy = EgressProxy::start(
+        listener,
+        cfg,
+        ProxyKeys::generate(),
+        Arc::new(FakeHost::default()),
         internet,
     );
-    assert_eq!(door.proxy(4000), "http://127.0.0.1:4000");
+    assert_eq!(proxy.proxy_url(4000), "http://127.0.0.1:4000");
     let mut stream = tokio::net::UnixStream::connect(&at).await.unwrap();
     let asks = format!("CONNECT {SITE}:443 HTTP/1.1\r\n\r\n");
     stream.write_all(asks.as_bytes()).await.unwrap();
@@ -233,10 +256,10 @@ async fn a_socket_says_whose_it_is_so_it_needs_no_secret() {
 
 #[tokio::test]
 async fn there_is_an_end_to_how_many_are_open_and_to_a_quiet_one() {
-    let opened = opens_to_a_site().await;
+    let opened = start_proxy_to_site().await;
     let to = format!("{SITE}:443");
     let mut all = vec![];
-    for _ in 0..MOST_AT_ONCE {
+    for _ in 0..MAX_CONCURRENT_CONNECTIONS {
         let (stream, status) = opened.asks_to_connect(&to).await;
         assert_eq!(status, 200);
         all.push(stream);
@@ -246,7 +269,7 @@ async fn there_is_an_end_to_how_many_are_open_and_to_a_quiet_one() {
         status_in(&head_of(&mut stream).await)
     };
     assert_eq!(answers().await, 503);
-    passes(QUIET_FOR + Duration::from_secs(1)).await;
+    passes(IDLE_TIMEOUT + Duration::from_secs(1)).await;
     let mut rest = vec![];
     let _ = soon(all[0].read_to_end(&mut rest)).await;
     let connects = async || {
@@ -260,8 +283,8 @@ async fn there_is_an_end_to_how_many_are_open_and_to_a_quiet_one() {
 
 #[tokio::test]
 async fn it_ends_with_its_room_and_so_does_what_goes_through() {
-    let Opened { door, port, kept } = opens_to_a_site().await;
-    let opened = Opened { door, port, kept };
+    let RunningProxy { proxy, port, host } = start_proxy_to_site().await;
+    let opened = RunningProxy { proxy, port, host };
     let (mut stream, _) = opened.asks_to_connect(&format!("{SITE}:443")).await;
     drop(opened);
     is_closed(&mut stream).await;
@@ -275,14 +298,14 @@ async fn it_ends_with_its_room_and_so_does_what_goes_through() {
 
 #[tokio::test]
 async fn what_is_refused_cant_fill_the_thread() {
-    let opened = opens_to_a_site().await;
-    let inside = &opened.door.inside;
+    let opened = start_proxy_to_site().await;
+    let state = &opened.proxy.state;
     for at in 0..1000 {
-        inside.refuses(&format!("site-{at}.dev"), 443, Why::NotPublic);
+        state.record_blocked(&format!("site-{at}.dev"), 443, BlockReason::NotPublic);
     }
-    let long = Why::NotForModels(format!("GET /\n\u{1b}[31m{}", "a".repeat(10_000)));
-    assert_eq!(opened.kept.whys().len(), 256);
-    let Why::NotForModels(said) = inside.refuses("a.dev", 443, long).why else {
+    let long = BlockReason::NotForModels(format!("GET /\n\u{1b}[31m{}", "a".repeat(10_000)));
+    assert_eq!(opened.host.reasons().len(), 256);
+    let BlockReason::NotForModels(said) = state.record_blocked("a.dev", 443, long).why else {
         panic!("it's still about models");
     };
     assert!(said.len() == 255 && said.starts_with("GET /[31m"), "{said}");

@@ -21,7 +21,7 @@ use mehd::{
     habitat::SandboxInstance,
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
-        door::{Keeper, Lodger, Refused},
+        egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
         layout::SandboxLayout,
         wall::of_this_system,
     },
@@ -74,7 +74,7 @@ const REAL: &str = "sk-the-real-one";
 
 pub struct Owner;
 
-impl Keeper for Owner {
+impl ProxyHost for Owner {
     fn branch(&self, _: ThreadId) -> Option<String> {
         Some("meh/own".to_owned())
     }
@@ -83,15 +83,15 @@ impl Keeper for Owner {
         Box::pin(async { Ok(REAL.to_owned()) })
     }
 
-    fn refused(&self, _: ThreadId, _: Refused) {}
+    fn on_blocked(&self, _: ThreadId, _: BlockedRequest) {}
 
-    fn pushed(&self, _: ThreadId) {}
+    fn on_git_push(&self, _: ThreadId) {}
 }
 
 impl Landlord for Owner {
-    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
         let account = Account::key(REAL);
-        Ok(Lodger {
+        Ok(ProxyConfig {
             port: None,
             thread,
             profile: ProfileId::made_at(1),
@@ -108,22 +108,22 @@ struct OnAPlan {
     was_updated: Arc<AtomicBool>,
 }
 
-impl Keeper for OnAPlan {
-    fn branch(&self, room: ThreadId) -> Option<String> {
-        Owner.branch(room)
+impl ProxyHost for OnAPlan {
+    fn branch(&self, thread: ThreadId) -> Option<String> {
+        Owner.branch(thread)
     }
 
     fn model_key(&self, _: ProfileId) -> Reply<'_, String> {
         Box::pin(async { Err("it signs in itself".to_owned()) })
     }
 
-    fn refused(&self, _: ThreadId, _: Refused) {}
+    fn on_blocked(&self, _: ThreadId, _: BlockedRequest) {}
 
-    fn pushed(&self, _: ThreadId) {}
+    fn on_git_push(&self, _: ThreadId) {}
 }
 
 impl Landlord for OnAPlan {
-    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
         if self.was_updated.load(Relaxed) {
             return Err("it has no plan for sandboxes any more".to_owned());
         }
@@ -131,33 +131,33 @@ impl Landlord for OnAPlan {
             file: "auth.json".to_owned(),
             told_in: None,
         };
-        Ok(Lodger {
+        Ok(ProxyConfig {
             models,
             profile: self.profile,
-            ..Owner.lodger(thread)?
+            ..Owner.proxy_config(thread)?
         })
     }
 }
 
 struct WithExtensions(Vec<PathBuf>);
 
-impl Keeper for WithExtensions {
-    fn branch(&self, room: ThreadId) -> Option<String> {
-        Owner.branch(room)
+impl ProxyHost for WithExtensions {
+    fn branch(&self, thread: ThreadId) -> Option<String> {
+        Owner.branch(thread)
     }
 
     fn model_key(&self, profile: ProfileId) -> Reply<'_, String> {
         Owner.model_key(profile)
     }
 
-    fn refused(&self, _: ThreadId, _: Refused) {}
+    fn on_blocked(&self, _: ThreadId, _: BlockedRequest) {}
 
-    fn pushed(&self, _: ThreadId) {}
+    fn on_git_push(&self, _: ThreadId) {}
 }
 
 impl Landlord for WithExtensions {
-    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
-        Owner.lodger(thread)
+    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
+        Owner.proxy_config(thread)
     }
 
     fn read_by_extensions(&self) -> Vec<PathBuf> {

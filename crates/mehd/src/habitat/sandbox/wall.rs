@@ -10,7 +10,7 @@ pub use opens::{rusts_own, toolchains};
 #[cfg(target_os = "macos")]
 pub use seatbelt::Seatbelt;
 
-use super::{door::Listens, layout::SandboxLayout};
+use super::{egress_proxy::ProxyListener, layout::SandboxLayout};
 use crate::{adapter::Reply, processes::Environment};
 use meh_link::habitat::WhyNot;
 use std::{ffi::OsString, io, os::fd::OwnedFd, path::PathBuf, sync::Arc};
@@ -30,7 +30,7 @@ pub struct Runs {
 }
 
 pub struct WayOut {
-    pub listens: Listens,
+    pub listens: ProxyListener,
     pub port: u16,
     pub relays_to: Option<PathBuf>,
     pub dialled_at: Option<PathBuf>,

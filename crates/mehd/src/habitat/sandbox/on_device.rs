@@ -1,5 +1,5 @@
 use super::{
-    door::{Keeper, Lodger},
+    egress_proxy::{ProxyConfig, ProxyHost},
     layout::{SandboxLayout, list_sandbox_threads},
     starting::{Grounds, InRoom},
 };
@@ -20,8 +20,8 @@ pub trait Lodgers: Send + Sync {
     fn lives_in(&self, thread: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String>;
 }
 
-pub trait Landlord: Keeper {
-    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String>;
+pub trait Landlord: ProxyHost {
+    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String>;
 
     fn read_by_extensions(&self) -> Vec<PathBuf> {
         vec![]
