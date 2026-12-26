@@ -13,6 +13,8 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
 
     private let drawn = CALayer()
     private let marks = GlassMarks()
+    private let drag = UIPanGestureRecognizer()
+    private let pinch = UIPinchGestureRecognizer()
     private var latest: Still?
     private var isStill = false
     private var pinched = CGPoint.zero
@@ -31,14 +33,14 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
         isAccessibilityElement = true
         accessibilityTraits = .image
         accessibilityIdentifier = "Screen"
-        let drag = UIPanGestureRecognizer(target: self, action: #selector(drags))
+        drag.addTarget(self, action: #selector(drags))
         drag.maximumNumberOfTouches = 1
         drag.allowedScrollTypesMask = .all
+        pinch.addTarget(self, action: #selector(pinches))
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(holds))
         hold.minimumPressDuration = Self.holdsAfter
         let all = [
-            drag, hold, UITapGestureRecognizer(target: self, action: #selector(taps)),
-            UIPinchGestureRecognizer(target: self, action: #selector(pinches)),
+            drag, hold, pinch, UITapGestureRecognizer(target: self, action: #selector(taps)),
         ]
         for gesture in all {
             gesture.delegate = self
@@ -136,7 +138,12 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         if !isOpen { return glass.note != nil && gesture is UITapGestureRecognizer }
         if glass.mode != .interact, gesture is UILongPressGestureRecognizer { return false }
+        if gesture === drag, pinch.state == .began || pinch.state == .changed { return false }
         return still != nil
+    }
+
+    func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        [one, other].contains(drag) && [one, other].contains(pinch)
     }
 
     func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
@@ -182,7 +189,11 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
 
     @objc private func pinches(_ pinch: UIPinchGestureRecognizer) {
         let at = pinch.location(in: self)
-        if pinch.state == .began { pinched = at }
+        if pinch.state == .began {
+            pinched = at
+            drag.isEnabled = false
+            drag.isEnabled = true
+        }
         guard pinch.state == .changed, pinch.numberOfTouches > 1 else { return }
         does("pinches", at: at, ["by": pinch.scale, "dx": at.x - pinched.x, "dy": at.y - pinched.y])
         pinch.scale = 1
