@@ -1,7 +1,7 @@
 use super::{
-    McpProxy, ServerTarget, ToolCall, agents_side, before,
+    McpProxy, ServerTarget, ToolCall, agents_side,
     instructions::{self, Said},
-    is_visible_to, names, structured_output,
+    is_visible_to, legacy_skills, names, structured_output,
 };
 use crate::{
     log_error,
@@ -98,7 +98,7 @@ impl Together {
         let instructions = instructions::together(&said.collect::<Vec<_>>(), &locked_out);
         let mut capabilities = Map::from_iter([("tools".to_owned(), json!({}))]);
         let (mut parts, mut tools) = (vec![], vec![]);
-        let mut taken = before::taken_in(server);
+        let mut taken = legacy_skills::reserved_tool_names(server);
         let mut schemes = BTreeSet::new();
         for (part, (prefix, at, its)) in all.into_iter().enumerate() {
             let can = its.hello["capabilities"].clone();
@@ -321,7 +321,9 @@ impl McpProxy {
         }
         if server == CONNECTORS_BEFORE
             && method == "tools/call"
-            && let Some(said) = self.called_before(outpost, thread, &params).await
+            && let Some(said) = self
+                .handle_legacy_skill_call(outpost, thread, &params)
+                .await
         {
             return said;
         }

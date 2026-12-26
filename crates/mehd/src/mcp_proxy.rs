@@ -48,10 +48,10 @@ use tokio::{
 use tracing::Instrument;
 
 mod agents_side;
-mod before;
 mod checks;
 mod file_arguments;
 mod instructions;
+mod legacy_skills;
 pub mod names;
 mod result_card;
 mod server_connection;
