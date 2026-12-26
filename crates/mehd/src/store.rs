@@ -1,3 +1,4 @@
+mod artifacts;
 pub mod connector_names;
 pub mod inbox;
 mod ledger;
@@ -12,7 +13,6 @@ mod saved;
 mod search;
 pub mod sessions;
 mod smaller;
-mod things;
 pub mod tidying;
 mod trails;
 mod turns;
@@ -186,8 +186,8 @@ pub const STEPS: [Step; 54] = [
     Step::Saves(&["Watched: commit", "Watched: pull_request", "Watched: run"]),
     Step::Saves(&["Archived: by_thread"]),
     Step::Saves(&["Account: provider"]),
-    Step::Sql(things::TABLE),
-    code!(things::list_whats_there),
+    Step::Sql(artifacts::TABLE),
+    Step::Code("things::list_whats_there", artifacts::backfill_artifacts),
     Step::Saves(&["Harness: string"]),
     Step::Sql(LISTS_ALL_IT_JUST_HEARD),
     Step::Sql(ledger::COUNTED),
@@ -1062,7 +1062,7 @@ fn add(
     put(db, output, thread, &event, &files)?;
     search::note(db, thread, &event)?;
     turns::note(db, thread, &event)?;
-    things::note(db, thread, &event)?;
+    artifacts::record_event(db, thread, &event)?;
     if is_counted && matches!(event.kind, EventKind::TurnFinished { .. }) {
         ledger::note(db, thread, summary, under_way, &event, says_when_blocked)?;
     }

@@ -191,7 +191,8 @@ impl Session {
             What::Turn(turn) => answer_now(turn, |its| worker.turn(its.thread, its.at)),
             What::Trail(trail) => answer_now(trail, |its| worker.trail(its.thread)),
             What::Things(things) => answer_now(things, |its| {
-                worker.look_up(|reads| reads.things(its.thread, &its.words, its.before, its.limit))
+                worker
+                    .look_up(|reads| reads.artifacts(its.thread, &its.words, its.before, its.limit))
             }),
             What::SendFile(send) => answer(send, |its| outpost.send_file(its)).await,
             What::Answered(answered) => answer_now(answered, |its| {

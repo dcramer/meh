@@ -8,7 +8,7 @@ use meh_proto::{
 use rusqlite::{Connection, Row, ToSql, Transaction, params};
 use std::collections::BTreeMap;
 
-const LONGEST_ADDRESS: i64 = 4096;
+const MAX_URL_LEN: i64 = 4096;
 
 pub const TABLE: &str = "CREATE TABLE things (
          thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
@@ -27,9 +27,10 @@ pub const TABLE: &str = "CREATE TABLE things (
      CREATE INDEX things_by_url ON things (thread, url) WHERE url IS NOT NULL;
      CREATE INDEX things_by_screen ON things (thread, used_by) WHERE used_by IS NOT NULL;";
 
-const ITS: &str = "SELECT seq, place, at_ms, kind, title, url, used_by, used_id, about FROM things";
+const SELECT_ARTIFACTS: &str =
+    "SELECT seq, place, at_ms, kind, title, url, used_by, used_id, about FROM things";
 
-const NEWEST_SHOWN: &str =
+const SELECT_RECENT_SHOWN: &str =
     "SELECT things.seq, things.place, at_ms, kind, title, url, used_by, used_id, about, threads.id
      FROM threads CROSS JOIN things ON things.thread = threads.id
      WHERE archived_at_ms IS NULL AND (things.seq, things.place) IN (
@@ -38,14 +39,14 @@ const NEWEST_SHOWN: &str =
          AND (url IS NULL OR length(url) <= ?1)
          ORDER BY seq DESC, place DESC LIMIT ?2)";
 
-pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
-    for thing in Thing::all_in(event) {
-        put(db, thread, &thing)?;
+pub fn record_event(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
+    for artifact in Thing::all_in(event) {
+        insert_replacing(db, thread, &artifact)?;
     }
     Ok(())
 }
 
-fn put(db: &Connection, thread: ThreadId, thing: &Thing) -> Result<()> {
+fn insert_replacing(db: &Connection, thread: ThreadId, artifact: &Thing) -> Result<()> {
     let id = thread.to_string();
     let Thing {
         at,
@@ -54,23 +55,25 @@ fn put(db: &Connection, thread: ThreadId, thing: &Thing) -> Result<()> {
         title,
         url,
         used,
-    } = thing;
+    } = artifact;
     let used = used.as_ref();
-    let (by, same) = match (used, url) {
+    let (column, match_value) = match (used, url) {
         (Some(used), _) => ("used_by", Some(&used.by)),
         (None, Some(url)) => ("url", Some(url)),
         (None, None) => ("title", title.as_ref()),
     };
-    let mut alike = db.prepare_cached(&format!("{ITS} WHERE thread = ?1 AND {by} = ?2"))?;
-    let alike = alike.query_map(params![id, same], read)?;
-    let mut goes =
+    let mut existing = db.prepare_cached(&format!(
+        "{SELECT_ARTIFACTS} WHERE thread = ?1 AND {column} = ?2"
+    ))?;
+    let existing = existing.query_map(params![id, match_value], read_row)?;
+    let mut delete_stmt =
         db.prepare_cached("DELETE FROM things WHERE (thread, seq, place) = (?1, ?2, ?3)")?;
-    for before in alike.collect::<rusqlite::Result<Vec<_>>>()? {
-        if thing.replaces(&before) {
-            goes.execute(params![
+    for previous in existing.collect::<rusqlite::Result<Vec<_>>>()? {
+        if artifact.replaces(&previous) {
+            delete_stmt.execute(params![
                 id,
-                before.at.seq.cast_signed(),
-                before.at.index as i64
+                previous.at.seq.cast_signed(),
+                previous.at.index as i64
             ])?;
         }
     }
@@ -94,7 +97,7 @@ fn put(db: &Connection, thread: ThreadId, thing: &Thing) -> Result<()> {
     Ok(())
 }
 
-fn read(row: &Row) -> rusqlite::Result<Thing> {
+fn read_row(row: &Row) -> rusqlite::Result<Thing> {
     let used: Option<String> = row.get(6)?;
     let used = used.map(|by| {
         Ok::<_, rusqlite::Error>(Used {
@@ -117,18 +120,18 @@ fn read(row: &Row) -> rusqlite::Result<Thing> {
     })
 }
 
-pub fn list_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
-    let mut all = tx.prepare(
+pub fn backfill_artifacts(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let mut stmt = tx.prepare(
         "SELECT thread, body FROM events
          WHERE iif(json_valid(body), body ->> '$.kind' IN ('shown', 'screen_used'), 0)
          ORDER BY thread, seq",
     )?;
-    let mut all = all.query([])?;
+    let mut rows = stmt.query([])?;
     let mut unreadable = 0;
-    while let Some(row) = all.next()? {
+    while let Some(row) = rows.next()? {
         let (thread, body): (String, String) = (row.get(0)?, row.get(1)?);
         match (thread.parse(), serde_json::from_str(&body)) {
-            (Ok(thread), Ok(event)) => note(tx, thread, &event)?,
+            (Ok(thread), Ok(event)) => record_event(tx, thread, &event)?,
             _ => unreadable += 1,
         }
     }
@@ -142,35 +145,36 @@ pub fn list_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
 }
 
 impl Reads<'_> {
-    pub fn newest_shown(&self, thread: ThreadId) -> Result<Vec<Thing>> {
-        let its = format!("{NEWEST_SHOWN} AND threads.id = ?3 ORDER BY seq DESC, place DESC");
-        let limits: [&dyn ToSql; 3] = [&LONGEST_ADDRESS, &(NEWEST as i64), &thread.to_string()];
-        let mut query = self.db.prepare_cached(&its)?;
-        let its = query.query_map(&limits[..], read)?;
-        Ok(its.collect::<rusqlite::Result<_>>()?)
+    pub fn recent_shown(&self, thread: ThreadId) -> Result<Vec<Thing>> {
+        let sql =
+            format!("{SELECT_RECENT_SHOWN} AND threads.id = ?3 ORDER BY seq DESC, place DESC");
+        let limits: [&dyn ToSql; 3] = [&MAX_URL_LEN, &(NEWEST as i64), &thread.to_string()];
+        let mut query = self.db.prepare_cached(&sql)?;
+        let rows = query.query_map(&limits[..], read_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn newest_shown_in_each(&self) -> Result<BTreeMap<ThreadId, Vec<Thing>>> {
-        let its = format!("{NEWEST_SHOWN} ORDER BY seq DESC, place DESC");
-        let mut query = self.db.prepare_cached(&its)?;
-        let mut rows = query.query([LONGEST_ADDRESS, NEWEST as i64])?;
-        let mut all = BTreeMap::<_, Vec<_>>::new();
+    pub fn recent_shown_by_thread(&self) -> Result<BTreeMap<ThreadId, Vec<Thing>>> {
+        let sql = format!("{SELECT_RECENT_SHOWN} ORDER BY seq DESC, place DESC");
+        let mut query = self.db.prepare_cached(&sql)?;
+        let mut rows = query.query([MAX_URL_LEN, NEWEST as i64])?;
+        let mut grouped = BTreeMap::<_, Vec<_>>::new();
         while let Some(row) = rows.next()? {
             let thread = row.get::<_, String>(9)?.parse();
             let thread = thread.map_err(|_| StoreError::NoThread)?;
-            all.entry(thread).or_default().push(read(row)?);
+            grouped.entry(thread).or_default().push(read_row(row)?);
         }
-        Ok(all)
+        Ok(grouped)
     }
 
-    pub fn things(
+    pub fn artifacts(
         &self,
         thread: ThreadId,
         words: &str,
         before: Option<At>,
         limit: usize,
     ) -> Result<ThingPage> {
-        let _at_one_moment = self.db.unchecked_transaction()?;
+        let _snapshot = self.db.unchecked_transaction()?;
         if !exists(self.db, thread)? {
             return Err(StoreError::NoThread);
         }
@@ -182,16 +186,16 @@ impl Reads<'_> {
         let (seq, place) =
             before.map_or((i64::MAX, 0), |at| (at.seq.cast_signed(), at.index as i64));
         let mut query = self.db.prepare_cached(&format!(
-            "{ITS} WHERE thread = ?1 AND (seq, place) < (?2, ?3) ORDER BY seq DESC, place DESC"
+            "{SELECT_ARTIFACTS} WHERE thread = ?1 AND (seq, place) < (?2, ?3) ORDER BY seq DESC, place DESC"
         ))?;
-        let its: [&dyn ToSql; 3] = [&id, &seq, &place];
+        let params: [&dyn ToSql; 3] = [&id, &seq, &place];
         let mut items = vec![];
-        for thing in query.query_map(&its[..], read)? {
-            let thing = thing?;
-            if !thing.has(words) {
+        for artifact in query.query_map(&params[..], read_row)? {
+            let artifact = artifact?;
+            if !artifact.has(words) {
                 continue;
             }
-            items.push(thing);
+            items.push(artifact);
             if items.len() > limit {
                 break;
             }
@@ -242,7 +246,7 @@ mod tests {
         let (thread, _) = with_thread(&mut store);
         store.append(thread, 1, pictures(&["a", "b", "c"])).unwrap();
         store.append(thread, 2, pictures(&["d", "e"])).unwrap();
-        let page = |words, before| store.reads().things(thread, words, before, 2).unwrap();
+        let page = |words, before| store.reads().artifacts(thread, words, before, 2).unwrap();
         let first = page("", None);
         let second = page("", first.next);
         let third = page("", second.next);
@@ -256,7 +260,7 @@ mod tests {
             (titles(&found), found.total, found.next),
             (vec!["b"], 5, None)
         );
-        let gone = store.reads().things(ThreadId::made_at(9), "", None, 2);
+        let gone = store.reads().artifacts(ThreadId::made_at(9), "", None, 2);
         assert!(matches!(gone, Err(StoreError::NoThread)));
     }
 
@@ -279,20 +283,20 @@ mod tests {
         store.append(thread, 2, pictures(&["a", "b"])).unwrap();
         let long = page(format!(
             "https://acme.dev/{}",
-            "a".repeat(LONGEST_ADDRESS as usize)
+            "a".repeat(MAX_URL_LEN as usize)
         ));
         store.append(thread, 3, shows(vec![long])).unwrap();
-        let newest = store.reads().newest_shown(thread).unwrap();
+        let newest = store.reads().recent_shown(thread).unwrap();
         let urls: Vec<_> = newest.iter().filter_map(|its| its.url.as_deref()).collect();
         let last = [7, 6, 5, 4, 3].map(|at| format!("https://acme.dev/{at}"));
         assert_eq!(urls, last);
-        let each = store.reads().newest_shown_in_each().unwrap();
+        let each = store.reads().recent_shown_by_thread().unwrap();
         assert_eq!(each, [(thread, newest)].into());
 
         let archived = EventKind::archived(meh_proto::event::Archived::ByHand);
         store.append(thread, 4, archived).unwrap();
-        assert_eq!(store.reads().newest_shown(thread).unwrap(), []);
-        assert!(store.reads().newest_shown_in_each().unwrap().is_empty());
+        assert_eq!(store.reads().recent_shown(thread).unwrap(), []);
+        assert!(store.reads().recent_shown_by_thread().unwrap().is_empty());
     }
 
     #[test]
@@ -302,7 +306,7 @@ mod tests {
         for names in [&["a", "b"][..], &["a"]] {
             store.append(thread, 1, pictures(names)).unwrap();
         }
-        let page = store.reads().things(thread, "", None, 100).unwrap();
+        let page = store.reads().artifacts(thread, "", None, 100).unwrap();
         assert_eq!((titles(&page), page.total), (vec!["a", "b"], 2));
         assert_eq!(
             store.summary(thread).unwrap().unwrap().last_shown,
@@ -317,8 +321,9 @@ mod tests {
         let before = STEPS.iter().position(is_ours).unwrap();
         migrate(&mut db, None, &STEPS[..before]).unwrap();
         let thread = ThreadId::made_at(1);
-        let its = "INSERT INTO threads (id, project, summary, local) VALUES (?1, 'p', '{}', '{}')";
-        db.execute(its, [thread.to_string()]).unwrap();
+        let insert_thread =
+            "INSERT INTO threads (id, project, summary, local) VALUES (?1, 'p', '{}', '{}')";
+        db.execute(insert_thread, [thread.to_string()]).unwrap();
         let shown = |seq, names| Event {
             seq,
             at_ms: 1,
@@ -337,10 +342,10 @@ mod tests {
                 .unwrap();
         }
         migrate(&mut db, None, &STEPS).unwrap();
-        let all = format!("{ITS} ORDER BY seq DESC, place DESC");
-        let mut all = db.prepare(&all).unwrap();
-        let all = all.query_map([], read).unwrap();
-        let at: Vec<_> = all.map(|it| it.unwrap().at.to_string()).collect();
+        let sql = format!("{SELECT_ARTIFACTS} ORDER BY seq DESC, place DESC");
+        let mut stmt = db.prepare(&sql).unwrap();
+        let rows = stmt.query_map([], read_row).unwrap();
+        let at: Vec<_> = rows.map(|it| it.unwrap().at.to_string()).collect();
         assert_eq!(at, ["4.0", "1.1"]);
     }
 }
