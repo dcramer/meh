@@ -1,10 +1,12 @@
 mod choice;
+mod repositories;
 mod rests_on;
 mod setting_up;
 pub mod shown;
 mod state;
 
 pub use choice::{EVERY_DEVICE, Known, RunsOn};
+pub use repositories::{AddFromRepository, AddRepository, RemoveRepository};
 pub(super) use setting_up::could_change;
 pub use setting_up::{SetsUp, has_stopped, set_up_by};
 pub use state::{ExtensionOn, ExtensionState, OnDevice, SettingUp, SetupIs};
@@ -212,7 +214,7 @@ pub struct AddExtension {
 }
 
 endpoint!(AddExtension: POST "/v2/extensions" (), Admin => Option<shown::Another> {
-    const MOST: usize = AS_JSON_AT_MOST * Package::LARGEST + 16 * 1024;
+    const MOST: usize = AS_JSON_AT_MOST * Package::LARGEST_SENT_WHOLE + 16 * 1024;
 });
 
 impl AddExtension {
@@ -401,8 +403,8 @@ pub struct KeepExtension {
 impl Setting for KeepExtension {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
         if !self.package.fits() {
-            let most = Package::LARGEST / 1024;
-            let why = format!("An extension can have {most} KB at most.");
+            let most = Package::LARGEST / 1024 / 1024;
+            let why = format!("An extension can have {most} MB at most.");
             return Err(CantSet::because(why));
         }
         let is_there = state.has_extension(&self.extension);

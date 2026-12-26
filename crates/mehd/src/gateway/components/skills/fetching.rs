@@ -298,7 +298,7 @@ async fn from_its_commit(
         Ok(opened) => opened,
         Err(Unusable::HasNone(_)) => return Err(Unhad::IsAnother(NOT_IN_IT.into())),
         Err(Unusable::AsLongAsItsThis(why)) => return Err(Unhad::IsAnother(why)),
-        Err(Unusable::CantSee(_)) if from_github::head(&github, &at.name).await.is_ok() => {
+        Err(Unusable::CantSee(_)) if github.head(&at.name).await.is_ok() => {
             return Err(Unhad::IsAnother(NOT_IN_IT.into()));
         }
         Err(Unusable::ForNow(trouble) | Unusable::CantSee(trouble)) => {

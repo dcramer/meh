@@ -2,7 +2,7 @@ use super::{
     API, Account, Agent, Api, Commands, Options, Ours, Package, PageSource, Provider, Runs,
     SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_HTML,
     SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service,
-    ours_in,
+    ToFetch, ours_in,
     spelling::{
         Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
         its_provider_says,
@@ -42,6 +42,8 @@ pub struct Kept {
     files: BTreeMap<String, Arc<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<PageSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to_fetch: Option<ToFetch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +51,8 @@ pub struct GitSource {
     pub id: u64,
     pub repository: String,
     pub commit: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +175,7 @@ impl Kept {
             code: None,
             files: BTreeMap::new(),
             view: None,
+            to_fetch: None,
         }
     }
 
@@ -311,6 +316,9 @@ impl Kept {
 
     #[must_use]
     pub fn as_known_to(&self, api: u32) -> Option<Self> {
+        if self.to_fetch.is_some() {
+            return None;
+        }
         let manifest: Arc<str> = self.manifest_for(api)?.into();
         let is_in_the_old_shape = |manifest: &str| {
             let ours = ours_in(manifest);
@@ -343,6 +351,7 @@ impl Kept {
             code: Some(package.code.clone()),
             files: package.files.clone(),
             view: package.view.clone(),
+            to_fetch: package.to_fetch.clone(),
             ..self
         }
     }
@@ -351,6 +360,7 @@ impl Kept {
     pub fn without_program(self) -> Self {
         Self {
             files: BTreeMap::new(),
+            to_fetch: None,
             ..self
         }
     }
@@ -362,6 +372,7 @@ impl Kept {
             files: self.files.clone(),
             view: self.view.clone(),
             release: self.release.clone(),
+            to_fetch: self.to_fetch.clone(),
         })
     }
 }

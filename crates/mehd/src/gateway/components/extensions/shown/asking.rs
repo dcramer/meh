@@ -4,8 +4,8 @@ use meh_link::{
     api::{
         Scope,
         extensions::{
-            AddExtension, ExtensionFrom, Yours,
-            shown::{Adds, Another, Asked, Button, Does, Question},
+            AddExtension, AddFromRepository, ExtensionFrom, Yours,
+            shown::{Adds, Another, Asked, Button, Does, Question, Source},
         },
         threads::LetTrialRun,
         views::KeepTried,
@@ -14,7 +14,7 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{
-    extension::{Kept, Origin, name_of, ours_in},
+    extension::{GitSource, Kept, Origin, name_of, ours_in},
     id::ThreadId,
     words,
 };
@@ -61,6 +61,24 @@ impl Offered {
         is_known.then_some(wants)
     }
 
+    pub(super) fn is_from_meh(&self) -> bool {
+        self.offer.source.is_none()
+    }
+
+    fn adds_it(&self, settings: &State) -> Does {
+        match self.offer.repository() {
+            None => Does::Adds {
+                each: vec![self.adds(settings)],
+            },
+            Some(repository) => Does::AddsFromRepository(AddFromRepository {
+                repository,
+                extension: self.offer.id.clone(),
+                mark: self.offer.mark.clone(),
+                agrees_to: agreed_to(settings, &self.offer.id, &self.offer.mark),
+            }),
+        }
+    }
+
     pub(super) fn wants_more(&self) -> bool {
         !matches!(self.yours, Yours::Older { wants_more: false })
     }
@@ -80,14 +98,19 @@ impl Offered {
 
     fn asked(&self, settings: &State, is_since: bool) -> Option<Asked> {
         let its = (self.offer.id.as_str(), &self.kept);
-        Some(asked(settings, its, &self.wants()?, is_since))
+        let asked = asked(settings, its, &self.wants()?, is_since);
+        let program = self.kept.program.as_ref().filter(|_| !self.is_from_meh());
+        Some(Asked {
+            runs: program.map(|its| its.command.clone()),
+            ..asked
+        })
     }
 }
 
 impl Shown {
     pub(super) fn adds(&self, it: &Offered) -> Option<Button> {
         let (settings, name) = (&self.index.state, &it.listed.name);
-        let replaces = settings.same_name_from_elsewhere(&it.offer.id, Origin::Meh);
+        let replaces = settings.same_name_from_elsewhere(&it.offer.id, it.offer.origin());
         let (title, text, answer) = match replaces.is_empty() {
             true => (
                 format!("Add {name}?"),
@@ -107,12 +130,41 @@ impl Shown {
             button: answer.to_owned(),
             adds_an_agent: it.listed.kind == Kind::Agent,
             extensions: vec![it.asked(settings, false)?],
+            source: it.offer.source.as_ref().map(source_of),
         };
-        let each = vec![it.adds(settings)];
+        let does = it.adds_it(settings);
         Some(Button {
             asks: Some(asks),
-            ..button("Add", format!("Add {name}"), Does::Adds { each })
+            ..button("Add", format!("Add {name}"), does)
         })
+    }
+
+    pub(super) fn update_to(&self, it: &Offered) -> Button {
+        let Some(source) = it.offer.source.as_ref() else {
+            return self.updates_to(&[it]);
+        };
+        let settings = &self.index.state;
+        let had = settings.extensions.get(&it.offer.id);
+        let text = match it.kept.runs_a_program() {
+            true => "It runs a program on your devices, so look at what changed first.",
+            false => "Look at what changed first.",
+        };
+        let asks = it.wants_more().then(|| Question {
+            title: format!("Update {}?", it.listed.name),
+            text: text.to_owned(),
+            button: "Update".to_owned(),
+            extensions: it.asked(settings, true).into_iter().collect(),
+            source: Some(match had.and_then(|had| had.source.as_ref()) {
+                Some(had) => changes_between(had, source),
+                None => source_of(source),
+            }),
+            ..Question::default()
+        });
+        let label = if asks.is_some() { "Review" } else { "Update" };
+        Button {
+            asks,
+            ..button(label, label.to_owned(), it.adds_it(settings))
+        }
     }
 
     pub(super) fn updates_to(&self, all: &[&Offered]) -> Button {
@@ -137,10 +189,10 @@ impl Shown {
         }
     }
 
-    pub(in super::super) fn another(&self, id: &str) -> Option<Another> {
-        let is_it = |it: &&Offered| it.offer.id == id;
+    pub(in super::super) fn another(&self, id: &str, origin: Origin) -> Option<Another> {
+        let is_it = |it: &&Offered| it.offer.id == id && it.offer.origin() == origin;
         let now = match self.updates().find(is_it) {
-            Some(update) => self.updates_to(&[update]),
+            Some(update) => self.update_to(update),
             None => {
                 let mut offered = self.offered.iter();
                 let is_open = |yours| matches!(yours, Yours::Nothing | Yours::Own);
@@ -149,6 +201,39 @@ impl Shown {
         };
         let why = CHANGED.to_owned();
         Some(Another { why, now })
+    }
+}
+
+const GITHUB: &str = "https://github.com";
+const SHORT: usize = 7;
+
+fn in_short(commit: &str) -> &str {
+    commit.get(..SHORT).unwrap_or(commit)
+}
+
+pub(super) fn repository_url(name: &str) -> String {
+    format!("{GITHUB}/{name}")
+}
+
+pub(super) fn source_of(source: &GitSource) -> Source {
+    let GitSource {
+        repository,
+        commit,
+        folder,
+        ..
+    } = source;
+    let url = format!("{}/tree/{commit}/{folder}", repository_url(repository));
+    Source {
+        words: format!("{repository} at {}", in_short(commit)),
+        url: url.trim_end_matches('/').to_owned(),
+    }
+}
+
+fn changes_between(had: &GitSource, now: &GitSource) -> Source {
+    let url = repository_url(&now.repository);
+    Source {
+        url: format!("{url}/compare/{}...{}", had.commit, now.commit),
+        ..source_of(now)
     }
 }
 

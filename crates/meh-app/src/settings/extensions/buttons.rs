@@ -123,7 +123,10 @@ impl Shell {
         {
             return self.ask_to_add(id, asks, adds.clone(), window, cx);
         }
-        let removes = matches!(button.does, Does::Removes { .. });
+        let removes = matches!(
+            button.does,
+            Does::Removes { .. } | Does::RemovesRepository(_)
+        );
         let agree = then(move |shell: &mut Self, window, cx| {
             shell.goes_ahead(button.clone(), window, cx);
         });
@@ -145,6 +148,19 @@ impl Shell {
                     Ok(())
                 });
             }
+            Does::AddsFromRepository(adds) => {
+                let asked = button.asks.into_iter().flat_map(|asks| asks.extensions);
+                let names: Vec<_> = asked.map(|it| it.name).collect();
+                let what = format!("add {}", names.concat());
+                let adds = adds.said_as(what.clone());
+                self.does_then(adds, window, cx, move |shell, ended, window, cx| {
+                    if let Some(Some(another)) = ended.transpose()?.as_deref() {
+                        shell.asks_again(&what, another, window, cx);
+                    }
+                    Ok(())
+                });
+            }
+            Does::RemovesRepository(removes) => self.does(removes, cx),
             Does::LetsRun(lets) => self.tell(lets, cx),
             Does::Removes { extension } => {
                 let extension = extension.to_string();

@@ -1,10 +1,9 @@
-use super::{here, unpack};
+use super::here;
 use crate::{
     harness::Described,
     native_agents::uses_adapter,
     outpost::Outpost,
     runner::{AdapterSpec, SignInSpec},
-    words::say,
 };
 use meh_link::shared::State;
 use meh_proto::{
@@ -42,9 +41,7 @@ impl Outpost {
         let adapter = agent.adapter.as_ref().ok_or_else(none)?;
         let code = self.home().code_of_extensions().join(here::code_of(id));
         let root = code.join(package.mark());
-        let to = root.clone();
-        let unpacking = meh_telemetry::blocking(move || unpack(&package, &to));
-        unpacking.await.map_err(say)?.map_err(say)?;
+        self.unpack_extension(package, &root).await?;
         let within = root.to_string_lossy();
         let command = match &*adapter.command {
             NODE => self.0.catalog.node().await?,

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "every-part",
+  "description": "Each part that a view can have, and all that a thread can do",
+  "homepage": "https://acme.dev",
+  "extensions": {
+    "tools.meh": {
+      "api": 18,
+      "display": {
+        "experimental": true
+      },
+      "scopes": {
+        "read": true,
+        "changes": true,
+        "threads": true,
+        "say": true,
+        "thread_activity": true,
+        "html": true
+      },
+      "panel": {
+        "name": "Every part",
+        "icon": "box",
+        "opens": "file"
+      },
+      "page": {
+        "name": "All threads",
+        "icon": "network",
+        "of": "project"
+      }
+    }
+  }
+}

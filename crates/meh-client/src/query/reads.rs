@@ -40,10 +40,12 @@ use meh_link::{
         threads::{CountExpiring, ListArchived, ListThings},
         tools::GetConnectorTools,
         usage::{GetThreadUsage, GetUsage},
+        work::{Key, Kind},
     },
     shared::Whose,
 };
 use meh_proto::id::ThreadId;
+use serde::Serialize;
 
 const USED_AT_MOST_EVERY_MS: u64 = 3_000;
 
@@ -101,6 +103,19 @@ fn with_those_below(index: &Index, thread: ThreadId) -> Vec<(ThreadId, Option<u6
     all.map(|it| (it, seq(index, it))).collect()
 }
 
+fn repositories(index: &Index) -> impl Serialize {
+    let is_one = |key: &Key| matches!(key.of, Kind::ExtensionRepositories);
+    let work = index.work.iter().filter(|(key, _)| is_one(key));
+    let troubles = work.filter_map(|(key, its)| Some((key.clone(), its.trouble.clone()?)));
+    let sources = index.skill_sources.iter();
+    let skills = sources.map(|its| (its.name.clone(), its.skills.len()));
+    (
+        index.extension_catalogs.clone(),
+        troubles.collect::<Vec<_>>(),
+        skills.collect::<Vec<_>>(),
+    )
+}
+
 known! {
     GetAccounts: |it, index| {
         let device = index.device(it.device);
@@ -130,11 +145,14 @@ known! {
         });
         Version::newest_of(archived.collect::<Vec<_>>())
     }, kept: false;
-    GetExtension: |it, index| Version::newest_of(&index.extension(it.extension.as_str()).mark);
+    GetExtension: |it, index| {
+        let its = &index.extension(it.extension.as_str()).mark;
+        Version::newest_of((its, repositories(index)))
+    };
     GetExtensions: |_it, index| {
         let all = index.state.extension_ids();
         let marks = all.map(|id| index.extension(id).mark.clone());
-        Version::newest_of(marks.collect::<Vec<_>>())
+        Version::newest_of((marks.collect::<Vec<_>>(), repositories(index)))
     };
     GetProjectGuide: |_it, _index| Version::newest();
     GetThreadUsage: |it, index| Version::newest_of(with_those_below(index, it.thread)),

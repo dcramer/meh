@@ -17,7 +17,10 @@ use meh_link::{
         },
         devices::{GetDebugReport, UseCloneFolder},
         exports::{SetExport, TryExport},
-        extensions::{AddExtension, CheckExtension, GetExtension, GetExtensions, SetUpExtension},
+        extensions::{
+            AddExtension, AddFromRepository, AddRepository, CheckExtension, GetExtension,
+            GetExtensions, RemoveRepository, SetUpExtension,
+        },
         members::{MakeCode, TurnAway, TypeCode},
         profiles::{
             AddProfile, EndAgentSignIn, FinishChatGptSignIn, SendAgentSignInCode, SignInToAgent,
@@ -121,8 +124,13 @@ acts! {
         again within FOR_A_DROP;
     AddExtension: |it, index| "add that extension",
         makes old GetExtensions and GetExtension;
+    AddFromRepository: |it, index| "add that extension",
+        makes old GetExtensions and GetExtension;
     AddProfile: |it, index| "add that profile";
     AddProject: |it, index| "add that project";
+    AddRepository: |it, index| format!("add {}", it.repository),
+        same by it.repository,
+        makes old GetExtensions;
     CheckAgent: |it, index| "check for updates",
         same by it.agent;
     CheckExtension: |it, index| format!("check {}", index.state.device_name(it.device)),
@@ -139,6 +147,8 @@ acts! {
     KeepTried: |it, index| "keep that extension",
         same by it;
     MakeCode: |it, index| "make a code";
+    RemoveRepository: |it, index| format!("remove {}", it.repository),
+        makes old GetExtensions and GetExtension;
     SendAgentSignInCode: |it, index| "send that code";
     SetConnectorKey: |it, index| format!("save {}", it.name),
         replaces (it.connector, &it.name);

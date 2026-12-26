@@ -41,6 +41,7 @@ kinds! {
     Changed "changed" Goes,
     Click "click" Goes,
     ConnectorKey "connector_key" Stays,
+    ExtensionCatalog "extension_catalog" Goes,
     FlaggedThrough "flagged_through" Goes,
     FoundAgent "found_agent" Goes,
     Handed "handed" Goes,

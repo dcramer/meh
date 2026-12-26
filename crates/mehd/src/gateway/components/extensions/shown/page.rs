@@ -1,5 +1,7 @@
 use super::{
-    Kind, Listed, Shown, button,
+    Kind, Listed, Shown,
+    asking::source_of,
+    button,
     devices::{Service, once_added, works_somewhere},
     permissions::{Wants, and, line},
 };
@@ -44,7 +46,7 @@ impl Shown {
         let mut buttons: Vec<_> = self
             .updates()
             .filter(|it| it.offer.id == id.as_str())
-            .map(|it| self.updates_to(&[it]))
+            .map(|it| self.update_to(it))
             .collect();
         buttons.push(self.removes(id, &listed.name));
         let its = self.where_it_runs(id);
@@ -56,7 +58,11 @@ impl Shown {
             icon: listed.icon,
             is_experimental: listed.is_experimental,
             about: site.or_else(|| is_told.then(|| listed.about.clone())),
-            trouble: listed.stands.why_idle().map(|says| says.words),
+            trouble: listed
+                .stands
+                .why_idle()
+                .map(|says| says.words)
+                .or_else(|| self.why_it_isnt_updated(id, kept)),
             buttons: buttons
                 .into_iter()
                 .filter_map(|button| self.if_it_may(button))
@@ -70,6 +76,7 @@ impl Shown {
             once_added: once_added(index, id),
             works: works_somewhere(index, id),
             agent,
+            source: kept.source.as_ref().map(source_of),
         })
     }
 

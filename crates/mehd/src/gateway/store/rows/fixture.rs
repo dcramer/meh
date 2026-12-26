@@ -181,6 +181,7 @@ fn settings(db: &Connection, its: &Those) {
         ),
         ("connector", its.connector.to_string(), json!(connector)),
         ("skills", its.named("acme/skills"), json!(skills)),
+        ("extension_repository", its.named("acme/tools"), json!({})),
         ("extension", is_on(its), extension),
         (
             "extension_used_in",
@@ -465,6 +466,11 @@ fn kept(db: &Connection, its: &Those) {
         ),
         (KeptKind::Starting, starting.to_string(), json!(starts)),
         (KeptKind::SkillSource, its.named("acme/skills"), json!({})),
+        (
+            KeptKind::ExtensionCatalog,
+            its.named("acme/tools"),
+            json!({}),
+        ),
         (
             KeptKind::StillOpen,
             connector.to_string(),

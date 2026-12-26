@@ -15,10 +15,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Mutex,
+    time::Duration,
 };
 use tokio::sync::Notify;
 
 const HERE: &str = "extensions-here";
+const FETCHES_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Record {
@@ -54,6 +56,10 @@ const SHIPPED: &str = "meh_";
 pub fn fits_here(ours: &Ours) -> bool {
     let needs = ours.server.platform.as_ref();
     needs.is_none_or(|needs| needs.fits(std::env::consts::OS))
+}
+
+fn has_to_be_checked(package: &Package, ours: &Ours) -> bool {
+    package.to_fetch.is_some() || ours.server.has_to_be_checked()
 }
 
 fn kept(state: &State, id: &str) -> Option<(Package, Ours)> {
@@ -103,7 +109,7 @@ impl Here {
     pub fn in_use(&self, state: &State) -> BTreeMap<String, Package> {
         let on = state.extensions.keys().filter_map(|id| {
             let (newest, ours) = kept(state, id)?;
-            let package = match ours.server.has_to_be_checked() {
+            let package = match has_to_be_checked(&newest, &ours) {
                 true => self.record(state, id)?.package,
                 false => newest,
             };
@@ -201,7 +207,7 @@ impl Outpost {
     fn unchecked(&self, state: &State) -> Vec<Wanted> {
         let wanted = state.extensions.keys().filter_map(|id| {
             let (package, ours) = kept(state, id)?;
-            ours.server.has_to_be_checked().then(|| Wanted {
+            has_to_be_checked(&package, &ours).then(|| Wanted {
                 id: id.clone(),
                 installation: state.installation(id),
                 mark: package.mark(),
@@ -259,7 +265,7 @@ impl Outpost {
     pub async fn check_extension(&self, id: &str, again: bool) {
         let _only_one = self.0.here.one_at_a_time.lock().await;
         let state = self.state();
-        let kept = kept(&state, id).filter(|(_, ours)| ours.server.has_to_be_checked());
+        let kept = kept(&state, id).filter(|(package, ours)| has_to_be_checked(package, ours));
         let Some((package, ours)) = kept else {
             return;
         };
@@ -277,6 +283,10 @@ impl Outpost {
         let checked = match checked {
             Ok(checked) => self.now_works(&wanted, package, checked),
             Err(NotChecked::Failed(why)) => Err(why),
+            Err(NotChecked::NotFetched(why)) => {
+                self.fetches_again_later(wanted);
+                Err(why)
+            }
             Err(NotChecked::Unsure(why)) => {
                 self.checks_once_sure(wanted);
                 Err(why)
@@ -292,6 +302,16 @@ impl Outpost {
         self.is_checked(id, check);
         self.proxy().end_replaced_servers(self);
         self.tell_connectors();
+    }
+
+    fn fetches_again_later(&self, wanted: Wanted) {
+        let outpost = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(FETCHES_AGAIN_AFTER).await;
+            let here = &outpost.0.here;
+            here.checked.lock().unwrap().remove(&wanted);
+            here.changed.notify_one();
+        });
     }
 
     fn checks_once_sure(&self, wanted: Wanted) {

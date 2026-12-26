@@ -14,7 +14,7 @@ use meh_proto::{
     event::EventKind,
     extension::{
         ACTIVITY_TYPES, API, CODE, InFolder, MANIFEST, Package, PageSource, Reported, SCHEMA,
-        Server, TEST, TYPES, Tried, is_name, own_id, shortened,
+        Server, TEST, TYPES, Tried, is_name, own_id, shortened, too_big,
     },
     folder::Look,
     id::{DeviceId, ThreadId},
@@ -27,13 +27,14 @@ use std::{
     io::Write as _,
     path::Path,
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Notify;
 
 const LONGEST: usize = 6000;
 const LONGEST_REPORT: usize = 40_000;
 const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(1);
+const RESTS_FOR_EACH_LOOK: u32 = 20;
 pub const AGREED: &str = "tried";
 const STARTER: &str = include_str!("../../../meh-extensions/starter/tools.meh/main.ts");
 const ITS_TESTS: &str = include_str!("../../../meh-extensions/starter/test/main.ts");
@@ -68,7 +69,7 @@ const HOW: &str = r##"- `tools.meh/meh.d.ts` has everything it can use: read it 
 - Only two views can use the account. A page of all they have there is `extension<Account>({ page: { render({ account, get }, at) {…} } })`, with `"page": {"of": "account"}`. What they set up there is `settings`, with `"settings": {"writes": true}` so that a click can change something with `its.post`. meh keeps no choice from either. When the service refuses, `get(url)` throws an `Error` with its `status`. Both have to say something while `account.signed_in` is false: meh has the button for that, in Settings > Extensions.
 - `test/main.ts` has its tests, and in `samples` what each part is drawn with here: mock threads, projects, accounts and what a service answers. Write a test for each thing somebody can click, pick or look for. Tests see only their mocks, and aren't kept with it. In `responses`, an address answers every method, and `"POST https://…"` wins over it for that one. Each `render` returns what it drew: its `requests` has what the last drawing read, and what was sent is in `effects.posted`.
 - With Node, `npx -y -p typescript tsc -p <its folder>` finds mistakes in code that no test runs. Use it before you're done.
-- `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{"mcpServers": {"coverage": {"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]}}}`. Name each of its files like that, and give npx packages an exact version. One at an address is `{"type": "http", "url": "https://…"}`, and works once it's kept.
+- `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{"mcpServers": {"coverage": {"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]}}}`. Name the file it starts like that: the rest of the folder comes along, except `test` and names with a dot first. Give npx packages an exact version. One at an address is `{"type": "http", "url": "https://…"}`, and works once it's kept.
 - Once kept it's in every thread, also of other projects, and a page is for every project. Leave out text that repeats a name, or says what the panel is for or that things will show up in it.
 - Call extension_try again after each change. It says what each part drew, which tests fail, and what goes wrong in odd situations, such as a chat without changes or a service that refuses. Reading a file or listing a folder that isn't there throws. They'd see those words, so catch it and say what's missing with ui.nothing.
 - https://meh.tools/docs/extensions/building/ has more about each part, if you can open it.
@@ -88,8 +89,7 @@ struct Agreed {
 impl Agreed {
     fn to(package: Package) -> Result<Self, String> {
         if !package.fits() {
-            let most = Package::LARGEST / 1024;
-            return Err(format!("it can be {most} KB at most"));
+            return Err(too_big());
         }
         let serving = ServerConfig::from_extension(&own_id(&package.name()?), &package)?;
         let serving = serving.ok_or("it has no program to run")?;
@@ -189,6 +189,10 @@ impl Outpost {
         let tree = habitat.opened().map_err(say)?;
         let kept = self.state().extensions.remove(&own_id(name));
         let kept = kept.and_then(|kept| kept.package());
+        let kept = match kept {
+            Some(kept) => Some(self.whole_extension(kept).await?),
+            None => None,
+        };
         let shape = match kept.as_ref().is_some_and(Package::is_in_the_old_shape) {
             true => HAS_THE_OLD_SHAPE,
             false => "",
@@ -380,11 +384,13 @@ impl Outpost {
             if threads.is_empty() {
                 self.0.trials.has_begun.notified().await;
             }
+            let began = Instant::now();
             for thread in threads {
                 let looked = self.look_at_what_is_tried(thread).await;
                 log_error("couldn't look at what's being tried", looked);
             }
-            tokio::time::sleep(LOOKS_AGAIN_AFTER).await;
+            let rests = began.elapsed() * RESTS_FOR_EACH_LOOK;
+            tokio::time::sleep(rests.max(LOOKS_AGAIN_AFTER)).await;
         }
     }
 

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "screens",
+  "description": "What a program has open",
+  "extensions": {
+    "tools.meh": {
+      "api": 18,
+      "server": {
+        "platform": "mac",
+        "check": true,
+        "requires": [
+          {
+            "program": "blender",
+            "app": "Blender",
+            "name": "Blender",
+            "version": "5.2",
+            "from": "https://www.blender.org/download/"
+          }
+        ],
+        "screens": {
+          "name": "Drawing",
+          "icon": "box"
+        }
+      }
+    }
+  }
+}

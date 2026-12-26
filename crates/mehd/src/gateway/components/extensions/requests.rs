@@ -3,7 +3,9 @@ use super::{
     keeping::{CHANGED, add, refused},
     mark_of_the_one_kept,
     offers::{self, recommended},
+    repositories,
     shown::{Agreed, Shown},
+    store,
 };
 use crate::gateway::{
     Gateway, Keep, Result,
@@ -20,10 +22,10 @@ use meh_link::{
     api::{
         endpoint::File,
         extensions::{
-            AccountAnswer, AccountUser, AddExtension, CheckExtension, ExtensionFrom,
-            GetAccountUser, GetDrawing, GetExtension, GetExtensionPackage, GetExtensions,
-            GetOfferedExtensions, OfferedExtensions, PinPage, ReadAccount, TurnOption,
-            WriteToAccount, Written,
+            AccountAnswer, AccountUser, AddExtension, AddFromRepository, AddRepository,
+            CheckExtension, ExtensionFrom, GetAccountUser, GetDrawing, GetExtension,
+            GetExtensionPackage, GetExtensions, GetOfferedExtensions, OfferedExtensions, PinPage,
+            ReadAccount, RemoveRepository, TurnOption, WriteToAccount, Written,
             shown::{Another, Extensions, Page},
         },
         for_worker,
@@ -32,7 +34,7 @@ use meh_link::{
     release::Version,
     shared::setting::CantSet,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{extension::Origin, id::DeviceId};
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -40,6 +42,9 @@ pub fn routes() -> Routes {
         .on(get_extension)
         .on(get_offers)
         .on(add_extension)
+        .on(set::<AddRepository>)
+        .on(remove_repository)
+        .on(add_from_repository)
         .on(set::<PinPage>)
         .on(set::<TurnOption>)
         .file(get_package)
@@ -134,7 +139,38 @@ pub async fn add_extension(
         if agreed == Agreed::Yes {
             return Ok(None);
         }
-        let another = Shown::of_one(&core.view(), &caller, &extension).another(&extension);
+        let another =
+            Shown::of_one(&core.view(), &caller, &extension).another(&extension, Origin::Meh);
+        another.map(Some).ok_or_else(|| refused(CHANGED))
+    })
+}
+
+pub async fn remove_repository(
+    gateway: Gateway,
+    caller: Caller,
+    asked: RemoveRepository,
+) -> Result<()> {
+    gateway.with(|core| {
+        core.act(&caller, Keep::ForSure, |step| {
+            repositories::remove(step, &asked)
+        })
+    })
+}
+
+pub async fn add_from_repository(
+    gateway: Gateway,
+    caller: Caller,
+    asked: AddFromRepository,
+) -> Result<Option<Another>> {
+    gateway.with(|core| {
+        let agreed = core.act(&caller, Keep::ForSure, |step| {
+            repositories::add(step, &asked)
+        })?;
+        if agreed == Agreed::Yes {
+            return Ok(None);
+        }
+        let shown = Shown::of_one(&core.view(), &caller, &asked.extension);
+        let another = shown.another(&asked.extension, Origin::Repository(asked.repository));
         another.map(Some).ok_or_else(|| refused(CHANGED))
     })
 }
@@ -144,15 +180,31 @@ pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage
         let view = core.view();
         let packages = &view.mine::<State>().packages;
         let older = || {
-            let mut older = packages.values().flat_map(as_older_ones_know_it);
+            let packages = packages.values().map(|loaded| &loaded.package);
+            let mut older = packages.flat_map(as_older_ones_know_it);
             older.find(|package| asked.mark == package.mark())
         };
-        let package = packages.get(&asked.mark).cloned().or_else(older);
+        let whole = view.read(|db| store::package(db, &asked.mark))?;
+        let package = whole.or_else(older);
         let package = package.ok_or(CantSet::Gone("extension"))?;
         Ok(File {
             mime: "application/json".to_owned(),
             bytes: Bytes(json(&package).into_bytes()),
         })
+    })
+}
+
+pub async fn files_for_device(gateway: Gateway, _: Caller, mark: String) -> Result<Vec<u8>> {
+    gateway.with(|core| {
+        let view = core.view();
+        let mut kept = view.index().state.extensions.values();
+        let is_kept = kept.any(|kept| kept.mark == mark);
+        let package = match is_kept {
+            true => view.read(|db| store::package(db, &mark))?,
+            false => None,
+        };
+        let package = package.ok_or(CantSet::Gone("extension"))?;
+        Ok(json(&package).into_bytes())
     })
 }
 

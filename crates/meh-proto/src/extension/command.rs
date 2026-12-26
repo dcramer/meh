@@ -20,6 +20,10 @@ const LONGEST: usize = 500;
 const LONGEST_FILE: usize = 100;
 const MEHS_OWN: &str = "MEH_";
 const PAST_THE_DOOR: &str = "no_proxy";
+const RESERVED: [&str; 18] = [
+    "bash", "dash", "env", "fish", "git", "ksh", "meh", "node", "npm", "npx", "pwsh", "python",
+    "python3", "scp", "sh", "ssh", "sudo", "zsh",
+];
 
 pub type Commands = BTreeMap<String, Command>;
 
@@ -374,6 +378,16 @@ fn is_all_filled_in(text: &str) -> Result<(), String> {
             "commands: meh fills in only {DOOR}, {SOCKET}, {KEY} and {FILES}"
         )),
         false => Ok(()),
+    }
+}
+
+pub(super) fn arent_reserved(commands: &Commands) -> Result<(), String> {
+    match commands
+        .keys()
+        .find(|name| RESERVED.contains(&name.as_str()))
+    {
+        Some(name) => Err(format!("commands: {name} is a name that agents rely on")),
+        None => Ok(()),
     }
 }
 

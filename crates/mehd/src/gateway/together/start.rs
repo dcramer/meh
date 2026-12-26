@@ -98,6 +98,7 @@ pub fn show(view: &mut View) {
     follow::sign_ins(view);
     connectors::show(view);
     exports::follow(view);
+    extensions::show(view);
     extensions::follow(view);
     github::show(view);
     notifications::show(view, now_ms());

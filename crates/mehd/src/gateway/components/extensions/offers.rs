@@ -1,11 +1,11 @@
-use super::{State, known_to, shipped::comes_with_meh, shown::Wants};
+use super::{Loaded, State, known_to, shipped::comes_with_meh, shown::Wants};
 use meh_link::{
     api::extensions::{InPieces, OfferedExtension, Yours},
     release::Version,
     shared,
 };
 use meh_proto::extension::{
-    Kept, ONE_SHAPE, Origin, Package, as_written, is_experimental, ours_in, own_id,
+    GitSource, Kept, ONE_SHAPE, Origin, Package, as_written, is_experimental, ours_in, own_id,
 };
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -22,6 +22,8 @@ pub(super) struct Offer {
     pub(super) id: String,
     pub(super) mark: String,
     pub(super) package: Package,
+    pub(super) kept: Kept,
+    pub(super) source: Option<GitSource>,
 }
 
 impl Offer {
@@ -37,8 +39,33 @@ impl Offer {
         Self {
             id,
             mark: package.mark(),
+            kept: Kept::without_files(&package),
             package,
+            source: None,
         }
+    }
+
+    pub(super) fn from_repository(
+        name: &str,
+        mark: &str,
+        loaded: &Loaded,
+        source: GitSource,
+    ) -> Self {
+        Self {
+            id: own_id(name),
+            mark: mark.to_owned(),
+            package: loaded.package.clone(),
+            kept: loaded.kept.clone(),
+            source: Some(source),
+        }
+    }
+
+    pub(super) fn repository(&self) -> Option<u64> {
+        self.source.as_ref().map(|its| its.id)
+    }
+
+    pub(super) fn origin(&self) -> Origin {
+        self.repository().map_or(Origin::Meh, Origin::Repository)
     }
 
     pub(super) fn shown(&self, yours: Yours, knows: u32) -> OfferedExtension {
@@ -100,7 +127,8 @@ pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own:
         Some(from) if own <= from => Yours::Current,
         Some(_) => {
             let had = state.packages.get(&kept.mark);
-            let wants_nothing_more = had.is_some_and(|had| is_within(&offer.package, had));
+            let is_within = |had: &Loaded| Wants::allows(&offer.id, &had.kept, &offer.kept);
+            let wants_nothing_more = had.is_some_and(is_within);
             Yours::Older {
                 wants_more: !wants_nothing_more,
             }
@@ -120,10 +148,13 @@ pub(super) fn now(state: &State, settings: &shared::State, own: Version) -> Vec<
     });
     let mut all: Vec<_> = offered.collect();
     let kept = settings.extensions.iter().filter_map(|(id, kept)| {
+        let loaded = state.packages.get(&kept.mark)?;
         Some(Offer {
             id: id.clone(),
             mark: kept.mark.clone(),
-            package: state.packages.get(&kept.mark)?.clone(),
+            package: loaded.package.clone(),
+            kept: loaded.kept.clone(),
+            source: kept.source.clone(),
         })
     });
     let removed = kept.filter(|offer| is_removed(&offer.id));
@@ -133,20 +164,6 @@ pub(super) fn now(state: &State, settings: &shared::State, own: Version) -> Vec<
         }
     }
     all
-}
-
-pub(super) fn is_within(offered: &Package, had: &Package) -> bool {
-    let has_no_other_server = match (offered.server(), had.server()) {
-        (Ok(None), _) => true,
-        (Ok(new), Ok(had)) => new == had,
-        _ => false,
-    };
-    let wants = |package: &Package| Wants::of(&package.name().ok()?, &Kept::without_files(package));
-    let asks_no_more = match (wants(offered), wants(had)) {
-        (Some(new), Some(had)) => new.is_within(&had),
-        _ => false,
-    };
-    has_no_other_server && asks_no_more
 }
 
 #[cfg(test)]

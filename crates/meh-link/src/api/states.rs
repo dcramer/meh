@@ -72,6 +72,7 @@ fn could_change_any(news: &News) -> bool {
         | News::Todos { .. }
         | News::Pr { .. }
         | News::SkillSources { .. }
+        | News::ExtensionCatalogs { .. }
         | News::Work { .. }
         | News::Waiting { .. }
         | News::Alert { .. }

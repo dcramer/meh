@@ -123,7 +123,7 @@ A panel runs right away, but a program runs as your OS user, so it waits until y
 After that, only this thread's agent gets its tools, starting from your next message. `extension_try` tells the agent whether you
 approved it.
 
-Editing `main.ts` or `plugin.json` leaves the running program alone. Editing `mcp.json` or any file it names stops the program and
+Editing `main.ts` or `plugin.json` leaves the running program alone. Editing `mcp.json` or any file its program brings stops the program and
 asks for your approval again. Pressing **Stop** or archiving the thread also stops it, and trying it again asks again. Once you press
 **Keep it**, every thread gets the tools from the kept copy.
 
@@ -425,7 +425,7 @@ This example shows how far a thread's subthreads are:
   "description": "How far the threads that this one started are",
   "extensions": {
     "tools.meh": {
-      "api": 17,
+      "api": 18,
       "scopes": { "html": true, "threads": true, "thread_activity": true, "say": true },
       "panel": { "name": "Progress", "icon": "list-checks" }
     }
@@ -569,7 +569,7 @@ An `mcp.json` beside `plugin.json` brings one MCP server. Agents have its tools 
 | **The server's name** | What agents see before each tool |
 | `type` | `"stdio"` for a program, `"http"` for [an address](#a-server-at-an-address) |
 | `command`, `args` | 200 characters at most, together. `npx`, `bunx`, `pnpx` and `uvx` need an exact version. `node`, `npm` and `npx` are always there, because meh brings its own |
-| **Its own files** | Name each in the command, as `${PLUGIN_ROOT}/server.mjs`. Only those come along |
+| **Its own files** | Name the one it starts in the command, as `${PLUGIN_ROOT}/server.mjs`. The rest of the folder comes along: text files, without `test`, `skills`, `node_modules` and names that start with a dot. Before `"api": 18`, only files named in the command do |
 
 :::caution[A program isn't held back]
 `main.ts` is, but a program runs as the person who installs it, and can do anything they can. They see that and the exact command before they agree.
@@ -813,8 +813,8 @@ To draw any other kind of file, or one of these in your own way, bring your own 
 `tools/list`), and meh runs the page in a sandboxed frame. The page can only reach the hosts that its resource lists in
 `_meta.ui.csp`, and nothing in meh or on the local network.
 
-Here is a complete server with one tool and the page it shows. The command in `mcp.json` names both files, because only the files it
-names are installed with the extension:
+Here is a complete server with one tool and the page it shows. The command in `mcp.json` starts `server.mjs`, and tells it where the
+page is:
 
 ```json
 "board": { "command": "node", "args": ["${PLUGIN_ROOT}/server.mjs", "${PLUGIN_ROOT}/view.html"] }
@@ -1132,7 +1132,7 @@ The rest is under `extensions`, in `tools.meh`. Each part of the extension is on
 
 ```json
 "tools.meh": {
-  "api": 17, "name": "Acme", "icon": "box",
+  "api": 18, "name": "Acme", "icon": "box",
   "display": { "experimental": true },
   "scopes": { "changes": true },
   "panel": { "name": "Checks", "opens": "change" },
@@ -1149,7 +1149,7 @@ It needs at least a `panel`, a `page`, `settings`, `server.screens` or a server 
 
 | | |
 | --- | --- |
-| `api` | `17`. A meh that's older than the number says so, and doesn't load it |
+| `api` | `18`. A meh that's older than the number says so, and doesn't load it |
 | `name`, `icon` | What it's called in Settings, with an icon from [Lucide](https://lucide.dev/icons/). A panel, a page and screens are called that too, unless they say another |
 | `display.experimental` | `true`, if yours isn't done. meh says so next to its name |
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
@@ -1229,7 +1229,7 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 
 | | |
 | --- | --- |
-| **All its files together** | 64 KB, to keep it |
+| **Its files** | 256 KB each, 500 files, and 8 MB together. Before `"api": 18`, 64 KB together |
 | **Computing** | A billion steps for each call, about a tenth of a second. Waiting doesn't count, but an answer gives no new steps |
 | **Memory** | 32 MB |
 | **What it returns or asks at once** | 4 MB, and 256 questions. 1,024 questions for each call |
@@ -1260,7 +1260,7 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | `a page of an account can't have threads` | Leave `threads` out of `ui.html`, also when it's empty |
 | `It never finished.` | It waits for a promise that nothing answers |
 | `It asked for too much, so meh stopped it.` | Ask for less in one call. See [Limits](#limits) |
-| `it can be 64 KB at most` | Leave files out of the command, or get them from npm |
+| `it's over 8 MB` | Leave files out of the folder, or get them from npm |
 | `this project has another server called <name>` | Give the server in `mcp.json` another name |
 | `<package> needs an exact version, such as <package>@1.2.3` | Write the version in `args` |
 

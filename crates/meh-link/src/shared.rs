@@ -564,6 +564,10 @@ pub struct SignedIn {
     pub is_over: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExtensionRepository {}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
@@ -663,6 +667,12 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub asked_skills: AskedSkills,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub extension_repositories: BTreeMap<String, ExtensionRepository>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub newer_commands: NewerCommands,
     #[serde(

@@ -195,14 +195,17 @@ fn on_device(
     if !index.state.has_on(id) {
         return OnDevice::default();
     }
-    if !facts.has_to_be_checked {
+    let mut all = place::checked(index, device);
+    let there = all.find(|(its, _)| *its == id);
+    let is_fetched = there.is_none_or(|(_, its)| {
+        its.works != Works::Unknown || !matches!(its.check, Check::Running | Check::Failed { .. })
+    });
+    if is_fetched && !facts.has_to_be_checked {
         return ExtensionOn::READY.into();
     }
     if info.extensions.checked.is_none() && info.tags.contains(&ready_tag(id)) {
         return ExtensionOn::READY.into();
     }
-    let mut all = place::checked(index, device);
-    let there = all.find(|(its, _)| *its == id);
     there.map_or_else(OnDevice::default, |(_, there)| OnDevice {
         is: ExtensionOn::of(there),
         check: there.check.clone(),

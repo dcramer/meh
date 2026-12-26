@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "whole-folder",
+  "description": "A program with a file that nothing names",
+  "extensions": {
+    "tools.meh": {
+      "api": 18,
+      "name": "Whole folder",
+      "icon": "folder"
+    }
+  }
+}

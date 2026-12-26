@@ -20,8 +20,8 @@ use crate::{
 };
 use meh_proto::{
     extension::{
-        Checked, Needed, Ours, PROGRAMS, Package, SERVERS, Server, Works, in_root, lacking,
-        name_of, ours_in,
+        Checked, Needed, Ours, PROGRAMS, Package, SERVERS, Server, ToFetch, Works, in_root,
+        lacking, name_of, ours_in,
     },
     hlc::Stamp,
     id::ThreadId,
@@ -48,6 +48,7 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 enum NotChecked {
     Unsure(String),
+    NotFetched(String),
     Failed(String),
 }
 
@@ -67,14 +68,13 @@ pub struct Ready {
 }
 
 impl Ready {
-    async fn unpack(&self, package: Package) -> Result<(), String> {
-        let root = self.root.clone();
+    async fn makes_its_folders(&self) -> Result<(), String> {
         let folders = [self.data.clone(), self.cache.clone()];
-        let unpacking = meh_telemetry::blocking(move || {
-            folders.iter().try_for_each(fs::create_dir_all)?;
-            unpack(&package, &root)
-        });
-        unpacking.await.map_err(say)?.map_err(say)
+        let making = move || folders.iter().try_for_each(fs::create_dir_all);
+        meh_telemetry::blocking(making)
+            .await
+            .map_err(say)?
+            .map_err(say)
     }
 
     fn starts(
@@ -248,8 +248,33 @@ impl Outpost {
             programs,
             opens,
         };
-        ready.unpack(package).await?;
+        ready.makes_its_folders().await?;
+        self.unpack_extension(package, &ready.root).await?;
         Ok(ready)
+    }
+
+    pub(super) async fn whole_extension(&self, package: Package) -> Result<Package, String> {
+        let Some(ToFetch { mark, .. }) = &package.to_fetch else {
+            return Ok(package);
+        };
+        let gateway_client = self
+            .gateway_client()
+            .ok_or("this device isn't connected to the gateway")?;
+        let sent = gateway_client.download_extension(mark).await?;
+        let whole: Package = serde_json::from_slice(&sent).map_err(say)?;
+        match whole.to_fetch.is_none() && whole.mark() == *mark {
+            true => Ok(whole),
+            false => Err("the gateway sent other files than it said".to_owned()),
+        }
+    }
+
+    async fn unpack_extension(&self, package: Package, root: &Path) -> Result<(), String> {
+        if root.is_dir() {
+            return Ok(());
+        }
+        let (whole, root) = (self.whole_extension(package).await?, root.to_owned());
+        let unpacking = meh_telemetry::blocking(move || unpack(&whole, &root));
+        unpacking.await.map_err(say)?.map_err(say)
     }
 
     pub(super) async fn forget_notes_of_removed(&self) -> Result<(), WorkerError> {
@@ -286,7 +311,12 @@ impl Outpost {
             programs: ours.server.requires.clone(),
             opens: opens.clone(),
         };
-        ready.unpack(package.clone()).await?;
+        ready.makes_its_folders().await?;
+        let unpacked = self.unpack_extension(package.clone(), &ready.root).await;
+        unpacked.map_err(|why| match package.to_fetch {
+            Some(_) => NotChecked::NotFetched(why),
+            None => NotChecked::Failed(why),
+        })?;
         let checked = ready.check(name, &ours).await?;
         let locked = checked.works.locked();
         let is_news = |path: &&Path| opens.as_deref() != Some(*path);
@@ -343,14 +373,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_files_it_names_are_written() {
+    fn its_files_are_written_unless_one_is_outside_its_folder() {
         let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/a/server.mjs"]});
         let servers = json!({"mcpServers": {"toy": server}}).to_string();
         let package = Package {
             files: [
                 ("mcp.json".to_owned(), servers.into()),
                 ("a/server.mjs".to_owned(), "1".into()),
-                ("../../elsewhere".to_owned(), "2".into()),
+                ("a/lib.mjs".to_owned(), "2".into()),
             ]
             .into(),
             ..Package::new("{}", "")
@@ -360,7 +390,14 @@ mod tests {
         unpack(&package, &root).unwrap();
         unpack(&package, &root).unwrap();
         assert_eq!(fs::read_to_string(root.join("a/server.mjs")).unwrap(), "1");
+        assert_eq!(fs::read_to_string(root.join("a/lib.mjs")).unwrap(), "2");
         assert!(root.join(SERVERS).is_file());
+
+        let mut outside = package;
+        outside
+            .files
+            .insert("../../elsewhere".to_owned(), "3".into());
+        unpack(&outside, &all.join("toy/1f")).unwrap_err();
         assert!(!all.join("elsewhere").exists());
         assert_eq!(fs::read_dir(all.join("toy")).unwrap().count(), 1);
     }

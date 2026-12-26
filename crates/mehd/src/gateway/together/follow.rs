@@ -54,6 +54,7 @@ pub fn settings(view: &mut View) {
     its_threads::refuses_what_waits(view);
     view.devices_mut().have_changed();
     skills::follow(view);
+    extensions::follow(view);
 }
 
 pub fn who_they_were(view: &mut View) {
@@ -116,5 +117,6 @@ pub fn github(view: &mut View) {
     github::follow(view);
     if github::is_news_to_others(view) {
         skills::github_changed(view);
+        extensions::github_changed(view);
     }
 }

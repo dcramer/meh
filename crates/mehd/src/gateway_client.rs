@@ -70,6 +70,19 @@ impl GatewayClient {
         }
     }
 
+    pub async fn download_extension(&self, mark: &str) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Local(gateway) => gateway
+                .own_extension(mark)
+                .await
+                .map_err(|error| error.to_string()),
+            Self::Remote(client) => {
+                let sent = client.bytes(&format!("/link/extensions/{mark}")).await;
+                sent.map_err(|error| error.to_string())
+            }
+        }
+    }
+
     pub async fn agent_file(&self, asked: AskForAgent) -> Result<AgentFile, String> {
         match self {
             Self::Local(gateway) => {

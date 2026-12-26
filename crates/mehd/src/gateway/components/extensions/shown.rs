@@ -4,6 +4,7 @@ mod devices;
 mod marks;
 mod page;
 mod permissions;
+mod repositories;
 
 pub(super) use asking::agreed_to;
 pub use asking::{Agreed, asks_of_a_trial};
@@ -12,6 +13,7 @@ pub(super) use permissions::Wants;
 use super::{
     State,
     offers::{self, Offer, recommended},
+    repositories::{self as offered, Catalogs},
 };
 use crate::gateway::{View, shared::access::Caller};
 use devices::{SinceAdded, since_added};
@@ -26,15 +28,19 @@ use meh_link::{
             },
         },
         updates::Of,
+        work::Work,
     },
     release::Version,
+    shared::SkillsFrom,
 };
 use meh_proto::{
     extension::{ExtensionId, Kept, Needs, Ours, is_experimental, is_own, name_of, ours_in},
     profile::Harness,
     words,
 };
+use repositories::row_id;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 const NEEDS_A_NEWER_MEH: &str = "Update meh to use this";
 const HOW_TO_GET_ONE: &str = "Ask an agent for a panel, and keep it if you like it.";
@@ -68,6 +74,16 @@ impl Kind {
             Self::Panel
         } else {
             Self::Tool
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Agent => "Agent",
+            Self::Provider => "Provider",
+            Self::Service => "Service",
+            Self::Tool => "Tool",
+            Self::Panel => "Panel",
         }
     }
 
@@ -137,6 +153,7 @@ impl Listed {
 
     fn row(self) -> Row {
         Row {
+            kind: self.kind.label().to_owned(),
             id: self.id,
             name: self.name,
             icon: self.icon,
@@ -170,7 +187,7 @@ struct Offered {
 
 impl Offered {
     fn of(offer: Offer, yours: Yours) -> Self {
-        let kept = Kept::without_files(&offer.package);
+        let kept = offer.kept.clone();
         Self {
             listed: Listed::of(&offer.id, &kept),
             kept,
@@ -182,7 +199,10 @@ impl Offered {
     fn is_to_add(&self, index: &Index) -> bool {
         let id = &self.offer.id;
         let is_listed = index.state.extensions.contains_key(id) && index.state.shows(id);
-        self.yours == Yours::Nothing && !is_listed
+        match self.is_from_meh() {
+            true => self.yours == Yours::Nothing && !is_listed,
+            false => matches!(self.yours, Yours::Nothing | Yours::Own),
+        }
     }
 
     fn could_run(&self, index: &Index) -> bool {
@@ -205,6 +225,9 @@ pub(super) struct Shown {
     offered: Vec<Offered>,
     recommended: Vec<String>,
     may_change: bool,
+    catalogs: Catalogs,
+    work: Work,
+    skills: BTreeMap<String, usize>,
 }
 
 impl Shown {
@@ -218,10 +241,30 @@ impl Shown {
 
     fn of(view: &View, caller: &Caller, index: Index) -> Self {
         let state = view.mine::<State>();
-        let offers = offers::now(state, &index.state, Version::own());
+        let settings = &view.index().state;
+        let mut offers = offers::now(state, &index.state, Version::own());
+        let from_repositories = offered::offers(state, settings).into_iter();
+        offers.extend(from_repositories.map(|offer| {
+            let yours = offered::yours(settings, &offer);
+            (offer, yours)
+        }));
         let recommended = recommended(&state.offered);
         let may_change = view.may(caller, Scope::Admin);
-        Self::with(index, offers, recommended, may_change)
+        let sources = view.index().skill_sources.iter();
+        let skills = sources.filter_map(|its| match &its.from {
+            SkillsFrom::Repository(repository) => Some((repository.clone(), its.skills.len())),
+            SkillsFrom::Connector(_) => None,
+        });
+        let listed = offered::all_listed(settings).into_iter();
+        let listed = listed.map(|its| (its.clone(), 0));
+        let mut skills_of: BTreeMap<_, _> = listed.collect();
+        skills_of.extend(skills);
+        Self {
+            catalogs: state.catalogs.clone(),
+            work: view.index().work.clone(),
+            skills: skills_of,
+            ..Self::with(index, offers, recommended, may_change)
+        }
     }
 
     fn with(
@@ -238,6 +281,9 @@ impl Shown {
                 .collect(),
             recommended,
             may_change,
+            catalogs: Catalogs::new(),
+            work: Work::new(),
+            skills: BTreeMap::new(),
         }
     }
 
@@ -258,6 +304,7 @@ impl Shown {
             listed.iter().map(|it| (it.id.as_str(), it.is_experimental)),
             self.offered
                 .iter()
+                .filter(|it| it.is_from_meh())
                 .map(|it| (it.offer.id.as_str(), it.listed.is_experimental)),
         );
         let has_own = listed.iter().any(|it| is_own(&it.id));
@@ -269,6 +316,7 @@ impl Shown {
         let mut to_add: Vec<_> = self.to_add().collect();
         to_add.sort_by_key(|it| it.listed.name.to_lowercase());
         let to_add = to_add.into_iter().map(|it| self.row_to_add(it, &marks));
+        let to_add = to_add.chain(self.unusable());
         let sections = kinds.chain([("More to add", to_add.collect())]);
         let sections = sections.filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty());
         Extensions {
@@ -282,6 +330,7 @@ impl Shown {
             hint: (!has_own).then(|| HOW_TO_GET_ONE.to_owned()),
             update_all: self.update_all(),
             to_start_with: self.to_start_with(),
+            repositories: self.repositories(),
         }
     }
 
@@ -296,6 +345,7 @@ impl Shown {
             update: self.update_of(&it.id),
             says: it.stands.why_idle().or_else(how_it_is),
             opens: id.is_some(),
+            repository: self.repository_of(&it.id),
             ..it.clone().row()
         }
     }
@@ -303,7 +353,11 @@ impl Shown {
     fn row_to_add(&self, it: &Offered, marks: &Marks) -> Row {
         let button = self.adds(it);
         let needs_a_newer_meh = || says(Tone::NeedsYou, NEEDS_A_NEWER_MEH);
+        let source = it.offer.source.as_ref();
+        let id = source.map(|source| row_id(&source.repository, &it.offer.id));
         Row {
+            id: id.unwrap_or_else(|| it.offer.id.clone()),
+            repository: source.map(|its| its.repository.clone()),
             is_experimental: marks.marks(&it.offer.id, it.listed.is_experimental),
             says: button.is_none().then(needs_a_newer_meh),
             button: button.and_then(|button| self.if_it_may(button)),
@@ -342,7 +396,8 @@ impl Shown {
     }
 
     fn update_all(&self) -> Option<UpdateAll> {
-        let (ask, go): (Vec<_>, Vec<_>) = self.updates().partition(|it| it.wants_more());
+        let from_meh = self.updates().filter(|it| it.is_from_meh());
+        let (ask, go): (Vec<_>, Vec<_>) = from_meh.partition(|it| it.wants_more());
         let is_several = self.may_change && ask.len() + go.len() > 1;
         is_several.then(|| UpdateAll {
             now: go.iter().map(|it| it.adds(&self.index.state)).collect(),

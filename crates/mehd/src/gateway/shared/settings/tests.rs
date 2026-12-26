@@ -9,7 +9,8 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Connector, Destination, Device, Export, McpServer, Profile, Skills, UsedIn, words::Word,
+        Connector, Destination, Device, Export, ExtensionRepository, McpServer, Profile, Skills,
+        UsedIn, words::Word,
     },
 };
 use meh_proto::{
@@ -117,6 +118,9 @@ fn some_of_each(state: &mut State) {
     state.connectors.insert(ConnectorId::made_at(1), connector);
     state.profiles.insert(ProfileId::made_at(1), profile);
     state.skills.insert("acme/skills".into(), skills);
+    let repository = ExtensionRepository::default();
+    let repositories = &mut state.extension_repositories;
+    repositories.insert("acme/tools".into(), repository);
     let heard_as = ["Kramer".to_owned()].into();
     state.words.insert("Cramer".into(), Word { heard_as });
     state.extensions_off.insert("own:off".into());
@@ -165,6 +169,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "a connector",
         "a profile",
         "skills",
+        "a repository of extensions",
         "a word",
         "an extension",
         "one that's gone",

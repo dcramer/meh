@@ -1,13 +1,10 @@
-use super::{
-    model::mark,
-    repository_files::{self, Listing},
-};
+use super::repository_files::{self, Listing};
 use crate::{
     gateway::{
         base::work::{Failed, Next, Then},
         shared::{
             github::{CloneError, GitHub},
-            trouble::{Result, Trouble},
+            trouble::Trouble,
         },
     },
     packs::{
@@ -16,28 +13,9 @@ use crate::{
         listed::{Listed, Version},
     },
 };
-use meh_link::api::github::GitHub as SignedIn;
-use meh_proto::skills::repository_of;
-use serde_json::Value;
 use std::{collections::BTreeMap, io, time::Duration};
 
 pub(super) const LONGEST_LOOK: Duration = Duration::from_secs(15 * 60);
-const JSON: &str = "application/vnd.github+json";
-const ONLY_THE_COMMIT: &str = "application/vnd.github.sha";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Head {
-    pub id: u64,
-    pub name: String,
-    pub commit: String,
-    pub is_private: bool,
-}
-
-impl Head {
-    pub fn mark(&self, github: &SignedIn) -> Option<String> {
-        mark(self.id, self.is_private, github)
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Opened {
@@ -72,39 +50,6 @@ impl From<Unusable> for Failed {
 
 pub(super) fn unsaved(error: io::Error) -> Trouble {
     Trouble::Refused(format!("the gateway couldn't save its skills: {error}"))
-}
-
-fn is_a_commit(text: &str) -> bool {
-    text.len() >= 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-pub(super) async fn head(github: &GitHub, repository: &str) -> Result<Head> {
-    if repository_of(repository) != Some(repository.to_ascii_lowercase()) {
-        return Err(Trouble::Refused("that isn't a GitHub repository".into()));
-    }
-    let unreachable = |_| Trouble::Unreachable("GitHub");
-    let ask = github.rest(&format!("/repos/{repository}"));
-    let said = github.answered(ask.header("accept", JSON)).await?;
-    let said = said.bytes().await.map_err(unreachable)?;
-    let said: Value = serde_json::from_slice(&said).map_err(|_| Trouble::Unreachable("GitHub"))?;
-    let name = said["full_name"].as_str().unwrap_or(repository);
-    let branch = said["default_branch"].as_str().unwrap_or("HEAD");
-    let branch: String = url::form_urlencoded::byte_serialize(branch.as_bytes()).collect();
-    let path = format!("/repos/{repository}/commits/{branch}");
-    let ask = github.rest(&path);
-    let commit = github
-        .answered(ask.header("accept", ONLY_THE_COMMIT))
-        .await?;
-    let commit = commit.text().await.map_err(unreachable)?;
-    if !is_a_commit(&commit) {
-        return Err(Trouble::Refused("GitHub didn't say what's newest".into()));
-    }
-    Ok(Head {
-        id: said["id"].as_u64().unwrap_or_default(),
-        name: name.to_owned(),
-        commit,
-        is_private: said["private"] != false,
-    })
 }
 
 impl From<CloneError> for Unusable {

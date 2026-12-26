@@ -230,6 +230,8 @@ fn index_with_everything() -> Index {
     all["state"]["no_push_relay"] = json!(true);
     all["state"]["no_basic_telemetry"] = json!(true);
     all["can_share"] = json!(true);
+    all["extension_catalogs"] = json!("X");
+    all["state"]["extension_repositories"] = json!({"acme/tools": {}});
     all["panels_opened"] = json!(["terminal"]);
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
@@ -249,6 +251,7 @@ fn index_with_everything() -> Index {
             prs,
             github,
             skill_sources,
+            extension_catalogs,
             updates,
             underway,
             has_nightlies,
@@ -308,6 +311,7 @@ fn index_with_everything() -> Index {
             options_on,
             skills,
             asked_skills,
+            extension_repositories,
             newer_commands,
             words,
             install;

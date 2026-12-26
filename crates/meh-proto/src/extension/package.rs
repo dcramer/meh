@@ -1,6 +1,6 @@
 use super::{
-    Kept, MANIFEST, Ours, Program, SERVERS, SINCE_ACCOUNTS, Server, Service, VIEW, VIEW_CODE,
-    is_name, needs_api, ours_in, program::is_file,
+    Agent, MANIFEST, Ours, Program, SERVERS, SINCE_ACCOUNTS, SINCE_WHOLE_FOLDERS, Server, Service,
+    VIEW, VIEW_CODE, command, is_name, needs_api, ours_in, program::is_file,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -20,6 +20,14 @@ pub struct Package {
     pub view: Option<PageSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_fetch: Option<ToFetch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToFetch {
+    pub mark: String,
+    pub named: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +58,9 @@ fn is_in(path: &str, file_or_folder: &str) -> bool {
 }
 
 impl Package {
-    pub const LARGEST: usize = 64 * 1024;
+    pub const LARGEST: usize = 8 * 1024 * 1024;
+    pub const LARGEST_FILE: usize = 256 * 1024;
+    pub const LARGEST_SENT_WHOLE: usize = 64 * 1024;
 
     pub fn new(manifest: impl Into<Arc<str>>, code: impl Into<Arc<str>>) -> Self {
         Self {
@@ -59,6 +69,22 @@ impl Package {
             files: BTreeMap::new(),
             view: None,
             release: None,
+            to_fetch: None,
+        }
+    }
+
+    #[must_use]
+    pub fn to_be_fetched(self) -> Self {
+        let mark = self.mark();
+        let program = self.program().ok().flatten();
+        let named = program.iter().flat_map(Program::files);
+        let named = named.map(str::to_owned).collect();
+        let mut files = self.files;
+        files.retain(|path, _| path == SERVERS);
+        Self {
+            files,
+            to_fetch: Some(ToFetch { mark, named }),
+            ..self
         }
     }
 
@@ -103,7 +129,21 @@ impl Package {
         if self.view.is_some() {
             ours.check_html_scope(VIEW)?;
         }
+        if !ours.brings_its_folder() && self.needs_its_folder(&ours) {
+            let what = "files that mcp.json doesn't name, or over 64 KB,";
+            return Err(needs_api(what, SINCE_WHOLE_FOLDERS));
+        }
         Ok(ours)
+    }
+
+    fn needs_its_folder(&self, ours: &Ours) -> bool {
+        if ours.agent.as_ref().is_some_and(Agent::uses_adapter) {
+            return false;
+        }
+        let program = self.program().ok().flatten();
+        let named: Vec<_> = program.iter().flat_map(Program::files).collect();
+        let is_named = |path: &str| path == SERVERS || named.iter().any(|its| is_in(path, its));
+        self.to_fetch.is_some() || !self.is_small() || !self.files.keys().all(|path| is_named(path))
     }
 
     pub(super) fn uses_its_account(&self) -> Result<bool, String> {
@@ -113,6 +153,9 @@ impl Package {
     }
 
     pub fn can_be_yours(&self) -> Result<(), String> {
+        if self.to_fetch.is_some() {
+            return Err("its files are missing".to_owned());
+        }
         self.is_all_known()?;
         let ours = ours_in(&self.manifest)?;
         let runs_on = match ours.is_in_the_old_shape() {
@@ -129,6 +172,7 @@ impl Package {
                 "{MANIFEST}: {field} is only for extensions that come with meh"
             ));
         }
+        command::arent_reserved(&ours.commands)?;
         if !self.uses_its_account()? {
             let why =
                 "nothing uses it, neither settings, a page, a command nor a server at an address";
@@ -151,15 +195,30 @@ impl Package {
     }
 
     pub fn fits(&self) -> bool {
+        self.size() <= Self::LARGEST
+    }
+
+    fn is_small(&self) -> bool {
+        self.size() <= Self::LARGEST_SENT_WHOLE
+    }
+
+    pub fn can_be_sent_whole(&self) -> bool {
+        let brings_its_folder = |ours: Ours| ours.brings_its_folder();
+        self.is_small() || !ours_in(&self.manifest).is_ok_and(brings_its_folder)
+    }
+
+    fn size(&self) -> usize {
         let files = self.files.iter();
         let files: usize = files.map(|(path, text)| path.len() + text.len()).sum();
         let view = self.view.as_ref();
         let view = view.map_or(0, |its| its.html.len() + its.code.len());
-        self.manifest.len() + self.code.len() + files + view <= Self::LARGEST
+        self.manifest.len() + self.code.len() + files + view
     }
 
     fn has(&self, file_or_folder: &str) -> bool {
-        self.files.keys().any(|path| is_in(path, file_or_folder))
+        let to_fetch = self.to_fetch.iter().flat_map(|its| &its.named);
+        let mut all = self.files.keys().chain(to_fetch);
+        all.any(|path| is_in(path, file_or_folder))
     }
 
     pub fn server(&self) -> Result<Option<Server>, String> {
@@ -184,13 +243,8 @@ impl Package {
     }
 
     pub fn unpacked(&self) -> Result<Vec<&str>, String> {
-        let program = self.program()?;
-        let named = program.iter().flat_map(Program::files);
-        let named: BTreeSet<_> = named.chain([SERVERS]).collect();
-        let kept = Kept::without_files(self);
-        let is_an_agents = kept.agent_with_an_adapter().is_some();
+        self.program()?;
         let all = self.files.keys().map(String::as_str);
-        let all = all.filter(|path| is_an_agents || named.iter().any(|its| is_in(path, its)));
         all.map(|path| match is_file(path) {
             true => Ok(path),
             false => Err(format!("{path} can't be a file of its own")),
@@ -199,6 +253,9 @@ impl Package {
     }
 
     pub fn mark(&self) -> String {
+        if let Some(ToFetch { mark, .. }) = &self.to_fetch {
+            return mark.clone();
+        }
         let mut all = Sha256::new();
         let mut part = |text: &str| {
             all.update((text.len() as u64).to_le_bytes());
@@ -230,6 +287,7 @@ impl Package {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extension::Kept;
     use serde_json::json;
 
     #[test]
@@ -259,6 +317,39 @@ mod tests {
         ];
         let different: std::collections::BTreeSet<_> = all.iter().collect();
         assert_eq!(different.len(), all.len());
+    }
+
+    #[test]
+    fn one_thats_fetched_later_has_the_same_mark_and_program_and_cant_be_added() {
+        let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/a.mjs"]});
+        let servers = json!({"mcpServers": {"toy": server}}).to_string();
+        let with = |api: u32| {
+            let ours = json!({"tools.meh": {"api": api, "name": "Toy"}});
+            let manifest = json!({"name": "toy", "description": "", "extensions": ours});
+            let large = "x".repeat(Package::LARGEST_SENT_WHOLE);
+            Package {
+                files: [
+                    (SERVERS.to_owned(), servers.clone().into()),
+                    ("a.mjs".to_owned(), "1".into()),
+                    ("lib/b.mjs".to_owned(), large.into()),
+                ]
+                .into(),
+                ..Package::new(manifest.to_string(), "")
+            }
+        };
+        let whole = with(SINCE_WHOLE_FOLDERS);
+        assert!(!whole.can_be_sent_whole());
+        assert_eq!(whole.can_be_yours(), Ok(()));
+        let later = whole.clone().to_be_fetched();
+        assert_eq!(later.files.keys().collect::<Vec<_>>(), [SERVERS]);
+        assert_eq!(later.mark(), whole.mark());
+        assert_eq!(later.program(), whole.program());
+        assert!(later.can_be_yours().is_err());
+        let kept = Kept::without_files(&whole).with_files_of(&later);
+        assert_eq!((kept.package(), kept.as_known_to(17)), (Some(later), None));
+        let older = with(SINCE_WHOLE_FOLDERS - 1);
+        assert!(older.can_be_sent_whole(), "a device can't fetch it yet");
+        assert!(older.can_be_yours().is_err());
     }
 
     #[test]

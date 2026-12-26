@@ -1,9 +1,11 @@
 mod agreeing;
+mod from_repository;
 mod odd;
 
 use super::{
     offers::{Offer, yours},
     requests::{add_extension, get_offers, get_package, write_to_account},
+    shown::Wants,
     *,
 };
 use crate::gateway::{
@@ -517,9 +519,10 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
         let mark = had.mark();
         let kept = [(TOY.to_owned(), Kept::without_files(&had))].into();
         let state = State {
-            packages: [(mark, had)].into(),
+            packages: [(mark, Loaded::of(had))].into(),
             offered: vec![],
             shipped: vec![],
+            catalogs: Catalogs::new(),
         };
         let settings = shared::State {
             extensions: kept,
@@ -723,7 +726,7 @@ fn as_an_older_one_gets_it(gateway: &Gateway, api: u32) -> [shared::State; 2] {
     let view = core.view();
     let (mut device, mut app) = (state.clone(), state.clone());
     for kept in device.extensions.values_mut() {
-        let package = &view.mine::<State>().packages[&kept.mark];
+        let package = &view.mine::<State>().packages[&kept.mark].package;
         *kept = kept.clone().with_files_of(package);
     }
     without_newer(&mut device, api);
@@ -855,7 +858,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=17&knows_mixed_choices=true&asks_for_views=true";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=18&knows_mixed_choices=true&asks_for_views=true";
     assert_eq!(Links::OURS.path(), path);
 }
 
@@ -971,8 +974,12 @@ async fn a_device_that_doesnt_know_commands_keeps_the_rest_of_one_that_got_one()
 fn another_command_is_more_than_it_had() {
     let before = reaching("https://mcp.toy.dev/mcp", "org:read");
     let [one, two] = ["1.2.3", "1.2.4"].map(|version| with_a_command(before.clone(), version));
-    assert!(offers::is_within(&one, &one) && offers::is_within(&before, &one));
-    assert!(!offers::is_within(&one, &before) && !offers::is_within(&two, &one));
+    let allows = |had: &Package, new: &Package| {
+        let [had, new] = [had, new].map(Kept::without_files);
+        Wants::allows(TOY, &had, &new)
+    };
+    assert!(allows(&one, &one) && allows(&one, &before));
+    assert!(!allows(&before, &one) && !allows(&one, &two));
 }
 
 #[tokio::test]
@@ -1011,7 +1018,7 @@ async fn one_that_cant_be_read_keeps_its_files() {
     let newer = its.bench.opened_again();
     let mark = newer.index().state.extensions[TOY].mark.clone();
     let mut core = newer.core();
-    assert_eq!(core.view().mine::<State>().packages[&mark], package);
+    assert_eq!(core.view().mine::<State>().packages[&mark].package, package);
 }
 
 #[test]

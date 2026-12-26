@@ -1,7 +1,7 @@
 pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
-    components::{connectors, github, programs, threads::described},
+    components::{connectors, extensions, github, programs, threads::described},
     shared::{
         access,
         api::{
@@ -200,6 +200,7 @@ pub(crate) fn router(gateway: Gateway, routes: Routes) -> Router {
         .route("/link/streams/{to}", post(streamed))
         .route(ENCLOSED, get(enclosed))
         .route("/link/skills/{sum}", get(files_of_skills))
+        .route("/link/extensions/{mark}", get(files_of_extension))
         .route(agents::PATH, get(agent))
         .route(DATABASE, get(database))
         .route(mcp::PATH, post(connector))
@@ -352,6 +353,15 @@ async fn files_of_skills(
     Path(sum): Path<String>,
 ) -> Result<Response> {
     let files = skill_files(gateway, caller, sum).await?;
+    Ok(Body::from(files).into_response())
+}
+
+async fn files_of_extension(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path(mark): Path<String>,
+) -> Result<Response> {
+    let files = extensions::files_for_device(gateway, caller, mark).await?;
     Ok(Body::from(files).into_response())
 }
 

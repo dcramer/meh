@@ -1,6 +1,7 @@
 mod drawings;
 mod keeping;
 mod offers;
+mod repositories;
 mod requests;
 mod shipped;
 mod shown;
@@ -13,17 +14,20 @@ pub use drawings::sums as drawings;
 #[cfg(test)]
 pub use keeping::put_files;
 pub use keeping::{fit, is_yours, keep_tried};
-pub use requests::routes;
+pub use requests::{files_for_device, routes};
 #[cfg(test)]
 pub use requests::{get_offers, get_package};
 pub use shipped::{App, Apps, comes_with_meh};
 pub use shown::{Agreed, asks_of_a_trial};
 pub use store::packages_of_their_own;
-pub use updating::{forget_what_acts_while_off, look_now, put_in};
+pub use updating::{forget_what_acts_while_off, put_in};
 
-use crate::gateway::{Result, View, base::Tx};
+use crate::gateway::{
+    Result, View,
+    base::{Tx, work::Asking},
+};
 use meh_link::{
-    api::{Index, devices::BEFORE_CLIENTS_SAID},
+    api::{Index, News, devices::BEFORE_CLIENTS_SAID},
     place, shared,
 };
 use meh_proto::{
@@ -31,18 +35,42 @@ use meh_proto::{
     id::DeviceId,
 };
 use offers::Offer;
+use repositories::Catalogs;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
-    packages: BTreeMap<String, Package>,
+    packages: BTreeMap<String, Loaded>,
     offered: Vec<Offer>,
     shipped: Vec<Offer>,
+    catalogs: Catalogs,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Loaded {
+    package: Package,
+    kept: Kept,
+}
+
+impl Loaded {
+    fn of(package: Package) -> Self {
+        let package = Package {
+            release: None,
+            ..package
+        };
+        let kept = Kept::without_files(&package);
+        let package = match package.can_be_sent_whole() {
+            true => package,
+            false => package.to_be_fetched(),
+        };
+        Self { package, kept }
+    }
 }
 
 pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
     Ok(State {
         packages: store::packages(tx)?,
+        catalogs: store::catalogs(tx)?,
         offered: offers::all(),
         shipped: shipped::all(apps),
     })
@@ -50,6 +78,24 @@ pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
 
 pub fn follow(view: &mut View) {
     updating::follow(view);
+    repositories::follow(view);
+}
+
+pub fn github_changed(view: &mut View) {
+    repositories::look_again(view);
+}
+
+pub fn look_now(view: &mut View) -> Vec<Asking> {
+    let mut looks = repositories::look_now(view);
+    looks.extend(updating::look_now(view));
+    looks
+}
+
+pub fn show(view: &mut View) {
+    let mark = repositories::sum(&view.mine::<State>().catalogs);
+    if view.index().extension_catalogs != mark {
+        view.show(News::ExtensionCatalogs { mark });
+    }
 }
 
 pub fn without_those_it_has(state: &mut shared::State) {
@@ -100,7 +146,7 @@ fn newest_if_gone<'a>(view: &'a View, id: &str, kept: &mut Kept) -> Option<&'a P
     {
         *kept = newer.clone();
     }
-    packages.get(&kept.mark)
+    packages.get(&kept.mark).map(|loaded| &loaded.package)
 }
 
 fn as_a_device_knows_it(kept: &Kept, knows: u32) -> Option<Kept> {
@@ -163,7 +209,8 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
 
 pub fn package(view: &View, id: &str) -> Option<Package> {
     let kept = view.index().state.extensions.get(id)?;
-    view.mine::<State>().packages.get(&kept.mark).cloned()
+    let loaded = view.mine::<State>().packages.get(&kept.mark)?;
+    Some(loaded.package.clone())
 }
 
 pub fn with_files(view: &View, mut state: shared::State) -> shared::State {

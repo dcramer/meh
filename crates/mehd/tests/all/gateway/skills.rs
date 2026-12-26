@@ -824,11 +824,21 @@ async fn a_download_that_failed_isnt_started_again_right_away() {
     let has_trouble = |name: &'static str| move |index: &Index| trouble(index, name).is_some();
     change(app, adds("acme/skills")).await;
     until(&mut news, &mut index, has_trouble("acme/skills")).await;
+    let for_extensions = Key::new(Kind::ExtensionRepositories, "acme/skills");
+    let has_looked = |index: &Index| {
+        let looked = index.work.get(&for_extensions);
+        looked.is_some_and(|its| its.trouble.is_some())
+    };
+    until(&mut news, &mut index, has_looked).await;
     for name in ["acme/one", "acme/two", "acme/three"] {
         change(app, adds(name)).await;
         until(&mut news, &mut index, has_trouble(name)).await;
     }
-    assert_eq!(repository.fetches(), 1);
+    assert_eq!(
+        repository.fetches(),
+        2,
+        "for its skills, and its extensions"
+    );
     watching.abort();
 }
 

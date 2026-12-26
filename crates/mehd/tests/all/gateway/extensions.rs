@@ -789,6 +789,50 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
     assert_eq!(remote.chosen(), Some(json!("acme/web")));
 }
 
+fn with_a_large_folder(version: &str) -> Package {
+    let its = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {"api": 18, "name": "Toy"}}});
+    let toy = include_str!("toy.mjs");
+    let imports = format!("import {{ version }} from './lib/version.mjs';\n{toy}");
+    let says = format!("{imports}\nObject.assign(tools, {{ who: () => version }});\n");
+    let mut toy = Package {
+        manifest: its.to_string().into(),
+        ..package(&says)
+    };
+    let padding = "/".repeat(Package::LARGEST_SENT_WHOLE);
+    let lib = format!("export const version = '{version}';\n{padding}\n");
+    toy.files.insert("lib/version.mjs".to_owned(), lib.into());
+    toy
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_folder_is_fetched_and_the_old_one_runs_until_the_new_one_is_there() {
+    let remote = remote().await;
+    remote.ready().await;
+    tokio::spawn(remote.outpost.clone().follow_extensions());
+    let first = with_a_large_folder("1");
+    change(&remote.app, [Asks::Extension(first.clone())]).await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    let kept = || remote.outpost.state().extensions[TOY].package().unwrap();
+    let of_the_first = kept();
+    assert_eq!(of_the_first.files.keys().collect::<Vec<_>>(), [SERVERS]);
+    assert_eq!(of_the_first.mark(), first.mark());
+    let who = || remote.calls(thread, "who", Value::Null);
+    assert_eq!(who().await.unwrap(), "1");
+
+    let second = with_a_large_folder("2");
+    let code = remote.outpost.home().code_of_extensions().join("toy");
+    std::fs::write(code.join(second.mark()), "in the way").unwrap();
+    change(&remote.app, [Asks::Extension(second.clone())]).await;
+    let failed = |there: &ExtensionThere| matches!(there.check, Check::Failed { .. });
+    meh_testing::until(async || remote.there(), failed).await;
+    assert_eq!(who().await.unwrap(), "1", "the new one isn't there yet");
+    std::fs::remove_file(code.join(second.mark())).unwrap();
+    remote.checks_again(Works::READY, true).await;
+    let is_second = |says: &Result<String, String>| says.as_deref() == Ok("2");
+    let _ = meh_testing::until(who, is_second).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_that_needs_a_mac_only_brings_its_tools_there() {
     let remote = remote().await;
@@ -1129,6 +1173,23 @@ impl Trial {
     async fn stops(&self, pid: &str) {
         meh_testing::until(async || is_running(pid), |is_running| !is_running).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tried_program_can_import_a_file_beside_it_and_a_change_to_that_asks_again() {
+    let trial = Trial::new().await;
+    trial.writes(&with_a_large_folder("1"));
+    std::fs::create_dir_all(trial.folder.join("test")).unwrap();
+    std::fs::write(trial.folder.join("test/data.json"), "{}").unwrap();
+    std::fs::write(trial.folder.join("icon.png"), [0x89, 0x50, 0, 0xff]).unwrap();
+    trial.says_it_works().await;
+    let package = trial.in_the_app().await.package().unwrap();
+    let files: Vec<_> = package.files.keys().map(String::as_str).collect();
+    assert_eq!(files, ["lib/version.mjs", SERVERS, "toy.mjs"]);
+    trial.agrees().await;
+    assert_eq!(trial.who().await.unwrap(), "1");
+    std::fs::write(trial.folder.join("lib/version.mjs"), "").unwrap();
+    meh_testing::until(async || trial.has_agreed(), |agreed| !agreed).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -575,7 +575,7 @@
         },
         "api": {
           "format": "uint32",
-          "maximum": 17,
+          "maximum": 18,
           "minimum": 16,
           "type": "integer"
         },

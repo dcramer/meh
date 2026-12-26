@@ -1,14 +1,15 @@
 use super::{
     State, change_one, copies,
     copies::{Place, Written},
-    from_github::{self, Head, LONGEST_LOOK, Opened, Unusable, unsaved},
-    model::{AtGitHub, WITH_ITS_ACCOUNT},
+    from_github::{self, LONGEST_LOOK, Opened, Unusable, unsaved},
+    model::{self, AtGitHub, WITH_ITS_ACCOUNT},
     settle, whose,
 };
 use crate::{
     gateway::{
         Gateway, Keep, Result, View, While,
         base::work::{Did, Every, Failed, Job, Next},
+        shared::github::Head,
     },
     now_ms,
     packs::listed::Listed,
@@ -169,8 +170,8 @@ async fn asks_github(gateway: &Gateway, repository: String) -> Did {
     let from = SkillsFrom::Repository(repository.clone());
     let signed_in = gateway.with(|core| core.view().index().github.clone());
     let name = gateway.with(|core| core.view().mine::<State>().name_at_github(&from));
-    let head = from_github::head(&github, name.as_deref().unwrap_or(&repository)).await?;
-    let mark = head.mark(&signed_in).ok_or_else(|| github.why_not())?;
+    let head = github.head(name.as_deref().unwrap_or(&repository)).await?;
+    let mark = model::mark(head.id, head.is_private, &signed_in).ok_or_else(|| github.why_not())?;
     let Known {
         at,
         root,
@@ -210,7 +211,9 @@ fn has_looked(
     refused: Option<String>,
 ) -> Result<()> {
     gateway.with(|core| {
-        if head.mark(&core.view().index().github).as_ref() != Some(&mark) {
+        let view = core.view();
+        let now = model::mark(head.id, head.is_private, &view.index().github);
+        if now.as_ref() != Some(&mark) {
             core.view().work(|work| work.again(&key(from)));
             return Ok(());
         }

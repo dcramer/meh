@@ -56,7 +56,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 different by then. For one you're trying, the worker keeps a copy of what you agreed to and runs only that.
 
 **A yes to a program outlives a change to its panel.** Asking at each save of `main.ts` would teach people to click without
-looking. It ends when `mcp.json` or a file it names changes.
+looking. It ends when `mcp.json` or a file the program brings changes.
 
 ## Where it is
 

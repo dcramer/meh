@@ -1,6 +1,7 @@
 use super::{
-    State,
+    Loaded, State,
     offers::{self, Offer},
+    repositories,
     shown::{Agreed, agreed_to},
     store,
 };
@@ -24,13 +25,14 @@ pub(super) fn refused(why: &str) -> GatewayError {
 }
 
 pub fn put_files(step: &mut Step, package: &Package) -> Result<()> {
-    let mark = package.mark();
-    store::put(step.tx(), &mark, package).map_err(StoreError::from)?;
-    let files = Package {
-        release: None,
-        ..package.clone()
-    };
-    step.change(move |state: &mut State| drop(state.packages.insert(mark, files)));
+    put_package(step, &package.mark(), package)
+}
+
+pub(super) fn put_package(step: &mut Step, mark: &str, package: &Package) -> Result<()> {
+    store::put(step.tx(), mark, package).map_err(StoreError::from)?;
+    let loaded = Loaded::of(package.clone());
+    let mark = mark.to_owned();
+    step.change(move |state: &mut State| drop(state.packages.insert(mark, loaded)));
     Ok(())
 }
 
@@ -39,7 +41,10 @@ pub fn fit(step: &mut Step) -> Result<()> {
         return Ok(());
     }
     let kept = step.settings().extensions.values();
-    let used: BTreeSet<_> = kept.map(|kept| kept.mark.clone()).collect();
+    let mut used: BTreeSet<_> = kept.map(|kept| kept.mark.clone()).collect();
+    let catalogs = repositories::fit(step)?;
+    let entries = catalogs.values().flat_map(|its| &its.entries);
+    used.extend(entries.map(|its| its.mark.clone()));
     store::keep_only(step.tx(), |mark| used.contains(mark))?;
     step.change(move |state: &mut State| state.packages.retain(|mark, _| used.contains(mark)));
     let workers = step.index().workers.iter();
@@ -54,7 +59,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
     Ok(())
 }
 
-fn keep(
+pub(super) fn keep(
     step: &mut Step,
     extension: String,
     package: Package,
@@ -69,7 +74,7 @@ fn keep(
     put_files(step, &keeps.package)
 }
 
-fn turn_on(step: &mut Step, extension: &str) -> Result<()> {
+pub(super) fn turn_on(step: &mut Step, extension: &str) -> Result<()> {
     let now_ms = step.now_ms();
     step.edit(|state| {
         state.turn_extension_on(extension, now_ms);
@@ -78,6 +83,9 @@ fn turn_on(step: &mut Step, extension: &str) -> Result<()> {
 }
 
 pub(super) fn keep_offered(step: &mut Step, offer: &Offer) -> Result<()> {
+    if offer.source.is_some() {
+        return repositories::keep_offer(step, offer);
+    }
     let release = Some(Version::own().to_string());
     let package = Package {
         release,
@@ -86,7 +94,11 @@ pub(super) fn keep_offered(step: &mut Step, offer: &Offer) -> Result<()> {
     keep(step, offer.id.clone(), package, None)
 }
 
-fn remove_same_name_from_elsewhere(step: &mut Step, id: &str, origin: Origin) -> Result<()> {
+pub(super) fn remove_same_name_from_elsewhere(
+    step: &mut Step,
+    id: &str,
+    origin: Origin,
+) -> Result<()> {
     let now_ms = step.now_ms();
     step.edit(|state| {
         for other in state.same_name_from_elsewhere(id, origin) {

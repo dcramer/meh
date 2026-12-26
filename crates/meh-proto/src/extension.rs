@@ -37,7 +37,10 @@ pub use brings::{Brings, Tools};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::{display, is_experimental};
-pub use folder::{InFolder, Reported, SampledPage, Tried, shortened};
+pub use folder::{
+    Brought, InFolder, MOST_FILES, READ_FIRST, Reported, SampledPage, Tried, check_size,
+    package_of, shortened, too_big, too_many_files,
+};
 pub use github::{AtGitHub, version_of};
 pub use id::{
     ExtensionId, NotAnExtension, is_from_an_extension, is_name, is_own, name_of, own_id, ready_tag,
@@ -48,7 +51,7 @@ pub use notes::{Notes, fits, fits_a_project, has_room, may_note};
 pub use npm::{AtNpm, NpmPackage};
 pub use offered::{OfferedModel, version_in};
 pub use options::{Choice, Options};
-pub use package::{Package, PageSource};
+pub use package::{Package, PageSource, ToFetch};
 pub use page::{Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
@@ -72,7 +75,7 @@ pub const ACTIVITY_TYPES: &str = "tools.meh/thread_activity.d.ts";
 pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 17;
+pub const API: u32 = 18;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -96,6 +99,7 @@ const SINCE_COMMANDS_AT_NPM: u32 = 14;
 const SINCE_COMMANDS_AT_GITHUB: u32 = 15;
 const SINCE_OPTIONS: u32 = 16;
 const SINCE_HTML: u32 = 17;
+const SINCE_WHOLE_FOLDERS: u32 = 18;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -295,6 +299,10 @@ impl Ours {
         ];
         let there = all.into_iter().filter(|(_, is_there)| *is_there);
         there.map(|(name, _)| name).collect()
+    }
+
+    pub fn brings_its_folder(&self) -> bool {
+        self.api >= SINCE_WHOLE_FOLDERS
     }
 
     fn needs_code(&self) -> bool {

@@ -4,7 +4,7 @@
   "description": "How far the threads that this one started are",
   "extensions": {
     "tools.meh": {
-      "api": 17,
+      "api": 18,
       "scopes": { "html": true, "threads": true, "thread_activity": true, "say": true },
       "panel": { "name": "Progress", "icon": "list-checks" }
     }

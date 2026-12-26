@@ -2,6 +2,7 @@ use super::{
     State,
     keeping::keep_offered,
     offers::{Offer, yours},
+    repositories,
 };
 use crate::{
     gateway::{
@@ -29,7 +30,8 @@ pub(super) fn due(state: &State, settings: &shared::State, own: Version) -> Vec<
         return vec![];
     }
     let is_due = |offer: &&Offer| matches!(yours(state, settings, offer, own), Yours::Older { .. });
-    state.offered.iter().filter(is_due).cloned().collect()
+    let from_meh = state.offered.iter().filter(is_due).cloned();
+    from_meh.chain(repositories::due(state, settings)).collect()
 }
 
 pub fn put_in(step: &mut Step) -> Result<()> {
@@ -67,7 +69,7 @@ fn to_put_in(state: &State, settings: &shared::State, own: Version) -> Vec<Offer
 
 fn without_their_server(state: &State, settings: &shared::State) -> Vec<(String, Kept)> {
     let servers = settings.extensions.iter().filter_map(|(id, kept)| {
-        let now = Kept::without_files(state.packages.get(&kept.mark)?);
+        let now = state.packages.get(&kept.mark)?.kept.clone();
         (!kept.has_the_server_of(&now)).then(|| (id.clone(), now))
     });
     servers.collect()

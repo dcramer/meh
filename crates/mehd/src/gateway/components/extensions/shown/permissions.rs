@@ -93,6 +93,15 @@ impl Wants {
         })
     }
 
+    pub fn allows(id: &str, had: &Kept, new: &Kept) -> bool {
+        let brings_no_server = !new.runs_a_program() && new.service.is_none();
+        let asks_no_more = match (Self::of(id, new), Self::of(id, had)) {
+            (Some(new), Some(had)) => new.is_within(&had),
+            _ => false,
+        };
+        (brings_no_server || new.has_the_server_of(had)) && asks_no_more
+    }
+
     pub fn says_what_an_agent_may(&self, kept: &Kept) -> bool {
         self.agent.is_some() || !kept.brings().agent
     }

@@ -5,12 +5,11 @@ use crate::{
         pretend::{Effects, Host, Pretend},
     },
 };
-use meh_proto::extension::{
-    API, CODE, MANIFEST, Package, PageSource, SERVERS, Server, TEST, VIEW, VIEW_CODE,
-};
+use meh_proto::extension::{API, Package, SERVERS, TEST, package_of};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -46,20 +45,34 @@ pub fn examples(number: &Path) -> Vec<PathBuf> {
 }
 
 pub fn package(folder: &Path) -> Package {
-    let read = |file: &str| fs::read_to_string(folder.join(file)).unwrap();
-    let code = folder.join(CODE).exists().then(|| read(CODE));
-    let mut package = Package::new(read(MANIFEST), code.unwrap_or_default());
-    let view = |file: &str| folder.join(file).exists().then(|| read(file).into());
-    package.view = PageSource::of(view(VIEW), view(VIEW_CODE)).unwrap();
-    if folder.join(SERVERS).exists() {
-        let servers = read(SERVERS);
-        let program = Server::read(&servers).unwrap().program();
-        let files = program.iter().flat_map(|its| its.files());
-        let files = files.map(|file| (file.to_owned(), read(file).into()));
-        package.files = files.collect();
-        package.files.insert(SERVERS.to_owned(), servers.into());
+    let mut texts = BTreeMap::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(within_it) = folders.pop() {
+        for path in within(&within_it) {
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let name = path.strip_prefix(folder).unwrap().to_str().unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            texts.insert(name.to_owned(), text.into());
+        }
     }
-    package
+    package_of(texts).unwrap()
+}
+
+#[test]
+fn a_program_brings_its_whole_folder_since_18() {
+    let its = package(&frozen().join("18/examples/whole-folder"));
+    let files: Vec<_> = its.files.keys().map(String::as_str).collect();
+    assert_eq!(files, ["lib/words.mjs", SERVERS, "server.mjs"]);
+    let before = its.manifest.replace("\"api\": 18", "\"api\": 17");
+    let before = Package {
+        manifest: before.into(),
+        ..its
+    };
+    let why = before.can_be_yours().unwrap_err();
+    assert!(why.contains("\"api\": 18"), "{why}");
 }
 
 fn as_drawn(its: Result<Drawn, String>) -> Value {

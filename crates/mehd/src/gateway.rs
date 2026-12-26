@@ -340,6 +340,11 @@ impl Gateway {
         together::skill_files::skill_files(self.clone(), itself, sum.to_owned()).await
     }
 
+    pub async fn own_extension(&self, mark: &str) -> Result<Vec<u8>> {
+        let itself = self.lets_in(self.0.own, &[Scope::Work])?;
+        components::extensions::files_for_device(self.clone(), itself, mark.to_owned()).await
+    }
+
     pub fn id(&self) -> DeviceId {
         self.0.own
     }

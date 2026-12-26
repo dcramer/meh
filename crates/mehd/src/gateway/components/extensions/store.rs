@@ -1,12 +1,17 @@
+use super::{
+    Loaded,
+    repositories::{Catalog, Catalogs},
+};
 use crate::{
     gateway::base::{
         Tx,
-        db::{Stored, json, pair, text, those_read},
+        db::{Stored, json, pair, parse, text, those_read},
+        kept::{KeptKind, keep, kept},
     },
     migrate::Failure,
 };
 use meh_proto::extension::{Kept, Package};
-use rusqlite::Transaction;
+use rusqlite::{Connection, OptionalExtension as _, Transaction};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -39,9 +44,26 @@ pub fn packages_of_their_own(tx: &Transaction) -> Result<(), Failure> {
     Ok(())
 }
 
-pub(super) fn packages(tx: &Tx) -> Stored<BTreeMap<String, Package>> {
+pub(super) fn packages(tx: &Tx) -> Stored<BTreeMap<String, Loaded>> {
     let all = "SELECT mark, package FROM packages";
-    those_read(tx, "packages", all, [], pair)
+    those_read(tx, "packages", all, [], |row| {
+        let (mark, package) = pair(row)?;
+        Ok((mark, Loaded::of(package)))
+    })
+}
+
+pub(super) fn package(db: &Connection, mark: &str) -> Stored<Option<Package>> {
+    let one = "SELECT package FROM packages WHERE mark = ?1";
+    let found = db.query_row(one, [mark], |row| text(row, 0)).optional()?;
+    found.map(|its| parse(&its)).transpose()
+}
+
+pub(super) fn catalogs(tx: &Tx) -> Stored<Catalogs> {
+    kept(tx, KeptKind::ExtensionCatalog)
+}
+
+pub(super) fn put_catalog(tx: &Tx, repository: &str, catalog: Option<&Catalog>) -> Stored<()> {
+    keep(tx, KeptKind::ExtensionCatalog, &repository, catalog)
 }
 
 pub(super) fn put(tx: &Transaction, mark: &str, package: &Package) -> rusqlite::Result<()> {

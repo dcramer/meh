@@ -138,6 +138,8 @@ pub struct Index {
     pub github: GitHub,
     #[serde(default, deserialize_with = "those_known")]
     pub skill_sources: Vec<skill_sources::SkillSource>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub extension_catalogs: String,
     #[serde(default)]
     pub updates: Option<updates::Updates>,
     #[serde(default, deserialize_with = "those_known")]
@@ -610,6 +612,7 @@ impl Index {
             },
             News::GitHub { github } => self.github = github,
             News::SkillSources { sources } => self.skill_sources = sources,
+            News::ExtensionCatalogs { mark } => self.extension_catalogs = mark,
             News::Work { key, doing } => match doing {
                 Some(doing) => drop(self.work.insert(key, doing)),
                 None => drop(self.work.remove(&key)),
@@ -767,6 +770,9 @@ pub enum News {
     },
     SkillSources {
         sources: Vec<skill_sources::SkillSource>,
+    },
+    ExtensionCatalogs {
+        mark: String,
     },
     Work {
         key: work::Key,

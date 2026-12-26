@@ -57,6 +57,7 @@ const PROVIDER_KEY: &str = "provider_key";
 const CONNECTOR: &str = "connector";
 const SKILLS: &str = "skills";
 const ASKED_SKILLS: &str = "asked_skills";
+const EXTENSION_REPOSITORY: &str = "extension_repository";
 const NEWER_COMMAND: &str = "newer_command";
 const EXTENSION: &str = "extension";
 const AGENTS_WANTED: &str = "agents_wanted";
@@ -301,6 +302,7 @@ impl Settings {
             CONNECTOR => put(&mut state.connectors, id, json),
             SKILLS => put(&mut state.skills, id, json),
             ASKED_SKILLS => put(&mut state.asked_skills, id, json),
+            EXTENSION_REPOSITORY => put(&mut state.extension_repositories, id, json),
             NEWER_COMMAND => put(&mut state.newer_commands, id, json),
             EXTENSION => {
                 let Extension { off, package, gone } = parse(json).ok()?;
@@ -384,7 +386,7 @@ impl Settings {
 
     pub fn has_unread_extensions(&self) -> bool {
         let mut unread = self.unread.keys();
-        unread.any(|(kind, _)| kind == EXTENSION)
+        unread.any(|(kind, _)| [EXTENSION, EXTENSION_REPOSITORY, SKILLS].contains(&&**kind))
     }
 
     fn is_named_unread(&self, secret: &str) -> bool {
@@ -596,6 +598,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         options_on: _,
         skills: _,
         asked_skills: _,
+        extension_repositories: _,
         newer_commands: _,
         words: _,
         habitat,
@@ -631,6 +634,11 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(CONNECTOR, &state.connectors, json))
         .chain(of(SKILLS, &state.skills, json))
         .chain(of(ASKED_SKILLS, &state.asked_skills, json))
+        .chain(of(
+            EXTENSION_REPOSITORY,
+            &state.extension_repositories,
+            json,
+        ))
         .chain(of(NEWER_COMMAND, &state.newer_commands, json))
         .chain(of(EXTENSION, &extensions(state), json))
         .chain(of(RUNS_ON, &state.runs_on, |it| json(&it.kept_as())))

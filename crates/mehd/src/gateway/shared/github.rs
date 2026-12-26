@@ -1,6 +1,8 @@
 mod clones;
+mod head;
 
-pub use clones::{CloneError, Clones, Contents, EntryKind, TreeEntry};
+pub use clones::{CloneError, Clones, Contents, EntryKind, RepositoryClone, TreeEntry};
+pub use head::Head;
 
 use crate::{
     gateway::shared::trouble::{Result, Trouble},

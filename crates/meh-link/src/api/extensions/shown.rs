@@ -1,4 +1,4 @@
-use super::{AddExtension, CheckExtension};
+use super::{AddExtension, AddFromRepository, CheckExtension, RemoveRepository};
 use crate::api::{
     agents::InstallAgent, threads::LetTrialRun, updates::UpdateCommand, views::KeepTried,
 };
@@ -17,6 +17,25 @@ pub struct Extensions {
     pub hint: Option<String>,
     pub update_all: Option<UpdateAll>,
     pub to_start_with: ToStartWith,
+    pub repositories: Vec<Repository>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Repository {
+    pub repository: String,
+    pub name: String,
+    pub url: String,
+    pub about: String,
+    pub says: Option<Says>,
+    pub remove: Option<Button>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Source {
+    pub words: String,
+    pub url: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +71,8 @@ pub struct Row {
     pub says: Option<Says>,
     pub opens: bool,
     pub button: Option<Button>,
+    pub kind: String,
+    pub repository: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +118,8 @@ pub enum Does {
     Adds {
         each: Vec<Adds>,
     },
+    AddsFromRepository(AddFromRepository),
+    RemovesRepository(RemoveRepository),
     Keeps(KeepTried),
     LetsRun(LetTrialRun),
     Removes {
@@ -137,6 +160,7 @@ pub struct Question {
     pub button: String,
     pub adds_an_agent: bool,
     pub extensions: Vec<Asked>,
+    pub source: Option<Source>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +225,7 @@ pub struct Page {
     pub once_added: OnceAdded,
     pub works: bool,
     pub agent: Option<ItsAgent>,
+    pub source: Option<Source>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

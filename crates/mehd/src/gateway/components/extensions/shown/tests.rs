@@ -23,10 +23,13 @@ use tokio::runtime::Handle;
 
 fn offer(id: &str, ours: &Value) -> Offer {
     let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+    let package = Package::new(manifest.to_string(), "");
     Offer {
         id: id.to_owned(),
         mark: "2".to_owned(),
-        package: Package::new(manifest.to_string(), ""),
+        kept: Kept::without_files(&package),
+        package,
+        source: None,
     }
 }
 
@@ -35,7 +38,11 @@ fn running(offer: Offer) -> Offer {
     let servers = json!({"mcpServers": {"toy": {"command": "node", "args": ["a.mjs"]}}});
     let servers = servers.to_string().into();
     package.files.insert("mcp.json".to_owned(), servers);
-    Offer { package, ..offer }
+    Offer {
+        kept: Kept::without_files(&package),
+        package,
+        ..offer
+    }
 }
 
 fn shown(index: &Index, offers: Vec<(Offer, Yours)>) -> Shown {
