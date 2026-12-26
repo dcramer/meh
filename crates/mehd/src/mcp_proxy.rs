@@ -15,7 +15,6 @@ use crate::{
     search_path,
     store::SavedToolCall,
 };
-use card::{NotShown, Shows};
 use checks::Checks;
 use meh_link::{
     answer::Failure,
@@ -29,6 +28,7 @@ use meh_proto::{
     event::EventKind,
     id::{DeviceId, ThreadId},
 };
+use result_card::{DisplayError, ResultDisplay};
 use serde_json::{Value, json};
 use server_connection::ServerConnection;
 use sha2::{Digest, Sha256};
@@ -49,11 +49,11 @@ use tracing::Instrument;
 
 mod agents_side;
 mod before;
-mod card;
 mod checks;
 mod file_arguments;
 mod instructions;
 pub mod names;
+mod result_card;
 mod server_connection;
 pub mod skills;
 mod structured_output;
@@ -914,28 +914,28 @@ impl McpProxy {
             .await;
         let mut result = structured_output::normalize_result(result?, &tool);
         let succeeded = result["isError"] != true;
-        let shows = Shows::of(&tool, &result).filter(|_| succeeded);
-        let full_result = shows.is_some().then(|| result.clone());
-        card::is_for_the_agent(&mut result, shows.is_some());
+        let display = ResultDisplay::from_result(&tool, &result).filter(|_| succeeded);
+        let full_result = display.is_some().then(|| result.clone());
+        result_card::sanitize_for_agent(&mut result, display.is_some());
         if let Some(rewrite_result) = call.rewrite_result {
             rewrite_result(&mut result);
         }
         if succeeded {
             save_tool_result(outpost, thread, call.id, &result).await;
         }
-        let (Some(shows), Some(full_result)) = (shows, full_result) else {
+        let (Some(display), Some(full_result)) = (display, full_result) else {
             return Ok(result);
         };
-        let from = card::From {
+        let loader = result_card::ResultCardLoader {
             outpost,
             thread,
-            at: call.target,
+            target: call.target,
             server: &server,
         };
-        match from.shown(shows, &params, full_result).await {
+        match loader.load_event(display, &params, full_result).await {
             Ok((shown, note)) => {
                 if let Some(note) = &note {
-                    card::tells(&mut result, note);
+                    result_card::append_note(&mut result, note);
                 }
                 let saved = call.id.filter(|_| note.is_some()).map(|id| SavedToolCall {
                     id: id.to_owned(),
@@ -945,11 +945,11 @@ impl McpProxy {
                     report_app_error(outpost, thread, call.target, &error.to_string()).await;
                 }
             }
-            Err(NotShown::Page(error)) => {
+            Err(DisplayError::Page(error)) => {
                 report_app_error(outpost, thread, call.target, &error).await
             }
-            Err(NotShown::Card(why)) => {
-                card::tells(&mut result, &format!("Its card wasn't shown: {why}."));
+            Err(DisplayError::Card(why)) => {
+                result_card::append_note(&mut result, &format!("Its card wasn't shown: {why}."));
                 save_tool_result(outpost, thread, call.id, &result).await;
             }
         }

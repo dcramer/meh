@@ -12,114 +12,114 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
 
-const READ_WITHIN: Duration = Duration::from_secs(60);
-const NOTHING_TO_DRAW: &str = "it has no file, and its tool names no page";
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+const NO_RENDERABLE_CONTENT: &str = "it has no file, and its tool names no page";
 
-pub struct Shows {
+pub struct ResultDisplay {
     page: Option<String>,
     card: Option<Result<Said, String>>,
 }
 
-pub enum NotShown {
+pub enum DisplayError {
     Page(String),
     Card(String),
 }
 
-pub struct From<'a> {
+pub struct ResultCardLoader<'a> {
     pub outpost: &'a Outpost,
     pub thread: ThreadId,
-    pub at: &'a ServerTarget,
+    pub target: &'a ServerTarget,
     pub server: &'a Server,
 }
 
-struct Read {
+struct LoadedCard {
     card: Card,
     file: Option<Drawn>,
     note: Option<String>,
 }
 
-impl Shows {
-    pub fn of(tool: &Value, result: &Value) -> Option<Self> {
+impl ResultDisplay {
+    pub fn from_result(tool: &Value, result: &Value) -> Option<Self> {
         let page = app_resource_uri(tool).map(str::to_owned);
         let card = Said::in_result(result);
         (page.is_some() || card.is_some()).then_some(Self { page, card })
     }
 }
 
-pub fn is_for_the_agent(result: &mut Value, shows: bool) {
-    let said_something = result["content"]
+pub fn sanitize_for_agent(result: &mut Value, has_display: bool) {
+    let has_content = result["content"]
         .as_array()
-        .is_some_and(|all| !all.is_empty());
-    let Some(all) = result.as_object_mut() else {
+        .is_some_and(|items| !items.is_empty());
+    let Some(object) = result.as_object_mut() else {
         return;
     };
-    if !shows {
-        if let Some(meta) = all.get_mut("_meta").and_then(Value::as_object_mut) {
+    if !has_display {
+        if let Some(meta) = object.get_mut("_meta").and_then(Value::as_object_mut) {
             meta.remove(CARD);
         }
         return;
     }
-    all.remove("_meta");
-    if said_something {
-        all.remove("structuredContent");
+    object.remove("_meta");
+    if has_content {
+        object.remove("structuredContent");
     }
 }
 
-pub fn tells(result: &mut Value, note: &str) {
-    let line = json!({"type": "text", "text": note});
+pub fn append_note(result: &mut Value, note: &str) {
+    let block = json!({"type": "text", "text": note});
     match result["content"].as_array_mut() {
-        Some(all) => all.push(line),
-        None => result["content"] = json!([line]),
+        Some(content) => content.push(block),
+        None => result["content"] = json!([block]),
     }
 }
 
-impl From<'_> {
-    pub async fn shown(
+impl ResultCardLoader<'_> {
+    pub async fn load_event(
         &self,
-        shows: Shows,
+        display: ResultDisplay,
         params: &Value,
         result: Value,
-    ) -> Result<(EventKind, Option<String>), NotShown> {
-        let Shows { page, card } = shows;
-        let until = Instant::now() + READ_WITHIN;
+    ) -> Result<(EventKind, Option<String>), DisplayError> {
+        let ResultDisplay { page, card } = display;
+        let deadline = Instant::now() + FETCH_TIMEOUT;
         let has_card = card.is_some();
         let page = match page {
             Some(uri) => {
                 let page = self
                     .server
-                    .load_page(self.outpost, self.thread, self.at, &uri);
-                let page = timeout_at(until, page).await;
+                    .load_page(self.outpost, self.thread, self.target, &uri);
+                let page = timeout_at(deadline, page).await;
                 let page = page.unwrap_or_else(|_| Err("reading it took too long".into()));
                 let page = page.map_err(|why| match has_card {
-                    true => NotShown::Card(format!("its page couldn't be read: {why}")),
-                    false => NotShown::Page(why),
+                    true => DisplayError::Card(format!("its page couldn't be read: {why}")),
+                    false => DisplayError::Page(why),
                 });
                 Some((uri, page?))
             }
             None => None,
         };
-        let read = match card {
+        let loaded = match card {
             Some(said) => {
-                let read = async { self.read(said?, page.is_some(), until).await };
-                Some(read.await.map_err(NotShown::Card)?)
+                let loaded = async { self.load_card(said?, page.is_some(), deadline).await };
+                Some(loaded.await.map_err(DisplayError::Card)?)
             }
             None => None,
         };
-        let (block, note) = match (page, read) {
-            (Some((uri, page)), read) => {
-                let (card, note) = read.map_or((None, None), |read| {
+        let (block, note) = match (page, loaded) {
+            (Some((uri, page)), loaded) => {
+                let (card, note) = loaded.map_or((None, None), |loaded| {
                     let card = Card {
-                        drawn: read.file,
-                        ..read.card
+                        drawn: loaded.file,
+                        ..loaded.card
                     };
-                    (Some(card), read.note)
+                    (Some(card), loaded.note)
                 });
-                (self.app(uri, page, params, result, card), note)
+                (self.build_app_block(uri, page, params, result, card), note)
             }
-            (None, read) => {
-                let none = || NotShown::Card(NOTHING_TO_DRAW.into());
-                let Read { card, file, note } = read.ok_or_else(none)?;
-                let Drawn { uri, file } = file.ok_or_else(none)?;
+            (None, loaded) => {
+                let missing = || DisplayError::Card(NO_RENDERABLE_CONTENT.into());
+                let LoadedCard { card, file, note } = loaded.ok_or_else(missing)?;
+                let Drawn { uri, file } = file.ok_or_else(missing)?;
                 let block = Block::Resource {
                     uri,
                     mime: file.mime,
@@ -132,12 +132,12 @@ impl From<'_> {
         };
         let shown = EventKind::Shown {
             content: vec![block],
-            by: self.at.name.clone(),
+            by: self.target.name.clone(),
         };
         Ok((shown, note))
     }
 
-    fn app(
+    fn build_app_block(
         &self,
         uri: String,
         page: Page,
@@ -147,8 +147,8 @@ impl From<'_> {
     ) -> Block {
         let Page { html, hosts } = page;
         Block::App {
-            server: self.at.name.clone(),
-            leads: self.at.route_key.clone(),
+            server: self.target.name.clone(),
+            leads: self.target.route_key.clone(),
             uri,
             html: Data::Text(html),
             domains: hosts.all(),
@@ -160,29 +160,40 @@ impl From<'_> {
         }
     }
 
-    async fn read(&self, said: Said, has_page: bool, until: Instant) -> Result<Read, String> {
+    async fn load_card(
+        &self,
+        said: Said,
+        has_page: bool,
+        deadline: Instant,
+    ) -> Result<LoadedCard, String> {
         if said.file.is_none() && !has_page {
-            return Err(NOTHING_TO_DRAW.into());
+            return Err(NO_RENDERABLE_CONTENT.into());
         }
         let file = match said.file {
             Some(uri) => {
-                let its = |answer: &Value| match has_page {
+                let parser = |answer: &Value| match has_page {
                     true => said::file_for_a_page(answer),
                     false => said::file(&uri, answer),
                 };
-                let file = self.one("file", &uri, until, its).await?;
+                let file = self.fetch_resource("file", &uri, deadline, parser).await?;
                 Some(Drawn { uri, file })
             }
             None => None,
         };
         let is_model = |file: &Drawn| Kind::of_type(&file.file.mime) == Kind::Model;
-        let waits_for_a_press = has_page || file.as_ref().is_some_and(is_model);
-        let preview = match said.preview.filter(|_| waits_for_a_press) {
-            Some(uri) => Some(self.one("preview", &uri, until, said::preview).await?),
+        let needs_preview = has_page || file.as_ref().is_some_and(is_model);
+        let preview = match said.preview.filter(|_| needs_preview) {
+            Some(uri) => Some(
+                self.fetch_resource("preview", &uri, deadline, said::preview)
+                    .await?,
+            ),
             None => None,
         };
         let original = match said.original {
-            Some(Ok(uri)) => Some(self.one("original", &uri, until, said::original).await),
+            Some(Ok(uri)) => Some(
+                self.fetch_resource("original", &uri, deadline, said::original)
+                    .await,
+            ),
             Some(Err(why)) => Some(Err(why)),
             None => None,
         };
@@ -197,20 +208,20 @@ impl From<'_> {
             drawn: None,
             original,
         };
-        Ok(Read { card, file, note })
+        Ok(LoadedCard { card, file, note })
     }
 
-    async fn one(
+    async fn fetch_resource(
         &self,
         which: &str,
         uri: &str,
-        until: Instant,
-        its: impl Fn(&Value) -> Result<File, String>,
+        deadline: Instant,
+        parse: impl Fn(&Value) -> Result<File, String>,
     ) -> Result<File, String> {
-        let asked = self
+        let request = self
             .server
-            .read_resource(self.outpost, self.thread, self.at, uri);
-        let answer = match timeout_at(until, asked).await {
+            .read_resource(self.outpost, self.thread, self.target, uri);
+        let answer = match timeout_at(deadline, request).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(why)) => {
                 let why = seen::on_one_line(&why.message);
@@ -218,6 +229,6 @@ impl From<'_> {
             }
             Err(_) => return Err(format!("reading its {which} took too long")),
         };
-        its(&answer).map_err(|why| format!("its {which} {why}"))
+        parse(&answer).map_err(|why| format!("its {which} {why}"))
     }
 }

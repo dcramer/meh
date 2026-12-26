@@ -74,7 +74,7 @@ looking. It ends when `mcp.json` or a file the program brings changes.
 | **Sending threads** | `gateway/components/exports.rs` and its folder |
 | **Its server, and trying one** | `mehd/src/outpost/extensions.rs`, `outpost/trying.rs` |
 | **Live screens** | `crates/meh-screens`: `host` speaks to the program, `viewer` is what every app uses |
-| **Cards in the conversation** | `crates/meh-cards`: `said.rs` checks what a tool said. `mehd/src/proxy/card.rs` reads its files. `web/conversation/src/cards/` draws them |
+| **Cards in the conversation** | `crates/meh-cards`: `said.rs` checks what a tool said. `mehd/src/mcp_proxy/result_card.rs` reads its files. `web/conversation/src/cards/` draws them |
 | **Running its views, and what a click does** | `gateway/together/views/` |
 | **Asking for them** | `meh-client/src/views` |
 | **Showing them** | `meh-app/src/panel/looks.rs`, `panel/clicks.rs`, `panel/view.rs`, `panel/its_view.rs` |
