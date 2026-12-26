@@ -14,7 +14,11 @@ const apple = ({ states, refuses, dislikes, texts = [], groups = [], uploads = [
       const detail = outside ? [{ type: 'buildBetaDetails', id: 'd1', attributes: { externalBuildState: outside, internalBuildState: inside } }] : [];
       return { data: [{ id: 'b1', attributes: { processingState: processing } }], included: [...detail, ...groups.map((id) => ({ type: 'betaGroups', id }))] };
     }
-    if (method === 'GET' && path.startsWith('/v1/apps/a1/buildUploads?')) return { data: uploads.map((state) => ({ attributes: { state: { state }, cfBundleVersion: '1500' } })) };
+    if (method === 'GET' && path.startsWith('/v1/apps/a1/buildUploads?')) {
+      const query = new URLSearchParams(path.split('?')[1]);
+      const states = query.get('filter[state]').split(',');
+      return { data: uploads.filter((state) => states.includes(state)).map((state) => ({ attributes: { state: { state }, cfBundleVersion: about.build, cfBundleShortVersionString: about.version } })) };
+    }
     if (method === 'GET') return { data: texts };
     asked.push([`${method} ${path}`, body.data]);
     if (body.data.attributes?.whatsNew?.match(dislikes ?? /^$/)) throw Object.assign(new Error('App Store Connect (422)'), { status: 422 });
@@ -102,6 +106,23 @@ test('an upload that Apple has not turned into a build yet is not sent again', a
   assert.equal(await knows([], [['PROCESSING']]), 'yes');
   assert.equal(await knows(['PROCESSING']), 'yes');
   assert.equal(await knows(['AWAITING_UPLOAD', 'FAILED']), 'no', 'one that broke off has to be sent again');
+});
+
+test('Beta checks the highest iOS build across versions before building a patch', async () => {
+  const store = {
+    app: async () => 'a1',
+    ask: async (_, path) => {
+      if (path.startsWith('/v1/builds?')) return { data: [] };
+      const query = new URLSearchParams(path.split('?')[1]);
+      assert.equal(query.get('filter[platform]'), 'IOS');
+      assert.equal(query.get('filter[state]'), 'PROCESSING,COMPLETE');
+      assert.equal(query.get('filter[cfBundleShortVersionString]'), null);
+      assert.equal(query.get('sort'), '-cfBundleVersion');
+      assert.equal(query.get('limit'), '1');
+      return { data: [{ attributes: { cfBundleVersion: '2501', cfBundleShortVersionString: '0.5.0' } }] };
+    },
+  };
+  assert.equal(await uploadStatus(store, { version: '0.4.1', build: '2500.1', to: 'beta' }), 'newer');
 });
 
 test('a build for the team reaches nobody else, and asks for no review', async () => {

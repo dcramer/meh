@@ -47,11 +47,16 @@ export async function find(store, app, { version, build }) {
 export async function uploadStatus(store, about) {
   const app = await store.app();
   if (await find(store, app, about)) return 'yes';
-  const asked = new URLSearchParams({ 'filter[cfBundleShortVersionString]': about.version, 'filter[platform]': 'IOS', limit: '200' });
+  const asked = new URLSearchParams({ 'filter[platform]': 'IOS', 'filter[state]': ON_ITS_WAY.join(','), sort: '-cfBundleVersion', limit: '1' });
+  if (about.to === 'team') {
+    asked.set('filter[cfBundleShortVersionString]', about.version);
+    asked.set('filter[cfBundleVersion]', about.build);
+  }
   const { data = [] } = await store.ask('GET', `/v1/apps/${app}/buildUploads?${asked}`);
-  const builds = data.filter((one) => ON_ITS_WAY.includes(one.attributes.state?.state)).map((one) => one.attributes.cfBundleVersion);
-  if (builds.includes(about.build)) return 'yes';
-  if (builds.some((build) => build.localeCompare(about.build, 'en', { numeric: true }) > 0)) return 'newer';
+  const latest = data[0]?.attributes;
+  if (!latest) return 'no';
+  if (latest.cfBundleVersion === about.build && latest.cfBundleShortVersionString === about.version) return 'yes';
+  if (latest.cfBundleVersion.localeCompare(about.build, 'en', { numeric: true }) > 0) return 'newer';
   return 'no';
 }
 
@@ -125,7 +130,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const store = ownStore();
     if (step === 'has') {
       if (to === 'team') await store.team(await store.app());
-      console.log(await uploadStatus(store, { version, build }));
+      console.log(await uploadStatus(store, { version, build, to }));
     } else if (step === 'offer') {
       const channel = process.env.MEH_BUILT_FOR;
       const notes = channel === 'stable'

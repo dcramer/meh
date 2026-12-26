@@ -477,7 +477,7 @@ Or go without, with MEH_SENTRY_DSN=none"
     app_store
     already=$(node scripts/ios-testflight.mjs has "$MEH_NAME" "$apple_build" "$to") || fail "couldn't ask Apple which builds it has"
     if [ "$to" = beta ] && [ "$already" = newer ]; then
-      echo "TestFlight already has a newer build of $MEH_NAME, so Beta keeps it"
+      echo "TestFlight already has a newer build than $MEH_NAME ($apple_build), so Beta keeps it"
       exit 0
     fi
     if [ "$already" != yes ]; then
