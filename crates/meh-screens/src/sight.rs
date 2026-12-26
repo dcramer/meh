@@ -119,10 +119,10 @@ impl Sight {
         left
     }
 
-    pub fn scrolls(&mut self, by: Side, reaches_its_content: bool) -> Option<Side> {
+    pub fn scrolls(&mut self, mode: Mode, by: Side) -> Option<Side> {
         let left = self.moves(by);
         let zoom = self.view?.zoom;
-        let goes_on = reaches_its_content && left != (0., 0.);
+        let goes_on = mode == Mode::Interact && left != (0., 0.);
         goes_on.then_some((-left.0 / zoom, -left.1 / zoom))
     }
 
@@ -345,18 +345,20 @@ mod tests {
     }
 
     #[test]
-    fn scrolling_moves_the_picture_and_then_what_it_shows() {
+    fn scrolling_moves_the_picture_and_then_the_page_but_only_while_you_interact() {
         let mut sight = page_in_a_panel();
         sight.jumps(sight.fits().unwrap().whole());
-        assert_eq!(sight.scrolls((0., -30.), false), None);
-        let page = sight.scrolls((0., -30.), true);
+        for mode in [Mode::Observe, Mode::Annotate] {
+            assert_eq!(sight.scrolls(mode, (0., -30.)), None);
+        }
+        let page = sight.scrolls(Mode::Interact, (0., -30.));
         assert_eq!(page, Some((0., 60.)), "as far as your fingers went");
 
         sight.jumps(sight.fits().unwrap().on((640., 400.), 2.));
         let top = sight.view().unwrap().y;
-        assert_eq!(sight.scrolls((0., -300.), true), None);
+        assert_eq!(sight.scrolls(Mode::Interact, (0., -300.)), None);
         assert_eq!(sight.view().unwrap().y, top - 300.);
-        let page = sight.scrolls((0., -100.), true);
+        let page = sight.scrolls(Mode::Interact, (0., -100.));
         assert_eq!(page, Some((0., 25.)), "only what the picture left");
     }
 

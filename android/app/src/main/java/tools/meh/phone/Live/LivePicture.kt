@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Outline
 import android.graphics.SurfaceTexture
 import android.view.HapticFeedbackConstants
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.TextureView
@@ -233,8 +232,7 @@ internal class LivePicture(context: Context, asks: (JSONObject) -> JSONObject?, 
         if (!isEnabled || !hasPicture || event.action != MotionEvent.ACTION_SCROLL) return super.onGenericMotionEvent(event)
         val across = event.getAxisValue(MotionEvent.AXIS_HSCROLL) * config.scaledHorizontalScrollFactor
         val down = event.getAxisValue(MotionEvent.AXIS_VSCROLL) * config.scaledVerticalScrollFactor
-        val zooms = event.metaState and (KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON) != 0
-        at("scrolls", event.x, event.y, "dx" to across / density, "dy" to down / density, "zooms" to zooms)
+        at("scrolls", event.x, event.y, "dx" to across / density, "dy" to down / density)
         return true
     }
 

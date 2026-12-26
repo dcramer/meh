@@ -73,8 +73,6 @@ pub struct About {
     #[serde(default)]
     pub hovers: bool,
     #[serde(default)]
-    pub scrolls: bool,
-    #[serde(default)]
     pub touch: bool,
     #[serde(default)]
     pub follow: Option<String>,
@@ -135,7 +133,6 @@ impl About {
             looks: self.looks,
             points: self.points,
             hovers: self.hovers,
-            scrolls: self.scrolls,
             touch: self.touch,
             follow,
             whole,

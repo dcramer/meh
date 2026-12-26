@@ -82,8 +82,6 @@ pub enum Does {
         y: f32,
         dx: f32,
         dy: f32,
-        #[serde(default)]
-        zooms: bool,
     },
     Pinches {
         by: f32,
@@ -385,8 +383,7 @@ impl Glass {
 
     fn moves(&mut self, by: Side, on: Side) -> Option<Wants> {
         self.has_moved = true;
-        let reaches = self.mode.scrolls(&self.its) && self.note.is_none();
-        let by = self.sight.scrolls(by, reaches)?;
+        let by = self.sight.scrolls(self.mode, by)?;
         Some(self.wheel(on, by))
     }
 
@@ -487,20 +484,14 @@ impl Glass {
             Does::Drags { is, x, y, dx, dy } => {
                 wants = self.drags(is, (x, y), (dx, dy), now);
             }
-            Does::Scrolls {
-                x,
-                y,
-                dx,
-                dy,
-                zooms,
-            } => {
+            Does::Scrolls { x, y, dx, dy } => {
                 let Some(on) = self.sight.nearest((x, y)) else {
                     return wants;
                 };
                 if self.its.looks {
                     let turns = self.note.is_none();
                     wants.extend(turns.then(|| self.wheel(on, (-dx, -dy))));
-                } else if zooms && self.mode != Mode::Interact {
+                } else if self.mode != Mode::Interact {
                     self.has_moved = true;
                     self.sight.zooms(by_wheel(dy), Some((x, y)), Duration::ZERO);
                 } else {
@@ -924,45 +915,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_scrolls_while_you_observe_until_you_write_a_note() {
-        let now = Instant::now();
-        let its = OnScreen {
-            scrolls: true,
-            ..page()
-        };
-        let mut glass = glass(its, now);
-        does(&mut glass, json!({"do": "lands", "x": 200, "y": 200}), now);
-        let drag = |is: &str, dy: f32| json!({"do": "drags", "is": is, "x": 200, "y": 200, "dx": 0, "dy": dy});
-        does(&mut glass, drag("begins", 0.), now);
-        let scrolled = does(&mut glass, drag("moves", -30.), now);
-        assert!((scrolled[0]["dy"].as_f64().unwrap() - 50.).abs() < 0.01);
-        assert!(glass.drawn(now).follows, "the picture stayed");
-
-        let before = glass.sight.view().unwrap();
-        let wheel = |zooms: bool| json!({"do": "scrolls", "x": 200, "y": 200, "dx": 0, "dy": -30, "zooms": zooms});
-        assert_eq!(does(&mut glass, wheel(false), now)[0]["do"], "wheel");
-        assert_eq!(glass.sight.view(), Some(before));
-        let pinch = json!({"do": "pinches", "by": 2, "x": 200, "y": 0, "dx": 0, "dy": 0});
-        assert!(does(&mut glass, pinch, now).is_empty());
-        assert!(glass.sight.view().unwrap().zoom > before.zoom);
-        assert!(
-            does(&mut glass, drag("moves", -30.), now).is_empty(),
-            "the picture goes first"
-        );
-        assert!(does(&mut glass, wheel(true), now).is_empty());
-
-        does(&mut glass, json!({"do": "switches", "to": "annotate"}), now);
-        let at = taps(&mut glass, now);
-        glass.found(&which(), at, thing("Buy", 600., 400.), "");
-        does(&mut glass, drag("begins", 0.), now);
-        assert!(does(&mut glass, drag("moves", -900.), now).is_empty());
-        does(&mut glass, drag("ends", -900.), now);
-        does(&mut glass, json!({"do": "closes"}), now);
-        let later = now + Duration::from_millis(16);
-        assert!(does(&mut glass, json!({"do": "goes"}), later).is_empty());
-    }
-
-    #[test]
     fn a_note_adds_what_you_tap_and_stands_clear_of_it() {
         let now = Instant::now();
         let mut glass = glass(page(), now);
@@ -1000,6 +952,22 @@ mod tests {
         finds(&mut glass, thing("Buy", 600., 700.), "");
         does(&mut glass, json!({"do": "switches", "to": "observe"}), now);
         assert!(glass.note.is_none(), "it ends with the mode");
+    }
+
+    #[test]
+    fn a_picture_stays_where_a_closed_note_leaves_it() {
+        let now = Instant::now();
+        let mut glass = glass(page(), now);
+        does(&mut glass, json!({"do": "switches", "to": "annotate"}), now);
+        let at = taps(&mut glass, now);
+        glass.found(&which(), at, thing("Buy", 600., 700.), "");
+        does(&mut glass, json!({"do": "lands", "x": 200, "y": 200}), now);
+        let drag = |is: &str, dx: f32| json!({"do": "drags", "is": is, "x": 200, "y": 200, "dx": dx, "dy": 0});
+        does(&mut glass, drag("begins", 0.), now);
+        does(&mut glass, drag("ends", -900.), now);
+        assert!(glass.fling.is_some());
+        does(&mut glass, json!({"do": "closes"}), now);
+        assert!(glass.fling.is_none());
     }
 
     #[test]

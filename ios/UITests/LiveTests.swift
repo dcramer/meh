@@ -26,8 +26,6 @@ final class LiveTests: PhoneTests {
         phone.see(phone.text(saying: "Hello ada"), "the page, signed in")
         phone.tap("Hide the keyboard")
         phone.gone(keyboard, "the keyboard")
-        phone.tap("Observe")
-        phone.rests(screen, "all of the page again")
         phone.pictureChanges(screen, "the page, scrolled") {
             at(640, 700, in: screen).press(forDuration: 0.05, thenDragTo: at(640, 200, in: screen))
         }

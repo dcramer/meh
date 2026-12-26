@@ -491,7 +491,6 @@ const tell = () => {
     video: chrome?.films ?? false,
     points: true,
     hovers: true,
-    scrolls: true,
     agent,
     used,
   }));

@@ -278,9 +278,8 @@ const tests = ({ name, path }) => {
     await until(() => pointsAt(310), (it) => it.startsWith('link "Far down"'));
   });
 
-  test("a page scrolls under you, but not while the agent drags something", async () => {
-    const page = await open("points");
-    assert.equal(onScreen().find(({ id }) => id === page).scrolls, true);
+  test("you can scroll a page, but not while the agent drags something", async () => {
+    await open("points");
     const scrolls = () => use({ do: "wheel", x: 20, y: 700, dx: 0, dy: 2000, held: {} });
     const dragged = call("browser_drag");
     await call("list");

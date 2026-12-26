@@ -171,8 +171,7 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
         guard let phase = Self.phase(of: drag) else { return }
         let by = phase == "ends" ? (drag.state == .ended ? drag.velocity(in: self) : .zero) : drag.translation(in: self)
         if isScrolling {
-            let zooms = !drag.modifierFlags.isDisjoint(with: [.control, .command])
-            if phase == "moves" { does("scrolls", at: drag.location(in: self), ["dx": by.x, "dy": by.y, "zooms": zooms]) }
+            if phase == "moves" { does("scrolls", at: drag.location(in: self), ["dx": by.x, "dy": by.y]) }
         } else {
             does("drags", at: drag.location(in: self), ["is": phase, "dx": by.x, "dy": by.y])
         }

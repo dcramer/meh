@@ -24,8 +24,6 @@ pub struct OnScreen {
     pub hovers: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub touch: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub scrolls: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
