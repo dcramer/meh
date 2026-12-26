@@ -152,6 +152,60 @@ pub fn in_short(room: &Room, now: u64) -> String {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Summary {
+    pub words: String,
+    pub age: Option<String>,
+    pub is_low: bool,
+}
+
+impl Summary {
+    pub fn plain(words: String) -> Self {
+        Self {
+            words,
+            ..Self::default()
+        }
+    }
+
+    pub fn in_full(&self) -> String {
+        match &self.age {
+            Some(age) => format!("{}, {age}", self.words),
+            None => self.words.clone(),
+        }
+    }
+}
+
+pub fn summary(its: &ProfileState, credit: Option<String>, now: u64) -> Summary {
+    match its.known_room(now) {
+        Some(Room::Left {
+            percent,
+            window,
+            as_of_ms,
+            ..
+        }) => Summary {
+            words: words::share_left(percent, &window),
+            age: is_old(as_of_ms, now).then(|| ago(as_of_ms, now)),
+            is_low: percent < LOW,
+        },
+        Some(room) => Summary {
+            is_low: room.is_out(),
+            ..Summary::plain(words::room(&room, now))
+        },
+        None => Summary::plain(
+            credit
+                .or_else(|| last_reset(its, now))
+                .unwrap_or_else(|| words::room(&its.room, now)),
+        ),
+    }
+}
+
+fn last_reset(its: &ProfileState, now: u64) -> Option<String> {
+    let reset = its.meters.iter().filter(|its| its.is_for_any_model);
+    let reset = reset.filter(|its| its.left_percent.is_none());
+    let last = reset.max_by_key(|its| its.reading.resets_at_ms)?;
+    Some(window(last, now).resets).filter(|words| !words.is_empty())
+}
+
 pub fn notice(name: &str, room: &Room, others: bool, now: u64) -> Option<String> {
     let Room::Out { until_ms } = room else {
         return None;
@@ -201,6 +255,75 @@ mod tests {
             resets_at_ms: Some(resets),
             as_of_ms: as_of,
         }
+    }
+
+    #[test]
+    fn a_summary_always_says_a_limit_thats_known() {
+        let resets = NOW + 2 * HOUR;
+        let state = |room, readings: &[Reading]| ProfileState {
+            room,
+            meters: readings.iter().map(meter).collect(),
+            ..ProfileState::default()
+        };
+        let says = |its: &ProfileState, credit: Option<&str>| {
+            let summary = summary(its, credit.map(str::to_owned), NOW);
+            (summary.in_full(), summary.is_low)
+        };
+        let left = |percent| Room::Left {
+            percent,
+            window: "week".into(),
+            as_of_ms: NOW,
+            resets_at_ms: Some(resets),
+        };
+        let credit = Some("$4.00 left");
+        assert_eq!(
+            says(&state(left(41.0), &[]), credit),
+            ("41% of week left".into(), false)
+        );
+        assert_eq!(
+            says(&state(left(22.0), &[]), None),
+            ("22% of week left".into(), true)
+        );
+        let out = Room::Out { until_ms: resets };
+        assert!(says(&state(out.clone(), &[]), None).1);
+        let spent = [reading("all", "week", 99.9, NOW, resets)];
+        assert_eq!(
+            says(&state(Room::PerUse, &spent), None),
+            says(&state(out, &[]), None)
+        );
+        let old = summary(&state(left(41.0), &[]), None, NOW + HOUR);
+        assert_eq!(old.words, "41% of week left");
+        assert_eq!(old.in_full(), "41% of week left, 1 hour ago");
+        let live = [
+            reading("all", "5-hour", 10.0, NOW, resets),
+            reading("all", "month", 80.0, NOW, resets),
+        ];
+        assert_eq!(
+            says(&state(Room::PerUse, &live), credit),
+            ("20% of month left".into(), true),
+            "also when it's billed per use"
+        );
+        assert_eq!(
+            says(&state(Room::PerUse, &[]), credit),
+            ("$4.00 left".into(), false)
+        );
+        assert_eq!(
+            says(&state(Room::PerUse, &[]), None),
+            ("Billed per use".into(), false)
+        );
+        let past = [
+            reading("all", "week", 10.0, NOW - 9 * HOUR, NOW - HOUR),
+            reading("all", "5-hour", 80.0, NOW - 9 * HOUR, NOW - 5 * HOUR),
+        ];
+        let of_one_model = reading("fable", "week", 99.9, NOW, resets);
+        let all = [past[0].clone(), past[1].clone(), of_one_model];
+        let (words, is_low) = says(&state(Room::Unknown, &all), None);
+        assert_eq!(words, window(&meter(&past[0]), NOW).resets);
+        assert!(words.starts_with("Reset ") && !is_low, "{words}");
+        assert_eq!(
+            says(&state(Room::Unknown, &[]), None),
+            (String::new(), false)
+        );
     }
 
     #[test]

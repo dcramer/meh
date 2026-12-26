@@ -2,7 +2,6 @@ use super::{big, big_logo};
 use crate::{
     groups::Grouped,
     look::look,
-    names::Named as _,
     over::{Answer, then},
     rows::{Head, Row, group, needs_you, section},
     shell::{At, Shell},
@@ -40,21 +39,6 @@ impl Shell {
             }
             None => big_logo(profile.harness, cx),
         }
-    }
-
-    pub(super) fn agents_of_key(&self, key: KeyId, cx: &App) -> Div {
-        let state = &self.hub.read(cx).index.state;
-        let on = provider_keys::agents_on(state, key).into_iter();
-        let logos = on.map(|agent| {
-            div()
-                .id(agent.slug())
-                .role(Role::Image)
-                .named(agent.name())
-                .tooltip(ui::tip(agent.name(), &self.holes))
-                .child(ui::agent(agent, &look(cx)))
-        });
-        let row = div().flex().flex_none().items_center().gap(px(8.));
-        row.children(logos)
     }
 
     pub(super) fn render_key(

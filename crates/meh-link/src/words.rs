@@ -3,6 +3,10 @@ use meh_proto::words::{ago, when};
 
 const HOUR: u64 = 60 * 60_000;
 
+pub fn share_left(percent: f64, window: &str) -> String {
+    format!("{percent:.0}% of {window} left")
+}
+
 pub fn room(room: &Room, now: u64) -> String {
     match room {
         Room::Left {
@@ -11,7 +15,7 @@ pub fn room(room: &Room, now: u64) -> String {
             as_of_ms,
             ..
         } => {
-            let left = format!("{percent:.0}% of {window} left");
+            let left = share_left(*percent, window);
             if now.saturating_sub(*as_of_ms) < HOUR {
                 left
             } else {

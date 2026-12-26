@@ -145,6 +145,15 @@ impl ProfileState {
         })
     }
 
+    pub fn known_room(&self, now_ms: u64) -> Option<Room> {
+        if matches!(self.room, Room::Left { .. } | Room::Out { .. }) {
+            return Some(self.room.clone());
+        }
+        let general = self.meters.iter().filter(|its| its.is_for_any_model);
+        let room = Room::tightest(general.map(|its| &its.reading), now_ms);
+        (room != Room::Unknown).then_some(room)
+    }
+
     pub fn room_of(&self, model: &str) -> Room {
         self.models.get(model).cloned().unwrap_or_default()
     }

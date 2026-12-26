@@ -1,5 +1,5 @@
 use crate::harness;
-pub use meh_link::words::{room, sentence};
+pub use meh_link::words::{room, sentence, share_left};
 use meh_link::{
     api::{Index, agents::EVERY_DEVICE_TAKES},
     shared::{Profile, State},
@@ -84,19 +84,38 @@ pub fn pays_with(state: &State, profile: &Profile) -> String {
     }
 }
 
+pub fn plan_or_key(state: &State, profile: &Profile) -> String {
+    match &profile.account {
+        Account::Provider { ends, .. } => format!("Key …{ends}"),
+        Account::ApiKey { ends, .. } if !ends.is_empty() => format!("Key …{ends}"),
+        Account::ChatGpt { .. } => "ChatGPT plan".into(),
+        Account::Subscription { plan, .. } => plan_of(state, profile.harness, plan.as_deref())
+            .unwrap_or_else(|| {
+                harness::shown(state, profile.harness)
+                    .accounts
+                    .nameless
+                    .clone()
+            }),
+        _ => pays_with(state, profile),
+    }
+}
+
+fn plan_of(state: &State, of: Harness, plan: Option<&str>) -> Option<String> {
+    let its = harness::shown(state, of).accounts;
+    let plan = plan?;
+    let plan = plan.strip_prefix(&*its.plan_starts).unwrap_or(plan);
+    Some(format!("{}{}", its.plan_of, plan_name(plan)))
+}
+
 pub fn account(state: &State, of: Harness, account: &Account) -> String {
     match account {
         Account::Subscription { email, plan, .. } => {
-            let shown = harness::shown(state, of);
-            let its = &shown.accounts;
-            let plan = plan.as_ref();
-            let plan = plan.map(|plan| plan.strip_prefix(&*its.plan_starts).unwrap_or(plan));
-            let plan = plan.map(|plan| format!("{}{}", its.plan_of, plan_name(plan)));
+            let plan = plan_of(state, of, plan.as_deref());
             let company = account.company().map(str::to_owned);
             let parts = plan.into_iter().chain(email.clone()).chain(company);
             let parts: Vec<_> = parts.collect();
             if parts.is_empty() {
-                its.nameless.clone()
+                harness::shown(state, of).accounts.nameless.clone()
             } else {
                 parts.join(", ")
             }
@@ -424,6 +443,21 @@ mod tests {
             ),
             "API key ending in 4f2a"
         );
+        let short = |account: &Account| {
+            let its = Profile {
+                harness: Harness::Codex,
+                ..profile(account.clone())
+            };
+            plan_or_key(&State::default(), &its)
+        };
+        assert_eq!(short(&person), "ChatGPT Pro");
+        let unnamed = Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: None,
+            organization: None,
+        };
+        assert!(!short(&unnamed).contains("dana"), "that's in its tooltip");
+        assert_eq!(short(&Account::key("sk-ant-4f2a")), "Key …4f2a");
         let google = |plan: Option<&str>| {
             let plan = plan.map(str::to_owned);
             let account = Account::Subscription {

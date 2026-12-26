@@ -7,12 +7,12 @@ pub use models::{SEARCH, Unfolded};
 use crate::{
     groups::Grouped,
     look::{button_ground, look},
-    names::Named as _,
     over::{Line, then},
-    rows::{Head, Row, chevron, group, needs_you, panel, section},
+    rows::{Head, Row, group, needs_you, panel, section},
     settings::meters::meters,
     shell::{At, Shell},
-    ui::{self, Ring as _, Weight},
+    table::{Table, TableRow, small, title},
+    ui::{self, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -39,6 +39,7 @@ use meh_proto::{
     id::{ProfileId, ProjectId},
     profile::{Account, Harness},
 };
+use std::iter;
 
 fn big(logo: Svg) -> Svg {
     logo.size(px(28.))
@@ -46,6 +47,33 @@ fn big(logo: Svg) -> Svg {
 
 fn big_logo(harness: Harness, cx: &App) -> Svg {
     big(ui::agent(harness, &look(cx)))
+}
+
+#[derive(Clone, Copy)]
+struct Columns {
+    left: Pixels,
+    used: Pixels,
+    table: Table,
+}
+
+impl Columns {
+    fn for_width(width: f32) -> Self {
+        let table = Table::for_width(width);
+        Self {
+            left: px(180.),
+            used: px(144.),
+            table,
+        }
+    }
+
+    fn titles(self, cx: &App) -> Div {
+        let used = self
+            .table
+            .is_wide
+            .then(|| title(format!("Tokens, {DAYS_SHOWN} days"), self.used, cx).text_right());
+        let left = title("Left", self.left, cx).text_right();
+        self.table.titles(iter::once(left).chain(used))
+    }
 }
 
 impl Shell {
@@ -63,138 +91,172 @@ impl Shell {
             let account = words::pays_with(&self.hub.read(cx).index.state, profile);
             search.finds(&profile.name, &[Some(&account), profile.group.as_deref()])
         });
-        let cards: Vec<_> = profiles
+        let columns = Columns::for_width(self.room_on_a_page(window));
+        let rows: Vec<_> = profiles
             .into_iter()
-            .map(|(id, profile)| self.render_card(id, profile, cx))
+            .map(|(id, profile)| self.profile_row(id, profile, columns, cx))
             .collect();
         let mut content = vec![Head::new("Profiles").action(add).render()];
         let is_searched = search.is_on();
         content.extend(search.field);
-        content.push(if cards.is_empty() && is_searched {
+        content.push(if rows.is_empty() && is_searched {
             ui::nothing_found(cx)
-        } else if cards.is_empty() {
+        } else if rows.is_empty() {
             let words = "A profile is a plan or a key, and the agents that use it.";
             ui::quiet(words, cx)
                 .text_size(ui::CONTROL)
                 .line_height(relative(1.5))
                 .into_any_element()
         } else {
-            group(cards)
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(columns.titles(cx))
+                .child(group(rows))
+                .into_any_element()
         });
         content
     }
 
-    fn render_card(
+    fn profile_row(
         &self,
         id: ProfileId,
         profile: Profile,
+        columns: Columns,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
-        let index = &self.hub.read(cx).index;
-        let limits = limits::limits(index, id, &[], meh_client::now_ms()).windows;
-        let waits = index.profile(id, meh_client::now_ms()).needs_sign_in;
-        let wanted = sign_ins::of_profile(index, id).first().copied();
-        let used = self.used(id, cx).filter(|_| limits.is_empty() && !waits);
-        let used = used.filter(|used| used.tokens > 0).map(|used| {
-            let much = used.billed;
-            let much = much.unwrap_or_else(|| format!("{} tokens", words::tokens(used.tokens)));
-            ui::quiet(format!("{much} in {DAYS_SHOWN} days"), cx).flex_none()
-        });
-        let key = profile.account.provider_key();
-        let left = key.filter(|_| !waits).and_then(|key| self.credit_of(key));
-        let left = left.map(|left| ui::quiet(left, cx).flex_none());
-        let used = used.filter(|_| left.is_none());
-        let who = words::pays_with(&self.hub.read(cx).index.state, &profile);
-        let is_refused = key.is_some_and(|key| why_its_refused(index, key).is_some());
-        let signs_in = waits || wanted.is_some() || is_refused;
-        let to_models = key.filter(|key| !signs_in && no_agent_has_a_model(index, *key));
-        let sign_in = (signs_in || to_models.is_some()).then(|| {
-            let words = match to_models {
-                Some(_) => "Choose models",
-                None => sign_ins::button(&profile.account),
-            };
-            let button = ui::button(
-                SharedString::from(format!("sign-in-{id}")),
-                words,
-                Weight::Plain,
-                cx,
-            )
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                match (to_models, wanted) {
-                    (Some(key), _) => shell.go(At::KeyModels(key), window, cx),
-                    (None, Some(to)) => shell.sign_in_wanted(to, window, cx),
-                    (None, None) => shell.sign_in_to(id, window, cx),
-                }
-            }));
-            let keep = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(12.))
-                .on_mouse_down(MouseButton::Left, keep)
-                .child(needs_you(cx))
-                .child(button)
-        });
-        let top = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(12.))
-            .child(self.key_logo(&profile, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(140.))
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .line_height(relative(1.3))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(profile.name.clone()),
-                    )
-                    .child(ui::quiet(who, cx).truncate()),
-            )
-            .children(left)
-            .children(used)
-            .children(match key {
-                Some(key) => Some(self.agents_of_key(key, cx).into_any_element()),
-                None => {
-                    let mark = self.agent_mark(id, profile.harness, cx);
-                    mark.map(IntoElement::into_any_element)
-                }
+        let left = match place::why_off(&self.hub.read(cx).index, None, id) {
+            Some(why) => limits::Summary::plain(why),
+            None => self.limit_summary(id, &profile, cx),
+        };
+        let left = div()
+            .id(SharedString::from(format!("left-{id}")))
+            .map(|cell| match columns.table.is_wide {
+                true => cell.flex_none().w(columns.left),
+                false => cell.min_w_0().max_w(columns.left),
             })
-            .children(profile.group.map(|group| ui::tag(group, true, cx)))
-            .children(sign_in);
-        let top = div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(top)
-            .child(chevron(cx));
-        panel(cx)
-            .id(SharedString::from(id.to_string()))
+            .truncate()
+            .text_right()
+            .text_size(ui::CONTROL)
+            .text_color(if left.is_low { look.text } else { look.quiet })
+            .when(!left.words.is_empty(), |cell| {
+                cell.tooltip(ui::tip(left.in_full(), &self.holes))
+            })
+            .when(left.age.is_some(), |cell| {
+                cell.opacity(ui::OLD)
+                    .role(Role::Label)
+                    .aria_label(left.in_full())
+            })
+            .child(left.words);
+        let used = self.used(id, cx).filter(|used| used.tokens > 0);
+        let used = used.map(|used| words::tokens(used.tokens));
+        let used = columns.table.is_wide.then(|| {
+            small(used.unwrap_or_default(), cx)
+                .flex_none()
+                .w(columns.used)
+                .text_right()
+        });
+        let act = self.required_action(id, &profile, cx);
+        let last = act.map_or_else(
+            || used.map(IntoElement::into_any_element),
+            |act| {
+                let act = act.when(columns.table.is_wide, |act| act.min_w(columns.used));
+                Some(act.justify_end().into_any_element())
+            },
+        );
+        let state = &self.hub.read(cx).index.state;
+        let plan = columns.table.is_wide.then(|| {
+            div()
+                .id(SharedString::from(format!("plan-{id}")))
+                .min_w_0()
+                .truncate()
+                .tooltip(ui::tip(words::pays_with(state, &profile), &self.holes))
+                .child(small(words::plan_or_key(state, &profile), cx).truncate())
+        });
+        let group = profile.group.clone();
+        let mark = match profile.account.provider_key() {
+            Some(_) => None,
+            None => self.agent_mark(id, profile.harness, cx),
+        };
+        let group = group.map(|group| ui::tag(group, true, cx));
+        let beside = plan
+            .map(IntoElement::into_any_element)
+            .into_iter()
+            .chain(group.map(IntoElement::into_any_element))
+            .chain(mark.map(IntoElement::into_any_element));
+        let row = TableRow {
+            id: SharedString::from(id.to_string()),
+            name: profile.name.clone(),
+            icon: self.key_logo(&profile, cx).size(px(18.)),
+            beside: beside.collect(),
+            cells: iter::once(left.into_any_element()).chain(last).collect(),
+            chevron: "chevron-right",
+            is_nested: false,
+            is_faint: false,
+        };
+        columns
+            .table
+            .row(row, &self.holes, cx)
             .role(Role::Link)
-            .named(profile.name)
-            .relative()
-            .tab_index(0)
-            .p(px(16.))
-            .gap(px(16.))
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2))
-            .ring(look.focus)
             .on_click(
                 cx.listener(move |shell, _, window, cx| shell.go(At::Profile(id), window, cx)),
             )
-            .child(top)
-            .when(!limits.is_empty() && !waits, |card| {
-                card.child(meters(id, limits, cx))
-            })
+    }
+
+    fn required_action(
+        &self,
+        id: ProfileId,
+        profile: &Profile,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let index = &self.hub.read(cx).index;
+        let waits = index.profile(id, meh_client::now_ms()).needs_sign_in;
+        let wanted = sign_ins::of_profile(index, id).first().copied();
+        let key = profile.account.provider_key();
+        let is_refused = key.is_some_and(|key| why_its_refused(index, key).is_some());
+        let signs_in = waits || wanted.is_some() || is_refused;
+        let to_models = key.filter(|key| !signs_in && no_agent_has_a_model(index, *key));
+        if !signs_in && to_models.is_none() {
+            return None;
+        }
+        let words = match to_models {
+            Some(_) => "Choose models",
+            None => sign_ins::button(&profile.account),
+        };
+        let button = ui::button(
+            SharedString::from(format!("sign-in-{id}")),
+            words,
+            Weight::Plain,
+            cx,
+        )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            match (to_models, wanted) {
+                (Some(key), _) => shell.go(At::KeyModels(key), window, cx),
+                (None, Some(to)) => shell.sign_in_wanted(to, window, cx),
+                (None, None) => shell.sign_in_to(id, window, cx),
+            }
+        }));
+        let keep = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
+        let control = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .on_mouse_down(MouseButton::Left, keep)
+            .child(needs_you(cx))
+            .child(button);
+        Some(control)
+    }
+
+    fn limit_summary(&self, id: ProfileId, profile: &Profile, cx: &App) -> limits::Summary {
+        let now = meh_client::now_ms();
+        let key = profile.account.provider_key();
+        let credit = key.and_then(|key| self.credit_of(key));
+        limits::summary(&self.hub.read(cx).index.profile(id, now), credit, now)
     }
 
     pub fn render_profile(&self, id: ProfileId, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -270,11 +332,8 @@ impl Shell {
                     Some(key) if why_its_refused(index, key).is_some() => {
                         "Needs another key".to_owned()
                     }
-                    Some(key) => self
-                        .credit_of(key)
-                        .unwrap_or_else(|| words::room(seen.room_with(""), now)),
                     None if seen.needs_sign_in => "Not signed in".to_owned(),
-                    None => words::room(seen.room_with(""), now),
+                    _ => self.limit_summary(id, its, cx).in_full(),
                 },
             };
             Row::new(its.name.clone())

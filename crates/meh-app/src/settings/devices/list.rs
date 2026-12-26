@@ -2,14 +2,14 @@ use super::{CANT_UPDATE, joined, load::says};
 use crate::{
     logos,
     look::look,
-    names::Named as _,
-    rows::{group, panel},
+    rows::group,
     settings::{
         search::Search,
         warnings::{Tone, Warnings},
     },
     shell::{At, Shell},
-    ui::{self, Ring as _},
+    table::{Table, TableRow, small, title},
+    ui,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -23,10 +23,9 @@ use meh_link::{
     pairing::DeviceKind,
 };
 use meh_proto::{id::DeviceId, thread::State};
+use std::iter;
 
 const FEW: usize = 4;
-const NARROW: f32 = 560.;
-const SMALL: Pixels = px(12.);
 
 #[derive(Clone, Copy)]
 struct Columns {
@@ -34,28 +33,26 @@ struct Columns {
     cpu: Pixels,
     memory: Pixels,
     disk: Pixels,
-    gap: Pixels,
-    is_wide: bool,
+    table: Table,
 }
 
 impl Columns {
-    fn in_a(width: f32) -> Self {
-        match width < NARROW {
-            true => Self {
+    fn for_width(width: f32) -> Self {
+        let table = Table::for_width(width);
+        match table.is_wide {
+            false => Self {
                 running: px(46.),
                 cpu: px(28.),
                 memory: px(46.),
                 disk: px(26.),
-                gap: px(10.),
-                is_wide: false,
+                table,
             },
-            false => Self {
+            true => Self {
                 running: px(48.),
                 cpu: px(46.),
                 memory: px(58.),
                 disk: px(58.),
-                gap: px(20.),
-                is_wide: true,
+                table,
             },
         }
     }
@@ -115,7 +112,7 @@ impl Shell {
         if all.is_empty() && search.is_on() {
             return ui::nothing_found(cx);
         }
-        let columns = Columns::in_a(width);
+        let columns = Columns::for_width(width);
         let mut rows = vec![];
         for home in devices::by_pc(&hub.index, &all) {
             match home {
@@ -314,35 +311,8 @@ impl Shell {
 
     fn line(&self, line: Line, columns: Columns, cx: &App) -> Stateful<Div> {
         let look = look(cx);
-        let name = div()
-            .id(SharedString::from(format!("name-{}", line.id)))
-            .min_w_0()
-            .truncate()
-            .tooltip(ui::tip(line.name.clone(), &self.holes))
-            .text_size(ui::CONTROL)
-            .font_weight(match line.is_nested {
-                true => FontWeight::MEDIUM,
-                false => FontWeight::SEMIBOLD,
-            })
-            .when(line.is_faint, |name| name.text_color(look.quiet))
-            .child(line.name.clone());
         let warning = self.warning(&line.id, line.warnings, cx);
-        let words = div()
-            .flex_1()
-            .min_w(px(40.))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(8.))
-            .child(name)
-            .children(line.beside)
-            .children(warning);
-        let icon = div()
-            .flex()
-            .flex_none()
-            .w(px(18.))
-            .justify_center()
-            .child(ui::icon(line.icon).text_color(look.quiet));
+        let warning = warning.map(IntoElement::into_any_element);
         let running = (line.running > 0).then(|| {
             div()
                 .flex()
@@ -366,41 +336,24 @@ impl Shell {
             let gauge = line.load.as_ref().map(|load| {
                 let id = SharedString::from(format!("{what:?}-{}", line.id));
                 let is_short = line.short_of.contains(&what);
-                self.gauge(id, load, what, is_short, columns.is_wide, cx)
+                self.gauge(id, load, what, is_short, columns.table.is_wide, cx)
             });
             let cell = div().flex_none().w(columns.of(what));
-            cell.children(gauge)
+            cell.children(gauge).into_any_element()
         });
-        let arrow = columns
-            .is_wide
-            .then(|| ui::icon(line.chevron).text_color(look.faint));
-        panel(cx)
-            .id(line.id)
-            .named(line.name)
-            .relative()
-            .tab_index(0)
-            .flex_nowrap()
-            .min_h(px(40.))
-            .py(px(6.))
-            .pr(px(14.))
-            .gap_x(columns.gap)
-            .when(line.is_nested, |row| row.pl(px(34.)))
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2))
-            .ring(look.focus)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(icon)
-                    .child(words),
-            )
-            .child(running)
-            .children(gauges)
-            .children(arrow)
+        let row = TableRow {
+            id: line.id,
+            name: line.name,
+            icon: ui::icon(line.icon).text_color(look.quiet),
+            beside: line.beside.into_iter().chain(warning).collect(),
+            cells: iter::once(running.into_any_element())
+                .chain(gauges)
+                .collect(),
+            chevron: line.chevron,
+            is_nested: line.is_nested,
+            is_faint: line.is_faint,
+        };
+        columns.table.row(row, &self.holes, cx)
     }
 
     fn gauge(
@@ -453,21 +406,9 @@ impl Shell {
 }
 
 fn titles(columns: Columns, cx: &App) -> Div {
-    let title =
-        |words: &'static str, width| small(words, cx).flex_none().whitespace_nowrap().w(width);
-    div()
-        .w_full()
-        .flex()
-        .pl(px(16.))
-        .pr(px(14.))
-        .gap_x(columns.gap)
-        .child(div().flex_1().min_w_0())
-        .child(title("CPU", columns.cpu))
-        .child(title("Memory", columns.memory))
-        .child(title("Disk", columns.disk))
-        .children(columns.is_wide.then(|| div().flex_none().w(px(16.))))
-}
-
-fn small(words: impl Into<SharedString>, cx: &App) -> Div {
-    ui::quiet(words, cx).text_size(SMALL)
+    columns.table.titles([
+        title("CPU", columns.cpu, cx),
+        title("Memory", columns.memory, cx),
+        title("Disk", columns.disk, cx),
+    ])
 }
