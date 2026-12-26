@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     agent_socket::AgentSocket,
-    commands::stand_in,
+    commands::shim,
     harness::{
         Accounts, Described, KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files,
         model_service::Told, on_device,
@@ -276,7 +276,7 @@ impl Agents {
         let commands = path.as_deref();
         let commands = commands.and_then(|path| self.setup.commands_in(path));
         let path = match &commands {
-            Some(folder) => path.map(|path| stand_in::before(folder, &path)),
+            Some(folder) => path.map(|path| shim::prepend_to_path(folder, &path)),
             None => path,
         };
         let shell = self.setup.shell(path.as_deref())?;

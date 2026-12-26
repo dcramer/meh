@@ -5,7 +5,7 @@ use mehd::{
     commands::{
         AskToRun, Run,
         proxy::{self, ProxyConfig, StartedProxy},
-        shell, stand_in,
+        shell, shim,
     },
     runner::{CallContext, HostCall, SessionSetup},
 };
@@ -21,7 +21,7 @@ pub const SKILL: &str = "acme-skills:ship";
 pub const WHAT_THE_SKILL_IS_FOR: &str = "Ships it";
 pub const IN_A_BIG_CONNECTOR: &str = "Lends out a book from the library";
 pub const COMMAND: &str = "acme-notes";
-const STAND_INS: &str = "stand-ins";
+const SHIMS_DIR: &str = "stand-ins";
 pub const ITS_LAST_TOOL: &str = "library_lend_000000000000000000000000000079";
 
 const MOST_THAT_CLAUDE_CODE_PASSES_ON: usize = 4096;
@@ -70,9 +70,9 @@ impl Meh {
     }
 
     pub fn has_a_command(&self, folder: &Path) {
-        let stand_ins = folder.join(STAND_INS);
+        let shims_dir = folder.join(SHIMS_DIR);
         let mehd = Path::new(env!("CARGO_BIN_EXE_mehd"));
-        stand_in::lay_out(&stand_ins, mehd, &BTreeSet::from([COMMAND.to_owned()])).unwrap();
+        shim::sync_shims(&shims_dir, mehd, &BTreeSet::from([COMMAND.to_owned()])).unwrap();
         let program = folder.join(COMMAND);
         std::fs::write(&program, "#!/bin/sh\necho \"$1 by $ACME_BY\"\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -99,7 +99,7 @@ impl SessionSetup for Meh {
     }
     fn commands_in(&self, _: &str) -> Option<PathBuf> {
         let folder = self.2.lock().unwrap();
-        folder.as_ref().map(|folder| folder.join(STAND_INS))
+        folder.as_ref().map(|folder| folder.join(SHIMS_DIR))
     }
 }
 

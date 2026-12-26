@@ -1,4 +1,4 @@
-use super::stand_in::places;
+use super::shim::write_if_changed;
 use crate::{processes::Environment, search_path::found_in};
 use meh_harness::shell::LEADS_TO_OURS;
 use portable_pty::CommandBuilder;
@@ -46,11 +46,11 @@ pub fn without_a_persons_setup(
     let text = |path: &Path| path.display().to_string();
     let bash = text(&bash);
     let bash = shlex::try_quote(&bash).map_err(io::Error::other)?;
-    let stand_in = folder.join("bash");
-    places(&folder.join(".zshenv"), FOR_ZSH, 0o644)?;
-    places(&stand_in, &for_bash(&bash), 0o755)?;
+    let bash_shim = folder.join("bash");
+    write_if_changed(&folder.join(".zshenv"), FOR_ZSH, 0o644)?;
+    write_if_changed(&bash_shim, &for_bash(&bash), 0o755)?;
     let is_zsh = theirs.file_name().is_some_and(|name| name == "zsh");
-    let shell = if is_zsh { theirs } else { &stand_in };
+    let shell = if is_zsh { theirs } else { &bash_shim };
     Ok(Environment::from([
         ("SHELL".to_owned(), text(shell)),
         (LEADS_TO_OURS.to_owned(), text(folder)),

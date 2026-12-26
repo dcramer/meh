@@ -1,6 +1,6 @@
 pub mod proxy;
 pub mod shell;
-pub mod stand_in;
+pub mod shim;
 mod upstream;
 
 use serde::{Deserialize, Serialize};

@@ -9,7 +9,7 @@ use crate::{
     commands::{
         AskToRun, Run,
         proxy::{self, ProxyConfig, StartedProxy},
-        shell, stand_in,
+        shell, shim,
     },
     formatting::error_string,
     install::{
@@ -43,7 +43,7 @@ use std::{
 };
 
 pub const FETCHED: &str = "commands";
-const STAND_INS: &str = "bin";
+const SHIMS_DIR: &str = "bin";
 const FOR_ONE_RUN: &str = "run/commands";
 const ITS_FILES: &str = "files";
 const ITS_SOCKET: &str = "door";
@@ -334,7 +334,7 @@ impl Whose {
             let is_mehs = !is_own(its.extension.as_str());
             let is_used = state.is_used_on(device, its.extension.as_str());
             let goes_first = is_mehs && is_used && state.drawn_for(its.extension).is_some();
-            if !goes_first && stand_in::somebodys_own(path, &name).is_some() {
+            if !goes_first && shim::find_non_shim(path, &name).is_some() {
                 whose.theirs.insert(name);
             } else if is_used {
                 whose.ours.insert(name);
@@ -379,8 +379,8 @@ impl Outpost {
         laid_out.map_err(|error| format!("couldn't get a shell ready: {error}"))
     }
 
-    fn stand_ins(&self) -> PathBuf {
-        self.home().extensions().join(STAND_INS)
+    fn shims_dir(&self) -> PathBuf {
+        self.home().extensions().join(SHIMS_DIR)
     }
 
     pub fn lay_out_commands(&self, path: Option<&str>) {
@@ -392,7 +392,7 @@ impl Outpost {
         let whose = Whose::among(&state, self.own(), path.as_deref().unwrap_or_default());
         let _one = self.0.commands.laying.lock().unwrap();
         let laid_out = std::env::current_exe()
-            .and_then(|mehd| stand_in::lay_out(&self.stand_ins(), &mehd, &whose.ours));
+            .and_then(|mehd| shim::sync_shims(&self.shims_dir(), &mehd, &whose.ours));
         log_error("couldn't lay out commands", laid_out);
         if path.is_some() {
             self.set_info(|info| info.extensions.own_commands = whose.theirs);
@@ -401,7 +401,7 @@ impl Outpost {
 
     pub fn commands_in(&self, path: &str) -> PathBuf {
         self.lay_out_commands(Some(path));
-        self.stand_ins()
+        self.shims_dir()
     }
 
     pub async fn run_command(

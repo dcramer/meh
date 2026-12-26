@@ -6,7 +6,7 @@ use crate::harness::network::{listen, without_the_internet};
 use axum::http::request::Parts;
 use meh_link::shared::Whose;
 use meh_proto::extension::ours_in;
-use mehd::commands::{proxy::connect_keepalive, stand_in};
+use mehd::commands::{proxy::connect_keepalive, shim};
 use std::{io::Write as _, ops::Deref, os::unix::fs::PermissionsExt, path::Path, process::Stdio};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
@@ -418,7 +418,7 @@ fn git_outside_a_run_signs_in_with_the_devices_own() {
     let folder = meh_testing::Folder::new();
     let [ours, theirs] = ["ours", "theirs"].map(|name| folder.join(name));
     let mehd = Path::new(env!("CARGO_BIN_EXE_mehd"));
-    stand_in::lay_out(&ours, mehd, &[GH.to_owned()].into()).unwrap();
+    shim::sync_shims(&ours, mehd, &[GH.to_owned()].into()).unwrap();
     let helper = "[credential \"https://github.com\"]\n\thelper = !gh auth git-credential\n";
     std::fs::write(folder.join(".gitconfig"), helper).unwrap();
     let asks = || {
@@ -426,7 +426,7 @@ fn git_outside_a_run_signs_in_with_the_devices_own() {
         let mut git = std::process::Command::new("git")
             .args(["credential", "fill"])
             .env_clear()
-            .env("PATH", stand_in::before(&ours, &path))
+            .env("PATH", shim::prepend_to_path(&ours, &path))
             .env("HOME", &*folder)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")

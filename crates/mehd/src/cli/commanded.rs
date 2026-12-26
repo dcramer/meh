@@ -1,7 +1,7 @@
 use super::plumbing::{Thread, outside};
 use crate::{
     commands::{
-        Around, AskToRun, METHOD, PAST_THE_DOOR, Run, proxies, proxy::connect_keepalive, stand_in,
+        Around, AskToRun, METHOD, PAST_THE_DOOR, Run, proxies, proxy::connect_keepalive, shim,
     },
     problem::{Problem, Result},
 };
@@ -47,7 +47,7 @@ pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
 
 fn runs_its_own(name: &str, args: &[OsString], or_why: String) -> Result<()> {
     let path = std::env::var("PATH").unwrap_or_default();
-    let its = stand_in::somebodys_own(&path, name).ok_or_else(|| Problem::usage(or_why))?;
+    let its = shim::find_non_shim(&path, name).ok_or_else(|| Problem::usage(or_why))?;
     Err(Command::new(its).args(args).exec().into())
 }
 
