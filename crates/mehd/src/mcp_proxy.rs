@@ -29,8 +29,8 @@ use meh_proto::{
     event::EventKind,
     id::{DeviceId, ThreadId},
 };
-use reach::Reach;
 use serde_json::{Value, json};
+use server_connection::ServerConnection;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -55,7 +55,7 @@ mod card;
 mod checks;
 mod instructions;
 pub mod names;
-mod reach;
+mod server_connection;
 pub mod skills;
 mod together;
 
@@ -298,7 +298,7 @@ struct AdvertisedServer {
 
 struct Server {
     config: ServerConfig,
-    reach: Reach,
+    connection: ServerConnection,
     words: Words,
     pages: tokio::sync::Mutex<HashMap<String, Page>>,
     was_used: AtomicBool,
@@ -399,15 +399,15 @@ impl McpProxy {
         }
         if let Some((previous, server)) = slot.as_ref()
             && previous.matches(&setup)
-            && !server.reach.is_closed(outpost.runtime())
+            && !server.connection.is_closed(outpost.runtime())
         {
-            server.reach.use_token(setup.token);
+            server.connection.use_token(setup.token);
             return Ok(server.clone());
         }
         if let Some((_, previous)) = slot.take() {
             let is_unused = Arc::strong_count(&previous) == 1;
-            if is_unused || is_extension || previous.reach.is_closed(outpost.runtime()) {
-                previous.reach.end(outpost.runtime()).await;
+            if is_unused || is_extension || previous.connection.is_closed(outpost.runtime()) {
+                previous.connection.end(outpost.runtime()).await;
             }
         }
         let run = setup.run_context();
@@ -424,7 +424,7 @@ impl McpProxy {
                     }
                     let server = Arc::new(Server {
                         config: setup.config.clone(),
-                        reach: Reach::Runner {
+                        connection: ServerConnection::Runner {
                             slot: wire_slot,
                             hello: inv.hello,
                             tools: Mutex::default(),
@@ -458,7 +458,7 @@ impl McpProxy {
         let slot = self.slots.lock().unwrap().get(&key)?.clone();
         let slot = slot.try_lock().ok()?;
         let (previous, server) = slot.as_ref()?;
-        (previous.matches(setup) && !server.reach.is_closed(outpost.runtime()))
+        (previous.matches(setup) && !server.connection.is_closed(outpost.runtime()))
             .then(|| server.clone())
     }
 
@@ -472,7 +472,7 @@ impl McpProxy {
         let cached = outpost.connectors().learned(&setup.config)?;
         let changed = self
             .running_server(outpost, &setup, thread)
-            .is_some_and(|server| server.reach.tools_changed(outpost.runtime()));
+            .is_some_and(|server| server.connection.tools_changed(outpost.runtime()));
         let never_changes = matches!(setup.config.source, ServerSource::Extension { .. });
         let is_stale = cached.is_stale() || outpost.connectors().has_to_describe(&setup.config);
         let is_current = !changed && (never_changes || !is_stale);
@@ -507,7 +507,7 @@ impl McpProxy {
         let was_used = server.was_used.load(Ordering::Relaxed);
         if slot.as_ref().is_some_and(is_same) && only_slot_and_caller && !was_used {
             *slot = None;
-            server.reach.end(outpost.runtime()).await;
+            server.connection.end(outpost.runtime()).await;
         }
     }
 
@@ -645,7 +645,7 @@ impl McpProxy {
                 let still_serves =
                     |(setup, _): &mut (ServerSetup, _)| outpost.serves(thread, &setup.config);
                 if let Some((_, server)) = slot.take_if(|held| !still_serves(held)) {
-                    server.reach.end(outpost.runtime()).await;
+                    server.connection.end(outpost.runtime()).await;
                 }
             });
         }
@@ -688,7 +688,7 @@ impl McpProxy {
             if let Ok(mut slot) = slot.try_lock_owned()
                 && let Some((_, server)) = slot.take()
             {
-                ending.spawn(async move { server.reach.end_direct().await });
+                ending.spawn(async move { server.connection.end_direct().await });
             }
         }
         ending.join_all().await;
@@ -709,7 +709,7 @@ impl McpProxy {
                 && let Some((_, server)) = slot.take()
             {
                 let runtime = runtime.clone();
-                ending.spawn(async move { server.reach.end(&*runtime).await });
+                ending.spawn(async move { server.connection.end(&*runtime).await });
             }
         }
         for slot in attached {
@@ -746,7 +746,7 @@ impl McpProxy {
         let params = agents_side::without_its_protocol(params);
         server.was_used.store(true, Ordering::Relaxed);
         let request = server
-            .reach
+            .connection
             .request(outpost, thread, target, method, params.clone());
         let first = request.await;
         if !first.as_ref().is_err_and(|why| why.wants_a_new_greeting) {
@@ -758,7 +758,7 @@ impl McpProxy {
             _ => return Err("that server was just replaced. Try again".into()),
         };
         let second = server
-            .reach
+            .connection
             .request(outpost, thread, target, method, params)
             .await;
         server.record_response(outpost, second)
@@ -1159,7 +1159,7 @@ impl Server {
         run: &Run,
     ) -> Result<Self, Refusal> {
         if setup.config.runs_through_gateway() {
-            return Ok(Self::new(setup, Reach::Gateways, run));
+            return Ok(Self::new(setup, ServerConnection::Gateway, run));
         }
         let known = outpost.connectors().era(&setup.config);
         let started = async {
@@ -1172,13 +1172,17 @@ impl Server {
             .await
             .map_err(|why| record_server_failure(outpost, &setup.config, why))?;
         outpost.connectors().set_era(&setup.config, client.era());
-        Ok(Self::new(setup, Reach::Ours(Box::new(client)), run))
+        Ok(Self::new(
+            setup,
+            ServerConnection::Direct(Box::new(client)),
+            run,
+        ))
     }
 
-    fn new(setup: &ServerSetup, reach: Reach, run: &Run) -> Self {
+    fn new(setup: &ServerSetup, connection: ServerConnection, run: &Run) -> Self {
         Self {
             config: setup.config.clone(),
-            reach,
+            connection,
             words: run.words.clone(),
             pages: Default::default(),
             was_used: AtomicBool::new(false),
@@ -1209,7 +1213,7 @@ impl Server {
         }
         Ok(Self::new(
             setup,
-            Reach::Runner {
+            ServerConnection::Runner {
                 slot,
                 hello,
                 tools: Mutex::default(),
@@ -1262,16 +1266,24 @@ impl Server {
         thread: ThreadId,
         extra: Option<&str>,
     ) -> Result<ServerCapabilities, Refusal> {
-        if matches!(self.reach, Reach::Gateways) {
-            let (hello, listed) =
-                reach::learn(outpost, thread, &ServerTarget::for_config(&self.config)).await?;
+        if matches!(self.connection, ServerConnection::Gateway) {
+            let (hello, listed) = server_connection::discover_gateway_server(
+                outpost,
+                thread,
+                &ServerTarget::for_config(&self.config),
+            )
+            .await?;
             return Ok(ServerCapabilities::new(&self.config, &hello, listed, None));
         }
-        let listed = timeout(checks::LONGEST, self.reach.list_tools(outpost.runtime())).await;
+        let listed = timeout(
+            checks::LONGEST,
+            self.connection.list_tools(outpost.runtime()),
+        )
+        .await;
         let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));
         let listed = listed.unwrap_or_else(too_long);
         let mut listed = listed.map_err(|why| self.record_failure(outpost, why))?;
-        let hello = self.reach.hello().expect("local server has hello");
+        let hello = self.connection.hello().expect("local server has hello");
         let addresses = self.skill_addresses(outpost, extra);
         if !are_served(hello) {
             listed.skills = Some(Found::none_of(addresses));
@@ -1282,7 +1294,9 @@ impl Server {
             let target = ServerTarget::for_config(&self.config);
             while let Some(uri) = lookups.asks() {
                 let params = json!({"uri": uri});
-                let answer = self.reach.request(outpost, thread, &target, GET, params);
+                let answer = self
+                    .connection
+                    .request(outpost, thread, &target, GET, params);
                 lookups.hears(&uri, answer).await;
             }
             listed.skills = Some(lookups.found());
@@ -1306,7 +1320,10 @@ impl Server {
             let mut tools = tools.into_iter();
             tools.find(|tool| tool["name"] == params["name"])
         };
-        let known = self.reach.known_tools(outpost.runtime()).and_then(by_name);
+        let known = self
+            .connection
+            .known_tools(outpost.runtime())
+            .and_then(by_name);
         let found = match known {
             Some(tool) => Some(tool),
             None => by_name(self.discover(outpost, thread).await?.tools),
@@ -1345,7 +1362,7 @@ impl Server {
     ) -> Answer {
         let params = json!({"uri": uri});
         let request = self
-            .reach
+            .connection
             .request(outpost, thread, target, "resources/read", params);
         let answer = request.await;
         self.record_response(outpost, answer)

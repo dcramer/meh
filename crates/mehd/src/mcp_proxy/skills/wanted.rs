@@ -112,11 +112,13 @@ impl McpProxy {
         uri: &str,
     ) -> Result<bool, Refusal> {
         let server = self.connect_server(outpost, thread, target).await?;
-        if !server.reach.hello().is_some_and(are_served) {
+        if !server.connection.hello().is_some_and(are_served) {
             return Ok(false);
         }
         let asked = json!({"uri": uri});
-        let asked = server.reach.request(outpost, thread, target, GET, asked);
+        let asked = server
+            .connection
+            .request(outpost, thread, target, GET, asked);
         let answer = timeout(LOOKS_WITHIN, asked).await;
         let answer = answer.map_err(|_| Refusal::took_too_long(String::new()))?;
         match server

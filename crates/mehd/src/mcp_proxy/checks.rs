@@ -157,7 +157,7 @@ pub async fn copy_of_a_skill(
         let server = server.map_err(|why| Failure::from(why.message))?;
         let reads = async |what| {
             let asked = server
-                .reach
+                .connection
                 .request(outpost, thread, &target, "resources/read", what);
             server.record_response(outpost, asked.await)
         };
@@ -165,7 +165,7 @@ pub async fn copy_of_a_skill(
         if matches!(copy, Err(NotWhole::IsAnother(_))) {
             let _ = server.discover(outpost, thread).await;
         }
-        server.reach.end_direct().await;
+        server.connection.end_direct().await;
         copy.map_err(|why| match why {
             NotWhole::IsAnother(why) => gone(&why),
             NotWhole::Because(why) => why.message.into(),
@@ -377,7 +377,7 @@ mod tests {
             async move { server.discover(&outpost, thread).await }
         });
         bench.until_asked_for_tools(1).await;
-        server.reach.end(bench.outpost.runtime()).await;
+        server.connection.end(bench.outpost.runtime()).await;
         let why = learning.await.unwrap().unwrap_err();
         assert_eq!(why.cause, Cause::Ended);
         assert_eq!(bench.known().problem, None);
