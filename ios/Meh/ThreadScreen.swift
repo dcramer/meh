@@ -97,8 +97,9 @@ struct ThreadScreen: View {
     }
 
     private var parent: TopBarParent? {
-        guard let parent = info?.parent, let title = info?.parentTitle else { return nil }
-        return TopBarParent(title: title) { go(parent) }
+        guard let info, let parent = info.parent, let title = info.parentTitle else { return nil }
+        let project = info.inAnotherProject ? TopBarProject(icon: info.projectIcon, name: info.projectName) : nil
+        return TopBarParent(title: title, project: project) { go(parent) }
     }
 
     private var profile: TopBarProfile? {

@@ -364,6 +364,7 @@ fn subthreads_now() -> Vec<subthreads::Now> {
         is_away: false,
         asks: Some("text".into()),
         device: Some("desk".into()),
+        project: Some("web".into()),
         pr: several_pull_requests(),
     };
     let little = subthreads::Now {
@@ -374,6 +375,7 @@ fn subthreads_now() -> Vec<subthreads::Now> {
         is_away: true,
         asks: None,
         device: None,
+        project: None,
         pr: None,
     };
     vec![full, little]

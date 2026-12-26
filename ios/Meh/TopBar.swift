@@ -2,7 +2,13 @@ import SwiftUI
 
 struct TopBarParent {
     let title: String
+    let project: TopBarProject?
     let open: () -> Void
+}
+
+struct TopBarProject {
+    let icon: String
+    let name: String
 }
 
 struct TopBarDevice {
@@ -81,11 +87,12 @@ struct TopBar<Trailing: View>: View {
                         .accessibilityLabel("In \(parent.title)")
                         .accessibilityHint("Opens \(parent.title)")
                         .named("Back to \(parent.title)")
+                        if let project = parent.project { BesideItem(icon: project.icon, name: project.name) }
                     } else if let note {
                         Text(note).lineLimit(1)
                     }
-                    if let profile { BesideItem(icon: profile.icon, name: profile.name).fixedSize() }
-                    if let device { BesideItem(icon: device.icon, name: device.name).fixedSize() }
+                    if let profile { BesideItem(icon: profile.icon, name: isElsewhere ? nil : profile.name).fixedSize() }
+                    if let device { BesideItem(icon: device.icon, name: isElsewhere ? nil : device.name).fixedSize() }
                 }
                 .font(.besideTitle)
                 .foregroundStyle(look.quiet)
@@ -105,7 +112,7 @@ struct TopBar<Trailing: View>: View {
                 }
                 .buttonStyle(Press())
                 .accessibilityLabel(
-                    [title, "in \(parent.title)", profile?.name, pr?.says].compactMap(\.self).joined(separator: ", "))
+                    [title, "in \(parent.title)", parent.project.map { "project \($0.name)" }, profile?.name, pr?.says].compactMap(\.self).joined(separator: ", "))
                 .accessibilityHint("Opens \(parent.title)")
                 .named("Back to \(parent.title)")
             } else {
@@ -118,6 +125,8 @@ struct TopBar<Trailing: View>: View {
         }
     }
 
+    private var isElsewhere: Bool { parent?.project != nil }
+
     private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
@@ -128,6 +137,7 @@ struct TopBar<Trailing: View>: View {
                 InALine(spacing: 10) {
                     if let parent {
                         Within(title: parent.title)
+                        if let project = parent.project { BesideItem(icon: project.icon, name: project.name) }
                     } else if let note {
                         HStack(spacing: 5) {
                             if let noteIcon { Icon(name: noteIcon, size: 12).foregroundStyle(look.faint) }
@@ -135,10 +145,10 @@ struct TopBar<Trailing: View>: View {
                         }
                     }
                     if let profile {
-                        BesideItem(icon: profile.icon, name: profile.name)
+                        BesideItem(icon: profile.icon, name: isElsewhere ? nil : profile.name)
                     }
                     if let device {
-                        BesideItem(icon: device.icon, name: device.name).layoutPriority(1)
+                        BesideItem(icon: device.icon, name: isElsewhere ? nil : device.name).layoutPriority(1)
                     }
                     if let pr { PullRequestNumber(pr: pr) }
                 }
@@ -151,13 +161,13 @@ struct TopBar<Trailing: View>: View {
 
 private struct BesideItem: View {
     let icon: String
-    let name: String
+    let name: String?
     @Environment(\.look) private var look
 
     var body: some View {
         HStack(spacing: 5) {
             Icon(name: icon, size: 12).foregroundStyle(look.faint)
-            Text(name).lineLimit(1)
+            if let name { Text(name).lineLimit(1) }
         }
     }
 }

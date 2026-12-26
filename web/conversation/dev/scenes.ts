@@ -197,7 +197,7 @@ function scene(title: string, lines: Line[], now: number, more: Partial<Summary>
 function subthreadsIn(events: Event[]): Record<string, SubthreadNow> {
   const all: Record<string, SubthreadNow> = {};
   for (const event of events) {
-    if (event.kind === "subthread_started") all[event.thread] = { title: event.title, began_ms: event.at_ms, state: "working", is_working: true, is_away: false, asks: null, device: null, pr: null };
+    if (event.kind === "subthread_started") all[event.thread] = { title: event.title, began_ms: event.at_ms, state: "working", is_working: true, is_away: false, asks: null, device: null, project: null, pr: null };
     const over = event.kind === "subthread_finished" && all[event.thread];
     if (over) Object.assign(over, { state: "quiet", is_working: false });
   }
@@ -533,9 +533,9 @@ export function scenes(now: number): Record<string, Scene> {
         [5, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
       subthreads: {
-        [INSTALLS.windows]: { title: "Install on Windows", began_ms: now - 10 * MINUTE, state: "quiet", is_working: false, is_away: false, asks: null, device: "surface-07", pr: { icon: "git-pull-request", tone: "failed", words: "#491", says: "Pull request #491, checks failed", is_many: false, each: [{ number: 491, title: "Sign the Windows installer", is_open: true, url: "https://github.com/acme/api-server/pull/491", icon: "git-pull-request", tone: "failed", status: "Checks failed", says: "Pull request #491, checks failed" }] } },
-        [INSTALLS.linux]: { title: "Install on Linux", began_ms: now - 9.9 * MINUTE, state: "later", is_working: false, is_away: false, asks: null, device: null, pr: null },
-        [INSTALLS.macos]: { title: "Install on macOS", began_ms: now - 9.8 * MINUTE, state: "needs_you", is_working: false, is_away: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
+        [INSTALLS.windows]: { title: "Install on Windows", began_ms: now - 10 * MINUTE, state: "quiet", is_working: false, is_away: false, asks: null, device: "surface-07", project: null, pr: { icon: "git-pull-request", tone: "failed", words: "#491", says: "Pull request #491, checks failed", is_many: false, each: [{ number: 491, title: "Sign the Windows installer", is_open: true, url: "https://github.com/acme/api-server/pull/491", icon: "git-pull-request", tone: "failed", status: "Checks failed", says: "Pull request #491, checks failed" }] } },
+        [INSTALLS.linux]: { title: "Install on Linux", began_ms: now - 9.9 * MINUTE, state: "later", is_working: false, is_away: false, asks: null, device: null, project: "acme-installer", pr: null },
+        [INSTALLS.macos]: { title: "Install on macOS", began_ms: now - 9.8 * MINUTE, state: "needs_you", is_working: false, is_away: false, asks: "Which certificate should sign the installer?", device: "mac-mini", project: "acme-installer", pr: null },
       },
     },
 

@@ -352,9 +352,9 @@ test("when more subthreads need you than are shown, the row that opens them says
 test("the subthread that needs you is first and says what it asks, until it's answered", async () => {
   const { tab, scene } = await host.open("needsYou");
   const rows = () => tab.run<string[]>(rowsOf(".going"));
-  const linux = "Goes on later Install on Linux 9m";
+  const linux = "Goes on later Install on Linux acme-installer, 9m";
   assert.deepEqual(await tab.run(rowsOf(".subthreads")), ["Install on Windows surface-07, #491, 4m Installs and updates. SmartScreen warns once."]);
-  assert.deepEqual(await rows(), ["Needs you Install on macOS mac-mini Which certificate should sign the installer?", linux]);
+  assert.deepEqual(await rows(), ["Needs you Install on macOS acme-installer, mac-mini Which certificate should sign the installer?", linux]);
   const change = (change: object) => now(tab, scene, "01JTHREADINSTALLMACOS00000", change);
   const flashing = () => tab.run<number>("return document.getAnimations().filter((a) => a.animationName === 'flash').length");
   assert.equal(await flashing(), 0);
@@ -362,21 +362,21 @@ test("the subthread that needs you is first and says what it asks, until it's an
   assert.match((await rows())[0]!, /^Needs you, still running Install on macOS/);
   assert.equal(await flashing(), 1, "it asked, and works on");
   await change({ state: "working", is_working: true, asks: null });
-  assert.deepEqual(await rows(), ["Running Install on macOS mac-mini, 9m", linux]);
+  assert.deepEqual(await rows(), ["Running Install on macOS acme-installer, mac-mini, 9m", linux]);
   assert.equal(await flashing(), 1);
   await change({ state: "working", is_working: false, asks: null });
-  assert.deepEqual(await rows(), ["In the background Install on macOS mac-mini, 9m", linux]);
+  assert.deepEqual(await rows(), ["In the background Install on macOS acme-installer, mac-mini, 9m", linux]);
   assert.equal(await flashing(), 0, "only a command is left");
   await change({ state: "working", is_working: false, is_away: true, asks: null });
-  assert.deepEqual(await rows(), ["Running Install on macOS mac-mini, offline", linux]);
+  assert.deepEqual(await rows(), ["Running Install on macOS acme-installer, mac-mini, offline", linux]);
   assert.equal(await flashing(), 0, "its device is offline");
   await change({ state: "working", is_working: true, asks: null });
   await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms: scene.events[0]!.at_ms })} }); ${frame}`);
-  assert.deepEqual(await rows(), ["Running Install on macOS mac-mini, 9m", linux], "only the thread's own device is offline");
+  assert.deepEqual(await rows(), ["Running Install on macOS acme-installer, mac-mini, 9m", linux], "only the thread's own device is offline");
   assert.equal(await flashing(), 1);
   const cutOff = { says: "Can't reach atlas", since_ms: NOW - 120_000 };
   await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms: scene.events[0]!.at_ms, cut_off: cutOff })} }); ${frame}`);
-  assert.deepEqual(await rows(), ["Running Install on macOS mac-mini, 7m", linux.replace("9m", "7m")], "it stands still since the gateway is away, not since its parent is");
+  assert.deepEqual(await rows(), ["Running Install on macOS acme-installer, mac-mini, 7m", linux.replace("9m", "7m")], "it stands still since the gateway is away, not since its parent is");
   assert.equal(await flashing(), 0);
 });
 

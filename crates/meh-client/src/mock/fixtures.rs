@@ -1226,16 +1226,16 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     if scenario == Scenario::Crowd {
         Crowd::of(100, now.saturating_sub(DAY)).join(&mut index);
         let mut family = vec![parent_thread];
-        for (title, under, runs) in [
-            ("Parse compound units", 0, true),
-            ("Check temperature offsets", 1, true),
-            ("Look for rounding errors", 1, false),
-            ("Document the new units", 0, true),
+        for (title, project, under, runs) in [
+            ("Parse compound units", calc_id, 0, true),
+            ("Check temperature offsets", calc_id, 1, true),
+            ("Look for rounding errors", calc_id, 1, false),
+            ("Document the new units", web_id, 0, true),
         ] {
             let at = now.saturating_sub(HOUR) + family.len() as u64;
             let mut log = start_log(
                 gateway_id,
-                calc_id,
+                project,
                 title,
                 primary_profile,
                 primary_choice.clone(),
@@ -1243,6 +1243,25 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                 at,
             );
             log.push(at, EventKind::TurnStarted);
+            if project == web_id {
+                let pr = PullRequest {
+                    node: String::new(),
+                    title: title.into(),
+                    number: 1284,
+                    url: "https://github.com/acme/web/pull/1284".into(),
+                    state: PrState::Open,
+                    checks: Checks::Passing,
+                    changes_requested: false,
+                    status: PrStatus::Ready,
+                };
+                log.push(
+                    at,
+                    EventKind::PrChanged {
+                        pr,
+                        note: String::new(),
+                    },
+                );
+            }
             if !runs {
                 let end = EventKind::turn_finished(TurnEnd::Finished, Usage::default());
                 log.push(at, end);

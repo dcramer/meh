@@ -154,10 +154,11 @@ private fun TopBar(
         val parent = info.str("parent")
         val within = info.str("parent_title")
         val opensParent = parent.isNotEmpty() && within.isNotEmpty()
+        val isElsewhere = opensParent && info.bool("in_another_project")
         val title = info.str("title")
         val pr = info.obj("pr")
         val words = if (opensParent) {
-            Modifier.press { trail.open(parent) }.semantics { contentDescription = "$title, in $within" }
+            Modifier.press { trail.open(parent) }.semantics { contentDescription = if (isElsewhere) "$title, in $within, project ${info.str("project_name")}" else "$title, in $within" }
         } else Modifier.semantics(mergeDescendants = true) { heading() }
         Column(
             Modifier.weight(1f).fillMaxHeight().then(words),
@@ -171,15 +172,18 @@ private fun TopBar(
                 Box(Modifier.weight(1f, fill = false)) {
                     if (opensParent) Within(within) else BesideTitle(info.str("project_icon"), info.str("project_name"))
                 }
+                if (isElsewhere) {
+                    Box(Modifier.weight(1f, fill = false)) { BesideTitle(info.str("project_icon"), info.str("project_name")) }
+                }
                 val profileName = info.str("profile_name")
                 val profileIcon = info.str("profile_icon")
                 if (profileName.isNotEmpty() && profileIcon.isNotEmpty()) {
-                    BesideTitle(profileIcon, profileName)
+                    BesideTitle(profileIcon, profileName.takeUnless { isElsewhere })
                 }
                 if (gateway.state.optInt("workers") > 1 || !info.bool("online")) {
                     val name = info.str("worker_name")
                     val device = if (info.bool("online")) name else "$name, ${info.str("worker_state").lowercase()}"
-                    BesideTitle(info.str("worker_icon"), device)
+                    BesideTitle(info.str("worker_icon"), device.takeUnless { isElsewhere })
                 }
                 if (pr != null) PullRequestNumber(pr)
             }
@@ -202,11 +206,11 @@ private fun TopBar(
 }
 
 @Composable
-private fun BesideTitle(icon: String, words: String) {
+private fun BesideTitle(icon: String, words: String?) {
     val look = LocalLook.current
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, 12.dp, look.faint)
-        Text(words, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (words != null) Text(words, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

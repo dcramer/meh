@@ -158,6 +158,13 @@ pub fn parent(index: &Index, thread: ThreadId) -> Option<(ThreadId, String)> {
     Named::new(index, &NONE).parent(thread)
 }
 
+pub fn project_elsewhere(index: &Index, thread: ThreadId) -> Option<ProjectId> {
+    let its = index.threads.get(&thread)?;
+    let parent = index.threads.get(&its.summary.parent?)?;
+    let is_known = index.state.projects.contains_key(&its.project);
+    (is_known && its.project != parent.project).then_some(its.project)
+}
+
 pub fn title_and_where(index: &Index, thread: ThreadId) -> Option<String> {
     let (project, title) = path(index, thread)?;
     let within = parent(index, thread).map_or(project, |(_, title)| title);

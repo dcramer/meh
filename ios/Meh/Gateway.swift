@@ -96,6 +96,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let marks: Marks?
     let asksToArchive: Question?
     let pr: PullRequests?
+    let inAnotherProject: Bool
     let parent: String?
     let parentTitle: String?
     let lastActiveMs: UInt64

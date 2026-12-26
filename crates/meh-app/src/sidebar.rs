@@ -37,6 +37,7 @@ const ARROW: Pixels = px(12.);
 const AROUND_ARROW: Pixels = px(24.);
 const TITLE: Pixels = px(20.);
 const PROJECT_BESIDE: Pixels = px(96.);
+const TITLE_BESIDE_PROJECT: Pixels = px(64.);
 const MORE: Pixels = px(22.);
 const PROJECT_BUTTONS: Pixels = px(54.);
 
@@ -455,7 +456,8 @@ impl Shell {
         let is_for_you = row.state.is_for_you();
         let project = row.project_beside_title().map(|project| {
             div()
-                .flex_none()
+                .flex_shrink(1.)
+                .min_w_0()
                 .max_w(PROJECT_BESIDE)
                 .truncate()
                 .text_size(px(12.))
@@ -527,6 +529,11 @@ impl Shell {
                     .group_hover(group.clone(), |style| style.visible())
             }
         };
+        let least = if project.is_some() {
+            TITLE_BESIDE_PROJECT
+        } else {
+            px(0.)
+        };
         let name = div().min_w_0().truncate().child(title.clone());
         let is_folded = row.is_folded;
         let folded = is_folded.then(|| {
@@ -574,7 +581,7 @@ impl Shell {
                         .items_center()
                         .gap(px(6.))
                         .h(TITLE)
-                        .child(at_rest(named(name).flex_1().children(folded)))
+                        .child(at_rest(named(name).flex_1().min_w(least).children(folded)))
                         .children(project.map(at_rest))
                         .children(detail.map(at_rest))
                         .children(mark.map(at_rest))

@@ -301,7 +301,7 @@ const waitFor = (...threads: string[]): EventKind => ({ kind: "waiting", id: "w"
 const waitOver: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "They are finished." };
 const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" ? [shownResults(item).map(({ thread, said }) => `${thread} ${said}`.trim())] : []));
 
-const now = (state: SubthreadNow["state"], more: Partial<SubthreadNow> = {}): SubthreadNow => ({ title: "Title", began_ms: 0, state, is_working: state === "working", is_away: false, asks: null, device: null, pr: null, ...more });
+const now = (state: SubthreadNow["state"], more: Partial<SubthreadNow> = {}): SubthreadNow => ({ title: "Title", began_ms: 0, state, is_working: state === "working", is_away: false, asks: null, device: null, project: null, pr: null, ...more });
 
 test("a subthread is in the conversation once it has a result, and a line in the work where it began", () => {
   const of = (...kinds: EventKind[]) => turnsOf(you("a"), started, begin("t"), ...kinds).last!;

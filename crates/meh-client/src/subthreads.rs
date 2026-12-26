@@ -1,4 +1,4 @@
-use crate::pull_request::Together;
+use crate::{project_elsewhere, project_name, pull_request::Together};
 use meh_link::api::{Index, Listed};
 use meh_proto::{
     id::ThreadId,
@@ -17,6 +17,7 @@ pub struct Now {
     pub is_away: bool,
     pub asks: Option<String>,
     pub device: Option<String>,
+    pub project: Option<String>,
     pub pr: Option<Together>,
 }
 
@@ -43,6 +44,7 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
                 is_away: listed.status.is_away,
                 asks: asks(listed),
                 device: elsewhere(listed),
+                project: project_elsewhere(index, *id).map(|its| project_name(index, its)),
                 pr: Together::of(summary),
             };
             (*id, now)
@@ -99,18 +101,20 @@ mod tests {
             summary.sign_in = Some("Sign in to Codex again".into());
         });
         let other = bench.thread("Another", |_| {});
-        bench.index.threads.get_mut(&there).unwrap().worker = mac;
+        let web = bench.another_project("web");
+        let its = bench.index.threads.get_mut(&there).unwrap();
+        (its.worker, its.project) = (mac, web);
 
         let now = of(&bench.index, parent);
         assert_eq!(now.len(), 4);
         let told = |id| serde_json::to_value(&now[&id]).unwrap();
         assert_eq!(
             told(here),
-            json!({"title": "Linux", "began_ms": here.created_ms(), "state": "working", "is_working": true, "is_away": false, "asks": null, "device": null, "pr": null})
+            json!({"title": "Linux", "began_ms": here.created_ms(), "state": "working", "is_working": true, "is_away": false, "asks": null, "device": null, "project": null, "pr": null})
         );
         assert_eq!(
             told(there),
-            json!({"title": "macOS", "began_ms": there.created_ms(), "state": "needs_you", "is_working": false, "is_away": false, "asks": "Which certificate?", "device": "mac-mini", "pr": null})
+            json!({"title": "macOS", "began_ms": there.created_ms(), "state": "needs_you", "is_working": false, "is_away": false, "asks": "Which certificate?", "device": "mac-mini", "project": "web", "pr": null})
         );
         assert_eq!(told(signed_out)["asks"], "Sign in to Claude again");
         assert_eq!(told(both)["asks"], "Sign in to Codex again");

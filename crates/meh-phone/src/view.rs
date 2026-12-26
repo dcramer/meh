@@ -269,6 +269,7 @@ pub fn build(
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
                     "pr": Together::of(summary),
+                    "in_another_project": meh_client::project_elsewhere(index, *id).is_some(),
                     "parent": summary.parent,
                     "parent_title": meh_client::parent(index, *id).map(|(_, title)| title),
                     "last_active_ms": summary.last_active_ms,
@@ -461,6 +462,7 @@ mod tests {
         assert_eq!(asks(parent)["text"], "1 subthread is running.");
         assert_eq!(asks(child)["text"], "It's running.");
         let child_info = &view["threads"][child.to_string()];
+        assert_eq!(child_info["in_another_project"], false);
         assert_eq!(child_info["profile"], json!(profile_id));
         assert_eq!(child_info["profile_name"], "Work Claude");
         assert_eq!(child_info["profile_says"], "Work Claude");

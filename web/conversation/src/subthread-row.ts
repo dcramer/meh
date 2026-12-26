@@ -16,7 +16,7 @@ const MARKS = {
 };
 
 export type Mark = keyof typeof MARKS;
-export type Shows = { title: string; mark: Mark; said: string; device: string; facts: string; pr: PullRequestsDrawn | null; isAway?: boolean };
+export type Shows = { title: string; mark: Mark; said: string; project: string; device: string; facts: string; pr: PullRequestsDrawn | null; isAway?: boolean };
 
 export class SubthreadRow {
   readonly el: HTMLElement;
@@ -35,7 +35,7 @@ export class SubthreadRow {
     this.el = el("li", { class: "subthread" }, this.#mark, this.#title, this.#facts, icon("opens"), this.#said);
   }
 
-  show({ title, mark, said, device, facts, pr, isAway = false }: Shows) {
+  show({ title, mark, said, project, device, facts, pr, isAway = false }: Shows) {
     if (this.#title.textContent !== title) this.#title.textContent = title;
     const drawn = `${mark} ${isAway} ${said}`;
     if (drawn !== this.#drawn) {
@@ -45,11 +45,11 @@ export class SubthreadRow {
       this.#said.hidden = !said;
       this.#said.replaceChildren(...drawSaid(said, this.#context.send));
     }
-    const known = `${device} ${facts} ${pr?.icon} ${pr?.says}`;
+    const known = `${project} ${device} ${facts} ${pr?.icon} ${pr?.says}`;
     if (known === this.#known) return;
     this.#known = known;
-    const on = device && el("span", { class: "device" }, facts ? `${device}, ` : device);
-    this.#facts.replaceChildren(...(on ? [on] : []), ...(pr ? [toned(pr.icon as IconName, pr.tone)] : []), facts);
+    const on = device && el("span", { class: "device" }, project ? `, ${device}` : facts ? `${device}, ` : device);
+    this.#facts.replaceChildren(project, ...(on ? [on] : []), project && facts ? ", " : "", ...(pr ? [toned(pr.icon as IconName, pr.tone)] : []), facts);
     this.#facts.title = pr?.says ?? "";
   }
 }

@@ -335,6 +335,14 @@ async function turn(run, words, handover) {
       await say('Three subthreads are on it.');
       return end();
     }
+    if (what === 'across') {
+      const [, project] = /across\s+([\w.-]+)/i.exec(words) ?? [];
+      await tool('thread_start', { title: 'Check the docs', prompt: 'A slow look at the docs' });
+      await tool('thread_start', { title: 'Show the new totals', prompt: 'A slow look at the totals', project });
+      await tool('thread_start', { title: 'Ask which currency to show', prompt: 'Which currency do we use?', project });
+      await say(`Three subthreads are on it, two of them in ${project}.`);
+      return end();
+    }
     if (what === 'elsewhere') {
       const [, on] = /elsewhere\s+([\w.-]+)/i.exec(words) ?? [, 'anywhere'];
       const { content } = await tool('thread_start', { title: `Look at it on ${on}`, prompt: 'A quick look there', on });

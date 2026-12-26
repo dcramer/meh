@@ -1,5 +1,5 @@
 use crate::{
-    project_name,
+    project_elsewhere, project_name,
     pull_request::Together,
     system::{System, device_icon},
     words,
@@ -128,7 +128,7 @@ impl Row {
     }
 
     pub fn project_beside_title(&self) -> Option<&str> {
-        let has_room = self.detail.is_empty();
+        let has_room = self.detail.is_empty() || !self.is_top();
         self.project.as_deref().filter(|_| has_room)
     }
 }
@@ -311,8 +311,10 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
     while let Some((thread, depth)) = next.pop() {
         let children = under.remove(&thread).unwrap_or_default();
         next.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
+        let elsewhere = project_elsewhere(index, thread).filter(|_| depth > 0);
         rows.push(Row {
             depth,
+            project: elsewhere.map(|project| project_name(index, project)),
             ..row(index, showing, thread)
         });
     }
@@ -785,6 +787,41 @@ pub(crate) mod tests {
         trip.summary.pinned = true;
         let pinned = ["Pinned", "  Plan a trip", "    in Chats"];
         assert_eq!(listed(&bench, &showing)[..3], pinned);
+    }
+
+    #[test]
+    fn a_subthread_names_its_project_only_when_its_parents_is_another() {
+        let mut bench = Bench::new();
+        let web = bench.another_project("web");
+        let top = bench.thread("Ship it", |_| {});
+        let runs = |parent| {
+            move |s: &mut Summary| {
+                s.parent = Some(parent);
+                s.pretend("running", true);
+            }
+        };
+        bench.thread("Fix the API", runs(top));
+        let page = bench.thread("Fix the page", |s| {
+            runs(top)(s);
+            s.pr = Some(pr(91));
+        });
+        let test = bench.thread("Test the page", runs(page));
+        for id in [page, test] {
+            bench.index.threads.get_mut(&id).unwrap().project = web;
+        }
+        let sections = sections(&bench.index, &Showing::default());
+        assert_eq!(
+            lines(&sections),
+            [
+                "api-server",
+                "  Ship it",
+                "    Fix the API",
+                "    Fix the page #91",
+                "      in web",
+                "      Test the page",
+            ]
+        );
+        assert_eq!(sections[0].rows[2].project_beside_title(), Some("web"));
     }
 
     #[test]

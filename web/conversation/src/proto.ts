@@ -399,6 +399,7 @@ export type SubthreadNow = {
   is_away: boolean;
   asks: string | null;
   device: string | null;
+  project: string | null;
   pr: PullRequestsDrawn | null;
 };
 

@@ -73,6 +73,13 @@ impl Shell {
                 (within, (!is_chat).then_some(At::Project(project)))
             }
         };
+        let elsewhere = meh_client::project_elsewhere(index, thread).map(|project| {
+            let name = meh_client::project_name(index, project);
+            let aloud = format!("{name} settings");
+            let icon = small(meh_client::project_icon(index, project));
+            let part = part("project", icon, name, aloud);
+            (part.flex_none().max_w(relative(0.35)), At::Project(project))
+        });
         let is_in_one = index.lives_in(thread) == Some(HabitatKind::Sandbox);
         let room = is_in_one.then(|| {
             div()
@@ -109,6 +116,7 @@ impl Shell {
             Some(to) => go(within, to),
             None => within,
         };
+        let elsewhere = elsewhere.map(|(part, to)| go(part, to));
         let device = device.map(|(part, to)| go(part, to));
         let pr = pr.map(|(part, has_several)| {
             self.lead(part, cx)
@@ -131,6 +139,7 @@ impl Shell {
             .line_height(px(16.))
             .text_color(look.quiet)
             .child(within)
+            .children(elsewhere)
             .children(room)
             .children(device)
             .children(pr);
