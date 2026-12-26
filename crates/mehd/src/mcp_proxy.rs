@@ -48,7 +48,6 @@ use tokio::{
 use tracing::Instrument;
 
 mod agents_side;
-mod as_objects;
 mod before;
 mod card;
 mod checks;
@@ -57,6 +56,7 @@ mod instructions;
 pub mod names;
 mod server_connection;
 pub mod skills;
+mod structured_output;
 mod together;
 
 const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings, under Connectors";
@@ -544,7 +544,10 @@ impl McpProxy {
         }
         let ServerCapabilities { hello, tools, .. } =
             self.get_capabilities(outpost, thread, target).await?;
-        let tools = tools.iter().map(as_objects::tool).collect();
+        let tools = tools
+            .iter()
+            .map(structured_output::normalize_tool)
+            .collect();
         let new = AdvertisedServer { hello, tools };
         let mut advertised = self.advertised.lock().unwrap();
         let existing = advertised.values().find(|other| ***other == new).cloned();
@@ -909,7 +912,7 @@ impl McpProxy {
         let result = self
             .dispatch_tool_call(&server, outpost, thread, call.target, &tool, params.clone())
             .await;
-        let mut result = as_objects::result(result?, &tool);
+        let mut result = structured_output::normalize_result(result?, &tool);
         let succeeded = result["isError"] != true;
         let shows = Shows::of(&tool, &result).filter(|_| succeeded);
         let full_result = shows.is_some().then(|| result.clone());
@@ -1024,7 +1027,7 @@ impl McpProxy {
                     .dispatch_tool_call(&server, outpost, thread, target, &tool, params)
                     .await;
                 let result = result.map_err(Refusal::for_whoever_called)?;
-                Ok(as_objects::result(result, &tool))
+                Ok(structured_output::normalize_result(result, &tool))
             }
             "resources/read" => Ok(self
                 .request(outpost, thread, target, method, params)

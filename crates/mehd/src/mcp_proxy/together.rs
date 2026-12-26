@@ -1,7 +1,7 @@
 use super::{
-    McpProxy, ServerTarget, ToolCall, agents_side, as_objects, before,
+    McpProxy, ServerTarget, ToolCall, agents_side, before,
     instructions::{self, Said},
-    is_visible_to, names,
+    is_visible_to, names, structured_output,
 };
 use crate::{
     log_error,
@@ -141,7 +141,7 @@ impl Together {
             .iter()
             .filter(|tool| is_visible_to(&tool.is, "model"));
         let tools = tools.map(|tool| {
-            let mut is = as_objects::tool(&tool.is);
+            let mut is = structured_output::normalize_tool(&tool.is);
             is["name"] = json!(tool.name);
             is
         });
