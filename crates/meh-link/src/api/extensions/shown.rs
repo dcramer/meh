@@ -19,6 +19,7 @@ pub struct Extensions {
     pub to_start_with: ToStartWith,
     pub repositories: Vec<Repository>,
     pub can_add_repository: bool,
+    pub repository_summary: Says,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

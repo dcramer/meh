@@ -331,6 +331,7 @@ impl Shown {
         to_add.sort_by_key(|it| it.name.to_lowercase());
         let sections = kinds.chain([("More to add", to_add)]);
         let sections = sections.filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty());
+        let repositories = self.repositories();
         Extensions {
             is_experimental: marks.are_in_the_title(),
             sections: sections
@@ -342,7 +343,8 @@ impl Shown {
             hint: (!has_own).then(|| HOW_TO_GET_ONE.to_owned()),
             update_all: self.update_all(),
             to_start_with: self.to_start_with(),
-            repositories: self.repositories(),
+            repository_summary: repositories::summary(&repositories),
+            repositories,
             can_add_repository: self.may_change,
         }
     }

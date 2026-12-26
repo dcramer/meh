@@ -13,7 +13,7 @@ use meh_link::{
     shared::{AUTO_FIX, Device, GITHUB, Profile},
 };
 use meh_proto::{
-    extension::{API, Package},
+    extension::{API, GitSource, Package},
     id::{DeviceId, KeyId, ProfileId},
     profile::Account,
 };
@@ -468,4 +468,33 @@ async fn a_newer_command_is_offered_where_it_comes_from() {
     let updates = Does::UpdatesCommand(UpdateCommand { command });
     assert_eq!(says(&index, true), (true, is_out.clone(), Some(updates)));
     assert_eq!(says(&index, false), (true, is_out, None));
+}
+
+#[test]
+fn removing_a_repository_names_its_extensions_and_accounts_for_its_skills() {
+    let mut index = Index::default();
+    for name in ["Box", "Toy"] {
+        let id = format!("own:{}", name.to_lowercase());
+        let mut kept = offer(&id, &json!({"api": 11, "name": name})).kept;
+        kept.source = Some(GitSource {
+            id: 7,
+            repository: "Acme/tools".into(),
+            commit: "1234567".into(),
+            folder: name.into(),
+        });
+        keeps(&mut index, &id, kept);
+    }
+    let mut it = shown(&index, vec![]);
+    it.skills.insert("acme/tools".into(), 2);
+    let row = it.repositories().remove(0);
+    let asks = row.remove.unwrap().asks.unwrap();
+    assert!(
+        asks.text.starts_with("Box, Toy and its skills"),
+        "{}",
+        asks.text
+    );
+    it.may_change = false;
+    let list = it.list();
+    assert!(!list.can_add_repository);
+    assert!(list.repositories[0].remove.is_none());
 }

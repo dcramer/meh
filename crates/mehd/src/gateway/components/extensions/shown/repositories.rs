@@ -6,13 +6,29 @@ use super::{
 };
 use meh_link::api::extensions::{
     RemoveRepository,
-    shown::{Button, Does, Question, Repository, Row, Tone},
+    shown::{Button, Does, Question, Repository, Row, Says, Tone},
 };
 use meh_proto::{
     extension::{ExtensionId, Kept, own_id},
     words,
 };
 use std::collections::BTreeSet;
+
+const EMPTY: &str = "Add a GitHub repository to get more extensions.";
+
+pub(super) fn summary(all: &[Repository]) -> Says {
+    if all.is_empty() {
+        return says(Tone::Note, EMPTY);
+    }
+    let unreadable = all
+        .iter()
+        .find(|it| it.says.as_ref().is_some_and(|it| it.tone == Tone::NeedsYou));
+    if let Some(it) = unreadable {
+        return says(Tone::NeedsYou, format!("Couldn't read {}", it.name));
+    }
+    let names: Vec<_> = all.iter().map(|it| it.name.as_str()).collect();
+    says(Tone::Note, names.join(", "))
+}
 
 pub(super) fn row_id(repository: &str, extension: &str) -> String {
     format!("{repository}:{extension}")
@@ -96,7 +112,7 @@ impl Shown {
                 },
                 about: match (brings.is_empty(), catalog) {
                     (true, Some(_)) => "Nothing for meh in it".to_owned(),
-                    _ => words::all(&brings),
+                    _ => brings.join(", "),
                 },
                 remove: self.if_it_may(self.removes_repository(repository, name)),
             }
@@ -126,8 +142,8 @@ impl Shown {
                 words::all(&named)
             ),
             _ => format!(
-                "{} and its skills go too, with their sign-ins and notes.",
-                words::all(&named)
+                "{} and its skills go too, on all your devices. So do their sign-ins and notes.",
+                named.join(", ")
             ),
         };
         let asks = Question {
@@ -144,5 +160,30 @@ impl Shown {
             asks: Some(asks),
             ..button("Remove", format!("Remove {name}"), does)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repository_still_loading_doesnt_hide_one_that_cant_be_read() {
+        let repository = |name: &str, tone| Repository {
+            name: name.into(),
+            says: Some(Says {
+                tone,
+                ..Says::default()
+            }),
+            ..Repository::default()
+        };
+        let mut all = [
+            repository("a/one", Tone::Working),
+            repository("b/two", Tone::NeedsYou),
+        ];
+        assert_eq!(summary(&all), says(Tone::NeedsYou, "Couldn't read b/two"));
+        all[1].says = None;
+        assert_eq!(summary(&all), says(Tone::Note, "a/one, b/two"));
+        assert_eq!(summary(&[]), says(Tone::Note, EMPTY));
     }
 }
