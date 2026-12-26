@@ -6,8 +6,8 @@ use super::{
     store,
 };
 use crate::{
+    blob_extraction::{ExtractedBlob, blob_ids},
     gateway::{Result, Step, View},
-    lifted::{File, blobs},
     log_error,
     refuses::ThreadRefuses,
 };
@@ -31,7 +31,7 @@ pub struct Written {
     pub from: Option<Sender>,
     pub asked_by: Option<DeviceId>,
     pub content: Vec<Block>,
-    pub files: Vec<File>,
+    pub files: Vec<ExtractedBlob>,
     pub seen: Option<u64>,
     pub saw_those_ahead: bool,
 }
@@ -224,7 +224,12 @@ fn is_full<'a>(
     waiting.count() >= most || (is_an_agents && by_agents.count() >= most / 2)
 }
 
-fn has_room(step: &Step, thread: ThreadId, written: &Written, files: &[File]) -> Result<()> {
+fn has_room(
+    step: &Step,
+    thread: ThreadId,
+    written: &Written,
+    files: &[ExtractedBlob],
+) -> Result<()> {
     let is_an_agents = written.from.is_some();
     let share = if is_an_agents { 2 } else { 1 };
     let its = of(step.index(), thread).iter();
@@ -271,7 +276,7 @@ pub fn attached(view: &View, its: &HeldMessage) -> Option<BTreeMap<BlobId, Vec<u
         );
         Some((id, file.ok()??.1))
     };
-    blobs(&its.content).into_iter().map(bytes).collect()
+    blob_ids(&its.content).into_iter().map(bytes).collect()
 }
 
 pub fn has_file(view: &View, thread: ThreadId, id: BlobId) -> Result<bool> {

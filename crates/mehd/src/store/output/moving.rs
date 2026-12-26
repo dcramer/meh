@@ -7,7 +7,8 @@ use crate::{
     disk_reserve::check_room,
     log_error,
     store::{
-        APART, File, OUTPUT_APART, Result, Store, StoreError, WAITS, exists, tidying::has_expired,
+        APART, ExtractedBlob, OUTPUT_APART, Result, Store, StoreError, WAITS, exists,
+        tidying::has_expired,
     },
     update::rollback,
 };
@@ -47,7 +48,7 @@ pub enum Piece {
         thread: ThreadId,
         events: Vec<(u64, String)>,
     },
-    Files(Vec<(ThreadId, File)>),
+    Files(Vec<(ThreadId, ExtractedBlob)>),
 }
 
 pub struct Ready(Moves);
@@ -182,7 +183,7 @@ impl Store {
         Ok(None)
     }
 
-    fn next_files(&self) -> Result<Vec<(ThreadId, File)>> {
+    fn next_files(&self) -> Result<Vec<(ThreadId, ExtractedBlob)>> {
         let mut query = self.db.prepare_cached(
             "SELECT id, thread, mime, bytes FROM blobs WHERE NOT EXISTS (
                      SELECT 1 FROM inbox
@@ -201,7 +202,7 @@ impl Store {
             let bytes: Vec<u8> = row.get(3)?;
             size += bytes.len();
             let mime = row.get(2)?;
-            files.push((thread, File { id, mime, bytes }));
+            files.push((thread, ExtractedBlob { id, mime, bytes }));
         }
         Ok(files)
     }

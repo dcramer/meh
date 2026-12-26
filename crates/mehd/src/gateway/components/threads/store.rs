@@ -1,10 +1,10 @@
 use crate::{
+    blob_extraction::{ExtractedBlob, extract},
     gateway::base::{
         Tx,
         db::{Stored, id, json, parse, those_read},
         kept::{KeptKind, kept},
     },
-    lifted::{File, lift},
     migrate::Failure,
 };
 use meh_link::api::{HeldAnswer, HeldMessage, Listed, Starting};
@@ -89,7 +89,7 @@ pub fn keeps_held_files_apart(tx: &Transaction) -> Result<(), Failure> {
         let Ok(mut content) = serde_json::from_value::<Vec<Block>>(content) else {
             continue;
         };
-        let files = lift(&mut content, at_ms.unsigned_abs());
+        let files = extract(&mut content, at_ms.unsigned_abs());
         put_files(tx, &id, &files)?;
         message["content"] = serde_json::to_value(content)?;
         let put = "UPDATE held_messages SET message = ?2 WHERE id = ?1";
@@ -142,15 +142,15 @@ pub fn has_its_own_folder(tx: &Transaction) -> Result<(), Failure> {
     Ok(())
 }
 
-fn put_files(tx: &Transaction, message: &str, files: &[File]) -> rusqlite::Result<()> {
+fn put_files(tx: &Transaction, message: &str, files: &[ExtractedBlob]) -> rusqlite::Result<()> {
     let put = "INSERT INTO held_files (id, message, mime, bytes) VALUES (?1, ?2, ?3, ?4)";
-    for File { id, mime, bytes } in files {
+    for ExtractedBlob { id, mime, bytes } in files {
         tx.execute(put, params![id.to_string(), message, mime, bytes])?;
     }
     Ok(())
 }
 
-pub fn put_held_files(tx: &Tx, message: MessageId, files: &[File]) -> Stored<()> {
+pub fn put_held_files(tx: &Tx, message: MessageId, files: &[ExtractedBlob]) -> Stored<()> {
     Ok(put_files(tx, &message.to_string(), files)?)
 }
 

@@ -5,7 +5,7 @@ mod packing;
 use packing::{Packed, pack, unpack};
 pub use packing::{Printed, Stays, that_stayed};
 
-use super::{Failure, File};
+use super::{ExtractedBlob, Failure};
 use crate::{
     log_error,
     migrate::{MigrateError, Step, migrate},
@@ -132,7 +132,7 @@ impl Output {
         thread: ThreadId,
         seq: u64,
         printed: Option<&Printed>,
-        files: &[File],
+        files: &[ExtractedBlob],
     ) -> bool {
         if !self.takes_new.get() || !self.is_well() {
             return false;

@@ -1,5 +1,5 @@
 use super::Result;
-use crate::store::File;
+use crate::blob_extraction::ExtractedBlob;
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use meh_proto::{
     content::Block,
@@ -92,7 +92,7 @@ impl Packed<'_> {
     }
 }
 
-impl File {
+impl ExtractedBlob {
     pub fn packed(&self) -> Result<Packed<'_>> {
         let (id, mime) = (self.id, self.mime.as_str());
         let is_text = mime == "image/svg+xml";

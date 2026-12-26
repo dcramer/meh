@@ -1,5 +1,6 @@
 pub mod adapter;
 pub mod agent_releases;
+mod blob_extraction;
 mod blocking_mutex;
 pub mod cli;
 pub mod commands;
@@ -28,7 +29,6 @@ pub mod install;
 pub mod internet;
 mod keyed_lock;
 mod let_in;
-mod lifted;
 pub mod link;
 mod load;
 pub mod log;

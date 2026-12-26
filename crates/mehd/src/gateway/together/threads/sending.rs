@@ -1,5 +1,6 @@
 use super::{archiving::comes_back_for, changing::changes_there, delivering};
 use crate::{
+    blob_extraction::extract,
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         components::{
@@ -16,7 +17,6 @@ use crate::{
         },
         together::devices::COMES_BACK_WITHIN,
     },
-    lifted::lift,
     now_ms,
     refuses::{ThreadRefuses, goal_action, may_be_said},
 };
@@ -445,7 +445,7 @@ pub async fn sends_or_holds(
     }
     let mut sent = sent;
     describes(gateway, &mut sent.content).await;
-    let files = lift(&mut sent.content, now_ms());
+    let files = extract(&mut sent.content, now_ms());
     gateway.with(|core| {
         let view = core.view();
         if let Some(answer) = is_known(&view, thread, sent.id) {

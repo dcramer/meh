@@ -19,10 +19,10 @@ mod trails;
 mod turns;
 
 use crate::{
+    blob_extraction::{ExtractedBlob, exceeds_inline_limit, extract, inline_blobs},
     disk_reserve::DiskReserve,
     habitat::{LivesIn, Worktree},
     home::Home,
-    lifted::{File, is_big, lift, put_back},
     log_error,
     media::Previews,
     migrate::{Failure, MigrateError, Step, code, migrate, rewrite},
@@ -852,7 +852,7 @@ impl Store {
     }
 
     pub fn whole(&self, thread: ThreadId, content: &mut [Block]) -> Result<()> {
-        put_back(content, |id| {
+        inline_blobs(content, |id| {
             let file = self.blob(id, thread)?;
             Ok(file.map(|(_, bytes)| bytes))
         })
@@ -1126,15 +1126,15 @@ fn has_files_apart(kind: &EventKind) -> bool {
     let content = kind.content_mut();
     content.iter_mut().for_each(Block::gives_apart);
     let mut files = content.iter_mut().flat_map(Block::data_mut);
-    files.any(|(_, data)| is_big(data))
+    files.any(|(_, data)| exceeds_inline_limit(data))
 }
 
-fn lift_from(event: &mut Event) -> Vec<File> {
-    lift(event.kind.content_mut(), event.at_ms)
+fn lift_from(event: &mut Event) -> Vec<ExtractedBlob> {
+    extract(event.kind.content_mut(), event.at_ms)
 }
 
-fn keep_here(db: &Connection, thread: ThreadId, files: &[File]) -> Result<()> {
-    for File { id, mime, bytes } in files {
+fn keep_here(db: &Connection, thread: ThreadId, files: &[ExtractedBlob]) -> Result<()> {
+    for ExtractedBlob { id, mime, bytes } in files {
         db.execute(
             "INSERT INTO blobs (id, thread, mime, bytes) VALUES (?1, ?2, ?3, ?4)",
             params![id.to_string(), thread.to_string(), mime, bytes],
@@ -1148,7 +1148,7 @@ fn put(
     output: &Output,
     thread: ThreadId,
     event: &Event,
-    files: &[File],
+    files: &[ExtractedBlob],
 ) -> Result<()> {
     let apart = Printed::apart(event);
     if apart.is_none() && files.is_empty() {
@@ -1683,7 +1683,7 @@ pub mod tests {
         };
         let (event, _) = store.append(thread, 2, shown).unwrap();
         let mut content = event.kind.content().to_vec();
-        assert_eq!(crate::lifted::blobs(&content).len(), 3);
+        assert_eq!(crate::blob_extraction::blob_ids(&content).len(), 3);
         assert!(serde_json::to_string(&content).unwrap().len() < 900);
         store.whole(thread, &mut content).unwrap();
         assert_eq!(content, sent);

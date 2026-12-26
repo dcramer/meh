@@ -1,7 +1,7 @@
 mod kept;
 mod line;
 
-use crate::lifted::{decoded, is_big};
+use crate::blob_extraction::{decode_inline, exceeds_inline_limit};
 pub use kept::{Kept, Previews};
 use line::{For, Line};
 use meh_cards::{Preview, lighter, make};
@@ -123,18 +123,19 @@ impl Media {
         let Medium {
             mime, data, looks, ..
         } = part;
-        if !is_big(data) {
+        if !exceeds_inline_limit(data) {
             if looks.size.is_none() && Kind::of_type(mime) == Kind::Picture {
-                looks.size = decoded(data).and_then(|bytes| Size::of_image(&bytes));
+                looks.size = decode_inline(data).and_then(|bytes| Size::of_image(&bytes));
             }
             return;
         }
         let is_picture = Kind::of_type(mime) == Kind::Picture;
         let whole = Arc::new(replace(data, Data::Text(String::new())));
         let its = whole.clone();
-        let read =
-            meh_telemetry::blocking(move || decoded(&its).map(|bytes| facts(is_picture, bytes)))
-                .await;
+        let read = meh_telemetry::blocking(move || {
+            decode_inline(&its).map(|bytes| facts(is_picture, bytes))
+        })
+        .await;
         *data = Arc::unwrap_or_clone(whole);
         let Ok(Some(Facts { bytes, size, mark })) = read else {
             return;

@@ -55,7 +55,7 @@ async fn a_preview_is_written_only_once_its_message_is() {
     describe(&media, &mut content).await;
     assert_eq!(media.kept.of_mark(&mark), None);
 
-    let files = crate::lifted::lift(&mut content, 1);
+    let files = crate::blob_extraction::extract(&mut content, 1);
     let said = EventKind::AgentMessage {
         id: meh_proto::id::MessageId::made_at(1),
         content: content.to_vec(),

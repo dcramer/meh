@@ -4,13 +4,13 @@ use super::{
     starting::{can_start, starts_it},
 };
 use crate::{
+    blob_extraction::inline_blobs,
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::{Did, Failed, Next},
         components::threads::{self, wakes},
         shared::api::{Reached, may_go_on, where_it_runs},
     },
-    lifted::put_back,
 };
 use meh_link::{
     answer::FailureKind,
@@ -219,7 +219,7 @@ async fn tells(
 
 pub(super) fn whole(its: &HeldMessage, attached: &BTreeMap<BlobId, Vec<u8>>) -> Vec<Block> {
     let mut content = its.content.clone();
-    let Ok(()) = put_back(&mut content, |id| {
+    let Ok(()) = inline_blobs(&mut content, |id| {
         Ok::<_, Infallible>(attached.get(&id).cloned())
     });
     content

@@ -5,17 +5,17 @@ use meh_proto::{
 };
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct File {
+pub struct ExtractedBlob {
     pub id: BlobId,
     pub mime: String,
     pub bytes: Vec<u8>,
 }
 
-pub fn is_big(data: &Data) -> bool {
+pub fn exceeds_inline_limit(data: &Data) -> bool {
     matches!(data, Data::Text(text) | Data::Base64(text) if text.len() > INLINE_LIMIT)
 }
 
-pub fn decoded(data: &Data) -> Option<Vec<u8>> {
+pub fn decode_inline(data: &Data) -> Option<Vec<u8>> {
     match data {
         Data::Text(text) => Some(text.clone().into_bytes()),
         Data::Base64(base64) => STANDARD.decode(base64).ok(),
@@ -23,14 +23,14 @@ pub fn decoded(data: &Data) -> Option<Vec<u8>> {
     }
 }
 
-pub fn lift(content: &mut [Block], at_ms: u64) -> Vec<File> {
-    let mut files = vec![];
+pub fn extract(content: &mut [Block], at_ms: u64) -> Vec<ExtractedBlob> {
+    let mut extracted = vec![];
     content.iter_mut().for_each(Block::gives_apart);
     for (mime, data) in content.iter_mut().flat_map(Block::data_mut) {
-        if !is_big(data) {
+        if !exceeds_inline_limit(data) {
             continue;
         }
-        let Some(bytes) = decoded(data) else {
+        let Some(bytes) = decode_inline(data) else {
             continue;
         };
         let text = matches!(data, Data::Text(_));
@@ -40,12 +40,12 @@ pub fn lift(content: &mut [Block], at_ms: u64) -> Vec<File> {
             bytes: bytes.len() as u64,
             text,
         };
-        files.push(File { id, mime, bytes });
+        extracted.push(ExtractedBlob { id, mime, bytes });
     }
-    files
+    extracted
 }
 
-pub fn put_back<E>(
+pub fn inline_blobs<E>(
     content: &mut [Block],
     mut read: impl FnMut(BlobId) -> Result<Option<Vec<u8>>, E>,
 ) -> Result<(), E> {
@@ -54,20 +54,20 @@ pub fn put_back<E>(
             continue;
         };
         if let Some(bytes) = read(*id)? {
-            *data = whole(&bytes, *text);
+            *data = encode_inline(&bytes, *text);
         }
     }
     Ok(())
 }
 
-fn whole(bytes: &[u8], is_text: bool) -> Data {
+fn encode_inline(bytes: &[u8], is_text: bool) -> Data {
     match is_text {
         true => Data::Text(String::from_utf8_lossy(bytes).into_owned()),
         false => Data::Base64(STANDARD.encode(bytes)),
     }
 }
 
-pub fn blobs(content: &[Block]) -> Vec<BlobId> {
+pub fn blob_ids(content: &[Block]) -> Vec<BlobId> {
     let mut content = content.to_vec();
     let all = content.iter_mut().flat_map(Block::data_mut);
     let id = |(_, data): (&str, &mut Data)| match data {

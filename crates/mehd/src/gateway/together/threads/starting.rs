@@ -6,6 +6,7 @@ use super::{
     },
 };
 use crate::{
+    blob_extraction::extract,
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::Failed,
@@ -15,7 +16,6 @@ use crate::{
             api::{agent_is_on, isnt_expired, may_go_on},
         },
     },
-    lifted::lift,
     log_error, now_ms,
     refuses::may_start_with,
 };
@@ -261,7 +261,7 @@ async fn starts_or_waits(
             let mut start = start;
             let mut content = std::mem::take(&mut start.content);
             describes(gateway, &mut content).await;
-            let files = lift(&mut content, now_ms());
+            let files = extract(&mut content, now_ms());
             let written = Written {
                 by: Some(by),
                 from: None,
