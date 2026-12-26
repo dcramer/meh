@@ -3,7 +3,7 @@ use crate::{
     gateway::{Gateway, GatewayError},
     gateway_transfer::{pause, reachability::reachable, refusal, request_restart, resume},
     home::Home,
-    machine, now_ms,
+    machine_id, now_ms,
     private::remove_or_report,
     worker::Worker,
 };
@@ -79,7 +79,7 @@ async fn pair(
         kind: DeviceKind::Computer,
     };
     let id = introduction.id;
-    let pairing = client::pair_machine(address, &code, false, introduction, machine::id(home));
+    let pairing = client::pair_machine(address, &code, false, introduction, machine_id::read(home));
     let (paired, another_name) = pairing.await.map_err(|error| refusal(error.to_string()))?;
     if paired.gateway != of {
         return Err(refusal(format!(

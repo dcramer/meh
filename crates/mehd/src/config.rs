@@ -1,6 +1,6 @@
 use crate::{
     home::Home,
-    host_environment, machine,
+    host_environment, machine_id,
     ports::{self, PORTS},
 };
 use meh_link::{
@@ -281,7 +281,7 @@ impl Config {
             name: self.name.clone(),
             kind: DeviceKind::Computer,
         };
-        let machine = machine::id(home);
+        let machine = machine_id::read(home);
         let (paired, another_name) = match code {
             Some(code) => {
                 client::pair_machine(&address, code, false, introduction, machine).await?

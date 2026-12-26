@@ -33,7 +33,7 @@ mod keyed_lock;
 pub mod link;
 mod load;
 pub mod log;
-mod machine;
+mod machine_id;
 mod mcp;
 mod mcp_servers;
 mod mdns_advertiser;
