@@ -2,7 +2,7 @@ mod day;
 
 pub use day::Day;
 
-use crate::{log_error, now_ms, outpost::Outpost, pc::is_wsl};
+use crate::{host_environment::is_wsl, log_error, now_ms, outpost::Outpost};
 use meh_link::{
     load::{Load, Room, Short},
     pretend,

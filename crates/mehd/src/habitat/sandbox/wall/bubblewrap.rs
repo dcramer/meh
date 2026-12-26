@@ -3,8 +3,9 @@ use crate::{
     adapter::Reply,
     door::bind_unix,
     habitat::sandbox::{door::Listens, room::Room},
+    host_environment,
     patience::output_within,
-    pc, private,
+    private,
     process::Process,
     processes::{Environment, is_served_beside},
     runner::relay,
@@ -317,7 +318,7 @@ impl Wall for Bubblewrap {
 
     fn check(&self) -> Reply<'_, (), WhyNot> {
         Box::pin(async {
-            if pc::is_wsl() {
+            if host_environment::is_wsl() {
                 return Err("Sandboxes don't work in WSL yet".into());
             }
             let said = |error: io::Error| WhyNot::from(error.to_string());

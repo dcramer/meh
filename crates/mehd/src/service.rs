@@ -1,6 +1,6 @@
 use crate::{
     home::{Home, home_folder},
-    log, patience, pc,
+    host_environment, log, patience,
 };
 use rustix::process::geteuid;
 use std::{
@@ -327,7 +327,7 @@ pub fn remove(home: &Home) -> io::Result<()> {
 }
 
 pub fn to_stay_on() -> Option<String> {
-    if cfg!(target_os = "macos") || pc::is_wsl() {
+    if cfg!(target_os = "macos") || host_environment::is_wsl() {
         return None;
     }
     match how_it_starts() {
@@ -375,7 +375,7 @@ fn ask_how_it_starts() -> Option<Starts> {
             };
             let goes_on = || Some(lingers_in(&patience::says(&mut asks_if_it_lingers())?));
             match patience::says(&mut asks)?.trim() {
-                "enabled" if pc::is_wsl() || goes_on()? => Starts::ByItself,
+                "enabled" if host_environment::is_wsl() || goes_on()? => Starts::ByItself,
                 "enabled" => Starts::UntilLogout { command: TO_LINGER },
                 "disabled" | "enabled-runtime" | "linked" | "linked-runtime" => {
                     turned_off("systemctl --user enable mehd.service")

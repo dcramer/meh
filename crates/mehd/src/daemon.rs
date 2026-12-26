@@ -11,6 +11,7 @@ use crate::{
     habitat::sandbox::{Grounds, OnDevice, wall},
     harness::on_device,
     home::{Home, home_folder},
+    host_environment,
     install::{self, Installer},
     internet::Internet,
     link, load, log_error,
@@ -18,7 +19,7 @@ use crate::{
     now_ms,
     outpost::{Outpost, landlord::Outposts, models::Retries},
     panics::{self, keep},
-    pc, ports,
+    ports,
     runner::{client::Runners, everywhere::Everywhere},
     search_path,
     store::Store,
@@ -248,7 +249,7 @@ impl Daemon {
                 tokio::spawn(updates.clone().can_be_replaced(itself));
                 let telling = outpost.clone();
                 let say_who_can_reach_it = move |listen: &[IpAddr], own: &[Entrance]| {
-                    let is_shut_in = pc::is_shut_in(listen, own);
+                    let is_shut_in = host_environment::is_wsl_network_isolated(listen, own);
                     telling.set_info(|info| {
                         info.wsl
                             .iter_mut()

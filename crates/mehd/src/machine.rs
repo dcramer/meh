@@ -1,7 +1,7 @@
 use crate::{
     home::{Home, home_folder},
+    host_environment,
     patience::output_within,
-    pc,
 };
 use meh_link::icons::sum_of;
 use std::{path::Path, process::Command, time::Duration};
@@ -18,7 +18,7 @@ pub fn id(home: &Home) -> Option<String> {
     } else {
         from_linux(Path::new("/etc/machine-id"))
     };
-    raw.map(|raw| disguised(&with_system(raw, pc::system())))
+    raw.map(|raw| disguised(&with_system(raw, host_environment::wsl_distro())))
 }
 
 fn with_system(raw: String, system: Option<String>) -> String {

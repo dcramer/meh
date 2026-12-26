@@ -309,7 +309,7 @@ test('what the gateway and a worker share uses neither of them', () => {
       ['../operation_lock.rs', 'use crate::{gateway::GatewayError, now_ms};'],
       ['../git_request.rs', 'use crate::{git_proxy, now_ms};'],
       ['../git_request/push.rs', 'fn a() { assert!(crate::gateway_client::is_on()) }'],
-      ['../config.rs', 'use crate::{gateway_transfer, pc};'],
+      ['../config.rs', 'use crate::{gateway_transfer, host_environment};'],
       ['../update/rollback.rs', 'fn a() { crate::gateway_transfer::restart(own) }'],
       ['../update.rs', 'use crate::outpost::Outpost;'],
       ['../update/rollback.rs', 'use crate::{home::Home, worker::Worker};'],

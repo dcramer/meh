@@ -1,5 +1,5 @@
 use super::{Answer, VARIABLE};
-use crate::{home::home_folder, pc, processes, service};
+use crate::{home::home_folder, host_environment, processes, service};
 use portable_pty::CommandBuilder;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -93,7 +93,7 @@ impl Given {
 
 fn given(own: String) -> Given {
     let is_old = own.is_empty() || service::was_given_by_an_older_setup(&own);
-    let is_wsl = pc::is_wsl();
+    let is_wsl = host_environment::is_wsl();
     if !is_old && !is_wsl {
         return Given::all_stays(own);
     }
@@ -102,7 +102,7 @@ fn given(own: String) -> Given {
         return Given::all_stays(own);
     }
     let systemds = systemds.unwrap_or_else(|| service::PATH_WITHOUT_A_SHELL.to_owned());
-    match is_wsl.then(pc::path_of_a_new_session).flatten() {
+    match is_wsl.then(host_environment::wsl_login_path).flatten() {
         Some(session) => Given {
             path: with_what_it_lacks(&session, &systemds),
             stays: systemds,

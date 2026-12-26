@@ -10,7 +10,7 @@ files:
 ignores: ['**/tests.rs', '**/tests/**', 'crates/mehd/src/gateway/bench.rs']
 utils:
   a-device-is-made-of-it:
-    regex: '^(adapter|cli|commands|connector_cache|daemon|doctor|door|git|group_access|habitat|harness|install|link|load|outpost|panels|pc|post|programs|proxy|repository|runner|search_path|service|store|terminal|tools|worker)\b'
+    regex: '^(adapter|cli|commands|connector_cache|daemon|doctor|door|git|group_access|habitat|harness|host_environment|install|link|load|outpost|panels|post|programs|proxy|repository|runner|search_path|service|store|terminal|tools|worker)\b'
 rule:
   any:
     - matches: a-device-is-made-of-it
@@ -88,8 +88,8 @@ message: >-
   Both the gateway and a worker use this module, so it uses neither of them, nor what is built on them. Take what it needs as
   an argument, or put it in a module beside this one.
 files:
-  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,http_response,incoming_file,internet,keyed_lock,machine,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,pc,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}.rs'
-  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,http_response,incoming_file,internet,keyed_lock,machine,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,pc,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}/**'
+  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,incoming_file,internet,keyed_lock,machine,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}.rs'
+  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,incoming_file,internet,keyed_lock,machine,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 utils:
   is-above:

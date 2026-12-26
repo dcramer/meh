@@ -1,6 +1,6 @@
 use crate::{
     home::Home,
-    machine, pc,
+    host_environment, machine,
     ports::{self, PORTS},
 };
 use meh_link::{
@@ -126,7 +126,7 @@ impl Config {
                 let device = DeviceId::made_at(crate::now_ms());
                 let config = Self {
                     device,
-                    name: pc::own_name(),
+                    name: host_environment::default_device_name(),
                     role: Role::default(),
                     taken: None,
                     calls_off: vec![],

@@ -1,5 +1,5 @@
 use super::{Held, Outpost, tags};
-use crate::{home::Home, machine, pc, service};
+use crate::{home::Home, host_environment, machine, service};
 use meh_link::{
     api::{
         ProjectsThere, Report, ThreadsThere, UpdateThere, WorkerInfo,
@@ -33,7 +33,7 @@ impl About {
                 ..ExtensionsThere::default()
             },
             machine: machine::id(home),
-            wsl: pc::here(),
+            wsl: host_environment::wsl_info(),
             hardware: Some(hardware),
             to_stay_on: service::to_stay_on(),
             habitats: HabitatsThere {
