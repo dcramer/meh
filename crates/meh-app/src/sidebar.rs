@@ -34,6 +34,7 @@ const SECTION_HEAD: Pixels = px(30.);
 const ROW: Pixels = px(28.);
 const PINNED_ROW: Pixels = px(44.);
 const SUBTHREAD: Pixels = px(26.);
+const INDENT: Pixels = px(20.);
 const BELOW_FAMILY: Pixels = px(4.);
 const AROUND_WORDS: Pixels = px(7.);
 const TITLE: Pixels = px(20.);
@@ -554,10 +555,6 @@ impl Shell {
             says => format!(", {says}"),
         };
         let is_for_you = row.state.is_for_you();
-        let tip = row
-            .project
-            .clone()
-            .map(|project| ui::tip_in_list(project, &self.holes));
         let id = SharedString::from(format!("thread-{key}"));
         let own = id.clone();
         let is_cut_off = self.is_disconnected(cx);
@@ -652,7 +649,8 @@ impl Shell {
             .when(!is_pin, |it| it.items_center())
             .gap(px(8.))
             .h(height(&row, is_pin))
-            .px(AROUND_WORDS)
+            .pl(AROUND_WORDS + INDENT * row.depth as f32)
+            .pr(AROUND_WORDS)
             .rounded(px(6.))
             .cursor_pointer()
             .text_size(if row.is_top() { ui::CONTROL } else { px(13.5) })
@@ -708,7 +706,6 @@ impl Shell {
                     )
                     .children(pinned_project),
             )
-            .when_some(tip, |line, tip| line.tooltip(tip))
             .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
                 let pressed = &event.keystroke;
                 if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {

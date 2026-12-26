@@ -37,6 +37,7 @@ struct Sidebar: View {
     }
 
     fileprivate static let toIcon: CGFloat = 7
+    fileprivate static let indent: CGFloat = 20
     fileprivate static let face: CGFloat = 18
     fileprivate static let markGap: CGFloat = 8
     fileprivate static let toWords: CGFloat = 33
@@ -777,6 +778,7 @@ private struct RowView: View {
 
     private var isTop: Bool { row.depth == 0 }
     private var isLast: Bool { !isTop && !row.goesOn }
+    private var toMark: CGFloat { Sidebar.toIcon + Sidebar.indent * CGFloat(row.depth) }
     private var height: CGFloat { isPin ? Size.pinnedThread : isTop ? Size.thread : Size.subthread }
 
     var body: some View {
@@ -820,7 +822,8 @@ private struct RowView: View {
                     }
                 }
             }
-            .padding(.horizontal, Sidebar.toIcon)
+            .padding(.leading, toMark)
+            .padding(.trailing, Sidebar.toIcon)
             .padding(.vertical, isPin ? 9 : 0)
             .holdsText(height)
             .background {

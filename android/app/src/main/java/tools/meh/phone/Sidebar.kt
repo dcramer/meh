@@ -40,6 +40,7 @@ private object Edge {
     val icon = 7.dp
     val face = 18.dp
     val markGap = 8.dp
+    val indent = 20.dp
     val words = 33.dp
 }
 
@@ -392,7 +393,8 @@ private fun ThreadRow(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClick = choose, onLongClick = { menu = true }
                 ).semantics { stateDescription = row.str("says") }
-                .padding(horizontal = Edge.icon, vertical = if (isPin) 9.dp else 0.dp),
+                .padding(start = Edge.icon + Edge.indent * depth, end = Edge.icon)
+                .padding(vertical = if (isPin) 9.dp else 0.dp),
             verticalAlignment = if (isPin) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
         ) {
