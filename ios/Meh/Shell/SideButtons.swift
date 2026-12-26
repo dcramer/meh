@@ -40,17 +40,17 @@ struct SideButtons: View {
     private var hasPullRequest: Bool { pr != nil && !isTyping && fits(top: [1, 3]) }
     private var hasNewsAndSettings: Bool {
         let isNewThreadAlone = !hasList && trail.place == .newThread && !isTyping
-        return (isList || isNewThreadAlone) && fits(top: [1], bottom: [2])
+        return (isList || isNewThreadAlone) && fits(top: isList ? [] : [1], bottom: [2])
     }
     private var hasNewThread: Bool {
         if isTyping || (!isList && trail.place == .newThread) { return false }
-        if isList { return fits(top: [1], bottom: [2, 1]) }
+        if isList { return fits(top: [], bottom: [2, 1]) }
         return fits(top: thread == nil ? [1] : [1, pr == nil ? 2 : 3], bottom: [1])
     }
 
     var body: some View {
         VStack(spacing: Self.gap) {
-            group { top }
+            if trail.last == .panel || !isList { group { top } }
             if let thread { group { middle(thread) } }
             Spacer(minLength: 0)
             if hasNewsAndSettings {
@@ -80,8 +80,6 @@ struct SideButtons: View {
     private var top: some View {
         if trail.last == .panel {
             button("chevron-left", "Back") { act(.back) }
-        } else if isList {
-            button("search", "Jump to anything", isOn: isLooking) { act(.look) }
         } else if !side.isOpen {
             button("panel-left", "Threads", dot: othersNeedYou ? .needsYou : nil) { act(.back) }
         } else {

@@ -132,7 +132,10 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
         open: Some(child),
         ..sidebar::Showing::default()
     };
-    let row = sidebar::sections(&index, &showing).remove(0).rows.remove(1);
+    let row = sidebar::sections(&index, &showing, 0)
+        .remove(0)
+        .rows
+        .remove(1);
     let on_the_page = subthreads::of(&index, parent).remove(&child).unwrap();
     assert_eq!(
         (on_the_page.state, on_the_page.is_working),
@@ -172,20 +175,20 @@ fn the_sidebar_the_bell_the_page_and_the_agents_say_the_same_of_a_thread() {
     let table: &[Row] = &[
         (Here, &[], ["", "", "", "finished"]),
         (Here, &[UNREAD], ["unread", "", "Finished", "finished"]),
-        (Here, &[MERGED], ["merged", "#482", "", "merged"]),
+        (Here, &[MERGED], ["merged", "", "", "merged"]),
         (Here, &[FAILED], ["failed", "", "", "failed"]),
         (
             Here,
             &[FAILED, UNREAD],
             ["failed, unread", "", "Failed", "failed"],
         ),
-        (Here, &[CHECKS_FAIL], [pr, "#482", "", its_pr]),
+        (Here, &[CHECKS_FAIL], [pr, "", "", its_pr]),
         (
             Here,
             &[CHECKS_FAIL, UNREAD, GAVE_UP],
-            ["pull request needs a fix, unread", "#482", fix, its_pr],
+            ["pull request needs a fix, unread", "", fix, its_pr],
         ),
-        (Here, &[RUNS, MERGED], ["running", "#482", "", "running"]),
+        (Here, &[RUNS, MERGED], ["running", "", "", "running"]),
         (
             Here,
             &[RUNS_BEHIND],
@@ -195,11 +198,7 @@ fn the_sidebar_the_bell_the_page_and_the_agents_say_the_same_of_a_thread() {
         (Here, &[FAILED, DUE], [starts, "", "", starts]),
         (Here, &[WAITS, DUE], [starts, "", "", starts]),
         (Here, &[WAITS], ["waiting", "", "", later]),
-        (
-            Here,
-            &[WAITS, MERGED, UNREAD],
-            ["waiting", "#482", "", later],
-        ),
+        (Here, &[WAITS, MERGED, UNREAD], ["waiting", "", "", later]),
         (Here, &[WAITS, FAILED], ["failed", "", "", "failed"]),
         (
             Here,

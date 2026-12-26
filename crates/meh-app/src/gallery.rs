@@ -377,7 +377,7 @@ impl Render for Gallery {
             ),
             part(
                 "Marks",
-                "live_mark: what needs you moves once, and a mark flashes while its agent works",
+                "live_mark: what needs you moves once, and a working ring takes its turn",
                 self.marks(cx),
             ),
             part(

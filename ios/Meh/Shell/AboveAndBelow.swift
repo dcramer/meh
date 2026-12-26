@@ -31,7 +31,7 @@ struct AboveAndBelow<Main: View, Panel: View>: View {
         .environment(\.column, .within(layout.size.width - room.leading - room.trailing))
         .padding(.leading, room.leading)
         .padding(.trailing, room.trailing)
-        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .ignoresSafeArea(isLooking ? [] : .keyboard, edges: .bottom)
         .background(look.rail.ignoresSafeArea())
     }
 }

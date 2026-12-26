@@ -1,14 +1,14 @@
 package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -18,17 +18,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -36,15 +38,12 @@ import org.json.JSONObject
 
 private object Edge {
     val icon = 7.dp
-    val indent = 20.dp
-    val arrow = 14.dp
-    val aroundArrow = 28.dp
     val face = 18.dp
-    val iconAlone = icon + (face - Size.iconAlone) / 2
+    val markGap = 8.dp
     val words = 33.dp
-    val besideIconAlone = words - iconAlone - Size.iconAlone
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = null) {
     val look = LocalLook.current
@@ -55,6 +54,51 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
     var query by remember { mutableStateOf(if (looking) gateway.typed.orEmpty() else "") }
     val typed = query.trim()
     val groups = gateway.found?.takeIf { it.str("typed") == typed }?.rows("groups").orEmpty()
+    val pages = gateway.state.rows("pages")
+    val threadSections = gateway.state.rows("sections")
+    val listState = rememberLazyListState()
+    val fieldGround = if (look.isDark) look.raise else look.ink
+    val barHeight = TalkSize.besideOthers.height
+    val requester = remember { FocusRequester() }
+
+    val visibleWorking by remember(threadSections) {
+        derivedStateOf {
+            val visibleKeys = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+            val ordered = mutableListOf<String>()
+            for (section in threadSections) {
+                val sid = section.str("id")
+                for (row in section.rows("rows")) {
+                    val thread = row.str("thread")
+                    if (row.str("state") == "working" && row.bool("working") &&
+                        visibleKeys.contains("row:$sid:$thread") && !ordered.contains(thread)
+                    ) {
+                        ordered.add(thread)
+                    }
+                }
+            }
+            ordered
+        }
+    }
+
+    val visibleFoundWorking by remember(groups) {
+        derivedStateOf {
+            val visibleKeys = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+            val ordered = mutableListOf<String>()
+            for (group in groups) {
+                val name = group.str("name")
+                group.rows("found").forEachIndexed { idx, row ->
+                    val key = "found:$name:$idx"
+                    if (row.isNull("icon") && row.str("state") == "working" && row.bool("working") &&
+                        visibleKeys.contains(key) && !ordered.contains(key)
+                    ) {
+                        ordered.add(key)
+                    }
+                }
+            }
+            ordered
+        }
+    }
+
     fun stop() {
         focus.clearFocus()
         looking = false
@@ -83,120 +127,226 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
     BackHandler(looking) { stop() }
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = if (looking) 0.dp else Edge.icon),
+            Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = Edge.icon),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (looking) {
-                val requester = remember { FocusRequester() }
-                val still = LocalStill.current
-                LaunchedEffect(Unit) { if (!still) requester.requestFocus() }
-                Row(
-                    Modifier.height(Size.row).background(if (look.isDark) look.raise else look.ink, RoundedCornerShape(Rounded.card))
-                        .padding(start = Edge.iconAlone),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Edge.besideIconAlone)
-                ) {
-                    Icon("search", Size.iconAlone)
-                    BasicTextField(
-                        query, { query = it }, Modifier.weight(1f).focusRequester(requester)
-                            .semantics { contentDescription = "Jump to anything" },
-                        singleLine = true, textStyle = Type.threadTitle.copy(color = look.text),
-                        cursorBrush = SolidColor(look.text),
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { groups.firstOrNull()?.rows("found")?.firstOrNull()?.let(::found) })
-                    ) { field ->
-                        if (query.isEmpty()) Text("Jump to anything", color = look.quiet, style = Type.threadTitle)
-                        field()
+            Icon(if (gateway.hasConnectionBox) "meh-face-asleep" else "meh-face", Edge.face, look.text)
+            Spacer(Modifier.width(Edge.words - Edge.icon - Edge.face))
+            Text("meh", Modifier.weight(1f).semantics { heading() }, color = look.text, style = Type.name)
+            Row(Modifier.offset(x = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (gateway.isSuspended) {
+                    gateway.cutOff(device)?.let { cutOff ->
+                        ReachabilityButton(cutOff, gateway.outboxWaiting, showsReachability) { showsReachability = true }
                     }
-                    IconButton("x", "Stop looking", action = ::stop)
                 }
-            } else {
-                Icon("meh-face", Edge.face, look.text)
-                Spacer(Modifier.width(Edge.words - Edge.icon - Edge.face))
-                Text("meh", Modifier.weight(1f).semantics { heading() }, color = look.text, style = Type.name)
-                Row(Modifier.offset(x = 7.dp)) {
-                    IconButton("search", "Jump to anything") { looking = true }
-                    if (hide != null) IconButton("panel-left", "Hide the sidebar", action = hide)
-                }
+                IconButton("settings", "Settings", trail.place is Place.Settings) { go(Place.Settings()) }
+                if (hide != null) IconButton("panel-left", "Hide the sidebar", action = hide)
             }
         }
-        if (typed.isEmpty()) {
-            SidebarAction("plus", "New thread", trail.place == Place.New) { go(Place.New) }
+        if (gateway.hasConnectionBox) {
+            ConnectionBox(gateway, device) { showsReachability = true }
+            Spacer(Modifier.height(4.dp))
         }
-        val sections = if (typed.isEmpty()) gateway.state.rows("sections") else groups
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = Edge.icon)) {
-            for (section in sections) {
-                val pins = section.str("group") == "pinned"
-                item {
-                    Spacer(Modifier.height(if (pins) Size.abovePins else Size.aboveProject))
-                    if (!pins) Box(Modifier.height(Size.project).padding(horizontal = Edge.icon), contentAlignment = Alignment.CenterStart) {
-                        Text(section.str("name"), Modifier.semantics { heading() }, color = look.quiet,
-                            style = Type.sans(Size.besideTitle, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            state = listState,
+            contentPadding = PaddingValues(bottom = Edge.icon)
+        ) {
+            if (typed.isEmpty()) {
+                if (pages.isNotEmpty()) {
+                    item(key = "pages-top") { Spacer(Modifier.height(4.dp)) }
+                    items(pages, key = { "page:" + it.str("id") }) { page ->
+                        val target = page.obj("place")?.let(Place::found)
+                        PageRow(page, target != null && trail.place == target) {
+                            target?.let(::go)
+                        }
                     }
                 }
-                if (typed.isEmpty()) {
-                    items(section.rows("rows"), key = { section.str("id") + it.str("thread") }) { row ->
-                        val place = Place.Thread(row.str("thread"))
+                threadSections.forEachIndexed { index, section ->
+                    val pins = section.str("group") == "pinned"
+                    val sid = section.str("id")
+                    if (index > 0 || pages.isNotEmpty()) {
+                        item(key = "gap:$sid") { Spacer(Modifier.height(Size.aboveProject)) }
+                    }
+                    stickyHeader(key = "head:$sid") {
+                        SectionHeading(section.str("name"))
+                    }
+                    items(section.rows("rows"), key = { "row:$sid:" + it.str("thread") }) { row ->
+                        val thread = row.str("thread")
+                        val place = Place.Thread(thread)
+                        val turnIndex = visibleWorking.indexOf(thread).coerceAtLeast(0)
+                        val turnCount = visibleWorking.size.coerceAtLeast(1)
                         ThreadRow(
-                            gateway, acts, row, pins, trail.place == place
+                            gateway, acts, row, pins, trail.place == place, turnIndex, turnCount
                         ) { go(place) }
                     }
-                } else {
-                    items(section.rows("found")) { row -> Result(row) { found(row) } }
                 }
-            }
-            if (sections.isEmpty()) item {
-                val line = when {
-                    typed.isNotEmpty() -> "No matches."
-                    gateway.state.bool("synced") -> "No threads yet."
-                    gateway.standing == "connecting" -> "Loading threads…"
-                    gateway.standing == "suspended" -> "Threads will show up once this $device is resumed."
-                    else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."
-                }
-                Text(line, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
-            }
-        }
-        if (!looking) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp).height(TalkSize.besideOthers.height),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Box(Modifier.weight(1f)) {
-                    SidebarAction("settings", "Settings", trail.place is Place.Settings) { go(Place.Settings()) }
-                }
-                gateway.cutOff(device)?.let { cutOff ->
-                    ReachabilityButton(cutOff, gateway.outboxWaiting, showsReachability) { showsReachability = true }
-                }
-                Box(Modifier.offset(x = 7.dp), contentAlignment = Alignment.Center) {
-                    val active = trail.place == Place.Notifications
-                    val news = gateway.state.str("news")
-                    val updating = gateway.state.str("updating")
-                    val label = when (news) {
-                        "" -> if (updating.isEmpty()) "Inbox" else "Inbox, updating"
-                        "needs_you" -> "Inbox, needs you"
-                        else -> "Inbox, new"
+                if (threadSections.isEmpty() && pages.isEmpty()) item(key = "empty") {
+                    val line = when {
+                        gateway.state.bool("synced") -> "No threads yet."
+                        gateway.standing == "connecting" -> "Loading threads…"
+                        gateway.standing == "suspended" -> "Threads will show up once this $device is resumed."
+                        else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."
                     }
-                    IconButton("bell", label, active) { go(Place.Notifications) }
-                    if (news.isNotEmpty()) SidebarMark(active) { StateMark(news) }
-                    else if (updating.isNotEmpty()) SidebarMark(active) { BellUpdate(updating) }
+                    Text(line, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
+                }
+            } else {
+                groups.forEachIndexed { index, group ->
+                    val name = group.str("name")
+                    if (index > 0) {
+                        item(key = "fgap:$name") { Spacer(Modifier.height(Size.aboveProject)) }
+                    }
+                    stickyHeader(key = "fhead:$name") { SectionHeading(name) }
+                    val items = group.rows("found")
+                    items(items.size, key = { idx -> "found:$name:$idx" }) { idx ->
+                        val row = items[idx]
+                        val key = "found:$name:$idx"
+                        val turnIndex = visibleFoundWorking.indexOf(key).coerceAtLeast(0)
+                        val turnCount = visibleFoundWorking.size.coerceAtLeast(1)
+                        Result(row, turnIndex, turnCount) { found(row) }
+                    }
+                }
+                if (groups.isEmpty()) item(key = "no-matches") {
+                    Text("No matches.", Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
                 }
             }
-            if (showsReachability) ReachabilitySheet(gateway) { showsReachability = false }
         }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).height(barHeight),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val showClear = looking || query.isNotEmpty()
+            Row(
+                Modifier.weight(1f).fillMaxHeight()
+                    .background(fieldGround, CircleShape)
+                    .padding(start = 14.dp, end = if (showClear) 2.dp else 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon("search", Size.iconAlone)
+                BasicTextField(
+                    query,
+                    { query = it },
+                    Modifier.weight(1f)
+                        .focusRequester(requester)
+                        .onFocusChanged { state ->
+                            if (state.isFocused) looking = true
+                            else if (query.isEmpty()) looking = false
+                        }
+                        .semantics { contentDescription = "Jump to anything" },
+                    singleLine = true,
+                    textStyle = Type.threadTitle.copy(color = look.text),
+                    cursorBrush = SolidColor(look.text),
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { groups.firstOrNull()?.rows("found")?.firstOrNull()?.let(::found) })
+                ) { field ->
+                    if (query.isEmpty()) Text("Jump to anything", color = look.quiet, style = Type.threadTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    field()
+                }
+                if (showClear) IconButton("x", "Stop looking", action = ::stop)
+            }
+            if (!looking) {
+                BellCircle(gateway, trail.place == Place.Notifications, barHeight, fieldGround) {
+                    go(Place.Notifications)
+                }
+                Box(
+                    Modifier.size(barHeight).clip(CircleShape)
+                        .background(look.text, CircleShape)
+                        .press { go(Place.New) }
+                        .semantics {
+                            contentDescription = "New thread"
+                            if (trail.place == Place.New) selected = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon("square-pen", Size.iconAlone, look.ink)
+                }
+            }
+        }
+        if (showsReachability) ReachabilitySheet(gateway) { showsReachability = false }
     }
 }
 
 @Composable
-private fun SidebarAction(icon: String, label: String, active: Boolean, needs: Boolean = false, action: () -> Unit) {
+private fun SectionHeading(name: String) {
+    val look = LocalLook.current
+    Box(
+        Modifier.fillMaxWidth().height(Size.project.grown)
+            .background(look.rail)
+            .padding(horizontal = Edge.icon),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            name,
+            Modifier.semantics { heading() },
+            color = look.text,
+            style = Type.barTitle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PageRow(page: JSONObject, active: Boolean, action: () -> Unit) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().height(Size.thread).pick(active, look).press(action = action).padding(start = Edge.iconAlone, end = 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Edge.besideIconAlone)
+        Modifier.fillMaxWidth().heightIn(min = Size.thread.grown)
+            .padding(top = Size.betweenThreads)
+            .pick(active, look, Rounded.control)
+            .press(action = action)
+            .padding(horizontal = Edge.icon),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
     ) {
-        Icon(icon, Size.iconAlone)
-        Text(label, Modifier.weight(1f), style = Type.threadTitle, color = if (active) look.text else look.quiet)
-        if (needs) StateMark("needs_you")
+        Box(Modifier.width(Size.markColumn), contentAlignment = Alignment.Center) {
+            Icon(page.str("icon"), Size.markColumn, if (active) look.text else look.quiet)
+        }
+        Text(
+            page.str("name"),
+            Modifier.weight(1f),
+            style = Type.threadTitle,
+            color = if (active) look.text else look.thread,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun BellCircle(gateway: Gateway, active: Boolean, size: Dp, ground: Color, action: () -> Unit) {
+    val look = LocalLook.current
+    val fill = if (active) look.pick else ground
+    val news = gateway.state.str("news")
+    val updating = gateway.state.str("updating")
+    val label = when (news) {
+        "" -> if (updating.isEmpty()) "Inbox" else "Inbox, updating"
+        "needs_you" -> "Inbox, needs you"
+        else -> "Inbox, new"
+    }
+    Box(
+        Modifier.size(size).clip(CircleShape)
+            .background(fill, CircleShape)
+            .press(action = action)
+            .semantics {
+                contentDescription = label
+                if (active) selected = true
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon("bell", Size.iconAlone, if (active) look.text else look.quiet)
+        if (news.isNotEmpty()) {
+            Box(
+                Modifier.offset(x = 8.dp, y = (-8).dp).size(11.dp).background(fill, CircleShape),
+                contentAlignment = Alignment.Center
+            ) { StateMark(news) }
+        } else if (updating.isNotEmpty()) {
+            Box(
+                Modifier.offset(x = 8.dp, y = (-8).dp).size(12.dp).background(fill, CircleShape),
+                contentAlignment = Alignment.Center
+            ) { BellUpdate(updating) }
+        }
     }
 }
 
@@ -211,88 +361,112 @@ private fun ThreadRow(
     row: JSONObject,
     pins: Boolean,
     active: Boolean,
+    turnIndex: Int,
+    turnCount: Int,
     choose: () -> Unit
 ) {
     val look = LocalLook.current
     val depth = row.optInt("depth")
     val isTop = depth == 0
+    val isPin = pins && isTop
     val goesOn = row.bool("goes_on")
-    val height = if (isTop) Size.thread else Size.subthread
-    val around = if (isTop) 4.dp else 1.dp
-    val below = if (isTop && goesOn) 0.dp else around
+    val height = when {
+        isPin -> Size.pinnedThread
+        isTop -> Size.thread
+        else -> Size.subthread
+    }
     val bold = row.bool("for_you")
     val state = row.str("state")
+    val titleStyle = if (isTop) Type.threadTitle else Type.reading
+    val rest = if (isTop) look.thread else look.quiet
+    val project = row.str("project")
+    val detail = row.str("detail")
+    val pr = row.obj("pr")
     var menu by remember { mutableStateOf(false) }
+
     Box(Modifier.padding(top = Size.betweenThreads, bottom = if (isTop || goesOn) 0.dp else Size.belowFamily)) {
         Row(
-            Modifier.height(height - around + below).fillMaxWidth()
+            Modifier.fillMaxWidth().heightIn(min = height.grown)
+                .pick(active, look, Rounded.control)
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClick = choose, onLongClick = { menu = true }
                 ).semantics { stateDescription = row.str("says") }
-                .padding(top = around, bottom = below).pick(active, look, Rounded.control)
-                .padding(start = Edge.icon + Edge.indent * depth, end = 7.dp).fillMaxHeight(),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = Edge.icon, vertical = if (isPin) 9.dp else 0.dp),
+            verticalAlignment = if (isPin) Alignment.Top else Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
         ) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    row.str("title"), Modifier.weight(1f, fill = false),
-                    color = if (active || bold) look.text else if (isTop) look.thread else look.quiet,
-                    style = if (bold) Type.threadTitle.copy(fontWeight = FontWeight.SemiBold) else Type.threadTitle,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                if (row.bool("can_fold")) FoldButton(row) { gateway.ask("fold", "thread" to row.str("thread")) }
+            Box(Modifier.padding(top = if (isPin) 2.dp else 0.dp)) {
+                StateMark(state, row.bool("working"), turnIndex, turnCount, Size.markColumn)
             }
-            Beside(row.str("beside"))
-            if (row.str("detail").isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                row.obj("pr")?.let { PullRequestIcon(it) }
-                Beside(row.str("detail"))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        row.str("title"),
+                        Modifier.weight(1f),
+                        color = if (active || bold) look.text else rest,
+                        style = if (bold) titleStyle.copy(fontWeight = FontWeight.SemiBold) else titleStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!isTop && project.isNotEmpty()) {
+                        Beside(project)
+                    }
+                    if (pr != null || detail.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            pr?.let { PullRequestIcon(it) }
+                            Beside(detail, Modifier)
+                        }
+                    }
+                }
+                if (isPin && project.isNotEmpty()) {
+                    Text(
+                        project,
+                        color = look.quiet,
+                        style = Type.besideTitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            if (pins && isTop && state == "quiet") Box(Modifier.width(Size.icon), contentAlignment = Alignment.Center) {
-                Icon("pin", 12.dp, look.faint)
-            } else if (state != "quiet") StateMark(state, row.bool("working"))
         }
-        if (!isTop) Icon(
-            "bent-line", color = look.branch,
-            modifier = Modifier.padding(start = Edge.icon + Edge.indent * (depth - 1) + 1.dp, top = (height - Size.icon) / 2)
-        )
         ThreadMenu(gateway, acts, row.str("thread"), menu) { menu = false }
     }
 }
 
 @Composable
-private fun FoldButton(row: JSONObject, fold: () -> Unit) {
-    val folded = row.bool("folded")
-    val angle by animateFloatAsState(
-        if (folded) -90f else 0f,
-        tween(if (LocalStill.current) 0 else Motion.quick, easing = Motion.curve)
-    )
-    Box(
-        Modifier.width(Edge.aroundArrow).fillMaxHeight().press(action = fold).semantics {
-            contentDescription = "Subthreads of ${row.str("title")}"
-            stateDescription = if (folded) "Folded" else "Unfolded"
-        },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon("chevron-down", Edge.arrow, LocalLook.current.faint, Modifier.rotate(angle))
-    }
-}
-
-@Composable
 private fun Beside(words: String, modifier: Modifier = Modifier.widthIn(max = 96.dp)) {
-    if (words.isNotEmpty()) Text(words, modifier, color = LocalLook.current.faint,
-        style = Type.besideTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (words.isNotEmpty()) Text(
+        words,
+        modifier,
+        color = LocalLook.current.faint,
+        style = Type.besideTitle.copy(fontFeatureSettings = "tnum"),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 @Composable
-private fun Result(row: JSONObject, choose: () -> Unit) {
+private fun Result(row: JSONObject, turnIndex: Int, turnCount: Int, choose: () -> Unit) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = Size.thread).press(action = choose).padding(horizontal = 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Modifier.fillMaxWidth().heightIn(min = Size.thread.grown).press(action = choose).padding(horizontal = Edge.icon),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
     ) {
-        if (!row.isNull("icon")) Icon(row.str("icon")) else StateMark(row.str("state"), row.bool("working"))
+        if (!row.isNull("icon")) {
+            Box(Modifier.width(Size.markColumn), contentAlignment = Alignment.Center) {
+                Icon(row.str("icon"))
+            }
+        } else {
+            StateMark(row.str("state"), row.bool("working"), turnIndex, turnCount, Size.markColumn)
+        }
         val title = @Composable { modifier: Modifier ->
             Text(row.str("title"), modifier, color = if (row.bool("archived")) look.quiet else look.text,
                 style = Type.threadTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -306,7 +480,82 @@ private fun Result(row: JSONObject, choose: () -> Unit) {
         } else {
             title(Modifier.weight(1f))
             Beside(row.str("detail"))
-            Beside(row.str("age"))
+            Beside(row.str("age"), Modifier)
+        }
+    }
+}
+
+@Composable
+private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) {
+    val look = LocalLook.current
+    val context = LocalContext.current
+    val isNoInternet = gateway.standing == "offline" && !gateway.isNetworkSatisfied
+    val isTooOld = gateway.standing == "too_old"
+    val iconName = if (isTooOld) "download" else "unplug"
+    val iconColor = if (isTooOld) look.needsYou else look.failed
+    val words = if (isNoInternet) "No internet" else gateway.cutOff(device) ?: "Can't reach ${gateway.name.ifEmpty { "your gateway" }}"
+    val unsent = if (!isTooOld && gateway.outboxWaiting > 0) "${gateway.outboxWaiting} unsent" else null
+    val description = if (unsent != null) "$words, $unsent" else words
+    val ground = if (look.isDark) look.raise else look.raise2
+
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = Size.row.grown)
+            .background(ground, RoundedCornerShape(14.dp)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            Modifier.weight(1f).heightIn(min = Size.row.grown)
+                .press(action = action)
+                .clearAndSetSemantics { contentDescription = description },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.padding(start = Edge.icon, end = Edge.markGap).width(Size.markColumn),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(iconName, Size.markColumn, iconColor)
+            }
+            Text(
+                words,
+                Modifier.weight(1f),
+                style = Type.reading,
+                color = look.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (unsent != null) {
+                Text(
+                    unsent,
+                    Modifier.padding(start = 8.dp),
+                    style = Type.besideTitle.copy(fontFeatureSettings = "tnum"),
+                    color = look.quiet,
+                    maxLines = 1
+                )
+            }
+            if (!isTooOld && !isNoInternet) {
+                Box(Modifier.padding(start = 6.dp, end = 10.dp), contentAlignment = Alignment.Center) {
+                    Icon("chevron-right", 16.dp, look.quiet)
+                }
+            } else if (!isTooOld) {
+                Spacer(Modifier.width(14.dp))
+            }
+        }
+        if (isTooOld) {
+            Box(
+                Modifier.heightIn(min = Size.row.grown)
+                    .press { openAppUpdate(context) }
+                    .padding(start = 8.dp, end = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier.heightIn(min = 32.dp)
+                        .background(look.text, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Update", style = Type.sans(Size.control, FontWeight.SemiBold), color = look.ink)
+                }
+            }
         }
     }
 }
@@ -325,7 +574,7 @@ private fun SidebarMark(active: Boolean, mark: @Composable () -> Unit) {
 private fun ReachabilityButton(name: String, waiting: Int, active: Boolean, action: () -> Unit) {
     val look = LocalLook.current
     Row(
-        Modifier.offset(x = 7.dp).pick(active, look).press(action = action)
+        Modifier.pick(active, look).press(action = action)
             .clearAndSetSemantics {
                 contentDescription = if (waiting > 0) "$name, $waiting waiting" else name
                 selected = active

@@ -106,7 +106,7 @@ the same screen size.
 - **Change one, change them all,** in the same commit. If you can't, file an issue that says what's missing where.
 - **Decide it once, in Rust.** What a mark means, which icon stands for what and what a greeting says come from
   [`meh-client`](crates/meh-client).
-- **A finger needs 44 points,** from space around the drawing, not bigger type. Subthreads in the sidebar are 32.
+- **A finger needs 44 points,** from space around the drawing, not bigger type. Subthreads in the sidebar are 36.
 - **Compare before calling it done:** the same screen of each app, light and dark.
 
 | | Desktop | iOS and Android |
@@ -126,11 +126,12 @@ the same screen size.
   request's icon, that it's in the merge queue. Never decorate with it. Only in the graph does an icon's colour say what
   kind of card it is. The main button is `text` with `ink` on it.
 - **A filled mark is for you, and an outline is the agent's.** A dot is `needs-you`, `failed` or `news`. A grey ring is work
-  that goes on without you, dashed when that's later. It flashes while the agent works. No mark: nothing to do.
+  that goes on without you, dashed when that's later. Working rings take turns while agents work; dots and dashed rings stay
+  still. No mark: nothing to do.
 - **The colour goes on the mark, not the words,** and the row doesn't say it again. Beside it is at most one word or time
   that the mark can't say. A pull request is one icon everywhere, in shape and colour as
   [`pull_request.rs`](crates/meh-client/src/pull_request.rs) decides, and never has a dot. A thread that's done has a tick.
-- **In the sidebar, marks are on the right,** in one column.
+- **In the sidebar, marks are on the left,** in one column, so titles always line up.
 
 ## Typography
 

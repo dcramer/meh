@@ -1,5 +1,8 @@
 package tools.meh.phone
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -13,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -21,23 +25,33 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+private const val UPDATE_URL = "https://meh.tools/docs/mobile/"
+
+internal fun openAppUpdate(context: Context) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UPDATE_URL)))
+    }
+}
+
 internal fun Gateway.cutOff(device: String) = when (standing) {
     "offline" -> "Can't reach ${name.ifEmpty { "your gateway" }}"
     "suspended" -> "This $device is suspended"
-    "too_old" -> "Update meh"
+    "too_old" -> "meh is too old"
     else -> null
 }
 
 @Composable
 internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
     val look = LocalLook.current
+    val context = LocalContext.current
     val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
+    val isNoInternet = gateway.standing == "offline" && !gateway.isNetworkSatisfied
     val headline = when {
-        !gateway.isNetworkSatisfied -> "No internet connection"
+        isNoInternet -> "No internet connection"
         else -> gateway.cutOff(device) ?: "Gateway offline"
     }
     val detail = when {
-        !gateway.isNetworkSatisfied -> "meh will reconnect automatically once this $device is back online."
+        isNoInternet -> "meh will reconnect automatically once this $device is back online."
         gateway.hasReachabilityIssue -> gateway.why
         else -> ""
     }
@@ -75,7 +89,17 @@ internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
                 }
                 Spacer(line)
             }
-            if (gateway.standing != "too_old") RetryButton { gateway.lookAgain() }
+            if (gateway.standing != "too_old") {
+                RetryButton { gateway.lookAgain() }
+            } else {
+                Box(
+                    Modifier.fillMaxWidth().height(Size.row).background(look.text, RoundedCornerShape(Rounded.card))
+                        .press { openAppUpdate(context) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Update", style = Type.sans(Size.control, FontWeight.SemiBold), color = look.ink)
+                }
+            }
         }
     }
 }

@@ -23,7 +23,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
         let side = SideLayout(layout, on: edge, shown: seen)
         let isList = side.shown == [.threads]
         ZStack(alignment: .topLeading) {
-            SidePane(step: .threads, side: side, isTyping: layout.isTyping) {
+            SidePane(step: .threads, side: side, isTyping: layout.isTyping, isLooking: isLooking) {
                 Sidebar(
                     place: isList ? .nothing : trail.place, form: side.isOpen ? .beside : .page, isLooking: $isLooking,
                     choose: go)

@@ -19,7 +19,7 @@ use meh_link::api::{
     views::{ClickInPanel, LookAtPanel, Looked, Saw},
 };
 use meh_proto::{
-    id::ThreadId,
+    id::{ProjectId, ThreadId},
     ui::{Asks, Search, View},
 };
 use overview::{Around, Overview};
@@ -412,6 +412,13 @@ impl Panel {
 
     pub fn lists(&self) -> Option<ThreadId> {
         self.overview.of()
+    }
+
+    pub fn project(&self) -> Option<ProjectId> {
+        match &self.on.as_ref()?.on {
+            Where::Page { project, .. } => *project,
+            Where::Panel { .. } => None,
+        }
     }
 
     fn is_from_another(&self, index: &Index) -> bool {

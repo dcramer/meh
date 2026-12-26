@@ -26,15 +26,16 @@ object Size {
     val greeting = 32.sp
     val row = 44.dp
     val thread = 44.dp
-    val subthread = 31.dp
-    val belowFamily = 4.dp
-    val project = 30.dp
+    val pinnedThread = 61.dp
+    val subthread = 36.dp
+    val belowFamily = 8.dp
+    val project = 40.dp
     val betweenThreads = 1.dp
     val aboveProject = 14.dp
-    val abovePins = 16.dp
     val bar = 52.dp
     val icon = 16.dp
     val iconAlone = 20.dp
+    val markColumn = 18.dp
 }
 
 private const val LARGE_TEXT = 1.3f

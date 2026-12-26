@@ -57,6 +57,12 @@ use std::{
 
 const USED_FOR: Duration = Duration::from_secs(60);
 
+pub struct TroubleLine {
+    pub icon: &'static str,
+    pub is_warning: bool,
+    pub words: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     Connecting,
@@ -385,6 +391,22 @@ impl Hub {
             true => format!("Updating {name}"),
             false => format!("Can't reach {name}"),
         })
+    }
+
+    pub fn trouble_line(&self) -> Option<TroubleLine> {
+        match &self.status {
+            Status::Offline(_) if !self.is_gateway_updating() => Some(TroubleLine {
+                icon: "unplug",
+                is_warning: false,
+                words: format!("Can't reach {}", self.gateway_name()),
+            }),
+            Status::TooOld => Some(TroubleLine {
+                icon: "download",
+                is_warning: true,
+                words: "meh is too old".into(),
+            }),
+            _ => None,
+        }
     }
 
     pub fn cut_off(&self) -> Option<OutOfReach> {

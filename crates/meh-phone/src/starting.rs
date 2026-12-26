@@ -21,6 +21,10 @@ pub struct Starting {
 }
 
 impl Starting {
+    pub fn project(&self) -> Option<ProjectId> {
+        self.project
+    }
+
     pub fn go_to(&mut self, index: &Index, project: ProjectId) {
         self.start = self.start.for_project(index, project, None);
         self.project = Some(project);

@@ -12,8 +12,30 @@ enum Motion {
     static let quick = curve(0.12)
     static let usual = curve(0.2)
     static let slow = curve(0.48)
-    static let halfAFlash = Animation.easeInOut(duration: 1.2)
-    static let dimmest = 0.3
+    static let ringEpoch = Date.timeIntervalSinceReferenceDate
+    static let ringDiameter: CGFloat = 7.4
+    static let ringStroke: CGFloat = 1.3
+    static let ringRestOpacity = 0.55
+    static let ringRestScale: CGFloat = 0.9
+    static let ringPeakScale: CGFloat = 1.12
+    static let ringTurnMs = 2100.0
+    static let ringStepMs = 850.0
+    static let ringMinRoundMs = 4600.0
+    static let ringPeakAt = 0.42
+
+    static func ringTurn(elapsedMs: Double, index: Int, count: Int) -> (scale: CGFloat, opacity: Double) {
+        guard count > 0 else { return (ringRestScale, ringRestOpacity) }
+        let round = max(Double(count) * ringStepMs, ringMinRoundMs)
+        let offset = (Double(index) * ringStepMs).truncatingRemainder(dividingBy: round)
+        let phase = (elapsedMs + round - offset).truncatingRemainder(dividingBy: round)
+        guard phase < ringTurnMs else { return (ringRestScale, ringRestOpacity) }
+        let frac = phase / ringTurnMs
+        let raw = frac < ringPeakAt ? frac / ringPeakAt : 1 - (frac - ringPeakAt) / (1 - ringPeakAt)
+        let eased = 0.5 - 0.5 * cos(.pi * min(max(raw, 0), 1))
+        let scale = ringRestScale + (ringPeakScale - ringRestScale) * CGFloat(eased)
+        let opacity = ringRestOpacity + (1 - ringRestOpacity) * eased
+        return (scale, opacity)
+    }
 
     private static func curve(_ seconds: Double) -> Animation? {
         still ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: seconds)
@@ -308,23 +330,32 @@ struct IconButton: View {
 struct StateMark: View {
     let state: RowState
     var working = false
+    var turnIndex = 0
+    var turnCount = 1
+    var boxSize: CGFloat = Size.icon
     @Environment(\.look) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isOutOfSight) private var isOutOfSight
 
+    private var moves: Bool {
+        state == .working && working && !isOutOfSight && !reduceMotion && !Motion.still
+    }
+
     var body: some View {
         Group {
-            if working && !isOutOfSight && !reduceMotion && !Motion.still {
-                mark.phaseAnimator([1, Motion.dimmest]) { mark, light in
-                    mark.opacity(light)
-                } animation: { _ in
-                    Motion.halfAFlash
+            if moves {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let elapsed = max((context.date.timeIntervalSinceReferenceDate - Motion.ringEpoch) * 1000, 0)
+                    let turn = Motion.ringTurn(elapsedMs: elapsed, index: turnIndex, count: turnCount)
+                    workingRing
+                        .scaleEffect(turn.scale)
+                        .opacity(turn.opacity)
                 }
             } else {
                 mark
             }
         }
-        .frame(width: 16, height: 16)
+        .frame(width: boxSize, height: boxSize)
         .geometryGroup()
         .accessibilityHidden(true)
     }
@@ -335,10 +366,23 @@ struct StateMark: View {
         case .needsYou: dot(look.needsYou)
         case .failed: dot(look.failed)
         case .unread: dot(look.news)
-        case .working: Icon(name: "ring", size: 11).foregroundStyle(look.ring)
-        case .later: Icon(name: "ring-later", size: 11).foregroundStyle(look.ring)
+        case .working:
+            workingRing
+                .scaleEffect(Motion.ringRestScale)
+                .opacity(Motion.ringRestOpacity)
+        case .later:
+            Circle()
+                .stroke(look.ring, style: StrokeStyle(lineWidth: Motion.ringStroke, dash: [1.9, 1.98]))
+                .frame(width: Motion.ringDiameter, height: Motion.ringDiameter)
+                .opacity(0.7)
         case .quiet: Color.clear
         }
+    }
+
+    private var workingRing: some View {
+        Circle()
+            .stroke(look.ring, lineWidth: Motion.ringStroke)
+            .frame(width: Motion.ringDiameter, height: Motion.ringDiameter)
     }
 
     private func dot(_ colour: Color) -> some View {

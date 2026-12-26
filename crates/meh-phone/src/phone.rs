@@ -1,6 +1,5 @@
 use crate::{
     ask::{Ask, Asked, Does, PageOf, WhileLocked},
-    folded::{self, Folded},
     handed::{AllHanded, Handed},
     keys::{self, Keys},
     last::{self, Last},
@@ -176,7 +175,7 @@ impl Phone {
         reporting::resume(&home);
         let network = Network::start()?;
         let (asks, heard) = unbounded_channel();
-        for old in ["sidebar.json", "arrived.json"] {
+        for old in ["sidebar.json", "arrived.json", "folded.json"] {
             let _ = std::fs::remove_file(home.join(old));
         }
         let stores = paired::stores_in(&home)?;
@@ -324,7 +323,6 @@ struct Actor {
     words: YourWords,
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
-    folded: Folded,
     you: You,
     told_new: Option<Value>,
     large: Option<Large<ToApp>>,
@@ -433,7 +431,6 @@ impl Actor {
             words: YourWords::default(),
             fence: Arc::new(Mutex::new(fence)),
             lock: Lock::load(lock::file(&home)),
-            folded: Folded::load(folded::file(&home)),
             you: You::were_in(Last::load(last::file(&home))),
             told_new: None,
             large: None,
@@ -577,10 +574,21 @@ impl Actor {
         self.hand_over_saved();
     }
 
+    fn is_disconnected(&self) -> bool {
+        matches!(
+            self.standing,
+            Standing::Offline(_) | Standing::Suspended | Standing::TooOld
+        )
+    }
+
     fn set_standing(&mut self, standing: Standing) {
         if self.standing != standing {
+            let was_disconnected = self.is_disconnected();
             self.standing = standing;
             self.tell_standing();
+            if was_disconnected != self.is_disconnected() && !self.looking.words().is_empty() {
+                self.tell_found(self.looking.words());
+            }
         }
     }
 
@@ -881,17 +889,22 @@ impl Actor {
         let showing = sidebar::Showing {
             open: self.page.thread(),
             unsent: self.board.not_sent(),
-            folded_threads: self.folded.threads().clone(),
             ..sidebar::Showing::default()
         };
+        let disconnected = self.is_disconnected();
         let view = view::build(
             &self.board,
-            own,
-            &showing,
-            self.notifications.history(),
-            self.sign_ins.in_browser(),
-            self.has_synced,
-            self.you.last(),
+            &view::Context {
+                own,
+                showing: &showing,
+                page_project: self.panel.project(),
+                last_project: self.starting.project(),
+                history: self.notifications.history(),
+                in_browser: self.sign_ins.in_browser(),
+                synced: self.has_synced,
+                disconnected,
+                last: self.you.last(),
+            },
         );
         self.tell(view);
         let starting = self.starting.news(&self.board.index);
@@ -1055,7 +1068,11 @@ impl Actor {
 
     fn a_minute_passes(&mut self) {
         self.say_its_used();
-        self.dirty |= self.board.as_of().is_some() || self.panel.lists().is_some();
+        let has_ages =
+            self.board.index.threads.values().any(|listed| {
+                listed.summary.archived.is_none() && listed.summary.last_active_ms > 0
+            });
+        self.dirty |= self.board.as_of().is_some() || self.panel.lists().is_some() || has_ages;
     }
 
     fn say_its_used(&self) {
@@ -1136,7 +1153,6 @@ impl Actor {
         let mock = Mock::new(scenario, pacing);
         self.leaves_its_gateway();
         self.lock.turns_into(Lock::memory());
-        self.folded = Folded::default();
         self.you.remembers(Last::default());
         self.board.swap_stores(Stores::memory());
         self.copies.moves_to(self.board.local());
@@ -1159,7 +1175,6 @@ impl Actor {
         self.board.swap_stores(stores);
         self.copies.moves_to(self.board.local());
         self.lock.turns_into(Lock::load(lock::file(&self.home)));
-        self.folded = Folded::load(folded::file(&self.home));
         self.you.remembers(Last::load(last::file(&self.home)));
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
@@ -1390,7 +1405,7 @@ impl Actor {
                 self.forgets_older_drafts();
                 self.board.forgets();
                 self.lock.forget();
-                self.folded.forget();
+                let _ = std::fs::remove_file(self.home.join("folded.json"));
                 self.you.forgets();
                 self.tell_drafts();
                 paired::forgets(&self.home);
@@ -1684,12 +1699,6 @@ impl Actor {
                 self.page.close();
                 self.dirty = true;
             }
-            Ask::Fold { thread } => {
-                let turned = self.folded.turn(thread);
-                self.dirty = true;
-                let turned = turned.map_err(|error| format!("Couldn't keep that: {error}"));
-                return self.reply(id, turned.map(|()| Value::Null));
-            }
             Ask::OpenLink { url } => self.open_link(&url),
             Ask::CopyMessage => self.page.copy_message(),
             Ask::Dismiss => self.page.dismiss(),
@@ -1900,11 +1909,17 @@ impl Actor {
                 if now.again {
                     self.html.retry();
                 }
+                let before = self.panel.project();
                 self.panel.looks_at(now);
                 self.panel.follows(&self.board, self.is_looked_at());
+                self.dirty |= self.panel.project() != before;
                 self.tell_panel();
             }
-            Ask::LookAway => self.panel.looks_away(),
+            Ask::LookAway => {
+                let before = self.panel.project();
+                self.panel.looks_away();
+                self.dirty |= self.panel.project() != before;
+            }
             Ask::List(now) => {
                 if self.panel.lists() != Some(now.thread) {
                     self.draws_once_its_slow();
@@ -2200,7 +2215,8 @@ impl Actor {
     }
 
     fn tell_found(&self, typed: &str) {
-        let groups = view::found(&self.board.index, typed, &self.looking, now_ms());
+        let connected = self.has_synced && !self.is_disconnected();
+        let groups = view::found(&self.board.index, typed, &self.looking, now_ms(), connected);
         self.tell(json!({"heard": "found", "typed": typed, "groups": groups}));
     }
 

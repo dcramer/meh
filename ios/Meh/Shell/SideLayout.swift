@@ -70,6 +70,7 @@ struct SidePane<Content: View>: View {
     let step: Step
     let side: SideLayout
     let isTyping: Bool
+    var isLooking = false
     @ViewBuilder let content: Content
     @Environment(\.look) private var look
 
@@ -83,7 +84,7 @@ struct SidePane<Content: View>: View {
         content
             .environment(\.topLine, side.topLine(in: step))
             .environment(\.isOutOfSight, !isShown)
-            .environment(\.bottomLine, isTyping && step != .threads ? nil : side.bottomLine)
+            .environment(\.bottomLine, isTyping && (step != .threads || isLooking) ? nil : side.bottomLine)
             .environment(\.column, column)
             .frame(width: width)
             .mask {

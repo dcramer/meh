@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -11,14 +12,17 @@ pub const QUICK: Duration = Duration::from_millis(120);
 pub const USUAL: Duration = Duration::from_millis(200);
 pub const SLOW: Duration = Duration::from_millis(480);
 pub const STEP: Duration = Duration::from_millis(40);
+#[cfg(test)]
 const FLASH: Duration = Duration::from_millis(2400);
 const TURN: Duration = Duration::from_millis(1600);
 const FRAMES_A_SECOND: f32 = 30.;
+#[cfg(test)]
 const DIMMEST: f32 = 0.3;
 const IN_TURN: usize = 6;
 pub const RISE: f32 = 6.;
 const CURVE: [f32; 4] = [0.2, 0.8, 0.2, 1.];
 const STIFF: f32 = 1200.;
+static RING_EPOCH: OnceLock<Instant> = OnceLock::new();
 
 pub struct Pace(pub f32);
 impl Global for Pace {}
@@ -130,13 +134,9 @@ pub fn turn(icon: Svg) -> Svg {
     icon.with_timed_transformation(turning.with_max_fps(FRAMES_A_SECOND))
 }
 
-pub fn flash(icon: Svg, cx: &App) -> Svg {
-    let flash = TimedTransformation::new(paced(FLASH, cx))
-        .to(Transformation::default().with_alpha(DIMMEST))
-        .with_alpha_easing(gpui_kit::Easing::EaseInOut)
-        .alternate()
-        .with_max_fps(FRAMES_A_SECOND);
-    icon.with_timed_transformation(flash)
+pub fn ring_elapsed_ms(cx: &App) -> u64 {
+    let epoch = *RING_EPOCH.get_or_init(Instant::now);
+    (epoch.elapsed().as_secs_f64() * 1000. / f64::from(pace(cx).max(0.01))) as u64
 }
 
 #[derive(Clone, Default)]

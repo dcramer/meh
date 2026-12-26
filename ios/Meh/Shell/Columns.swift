@@ -26,7 +26,7 @@ struct Columns<Main: View, Panel: View>: View {
                     .padding(.leading, room.leading)
                     .padding(.top, room.top)
                     .padding(.bottom, room.bottom)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
+                    .ignoresSafeArea(isLooking ? [] : .keyboard, edges: .bottom)
                     .transition(.move(edge: .leading))
             }
             if hasMain {

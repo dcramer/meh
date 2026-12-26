@@ -1220,7 +1220,7 @@ impl Shell {
         let size = window.viewport_size();
         let rows = line.inside.iter().enumerate().map(|(at, line)| {
             let chosen = inside.chosen == Some(at);
-            self.render_line(Level::Inside, at, line, chosen, Shape::Short, cx)
+            self.render_line((Level::Inside, at), line, chosen, Shape::Short, None, cx)
         });
         let rows = scrolling(
             "lines-inside",
@@ -1315,12 +1315,33 @@ impl Shell {
             _ => None,
         };
         let only_a_glance = glance.is_some() && lines.is_empty() && list.field.is_none();
+        let connected = !self.is_disconnected(cx);
+        let ring_items: Vec<ElementId> = if connected {
+            lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| {
+                    line.can_be_chosen()
+                        && line.icon.is_none()
+                        && line.harness.is_none()
+                        && line.mark == Some((State::Working, true))
+                })
+                .map(|(at, _)| ElementId::from(("list-row", at)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rings = (!ring_items.is_empty()).then(|| ui::RingGroup {
+            items: Rc::new(ring_items),
+            spots: self.spots.clone(),
+            container: "list-lines",
+        });
         let mut rows: Vec<_> = lines
             .iter()
             .enumerate()
             .map(|(at, line)| {
                 let chosen = at == list.chosen;
-                self.render_line(Level::List, at, line, chosen, shape, cx)
+                self.render_line((Level::List, at), line, chosen, shape, rings.as_ref(), cx)
             })
             .collect();
         let above = lines
@@ -1339,7 +1360,8 @@ impl Shell {
         let rows = match list.kind {
             Kind::Jump => without_a_bar("lines", rows, &list.scroll, most, BESIDE_ROWS),
             _ => scrolling("lines", rows, &list.scroll, most, BESIDE_ROWS),
-        };
+        }
+        .child(self.spots.record_borderless("list-lines".into()));
         let preview = lines.get(list.chosen).filter(|_| has_preview);
         let preview = preview.and_then(|line| line.place);
         let rows = match preview {
@@ -1463,11 +1485,11 @@ impl Shell {
 
     fn render_line(
         &self,
-        level: Level,
-        at: usize,
+        (level, at): (Level, usize),
         line: &Line,
         chosen: bool,
         shape: Shape,
+        rings: Option<&ui::RingGroup>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tall = shape == Shape::Tall;
@@ -1521,6 +1543,14 @@ impl Shell {
         } else {
             look.text
         };
+        let connected = !self.is_disconnected(cx);
+        let ring_id = (level == Level::List
+            && connected
+            && rings.is_some()
+            && line.icon.is_none()
+            && line.harness.is_none()
+            && line.mark == Some((State::Working, true)))
+        .then(|| ElementId::from(("list-row", at)));
         let lead = line
             .icon
             .map(|name| {
@@ -1534,8 +1564,19 @@ impl Shell {
                     .map(|harness| ui::agent(harness, &look).into_any_element())
             })
             .or_else(|| {
-                line.mark
-                    .map(|(state, is_working)| ui::mark(state, is_working, &look, cx))
+                line.mark.map(|(state, is_working)| {
+                    let working = is_working && connected;
+                    match (rings, ring_id.as_ref()) {
+                        (Some(group), Some(id)) if working => ui::mark_in_group(
+                            state,
+                            true,
+                            Some((id.clone(), group.clone())),
+                            &look,
+                            cx,
+                        ),
+                        _ => ui::mark(state, working, &look, cx),
+                    }
+                })
             })
             .or_else(|| {
                 line.pr
@@ -1660,6 +1701,9 @@ impl Shell {
             .flex_none()
             .when(opens, |row| {
                 row.child(self.spots.record_borderless(("opens", at).into()))
+            })
+            .when_some(ring_id, |row, ring_id| {
+                row.child(self.spots.record_borderless(ring_id))
             })
             .when(!line.about.is_empty(), |row| {
                 row.tooltip(ui::tip_in_list(line.about.clone(), &self.holes))

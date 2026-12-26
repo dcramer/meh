@@ -59,27 +59,38 @@ struct NotificationHistory: Codable, Equatable, Sendable {
 
 struct Bell: View {
     let isOn: Bool
+    var size: CGFloat = TalkSize.besideOthers.height
+    var ground: Color? = nil
     let action: () -> Void
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
-        IconButton(icon: "bell", name: gateway.newsName, isOn: isOn, action: action)
-            .overlay {
-                if let news = gateway.news {
-                    StateMark(state: news)
-                        .background { Circle().fill(isOn ? look.pick : look.rail).frame(width: 11, height: 11) }
-                        .offset(x: 8, y: -8)
-                        .allowsHitTesting(false)
-                } else if let updating = gateway.updating {
-                    BellUpdate(mark: updating)
-                        .background { Circle().fill(isOn ? look.pick : look.rail).frame(width: 12, height: 12) }
-                        .offset(x: 8, y: -8)
-                        .allowsHitTesting(false)
+        let fill = isOn ? look.pick : (ground ?? (look.isDark ? look.raise : look.ink))
+        Button(action: action) {
+            Icon(name: "bell", size: Size.iconAlone)
+                .foregroundStyle(isOn ? look.text : look.quiet)
+                .frame(width: size, height: size)
+                .background(fill, in: Circle())
+                .overlay {
+                    if let news = gateway.news {
+                        StateMark(state: news)
+                            .background { Circle().fill(fill).frame(width: 11, height: 11) }
+                            .offset(x: 8, y: -8)
+                            .allowsHitTesting(false)
+                    } else if let updating = gateway.updating {
+                        BellUpdate(mark: updating)
+                            .background { Circle().fill(fill).frame(width: 12, height: 12) }
+                            .offset(x: 8, y: -8)
+                            .allowsHitTesting(false)
+                    }
                 }
-            }
-            .accessibilityElement(children: .combine)
-            .named(gateway.newsName)
+                .contentShape(Circle())
+        }
+        .buttonStyle(Press())
+        .accessibilityLabel(gateway.newsName)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .named(gateway.newsName)
     }
 }
 

@@ -478,7 +478,6 @@ impl Shell {
             fields: Fields::default(),
             showing: Showing {
                 folded: kept.folded.clone(),
-                folded_threads: kept.folded_threads.clone(),
                 ..Showing::default()
             },
             kept,
@@ -1318,6 +1317,13 @@ impl Shell {
         self.hub.read(cx).trouble()
     }
 
+    pub fn is_disconnected(&self, cx: &App) -> bool {
+        let hub = self.hub.read(cx);
+        hub.board.cut_off_since_ms().is_some()
+            || hub.trouble_line().is_some()
+            || matches!(hub.status, Status::Suspended)
+    }
+
     pub fn trouble_since(&self, cx: &App) -> Option<String> {
         let since = self.hub.read(cx).board.cut_off_since_ms()?;
         let now = meh_client::now_ms();
@@ -2083,11 +2089,20 @@ pub fn wordmark() -> Div {
 }
 
 pub fn logo(cx: &App) -> Div {
+    logo_with_face(false, cx)
+}
+
+pub fn logo_with_face(asleep: bool, cx: &App) -> Div {
+    let face = if asleep {
+        "meh-face-asleep"
+    } else {
+        "meh-face"
+    };
     div()
         .flex()
         .items_center()
         .gap(px(7.))
-        .child(ui::icon("meh-face").size(px(18.)).text_color(look(cx).text))
+        .child(ui::icon(face).size(px(18.)).text_color(look(cx).text))
         .child(wordmark())
 }
 

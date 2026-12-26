@@ -3,7 +3,7 @@ use meh_client::{
     board::Board,
     compose,
     devices::{self, Shows},
-    extensions::Pages,
+    extensions::{InSidebar, Pages},
     limits,
     notifications::{self, History, Line, Security},
     now_ms,
@@ -19,7 +19,10 @@ use meh_link::{
     api::{Index, Scope, profiles::Room},
     shared::Whose,
 };
-use meh_proto::{id::DeviceId, thread::State};
+use meh_proto::{
+    id::{DeviceId, ProjectId},
+    thread::State,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -67,7 +70,13 @@ pub fn icon(index: &Index, device: DeviceId) -> &'static str {
     device_icon(index, device, System::of(index, device))
 }
 
-pub fn found(index: &Index, typed: &str, looking: &search::Looking, now: u64) -> Value {
+pub fn found(
+    index: &Index,
+    typed: &str,
+    looking: &search::Looking,
+    now: u64,
+    connected: bool,
+) -> Value {
     let pages = match typed.trim().is_empty() {
         true => Pages::default(),
         false => Pages::of(index, None),
@@ -75,7 +84,10 @@ pub fn found(index: &Index, typed: &str, looking: &search::Looking, now: u64) ->
     let opens = |of| place(of).is_some();
     let groups = search::groups_of(index, typed, looking, &pages, now, opens);
     let groups = groups.into_iter().map(|group| {
-        let found = group.found.into_iter().map(one_found);
+        let found = group
+            .found
+            .into_iter()
+            .map(|item| one_found(item, connected));
         json!({"name": group.name, "found": found.collect::<Vec<_>>()})
     });
     groups.collect()
@@ -99,7 +111,7 @@ fn place(of: sidebar::Place) -> Option<Value> {
     })
 }
 
-fn one_found(found: search::Found) -> Value {
+fn one_found(found: search::Found, connected: bool) -> Value {
     let place = place(found.place);
     let icon = found.icon.as_deref().map(icon_or_puzzle);
     let title = found.title;
@@ -115,7 +127,7 @@ fn one_found(found: search::Found) -> Value {
             "age": its.age,
             "archived": its.is_archived,
             "state": state(its.mark.0),
-            "working": its.mark.1,
+            "working": its.mark.1 && connected,
         }),
     }
 }
@@ -169,19 +181,52 @@ fn mark(mark: Mark) -> &'static str {
     }
 }
 
-pub fn build(
-    board: &Board,
-    own: DeviceId,
-    showing: &sidebar::Showing,
-    history: Option<&History>,
-    in_browser: Option<Whose>,
-    synced: bool,
-    last: &Last,
-) -> Value {
+pub struct Context<'a> {
+    pub own: DeviceId,
+    pub showing: &'a sidebar::Showing,
+    pub page_project: Option<ProjectId>,
+    pub last_project: Option<ProjectId>,
+    pub history: Option<&'a History>,
+    pub in_browser: Option<Whose>,
+    pub synced: bool,
+    pub disconnected: bool,
+    pub last: &'a Last,
+}
+
+pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
+    let Context {
+        own,
+        showing,
+        page_project,
+        last_project,
+        history,
+        in_browser,
+        synced,
+        disconnected,
+        last,
+    } = *ctx;
     let (index, now) = (&*board.index, now_ms());
     let as_of = board.as_of();
     let underway = underway::rows(as_of.is_none().then_some(index), None);
-    let sections: Vec<Value> = sidebar::sections(index, showing)
+    let here = showing
+        .open
+        .and_then(|id| index.threads.get(&id))
+        .map(|its| its.project)
+        .or(page_project);
+    let all_pages = Pages::of(index, here);
+    let in_sidebar = InSidebar::new(index, &all_pages, last_project);
+    let pages: Vec<Value> = in_sidebar
+        .pinned()
+        .filter_map(|its| {
+            Some(json!({
+                "id": its.extension,
+                "name": its.name,
+                "icon": icon_or_puzzle(&its.icon),
+                "place": place(its.place)?,
+            }))
+        })
+        .collect();
+    let sections: Vec<Value> = sidebar::sections(index, showing, now)
         .into_iter()
         .map(|section| {
             let (group, project) = match section.group {
@@ -193,19 +238,15 @@ pub fn build(
                 .rows
                 .into_iter()
                 .map(|row| {
-                    let beside = row.project_beside_title();
                     json!({
-                        "beside": beside,
                         "thread": row.thread,
                         "title": row.title,
                         "state": state(row.state),
                         "for_you": row.state.is_for_you(),
-                        "working": row.is_working && synced,
+                        "working": row.is_working && synced && !disconnected,
                         "says": row.says,
                         "depth": row.depth,
                         "goes_on": row.goes_on,
-                        "can_fold": row.can_fold,
-                        "folded": row.is_folded,
                         "project": row.project,
                         "detail": row.detail,
                         "pr": row.pr,
@@ -308,6 +349,7 @@ pub fn build(
         "greeting": say(Moment::NewThread, now_ms()),
         "all_quiet": say(Moment::AllQuiet, now_ms()),
         "workers": index.workers.len(),
+        "pages": pages,
         "sections": sections,
         "waiting": sidebar::waiting(index),
         "last": last,
@@ -371,7 +413,7 @@ mod tests {
     fn it_finds_only_what_a_phone_can_open() {
         let index = Index::default();
         let titles = |typed| {
-            let found = found(&index, typed, &search::Looking::default(), 0);
+            let found = found(&index, typed, &search::Looking::default(), 0, true);
             let groups = found.as_array().unwrap().iter();
             let rows = groups.flat_map(|group| group["found"].as_array().unwrap());
             let titles = rows.map(|row| row["title"].as_str().unwrap().to_owned());
@@ -435,14 +477,20 @@ mod tests {
             open: Some(child),
             ..sidebar::Showing::default()
         };
+        let last = Last::default();
         let view = build(
             &board(&index),
-            DeviceId::made_at(9),
-            &showing,
-            None,
-            None,
-            true,
-            &Last::default(),
+            &Context {
+                own: DeviceId::made_at(9),
+                showing: &showing,
+                page_project: None,
+                last_project: None,
+                history: None,
+                in_browser: None,
+                synced: true,
+                disconnected: false,
+                last: &last,
+            },
         );
         let rows = &view["sections"][0]["rows"];
         assert_eq!(
@@ -484,15 +532,24 @@ mod tests {
                 ..States::default()
             };
             index.states = Some(said_by_the_gateway);
-            let (own, showing) = (DeviceId::made_at(9), sidebar::Showing::default());
+            let (own, showing, last) = (
+                DeviceId::made_at(9),
+                sidebar::Showing::default(),
+                Last::default(),
+            );
             let view = build(
                 &board(&index),
-                own,
-                &showing,
-                None,
-                None,
-                true,
-                &Last::default(),
+                &Context {
+                    own,
+                    showing: &showing,
+                    page_project: None,
+                    last_project: None,
+                    history: None,
+                    in_browser: None,
+                    synced: true,
+                    disconnected: false,
+                    last: &last,
+                },
             );
             let its = &view["threads"][child.to_string()];
             ["profile_says", "usage_says"].map(|what| its[what].clone())
@@ -512,15 +569,20 @@ mod tests {
         index.threads.insert(id, listed);
         index.workers.insert(worker, WorkerInfo::default());
         let its = |index: &Index| {
-            let showing = sidebar::Showing::default();
+            let (showing, last) = (sidebar::Showing::default(), Last::default());
             let view = build(
                 &board(index),
-                DeviceId::made_at(9),
-                &showing,
-                None,
-                None,
-                true,
-                &Last::default(),
+                &Context {
+                    own: DeviceId::made_at(9),
+                    showing: &showing,
+                    page_project: None,
+                    last_project: None,
+                    history: None,
+                    in_browser: None,
+                    synced: true,
+                    disconnected: false,
+                    last: &last,
+                },
             );
             let thread = &view["threads"][id.to_string()];
             ["is_there", "worker_state"].map(|what| thread[what].clone())
@@ -542,15 +604,20 @@ mod tests {
                 change(summary);
             });
             index.threads.insert(id, listed);
-            let showing = sidebar::Showing::default();
+            let (showing, last) = (sidebar::Showing::default(), Last::default());
             let view = build(
                 &board(&index),
-                DeviceId::made_at(9),
-                &showing,
-                None,
-                None,
-                true,
-                &Last::default(),
+                &Context {
+                    own: DeviceId::made_at(9),
+                    showing: &showing,
+                    page_project: None,
+                    last_project: None,
+                    history: None,
+                    in_browser: None,
+                    synced: true,
+                    disconnected: false,
+                    last: &last,
+                },
             );
             view["threads"][id.to_string()]["prompt"].clone()
         };
@@ -577,7 +644,7 @@ mod tests {
         let id = ThreadId::made_at(1);
         index.threads.insert(id, old);
         let day = 24 * 60 * 60 * 1000;
-        let view = found(&index, "token", &search::Looking::default(), 3 * day);
+        let view = found(&index, "token", &search::Looking::default(), 3 * day, true);
         assert_eq!(view[0]["name"], "Threads");
         let its = &view[0]["found"][0];
         assert_eq!(its["place"]["thread"], json!(id));
@@ -586,6 +653,21 @@ mod tests {
             (&json!("archive"), &json!("3d"))
         );
         assert_eq!(its["archived"], true);
+
+        let running_id = ThreadId::made_at(2);
+        index
+            .threads
+            .insert(running_id, thread(project, "Active token job", None, true));
+        let online = found(&index, "Active", &search::Looking::default(), 3 * day, true);
+        assert_eq!(online[0]["found"][0]["working"], true);
+        let offline = found(
+            &index,
+            "Active",
+            &search::Looking::default(),
+            3 * day,
+            false,
+        );
+        assert_eq!(offline[0]["found"][0]["working"], false);
     }
 
     #[test]
@@ -691,15 +773,20 @@ mod tests {
             meh_link::keys::DeviceKey::generate().public(),
         );
         let manages = |index: &Index| {
-            let showing = sidebar::Showing::default();
+            let (showing, last) = (sidebar::Showing::default(), Last::default());
             let view = build(
                 &board(index),
-                own,
-                &showing,
-                None,
-                None,
-                true,
-                &Last::default(),
+                &Context {
+                    own,
+                    showing: &showing,
+                    page_project: None,
+                    last_project: None,
+                    history: None,
+                    in_browser: None,
+                    synced: true,
+                    disconnected: false,
+                    last: &last,
+                },
             );
             view["manages"] == true
         };
@@ -709,5 +796,81 @@ mod tests {
         phone.turn(Scope::Manage, false);
         index.state.devices.insert(own, phone);
         assert!(!manages(&index));
+    }
+
+    #[test]
+    fn pinned_extension_pages_are_listed_in_the_phone_view() {
+        let mut index = Index::default();
+        let project = ProjectId::made_at(1);
+        index
+            .state
+            .projects
+            .insert(project, meh_link::shared::Project::default());
+        let manifest = json!({
+            "extensions": {
+                "tools.meh": {
+                    "api": 17,
+                    "page": {
+                        "name": "Board",
+                        "icon": "kanban"
+                    }
+                }
+            }
+        })
+        .to_string();
+        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let ext_id: meh_proto::extension::ExtensionId = "board".parse().unwrap();
+        index.state.extensions.insert("board".to_owned(), kept);
+        index.state.pages_pinned.insert(ext_id, true);
+        index.views = Some(index.state.views(&BTreeMap::new()));
+
+        let (showing, last) = (sidebar::Showing::default(), Last::default());
+        let view = build(
+            &board(&index),
+            &Context {
+                own: DeviceId::made_at(9),
+                showing: &showing,
+                page_project: None,
+                last_project: None,
+                history: None,
+                in_browser: None,
+                synced: true,
+                disconnected: false,
+                last: &last,
+            },
+        );
+        let pages = view["pages"].as_array().expect("pages");
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0]["name"], "Board");
+        assert_eq!(pages[0]["icon"], "kanban");
+        assert_eq!(
+            pages[0]["place"],
+            json!({"page": ext_id, "project": project})
+        );
+
+        let second = ProjectId::made_at(2);
+        index
+            .state
+            .projects
+            .insert(second, meh_link::shared::Project::default());
+        let view = build(
+            &board(&index),
+            &Context {
+                own: DeviceId::made_at(9),
+                showing: &showing,
+                page_project: Some(second),
+                last_project: Some(project),
+                history: None,
+                in_browser: None,
+                synced: true,
+                disconnected: false,
+                last: &last,
+            },
+        );
+        let pages = view["pages"].as_array().expect("pages");
+        assert_eq!(
+            pages[0]["place"],
+            json!({"page": ext_id, "project": second})
+        );
     }
 }

@@ -107,9 +107,6 @@ pub enum Ask {
         #[serde(default)]
         thread: Option<ThreadId>,
     },
-    Fold {
-        thread: ThreadId,
-    },
     PageSaid {
         said: Value,
         #[serde(default)]
@@ -411,7 +408,6 @@ impl Ask {
             | Self::OpenPage { .. }
             | Self::OpenThing(_)
             | Self::Close
-            | Self::Fold { .. }
             | Self::Picture { .. }
             | Self::SaveFile { .. }
             | Self::SaveThing(_)

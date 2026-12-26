@@ -23,10 +23,7 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let says: String
     let depth: Int
     let goesOn: Bool
-    let canFold: Bool
-    let folded: Bool
     let project: String?
-    let beside: String?
     let detail: String
     let pr: PullRequests?
     var id: String { thread }
@@ -35,6 +32,13 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
         let within = project.map { ", in \($0)" } ?? ""
         return title + within + (says.isEmpty ? "" : ", \(says)")
     }
+}
+
+struct SidebarPage: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let icon: String
+    let place: Where
 }
 
 struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
@@ -276,6 +280,7 @@ private struct ViewHeard: Codable {
     let greeting: String
     let allQuiet: String
     let workers: Int
+    let pages: [SidebarPage]?
     let sections: [SidebarSection]
     let waiting: [String]
     let last: LastOpen?
@@ -392,6 +397,7 @@ final class Gateway {
     private(set) var greeting = ""
     private(set) var allQuiet = ""
     private(set) var workers = 0
+    var pinnedPages: [SidebarPage] = []
     var sections: [SidebarSection] = []
     var waiting: [String] = []
     var last: LastOpen?
@@ -606,9 +612,18 @@ final class Gateway {
         switch standing {
         case .offline: "Can't reach \(gatewayName ?? "your gateway")"
         case .suspended: "This \(Platform.device) is suspended"
-        case .tooOld: "Update meh"
+        case .tooOld: "meh is too old"
         case .starting, .unpaired, .connecting, .online, .removed: nil
         }
+    }
+
+    var isSuspended: Bool {
+        if case .suspended = standing { return true }
+        return false
+    }
+
+    var hasConnectionBox: Bool {
+        cutOff != nil && !isSuspended
     }
 
     func chose(_ thread: String? = nil) {
@@ -925,6 +940,7 @@ final class Gateway {
         lastHeardAt = nil
         hasView = false
         isSynced = false
+        pinnedPages = []
         sections = []
         threads = [:]
         start = nil
@@ -958,6 +974,7 @@ final class Gateway {
         greeting = view.greeting
         allQuiet = view.allQuiet
         workers = view.workers
+        pinnedPages = view.pages ?? []
         sections = view.sections
         waiting = view.waiting
         last = view.last

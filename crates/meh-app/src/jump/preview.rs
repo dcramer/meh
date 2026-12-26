@@ -74,16 +74,17 @@ impl Shell {
         let mut about = preview(index, place, looking, meh_client::now_ms());
         let keys = shortcut(place).map(|keys| ("Shortcut", keys));
         about.facts.extend(keys);
+        let connected = !self.is_disconnected(cx);
         div()
             .flex()
             .gap(px(5.))
             .h(height)
             .child(list.flex_none().w(LIST))
-            .child(render_preview(about, cx))
+            .child(render_preview(about, connected, cx))
     }
 }
 
-fn render_preview(about: Preview, cx: &App) -> Div {
+fn render_preview(about: Preview, connected: bool, cx: &App) -> Div {
     let look = look(cx);
     let title = div()
         .flex_none()
@@ -102,10 +103,29 @@ fn render_preview(about: Preview, cx: &App) -> Div {
             .child(ui::meter(left, 120., is_old, &look))
             .child(note(format!("{left:.0}% left"), &look))
     });
-    let near = about
-        .near
-        .into_iter()
-        .map(|near| render_near(near, &look, cx));
+    let working_count = if connected {
+        about
+            .near
+            .iter()
+            .filter(|near| {
+                near.icon.is_none() && near.mark == Some((meh_proto::thread::State::Working, true))
+            })
+            .count()
+    } else {
+        0
+    };
+    let mut working_at = 0;
+    let near = about.near.into_iter().map(|near| {
+        let turn = (connected
+            && near.icon.is_none()
+            && near.mark == Some((meh_proto::thread::State::Working, true)))
+        .then(|| {
+            let index = working_at;
+            working_at += 1;
+            (index, working_count)
+        });
+        render_near(near, connected, turn, &look, cx)
+    });
     let near = part(near, px(6.)).map(|near| match about.near_is {
         "" => near,
         name => div()
@@ -173,13 +193,21 @@ fn render_said(said: &Quoted, look: &Look) -> Div {
     div().flex_none().child(head).child(line)
 }
 
-fn render_near(near: Near, look: &Look, cx: &App) -> Div {
+fn render_near(
+    near: Near,
+    connected: bool,
+    turn: Option<(usize, usize)>,
+    look: &Look,
+    cx: &App,
+) -> Div {
     let icon = near.icon.map(|name| {
         let icon = ui::icon(name).size(px(15.)).text_color(look.quiet);
         icon.into_any_element()
     });
     let mark = near.mark;
-    let mark = mark.map(|(state, is_working)| ui::mark(state, is_working, look, cx));
+    let mark = mark.map(|(state, is_working)| {
+        ui::mark_in_turn(state, is_working && connected, turn, look, cx)
+    });
     let lead = div()
         .flex()
         .flex_none()

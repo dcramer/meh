@@ -3,13 +3,13 @@ mod pages;
 use crate::{
     edge::Edge,
     hub::Status,
-    look::{Look, look},
+    look::look,
     names::Named as _,
     over::{Line, then},
     rows::needs_you,
-    shell::{At, Shell, logo},
+    shell::{At, Shell, logo_with_face},
     titlebar,
-    ui::{self, Lit as _, Ring as _, shortcut},
+    ui::{self, Lit as _, Ring as _, RingGroup, shortcut},
     zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -24,22 +24,19 @@ use meh_link::api::threads::{
     ArchiveThread, DeleteThread, DetachThread, PinThread, RenameThread, RestoreThread,
 };
 use meh_proto::{id::ThreadId, thread::State};
+use std::rc::Rc;
 
 const BETWEEN: Pixels = px(1.);
-const ABOVE_PINS: Pixels = px(16.);
+const ABOVE_FIRST: Pixels = px(4.);
 const ABOVE_PROJECT: Pixels = px(14.);
 const LINE: Pixels = px(30.);
+const SECTION_HEAD: Pixels = px(30.);
 const ROW: Pixels = px(28.);
+const PINNED_ROW: Pixels = px(44.);
 const SUBTHREAD: Pixels = px(26.);
-const BELOW_FAMILY: Pixels = px(3.);
+const BELOW_FAMILY: Pixels = px(4.);
 const AROUND_WORDS: Pixels = px(7.);
-const INDENT: Pixels = px(20.);
-const BENT_LINE: Pixels = px(16.);
-const ARROW: Pixels = px(12.);
-const AROUND_ARROW: Pixels = px(24.);
 const TITLE: Pixels = px(20.);
-const PROJECT_BESIDE: Pixels = px(96.);
-const TITLE_BESIDE_PROJECT: Pixels = px(64.);
 const MORE: Pixels = px(22.);
 const PROJECT_BUTTONS: Pixels = px(54.);
 
@@ -149,7 +146,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         self.showing.open = self.at.thread();
         self.showing.unsent = hub.not_sent();
-        sidebar::sections(&hub.index, &self.showing)
+        sidebar::sections(&hub.index, &self.showing, meh_client::now_ms())
     }
 
     pub fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -166,6 +163,30 @@ impl Shell {
         let empty =
             hub.index.state.real_projects().next().is_none() && hub.status == Status::Online;
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
+        let is_cut_off = self.is_disconnected(cx);
+        let mut working_ids = Vec::new();
+        if !is_cut_off {
+            for section in &sections {
+                if section
+                    .hides
+                    .is_some_and(|hidden| hidden.state == State::Working && hidden.is_working)
+                {
+                    let sid = section_id(section.group);
+                    working_ids.push(SharedString::from(format!("fold-{sid}")).into());
+                }
+                for row in &section.rows {
+                    if row.state == State::Working && row.is_working {
+                        working_ids
+                            .push(SharedString::from(format!("thread-{}", row.thread)).into());
+                    }
+                }
+            }
+        }
+        let rings = RingGroup {
+            items: Rc::new(working_ids),
+            spots: self.spots.clone(),
+            container: "threads",
+        };
         let mut list = div()
             .id("threads")
             .role(Role::Navigation)
@@ -174,7 +195,9 @@ impl Shell {
             .overflow_y_scrollbar()
             .px(px(8.))
             .pb(px(12.));
-        list = list.children(self.render_pages_of_extensions(cx));
+        let pages = self.render_pages_of_extensions(cx);
+        let has_pages = pages.is_some();
+        list = list.children(pages);
         if !has_pinned && cx.has_active_drag() && self.held_edge(cx).is_none() {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
@@ -185,9 +208,18 @@ impl Shell {
                     .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx))),
             );
         }
-        for section in sections {
-            list = list.child(self.render_section(section, cx));
+        for (index, section) in sections.into_iter().enumerate() {
+            let first = index == 0 && !has_pages && !empty;
+            list = list.child(self.render_section(section, first, &rings, cx));
         }
+        let list = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.spots.record("threads".into()))
+            .child(list);
         div()
             .relative()
             .flex()
@@ -241,7 +273,7 @@ impl Shell {
             .h(px(titlebar::HEADER))
             .pl(zoom::room_for_lights(window, px(14.), cx))
             .pr(px(10.))
-            .child(logo(cx).flex_1())
+            .child(logo_with_face(self.hub.read(cx).trouble_line().is_some(), cx).flex_1())
             .child(
                 ui::icon_button("jump", "search", jump, &self.holes, cx)
                     .occlude()
@@ -251,12 +283,57 @@ impl Shell {
     }
 
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.at == At::Nothing || self.hub.read(cx).is_gateway_updating() {
+        let hub = self.hub.read(cx);
+        let trouble = hub.trouble_line()?;
+        if self.at == At::Nothing && !matches!(hub.status, Status::TooOld) {
             return None;
         }
-        let words = self.trouble(cx)?;
-        let since = self.trouble_since(cx).unwrap_or_default();
-        let line = line("trouble", "unplug", words, &since, self.shows_trouble, cx)
+        let waiting = hub.board.waiting();
+        let right = if waiting > 0 {
+            format!("{waiting} unsent")
+        } else {
+            self.trouble_since(cx).unwrap_or_default()
+        };
+        let look = look(cx);
+        let icon_color = if trouble.is_warning {
+            look.needs_you
+        } else {
+            look.failed
+        };
+        let words = SharedString::from(trouble.words);
+        let line = div()
+            .id("trouble")
+            .role(Role::Button)
+            .named(words.clone())
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(LINE)
+            .px(AROUND_WORDS)
+            .rounded(px(6.))
+            .cursor_pointer()
+            .lit(self.shows_trouble.then_some(look.pick), look.hover)
+            .ring(look.focus)
+            .child(ui::icon(trouble.icon).text_color(icon_color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(look.text)
+                    .child(words),
+            )
+            .when(!right.is_empty(), |it| {
+                it.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(look.faint)
+                        .font_features(ui::even_digits())
+                        .child(right),
+                )
+            })
             .on_click(cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)));
         Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
     }
@@ -279,33 +356,46 @@ impl Shell {
             }))
     }
 
-    fn render_section(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_section(
+        &self,
+        section: Section,
+        is_first: bool,
+        rings: &RingGroup,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let look = look(cx);
         let shown_in = section.group;
-        let id = match shown_in {
-            Group::Pinned => "pinned".to_owned(),
-            Group::Project(project) => project.to_string(),
-            Group::Chats => "chats".to_owned(),
-        };
+        let id = section_id(shown_in);
         let is_pinned = shown_in == Group::Pinned;
-        let name = (!is_pinned).then(|| {
-            let name = self
-                .render_section_name(&id, &section, cx)
-                .text_size(px(12.))
-                .text_color(look.quiet)
+        let name = if is_pinned {
+            let heading = div()
+                .flex()
+                .items_center()
+                .h(SECTION_HEAD)
+                .px(AROUND_WORDS)
+                .text_size(px(15.))
+                .text_color(look.text)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(div().min_w_0().truncate().child(section.name.clone()));
+            self.places.label(format!("name-{id}"), heading, cx)
+        } else {
+            let heading = self
+                .render_section_name(&id, &section, rings, cx)
+                .text_size(px(15.))
+                .text_color(look.text)
                 .font_weight(FontWeight::SEMIBOLD);
-            self.places.label(format!("name-{id}"), name, cx)
-        });
+            self.places.label(format!("name-{id}"), heading, cx)
+        };
         div()
             .id(SharedString::from(format!("rows-{id}")))
             .flex()
             .flex_col()
             .gap(BETWEEN)
-            .mt(if is_pinned { ABOVE_PINS } else { ABOVE_PROJECT })
-            .children(name)
+            .mt(if is_first { ABOVE_FIRST } else { ABOVE_PROJECT })
+            .child(name)
             .children(section.rows.into_iter().map(|row| {
                 let is_pin = is_pinned && row.is_top();
-                self.render_row(row, is_pin, cx)
+                self.render_row(row, is_pin, rings, cx)
             }))
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
@@ -313,20 +403,31 @@ impl Shell {
             }))
     }
 
-    fn render_section_name(&self, id: &str, section: &Section, cx: &mut Context<Self>) -> Div {
+    fn render_section_name(
+        &self,
+        id: &str,
+        section: &Section,
+        rings: &RingGroup,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let look = look(cx);
         let group = SharedString::from(format!("section-{id}"));
+        let fold_id = SharedString::from(format!("fold-{id}"));
         let is_folded = section.is_folded;
         let does = if is_folded { "Unfold" } else { "Fold" };
         let hides = section.hides;
         let says = hides.map(|hidden| format!(", {}", hidden.says));
         let says = says.unwrap_or_default();
-        let is_for_you = hides.is_some_and(|hidden| hidden.state.is_for_you());
-        let is_cut_off = self.hub.read(cx).board.cut_off_since_ms().is_some();
+        let is_cut_off = self.is_disconnected(cx);
         let mark = hides.map(|hidden| {
-            let id = format!("mark-{id}");
+            let mark_id = format!("mark-{id}");
             let (state, is_working) = (hidden.state, hidden.is_working && !is_cut_off);
-            in_marks(ui::live_mark(state, is_working, id, &self.news, &look, cx)).ml_auto()
+            let wave = (state == State::Working && is_working)
+                .then(|| (fold_id.clone().into(), rings.clone()));
+            in_marks(ui::live_mark_in_group(
+                state, is_working, mark_id, wave, &self.news, &look, cx,
+            ))
+            .ml_auto()
         });
         let name = |arrow: Option<&'static str>| {
             let arrow = arrow.map(|name| ui::icon(name).size(px(12.)).text_color(look.faint));
@@ -376,10 +477,11 @@ impl Shell {
         div()
             .group(group.clone())
             .relative()
-            .h(ROW)
+            .h(SECTION_HEAD)
+            .child(self.spots.record(fold_id.clone().into()))
             .child(
                 div()
-                    .id(SharedString::from(format!("fold-{id}")))
+                    .id(fold_id)
                     .role(Role::Button)
                     .named(format!("{does} {}{says}", section.name))
                     .tab_index(0)
@@ -388,7 +490,6 @@ impl Shell {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .ring(look.focus)
-                    .when(is_for_you, |name| name.text_color(look.text))
                     .child(at_rest)
                     .child(pointed_at)
                     .on_click(cx.listener(move |shell, _, _, cx| shell.fold(shown_in, cx))),
@@ -397,7 +498,7 @@ impl Shell {
                 div()
                     .absolute()
                     .right(px(3.))
-                    .top(px(1.))
+                    .top(px(3.))
                     .flex()
                     .invisible()
                     .group_hover(group, |style| style.visible())
@@ -432,16 +533,13 @@ impl Shell {
         self.keep(cx, |kept| kept.folded = folded);
     }
 
-    fn fold_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        let folded = &mut self.showing.folded_threads;
-        if !folded.remove(&thread) {
-            folded.insert(thread);
-        }
-        let folded = folded.clone();
-        self.keep(cx, |kept| kept.folded_threads = folded);
-    }
-
-    fn render_row(&self, row: Row, is_pin: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        row: Row,
+        is_pin: bool,
+        rings: &RingGroup,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
@@ -456,42 +554,43 @@ impl Shell {
             says => format!(", {says}"),
         };
         let is_for_you = row.state.is_for_you();
-        let project = row.project_beside_title().map(|project| {
-            div()
-                .flex_shrink(1.)
-                .min_w_0()
-                .max_w(PROJECT_BESIDE)
-                .truncate()
-                .text_size(px(12.))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(look.faint)
-                .child(project.to_owned())
-        });
         let tip = row
             .project
             .clone()
             .map(|project| ui::tip_in_list(project, &self.holes));
-        let mark = if is_pin && row.state == State::Quiet {
-            ui::icon("pin")
-                .size(px(12.))
-                .text_color(look.faint)
-                .into_any_element()
-        } else {
-            let id = format!("mark-{key}");
-            let is_cut_off = self.hub.read(cx).board.cut_off_since_ms().is_some();
-            ui::live_mark(
-                row.state,
-                row.is_working && !is_cut_off,
-                id,
-                &self.news,
-                &look,
-                cx,
-            )
-        };
-        let has_mark = is_pin || row.state != State::Quiet;
-        let mark = has_mark.then(|| in_marks(mark));
+        let id = SharedString::from(format!("thread-{key}"));
+        let own = id.clone();
+        let is_cut_off = self.is_disconnected(cx);
+        let is_working = row.is_working && !is_cut_off;
+        let wave =
+            (row.state == State::Working && is_working).then(|| (id.clone().into(), rings.clone()));
+        let mark = in_marks(ui::live_mark_in_group(
+            row.state,
+            is_working,
+            format!("mark-{key}"),
+            wave,
+            &self.news,
+            &look,
+            cx,
+        ))
+        .h(TITLE);
+        let beside_project =
+            (!row.is_top())
+                .then(|| row.project.clone())
+                .flatten()
+                .map(|project| {
+                    div()
+                        .flex_initial()
+                        .min_w_0()
+                        .max_w(px(96.))
+                        .truncate()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(look.faint)
+                        .child(project)
+                });
         let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
-        let detail = (!detail.is_empty()).then(|| {
+        let detail = (pr.is_some() || !detail.is_empty()).then(|| {
             div()
                 .flex_none()
                 .text_size(px(12.))
@@ -500,12 +599,10 @@ impl Shell {
                 .font_features(ui::even_digits())
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(px(5.))
                 .children(pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))))
-                .child(detail)
+                .when(!detail.is_empty(), |it| it.child(detail))
         });
-        let id = SharedString::from(format!("thread-{key}"));
-        let own = id.clone();
         let more_id = SharedString::from(format!("menu-{key}"));
         let more = ui::icon_button(more_id, "ellipsis", "More", &self.holes, cx)
             .size(MORE)
@@ -531,23 +628,18 @@ impl Shell {
                     .group_hover(group.clone(), |style| style.visible())
             }
         };
-        let least = if project.is_some() {
-            TITLE_BESIDE_PROJECT
-        } else {
-            px(0.)
-        };
-        let name = div().min_w_0().truncate().child(title.clone());
-        let is_folded = row.is_folded;
-        let folded = is_folded.then(|| {
-            div()
-                .flex_none()
-                .w(AROUND_ARROW)
-                .flex()
-                .justify_center()
-                .child(arrow(true, &look))
-        });
-        let fold = row.can_fold.then(|| self.render_arrow(&row, cx));
-        let named = |name: Div| div().flex().items_center().min_w_0().child(name);
+        let pinned_project = is_pin
+            .then(|| row.project.clone())
+            .flatten()
+            .map(|project| {
+                div()
+                    .h(px(16.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(look.quiet)
+                    .truncate()
+                    .child(project)
+            });
         let line = div()
             .id(id.clone())
             .role(Role::Link)
@@ -556,12 +648,14 @@ impl Shell {
             .group(group.clone())
             .relative()
             .flex()
-            .items_center()
-            .h(height(&row))
-            .pl(AROUND_WORDS + INDENT * row.depth as f32)
-            .pr(px(7.))
+            .when(is_pin, |it| it.items_start().pt(px(4.)))
+            .when(!is_pin, |it| it.items_center())
+            .gap(px(8.))
+            .h(height(&row, is_pin))
+            .px(AROUND_WORDS)
             .rounded(px(6.))
             .cursor_pointer()
+            .text_size(if row.is_top() { ui::CONTROL } else { px(13.5) })
             .text_color(if selected || is_for_you {
                 look.text
             } else if row.is_top() {
@@ -574,52 +668,47 @@ impl Shell {
             .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
             .child(self.spots.record(id.clone().into()))
-            .children(bent_line(&row, &look))
+            .child(mark)
             .child(
-                div().flex_1().min_w_0().child(
-                    div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .h(TITLE)
-                        .child(at_rest(named(name).flex_1().min_w(least).children(folded)))
-                        .children(project.map(at_rest))
-                        .children(detail.map(at_rest))
-                        .children(mark.map(at_rest))
-                        .child(pointed_at(
-                            named(div().min_w_0().truncate().child(title.clone()))
-                                .absolute()
-                                .left_0()
-                                .right(MORE)
-                                .h(TITLE)
-                                .children(fold),
-                        ))
-                        .child(pointed_at(
-                            div()
-                                .absolute()
-                                .right(px(-3.))
-                                .top((TITLE - MORE) / 2.)
-                                .child(more),
-                        )),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .h(TITLE)
+                            .child(at_rest(
+                                div().flex_1().min_w_0().truncate().child(title.clone()),
+                            ))
+                            .children(beside_project.map(at_rest))
+                            .children(detail.map(at_rest))
+                            .child(pointed_at(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .min_w_0()
+                                    .absolute()
+                                    .left_0()
+                                    .right(MORE)
+                                    .h(TITLE)
+                                    .child(div().min_w_0().truncate().child(title.clone())),
+                            ))
+                            .child(pointed_at(
+                                div()
+                                    .absolute()
+                                    .right(px(-3.))
+                                    .top((TITLE - MORE) / 2.)
+                                    .child(more),
+                            )),
+                    )
+                    .children(pinned_project),
             )
             .when_some(tip, |line, tip| line.tooltip(tip))
-            .when(row.can_fold, |line| {
-                line.aria_expanded(!is_folded).on_key_down(cx.listener(
-                    move |shell, event: &KeyDownEvent, _, cx| {
-                        let folds = match event.keystroke.key.as_str() {
-                            "left" => !is_folded,
-                            "right" => is_folded,
-                            _ => false,
-                        };
-                        if folds {
-                            cx.stop_propagation();
-                            shell.fold_thread(thread, cx);
-                        }
-                    },
-                ))
-            })
             .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
                 let pressed = &event.keystroke;
                 if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {
@@ -650,33 +739,6 @@ impl Shell {
         self.places
             .row(thread.to_string(), row, look.rail, cx)
             .into_any_element()
-    }
-
-    fn render_arrow(&self, row: &Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = look(cx);
-        let thread = row.thread;
-        let does = if row.is_folded { "Unfold" } else { "Fold" };
-        div()
-            .id(SharedString::from(format!("fold-{thread}")))
-            .role(Role::Button)
-            .named(format!("{does} {}", row.title))
-            .aria_expanded(!row.is_folded)
-            .group("arrow")
-            .flex_none()
-            .w(AROUND_ARROW)
-            .h(ROW)
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .child(
-                arrow(row.is_folded, &look)
-                    .group_hover("arrow", |style| style.text_color(look.text)),
-            )
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                cx.stop_propagation();
-                shell.fold_thread(thread, cx);
-            }))
     }
 
     fn drop_row(
@@ -853,8 +915,22 @@ impl Shell {
     }
 }
 
-fn height(row: &Row) -> Pixels {
-    if row.is_top() { ROW } else { SUBTHREAD }
+fn section_id(group: Group) -> String {
+    match group {
+        Group::Pinned => "pinned".to_owned(),
+        Group::Project(project) => project.to_string(),
+        Group::Chats => "chats".to_owned(),
+    }
+}
+
+fn height(row: &Row, is_pin: bool) -> Pixels {
+    if is_pin {
+        PINNED_ROW
+    } else if row.is_top() {
+        ROW
+    } else {
+        SUBTHREAD
+    }
 }
 
 fn in_marks(mark: AnyElement) -> Div {
@@ -865,26 +941,6 @@ fn in_marks(mark: AnyElement) -> Div {
         .items_center()
         .justify_center()
         .child(mark)
-}
-
-fn arrow(is_folded: bool, look: &Look) -> Svg {
-    let icon = match is_folded {
-        true => "chevron-right",
-        false => "chevron-down",
-    };
-    ui::icon(icon).size(ARROW).text_color(look.faint)
-}
-
-fn bent_line(row: &Row, look: &Look) -> Option<Div> {
-    let left = AROUND_WORDS + INDENT * row.depth.checked_sub(1)? as f32;
-    let line = ui::icon("bent-line").size(BENT_LINE);
-    Some(
-        div()
-            .absolute()
-            .left(left + px(1.))
-            .top((SUBTHREAD - BENT_LINE) / 2.)
-            .child(line.text_color(look.branch)),
-    )
 }
 
 fn line(

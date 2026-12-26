@@ -361,10 +361,11 @@ final class Phone {
     }
 
     func swipeSidebarAway() {
-        let settings = named("Settings")
-        let from = settings.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0)).withOffset(CGVector(dx: 0, dy: -100))
-        let far = settings.frame.width * 0.8
-        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -far, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+        let width = named("Settings").frame.maxX
+        let from = app.windows.firstMatch
+            .coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: width * 0.85, dy: window.height * 0.45))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -width * 0.75, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     func shoot(_ name: String, of other: XCUIScreenshotProviding? = nil) {

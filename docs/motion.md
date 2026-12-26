@@ -14,7 +14,7 @@ The app's are in `meh-app/src/motion.rs`, and the page's in `web/conversation/sr
 | It goes away | `leave` | |
 | A value changes: a switch, a meter | `follow` | a CSS transition |
 | A list's order changes | `Places` | `slide` |
-| An agent is working | `flash`, through `ui::mark` | in the styles |
+| An agent is working | turn-taking ring, through `ui::mark` | in the styles |
 | You wait for meh itself | `ui::spinner`, or `update_ring` for a device | `ring` |
 | Something finished, or needs you | `pop`, `ripple` | |
 
@@ -24,7 +24,7 @@ The app's are in `meh-app/src/motion.rs`, and the page's in `web/conversation/sr
 
 - **Only news moves.** Coming back to a screen isn't news. `News::of` remembers what you've seen, by a lasting key. The moon
   or sun on a new thread is the one exception. Don't add a second.
-- **Work going on flashes, and nothing else does.** Only waiting for meh turns.
+- **Working rings take turns, and dots never flash.** Only waiting for meh turns.
 - **What never ends stays cheap:** 30 frames a second at most, and nothing laid out again.
 - **Nothing pushes and nothing waits.** Fade and shift a few pixels, never move a neighbour, and take clicks meanwhile.
 - **Less motion means none.** The pieces see to it. What moves without them checks for itself.

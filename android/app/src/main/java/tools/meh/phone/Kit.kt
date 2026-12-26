@@ -5,6 +5,7 @@ import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.os.SystemClock
 import android.util.Base64
 import android.util.LruCache
 import androidx.compose.animation.core.CubicBezierEasing
@@ -61,6 +62,29 @@ object Motion {
     const val quick = 120
     const val usual = 200
     const val slow = 480
+    val ringDiameter = 7.4.dp
+    val ringStroke = 1.3.dp
+    const val ringRestOpacity = 0.55f
+    const val ringRestScale = 0.9f
+    const val ringPeakScale = 1.12f
+    const val ringTurnMs = 2100L
+    const val ringStepMs = 850L
+    const val ringMinRoundMs = 4600L
+    const val ringPeakAt = 0.42f
+
+    fun ringTurn(elapsedMs: Long, index: Int, count: Int): Pair<Float, Float> {
+        if (count <= 0) return ringRestScale to ringRestOpacity
+        val round = maxOf(count.toLong() * ringStepMs, ringMinRoundMs)
+        val offset = (index.toLong() * ringStepMs) % round
+        val phase = ((elapsedMs % round) + round - offset) % round
+        if (phase >= ringTurnMs) return ringRestScale to ringRestOpacity
+        val frac = phase.toFloat() / ringTurnMs.toFloat()
+        val raw = if (frac < ringPeakAt) frac / ringPeakAt else 1f - (frac - ringPeakAt) / (1f - ringPeakAt)
+        val eased = (0.5 - 0.5 * cos(PI * raw.coerceIn(0f, 1f))).toFloat()
+        val scale = ringRestScale + (ringPeakScale - ringRestScale) * eased
+        val alpha = ringRestOpacity + (1f - ringRestOpacity) * eased
+        return scale to alpha
+    }
 }
 
 fun Modifier.press(enabled: Boolean = true, action: () -> Unit): Modifier = composed {
@@ -190,30 +214,72 @@ fun IconButton(
 }
 
 @Composable
-private fun flash(): State<Float> {
-    val still = LocalStill.current
-    return produceState(0.5f, still) {
-        while (!still) {
-            val frame = withFrameNanos { it * 30 / 1_000_000_000 }
-            value = (frame % 72) / 72f
+private fun ringClock(active: Boolean): State<Long> {
+    return produceState(0L, active) {
+        while (active) {
+            withFrameNanos { value = SystemClock.uptimeMillis() }
         }
     }
 }
 
 @Composable
-fun StateMark(state: String, working: Boolean = false) {
+fun StateMark(
+    state: String,
+    working: Boolean = false,
+    turnIndex: Int = 0,
+    turnCount: Int = 1,
+    boxSize: Dp = Size.icon
+) {
     val look = LocalLook.current
-    val light = if (working && !LocalStill.current && ValueAnimator.areAnimatorsEnabled()) {
-        val part by flash()
-        Modifier.graphicsLayer { alpha = 0.65f + 0.35f * cos(part * 2 * PI).toFloat() }
-    } else Modifier
-    Box(Modifier.size(Size.icon).then(light), contentAlignment = Alignment.Center) {
+    val moves = state == "working" && working && !LocalStill.current && ValueAnimator.areAnimatorsEnabled()
+    val elapsed by ringClock(moves)
+    Box(Modifier.size(boxSize), contentAlignment = Alignment.Center) {
         when (state) {
             "needs_you" -> Dot(look.needsYou)
             "failed" -> Dot(look.failed)
             "unread" -> Dot(look.news)
-            "working" -> Icon("ring", 11.dp, look.ring)
-            "later" -> Icon("ring-later", 11.dp, look.ring)
+            "working" -> {
+                val (scale, alpha) = if (moves) {
+                    Motion.ringTurn(elapsed, turnIndex, turnCount)
+                } else {
+                    Motion.ringRestScale to Motion.ringRestOpacity
+                }
+                Spacer(
+                    Modifier
+                        .size(10.dp)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            this.alpha = alpha
+                        }
+                        .drawBehind {
+                            drawCircle(
+                                color = look.ring,
+                                radius = Motion.ringDiameter.toPx() / 2f,
+                                style = Stroke(Motion.ringStroke.toPx())
+                            )
+                        }
+                )
+            }
+            "later" -> {
+                Spacer(
+                    Modifier
+                        .size(10.dp)
+                        .graphicsLayer { alpha = 0.7f }
+                        .drawBehind {
+                            drawCircle(
+                                color = look.ring,
+                                radius = Motion.ringDiameter.toPx() / 2f,
+                                style = Stroke(
+                                    width = Motion.ringStroke.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(
+                                        floatArrayOf(1.9.dp.toPx(), 1.98.dp.toPx())
+                                    )
+                                )
+                            )
+                        }
+                )
+            }
         }
     }
 }

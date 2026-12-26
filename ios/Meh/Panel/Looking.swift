@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-struct Where: Hashable, Sendable {
+struct Where: Codable, Hashable, Sendable {
     var thread: String?
     var panel: String?
     var page: String?

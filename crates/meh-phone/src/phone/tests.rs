@@ -1373,7 +1373,7 @@ fn sending_right_after_stopping_does_not_mark_the_message_as_queued() {
 }
 
 #[test]
-fn a_folded_thread_stays_folded_until_the_phone_is_forgotten() {
+fn subthreads_are_hidden_until_the_parent_is_open() {
     let mut bench = bench();
     let top = bench.thread(None);
     let child = bench.thread(None);
@@ -1395,24 +1395,43 @@ fn a_folded_thread_stays_folded_until_the_phone_is_forgotten() {
         view["sections"][0]["rows"].take()
     };
     let shown = rows(&mut bench);
-    assert_eq!(shown.as_array().map(Vec::len), Some(2));
-    assert_eq!(
-        (&shown[0]["can_fold"], &shown[0]["folded"]),
-        (&json!(true), &json!(false))
-    );
-
-    bench.ask(json!({"ask": "fold", "thread": top}));
-    let shown = rows(&mut bench);
     assert_eq!(shown.as_array().map(Vec::len), Some(1));
-    assert_eq!(
-        (&shown[0]["folded"], &shown[0]["state"]),
-        (&json!(true), &json!("working"))
-    );
-    let kept = Folded::load(folded::file(&bench.home));
-    assert_eq!(kept.threads(), &BTreeSet::from([top]));
+    assert_eq!(shown[0]["state"], json!("working"));
 
+    bench.ask(json!({"ask": "open", "thread": top}));
+    let shown = rows(&mut bench);
+    assert_eq!(shown.as_array().map(Vec::len), Some(2));
+    assert_eq!(shown[0]["state"], json!("quiet"));
+    assert_eq!(shown[1]["state"], json!("working"));
+
+    let legacy = bench.home.join("folded.json");
+    std::fs::write(&legacy, "[]").unwrap();
     bench.actor.finished(Done::Forgot(None));
-    assert!(!folded::file(&bench.home).exists());
+    assert!(!legacy.exists());
+}
+
+#[test]
+fn working_rings_stop_moving_when_disconnected() {
+    let mut bench = bench();
+    let thread = bench.thread(None);
+    bench.actor.board.index.beneath(|index| {
+        let project = index.threads[&thread].project;
+        index
+            .state
+            .projects
+            .insert(project, meh_link::shared::Project::default());
+        index
+            .threads
+            .get_mut(&thread)
+            .unwrap()
+            .changes(|its| its.pretend("running", true));
+    });
+    let view = viewed(&mut bench);
+    assert_eq!(view["sections"][0]["rows"][0]["working"], true);
+
+    bench.actor.told(Told::Offline("timed out".into()));
+    let view = viewed(&mut bench);
+    assert_eq!(view["sections"][0]["rows"][0]["working"], false);
 }
 
 #[test]

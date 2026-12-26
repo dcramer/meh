@@ -28,7 +28,7 @@ final class LayoutTests: PhoneTests {
             phone.swipeFromLeftEdge()
             phone.shown(sidebar, "the sidebar, from the edge")
             phone.shoot("swiped-out")
-            XCTAssertGreaterThan(sidebar.frame.maxX, phone.window.maxX - Self.edge, "the sidebar fills the screen")
+            XCTAssertGreaterThan(phone.named("Settings").frame.maxX, phone.window.maxX - Self.edge, "the sidebar fills the screen")
             phone.swipeSidebarAway()
             phone.gone(sidebar, "the sidebar, swiped away")
         }
@@ -50,29 +50,29 @@ final class LayoutTests: PhoneTests {
         )
         phone.rests(sidebar, "the sidebar, once scrolled")
         XCTAssertTrue(sidebar.isHittable, "a diagonal vertical scroll leaves the sidebar open")
-        XCTAssertGreaterThan(sidebar.frame.maxX, phone.window.maxX - Self.edge, "the sidebar stays in place")
+        XCTAssertGreaterThan(phone.named("Settings").frame.maxX, phone.window.maxX - Self.edge, "the sidebar stays in place")
         phone.swipeSidebarAway()
         phone.gone(sidebar, "the sidebar, swiped away after scrolling")
     }
 
-    func testAFamilyFoldsByItsArrowAndKeepsWhatIsOpen() {
+    func testSubthreadsShowOnlyWhileTheirFamilyIsOpen() {
         let phone = Phone(paired: true, look: "dark", mock: "crowd")
-        let (parent, open) = ("Add unit conversions to calc", "Check temperature offsets")
-        let (arrow, other) = (phone.named("Fold \(parent)"), phone.row("Document the new units"))
-        phone.openThread(open)
+        let (parent, child, other) = (
+            "Add unit conversions to calc",
+            "Check temperature offsets",
+            "Document the new units"
+        )
+        phone.shown(phone.row(parent), "the parent thread")
+        XCTAssertFalse(phone.row(child).exists, "subthreads stay hidden until their family opens")
+        phone.shoot("family-hidden")
+        phone.openThread(parent)
         if !phone.hasColumns { phone.swipeFromLeftEdge() }
-        phone.shown(other, "a subthread, unfolded")
-        XCTAssertEqual(arrow.value as? String, "Unfolded")
-        phone.shoot("family-unfolded")
-        arrow.tap()
-        phone.gone(other, "a subthread, once folded")
-        phone.shown(phone.row(open), "the open subthread, folded")
-        XCTAssertEqual(arrow.value as? String, "Folded")
-        phone.shoot("family-folded")
-        arrow.tap()
-        phone.shown(other, "a subthread, unfolded again")
-        phone.row(parent).tap()
-        phone.shown(phone.named("Message"), "the parent's thread, by its title")
+        phone.shown(phone.row(child), "the first subthread, once the parent is open")
+        phone.shown(phone.row(other), "another subthread, once the parent is open")
+        phone.shoot("family-open")
+        phone.row(child).tap()
+        if !phone.hasColumns { phone.swipeFromLeftEdge() }
+        phone.shown(phone.row(other), "siblings stay visible while a subthread is open")
     }
 
     func testSwipingFromTheEdgePopsAPushedScreenBeforeOpeningTheSidebar() throws {
@@ -102,25 +102,24 @@ final class LayoutTests: PhoneTests {
         let phone = Phone(paired: true)
         phone.openThread("Explain what calc does")
         try XCTSkipUnless(phone.hasColumns, "a drawer covers the composer")
-        let settings = phone.named("Settings")
-        let before = settings.frame
+        let jump = phone.named("Jump to anything")
+        let before = jump.frame
         phone.named("Message").tap()
         phone.shown(phone.keyboard, "the keyboard, while typing")
         phone.shoot("sidebar-behind-keyboard")
-        XCTAssertEqual(settings.frame, before, "the keyboard doesn't push the sidebar up")
+        XCTAssertEqual(jump.frame, before, "the keyboard doesn't push the sidebar up")
     }
 
-    func testLookingFromTheTopOfTheSidebar() {
+    func testLookingFromTheBottomOfTheSidebar() {
         let phone = Phone(paired: true)
-        phone.tap("Jump to anything")
         let field = phone.app.textFields["Jump to anything"]
-        phone.shown(field, "the field, where the name was")
+        phone.shown(field, "the search pill at the bottom")
+        field.tap()
         field.typeText("Explain")
         phone.shown(phone.row("Explain what calc does"), "what it found")
         phone.shoot("looking")
         phone.tap("Stop looking")
-        phone.gone(field, "the field, once you stop")
-        phone.shown(phone.named("Settings"), "the whole sidebar, once you stop")
+        phone.shown(phone.named("New thread"), "the whole sidebar, once you stop")
     }
 
     func testAnIPadKeepsColumnsAndTheChoiceWhenItTurns() throws {
@@ -263,12 +262,7 @@ final class LayoutTests: PhoneTests {
         let phone = Phone(paired: true, mock: "typical")
         let (closed, open) = (CGFloat(48), CGFloat(44))
         onTheTopLine(phone.named("Logo"), closed, "the logo, closed")
-        let first = phone.row(title).frame.minY
-        phone.tap("Jump to anything")
-        phone.shown(phone.app.textFields["Jump to anything"], "the search, where the logo was")
-        XCTAssertEqual(phone.row(title).frame.minY, first, accuracy: 1, "the list stays where it is")
-        phone.tap("Stop looking")
-        onTheBottomLine(phone, ["New thread"], "the closed list")
+        onTheBottomLine(phone, ["Jump to anything", "New thread"], "the closed list")
         phone.shoot("top-closed-list")
         phone.openThread(title)
         let name = phone.named("Heading")
@@ -295,15 +289,15 @@ final class LayoutTests: PhoneTests {
         phone.tap("Back")
         for (fold, angle) in [("half", CGFloat.pi / 2), ("open", CGFloat.pi)] {
             hinge.angle = angle
-            onTheTopLine(phone.named("Jump to anything"), open, "the list's head, \(fold)")
+            onTheTopLine(phone.named("Settings"), open, "the list's head, \(fold)")
             onTheTopLine(name, open, "a thread beside the list, \(fold)")
-            onTheBottomLine(phone, ["Settings", "Message box", "New thread"], "a thread beside the list, \(fold)")
+            onTheBottomLine(phone, ["Jump to anything", "Message box", "New thread"], "a thread beside the list, \(fold)")
             phone.shoot("top-\(fold)-list")
         }
         typesAndReturnsToTheBottomLine(phone, "open")
         phone.tap("New thread")
         phone.shown(phone.named("Greeting"), "the greeting")
-        onTheBottomLine(phone, ["Settings", "Message box"], "a new thread beside the list")
+        onTheBottomLine(phone, ["Jump to anything", "Message box"], "a new thread beside the list")
         phone.shoot("bottom-open-new-thread")
         phone.tap("Settings")
         onTheTopLine(name, open, "settings, open")

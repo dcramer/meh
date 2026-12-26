@@ -19,6 +19,10 @@ use meh_client::{
     harness::agent_icon,
     look::Colours,
     pleasantries::{Moment, say},
+    sidebar::{
+        RING_DIAMETER, RING_REST_OPACITY, RING_REST_SCALE, RING_SIZE, RING_STROKE, ring_next_ms,
+        ring_turn,
+    },
 };
 use meh_proto::{pr::drawn::Tone, profile::Harness, thread::State};
 use std::{
@@ -26,6 +30,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     rc::Rc,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Default)]
@@ -48,7 +53,7 @@ pub struct Spots(Rc<RefCell<HashMap<ElementId, Bounds<Pixels>>>>);
 
 pub const MENU: Pixels = px(236.);
 pub const CONTROL: Pixels = px(14.);
-pub const MARK: Pixels = px(11.);
+pub const MARK: Pixels = px(RING_SIZE);
 
 impl Spots {
     pub fn record(&self, id: ElementId) -> impl IntoElement + use<> {
@@ -131,6 +136,40 @@ impl Spots {
             spots.remove(&ElementId::from(*id));
         }
     }
+
+    pub fn visible_ring(
+        &self,
+        id: &ElementId,
+        items: &[ElementId],
+        container: &'static str,
+    ) -> Option<(usize, usize)> {
+        let spots = self.0.borrow();
+        let outer = spots.get(&ElementId::from(container)).copied();
+        let visible = |item: &ElementId| match outer {
+            Some(outer) if !outer.is_empty() => spots.get(item).is_none_or(|inner| {
+                inner.is_empty() || (inner.bottom() > outer.top() && inner.top() < outer.bottom())
+            }),
+            _ => true,
+        };
+        let mut index = None;
+        let mut count = 0;
+        for item in items {
+            if visible(item) {
+                if item == id {
+                    index = Some(count);
+                }
+                count += 1;
+            }
+        }
+        Some((index?, count))
+    }
+}
+
+#[derive(Clone)]
+pub struct RingGroup {
+    pub items: Rc<Vec<ElementId>>,
+    pub spots: Spots,
+    pub container: &'static str,
 }
 
 pub fn even_digits() -> FontFeatures {
@@ -169,22 +208,184 @@ pub fn pr(name: &'static str, tone: Tone, look: &Look) -> Svg {
     icon(name).text_color(look.tone(tone))
 }
 
+#[derive(Default)]
+struct RingSchedule {
+    planned: HashMap<WindowId, Instant>,
+    last: HashMap<WindowId, Instant>,
+}
+
+impl Global for RingSchedule {}
+
+fn schedule_ring_frame(delay_ms: u64, window: &mut Window, cx: &mut App) {
+    let pace = motion::pace(cx);
+    let scaled = (delay_ms as f32 * pace).round().max(1.) as u64;
+    let min_gap = Duration::from_millis((33. * pace).round().max(33.) as u64);
+    let now = Instant::now();
+    let id = window.window_handle().window_id();
+    let earliest = cx
+        .try_global::<RingSchedule>()
+        .and_then(|schedule| schedule.last.get(&id).copied())
+        .map_or(now, |last| last + min_gap);
+    let target = (now + Duration::from_millis(scaled)).max(earliest);
+    if cx
+        .try_global::<RingSchedule>()
+        .and_then(|schedule| schedule.planned.get(&id))
+        .is_some_and(|&planned| planned > now && planned <= target)
+    {
+        return;
+    }
+    cx.default_global::<RingSchedule>()
+        .planned
+        .insert(id, target);
+    let delay = target.saturating_duration_since(now);
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = cx.update(|window, cx| {
+                let schedule = cx.default_global::<RingSchedule>();
+                if schedule.planned.get(&id) == Some(&target) {
+                    schedule.planned.remove(&id);
+                    schedule.last.insert(id, Instant::now());
+                    window.refresh();
+                }
+            });
+        })
+        .detach();
+}
+
+pub enum RingWave {
+    Group(ElementId, RingGroup),
+    Turn(usize, usize),
+}
+
 pub fn mark(state: State, is_working: bool, look: &Look, cx: &App) -> AnyElement {
-    let dot = |colour| icon("dot").size(px(8.)).text_color(colour);
-    let outline = |name| icon(name).size(MARK).text_color(look.ring);
-    let mark = match state {
+    mark_with_wave(state, is_working, None, look, cx)
+}
+
+pub fn mark_in_turn(
+    state: State,
+    is_working: bool,
+    turn: Option<(usize, usize)>,
+    look: &Look,
+    cx: &App,
+) -> AnyElement {
+    mark_with_wave(
+        state,
+        is_working,
+        turn.map(|(index, count)| RingWave::Turn(index, count)),
+        look,
+        cx,
+    )
+}
+
+pub fn mark_in_group(
+    state: State,
+    is_working: bool,
+    wave: Option<(ElementId, RingGroup)>,
+    look: &Look,
+    cx: &App,
+) -> AnyElement {
+    mark_with_wave(
+        state,
+        is_working,
+        wave.map(|(id, group)| RingWave::Group(id, group)),
+        look,
+        cx,
+    )
+}
+
+fn mark_with_wave(
+    state: State,
+    is_working: bool,
+    wave: Option<RingWave>,
+    look: &Look,
+    cx: &App,
+) -> AnyElement {
+    let dot = |colour| {
+        icon("dot")
+            .size(px(8.))
+            .text_color(colour)
+            .into_any_element()
+    };
+    match state {
         State::NeedsYou => dot(look.needs_you),
         State::Failed => dot(look.failed),
         State::Unread => dot(look.news),
-        State::Working => outline("ring"),
-        State::Later => outline("ring-later"),
-        State::Quiet => return div().into_any_element(),
-    };
-    if is_working {
-        motion::flash(mark, cx).into_any_element()
-    } else {
-        mark.into_any_element()
+        State::Working => ring_mark(is_working, false, wave, look.ring, cx),
+        State::Later => ring_mark(false, true, None, look.ring, cx),
+        State::Quiet => div().into_any_element(),
     }
+}
+
+fn ring_mark(
+    is_working: bool,
+    is_dashed: bool,
+    wave: Option<RingWave>,
+    colour: Rgba,
+    cx: &App,
+) -> AnyElement {
+    let reduces = cx.reduce_motion();
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            let (moves, index, count) = if is_dashed || !is_working || reduces {
+                (false, 0, 0)
+            } else {
+                match &wave {
+                    Some(RingWave::Group(id, group)) => {
+                        match group.spots.visible_ring(id, &group.items, group.container) {
+                            Some((index, count)) => (true, index, count),
+                            None => (false, 0, 0),
+                        }
+                    }
+                    Some(RingWave::Turn(index, count)) => (true, *index, *count),
+                    None => (true, 0, 1),
+                }
+            };
+            let elapsed = if moves {
+                motion::ring_elapsed_ms(cx)
+            } else {
+                0
+            };
+            let (scale, opacity) = if is_dashed {
+                (1.0_f32, 0.7_f32)
+            } else if moves {
+                ring_turn(elapsed, index, count)
+            } else {
+                (RING_REST_SCALE, RING_REST_OPACITY)
+            };
+            let radius = px((RING_DIAMETER / 2.) * scale);
+            let center = bounds.center();
+            let top = center - point(px(0.), radius);
+            let bottom = center + point(px(0.), radius);
+            let radii = point(radius, radius);
+            let mut path =
+                PathBuilder::stroke(px(RING_STROKE)).with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: RING_STROKE,
+                    line_cap: LineCap::Butt,
+                    line_join: LineJoin::Round,
+                    ..Default::default()
+                }));
+            if is_dashed {
+                path = path.dash_array(&[px(1.9), px(1.98)]);
+            }
+            path.move_to(top);
+            path.arc_to(radii, px(0.), false, true, bottom);
+            path.arc_to(radii, px(0.), false, true, top);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, colour.opacity(opacity));
+            }
+            if moves
+                && !bounds.is_empty()
+                && let Some(delay_ms) = ring_next_ms(elapsed, index, count)
+            {
+                schedule_ring_frame(delay_ms, window, cx);
+            }
+        },
+    )
+    .flex_none()
+    .size(px(12.))
+    .into_any_element()
 }
 
 pub fn dot(colour: Rgba) -> Div {
@@ -199,7 +400,19 @@ pub fn live_mark(
     look: &Look,
     cx: &App,
 ) -> AnyElement {
-    let mark = mark(state, is_working, look, cx);
+    live_mark_in_group(state, is_working, id, None, news, look, cx)
+}
+
+pub fn live_mark_in_group(
+    state: State,
+    is_working: bool,
+    id: impl Into<SharedString>,
+    wave: Option<(ElementId, RingGroup)>,
+    news: &News,
+    look: &Look,
+    cx: &App,
+) -> AnyElement {
+    let mark = mark_in_group(state, is_working, wave, look, cx);
     match news.of(id, state, motion::SLOW, cx) {
         Some(news) if state == State::NeedsYou => motion::ripple(mark, look.needs_you, news, cx),
         _ => mark,

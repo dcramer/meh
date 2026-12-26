@@ -577,7 +577,7 @@ fn a_search_finds_every_page_by_either_name() {
     index.views = Some(places);
     let found = |typed: &str| {
         let looking = meh_client::search::Looking::default();
-        let groups = crate::view::found(&index, typed, &looking, 0);
+        let groups = crate::view::found(&index, typed, &looking, 0, true);
         let groups = groups.as_array().expect("groups").clone().into_iter();
         let all = groups.flat_map(|group| group["found"].as_array().expect("rows").clone());
         let pages = all.filter(|it| it["place"].get("page").is_some());

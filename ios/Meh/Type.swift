@@ -14,15 +14,16 @@ enum Size {
     static let greeting: CGFloat = 32
     static let row: CGFloat = 44
     static let thread: CGFloat = 44
-    static let subthread: CGFloat = 31
-    static let belowFamily: CGFloat = 4
-    static let project: CGFloat = 30
+    static let pinnedThread: CGFloat = 61
+    static let subthread: CGFloat = 36
+    static let belowFamily: CGFloat = 8
+    static let project: CGFloat = 40
     static let betweenThreads: CGFloat = 1
     static let aboveProject: CGFloat = 14
-    static let abovePins: CGFloat = 16
     static let bar: CGFloat = 52
     static let icon: CGFloat = 16
     static let iconAlone: CGFloat = 20
+    static let markColumn: CGFloat = 18
 }
 
 struct TextScale: Equatable, Sendable {
