@@ -4,66 +4,68 @@ description: Add a skill once, and every agent on every device can load it on de
 plate: reading
 ---
 
-A [skill](https://agentskills.io) is a folder with instructions in `SKILL.md` (and optional reference files or scripts) that teaches
-an agent a repeatable workflow, such as how your team reviews or ships code.
+A [skill](https://agentskills.io) is a folder with instructions in `SKILL.md`, plus optional reference files or scripts, that
+teaches an agent a repeatable workflow, such as how your team reviews or ships code.
 
 ## Where skills come from
 
 ### Your project
 
-Put shared project skills in `.agents/skills`. Every agent reads that folder, including Claude Code (alongside `.claude/skills`
-for Claude and `.codex/skills` for Codex). No approval is needed, and changes apply to new threads right away. Uncommitted skills
-in your local checkout are also offered to new threads on that device as `uncommitted:<name>`.
+Put shared project skills in `.agents/skills`. Every agent reads that folder, alongside `.claude/skills` for Claude Code and
+`.codex/skills` for Codex. Project skills need no approval and apply to new threads right away. Uncommitted skills in a local
+checkout are also offered to new threads on that device as `uncommitted:<name>`.
 
-meh ignores personal skill folders such as `~/.claude/skills` because your other workers don't have them. Accounts
-[configured outside meh](/docs/profiles/#kinds-of-account), such as Bedrock, are the exception and keep using their normal home
-directories.
+meh ignores personal skill folders such as `~/.claude/skills` because your other workers don't have them. That applies to
+accounts [set up outside meh](/docs/profiles/#kinds-of-account) too, except for Claude Code when local settings rely on
+`customHeadersHelper` or `forceLoginGatewayUrl`.
 
 ### A GitHub repository
 
-Add a repository in **Settings > Skills**. Public repositories need no GitHub sign-in to add them or get new versions. Private
-repositories require a [GitHub sign-in](/docs/pull-requests/#signing-in).
+Add a repository once on the gateway, optionally in a [group](/docs/groups/). Public repositories need no GitHub sign-in to add
+or update; private repositories require a [GitHub sign-in](/docs/pull-requests/#signing-in).
+
+meh imports only the skill folders from a repository. If a skill runs a CLI command (such as `sentry-cli`), install and sign in
+to that command on each worker that runs it. If it depends on an MCP server, add that server separately as a
+[connector](/docs/mcp/).
 
 ### A connector
 
-Add a [connector](/docs/mcp/), then manage its skills in **Settings > Skills**. A connector skill whose files can change at any
-time can't be turned on.
+A [connector](/docs/mcp/) or extension can expose skills alongside its tools, for the same chats, projects, or groups as its
+**Used in** setting. A connector skill whose files aren't pinned to fixed hashes and can change at any time can't be turned on.
 
-### Turning skills on and approving updates
+## Turning skills on and approving updates
 
-Repositories and connectors work the same way. Every skill is off until you turn it on in **Settings > Skills**. When a skill's
-author publishes a new version, it waits for **Review** in **Settings > Skills**. The approved version stays on until you click
-**Approve**.
+Skills from repositories and connectors start off until you turn them on. When a skill's author publishes a new version, it
+waits for **Review**, and the previously approved version stays on until you click **Approve**.
 
 :::caution[A skill's scripts run without asking]
 Read a skill before turning it on, and be cautious with untrusted repositories, since project skills in `.agents/skills` need no
-approval. Outside a [sandbox](/docs/sandbox/), a skill's scripts run without asking and have your full permissions on that worker.
+approval. Outside a [sandbox](/docs/sandbox/), a skill's scripts run without asking and have your full permissions on that
+worker.
 :::
 
-Each repository's and connector's page in **Settings > Skills** has the switch **Approve new versions automatically**, marked
-**Unsafe**. It's off by default for every source, including a repository you can push to. With it on, new versions of skills you've
-turned on go live without anyone reading them, so new instructions and scripts reach agents that run with your permissions.
+Each repository and connector has two opt-in shortcuts in the desktop app; phones can review and toggle individual skills, but
+don't have these switches. **Approve new versions automatically** is marked **Unsafe** and starts off for every source,
+including repositories you can push to. With it on, new versions of enabled skills go live without anyone reading them, and it
+resets to off if the source's address or command changes.
 
-The menu above a source's list of skills has **All**, which turns on its skills and covers skills added later. With **All** alone,
-a skill added later still waits for a review; together with **Approve new versions automatically**, it goes live by itself. Turning
-one skill off ends **All** and leaves the other skills on.
-
-A phone can review a skill and turn it on or off. Only the desktop app has **All** and **Approve new versions automatically**.
+**All** turns on every current skill from that source and covers skills added later. With **All** alone, newly added skills
+still wait for review; together with automatic approval, they go live by themselves. Turning one skill off ends **All** and
+leaves the other skills on.
 
 ## Asking for a skill by name
 
-At the start of a thread, the agent sees every enabled skill's name and description and decides when to load one. To invoke a skill
-explicitly, type `$` or `/` in your message and pick it, such as `$ship` (or `/ship`) from your project,
-`$uncommitted:ship` for an uncommitted local skill, `$acme-skills:ship` from `acme/skills`, or `$sentry:debug` (or `/sentry:debug`)
-from Sentry.
+At the start of a thread, the agent sees every enabled skill's name and description and decides when to load one. To ask for one
+directly, type `$` or `/` in your message: `$ship` (or `/ship`) from your project, `$uncommitted:ship` for an uncommitted local
+skill, `$acme-skills:ship` from `acme/skills`, or `$sentry:debug` from Sentry.
 
 ## How an agent loads a skill
 
-Your gateway caches a copy of every enabled repository and connector skill, so workers can load it even if GitHub or the
-connector is temporarily down.
+Your gateway caches an approved copy of every enabled repository and connector skill, so workers can load it even if GitHub or
+the connector is temporarily down.
 
-Project skills already live inside the thread's worktree, so the agent reads them directly. For each enabled repository or connector
-skill, the agent starts with a small stand-in `SKILL.md` telling it what the skill does and how to fetch the full files:
+Project skills already live inside the thread's worktree, so the agent reads them directly. For each enabled repository or
+connector skill, the worker writes a small stand-in `SKILL.md` telling the agent what the skill does and how to fetch its files:
 
 ```md wrap title="SKILL.md"
 ---
@@ -88,7 +90,7 @@ skill_load  sentry:debug
 meh writes the skill's files to the thread's device **read-only** and replies with `SKILL.md` plus their directory path:
 
 ```text wrap
-From the connector Sentry. All its files are in ~/.meh/files/…/debug.
+From the connector Sentry. All its files are in ~/.meh/files/…/debug-….
 They're read-only, so copy one before you change it.
 
 Beside SKILL.md:
@@ -105,27 +107,20 @@ description: Find what causes an error in Sentry. Use when someone asks why some
 …
 ```
 
-If you enable a skill after a thread has already started, the agent can discover it with `skill_list`. If an agent calls
-`skill_load` on a disabled skill, meh notifies you so you can enable it (and tell the agent to retry) or dismiss the request (and
-not be asked again).
+If you enable a skill after a thread starts, the agent can discover it with `skill_list`. If an agent calls `skill_load` on a
+disabled skill, meh notifies you so you can enable it and tell the agent to retry, or dismiss the request and not be asked
+again.
 
 ## When a skill changes or is turned off
 
-The gateway checks repositories every hour, or every 5 minutes while an app is open and GitHub is signed in. Click **Check for
-updates** in **Settings > Skills** to check right away. New versions follow the
-[approval rules above](#turning-skills-on-and-approving-updates). The general **Update automatically** setting under **Settings >
-Devices** doesn't apply to skills.
+The gateway checks repositories every hour, or every 5 minutes while an app is open and GitHub is signed in. New versions follow
+the [approval rules above](#turning-skills-on-and-approving-updates). The general **Update automatically** setting on devices
+doesn't apply to skills.
 
-If a skill's author deletes it, your approved version stays on until you turn it off, and **Settings > Skills** says the author
-removed it.
+If a skill's author deletes it, your approved version stays on until you turn it off.
 
-Agents can no longer load a skill if you turn it off, remove its source, or sign out of what it needs: a
-[connector](/docs/mcp/#signing-out-or-removing) that requires sign-in, or GitHub for a private repository. Signing back in with the
-same account brings the skill back. Any thread that already loaded a skill keeps its copy on disk.
-
-## What a skill may still need
-
-- **CLI commands:** if a skill runs an external command (such as `sentry-cli`), install and authenticate that command on each
-  worker that runs it.
-- **MCP servers:** meh imports only the skills from a GitHub repository. If a skill depends on an MCP server, add that server
-  separately under [Connectors](/docs/mcp/).
+Agents can no longer load a skill once you turn it off, remove its source, or sign out of what it needs: a
+[connector](/docs/mcp/#signing-out-or-removing) that requires sign-in, or GitHub for a private repository. Signing back in with
+the same account brings the skill back. Turning off or removing a skill doesn't affect threads that already loaded it: they've
+already read the instructions and keep their read-only copy. If you turned a skill off because you don't trust it, stop those
+threads too.

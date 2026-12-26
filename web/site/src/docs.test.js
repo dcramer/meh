@@ -107,6 +107,20 @@ test("each plate is used once, and every header plate has a crop", () => {
   assert.deepEqual(Object.keys(headers).toSorted(), pages.map((name) => read(`content/docs/docs/${name}`).match(/^plate:\s*(\w+)$/m)?.[1]).filter(Boolean).toSorted());
 });
 
+const LOOKED_UP_IN = ["api.mdx", "extensions/building.mdx"];
+
+test("only pages that people look things up in have tables", () => {
+  const withTables = pages.filter((name) => /^\s*\|[\s:|-]*-{3}[\s:|-]*\|\s*$/m.test(read(`content/docs/docs/${name}`).replace(/^```[\s\S]*?^```/gm, "")));
+  assert.deepEqual(withTables.filter((name) => !LOOKED_UP_IN.includes(name)), [], "Say it in sentences: see the docs skill");
+});
+
+test("every page is in the sidebar once", () => {
+  const sidebar = read("../astro.config.mjs").split("const sidebar = [")[1].split("\n];")[0];
+  const named = [...sidebar.matchAll(/"([a-z][a-z-]*)"/g)].map(([, name]) => name);
+  const files = pages.map((name) => name.replace(/(^|\/)index\.mdx$/, "").replace(/\.mdx$/, "").split("/").at(-1)).filter(Boolean);
+  assert.deepEqual(files.filter((name) => named.filter((one) => one === name).length !== 1), []);
+});
+
 test("the splash pages link to the pages the App Store asks for", () => {
   const footer = read("Splash.astro").match(/<footer>.*<\/footer>/)[0];
   const linked = [...footer.matchAll(/href="\/([a-z]+)\/"/g)].map(([, name]) => name);
@@ -116,6 +130,7 @@ test("the splash pages link to the pages the App Store asks for", () => {
 });
 
 const once = {
+  setup: "bring-a-device-back remove-meh",
   plugins: "",
   localhost: "",
   browser: "how-it-works one-for-each-thread what-to-look-out-for",

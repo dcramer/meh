@@ -1,67 +1,72 @@
 ---
 title: Desktop app
-description: A full client. It shows your threads, and manages everything.
+description: A full client that shows your threads and manages your gateway, devices, and settings.
 plate: window
 ---
 
 import Shot from "../../../drawings/Shot.astro";
 
-The desktop app is a [client](/docs/): it shows what the gateway reports and sends what you ask for. You can install it on as
-many computers as you like and they all stay in sync. Unlike the [mobile app](/docs/mobile/), which only manages profiles and
-connector sign-ins alongside threads, the desktop app manages everything: devices, keys, connectors, settings, terminals, and pull
-request panels.
+The desktop app is a full [client](/docs/) for your gateway. You can install it on as many computers as you like, and they all
+stay in sync. While the [mobile app](/docs/mobile/) is mainly for reading and answering threads, the desktop app manages
+everything: devices, keys, connectors, extensions, settings, terminals, and pull requests.
 
 <Shot
   name="story/app"
   alt="The meh desktop app showing projects and threads in the sidebar, a conversation in the middle, and work details in the panel."
 />
 
-The app never runs threads itself ([mehd](/docs/mehd/) does, even when both live on the same machine), so closing or quitting the
-app stops no agent work. Quitting the app completely stops desktop notifications until you reopen it; by default, closing the
-window leaves meh in the system tray or Dock so notifications keep arriving (on Linux without a tray, closing the last window
-quits the app).
+The app never runs threads or talks directly to a worker. [mehd](/docs/mehd/) runs threads, even when both live on the same
+computer, so closing or quitting the app stops no agent work. By default, closing the window leaves meh in the system tray or
+Dock so alerts keep arriving; on Linux without a tray, closing the last window quits the app.
 
 ## The panel
 
-Beside each thread, the panel opens on **Overview** and holds the thread's work:
+Each piece beside a thread comes from a different place. **Overview** is built in, while **Changes** and **Files** are
+[extensions](/docs/extensions/) on by default that read the thread's [worktree](/docs/worktrees/) through the gateway.
 
-- **Changes** and **Files** ([extensions](/docs/extensions/), enabled by default) show what the thread modified and let you browse
-  its worktree.
-- **Pull request** and **Terminal** are built in. A terminal is shared across clients at one shared size.
-- **Web pages** let you view sites or a thread's dev server. External websites load directly, pull requests and extension panels
-  come through the gateway, and worker web pages travel as single HTTP requests and replies, so pages that rely on WebSockets
-  (such as live reload) don't fully work yet (see **Localhost links** on the [roadmap](/docs/roadmap/)).
+**Pull request** and **Terminal** are built in. A terminal is shared across every desktop app viewing that thread, at one shared
+size, so two open windows don't fight over the window size or separate shells.
+
+**Web pages** take two different paths. External sites load directly from your computer, while pull requests and extension
+panels come through the gateway. A worker's own web pages, such as a dev server, are proxied through the gateway as single HTTP
+requests and replies, so pages that rely on WebSockets like live reload don't fully work yet. See **Localhost links** on the
+[roadmap](/docs/roadmap/).
 
 ## The bell
 
-The gateway tracks everything that happened in your threads: questions, failures, finished turns, and merged or closed pull
-requests. The bell shows one shared list across all your clients. Opening a thread marks its bell entry read (unless it still
-needs your answer). A read entry stays in the **Inbox** until there's a newer one about the same thread, for up to 30 days or
-5,000 entries.
+Your gateway owns one shared history of what happened across all your threads: questions, failures, finished turns, and merged
+or closed pull requests. Reading an item on one client clears it everywhere.
+
+Opening a thread marks its bell entry read, except when the thread still needs your answer. A read entry stays in the **Inbox**
+until a newer event arrives for that thread, for up to 30 days or 5,000 entries.
 
 ## Notifications
 
-- **Questions and failures** notify you immediately. Questions can't be muted.
-- **Finished threads** notify you only after 5 minutes without any meh app in use, and several finishing within 30 seconds group
-  into one alert. You can mute finished-thread alerts per app.
-- **Merged or closed pull requests** never ring. **Subthreads** only ring when they ask you a question.
+The gateway routes each alert to at most one app: whichever app you used last, or a reachable phone once you've been away from
+desktop for 5 minutes. That avoids ten open devices chiming at once.
 
-Only one app rings: whichever app you used last, or a reachable phone once you've been away from desktop for 5 minutes.
+**Questions and failures** ring right away. Questions can't be muted, because an agent stays blocked until you answer. A pull
+request that needs you rings like a failure, for example when its [checks fail or a reviewer asks for
+changes](/docs/pull-requests/#what-wakes-the-agent).
+
+**Finished threads** wait until no meh app has been used for 5 minutes before ringing. Several threads finishing within 30
+seconds group into one alert, and you can mute finished-thread alerts per app.
+
+**Merged or closed pull requests** never ring. [Subthreads](/docs/subthreads/) only ring when they ask you a question.
 
 ## Without your gateway
 
-The desktop app caches threads you've read plus up to 200 active or recent ones (their 5 newest turns), up to 200 MB by default
-(**Settings > Advanced > App cache limit**). You can open the app immediately and read cached threads while the gateway is
-offline.
-
-Drafts, [unsent messages](/docs/conversation/#if-a-device-is-offline), and [settings changes](/docs/gateway/#shared-settings) are all
-saved on disk, survive quitting the app, and sync automatically once the gateway reconnects.
+The app isn't much use while the [gateway is off](/docs/gateway/#the-gateway-is-off), because all it has of its own is a cache.
+That holds every thread you've opened plus up to 200 active or recent ones, up to 30 turns each, capped at 200 MB by default
+(**App cache limit**). Drafts, [unsent messages](/docs/conversation/#if-a-device-is-offline), and [settings
+changes](/docs/gateway/#shared-settings) are written to disk, survive quitting the app, and sync when the gateway returns.
 
 ### If you lose the laptop
 
-Threads running on your other [workers](/docs/worker/) are safe. Any unsent drafts or messages, along with any threads that ran on
-the laptop itself, are lost.
+Threads running on other [workers](/docs/worker/) are unaffected, because their state stays on those computers. Any unsent
+drafts or messages on the laptop, and any threads that ran on the laptop itself, are lost.
 
-[Remove the laptop](/docs/pairing/#removing-a-device) right away: its key has full access to your gateway. The app erases its
-cached copies the next time it reaches the gateway, but someone who keeps the laptop offline could still read them, so keep full
-disk encryption turned on.
+[Remove the laptop](/docs/pairing/#removing-a-device) right away. A desktop app's device key has full gateway access, including
+managing devices and connectors. Removing it revokes access immediately and tells the app to wipe its cached copies the next
+time it reaches the gateway. Someone who keeps the laptop offline can still read the local cache on disk, so rely on full disk
+encryption.

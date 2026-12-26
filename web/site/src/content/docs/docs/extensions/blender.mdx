@@ -1,29 +1,28 @@
 ---
 title: Blender
-description: A headless Blender that agents drive with Python while you orbit the model and click parts to point at them.
+description: A headless Blender that agents drive with Python while you orbit the model and point at parts.
 plate: wheel
 ---
 
-The **Blender** extension lets an agent open `.blend` files, build and modify 3D models with Python, inspect renders, search
-Blender's docs, and iterate on its own. You inspect rendered pictures of the model in a panel beside the conversation: orbit to
-check angles (which changes only your view), or turn on **Annotate** and click a part to point at it so *"make this longer"* is
-enough. An agent can also show the model in the conversation, where you can orbit it and save the `.blend` file, even after Blender
-has closed.
+The **Blender** extension lets an agent open `.blend` files, model in Python, inspect renders, search Blender's docs, and iterate
+on its own. Beside the conversation, you inspect still renders of the model: orbiting moves only your view without altering the
+scene, and **Annotate** lets you click a part to point at it so *"make this longer"* is enough. An agent can also post an inline
+model card in the conversation, where you can orbit it and save the `.blend` file even after Blender has closed.
 
-## Requirements and how it works
+## What it needs
 
-Workers running the extension need **Blender 5.2 or newer**, [`uv`](https://docs.astral.sh/uv/), and `git` (used on first launch to
-fetch Blender's [MCP server](https://projects.blender.org/lab/blender_mcp) at a pinned commit). On Linux, Blender requires at least
-**2 GB of free memory** and renders much faster with a GPU.
+A worker needs Blender 5.2 or newer, [`uv`](https://docs.astral.sh/uv/), and `git`, which meh uses on first launch to fetch
+Blender's [MCP server](https://projects.blender.org/lab/blender_mcp) at a pinned commit. On Linux, Blender won't start with less
+than 2 GB of free memory, and a GPU makes rendering much faster.
 
 [meh's Blender helper](https://github.com/dcramer/meh/tree/main/extensions/blender) launches headless Blender inside the thread's
-worktree alongside Blender's MCP server, saving `.blend` files in the worktree and sending still renders (not video) to any desktop
-or mobile panel.
+[worktree](/docs/worktrees/) alongside the MCP server, keeping `.blend` files in the worktree and sending still renders rather
+than video to desktop and mobile panels.
 
-## One Blender per thread
+## One for each thread
 
-Each thread gets its own headless Blender process, never the Blender window you have open. When unused for **10 minutes**, it
-closes automatically only if all changes are saved and nobody is watching, reopening the `.blend` file next time it's needed.
+Each thread gets its own headless Blender process, never a Blender window you have open. After 10 minutes unused, it closes
+automatically only if all changes are saved and nobody is watching, reopening the `.blend` file next time it's needed.
 
 :::caution[Nothing saves automatically]
 Unsaved changes inside headless Blender are lost if the extension stops or if an agent closes the session with `drop`. Remind the
@@ -32,8 +31,9 @@ agent to save its `.blend` file before ending a task.
 
 ## Security
 
-- **Python permissions and sandboxes:** Python code executed in Blender has the same access as the Blender process. In a
-  [sandboxed thread](/docs/sandbox/) on Linux, Blender runs inside the sandbox; on macOS, Blender refuses to start inside a
-  sandbox rather than falling back unsandboxed.
-- **Local port:** Blender's add-on listens on a local `127.0.0.1` port without a password set by meh, so another local process on
-  that machine could send Python commands to it.
+**Python and sandboxes.** Python code executed in Blender has the same access as the Blender process. In a
+[sandboxed thread](/docs/sandbox/) on Linux, Blender runs inside the sandbox. On macOS, Blender refuses to start inside a sandbox
+rather than falling back unsandboxed.
+
+**Local control port.** Blender's add-on listens on a local `127.0.0.1` port without a password set by meh, so another local
+process on that machine can send Python commands to it.

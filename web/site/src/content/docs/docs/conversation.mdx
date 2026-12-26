@@ -1,70 +1,70 @@
 ---
 title: Conversation
-description: You read what the agent tells you, asks you and made for you. The work is one click away.
+description: How messages reach a running agent, what waits offline, and how untrusted pages are fenced off.
 plate: scroll
 ---
 
 import Shot from "../../../drawings/Shot.astro";
 
-A conversation shows what the agent tells you, asks you, or builds for you. Edits, commands and file searches stay tucked into
-compact rows you can expand when you want the details.
+A conversation puts what the agent says and asks first, while folding edits, commands, and file searches into expandable rows.
+Every message is written to the [worker's](/docs/worker/) log before clients show it as sent, and a thread runs one turn at a
+time so two clients can't start competing turns.
 
 ## While it works
 
 <Shot name="working" alt="A running thread showing compact step rows, a Stop button, and a message box ready for your next message." />
 
-You don't have to wait for a turn to finish before writing:
+Because a thread runs one turn at a time, anything you send while the agent is busy queues on the worker for after its current
+step. You can edit, reorder, or remove queued messages before the agent receives them.
 
-- **Queue a follow-up:** press Enter to line up a message for after the agent's current step. You can edit, reorder or remove
-  queued messages before they're delivered.
-- **Send now:** interrupts the agent and delivers your message immediately.
-- **Stop (or press Esc twice):** stops the current turn. If you have queued messages waiting, **Stop** hands those to the agent
-  instead of leaving the thread idle.
-- **Background processes:** if the agent left something running (like a dev server), the panel lists it so you can stop it
-  individually.
+**Send now** interrupts the agent and delivers your queued message right away, moving a running command to the background when
+the agent supports that. **Stop**, or pressing Esc twice, cuts off the current turn instead. If you have queued messages
+waiting, **Stop** cuts off what's running and hands those messages to the agent rather than leaving the thread idle.
 
-Type `@` to attach a file from the worktree, or `$` to [ask for a skill by name](/docs/skills/#asking-for-a-skill-by-name). Before
-sending a message or answering a question, meh checks for patterns that look like passwords or API keys and warns you before they
-enter the log.
+If the agent left a background process running, such as a dev server, it stays listed at the bottom of the conversation where
+you can stop it on its own. Type `$` or `/` to [ask for a skill by name](/docs/skills/#asking-for-a-skill-by-name).
 
 ## If a device is offline
 
-You can write and send messages even while your gateway or the thread's worker is offline. The app saves them on disk and sends
-them automatically once the connection returns, unless:
+You can still write when your [gateway](/docs/gateway/#when-a-side-is-gone) or the thread's worker is offline. The app writes
+your message to disk, keeps it across restarts, and sends it once the connection returns, however long that takes. If only the
+worker is offline, the gateway takes the message and holds it, so you can close the app.
 
-1. The thread was archived or deleted while you were away.
-2. Someone else wrote to the same thread from another device in the meantime.
-3. More than a week passed before the device reconnected.
-
-In any of those cases, your message stays in the app for you to review or send again instead of firing out of context.
+When the app reconnects, the worker checks the thread's state before delivering so a stale message doesn't fire out of context.
+If the thread was **deleted** while you were away, the app drops the unsent message and tells you. If the thread was
+**archived**, someone wrote a newer message from **another device**, or the agent asked a **question** that is still open, the
+worker holds back and the message stays in your thread to review or send again.
 
 ## When it starts subthreads
 
-If an agent [delegates work to subthreads](/docs/agent-tools/#handing-work-on), a card appears in the conversation showing their
-progress (putting any subthread that needs you first). Click one to inspect it, or stay in the parent thread until it reports
-back.
+When an agent hands work to [subthreads](/docs/subthreads/), a list at the bottom of the conversation tracks their progress and
+puts any subthread that needs you first, so you can stay in the parent thread unless one needs input.
 
 ## When it asks you something
 
-<Shot name="question" alt="An agent's question below its message, with choices to click and an Other option for typing your own answer." />
+<Shot name="question" alt="An agent's question below its message, with numbered choices to click." />
 
-Questions appear at the bottom of the agent's turn with clickable options and an **Other** field for your own answer.
+When an agent asks a question, you can pick a choice or write your own answer in the message box. Before an answer is sent, meh
+checks it for patterns that look like passwords or API keys and warns you before they enter the log. That check only runs on
+answers to questions, not on ordinary messages.
 
 <Shot name="finished" alt="A finished thread showing the agent's summary and a pull request card underneath." />
 
 ## None of it is trusted
 
-Anything an agent or connector renders inside a conversation runs inside a sandboxed frame, isolated from your local files and
-from meh itself. The exact rules depend on where the frame came from:
+Anything an agent or connector renders inside a conversation runs in a sandboxed iframe with a strict Content Security Policy
+and a network fence in the app, cut off from your local files and from meh itself. What the frame can reach depends on where it
+came from.
 
 ### A page the agent wrote
 
-An HTML diagram, chart or mockup written by an agent can't make network requests, load external scripts or images, or contact any
-site.
+An HTML diagram, chart, or mockup written by an agent gets no network access at all. It can't make requests, load external
+scripts or images, or contact any site.
 
 ### An app from a connector
 
-An interactive app provided by an [MCP connector](/docs/mcp/) can only load resources from the specific hosts that connector
-declared. It can call its own connector's tools without asking and attach context to your next message, so you don't have to copy
-your selection back into the chat. It must ask for your confirmation before sending a message as you or opening an external link,
-and connector apps don't run inside archived threads.
+An interactive page from an [MCP connector](/docs/mcp/) can only load resources from the HTTPS or WebSocket hosts that connector
+declared, and never local addresses. Its calls go back through the worker to that connector's own server and nowhere else. It
+can call its own tools and attach context to your next message without asking, so you don't have to copy a selection into the
+chat, but it must ask you before sending a message as you or opening an external link. In an archived thread, the worker blocks
+those calls until you restore the thread.

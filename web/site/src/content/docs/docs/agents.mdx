@@ -1,80 +1,98 @@
 ---
 title: Agents
-description: meh runs Claude Code, Codex, Antigravity, and Pi as their makers publish them. Here is how they run and what meh changes.
+description: meh runs Claude Code, Codex, Antigravity, and Pi as their makers publish them. Here is how they differ and what meh changes.
 plate: three
 ---
 
-meh runs real coding agents as their makers publish them: **Claude Code**, **Codex**, **Antigravity**, and **Pi** (experimental),
-plus any other agent added through **Settings > Extensions**. Each thread gets its own agent process (Claude Code threads share
-one lightweight helper process), talking through a thin adapter: the Agent SDK for Claude Code, `codex app-server` for Codex,
-`agy acp` for Antigravity, and `pi --mode rpc` for Pi. Past the adapter, the rest of meh treats every agent the same.
+meh runs coding agents as their makers publish them: **Claude Code**, **Codex**, **Antigravity**, and **Pi** (experimental),
+plus any other agent shipped as an [extension](/docs/extensions/). Each thread gets its own agent process behind a thin adapter:
+the Agent SDK through one shared helper process for Claude Code, `codex app-server` for Codex, `agy acp` for Antigravity, and
+`pi --mode rpc` for Pi. Past the adapter, the rest of meh treats every agent the same.
 
-meh installs each agent and [keeps it up to date](/docs/updates/#agents) automatically on every worker.
-
-## Two records of one conversation
-
-Every thread has two records: the agent's own session file (which stores its memory and prompt cache) and meh's
-[thread log](/docs/threads/) (which powers the UI across devices). Because meh tracks which session belongs to which thread, an
-agent picks up right where it left off after a restart or a week away.
-
-If an agent's session goes missing (for example, because you also use Claude Code outside meh in the same folder, where it deletes
-sessions after 30 days by default), the next message starts a fresh session seeded from meh's log with up to 40,000 characters of
-what was said and 8,000 characters of what was done. What the agent previously read or printed from commands is not
-replayed, and the thread notes: *"&lt;agent&gt;'s own record of this thread is gone, so it started over from meh's."*
+Workers install each agent and [keep it up to date](/docs/updates/#agents) automatically.
 
 ## How they differ
 
-| | Claude Code | Codex | Antigravity | Pi *(experimental)* |
-| --- | --- | --- | --- | --- |
-| **Message sent mid-turn** | Taken after running tool calls finish | Taken after running tool calls finish | Stops what it's doing and takes it at once | Taken after running tool calls finish |
-| **Sign-in shared across devices** | API key or provider key | ChatGPT, API key, or provider key | Gemini API key or provider key | Provider key (ships with Radius) |
-| **Per-device sign-in** | Claude subscription, or [setup outside meh](/docs/profiles/#kinds-of-account) | [Setup outside meh](/docs/profiles/#kinds-of-account) | Google account, or Agent Platform | — |
-| **Usage limits** | Shown | Shown for API/device setups; ChatGPT shows *"ChatGPT doesn't tell meh what's left"* with **See in ChatGPT** | Checked via `agy usage` after turns (Google accounts) | Shown by provider |
+Messages you send mid-turn wait until running tool calls finish for every agent except Antigravity, which stops what it's doing
+and reads them right away.
+
+### Claude Code
+
+An Anthropic API key or a shared provider key carries across devices, while a Claude subscription or a
+[setup outside meh](/docs/profiles/#kinds-of-account) lives on each worker. Claude Code reports its own
+[usage limits](/docs/new-thread/#whats-left-of-a-limit).
+
+### Codex
+
+A ChatGPT plan, an OpenAI API key, or a shared provider key carries across devices, while a [setup outside
+meh](/docs/profiles/#kinds-of-account) lives on each worker and reports its own [usage
+limits](/docs/new-thread/#whats-left-of-a-limit). For a ChatGPT plan signed in through meh, you check usage in ChatGPT instead.
+
+### Antigravity
+
+A Gemini API key carries across devices, while a Google account or Google Cloud setup lives on each worker; Antigravity doesn't
+use shared provider keys. Google accounts check [usage limits](/docs/new-thread/#whats-left-of-a-limit) with `agy usage` after
+turns.
+
+### Pi
+
+Pi is experimental. It accepts only shared provider keys, and ships with Radius using your own key. Any
+[usage or credit](/docs/new-thread/#whats-left-of-a-limit) comes from the provider: OpenCode Go reports limits, OpenRouter and
+Vercel AI Gateway report credit, and Radius reports neither.
+
+## Two records of one conversation
+
+Every thread keeps two records on its worker: the agent's own session file, which holds its full context and prompt cache, and
+meh's [thread log](/docs/threads/), which drives the UI across devices. Because meh maps each thread to its session, an agent
+picks up where it left off after a restart or weeks away.
+
+Inside meh's own account folder, Claude Code's session cleanup window is set to 100 years so old sessions aren't pruned. If a
+session still goes missing, such as when you also use Claude Code outside meh in the same folder where it clears sessions after
+30 days by default, the next message starts a fresh session seeded from meh's log. meh replays up to 40,000 characters of what
+was said and 8,000 characters of what was done. File contents and command output aren't replayed, and the thread notes:
+*"&lt;agent&gt;'s own record of this thread is gone, so it started over from meh's."*
 
 ## What meh changes
 
-- **Permissions:** agents never pause to ask for permission, even outside a [sandbox](/docs/sandbox/). Only deny rules from
-  Claude Code's own settings still apply.
-- **Questions:** when an agent needs your input, its question appears once its turn ends below what it wrote (using meh's
-  [`user_ask`](/docs/agent-tools/) tool or Codex's own question tool).
-- **Worktrees:** meh creates and manages each thread's worktree. Claude Code doesn't switch to its own worktrees or enter plan
-  mode (meh manages worktrees for every agent).
-- **Tools and connectors:** agents receive [meh's tools](/docs/agent-tools/) and your [connectors](/docs/mcp/), not MCP servers
-  from their own local settings.
-- **Skills:** agents receive the [skills you enabled](/docs/skills/) in meh plus your repository's skills, not personal skills
-  from your home directory.
-- **Billing:** only the [profile](/docs/profiles/) you chose pays for the thread. API keys in your shell or repository settings
-  are ignored.
+**No permission prompts.** Agents never pause to ask before editing a file or running a command, even outside a
+[sandbox](/docs/sandbox/). Only deny rules in Claude Code's own settings still apply.
 
-Repository files such as `CLAUDE.md` and `AGENTS.md` still apply. Personal customizations on one machine (personal skills, plugins,
-hooks, and shell aliases or variables) are excluded so threads behave the same on every worker (the exceptions are Claude Code's
-deny rules and, in your own folder, `cleanupPeriodDays`). Put anything you want kept into meh or into the repository.
+**Questions wait for the end of the turn.** When an agent needs your input, its question appears below what it wrote once the
+turn ends, using meh's [`user_ask`](/docs/agent-tools/#user_ask) tool or Codex's own question tool.
 
-To keep personal settings and sign-ins separate, meh runs agents in its own folder (`~/.meh/accounts`). Only accounts
-[configured outside meh](/docs/profiles/#kinds-of-account) (such as Claude Code on Amazon Bedrock or Codex on a company
-provider) run in their usual home folders rather than `~/.meh/accounts` (and Codex configured outside meh also keeps its own local
-settings).
+**Worktrees belong to meh.** meh creates and cleans up every thread's [habitat](/docs/habitats/), so Claude Code's built-in
+worktrees and plan mode are turned off.
+
+**Shared tools, connectors, and skills.** Agents receive [meh's tools](/docs/agent-tools/), your [connectors](/docs/mcp/), the
+[skills you enabled](/docs/skills/), and repository skills. Personal MCP servers, personal skills, hooks, plugins, and shell
+variables on one machine are left out so threads behave the same on every worker. Repository instructions such as `CLAUDE.md`,
+`AGENTS.md`, and `GEMINI.md` still apply.
+
+**One account pays.** Only the thread's [profile](/docs/profiles/) is billed. API keys in your shell or repository settings are
+ignored.
+
+To keep personal settings and sign-ins separate, meh runs agents in its own folder under `~/.meh/accounts`. Accounts [set up
+outside meh](/docs/profiles/#kinds-of-account), such as Claude Code on Amazon Bedrock or Codex on a company provider, run in
+their usual home folders so their provider and authentication settings still apply. Personal MCP servers, hooks, plugins, and
+personal skills stay excluded there too, while Claude Code keeps its own `cleanupPeriodDays` in your home folder.
 
 ## What meh leaves alone
 
-- **The agent binary:** meh runs the exact program published by its maker without modifying it.
-- **System prompt and built-in tools:** meh delivers its tools over MCP like any standard server, so the agent's prompt cache
-  keeps working.
-- **Sign-ins:** you sign in on the maker's own page. meh never reads Claude or Google subscription credentials and never switches
-  accounts automatically to bypass a usage limit.
+meh runs each agent's binary as published and never rewrites its system prompt or built-in tools. Everything meh adds arrives as
+an MCP server, so the agent's prompt cache and maker-tuned behavior keep working. The trade-off is that meh can offer an agent a
+tool, not make it use one.
 
-This stays within the makers' terms: [Google's terms](https://antigravity.google/terms) allow running Antigravity from another app
-this way, and [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) allow signing in to an unmodified Claude
-Code with your own subscription.
+You sign in on the maker's own page. meh never reads Claude or Google subscription credentials, and it never switches accounts
+automatically to get around a usage limit. That stays within [Google's terms](https://antigravity.google/terms) for running
+Antigravity from another app and [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) for running an
+unmodified Claude Code with your own subscription.
 
 ## Where your Claude account goes
 
-When you use a Claude subscription or an Anthropic API key, meh sends traffic only to Anthropic's own address. Repository settings
-can't redirect it: meh strips `ANTHROPIC_BASE_URL`, proxy overrides, extra headers, and disabled certificate checks from project
-config (while keeping your own system proxy working).
+With a Claude subscription or an Anthropic API key, meh sends traffic only to Anthropic's own address. Project configuration
+can't redirect it: meh strips `ANTHROPIC_BASE_URL`, proxy overrides, custom headers, and disabled certificate checks from
+repository settings while keeping your system proxy working. Shared provider keys go to their own provider, and accounts set up
+outside meh follow their own configuration.
 
-Accounts using a shared provider key (such as OpenRouter) go to that provider, and accounts set up outside meh (such as Amazon
-Bedrock) follow their own configured settings.
-
-**This guards against misconfiguration, not a malicious repository.** Outside a sandbox, anything an agent or repository hook
-executes can still bypass config or [read your local sign-ins](/docs/security/#if-an-agent-is-tricked).
+This guards against misconfiguration, not a malicious repository. Outside a sandbox, anything an agent runs can still bypass
+config or [read your local sign-ins](/docs/security/#if-an-agent-is-tricked).

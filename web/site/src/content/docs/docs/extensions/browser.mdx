@@ -1,30 +1,30 @@
 ---
 title: Browser
-description: A headless browser that agents control via Playwright and you can watch and click in real time.
+description: A headless browser that agents control via Playwright while you watch and click in real time.
 plate: telescope
 ---
 
 The **Browser** extension *(experimental)* lets an agent open and test the site it just changed instead of guessing. The agent
-reads structured accessibility text (far cheaper and more precise than screenshots, taking a screenshot only when visual layout
-matters), while you watch live video in a panel beside the conversation with Back, Reload, an address bar, mouse, keyboard, copy,
-and element picking so you can take over at any moment.
+reads structured accessibility text, which is cheaper and more exact than screenshots, taking a screenshot only when visual layout
+matters. You watch the same browser in a [live screen](/docs/extensions/#live-screens) beside the conversation, where you can take
+over at any moment or pick elements on screen to point the agent at them.
 
-## How it works
+## What it needs<a id="how-it-works" />
 
-The extension uses an existing Chrome, Edge, Brave, or Chromium installation on the worker together with Microsoft's
-[Playwright MCP](https://github.com/microsoft/playwright-mcp) (downloaded on first use; meh supplies Node) and
-[meh's browser helper](https://github.com/dcramer/meh/tree/main/extensions/browser). The headless browser runs on the thread's
-device alongside your dev server (such as `localhost:3000`) and streams live video to any desktop or mobile app while you watch.
+A worker needs Chrome, Edge, Brave, or Chromium already installed. On first use, meh downloads Microsoft's
+[Playwright MCP](https://github.com/microsoft/playwright-mcp) using meh's own Node and runs it alongside
+[meh's browser helper](https://github.com/dcramer/meh/tree/main/extensions/browser).
 
-Streaming works the same way as every other [live screen](/docs/extensions/#live-screens).
+The headless browser runs on the thread's worker next to your dev server, such as `localhost:3000`, with Chrome's own sandbox kept
+on, and streams video to desktop and mobile clients while someone is watching.
 
-## A browser for each thread<a id="one-for-each-thread" />
+## One for each thread
 
-The first time an agent opens a page, meh starts a dedicated headless browser with a fresh profile; none of your personal cookies,
-history, or passwords are present.
+The first time an agent opens a page, meh starts a dedicated headless browser with an empty profile. None of your personal
+cookies, history, or passwords are present.
 
-If the browser goes unused for **10 minutes** (with nobody watching and no tool call running), it closes to free memory while
-keeping its profile and sign-ins on disk for the next time it opens. All browser profile data for the thread is deleted once the
+If the browser goes unused for 10 minutes with nobody watching and no tool call running, it closes to free memory while keeping
+its profile and sign-ins on disk for next time. The thread's browser profile is deleted during [cleanup](/docs/janitor/) once the
 thread is archived or deleted.
 
 ## Security<a id="what-to-look-out-for" />
@@ -34,7 +34,8 @@ Web pages can contain prompt-injection text designed to trick an agent. Sign in 
 needed.
 :::
 
-- **Unsandboxed (worktree) vs sandbox:** in a [sandboxed thread](/docs/sandbox/), the browser runs inside the sandbox. Outside a
-  sandbox, it runs as your OS user and can reach anything your user can reach on that machine.
-- **Local control port:** while the browser is running, its control port listens on `127.0.0.1` without a password, so another
-  process or local user on that same machine could control it.
+**Sandbox and host access.** In a [sandboxed thread](/docs/sandbox/), the browser runs inside the sandbox. Outside a sandbox, it
+runs as your OS user and can reach anything your user can reach on that machine.
+
+**Local control port.** While the browser is running, its control port listens on `127.0.0.1` without a password, so another
+process or local user on that machine can control it.

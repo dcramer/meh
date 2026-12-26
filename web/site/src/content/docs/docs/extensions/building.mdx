@@ -10,9 +10,9 @@ import Part from "../../../../drawings/Part.astro";
 import Route from "../../../../drawings/Route.astro";
 import Seq from "../../../../drawings/Seq.astro";
 
-An extension is a folder. Its `plugin.json` says what it is and what it may do. What it draws is one TypeScript file, `main.ts`. If it
-brings a program, `mcp.json` says how that starts. There's nothing to build.
-For an agent, this page is also there [in Markdown](/docs/extensions/building.md).
+An extension is a folder with nothing to build. `plugin.json` says what it is and what it may do, `main.ts` draws its UI in
+TypeScript, and `mcp.json` says how to start an MCP server if it brings one. For an agent, this page is also available
+[in Markdown](/docs/extensions/building.md).
 
 ## What it can add
 
@@ -95,12 +95,12 @@ const panel: Panel<At> = {
 export default extension({ panel });
 ```
 
-`plugin.json` and `main.ts` use the same three names for what's drawn: `panel`, `page` and `settings`. Each has a `render`, and a panel and
-settings can have `actions`.
+`plugin.json` and `main.ts` use the same three names for UI views: `panel`, `page`, and `settings`. Each defines a `render`
+function, and `panel` and `settings` can also define `actions`.
 
-
-It can only import `"meh"`. All types are in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts), and if
-this page says something else, the types are right. There are more [examples](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples).
+`main.ts` can only import `"meh"`. All types live in
+[`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts), which is the source of truth if this page ever
+disagrees. See [examples](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples) for more working extensions.
 
 ## Trying it out
 
@@ -119,17 +119,15 @@ An agent starts with `extension_try` and the name of a folder. That's also what 
 
 ### With a program<a id="while-youre-trying-it" />
 
-A panel runs right away. A program runs as you, so it waits until you press **Let it** and agree to the exact command. Then only
-this thread's agent has its tools, from your next message on. `extension_try` tells the agent whether you agreed.
+A panel runs right away, but a program runs as your OS user, so it waits until you press **Let it** and approve the exact command.
+After that, only this thread's agent gets its tools, starting from your next message. `extension_try` tells the agent whether you
+approved it.
 
-| | |
-| --- | --- |
-| You change `mcp.json`, or a file it names | The program stops, and you're asked again |
-| You change `main.ts` or `plugin.json` | It carries on |
-| You press **Stop**, or archive the thread | It stops. Trying it again asks again |
-| You press **Keep it** | Every thread has the tools, from the kept one |
+Editing `main.ts` or `plugin.json` leaves the running program alone. Editing `mcp.json` or any file it names stops the program and
+asks for your approval again. Pressing **Stop** or archiving the thread also stops it, and trying it again asks again. Once you press
+**Keep it**, every thread gets the tools from the kept copy.
 
-Its settings, its commands and a server at an address only work once you keep it.
+Settings, commands, and HTTP servers only work once you keep the extension.
 
 ## Panels
 
@@ -149,36 +147,39 @@ Its settings, its commands and a server at an address only work once you keep it
 
 | You write | |
 | --- | --- |
-| `panel.render` | Gets the thread and `at`, and returns [what to draw](#drawing). `at` is the `open` of the row that was clicked, and nothing at first |
-| `panel.glance` | Gets the thread, and returns [its line on the overview](#overview-line). Optional |
-| `panel.actions` | A function for each button, by its action's name. It gets the thread, and the button's `about` |
+| `panel.render` | Receives the thread and `at`, and returns [what to draw](#drawing). `at` is `undefined` at first, then holds the `open` value of the clicked row |
+| `panel.glance` | Optional. Receives the thread and returns [its line on the overview](#overview-line) |
+| `panel.actions` | Functions keyed by button action name. Each receives the thread and the button's `about` value |
 
-`main.ts` can be started anew at any time, so a variable can be gone by the next call. What should last goes in `thread.save`.
+`main.ts` can be restarted at any time, so module-level variables won't survive between calls. Store anything that should last in
+`thread.save`.
 
 ### Overview line
 
 <Part is="glance">
 `{ more, failed, says, counts }`
 
-What `glance` returns, in the order you see it. All are optional. `counts` are lines added and removed. If it returns nothing, it's a button on the overview, or with more than six of those, maybe only in the list behind **All**.
+What `glance` returns, in the order shown. All fields are optional. `counts` are lines added and removed. If `glance` returns nothing, the panel appears as a button on the overview, or behind **All** when there are more than six buttons.
 </Part>
 
-A panel that `opens` a change can also return a `badge`: how many files changed. The app shows it while the panel is closed.
+A panel with `opens: "change"` can also return a `badge` showing how many files changed. The app shows that count while the panel is
+closed.
 
 ### Drawing<a id="what-it-draws" />
 
-You put meh's own parts together, so it looks like the rest and works by keyboard. It has no colours of your own. For more, bring [HTML of your own](#html-of-your-own).
+Combine meh's built-in components so your UI matches the rest of the app and works by keyboard. Built-in components don't take custom
+colors; for custom visuals, bring [HTML of your own](#html-of-your-own).
 
 <Part is="words">
 `ui.heading(text)` `ui.text(text)` `ui.quiet(text)`
 
-Words. Put parts under each other with `ui.column(…)`. It leaves out `false`, `null` and `undefined`.
+Text blocks. Stack parts vertically with `ui.column(…)`, which skips `false`, `null`, and `undefined`.
 </Part>
 
 <Part is="markdown">
 `ui.markdown(text)`
 
-Leaves out what you couldn't see. Pictures become links.
+Renders Markdown and strips hidden content such as HTML comments. Pictures become links.
 </Part>
 
 <Part is="facts">
@@ -190,54 +191,53 @@ Names and values.
 <Part is="rows">
 `ui.rows(rows, { find })`
 
-A list of [rows](#rows). `find` puts a search box above it, with that as its hint.
+A list of [rows](#rows). `find` puts a search box above it, using that string as its placeholder.
 </Part>
 
 <Part is="meter">
 `ui.meter(label, percent)`
 
-A bar, from 0 to 100.
+A progress bar, from 0 to 100.
 </Part>
 
 <Part is="shares">
 `ui.shares([{ label, value, says }])`
 
-One bar below the other, the largest `value` as wide as there's room. `says` is at its end.
+Stacked horizontal bars where the largest `value` fills the available width. `says` appears at the end of each bar.
 </Part>
 
 <Part is="table">
 `ui.table(head, rows)`
 
-2 to 5 columns of text. The first one is on the left, the rest on the right.
+2 to 5 columns of text. The first column aligns left; the rest align right.
 </Part>
 
 <Part is="pick">
 `ui.pick(label, choices, { chosen, does, none, create, detail })`
 
-A menu with a search. Each choice has a `label` and a `value`. `does` is the action that gets the choice. Without it, the view is drawn again with the `value` as `at`. `none` is the first choice, for nothing.
+A searchable menu where each choice has a `label` and a `value`. If `does` is set, picking a choice runs that action; otherwise the view re-renders with the chosen `value` as `at`. `none` adds an empty first choice, and `detail` puts a quiet line below the label.
 
-`create` is a choice with a plus, above all others. It only draws the view again with its `value` as `at`: ask there for what a new one needs. `detail` is a quiet line below the label.
+`create` adds a choice with a plus sign at the top. It re-renders with its `value` as `at` so you can ask for what the new item needs.
 
-Those that a page starts with are beside its title, without their label, if they have no `does`, `none` or `create`. A row whose `open` is one of
-their values picks it.
+Leading `ui.pick` controls on a page sit beside the page title without their label, as long as they have no `does`, `none`, or `create`. Clicking a row whose `open` matches one of their values selects it.
 </Part>
 
 <Part is="buttons">
 `ui.buttons(…)`
 
-Holds `ui.button(label, action, { about, primary, confirm, ask })` and `ui.link(label, url)`. `confirm` is a question to ask first.
+Holds `ui.button(label, action, { about, primary, confirm, ask })` and `ui.link(label, url)`. `confirm` asks a confirmation question first.
 
-`ask: { label, initial }` puts a field beside the button, for one line of up to 80 characters, such as a name. The action then gets `{ text, about }`, and `text` is never empty. Never ask for a key: that's what the [account](#account) is for.
+`ask: { label, initial }` puts a single-line text field beside the button, up to 80 characters, such as a name. The action receives `{ text, about }`, and `text` is never empty. Never ask for a key here; use an [account](#account) instead.
 </Part>
 
 <Part is="code">
 `ui.code(path, text, { line, saves })`
 
-A file, in colour. It opens at `line` and marks it. `saves: true` says that `path` is a file that can be saved, if it's the panel's only one.
+Syntax-highlighted text. Opens at `line` and marks it. Set `saves: true` to let the user save `path` when it's the panel's only file.
 
 `ui.file(path)`
 
-A file that isn't text. A picture is shown. If a panel has one file, it can be saved, whatever it is. This and `saves` work only in a panel, for a path that `thread.read` may read.
+A non-text file. Pictures render inline. If a panel shows one file, it can be saved regardless of type. Both `ui.file` and `saves` work only in a panel, for paths that `thread.read` may read.
 </Part>
 
 <Part is="diff">
@@ -249,28 +249,27 @@ A diff, such as `thread.diff` returns.
 <Part is="nothing">
 `ui.nothing(title, text)`
 
-For when there's nothing to show. `text` is for why, or what to do about it. Leave it out if the title says enough. meh 0.3 and older can't draw
-it without one, so pass `""` if yours has to work there.
+Empty state when there's nothing to show. Use `text` for why or what to do next, or omit it if `title` says enough. meh 0.3 and older require `text`, so pass `""` if yours has to work there.
 </Part>
 
 <Part is="under">
 `ui.under(at, view, { trail })`
 
-The same view, where **Back** goes to `at`. Without it, **Back** goes to the start. Not in settings. On a phone, **Back** goes to where you came from first.
+Wraps a view so **Back** goes to `at` instead of the start. Not available in settings. On a phone, **Back** returns to where you came from first.
 
-`trail` is the way to the view, such as `[{ label: "src", open: { file: "src" } }, { label: "a.ts" }]`. The desktop app shows it beside **Back**, and a click on a step draws the view again with its `open` as `at`. Only in a panel.
+`trail` adds breadcrumbs beside **Back** on desktop, such as `[{ label: "src", open: { file: "src" } }, { label: "a.ts" }]`. Clicking a step re-renders with its `open` as `at`. Panel only.
 </Part>
 
 <Part is="search">
 `ui.search({ label, typed, open }, view)`
 
-The same view with a search box above it, for what isn't in the view yet. When someone types, the view is drawn again with `open` as `at`, and what they typed in `at.typed`. Give that back as `typed`. `open` has to be an object, and can be left out. Enter opens the first row that has an `open`. Only in a panel. To filter rows that are there already, use `find` of [`ui.rows`](#rows).
+Adds a search box above a view for results that aren't loaded yet. As someone types, meh re-renders with `open` as `at` and their query in `at.typed`; pass that back as `typed`. `open` must be an object and can be omitted. Pressing Enter opens the first row that has an `open`. Panel only. To filter rows already in the view, use `find` on [`ui.rows`](#rows).
 </Part>
 
 <Part is="html">
 `ui.html({ data, threads, text })`
 
-[HTML and code of your own](#html-of-your-own), for what the parts above can't show. It fills the view, so it can't be in a column. `ui.under` can go around it.
+[HTML and code of your own](#html-of-your-own), for what the built-in parts can't show. It fills the view, so it can't go inside `ui.column`, though `ui.under` can wrap it.
 </Part>
 
 ### Rows
@@ -330,9 +329,9 @@ What `render`, `glance` and an action of a panel can do with the `thread` they g
 
 </May>
 
-- **Paths start at the thread's worktree.** Anything outside it is refused, also through a link, and so is `.git`.
-- **What an action does happens after it.** If the action fails, nothing was sent, started or saved.
-- **What it saved goes when it's removed,** everywhere. Replacing it keeps that.
+Paths are relative to the thread's worktree; anything outside it, including through a symlink, and `.git` are refused. An action's
+side effects happen only after it finishes, so if it throws, nothing is sent, started, or saved. Removing an extension deletes its
+saved data everywhere, while replacing it keeps that data.
 
 ### Sending text safely<a id="what-an-agent-is-sent" />
 
@@ -402,12 +401,12 @@ const page: Page<number, Account> = {
 export default extension({ page });
 ```
 
-It gets [what a settings view reads](#settings), and nothing else: `account`, `sends_to` and `get`. No project, no threads and no notes.
-A row can still open a [thread](#rows) whose ID the service has.
+An account page receives only the read-only fields of [a settings view](#settings): `account`, `sends_to`, and `get`, with no
+project, threads, or saved notes. A row can still open a [thread](#rows) if the service knows its ID.
 
-It's drawn when you open it, when you pick something, and when the sign-in or `sends_to` changes. What it drew last shows until then, and what
-was there stays while a pick is drawn. For another sign-in or `sends_to` it goes at once. While you're trying the
-extension it isn't shown, since it has no account yet.
+meh renders the page when you open it, when you change a picker, and when the sign-in or `sends_to` changes. The previous output
+stays visible while a picker update loads, and clears immediately when the sign-in or `sends_to` changes. Account pages aren't shown
+while trying an extension because there is no sign-in yet.
 
 ## HTML of your own<a id="graphs" /><a id="boxes" />
 
@@ -462,11 +461,11 @@ const panel: Panel<At> = {
 export default extension({ panel });
 ```
 
-It needs the scope `html`. `data` is any JSON, or left out. `threads` names the threads whose activity the page shows, each with its `parent` if
-you want that kept. It needs the scope `thread_activity`. meh adds what those threads did after `main.ts` is done, so `main.ts` never gets it. A
-page of an account can't have `threads`.
+Using `ui.html` requires the `html` scope. `data` can be any JSON value or omitted. `threads` names the threads whose activity the
+page shows, each with its `parent` if you want hierarchy preserved, and requires the `thread_activity` scope. meh fills in thread
+activity after `main.ts` finishes, so `main.ts` never gets it. An account page can't pass `threads`.
 
-`text` is what an agent reads in place of the page. A panel and a page of a project need it.
+`text` is a plain-text summary for agents in place of the rendered page. Panels and project pages must provide it.
 
 ### view.html
 
@@ -522,17 +521,19 @@ It can import only types, and `meh` is there already. Put what comes from a thre
 | `meh.thread_details(thread)` | The plan, steps, files and answer of one of its `threads` |
 | `meh.set_state(value)`, `meh.state` | JSON that's there again when the page is shown again, until the app is closed |
 
-Another thread, a link, and an action that sends or starts something only work right after a click or a key, so call them from a `click` handler.
-Any other action also runs without one. Each open app then runs it, so it should save the same thing twice without harm.
+Opening another thread, opening a link, or running an action that sends or starts something only works right after a click or key
+press, so call those from a `click` handler. Other actions can run without user input; every open app runs them, so make sure they
+can save the same thing twice without harm.
 
-Whatever goes wrong is an `Error`, with the reason in its `message`.
+Errors throw an `Error` with the reason in `message`.
 
 ### What the page can't do
 
-The page runs in a closed frame. It has no network, no storage and no other page, and it can't load an image or a font from an address. While
-nobody sees the page, it stops.
+The page runs in a sandboxed frame with no network, no storage, and no access to other pages. It can't load remote images or fonts,
+and it stops running when hidden.
 
-While you try an extension, its page gets nothing about real threads. `omitted` in `threads` then says how many there would be.
+While you try an extension, its HTML page receives no real thread data. `threads.omitted` says how many threads would have been
+shown.
 
 ## Tools for agents
 
@@ -1004,19 +1005,19 @@ async create(its, { text, about }: Typed<string>) {
 }
 ```
 
-- **`its.post(url, body)` works once for each click,** on one of the account's `hosts`. It sends JSON, and returns what comes back. The action can call
-  `its.send_threads_to` after it.
-- **Read what it needs while you draw,** and pass it on in `about`. If the sign-in or the extension changed since, nothing is sent.
-- **Anything but a 2xx throws,** with its `status` and `json`.
-- **If the answer is lost, it may have worked.** meh says so, never sends it again by itself, and draws the view again. So send what makes a
-  second one fail, such as a name that's taken by then.
+`its.post(url, body)` sends JSON to one of the account's `hosts` and returns what comes back, at most once per click. The action may
+call `its.send_threads_to` after it. Read whatever the action needs during `render` and pass it in `about`; if the sign-in or
+extension changed since, nothing is sent. Any non-2xx response throws with its `status` and `json`. If the response is lost, the
+write may still have succeeded: meh tells the user, never retries automatically, and re-renders the view, so send something that
+makes a duplicate fail, such as a unique name.
 
-- **It runs apart from the panel and any page,** and knows no thread, project or note. Nothing it reads reaches them.
-- **`get` and `post` never reach the host of its own server.** Only agents call its tools.
-- **`get` only reads.** If the answer is a list with a `Link` to its next page, on any of the account's `hosts`, the gateway adds that page.
-- **Anything but a 2xx fails,** with its `status`. If you don't catch it, the page keeps what it showed before, and says so with **Try again**.
-- **It's drawn when its page opens,** after a click, and when the sign-in or `sends_to` changes. What it drew last shows until then, so the first
-  time it's drawn before anybody opens it.
+Settings run apart from panels and pages, with no access to threads, projects, or saved notes, and nothing they read reaches those
+views. Neither `get` nor `post` can reach the host of the extension's own MCP server, which only agents call. `get` is read-only; if
+a list response has a `Link` to its next page on one of the account's `hosts`, the gateway appends that page. Any non-2xx `get` fails
+with its `status`; if uncaught, the page keeps what it showed before and offers **Try again**.
+
+meh renders settings when the page opens, after a click, and when the sign-in or `sends_to` changes. The previous output stays
+visible until the new render finishes, and the first render runs ahead of time before anyone opens the page.
 
 ### Sending threads<a id="where-your-threads-are-sent" />
 
@@ -1042,12 +1043,13 @@ it's done, [all of it](/docs/threads/#your-threads-in-your-own-tools).
 | `label` | What Settings calls it |
 | `value` | Yours, up to 1 KB, to find it again. It comes back in `its.sends_to` |
 
-- **The address has to be a Sentry DSN,** on one of the account's hosts or below it: `o1.ingest.acme.dev` is below `acme.dev`. It's never sent
-  the sign-in.
-- **That doesn't stop an extension that lies.** It could point at a project of somebody else. Whoever adds it trusts it with that.
-- **There's one place for threads in all,** so choosing another here or in **Settings > Advanced** replaces it.
-- **`undefined` ends it.** So does signing out or removing the extension.
-- **If the sign-in expires, sending goes on.** Signing in again as the same person keeps it.
+The address must be a Sentry DSN on one of the account's `hosts` or below it, such as `o1.ingest.acme.dev` under `acme.dev`, and it
+never receives the user's sign-in. That check doesn't stop an extension that lies from pointing at someone else's project, so adding
+the extension means trusting it with that choice.
+
+Only one destination for threads can be active at a time, so picking another here or in **Settings > Advanced** replaces it. Passing
+`undefined`, signing out, or removing the extension stops sending. If the sign-in expires, sending continues, and signing in again as
+the same person keeps it.
 
 ## Commands<a id="a-command" />
 
@@ -1107,14 +1109,15 @@ meh fills in these in `env` and `files`, for this run only:
   caption="The gateway asks itself that for each request. What goes to any other host leaves from the device, without your sign-in."
 />
 
-- **The tool has to call the account's hosts with `http://`,** and use a proxy for that. The door can't add a sign-in to what's already
-  encrypted, so it refuses `https://` to them. From the gateway on it's always `https`. A tool that uses `${SOCKET}` keeps its `https://`
-  addresses.
-- **The MCP server's host is left out.** A command gets no sign-in there, only the server's own tools do.
-- **A device's own command wins.** If it has an `acme` in its `PATH`, agents there get that one, with its own sign-in.
-- **The first extension that brings a name keeps it.** The page of another one with the same command says whose it is.
-- **It's fetched when an agent first runs it,** and deleted once nobody used it for a month.
-- **Signed out or removed,** a command that's running is refused from then on. meh doesn't end it, or repeat anything.
+The tool must call the account's hosts over `http://` through `${DOOR}`, because the local proxy can't add a sign-in to
+already-encrypted `https://` traffic and refuses `https://` requests to those hosts. From the gateway onward, traffic always uses
+`https://`. Tools that use `${SOCKET}` keep their `https://` addresses. The extension's own MCP server host is left out; commands
+never receive credentials for it.
+
+If a device already has a binary with the same name in its `PATH`, agents there use the local binary and its own sign-in instead.
+When two extensions bring the same command name, the first installed keeps it, and the other's settings page says which extension
+owns it. Commands are fetched when an agent first runs them and deleted after a month without use. If the user signs out or removes
+the extension while a command is running, meh refuses further requests without killing or retrying it.
 
 ## plugin.json
 
@@ -1261,13 +1264,8 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | `this project has another server called <name>` | Give the server in `mcp.json` another name |
 | `<package> needs an exact version, such as <package>@1.2.3` | Write the version in `args` |
 
-When something fails, the rest goes on:
-
-| | |
-| --- | --- |
-| It doesn't load, or `panel` fails | The panel says why, and the line in `main.ts` |
-| That happens while you're trying it | The last one that worked stays, and the agent hears what's wrong |
-| `glance` fails | Its line on the overview is empty |
-| It takes too long or too much memory | meh stops that call. The next one starts anew |
-| It draws a part this meh doesn't know | That part says to update meh. The rest is drawn |
-| A device's meh is too old for `commands` | Its agents have the server's tools, and not the command |
+When something fails, the rest of the app keeps working. If an extension fails to load or `panel.render` throws, the panel shows the
+error and the line number in `main.ts`. While you're trying an extension, the last working version stays visible and the agent hears
+what went wrong. If `glance` fails, its overview line stays empty. If a call hits the time or memory limit, meh stops that call and
+starts anew on the next one. Unknown UI components show an update notice while the rest of the view still renders, and a device whose
+`mehd` is too old for `commands` still gets the server's MCP tools.

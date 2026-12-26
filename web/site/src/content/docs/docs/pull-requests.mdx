@@ -6,72 +6,60 @@ plate: pulley
 
 import Sky from "../../../drawings/Sky.astro";
 
-A thread can have several open pull requests, and meh follows each of them. Agents open pull requests as drafts by default (unless
-they mark them ready), and clicking **Open a pull request** in the panel asks the agent to open one. If a pull request is already
-open from the thread's branch, the agent's pull-request tool (`pr_open`) pushes new commits and returns that pull request; meh also
-detects any pull request opened another way from the thread's branch, or from another branch its agent pushed.
+A thread can have several open pull requests. Rather than each app or worker polling GitHub on its own, your
+[gateway](/docs/gateway/) polls GitHub from one place and shares pull request state with every client and worker.
 
-Once all are merged or closed, the [janitor](/docs/janitor/#when-a-thread-is-archived) archives the thread automatically (unless
-it's pinned, restored, or has active subthreads).
+Agents open pull requests as drafts by default unless they mark them ready, and **Open a pull request** asks the agent to open
+one. If a pull request is already open from the thread's branch, the agent's `pr_open` tool pushes new commits and returns that
+pull request. meh also detects pull requests opened another way from the thread's branch, or from another branch its agent pushed.
+
+Once every pull request on a thread is merged or closed, the [janitor](/docs/janitor/#when-a-thread-is-archived) archives the
+thread automatically unless it's pinned, restored, or has active subthreads. Pull requests aren't required: agents land work
+however your project's instructions specify, opening a pull request only if nothing says otherwise. If your workflow pushes
+directly to `main`, agents can do that and wait for checks there.
 
 ## Signing in
 
-In **Settings > Extensions**, open **GitHub**, click **Sign in**, and approve on GitHub (meh's OAuth app requests the `repo` and
-`workflow` scopes). Signing in once covers meh's own GitHub actions across all your devices; direct `git push` commands in a
-worktree still use that device's local Git sign-in (see [Who pushes with what](#who-pushes-with-what)). An organization may require
-an admin to approve the app first.
+The gateway holds one GitHub OAuth sign-in for the **GitHub** extension (with the `repo` and `workflow` scopes) and uses it for
+meh's own GitHub actions across all your devices. An organization may require an admin to approve the app first. Direct `git push`
+commands that an agent runs in a worktree don't use this sign-in; they use that worker's local Git credentials, as explained in
+[Who pushes with what](#who-pushes-with-what).
 
-## What you see
-
-A summary card beneath the agent's message shows the pull request's title, diff size, and state. The **Pull request**
-[panel](/docs/desktop/#the-panel) shows checks, reviews, and comments, and lets you mark the PR ready, merge, enable merge when
-ready or the merge queue, turn off auto-merge, update the branch, comment, or ask the agent to fix something.
-
-Your [gateway](/docs/gateway/) polls GitHub from one place and shares the status with every client.
+Only approve GitHub's OAuth screen when you just started the sign-in yourself. Signing out revokes meh's OAuth grant on GitHub
+itself, ending access on every gateway that used that sign-in. meh retries revocation for up to 24 hours and warns you if it
+fails, so you can revoke it in [GitHub's settings](https://github.com/settings/applications). Removing the **GitHub** extension
+turns it off on this gateway only.
 
 ## What wakes the agent
 
-The agent wakes for anything it explicitly asked to [wait for](/docs/agent-tools/#waiting), such as checks or a review.
-Otherwise, meh notifies you of **failed checks**, **merge conflicts**, and **merge-queue eviction**, and the agent hears about
-them with your next message.
+meh doesn't wake an agent on every comment or CI event, so a thread doesn't burn turns on noisy activity. An agent wakes on its
+own only for what it explicitly asked to [wait for](/docs/agent-tools/#waiting), such as checks or a review. Otherwise, meh
+notifies you of **failed checks**, **merge conflicts**, and **merge-queue eviction**, and passes those failures to the agent on
+your next message. Reviews and comments don't wake the agent unless it was waiting for one; you also get a
+[notification](/docs/desktop/#notifications) when a reviewer requests changes.
 
-To have agents fix these by themselves, turn on **Auto-fix pull requests** under **Settings > Extensions > GitHub**. meh waits
-until the checks settle, then wakes the agent once with everything that failed. After 3 tries on a pull request, it's your turn.
+If you turn on **Auto-fix pull requests** in the GitHub extension's settings, meh waits until checks settle and wakes the agent
+once with everything that failed. After 3 tries on a pull request, it stops and hands the pull request back to you.
 
-Reviews and comments don't wake the agent automatically unless it was waiting for one; it sees them on your next message. You also
-get a [notification](/docs/desktop/#notifications) when a reviewer requests changes.
+When you merge, mark ready, or change a pull request from the **Pull request** [panel](/docs/desktop/#the-panel) on desktop, the
+gateway only lets the worker make that change right after you click it, and refuses if new commits landed since you looked. An
+agent on the worker can't trigger those actions on its own.
 
-## Without a pull request
+## Who pushes with what
 
-Agents land work however your project's instructions specify. If nothing specifies otherwise, they open a pull request. If your
-repo's workflow pushes directly to `main`, agents can do that and wait for checks there.
-
-## Security
-
-- **Public comments can prompt-inject your agent.** On a public repository, anyone can leave a comment or review that your agent
-  reads. See [If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
-- **Protect your main branch on GitHub.** In a worktree, meh tells agents when they may push to `main`, but GitHub branch
-  protection is what actually enforces it. (In a [sandbox](/docs/sandbox/), meh enforces that an agent can only push its own
-  branch in its own repository.)
-- **What `gh` can reach:** in a worktree, agents can use `gh` with your GitHub sign-in across every repository you can access.
-  Workers in a [group](/docs/profiles/#keeping-work-and-personal-apart) don't get meh's `gh` until you turn GitHub on for that
-  group or one of its projects, and threads in a [sandbox](/docs/sandbox/) never do. A `gh` that a worker
-  has itself keeps its own sign-in.
-- **Confirm sign-in prompts carefully.** Only approve GitHub's OAuth screen when you just clicked **Sign in** yourself.
-- **Signing out** revokes meh's OAuth grant on GitHub itself, ending access on every gateway that used that GitHub sign-in (meh
-  retries for up to 24 hours; if revocation fails, it warns you so you can revoke it in
-  [GitHub's settings](https://github.com/settings/applications)). Removing **GitHub** under **Settings > Extensions** turns off
-  the extension on this gateway.
-
-### Who pushes with what
+Which sign-in reaches GitHub depends on the thread's [habitat](/docs/habitats/) and whether meh or the agent runs the command.
+The gateway checks the repository and branch on everything that goes through meh's own Git proxy, while direct commands inside a
+worktree can reach whatever that worker's own credentials allow.
 
 In a **worktree**, meh's own clones, fetches, and `pr_open` pushes go through the gateway using your GitHub sign-in, restricted to
-that worker's projects and its threads' `meh/` branches. Commands an agent runs directly (`git push`) and any SSH or non-GitHub
-remote use the device's own Git sign-in, while `gh` routes through the gateway (in a group, only
-where GitHub is turned on).
+that worker's projects and its threads' `meh/` branches. Direct `git push` commands an agent runs, and any SSH or non-GitHub
+remote, use the worker's own Git sign-in. The `gh` CLI routes through the gateway with meh's GitHub sign-in, which can reach every
+repository your GitHub account can access. Because `gh` isn't limited to one repository, workers in a [group](/docs/groups/) don't
+get meh's `gh` until GitHub is turned on for that group or one of its projects. A `gh` sign-in already configured on the worker
+itself keeps working.
 
-In a **sandbox**, agents have no `gh`, and both `pr_open` and `git push` route through the gateway with meh's GitHub sign-in,
-strictly limited to that thread's branch in its own repository.
+In a **sandbox**, agents have no `gh`. Both `pr_open` and direct `git push` route through the gateway with meh's GitHub sign-in,
+limited to that thread's branch in its own repository.
 
 <Sky
   zones={[{ name: "The thread's device (worktree)", has: ["meh", "agent"] }]}
@@ -89,3 +77,11 @@ strictly limited to that thread's branch in its own repository.
   ]}
   caption="In a worktree, meh restricts its own pushes to the worker's projects and meh/ branches, while direct git push uses the device's sign-in. In a sandbox, there is no gh and git push routes through the gateway for the thread's branch only."
 />
+
+## Security risks
+
+**Public comments can trick your agent.** On a public repository, anyone can leave a comment or review that your agent reads. See
+[If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
+
+**Protect your main branch on GitHub.** In a worktree, meh tells agents when they may push to `main`, but GitHub branch protection
+is what actually stops them. Only a [sandbox](/docs/sandbox/) blocks pushes to other branches on meh's side.

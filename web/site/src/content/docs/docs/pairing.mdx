@@ -1,85 +1,89 @@
 ---
 title: Pairing and removing devices
-description: How a new app or device is let in with six characters, and cut off again.
+description: How a new app or device is let in with six characters, what it may do, and how it's cut off again.
 plate: key
 ---
 
-import Grid from "../../../drawings/Grid.astro";
+Every connection to your gateway uses TLS 1.3, preferring post-quantum key exchange, and authenticates with a per-device key
+issued when you pair. Each device pins the gateway's certificate so nothing on your network can impersonate it.
 
-Every connection to your gateway uses TLS 1.3 (preferring post-quantum key exchange) and requires a device key issued when you
-pair. Each device pins the gateway's certificate so nothing on your network can impersonate it.
+Keys, pairing receipts, and the gateway certificate never expire on their own. Being offline for months is not treated as
+suspicious and never locks a device out, and an outdated device can always connect so it can receive its update.
+
+The gateway goes by the kind of device it let in, never by what a client claims about itself. [What each device can
+do](/docs/security/#what-each-device-can-do) lists the kinds. Whoever has access to the gateway's own computer is always treated
+as the owner: `meh setup code` there always lets a new app in, so losing every client can't lock you out.
 
 ## Letting a device in
 
-### From an existing desktop app
+A paired desktop app can let in a phone by QR code, approve a nearby computer by typing its six-character code, or generate a
+one-time pairing link when devices can't find each other on the network. It can also set up a Linux worker over SSH or with a
+printed install command. Without a desktop app, `meh setup code` on the gateway prints a one-time link and six-character code
+for your first client, a worker, a script, or recovery.
 
-Open **Settings > Devices** and choose **Add device**:
+Workers require macOS or Linux on x64 or arm64, `git` 2.20 or newer, and a non-root user. On Windows, a worker runs inside WSL.
+meh installs [the agents](/docs/updates/#agents) automatically. If a computer you add already belongs to another gateway, it can
+leave that gateway: running turns there stop and its threads stay on disk, though the old gateway can no longer reach them. If
+it's already a gateway itself, it can join yours or [become your gateway](/docs/moving/#using-another-one).
 
-- **Phone:** scan the QR code shown in the desktop app.
-- **Computer:** add a Mac, Linux, or Windows computer running the desktop app (which can also run threads as a worker). Open meh
-  on the new computer; if it finds your gateway, it shows a six-character code to type into **Approve** on the existing desktop
-  app. If they can't find each other on the network, choose **Copy a link instead** and paste it into the new app.
-- **Server:** add a headless Linux worker by entering an SSH target, or choose **Use a command instead** and run the printed
-  command on that server.
+### Where the install command gets mehd<a id="where-the-command-gets-mehd" />
 
-### Without a desktop app
+When you add a worker with a printed command instead of SSH, the command downloads `mehd` directly from your desktop app rather
+than from `meh.tools`, pinning the app's certificate in the command. Your desktop app may first fetch that build through your
+gateway. That lets you add a worker that doesn't have direct access to `meh.tools`.
 
-Run `meh setup code` on your gateway to print a one-time link and six-character code (valid for 10 minutes, single use). Paste
-the link into a new desktop app to connect your first client, or pass it on a worker or script machine. This is also your recovery
-path if you lose access to every paired app.
+Each command works once, for 10 minutes, while the **Add device** dialog stays open. Keep the app open until the device joins,
+and allow it through your firewall: it listens on port `7432`, or another free port if `7432` is busy, on local networks and
+VPNs only.
 
 ## Why six characters are safe
 
-A pairing code lasts **10 minutes**, works **once**, and locks after **5 wrong tries**. It's never sent over the network. Both
-sides use it to prove they see the same certificate, so someone watching or intercepting the connection can't steal the code or
-slip between them.
+A pairing code lasts 10 minutes, works once, and locks after 5 wrong tries. The code is never sent over the network. Both sides
+use it in a cryptographic handshake to prove they see the same gateway certificate, so an eavesdropper or interceptor can't
+steal the code or slip between them.
 
-At most three unpaired devices can wait for approval at once. Turning an unknown request away mutes further requests from it for
-10 minutes.
+At most three unpaired devices can wait for approval at once. Turning an unknown request away mutes further requests for 10
+minutes.
 
 ## If an unknown device joins
 
-When a trusted desktop app approves a device directly, it joins immediately with no extra prompt. If a device joins without a
-trusted desktop app approving it (such as through a `meh setup code` link or a script) and you have a trusted desktop app paired,
-meh alerts you so you can confirm you meant to add it.
+meh follows one rule for trust: a guess never locks anyone out, while proof may.
 
-If a device's key ever appears in two places at once (for example, if someone copied its config folder), meh flags it. You can
-suspend or remove a suspect device; if an app's *own* key was copied, meh offers only **Remove…** so you can re-pair cleanly.
+When a trusted desktop app approves a device directly, it joins quietly. If a device joins without a trusted desktop app
+approving it, such as through `meh setup code` or a script, the gateway marks it in doubt and alerts paired desktop apps so you
+can confirm it. A device in doubt can't clear itself, approve other devices, or remove anyone else; it can only leave.
 
-## Suspending or removing a device
+A device's key appearing in two places at once, such as after someone copies its config folder, is proof the key was duplicated.
+meh flags it so you can suspend or remove the device. If an app's own key was copied, meh offers only **Remove…**, which cuts
+off both copies so you can re-pair cleanly.
 
-<Grid
-  columns={["Suspend", "Remove"]}
-  rows={[
-    ["Cuts off gateway access immediately", true, true],
-    ["Can be let back in without re-pairing", true, false],
-    ["Desktop app / phone erases cached copies on next contact", true, true],
-    ["Desktop app / phone erases drafts and unsent messages on next contact", false, true],
-    ["Worker drops temporary keys lent by the gateway", true, true],
-    ["Worker keeps its threads and local sign-ins on disk", true, true],
-  ]}
-/>
+## Suspending and removing devices
+
+Both **Suspend** and **Remove** end a device's gateway sessions and tokens right away, drop any lent API keys or sign-in tokens
+from a worker, erase cached thread copies on a desktop app or phone the next time it connects, and leave a worker's threads and
+local agent sign-ins on disk. They differ in whether the cut is reversible and what happens to unsent work on an app.
 
 ### Suspending a device
 
-In **Settings > Devices**, choose **Suspend** (or run [`meh device suspend`](/docs/command/#meh-device-suspend)). Active sessions
-and tokens end immediately. A desktop app or phone erases its cached thread copies while keeping unsent messages, and a worker
-drops any API keys or sign-in tokens lent by the gateway and keeps retrying until you click **Resume** (or run
-`meh device resume`). Your gateway itself can't be suspended.
+Choose **Suspend** or run [`meh device suspend`](/docs/command/#meh-device-suspend) to cut a device off temporarily without
+having to pair it again. A desktop app or phone keeps its drafts and unsent messages while suspended, and a worker keeps
+retrying until you choose **Resume** or run `meh device resume`. Your gateway itself can't be suspended.
 
 ### Removing a device
 
-Choose **Remove** in **Settings > Devices** (or run [`meh device remove`](/docs/command/#meh-device-remove)). Gateway access ends
-permanently, and a desktop app or phone erases its cached copies, drafts, and unsent messages the next time it contacts the
-gateway (if a stolen device stays offline and never reconnects, its existing local cache won't be wiped remotely, though it can't
-fetch anything new). A removed worker keeps its threads and local agent sign-ins on disk; to clean the machine itself, run
-[`meh setup uninstall`](/docs/setup/#remove-meh).
+Choose **Remove** or run [`meh device remove`](/docs/command/#meh-device-remove) to end gateway access permanently. A desktop
+app or phone erases its drafts and unsent messages along with its cache the next time it connects. If a stolen device stays
+offline and never reconnects, its existing local cache won't be wiped remotely, though it can't fetch anything new.
 
-Your gateway can't be removed; [move it first](/docs/moving/#moving-it) if you're retiring that machine. A worker or phone key can
-only remove itself; any paired desktop app, script key, or `meh` run directly on the gateway can remove any other device.
+To remove meh and its data from a removed worker, run [`meh setup uninstall`](/docs/repair/#remove-meh).
+
+Your gateway can't be removed; [move it first](/docs/moving/#moving-it) if you're retiring that machine. A worker or phone key
+can only remove itself. Any paired desktop app, script key with admin access, or `meh` run directly on the gateway can remove
+any other device.
 
 ## Replacing a device
 
-If you wipe or reinstall a worker and pair the same computer again while the old entry is offline, meh offers to **replace** the
-old device. Replacing transfers its name, group, tags, threads, concurrent-turn limit, [habitat](/docs/habitats/), **Run threads**
-setting, and extension choices to the new pairing.
+A machine's identity is treated as a hint rather than proof. If you wipe or reinstall a worker and pair the same computer again
+while the old entry is offline, a trusted desktop app offers to replace the old device. Replacing transfers its name, group,
+tags, threads, **Agent limit**, [habitat](/docs/habitats/), **Run threads** setting, and extension choices to the new key.
+If the disk was wiped, its conversations and worktrees are still gone, since only that worker had them.

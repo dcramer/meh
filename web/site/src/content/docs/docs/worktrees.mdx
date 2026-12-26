@@ -7,61 +7,65 @@ plate: tree
 import Branches from "../../../drawings/Branches.astro";
 
 By default, every thread in a Git project runs in its own Git worktree under `~/.meh/worktrees/<project>/<name>`, on a dedicated
-`meh/<name>` branch, with its own `PORT` environment variable. That keeps multiple agents from stepping on each other or on the
-checkout you're editing yourself. (Sandboxes, chats and folder projects work differently; see [Habitats](/docs/habitats/).)
+`meh/<name>` branch, with its own `PORT` environment variable. Using worktrees lets several agents work in parallel on the same
+worker without stepping on each other or on your checkout, while sharing the repository's `.git` object store instead of cloning
+it again for every thread.
+
+That design isolates files and branches, not permissions. Because a worktree shares `.git` metadata with your main checkout and
+runs the agent as your OS user, it offers no security boundary against a tricked agent. For isolation around files, keys, and
+the network, see [Sandbox](/docs/sandbox/); for chats and folder projects, see [Habitats](/docs/habitats/).
 
 <Branches />
 
 ## Making it ready
 
-When a thread starts, meh fetches from your remote and creates the worktree from the remote's main branch (if the fetch fails, it
-uses the last fetched main branch; if there's no remote, it uses your current commit). A subthread in the same project starts from its
-parent's latest commit instead.
+When a thread starts, the worker fetches from your remote and branches the worktree from the remote's main branch. If the fetch
+fails, it uses the last fetched main branch; if there's no remote, it branches from your current commit. A subthread in the same
+project branches from its parent's latest commit instead, so chained work builds on the parent's changes.
 
-Before the first turn runs:
+Because a Git worktree doesn't include ignored files like `.env`, the worker prepares the folder in two steps before the first
+turn runs:
 
-1. **Copy ignored files:** a fresh Git worktree only has tracked files, so ignored files like `.env` aren't there by default. If
-   the commit has a `.worktreeinclude` file (using `.gitignore`-style patterns), meh copies matching Git-ignored files from your
-   main checkout, up to 100,000 files or 10 GB.
-2. **Run your setup script:** runs the project's [setup script](/docs/projects/#what-you-can-set) (30-minute timeout) to install
-   dependencies or prepare build tools. (Projects can also define a cleanup script that runs when the
-   [janitor removes a worktree](/docs/janitor/#if-cleaning-up-fails).)
+1. **Copy ignored files.** If the starting commit contains a `.worktreeinclude` file using `.gitignore`-style patterns, meh copies
+   matching Git-ignored files from your main checkout, up to 100,000 files or 10 GB.
+2. **Run your setup script.** If the project defines a [setup script](/docs/projects/#what-you-can-set), meh runs it with a
+   30-minute timeout. Projects can also define a cleanup script that runs when the
+   [janitor removes a worktree](/docs/janitor/#if-cleaning-up-fails).
 
-If copying or the setup script fails, the agent is told what went wrong and still starts so it can help fix it.
+If copying files or running the setup script fails, meh still starts the thread and tells the agent what went wrong, so it can
+help fix the environment instead of stranding the thread.
 
 ## Deleting it without losing work
 
-The [janitor](/docs/janitor/#when-a-worktree-goes) removes worktrees after a thread finishes or is archived. Before removing a
-worktree, meh saves what it can so restoring the thread brings your work back.
+Worktrees accumulate dependencies and build artifacts quickly, so the [janitor](/docs/janitor/#when-a-worktree-goes) removes
+idle and archived worktrees to keep disks from filling up. Rather than leaving worktrees around forever or dropping uncommitted
+edits, the worker saves what Git can capture into your repository before deleting the folder.
 
-### What's saved
+**What meh saves.** Staged changes, unstaged edits to tracked files, and untracked new files are saved in a snapshot. Commits
+made on a detached `HEAD` are saved to branches named `<branch>-detached-1` and so on, up to 20.
 
-- Staged changes, unstaged changes to tracked files, and untracked new files.
-- Commits made on a detached `HEAD` (saved to branches named `<branch>-detached-1` and so on, up to 20).
+**What meh can't save.** Files ignored by Git, such as `.env`, `node_modules`, or local databases, are never saved. Neither are
+an unfinished rebase or merge, or changes inside Git submodules and nested repositories. If untracked new files total more than
+**100 MB**, none of those untracked files are saved, though changes to tracked files still are.
 
-### What isn't saved
-
-- **Files ignored by Git** (such as `.env`, `node_modules`, or local databases).
-- **An unfinished rebase or merge.**
-- **Changes inside Git submodules** or nested repositories inside the worktree.
-- **All untracked new files** if their combined size exceeds **100 MB** (changes to tracked files are still saved).
-
-If a thread is still open (not archived) and anything uncommitted can't be saved, the janitor leaves the worktree alone. Once a
-thread is archived, its worktree is always removed after the [janitor's schedule and retries](/docs/janitor/#if-cleaning-up-fails).
+Whether the janitor removes a worktree depends on whether the thread is still open. For an open thread, the janitor leaves the
+worktree alone if any uncommitted work can't be saved cleanly. Ignored files don't count: a local database in an idle worktree
+is deleted with the worktree, unless you pin the thread. Once a thread is archived, its worktree is always removed after the
+[janitor's schedule and retries](/docs/janitor/#when-a-worktree-goes), even if some work can't be saved.
 
 ### Branches
 
-meh never touches remote branches and keeps unmerged local branches. A local `meh/` branch is deleted only if it has no unique
-commits, or if its pull request was merged with that exact commit (including squash and rebase merges).
+meh never deletes remote branches and keeps unmerged local branches. A local `meh/` branch is deleted only if it has no unique
+commits, or if its pull request was merged with that exact commit, including squash and rebase merges.
 
 ### Restoring a thread
 
-When you restore an archived thread or message a thread whose worktree was removed, meh recreates the worktree, restores any saved
-changes (until the [thread expires](/docs/janitor/#when-a-thread-expires)), copies `.worktreeinclude`
-files again, and re-runs the setup script. Submodules start empty.
+When you restore an archived thread or send a message to a thread whose worktree was removed, the worker recreates the worktree
+and replays any saved changes as long as the [thread hasn't expired](/docs/janitor/#when-a-thread-expires). It then copies
+`.worktreeinclude` files again and re-runs the setup script. Submodules start empty.
 
 ## A chat's folder
 
-A [chat](/docs/new-thread/#without-a-project) has no repository, so it gets an empty folder of its own. When the janitor removes
-an archived chat's folder, its files are saved, and then **permanently deleted** once the
-[thread expires](/docs/janitor/#when-a-thread-expires), by default 30 days after archiving.
+A [chat](/docs/new-thread/#without-a-project) has no repository, so the worker gives it an empty folder of its own. When the
+janitor removes an archived chat's folder, its files are saved, and then **permanently deleted** once the
+[thread expires](/docs/janitor/#when-a-thread-expires), 30 days after archiving by default.

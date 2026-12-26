@@ -1,0 +1,95 @@
+---
+title: Subthreads
+description: How an agent hands work to other agents, on this computer or another.
+---
+
+Say Claude Code fixes a bug on your Linux server and needs to test it in the iOS app. It commits its work and starts a thread
+on your Mac, where Codex builds the app and runs it in a simulator. When Codex finishes, Claude Code gets the result and carries
+on. If Codex changed code, its changes come back on a branch.
+
+That thread on the Mac is a **subthread**: a thread started by another thread through
+[`thread_start`](/docs/agent-tools/#thread_start). Agents also start subthreads to split off independent work or get a second
+opinion from another agent or model. Each subthread has its own conversation, agent process, and [habitat](/docs/habitats/),
+and you can read it or step in like any other thread.
+
+## Where it runs and what code it starts from
+
+By default, a subthread inherits its parent's device, [profile](/docs/profiles/), model, reasoning effort, and habitat. The
+parent can ask for a different device, [tag](/docs/placement/#tags), profile, model, or effort, or ask for **Anywhere** and let
+[placement](/docs/placement/) pick. If it switches profiles without naming a model, the subthread uses the new profile's default
+model.
+
+Unlike a thread you start yourself, a subthread doesn't wait for an offline device; if no matching worker is online, starting it
+fails right away. If a matching online worker just needs a sign-in for that profile, the subthread starts held, meh asks you to
+[sign in](/docs/profiles/#a-worker-where-nobody-is-signed-in), and it runs once you do.
+
+What code the subthread starts from depends on the project:
+
+**In the same Git project**, the subthread starts in its own worktree branched from the parent's last commit, so the parent
+commits any changes it wants to share first. Uncommitted files aren't copied unless the parent passes specific non-Git files
+(such as build outputs) with `files`, capped by **Files between devices** (10 GB by default). When the subthread runs on another
+worker, meh packs the parent's unpushed commits into a bundle of up to 32 MB and sends them through the gateway; larger changes
+have to be pushed to the remote first.
+
+**In another project**, the subthread must stay in the parent's [group](/docs/groups/). It starts from that project's default
+branch and uses that project's own habitat setting.
+
+**In a chat**, meh commits the parent chat's folder automatically so the subthread starts with a copy of its files.
+
+**In a folder project**, there are no worktrees: the subthread works in the same live folder and can only start on the parent's
+own device.
+
+## How results and commits come back
+
+A subthread never merges its commits into its parent automatically. Its commits stay on its own branch so the parent can review,
+merge, or ignore them. When a same-project subthread ran on another worker, or in another sandbox on the same worker, meh
+fetches its commits back as a remote-tracking branch (`meh-devices/<device>/<branch>`) when the subthread reports back, when a
+wait finishes, or when the parent reads it. Cross-project subthreads keep their commits in their own repository.
+
+When a subthread finishes, fails, stops, or needs someone, its worker sends a notice back to the parent and keeps retrying
+through the gateway across restarts and offline gaps. What happens next depends on what the parent is doing:
+
+**If the parent is mid-turn**, the notice is delivered between tool calls.
+
+**If the parent called [`wait`](/docs/agent-tools/#waiting)**, the worker wakes it once the awaited subthreads finish, or right
+away if one fails or needs attention.
+
+**If the parent is idle and didn't wait**, the notice queues for the parent's next turn without starting one on its own, and meh
+marks the subthread unread so you notice it.
+
+A parent can answer a direct subthread's ordinary questions with `thread_answer`, stop or archive a descendant, or take over an
+existing open thread you ask it to coordinate with `thread_adopt`. Requests that only a person should answer, such as a
+`user_secret` prompt or an offer to split off a new task, always come to you.
+
+## What you see
+
+Inside the parent conversation, active subthreads appear in a single card with any subthread that needs you sorted first.
+Finished and failed results group into the turn where they reported back.
+
+In the sidebar, a subthread stays nested under its parent while it's active, open, failed, needs you, has a pull request that
+needs a fix, or is unread. A subthread that finishes cleanly while its parent is already running or waiting isn't marked unread,
+so it leaves the sidebar as soon as it reports back. You can detach any subthread with **Make top-level** in its menu.
+
+Archiving or deleting a parent archives or deletes every open subthread beneath it, and restoring the parent brings back the
+subthreads that were archived with it. The optional **Graph** [extension](/docs/extensions/) maps a thread's tree when several
+levels are running at once.
+
+## Limits and guardrails
+
+By default, each thread can have up to **6** busy direct subthreads at a time, configurable under **Subthreads at once** in
+Advanced settings. The desktop app offers presets from 2 to 24, and the gateway allows up to 50. Finished, paused, and
+waiting-for-sign-in subthreads don't count toward the limit.
+
+Subthreads nest at most **2 levels deep**, and that limit is fixed. A thread can start a subthread, and that subthread can start
+one more level beneath it, but a grandchild can't start another. The same cap applies when adopting a thread that already has
+subthreads.
+
+A thread sees its own project (or chats in its group, if it's a chat) and can reach other real projects in the same
+[group](/docs/groups/) by naming them or following a thread link. Every thread authenticates with its own per-thread key,
+messages between threads identify their sender, and no built-in tool can change meh's settings.
+
+Inside a [sandbox](/docs/sandbox/), a thread can reach only other sandboxed threads in its own project, can't cross projects,
+and can start or adopt subthreads only on its own device. Those subthreads inherit the sandbox.
+
+Outside a sandbox, an agent runs as your OS user. Guardrails stop mistakes, not a [tricked
+agent](/docs/security/#if-an-agent-is-tricked).

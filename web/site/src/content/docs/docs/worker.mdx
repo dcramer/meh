@@ -6,13 +6,19 @@ plate: giant
 
 import Route from "../../../drawings/Route.astro";
 
-Every device running [mehd](/docs/mehd/) is a worker, including your gateway. Each thread on a worker has its own log,
-[habitat](/docs/habitats/) and agent process, and stays on the worker where it started because its files live there.
+Every computer running [mehd](/docs/mehd/) is a worker, including your gateway. A worker owns each thread's conversation log,
+its agent process, and its [habitat](/docs/habitats/), the worktree or sandbox it works in. Because those files live on the
+worker, a thread stays on the computer where it started. There are never two copies of code or history to merge, though the
+thread pauses whenever that computer is offline.
 
 ## From a message to a turn
 
-When you send a message, the worker writes it to disk before any client sees it. A thread runs one turn at a time so two clients
-can't start competing turns; anything you write mid-turn [reaches the agent at its next step](/docs/agents/#how-they-differ).
+When a message arrives, the worker writes it to its local log on disk before any client sees it or the agent starts. A thread
+runs one turn at a time so two clients can't trigger competing turns. Anything you send mid-turn waits in the log and
+[reaches the agent at its next step](/docs/agents/#how-they-differ).
+
+Each thread runs inside meh's own per-agent folder rather than reading personal terminal hooks, rules, or local MCP configs, so
+the same repository behaves the same whichever worker runs it.
 
 <Route
   stops={[
@@ -27,32 +33,35 @@ can't start competing turns; anything you write mid-turn [reaches the agent at i
   ]}
 />
 
-After 10 idle minutes, an agent sleeps to free memory and wakes in the same session on your next message. An agent stays awake if
-it left a background process running (such as a dev server), has an open question, or has a scheduled wake-up.
+After 10 idle minutes, an agent sleeps to free memory and wakes in the same session on the next message. An agent stays awake if
+it left a background process running, such as a dev server, if it has an open question, or if it has a scheduled wake-up.
 
 ## How many run at once
 
-By default, a worker runs one turn per CPU core (at least 4 and at most 16). Extra turns wait in line. You can override this
-between 1 and 100 under **Agent limit** on the device's page in **Settings > Devices**.
+By default, a worker runs one turn per CPU core, with a floor of 4 and a ceiling of 16. Extra turns wait in line until a slot
+opens. Override the limit to anything from 1 to 100 with **Agent limit** on the device.
 
 ## How busy it is
 
-Each device's page shows 24 hours of CPU and memory history (in 15-minute steps), free disk space, and the threads using the most
-resources. A device gets a warning in the list when any of these trigger:
+Each worker reports CPU, memory, and free disk space to the gateway and raises a warning when any of three thresholds trip:
 
-- **Low disk:** under 20 GB **and** under 10% free.
-- **Low memory:** under 10% free.
-- **High load:** CPU at 90% or above **and** load average above 1.5 per core.
+**Low disk** triggers when free space drops below 20 GB and below 10% of the disk.
 
-Agents see the same stats when picking a device for a [subthread](/docs/agent-tools/#handing-work-on). Automatic
-[thread placement](/docs/placement/) doesn't look at CPU, memory or disk warnings, though it does break ties toward the worker
-with the fewest running threads.
+**Low memory** triggers when less than 10% of memory is free.
+
+**High load** triggers when CPU hits 90% or higher and the load average passes 1.5 per core.
+
+Agents see these stats when choosing a worker for a [subthread](/docs/subthreads/). Automatic [placement](/docs/placement/)
+ignores CPU, memory, and disk warnings, and uses running-turn count only as a late tie-breaker.
 
 ## When something stops
 
-| What stops | What happens |
-| --- | --- |
-| The connection to the gateway | Running turns keep going |
-| An agent process during a turn | It restarts and [picks up where it left off](/docs/threads/#when-a-turn-is-cut-off) |
-| `mehd` or the device itself | Interrupted turns resume once it's back, and queued messages are delivered |
-| The disk fills up | Running turns stop; threads wait until you free space **and send a message** |
+If the connection to the gateway drops, running turns keep going because the worker runs the agent itself, then the worker waits
+to reconnect. If an agent process exits mid-turn, the worker restarts it and
+[picks up where it left off](/docs/threads/#when-a-turn-is-cut-off).
+
+If `mehd` or the computer stops, interrupted turns resume automatically once the worker returns, because messages and steps are
+logged to disk as they happen. Any queued messages waiting on the gateway are delivered then too.
+
+If the disk fills up, running turns stop right away so the worker never runs an agent whose steps it can't record safely. Those
+threads wait until you free space **and send a message** to continue.

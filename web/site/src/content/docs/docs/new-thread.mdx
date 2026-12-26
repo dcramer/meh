@@ -1,6 +1,6 @@
 ---
 title: Starting a thread
-description: Type and send. Project, device, profile, and model carry over from last time.
+description: What gets locked in when a thread starts, chats without a project, and how account limits work.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
@@ -13,45 +13,40 @@ import Shot from "../../../drawings/Shot.astro";
   alt="The new-thread composer showing the message box above selectors for project, device, profile, and model with effort."
 />
 
-Choosing **New thread** opens an empty composer pre-filled with your last choices, so usually you just type and send:
+New threads carry over your last project, device, account [profile](/docs/profiles/), model, and reasoning effort. Before you
+send, meh checks whether a worker can take the thread and warns you if anything will block or delay it, such as a chosen device
+being offline.
 
-- **Project:** defaults to the last project you used. Choose **New project** to [create one](/docs/projects/#starting-a-new-one)
-  right from the composer.
-- **Device:** pick a specific computer, a tag, or **Anywhere** (see [Where a thread runs](/docs/placement/)).
-- **Profile:** which agent and account pays for the thread (see [Profiles](/docs/profiles/)).
-- **Model and effort:** which model and reasoning effort to start with.
-
-If something will block or delay the thread (such as a chosen device being offline), a notice appears above the message box before
-you send.
-
-Once sent, a thread keeps its device and profile for its lifetime. You can switch models or effort at any time, and the change
-applies on the next turn. If a new model doesn't support your current effort level, meh adjusts it automatically and tells you (for
-example, *"Sonnet has no max effort, so it's on high."*).
+Once sent, a thread keeps its [worker](/docs/placement/) and profile for its whole life, so its files stay in one place and its
+usage is billed to one account. You can change the model or reasoning effort at any time for the next turn. If the new model
+doesn't support your current effort level, meh steps it down and tells you, for example *"Sonnet has no max effort, so it's on
+high."*
 
 ## Without a project
 
-For a quick question or work that doesn't belong in a Git repository, choose **Chat** instead of a project. The agent works in an
-empty temporary folder that [comes and goes like a worktree](/docs/worktrees/#a-chats-folder). Any files created in it are deleted
-after the chat is archived and cleaned up by the [janitor](/docs/janitor/).
+Choose **Chat** when work doesn't belong in a Git repository. The worker gives the agent an empty temporary folder that
+[behaves like a worktree](/docs/worktrees/#a-chats-folder). Its files are saved if the folder is cleaned up, then deleted for
+good once the chat is archived and [expires](/docs/janitor/#when-a-thread-expires).
 
-A chat inherits its [group](/docs/profiles/#keeping-work-and-personal-apart) from its profile, so a chat started with a Work
-profile gets your Work connectors and devices.
-
-A chat can't be converted into a Git project. If you want to keep files from a chat, ask the agent to copy them into a project
-folder.
+A chat inherits its [group](/docs/groups/) from its profile, so a chat started with a Work profile only reaches your Work
+connectors and devices. You can't turn a chat into a Git project later; to keep files from one, copy them into a project folder.
 
 ## Choosing a model
 
-For direct agent accounts, the model menu lists every model the agent offers, and new models appear automatically when the agent
-updates. If a model is only available on some of your devices (for example, because another worker hasn't updated yet), the menu
-names which devices have it, and [placement](/docs/placement/) routes the thread only to workers that offer it.
+Model availability works differently for direct agent accounts and shared provider keys because different parts of meh own them.
 
-For a shared provider key (such as OpenRouter, Vercel AI Gateway, OpenCode Go, or Radius), the menu shows only the models you
-turned on for that profile, with **Turn one on…** to add more.
+For a direct agent account, each worker inspects its installed agent and reports the available models to the gateway, so new
+models appear automatically once an agent updates. If a worker hasn't updated yet, the menu names which devices have the newer
+model, and [placement](/docs/placement/) routes the thread only to workers that offer it.
+
+For a shared provider key such as OpenRouter, Vercel AI Gateway, OpenCode Go, or Radius, the gateway holds the key and the list
+of models you turned on for that profile, so every worker offers the same set. If none are turned on yet, meh asks you to enable
+one before you can start a thread.
 
 ## What's left of a limit
 
-Subscription accounts show remaining usage right beside the account selector so you can see when a window is getting low.
+Subscription accounts show remaining usage inside the profile picker and warn above the message box when a window runs low or
+runs out.
 
 <Plate
   name="eclipse"
@@ -63,13 +58,11 @@ Subscription accounts show remaining usage right beside the account selector so 
   ]}
 />
 
-When a limit is reached, the send button changes to **Send at 14:30** (naming the day if it isn't today). You can queue your
-message for when the window resets, or start a new thread on another profile with room. meh never switches accounts automatically to
-bypass a limit.
+When a limit runs out, meh never switches accounts automatically so work never silently charges a different subscription or
+crosses account boundaries. You can still send to queue the message for when the window resets, or start a new thread on another
+profile. On desktop, the send button changes to **Send at** with the reset time.
 
-How usage is reported depends on the account:
-
-- **Claude Code** and **Codex** (device sign-ins) report remaining limits from the agent's replies.
-- **Antigravity** (Google accounts) checks usage separately via `agy usage` after turns.
-- **ChatGPT** shows a **See in ChatGPT** link instead of a percentage.
-- **API keys** show your spend so far (*"$… this month"*).
+How usage is reported depends on what the agent exposes. Claude subscriptions, and Codex signed in outside meh, report what's
+left with the agent's replies. For Antigravity, meh runs `agy usage` after turns. A ChatGPT plan signed in through meh doesn't
+report a percentage, so meh links to your usage in ChatGPT instead. API keys have no window that runs out, so meh shows what
+you've spent this month.

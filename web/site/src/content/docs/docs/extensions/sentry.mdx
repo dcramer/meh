@@ -5,33 +5,34 @@ plate: sentry
 ---
 
 Paste a [Sentry](https://sentry.io) issue link into a thread and your agent can inspect the stack trace, breadcrumbs, and logs and
-fix the root cause. The **Sentry** extension is installed by default and stays inactive until you sign in under **Settings >
-Extensions > Sentry**. It works with Sentry Cloud on US and EU hosts; for self-hosted Sentry, use
-[Your threads in your own tools](/docs/threads/#your-threads-in-your-own-tools) with a DSN instead.
+fix the root cause. The **Sentry** extension is on by default and stays inactive until you sign in. It supports Sentry Cloud on US
+and EU hosts; for self-hosted Sentry, export traces with a DSN under
+[Your threads in your own tools](/docs/threads/#your-threads-in-your-own-tools) instead.
 
 ## What signing in enables
 
-You sign in once via OAuth on desktop or mobile. Your token stays on your gateway (and refreshes automatically), so neither
-workers nor agents ever receive it. The OAuth grant covers reading organizations, issues, and events, and writing projects, teams,
-events, alerts, and dashboards:
+You sign in once with OAuth from desktop or mobile. Your gateway holds and refreshes the token, so workers and agents never
+receive it. The OAuth grant covers reading organizations, issues, and events, and writing projects, teams, events, alerts,
+dashboards, and saved queries.
 
-- **MCP tools and skills:** connects agents to [Sentry's remote MCP server](https://mcp.sentry.dev/) through your gateway and
-  exposes Sentry's skills (enable individual skills under **Settings > Skills**).
-- **`sentry` CLI:** meh downloads a hash-verified copy of Sentry's CLI (Linux and macOS) for agents to run locally, routing
-  authentication through your gateway. If you turn Sentry off for a [group](/docs/profiles/#keeping-work-and-personal-apart), its
-  workers don't receive the `sentry` command either.
-- **Over time page:** adds an **Over time** usage and activity overview page inside Settings.
+**MCP tools and skills.** Agents reach [Sentry's remote MCP server](https://mcp.sentry.dev/) through your gateway, which attaches
+the token on Sentry's hosts. Sentry's skills also appear so you can enable individual ones in skills settings.
+
+**`sentry` CLI.** On Linux and macOS, meh downloads a hash-verified copy of Sentry's CLI for agents to run locally, proxying its
+requests through your gateway so the token never reaches the worker. Turning Sentry off for a [group](/docs/groups/) withholds
+the `sentry` command from that group's workers too.
+
+**Over time.** An account page showing usage and activity.
 
 ## Your threads as traces
 
-In the desktop app under **Settings > Extensions > Sentry**, you can pick a Sentry project to receive thread traces (choosing the
-project is desktop-only). Whenever a turn completes in any thread on any worker, your gateway exports that turn as a single trace
-with every tool call, model name, and token count, even with all apps closed. If Sentry is temporarily unreachable, unsent turns are
-retained for up to **30 days**.
+From the desktop app, you can pick a Sentry project to receive thread traces; mobile can't change this setting. Whenever a turn
+finishes in any thread on any worker, your gateway exports that turn as a single trace with every tool call, model name, and token
+count, even when every app is closed. If Sentry is unreachable, the gateway retains unsent turns for up to 30 days.
 
-Because trace export sends [everything said and done](/docs/threads/#your-threads-in-your-own-tools) from every thread on your
-gateway (across all profiles and groups) with nothing scrubbed, pick a private Sentry project visible only to people authorized to
-read all of your threads.
+Trace export sends [everything said and done](/docs/threads/#your-threads-in-your-own-tools) from every thread on your gateway
+across all profiles and groups, with nothing scrubbed. Pick a private Sentry project restricted to people allowed to read all of
+your threads.
 
 ## Security
 
@@ -40,4 +41,4 @@ With Sentry connected, agents can resolve issues or delete alerts under your acc
 prompt-injection text aimed at agents.
 :::
 
-Clicking **Sign out** removes Sentry's tools and CLI from every agent and stops exporting thread traces.
+Signing out revokes Sentry's tools and CLI across every worker and stops exporting thread traces.

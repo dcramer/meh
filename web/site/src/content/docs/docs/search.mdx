@@ -4,38 +4,40 @@ description: Full-text search across every thread, message, and touched file on 
 plate: glass
 ---
 
-Press **Cmd+K** (macOS) or **Ctrl+K** (Linux and Windows) in the desktop app and type at least two characters. Matching threads,
-projects, and settings appear first, followed by matching lines from inside conversations (up to 30 threads total). Click a result
-to jump straight to that line with your terms highlighted.
+Thread titles, projects, and settings live on your [gateway](/docs/gateway/), while full conversations stay on each
+[worker](/docs/worker/) and are never copied to the gateway. Because of that split, search runs in two places at once.
 
-Narrow results with two filters (alone, combined, or alongside search words):
+In the desktop app (**Cmd+K** on macOS, **Ctrl+K** on Linux and Windows), matching thread titles, projects, and settings appear
+right away from the gateway. Once you type at least two characters, the gateway sends your query to every online worker and
+streams matching conversation lines back as they answer, up to 30 threads across workers. Each worker has 10 seconds to reply; any
+worker that is offline or doesn't answer in time is listed under *"Not searched: …"*.
 
-| Filter | Matches |
-| --- | --- |
-| `in:api` | Threads whose project name starts with `api` |
-| `file:due.rs` | Threads that modified a file whose path contains `due.rs` |
+On mobile, search only checks what the gateway already holds (thread titles, projects, profiles, and settings) and doesn't search
+full conversations on workers.
 
-## How search works
+## How matching works
 
-Search uses SQLite full-text indexing (FTS5), not semantic or fuzzy search. Every word you type must match by prefix (so `ref tok`
-matches *"refresh token"*). Archived threads are included automatically.
+Each worker maintains its own SQLite full-text index (FTS5), not semantic or fuzzy search. Every word you type must match the
+start of a word, so `ref tok` matches *"refresh token"*. Archived threads are included automatically.
 
-- **What is indexed:** messages, questions and answers, thread suggestions, agent steps and touched file paths, and pull request
-  notes. Command output is excluded because it's large and noisy.
-- **Where it runs:** thread titles are stored and searched on your gateway, while full conversation text stays on each worker and
-  is searched there. Each online worker has **10 seconds** to reply; offline or unresponsive workers are listed under *"Not
-  searched: …"*. Results stream back through the gateway as workers answer.
-- **Ordering:** threads are ordered by most recent activity; within a thread, matches prioritize what was said over what was done,
-  and newer lines over older ones.
-- **On mobile:** open search from the thread list on iPhone, iPad, or Android; mobile searches thread titles, projects, and
-  settings only, not full conversation text.
+Two filters narrow results, alone, combined, or alongside words: `in:api` matches threads whose project name starts with `api`,
+and `file:due.rs` matches threads that touched a file whose path contains `due.rs`.
+
+Threads come back ordered by most recent activity. Inside a thread, matches in what was said rank ahead of what was done, and
+newer lines rank ahead of older ones.
+
+## What is indexed
+
+Each worker indexes messages, questions and answers, thread suggestions, agent steps, touched file paths, and pull request notes.
+Command output is left out because it is large and noisy.
 
 :::note[Secrets pasted into messages are indexed]
-Because search indexes everything people and agents write in messages, any secret pasted directly into a message stays searchable
-until that thread is deleted. Use [`user_secret`](/docs/agent-tools/) instead of pasting secrets into chat.
+Because search indexes everything people and agents write in messages, any secret pasted into a message stays searchable until
+that thread is deleted. Use [`user_secret`](/docs/agent-tools/) instead of pasting secrets into chat.
 :::
 
-## Agent search
+## How agents search
 
-Agents can search past work in their own project with the [`thread_search`](/docs/agent-tools/) tool (including `file:` filters) to
-see what was tried before.
+Agents can search past work with the [`thread_search`](/docs/agent-tools/) tool, including by file path, to see what was tried
+before. It searches the thread's own project by default; outside a [sandbox](/docs/sandbox/), an agent can also name another
+project.

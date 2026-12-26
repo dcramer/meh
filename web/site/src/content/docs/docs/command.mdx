@@ -21,8 +21,7 @@ instead, and scripts have [the API](/docs/api/).
   ]}
 />
 
-In the usage lines below, fill in what's in `<...>`, leave out what's in `[...]`, and `|` means one or the other. Every command
-accepts `--json` and `--help` (or `meh help <command>`).
+Every command accepts `--json` and `--help`, or `meh help <command>`.
 
 ## Find what's wrong
 
@@ -176,9 +175,9 @@ error: 1 thing needs attention`}
 
 ## In a script
 
-- `--json` prints JSON to stdout, and errors as JSON on stderr. `meh logs --json` prints one JSON object per line.
-- Without `--json`, table columns are separated by tabs when stdout isn't a terminal.
-- Commands never prompt without a terminal. Destructive commands require `--yes` there.
+Pass `--json` to print JSON to stdout and JSON errors to stderr; `meh logs --json` prints one JSON object per line. Without `--json`,
+table columns are tab-separated when stdout isn't a terminal. Commands never prompt without a terminal, so destructive commands
+require `--yes`.
 
 ### Exit codes
 

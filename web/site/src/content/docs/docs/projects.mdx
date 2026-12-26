@@ -1,60 +1,61 @@
 ---
 title: Projects
-description: A Git repository or a folder of repositories registered once in your gateway.
+description: A Git repository or folder registered once on your gateway so your workers can run threads in it.
 plate: book
 ---
 
-A project is a Git repository (or a folder of repositories) registered once in your gateway's shared settings so every worker that
-can access it can run threads in it.
+A project is a Git repository registered once in your [gateway](/docs/gateway/)'s shared settings. Every [worker](/docs/worker/)
+that can reach that repository can then run threads in it with the same habitat, instructions, skills, connectors, and setup
+scripts.
 
-## Adding one
+## How the gateway and workers share a project<a id="adding-one" />
 
-Open **Settings > Projects** and choose **Add a project**. The list shows repositories your agents have worked in, repositories in
-your clone folder, and your repositories on GitHub (if you've [signed in](/docs/pull-requests/#signing-in)). meh doesn't scan
-your whole disk; pick **Choose a folder…** to add any other path on a device.
+The gateway owns the project record and its shared settings, while each worker owns its local checkout on disk. meh never scans
+your disk for repositories or copies repository files directly between workers. Instead, you add a repository from recent agent
+checkouts, your clone folder, your GitHub repositories if you've [signed in](/docs/pull-requests/#signing-in), or a local path on
+a device.
 
-If a repository has an `origin` remote, any worker that can clone it can run threads for that project. If it has no `origin`
-remote, the project runs only on the device where that folder lives.
+Whether a project can run across multiple workers depends on its `origin` remote. If the repository has an `origin` remote, the
+gateway shares it across your devices and any worker that can clone from that remote can run threads in it. If it has no `origin`
+remote, the project stays tied to the single worker that holds that folder.
 
-## Starting a new one
+When a worker starts a thread for a Git project it doesn't have locally yet, it clones the repository from `origin` into
+`~/.meh/repositories`, or into that device's **Cloned repos** folder if you changed it. If a checkout already exists there, the
+worker reuses it. If another repository already uses that folder name, meh appends `-2`.
 
-Choose **New project** from the new-thread composer or at the bottom of **Add a project**:
+### Starting from a folder without Git<a id="starting-a-new-one" />
 
-- **Empty project:** give it a name and pick where to create it. meh initializes a fresh Git repository ready for threads.
-- **Existing folder without Git:** meh inspects the folder, lists up to 20 files worth checking first (so you don't commit
-  secrets by accident), and offers to initialize Git and commit them, or skip committing if you prefer or if there are too many
-  files.
+You can initialize an empty repository or turn an existing non-Git folder into a project. For an existing folder, meh inspects it
+first and flags up to 20 files worth checking so you don't commit secrets by accident. You can then initialize Git with an initial
+commit, or skip committing if you prefer or if there are too many files.
 
 ## Folder projects
 
-If you add a plain folder containing multiple Git repositories instead of a single repository, meh creates a **folder project**.
-Threads and subthreads run only on that device, directly in the live folder rather than in isolated worktrees. Concurrent threads
-share the same files on disk, with no [sandbox](/docs/sandbox/), no setup or cleanup scripts, no pull requests through meh, and no
-automatic worktree cleanup by the [janitor](/docs/janitor/).
+If you register a plain folder containing several Git repositories instead of a single repository, meh creates a **folder
+project**. Because there is no single repository to branch or clone, meh can't isolate threads from one another or distribute the
+project to other machines.
 
-## Where it's cloned
+Threads and subthreads in a folder project run only on the device where that folder lives, directly inside the live folder. That
+means concurrent threads share the same files on disk and can step on each other's edits. Folder projects also have no
+[sandbox](/docs/sandbox/), no setup or cleanup scripts, no pull requests through meh, and [cleanup](/docs/janitor/) never
+touches the folder.
 
-When a worker starts a thread for a Git project it doesn't have locally yet, meh clones it into `~/.meh/repositories` (or the
-**Cloned repos** folder configured on that device's page). If that checkout already exists there, meh reuses it; if another
-repository already uses the same folder name, meh appends `-2`.
+## Shared settings and scripts<a id="what-you-can-set" />
 
-## What you can set
+Because a project's configuration lives on the gateway, every worker gets the same setup without per-machine config. A project can
+override the default [habitat](/docs/habitats/#which-one-a-thread-gets), belong to a [group](/docs/groups/) to keep work and
+personal accounts or devices apart, and carry its own instructions, [skills](/docs/skills/), and connectors.
 
-Open a project under **Settings > Projects** to configure:
-
-- **Setup and cleanup scripts:** shell commands run when a [worktree is created](/docs/worktrees/#making-it-ready) or removed.
-- **Habitat and group:** override the default [habitat](/docs/habitats/#which-one-a-thread-gets) or assign the project to a
-  [group](/docs/profiles/#keeping-work-and-personal-apart).
-- **Instructions, Skills, and Connectors:** project-specific instructions, [skills](/docs/skills/), and connectors configured in
-  meh.
-- **Rename and folder paths:** rename the project or see where it lives on each device.
+A Git project can also define setup and cleanup scripts that a worker runs when a
+[worktree is created](/docs/worktrees/#making-it-ready) or removed. Because the gateway distributes those scripts to every worker,
+changing one runs shell commands as your user on every machine that picks up a thread in that project.
 
 :::caution[Scripts run as your user on every worker]
-Desktop apps, scripts, and `meh` on the gateway can edit a project's setup and cleanup scripts (phones can't). Every change is
+Desktop apps, scripts, and `meh` on the gateway can edit a project's setup and cleanup scripts. Phones can't. Every change is
 recorded in [`meh audit`](/docs/command/#meh-audit).
 :::
 
 ## Removing a project
 
-Removing a project deletes it (and any connectors added only to that project) from meh across all your devices. Your folders,
-checkouts, and Git branches on disk are left untouched.
+Removing a project deletes its entry from the gateway across all your devices, along with any connectors added only to that
+project. Because workers own their files on disk, your folders, checkouts, and Git branches are left untouched.

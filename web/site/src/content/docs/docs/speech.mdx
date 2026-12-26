@@ -1,48 +1,45 @@
 ---
 title: Speech to text
-description: Local voice dictation built into the desktop and mobile apps. Audio stays in memory and never leaves your device.
+description: On-device voice dictation in the desktop and mobile apps. Audio stays in memory and never leaves your device.
 plate: microphone
 ---
 
-Speech to text runs entirely inside the [desktop](/docs/desktop/) and [mobile](/docs/mobile/) apps, never on your gateway, workers,
-or a cloud server. Audio stays in memory while transcribing and is never saved to disk or uploaded; only the text message you
-choose to send leaves your device.
+Speech to text runs locally inside the [desktop](/docs/desktop/) and [mobile](/docs/mobile/) apps, never on your gateway, workers,
+or a cloud server. Audio stays in memory while it transcribes and is never written to disk or uploaded; only the text you send
+leaves your device.
 
-On desktop, press **Cmd+I** (macOS) or **Ctrl+I** (Linux and Windows) to dictate: hold the shortcut while speaking, or press
-once to start and again to stop.
+Claude Code's built-in dictation [sends your audio to Anthropic](https://code.claude.com/docs/en/voice-dictation). Keeping
+dictation in the client means audio stays private and behaves the same way across every agent. Custom vocabulary words you add
+for code terms or project names live in your [shared settings](/docs/gateway/#shared-settings) on the gateway and apply locally on
+every device.
 
 ## Desktop engines
 
-On macOS, Linux, and Windows, speech to text starts **Off**. Pick an engine in Settings to download its model from Hugging Face (at
-a pinned commit, verified by hash) and run locally on your CPU via [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)
-with no GPU required:
+Dictation starts **Off** on macOS, Linux, and Windows so meh doesn't download a half-gigabyte model unasked. Picking an engine
+downloads the model from Hugging Face at a pinned commit, verifies its SHA-256 hash, and runs it on your CPU through
+[transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) with no GPU required. Press **Cmd+I** on macOS, or **Ctrl+I**
+on Linux and Windows, to hold-to-talk or toggle dictation on and off.
 
-### Parakeet Ultra (~486 MB)
+Only the selected model stays on disk. Switching back to **Off** deletes it.
 
-Built by Moondream from NVIDIA's Parakeet v3. Most accurate overall; writes out your text once you finish speaking.
+### Parakeet Ultra
 
-### Nemotron Unified (~485 MB)
+About 486 MB. Built by Moondream from NVIDIA's Parakeet v3. Most accurate overall, transcribing once you finish speaking.
 
-NVIDIA's streaming model. Writes text live as you speak; best suited for English.
+### Nemotron Unified
 
-Only your currently selected model stays on disk; switching back to **Off** deletes the downloaded model.
+About 485 MB. NVIDIA's streaming model. Writes text live as you speak, and works best in English.
 
 ## Mobile engines
 
-Tap the microphone button in the composer to start and stop dictation (recordings can last up to **5 minutes** at a time). Model
-downloads wait for Wi-Fi unless you tap **Download now**.
+Recordings cap at 5 minutes at a time. Model downloads wait for Wi-Fi unless you tap **Download now**.
 
 ### iPhone and iPad
 
-Starts with **Apple's built-in on-device engine** (where available) for instant startup. You can also download **Nemotron** for
-better accuracy on programming terms: ~621 MB on an iPhone with an A17 Pro or newer, where it runs on the Neural Engine, and ~485 MB
-on others. Requires Microphone and Speech Recognition permissions.
+Starts with Apple's built-in on-device engine where available, requiring no download and using Apple's Speech Recognition
+permission. You can switch to Nemotron for better accuracy on programming terms. On an iPhone with an A17 Pro or newer, meh
+downloads a ~621 MB CoreML build that runs on the Neural Engine; on older devices, it downloads the ~485 MB build.
 
 ### Android
 
-Starts with **no engine** enabled. Download **Nemotron** (~485 MB) in Settings to enable dictation. Requires Microphone permission.
-
-## Why not the agent's own dictation
-
-Claude Code's built-in dictation [sends your audio to Anthropic](https://code.claude.com/docs/en/voice-dictation). meh's dictation
-stays completely on-device and works identically across every agent.
+Starts with no engine enabled. Turning dictation on downloads Nemotron (~485 MB).

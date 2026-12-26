@@ -1,0 +1,72 @@
+---
+title: Groups
+description: Keep work and personal projects, accounts, and devices apart on the same gateway.
+---
+
+A **group** is a label, such as `Work` or `Personal`, that keeps one set of projects, accounts, devices, and tools from mixing
+with another on the same gateway. Grouping is optional.
+
+Say you put your employer's repositories, your company Claude account, and your office computer in `Work`, and your own projects,
+account, and home server in `Personal`. A thread in a work repository never touches your personal account or home server, and your
+own projects never run on the office computer or bill the company account. Any computer or account you leave ungrouped works with
+both.
+
+A group prevents accidental mix-ups, but it [isn't a security boundary](#not-a-security-boundary), because everything still shares
+one gateway.
+
+## What belongs to a group
+
+Most things belong to at most one group, or none.
+
+**Projects, profiles, devices, and GitHub skill repositories** each take a single group or none. An ungrouped device, profile,
+or skill repository works with every project. A grouped one works only with projects in that exact group, never with ungrouped
+projects and never with another group. An ungrouped project runs only on ungrouped devices with ungrouped profiles and ungrouped
+skill repositories.
+
+**Chats** inherit their group from the profile you start them with. A chat started with a `Work` profile runs on `Work` (or
+ungrouped) devices and gets connectors enabled for `Work` chats.
+
+**Connectors and extensions with tools or commands** can be turned on in several groups at once through **Used in**, alongside
+chats, all projects, or specific projects. Skills from a connector or extension follow its **Used in** setting. Extension panels
+such as Changes or Graph don't use groups.
+
+A worker only receives lent keys for profiles and local connectors its group allows. Agents also stay inside their thread's
+exact group for every [subthread](/docs/subthreads/) and cross-project lookup; even an ungrouped project can't reach into a
+grouped one, or the other way around.
+
+## How things join a group
+
+Profiles that share a provider key always move together when you change a group. Where the choice is unambiguous, meh also fills
+in the group automatically when something is added.
+
+Adding a Git project puts it in a group only if every existing project from the same Git host and owner is already in that
+group. Adding a local folder project with no Git remote inherits its device's group. When a grouped worker joins the gateway,
+any projects and local agent sign-ins it brings along inherit that worker's group; if the worker isn't grouped, brought projects
+still check the same-owner rule.
+
+## GitHub's `gh` and extension commands
+
+Because meh's [GitHub](/docs/pull-requests/) sign-in reaches every repository your GitHub account can see, `gh` is off by
+default in every group. A grouped worker doesn't receive meh's `gh` until you turn GitHub on for that group or one of its
+projects. If the worker has its own local `gh` installed, that local sign-in keeps working on its own.
+
+Leaving `gh` off for a group doesn't stop meh's own clones, fetches, thread-branch pushes, or `pr_open`. The gateway already
+restricts those to projects in the worker's group and their `meh/` branches.
+
+Other [extensions](/docs/extensions/) follow the same rule for their CLI commands: a grouped worker only receives CLI commands
+for extensions enabled in that group. Extensions that bring only CLI commands (like GitHub) are off in groups by default,
+whereas extensions that also bring MCP tools (like [Sentry](/docs/extensions/sentry/)) are on everywhere until you restrict them
+under **Used in**.
+
+Thread trace export to Sentry or OpenTelemetry doesn't use groups. When export is on, your gateway sends completed turns from
+every thread across all groups.
+
+## Not a security boundary
+
+Groups prevent accidental mix-ups, such as running a work project on a home machine or handing a work repository your personal
+`gh`. They are **not** a security boundary between devices that share a gateway.
+
+Every worker on the gateway receives shared settings, workers report which project a thread belongs to, and whoever controls the
+gateway computer holds every stored key. Outside a sandbox, a tricked agent on a worker can still read any key lent to that
+worker, or take over the whole gateway if the desktop app or a script key lives on the same machine. If two environments can't
+share trust, run a separate gateway or isolate your workers; see [Security](/docs/security/).

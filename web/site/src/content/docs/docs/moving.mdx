@@ -4,23 +4,20 @@ description: How to move the gateway, switch to another one, or go on without on
 plate: cart
 ---
 
-import Grid from "../../../drawings/Grid.astro";
 import Route from "../../../drawings/Route.astro";
 
-<Grid
-  columns={["Your settings and keys", "Your threads"]}
-  rows={[
-    ["<a href='#moving-it'>Move it</a> to another device", { yes: "Move along" }, { yes: "Stay where they are" }],
-    ["<a href='#using-another-one'>Use another one</a> you have", { partly: "Move along, if you choose" }, { partly: "Come along, if you choose" }],
-    ["<a href='#losing-it'>Go on without it</a>", { no: "Lost" }, { partly: "Those on other devices stay" }],
-  ]}
-/>
+What happens to your settings, keys, and threads depends on why the gateway is changing. [Moving it](#moving-it) to another
+worker carries your settings, keys, and paired devices over automatically while threads stay where they ran.
+[Using another gateway](#using-another-one) you already have lets you choose which gateway's settings survive and which threads
+come along. [Losing a gateway](#losing-it) loses its settings, keys, and any threads that ran on that machine, while threads on
+your other workers stay on disk and return once you connect them to a new gateway.
 
 ## Moving it
 
-In **Settings > Devices**, open the worker that should take over and choose **Make it the gateway…**. Your other paired devices
-follow the new gateway automatically without re-pairing. Both the current gateway and the new one must be online, on the same meh
-version, and have **no threads running on those two devices** (threads on your other workers can keep running).
+Choose **Make it the gateway…** on the worker that should take over. Both the current gateway and the new one must be online, on
+the same meh version, and have no threads running on those two devices. Pausing activity on both prevents in-flight writes or
+sign-in renewals from being lost during the copy. Threads on your other workers keep running, and your other paired devices
+follow the new gateway automatically without re-pairing.
 
 <Route
   stops={[
@@ -36,50 +33,56 @@ version, and have **no threads running on those two devices** (threads on your o
   caption="Your settings, API keys, shared sign-ins and secrets move to the new gateway. The old gateway deletes its gateway secrets and becomes a worker, keeping its threads and local agent sign-ins."
 />
 
-Offline devices, other desktop apps, and phones aren't tested during the reach check, so verify they can reach the new gateway
-yourself. Leave the old gateway powered on for a while: for **30 days**, it redirects returning devices to the new address. If an
-offline app or phone misses that 30-day window (or the old gateway was shut down early), click **Can't reach &lt;gateway&gt; >
-Change address** to point it at the new address without re-pairing.
+Offline devices, other desktop apps, and phones aren't tested during the reach check, so make sure they can reach the new
+gateway yourself. Leave the old gateway powered on for a while: for 30 days, it redirects returning devices to the new address.
+If an offline app or phone misses that 30-day window, or if the old gateway was shut down early, use **Change address** to point
+it at the new address without re-pairing.
 
 Moving *from* WSL works normally. Moving *to* a WSL instance that other devices can't reach is refused until you set up a VPN
-(such as Tailscale) inside WSL.
+such as Tailscale inside WSL.
 
 ## Using another one
 
-In **Settings > Devices**, choose **Add device > Server** and enter an SSH target, or paste a link from `meh setup code`. Suppose
-your current gateway is `atlas`, and the computer you're connecting (`studio`) is already running as a gateway of its own. meh
-offers two paths:
+Sometimes you connect a machine that is already running as a gateway of its own. Suppose your current gateway is `atlas` and you
+add `studio`, which is also a gateway. Each gateway has its own identity, secrets, and device pairings, so meh doesn't try to
+merge them; instead it asks whether `studio` should become your gateway or join `atlas` as a worker.
 
-- **Make studio your gateway?:** moves you over to `studio`. If `studio` is still unconfigured, you choose between **Move to
-  studio** (moves `atlas`'s settings, keys and shared sign-ins to `studio`, preserving your paired devices while `atlas` becomes a
-  worker keeping its threads) and **Start fresh instead** (starts clean on `studio`, letting you choose whether `atlas` joins
-  `studio` as a worker or stays a separate gateway you can switch back to). If `studio` already has its own settings, the choices
-  read **Replace it with what's on atlas…** and **Use what's on studio**.
-- **Let it join atlas:** keeps `atlas` as your gateway and brings `studio`'s threads, projects, and local agent sign-ins over as a
-  worker, deleting `studio`'s own gateway settings and keys.
+### Keep your current settings
+
+To move everything from `atlas` onto `studio`, choose **Move to studio**, or **Replace it with what's on atlas…** if `studio`
+already has settings of its own. Your settings, keys, shared sign-ins, and paired devices move to `studio`, and `atlas` becomes
+a worker that keeps its threads.
+
+To leave `atlas` in charge, choose **Let it join atlas**. `studio` becomes a worker with its threads, projects, and local agent
+sign-ins, while its own gateway settings and keys are deleted.
+
+### Use the other gateway, or start fresh
+
+Choose **Use what's on studio**, or **Start fresh instead** if `studio` has nothing set up yet. You then decide whether `atlas`
+joins as a worker or stays a separate gateway you can switch back to.
+
+If `atlas` joins, its threads, projects, and local agent sign-ins come along, while its other gateway settings are deleted.
+Threads that used a shared API key or gateway-held sign-in can still be read, though you have to continue the work in a new
+thread because a thread keeps its [profile](/docs/profiles/) for life. Send or copy any queued messages before switching:
+unsent messages for the old gateway are kept for 7 days, then deleted.
 
 :::caution[Two sets of gateway settings can't be merged]
-Replacing a gateway's settings permanently deletes its old settings, API keys and shared sign-ins, and any other devices paired
+Replacing a gateway's settings permanently deletes its old settings, API keys, and shared sign-ins, and any other devices paired
 with that replaced gateway have to be added again. Likewise, if you switch to `studio`'s own settings, other devices paired only
 with `atlas` must be added to `studio`.
 :::
 
-If you switch to `studio`'s settings and `atlas` becomes a worker, `atlas`'s threads, projects and local agent sign-ins come along,
-while its other gateway settings are deleted. Threads that depended on shared API keys or gateway-held sign-ins will need a new
-[profile](/docs/profiles/) before they can continue. Send or copy any queued messages before switching; unsent messages for the old
-gateway are kept for 7 days, then deleted.
-
 ## Losing it
 
-meh keeps no remote backup of your gateway's data (stored under `~/.meh` on the gateway machine). If the gateway only changed IP
-address or network, click **Can't reach &lt;gateway&gt;** and choose **Change address** instead of switching gateways.
+meh keeps no remote backup of your gateway's data in `~/.meh`. If the gateway only changed IP address or network, use **Change
+address** instead of switching gateways.
 
-If the gateway machine is truly gone, click **Can't reach &lt;gateway&gt;** and choose **Use another gateway** (you can still
-click **Back** to keep the old gateway until the new one lets you in):
+If the gateway machine is truly gone, choose **Use another gateway**. You can still go back to the old gateway until the new one
+lets you in.
 
-1. Set up a new gateway (or connect to an existing one) and re-enter your settings, API keys and connectors.
+1. Set up a new gateway, or connect to an existing one, and re-enter your settings, API keys, and connectors.
 2. On each remaining worker, run `meh setup reset` to leave the lost gateway.
-3. Add each worker to the new gateway. Its threads, projects and local agent sign-ins come back.
+3. Add each worker to the new gateway. Its threads, projects, and local agent sign-ins come back.
 
 Your old gateway's settings, API keys, connectors, gateway-held sign-ins, and any threads that ran on the lost gateway machine
 itself are gone.

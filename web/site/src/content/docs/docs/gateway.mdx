@@ -6,83 +6,94 @@ plate: trumpet
 
 import Anatomy from "../../../drawings/Anatomy.astro";
 
-[Clients](/docs/) and [workers](/docs/worker/) connect to one gateway, and never directly to each other. A worker calls out to
-the gateway and receives orders over that same connection, so workers need no open ports and can sit behind any router.
+The gateway is the single coordinator of a meh setup. [Clients](/docs/) and [workers](/docs/worker/) connect to it and never
+directly to each other. Workers open the connection outward and take orders over it, so they need no open ports and work behind
+any router or NAT.
 
-Your gateway's computer can also run threads as a worker. Because there's only one gateway, put it on a computer you trust that
-stays on. You can [move it](/docs/moving/) to another device later.
+The gateway's computer can also run threads as a worker. Because there's only one gateway, everything runs through it and waits
+when it's off. Put it on a computer you trust that stays on. You can [move it](/docs/moving/) to another device later.
 
 ## What's where
 
 <Anatomy caption="The gateway also <a href='/docs/placement/'>picks a worker</a> for each new thread, <a href='/docs/pairing/'>lets devices in</a>, and cuts them off." />
 
-The gateway holds what needs to stay shared across devices: settings, the list of threads, device access, API keys, sign-ins,
-usage and notifications. Workers keep the heavy data for their own threads: conversations and code.
+Three roles split the work, so you set things up once while your code and history stay where they are.
+
+**The gateway** owns everything shared across devices. It handles device access, shared settings, the thread list, worker
+[placement](/docs/placement/), usage, notifications, API keys, and shared sign-ins. It also calls external services such as GitHub
+and remote MCP connectors on your behalf, so their keys never have to leave the gateway.
+
+**Each worker** owns everything about its own threads: conversation logs, worktrees, agent processes, and archiving. Because a
+worker owns its threads, turns already running keep going even if the gateway goes offline, and large repositories aren't copied
+across machines.
+
+**Each client** only shows what the gateway reports and sends what you ask for. It never talks to a worker directly. The gateway
+relays live interactions, such as sending a message, opening a terminal, or watching a live screen, and answers everything else from
+what workers have already reported.
 
 Each turn's token usage and reported cost are counted once on the gateway and stay recorded even if you delete the thread or
-remove the device. You can inspect usage on each profile's page, in **Activity** on desktop, or under **Usage** on iPhone.
+remove the worker.
 
 ## Shared settings
 
-Your projects, profiles, devices, connectors and skills stay in sync across every client.
+Projects, profiles, devices, connectors, and skills sync across every client through the gateway. Appearance and notification
+preferences stay local to each app.
 
-When you change a setting in an app, it appears immediately and the last change wins. If the gateway is offline, settings changes
-wait on disk in the app and sync automatically once the gateway is back, even if you quit and reopen the app. Actions that need an immediate
-answer from the gateway, such as adding a device, key or connector, require a live connection. If the gateway refuses a change,
-the app rolls it back and tells you why.
-
-Appearance and notification preferences stay local to each app.
+A changed setting shows in the app at once, and if two devices change the same one, the last change wins. If the gateway is offline,
+changes wait on disk and sync once it returns, even across an app restart. Actions that need an immediate decision from the gateway,
+such as adding a device, key, or connector, require a live connection. If the gateway refuses a change, the app rolls it back and
+explains why.
 
 ## Away from home
 
-For security, the gateway doesn't listen on public internet addresses. To reach it away from home, put your gateway and devices
-on any VPN. meh detects Tailscale, WireGuard, OpenVPN, NetBird, ZeroTier, and Nebula automatically.
+The gateway doesn't listen on public internet addresses by default. To reach it away from home, put the gateway and your other
+devices on a VPN. meh recognizes Tailscale, WireGuard, OpenVPN, NetBird, ZeroTier, and Nebula automatically, with no extra
+configuration in meh.
 
-If you don't already have a VPN, [Tailscale](https://tailscale.com/download) is the simplest place to start:
+If you don't run a VPN already, [Tailscale](https://tailscale.com/download) is the simplest choice: install it on the gateway and
+each device that needs to reach it, and sign in to the same Tailscale network. If your gateway runs inside WSL, install the VPN
+inside WSL unless you use mirrored networking, where a VPN on Windows works too.
 
-1. Install it on your gateway and on each device that needs to reach it. If your gateway runs in WSL, install Tailscale inside
-   WSL (unless you use mirrored networking, where a VPN on Windows works too).
-2. Sign in to the same Tailscale network on all of them.
+Connected apps, phones, and workers learn new gateway addresses automatically while online, so adding a VPN while still on the
+same network requires no re-pairing. If your VPN filters traffic, allow the gateway's port. It uses `7433` by default, and
+`meh status` on the gateway shows the active port.
 
-There's nothing to configure in meh. Connected apps, phones and workers learn new addresses automatically, so set up your VPN
-while you're still on the same network. If your VPN has firewall rules, allow the gateway's port (`7433` by default; `meh status`
-on the gateway shows the active port).
-
-If a device loses track of the gateway (for example, if your router assigns a new local address or you set up a VPN after leaving
-home), click **Can't reach &lt;gateway&gt;** and choose **Change address** in the app (on any computer other than the gateway
-itself). On a worker, run `meh setup join <address>`, which keeps its existing pairing.
+If a device loses track of the gateway, such as after a router reassigns a local IP or you add a VPN after leaving home,
+use **Change address** in the app on any computer other than the gateway itself, or run `meh setup join <address>` on a worker.
+Both keep the device's existing pairing.
 
 ## When a side is gone
 
 ### Your app is closed
 
-Agents keep running without your app. Open meh on another computer or your phone to read and reply.
+Agents keep running without your app. Any other computer or phone connected to the gateway picks up the same state.
 
 ### A worker is off
 
-That worker's threads pause until it comes back online. Apps still show cached copies of those threads, and any messages you send
-wait on the gateway until the worker reconnects. Threads on other workers aren't affected.
+That worker's threads pause until it reconnects, while threads on other workers are unaffected. Apps show cached copies of the
+offline worker's threads, and messages you send queue on the gateway until the worker returns.
 
 ### The gateway is off
 
-Agents on **other** workers finish the turn they're on, then wait while those workers keep trying to reconnect. Threads on the gateway's
-own computer stop if that computer is off.
+Agents on other computers finish the turn they're on, then wait while those workers keep trying to reconnect. Threads on the
+gateway's own computer stop if that computer is off.
 
-Apps still show cached threads and hold [new messages on disk](/docs/conversation/#if-a-device-is-offline) until the gateway returns.
-While the gateway is unreachable, anything that passes through it pauses: starting new threads, remote connectors, `gh`, meh's
-own Git fetches and pushes, pull request updates, ChatGPT sign-in renewals (once a worker's current pass expires), and lent API
-or local connector keys on any worker whose [mehd](/docs/mehd/) restarts.
+Apps only have a cache while the gateway is away, and whatever you send
+[waits on disk](/docs/conversation/#if-a-device-is-offline) until the gateway returns. Anything that goes through the gateway
+pauses in the meantime. You can't start new threads, use remote connectors, or run `gh`, and meh's own Git fetches, pushes, and
+pull request updates pause. ChatGPT sign-ins also stop renewing once a worker's current pass expires, and any worker whose
+[mehd](/docs/mehd/) restarts can't get lent API or local-connector keys until the gateway is back.
 
-If a gateway is lost for good, see [changing gateways](/docs/moving/).
+If a gateway is lost for good, see [Changing gateways](/docs/moving/).
 
 ## Ports, addresses and audit log
 
-The gateway listens on port `7433` (or the next free port up to `8432`) on private networks and VPNs only, unless you pass a
-specific IP address with `meh setup gateway --listen`. Run `meh status` on the gateway to see the active addresses and port. It
-announces itself on your local network by ID (never over a VPN).
+By default, the gateway listens on port `7433`, or the next free port up to `8432`, on private networks and VPNs only. Pass a
+specific IP address with `meh setup gateway --listen` to override that. On your local network, the gateway announces itself by ID
+so nearby apps can find it; it never announces itself over a VPN.
 
-`meh audit` prints the newest 50,000 actions taken by every device, clients and workers alike (including pushes and subthreads).
-Run it on the gateway or from any computer with the desktop app or a script key.
+`meh audit` prints the newest 50,000 actions taken across every device, clients and workers alike, including pushes and
+subthreads. It works on the gateway or from any computer with a paired desktop app or script key.
 
-Because whoever controls the gateway controls every worker and holds your keys, read [Security](/docs/security/) before exposing
-more devices, and act quickly [if it's stolen](/docs/moving/#if-it-was-stolen).
+Because whoever controls the gateway controls every worker and holds your shared keys, read [Security](/docs/security/) before
+adding more devices, and act quickly [if it was stolen](/docs/moving/#if-it-was-stolen).

@@ -47,13 +47,11 @@ into the conversation log.
   note="The secret is written to a temporary file and never stored in the conversation or meh's databases. It is deleted when the timeout expires or when the thread is archived. If a shell command prints the secret, that output stays in the thread."
 />
 
-## Waiting and planning
+## Waiting and planning<a id="waiting" />
 
-<a id="waiting" />
-
-Agents wait often: for CI checks, subthreads, or reviews. If an agent polls in a loop, every check forces it to re-read the entire
-conversation, burning tokens each time. Instead, it calls `wait` to declare what it is waiting for and ends its turn. The worker
-watches and wakes it when the condition is met. Every wait has a deadline of at most 24 hours (1 hour by default).
+Polling CI checks, reviews, or subthreads in a loop forces an agent to re-read its whole conversation on every check. Calling
+`wait` declares what it's waiting for and ends the turn; the worker watches and wakes the agent once the condition is met. Every
+wait has a deadline of 1 hour by default and at most 24 hours.
 
 <Plate
   name="waits"
@@ -79,10 +77,10 @@ watches and wakes it when the condition is met. Every wait has a deadline of at 
 
 <a id="a-new-task" />
 
-If you ask an agent in a project thread for something unrelated to its current work, it calls `thread_offer` (and marks the plan
-as `new_task`) instead of mixing changes together. You choose **New thread** to start fresh with the same profile and model, or
-**Do it here** to keep going. In a
-[chat](/docs/new-thread/#without-a-project), agents only ask this for work that belongs in one of your projects.
+When you ask an agent in a project thread for unrelated work, it calls `thread_offer` first and ends its turn instead of mixing
+changes together. You pick **New thread** to start fresh with the same profile and model, or **Do it here** to keep going. Only if
+you pick **Do it here** does the agent mark its plan as `new_task`. In a [chat](/docs/new-thread/#without-a-project), agents only
+offer this for work that belongs in one of your projects.
 
 ### `thread_offer`
 
@@ -90,8 +88,9 @@ as `new_task`) instead of mixing changes together. You choose **New thread** to 
 
 <a id="work-it-noticed" />
 
-When an agent spots a bug or follow-up outside its current task, `thread_suggest` posts a card with **Start thread**, **Do it
-here**, and **Dismiss** without marking the thread as waiting on you.
+When an agent spots a bug or follow-up outside its current task, `thread_suggest` posts a card without marking the thread as
+waiting on you: **Start thread**, **Do it here**, and **Dismiss** in the same project, or **Start in &lt;project&gt;** and
+**Dismiss** for another project.
 
 ### `thread_suggest`
 
@@ -104,7 +103,7 @@ here**, and **Dismiss** without marking the thread as waiting on you.
 ## Panels and previews
 
 Agents can render interactive HTML mockups or charts inline, attach screenshots and 3D models, open dev servers beside the
-conversation, inspect your open [panels](/docs/desktop/#the-panel), or build and preview a
+conversation, inspect open [panels](/docs/desktop/#the-panel), or build and preview a
 [custom extension](/docs/extensions/#making-one).
 
 ### `html_show`
@@ -149,15 +148,9 @@ Agents use these tools to push commits and track [pull requests](/docs/pull-requ
 
 ## Handing work on
 
-A thread started by another thread via `thread_start` is a **subthread**. The parent commits any changes it wants to share first,
-so the subthread branches from that commit in its own worktree, even on another worker (such as a machine with a GPU). Subthread
-commits stay on their own branch instead of merging automatically into the parent, so the parent decides what to merge or review.
-If the agent names another project of the same group, the subthread starts from that project's default branch instead, and its
-commits stay in that repository.
-
-A subthread inherits its parent's device, profile, and model unless the agent asks for different ones. If the chosen worker still
-needs a sign-in for that profile, the subthread waits and meh prompts you. The parent hears automatically when its subthread
-finishes, fails, stops, or asks a question, even across restarts or offline gaps.
+A thread started by another thread through `thread_start` is a **subthread**, running in its own worktree or on another worker
+with commits kept on its own branch until the parent merges or reviews them. See [Subthreads](/docs/subthreads/) for how
+subthreads start, where they run, and how results and commits come back.
 
 ### `thread_start`
 
@@ -222,18 +215,13 @@ Agents load enabled [skills](/docs/skills/#how-an-agent-loads-a-skill) on demand
 
 ## Guardrails<a id="what-keeps-them-in-check" />
 
-Built-in limits stop accidental mistakes:
+Every thread authenticates with its own per-thread key, messages between threads identify their sender, and no built-in tool can
+change meh's settings.
 
-- Each thread can have up to **6 subthreads running at once** by default (configurable in **Settings > Advanced > Subthreads at
-  once**), nested at most **2 levels deep** (fixed: a thread can start a subthread, and that subthread can start one more level
-  beneath it).
-- A thread looks in its own project, or among the same group's chats when running in a
-  [chat](/docs/new-thread/#without-a-project), unless its agent names another project of the same group or follows a link to a
-  thread there. It can start, list, search, read, message and wait for threads in that project.
-- A thread inside a [sandbox](/docs/sandbox/) can reach only other sandboxed threads in its project and can start subthreads only
-  on its own device.
-- Every thread authenticates with its own per-thread key, messages from other threads identify their sender, and no built-in tool
-  can change meh's settings.
+By default, a thread can run up to **6** subthreads at once and nest at most **2** levels deep, staying inside its project or
+other real projects in the same [group](/docs/groups/). A [sandboxed](/docs/sandbox/) thread can reach only other sandboxed
+threads in its own project and start or adopt subthreads only on its own device. See
+[Subthreads](/docs/subthreads/#limits-and-guardrails) for the full rules.
 
-Outside a [sandbox](/docs/sandbox/), an agent runs as your OS user. A [tricked agent](/docs/security/#if-an-agent-is-tricked) can
-still act directly on anything your user account can reach.
+Outside a [sandbox](/docs/sandbox/), an agent runs as your OS user. Guardrails stop mistakes, not a
+[tricked agent](/docs/security/#if-an-agent-is-tricked).

@@ -5,10 +5,10 @@ plate: dovecote
 ---
 
 import Cards from "../../../drawings/Cards.astro";
-import Grid from "../../../drawings/Grid.astro";
 
-For Git projects, each thread runs inside its own habitat: an isolated copy of your files, its own branch, and everything its
-agent starts. A habitat also controls what the agent can reach. There are two kinds:
+In a Git project, each thread runs inside its own habitat: an isolated copy of the repository, its own branch and `PORT`, and
+whatever processes its agent starts. A habitat keeps parallel agents from stepping on each other or on your checkout, and
+defines what the agent can reach on the host and network.
 
 <Cards
   items={[
@@ -17,37 +17,29 @@ agent starts. A habitat also controls what the agent can reach. There are two ki
   ]}
 />
 
-<Grid
-  columns={["Worktree", "Sandbox"]}
-  rows={[
-    ["Its own path, branch and port", true, true],
-    ["Your setup script", true, true],
-    ["What the agent can reach", { yes: "All that you can" }, { partly: "Its files and public internet" }],
-    ["Other threads and subthreads", true, { partly: "Sandboxed threads, same device" }],
-    ["Docker", true, false],
-    ["Simulated phones (iOS / Android)", true, { partly: "Outside the wall" }],
-    ["Where it runs", { yes: "Every worker" }, { partly: "Mac and Linux" }],
-  ]}
-/>
+Both habitats give a thread its own path, branch, `PORT`, and project setup script. A [worktree](/docs/worktrees/) runs on every
+worker and gives the agent everything your OS user can reach, including Docker, other threads, and simulated phones. A
+[sandbox](/docs/sandbox/) runs on Mac and Linux workers and limits the agent to its own files, the public internet, and
+sandboxed threads on the same device. It can't run Docker, and simulated phones run outside its wall.
 
-Conversations are kept by [the worker](/docs/worker/), outside the habitat, so your history stays even after the
-[janitor](/docs/janitor/) removes a worktree or clone.
+Conversations stay on the [worker](/docs/worker/), outside the habitat. Separating history from the working directory lets the
+[janitor](/docs/janitor/) delete idle worktrees and sandbox clones to reclaim disk space without losing your conversation.
 
 ## Which one a thread gets
 
-Threads use a **Worktree** by default until you change **Habitat** under **Settings > General**. You can also set a habitat per
-project or per device. If either the project or the device specifies **Worktree**, the thread gets a worktree.
+When a thread starts, the [gateway](/docs/gateway/) picks the habitat from your global, project, and device **Habitat** settings
+and tells the worker which kind to create. Threads default to **Worktree**. If either the project or the device is set to
+**Worktree**, the thread gets a worktree, which lets you enable **Sandbox** globally while keeping exceptions for specific
+machines or repositories that need host access. Changing the setting only affects new threads; a running thread keeps its
+habitat.
 
-- **Only new threads change.** A thread that has already started keeps its habitat. Chats always run in their own
-  [chat folder](/docs/worktrees/#a-chats-folder), never a sandbox.
-- **Subthreads inherit protection.** A subthread in the same project uses the same habitat as its parent. In another project it uses
-  that project's habitat, and never less protection than its parent.
-- **No silent downgrade.** If a sandbox can't start (for example, because the project uses submodules or Linux lacks
-  `bubblewrap`), the thread refuses to start and explains why.
+Subthreads inherit protection so a sandboxed agent can't escape the wall by spawning an unsandboxed child. A subthread in the
+same project uses its parent's habitat. A sandboxed thread can't start a subthread in another project at all; an unsandboxed
+thread can, and the subthread uses that project's habitat.
 
-## A folder with several repositories
+For the same reason, meh never downgrades a sandbox silently. If a sandbox can't start on that worker or repository, for example
+because the repository uses submodules or Linux lacks `bubblewrap`, the thread refuses to start and explains why.
 
-If you add a plain folder containing multiple repositories instead of a single Git repository, meh creates a **folder project**.
-Its threads work directly in your folder with no worktree, no dedicated branch, no setup or cleanup script, no sandbox, no
-pull requests through meh, and no automatic cleanup by the janitor. Subthreads for a folder project only run on that same
-device.
+Chats and folder projects don't use either habitat. Chats run in their own [chat folder](/docs/worktrees/#a-chats-folder) and
+are never sandboxed, and [folder projects](/docs/projects/#folder-projects) run directly in your live folder with no worktree or
+sandbox.

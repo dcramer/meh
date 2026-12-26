@@ -1,50 +1,51 @@
 ---
 title: Where a thread runs
-description: Ask for one device, for a tag, or for anywhere. The gateway picks once, and the thread stays.
+description: How the gateway picks a worker, what tags mean, and what happens when nobody qualifies.
 plate: compass
 ---
 
-When you start a thread in the [new-thread composer](/docs/new-thread/), you can pick a specific device, a tag, or **Anywhere**.
-The gateway chooses a worker once, and the thread stays on that device and account for its entire lifetime.
+When you start a thread, you ask for one device, a tag, or **Anywhere**. Each [worker](/docs/worker/) reports its checkouts,
+sign-ins, installed models, and tags to the [gateway](/docs/gateway/). The gateway picks a worker once, when the thread starts,
+and the thread [stays there](/docs/threads/).
 
-To pick a worker, the gateway filters your devices in this order:
+To qualify, a worker must have **Run threads** turned on, match your device or tag and the project's [group](/docs/groups/), and
+be neither suspended nor more than 14 days behind the gateway's version. It must also be online, signed in to the profile's
+account, able to run the chosen agent, model, and [sandbox](/docs/sandbox/) if required, and either already have the repository
+checked out or be able to clone it.
 
-1. **Allowed:** has **Run threads** enabled, matches the requested tag, fits the project's
-   [group](/docs/profiles/#keeping-work-and-personal-apart), and isn't suspended or more than 14 days outdated.
-2. **Has the project:** already has a checkout of the repository, or can clone it.
-3. **Agent enabled:** the requested agent isn't turned off on that device.
-4. **Habitat supported:** can run a [sandbox](/docs/sandbox/), if the thread requires one.
-5. **Online.**
-6. **Signed in** to the profile's account.
-7. **Has the model** you picked (an agent that hasn't updated yet can lack newly released models).
+Busy workers still qualify. When several workers fit, the gateway picks in order: one whose last agent install succeeded, one
+that already has the project checked out, one with the agent already installed, the one with the fewest running turns, and
+finally device name. It ignores CPU, memory, and disk warnings because keeping checkouts and agent installs where they already
+live matters more than spreading load. If you pick a busy device directly, the thread still starts there and waits for a [free
+worker slot](/docs/worker/#how-many-run-at-once).
 
-Busy workers remain eligible. If multiple workers qualify, meh prefers workers whose last agent install succeeded, then one with an
-existing checkout (so a project stays where it's already cloned), then one with the agent already installed, then the worker with
-the fewest busy threads, and finally by device name. If you pick a busy device directly, the thread still starts there.
+## If nobody qualifies right now
 
-If no online, signed-in worker qualifies right now, meh checks whether a matching worker is simply offline or needs a sign-in:
+When no online, signed-in worker can take the thread, what happens next depends on why.
 
-- **Offline device:** if you start a thread from an app targeting a specific offline device, the thread waits on the gateway and
-  starts automatically when that device returns. (Subthreads started by an agent don't wait for offline devices.)
-- **Needs a sign-in:** if a matching worker just needs an account sign-in for that profile, meh asks you to
-  [sign in](/docs/profiles/#a-worker-where-nobody-is-signed-in) and starts the thread once you do.
-- **Otherwise:** meh explains above the message box why no device qualifies before you send.
+**A matching worker is offline.** Any thread you start from an app waits on the gateway and starts automatically once a matching
+worker comes back online. [Subthreads](/docs/subthreads/) started by an agent don't wait for offline devices because the parent
+agent needs an immediate answer or to try elsewhere.
+
+**A matching worker needs a sign-in.** If the only thing missing is an account sign-in for that profile, meh asks you to
+[sign in](/docs/profiles/#a-worker-where-nobody-is-signed-in) and starts the thread once you do.
+
+**Nothing matches.** Before you send, meh explains why no device qualifies, such as a missing model, a group mismatch, or an
+outdated worker.
 
 ## Tags
 
-A tag is a single word (up to 24 characters) describing what a device has, so you can ask for a capability instead of a hostname.
+A tag is a single word of up to 24 characters describing what a device has, so you or an agent can ask for a capability instead
+of a hostname.
 
-meh adds automatic tags for every worker:
-
-- **System and chip:** `mac` or `linux`, `x86-64` or `arm64`, and `windows` for WSL.
-- **Hardware:** `gpu` when the machine has a CUDA- or ROCm-capable graphics card.
-- **Extensions:** an [extension's tag](/docs/extensions/building/#checking-a-device) starts with its name (such as `browser` or
-  `ios-simulator`) and disappears if the extension is removed.
-
-You can add your own custom tags on each device's page in **Settings > Devices**.
+Each worker reports automatic tags to the gateway for its operating system and chip (`mac` or `linux`, `x86-64` or `arm64`, and
+`windows` in WSL), plus `gpu` when threads can use a CUDA- or ROCm-capable graphics card. An
+[extension](/docs/extensions/building/#checking-a-device) that checks a device adds a `<name>:ready` tag such as `browser:ready`
+or `ios-simulator:ready`, which disappears if the extension is turned off, removed, or fails its check. You can also attach
+custom tags of your own to any device.
 
 ## A device that runs no threads
 
-Turn off **Run threads** on a device's page in **Settings > Devices** to keep agents off that machine (for example, on your
-gateway or daily laptop). No new threads will start there and its existing threads won't accept new messages, though turns
-already running get to finish. The machine can still serve as your gateway.
+Turn off **Run threads** on a device to keep agents off that machine, for example on a dedicated gateway or a laptop you don't
+want running builds. The gateway stops placing new threads there and the worker refuses new messages on its existing threads,
+though turns already running get to finish. The machine can still serve as your gateway.

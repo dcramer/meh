@@ -4,9 +4,13 @@ description: "The background service behind your gateway and workers: what it st
 plate: lantern
 ---
 
-`mehd` is the background service running on every computer in your setup. It acts as a [worker](/docs/worker/) on each machine and
-as the [gateway](/docs/gateway/) on one of them. You normally interact with it through the desktop or mobile app;
-[the meh CLI](/docs/command/) is for initial setup and troubleshooting when the app can't help.
+`mehd` is the one background program behind meh. It runs on every computer that's a [worker](/docs/worker/), and on one of them
+it's also the [gateway](/docs/gateway/). A computer where you only use the desktop app doesn't need it. Everything it starts
+runs as your own OS user, never as `root`, which is why agents inherit your user's permissions and why `mehd` installs as a user
+service.
+
+You normally interact with `mehd` through the desktop or mobile app; the [meh CLI](/docs/command/) is for initial setup,
+scripts, and troubleshooting when the app can't help.
 
 ## What it starts
 
@@ -23,32 +27,35 @@ mehd
    └─ npx some-mcp-server a local connector
 ```
 
-Everything runs as your own OS user, never as `root`.
+`mehd` separates its own work from the live programs it runs so updates don't cut off active threads. `mehd` itself keeps the
+databases, thread state, inbox, gateway connection, installs, profiles, and HTTP connectors. `mehd runner` holds the live agent
+sessions, setup and cleanup scripts, local stdio connectors and extension servers, live screens, and terminals.
 
-- **Linux:** `systemd` starts `mehd` at boot. For `mehd` to stay running after you log out, user lingering must be enabled. meh
-  tries to turn lingering on automatically during setup, and if it can't, `meh doctor` prints the command to fix it.
-- **macOS:** `launchd` starts `mehd` when you log in, so a headless Mac needs automatic login enabled.
-- **Other environments:** where neither service manager is available, `meh doctor` tells you how to start `mehd`.
+When `mehd` restarts for an update, the old process detaches without killing `mehd runner`, and the new `mehd` reattaches to the
+same live sessions. In between, the runner holds on to what the agents produce until the new
+`mehd` has written it down, so no step is lost.
 
-### What happens if mehd stops
+On `meh stop`, `meh restart`, or a crash, running turns are cut off and
+[resume automatically](/docs/threads/#when-a-turn-is-cut-off) once `mehd` comes back. If a crash leaves `mehd runner` detached
+without `mehd`, it ends its sessions and exits after 10 minutes.
 
-- **During an update:** `mehd runner` stays alive across the restart and hands running processes to the new `mehd`, so running
-  agent turns aren't interrupted.
-- **On `meh stop`, `meh restart`, or a crash:** running turns are cut off and
-  [resume automatically](/docs/threads/#when-a-turn-is-cut-off) once `mehd` comes back. If a crash leaves `mehd runner` orphaned
-  without `mehd`, it exits on its own after 10 minutes.
+On Linux, `systemd` starts `mehd` at boot. User lingering must be enabled so `mehd` keeps running after you log out; meh tries
+to enable it during setup, and `meh doctor` prints the command if it couldn't. On macOS, `launchd` starts `mehd` at login, so a
+headless Mac needs automatic login enabled. Where neither service manager exists, `meh doctor` tells you how to start `mehd`.
 
 ## How it finds programs
 
-Agents, setup scripts, local connectors, and Git need the same programs you get in an interactive terminal, including tools you
-installed via version managers.
+Background services start with a minimal environment, missing tools installed through version managers or added in shell startup
+files. At the same time, meh deliberately keeps the rest of your personal shell environment out of agent runs so behavior stays
+predictable across machines.
 
-Before starting an agent, script, connector, or Git command, `mehd` launches your login shell non-interactively, lets it read its
-startup files (such as `.zshrc`), and copies only its `PATH`. Nothing else from your shell startup files is imported. If your shell
-doesn't finish within **10 seconds**, `mehd` falls back to its previous `PATH` (or the service's default `PATH` on first start).
+Before starting an agent, script, connector, or Git command, `mehd` launches your login shell non-interactively, lets it read
+its startup files such as `.zshrc`, and copies only its `PATH`. Nothing else from your shell startup files is imported. If the
+shell doesn't finish within 10 seconds, `mehd` falls back to its previous `PATH`, or the service's default `PATH` on first
+start.
 
-If a startup file ends with `exec tmux` (or anything waiting for a TTY), it hangs without a terminal. `mehd` sets
-`MEH_ASKS_FOR_PATH` while probing, so you can guard that line:
+A startup file that ends with `exec tmux` or waits for a TTY hangs without a terminal. `mehd` sets `MEH_ASKS_FOR_PATH` while
+probing so you can guard that line:
 
 ```sh
 [ -n "$MEH_ASKS_FOR_PATH" ] || [ -n "$TMUX" ] || exec tmux
@@ -56,8 +63,9 @@ If a startup file ends with `exec tmux` (or anything waiting for a TTY), it hang
 
 ## Variables for its service
 
-Because `systemd` or `launchd` starts `mehd` rather than your terminal, environment variables in `.zshrc` or your current shell
-(such as [`MEH_LOG`](/docs/trouble/#the-log-on-your-device)) don't reach `mehd`.
+Because `systemd` or `launchd` starts `mehd` rather than your terminal, environment variables in `.zshrc` or your current shell,
+such as [`MEH_LOG`](/docs/trouble/#the-log-on-your-device) or `MEH_RELEASES`, don't reach `mehd`. Set them on the service
+itself.
 
 On Linux, run `systemctl --user edit mehd` and add:
 
@@ -66,17 +74,17 @@ On Linux, run `systemctl --user edit mehd` and add:
 Environment=MEH_LOG=debug
 ```
 
-Then run `meh restart`. (`meh restart` rewrites the base unit file, while keeping drop-in overrides from `systemctl --user edit`
-intact.)
+Then run `meh restart`. `meh restart` rewrites the base unit file while keeping drop-in overrides from `systemctl --user edit`
+intact.
 
-On macOS, set the variable for your login session (lasts until you log out) and restart:
+On macOS, set the variable for your login session and restart. That lasts until you log out:
 
 ```sh
 launchctl setenv MEH_LOG debug
 meh restart
 ```
 
-Without `systemd` or `launchd`, pass the variable directly whenever you start `mehd`: `MEH_LOG=debug meh restart`.
+Without `systemd` or `launchd`, pass the variable directly whenever you start `mehd`, such as `MEH_LOG=debug meh restart`.
 
 ## What it keeps
 
@@ -104,6 +112,9 @@ Without `systemd` or `launchd`, pass the variable directly whenever you start `m
 ├─ gateway.db       only on the gateway: shared settings, thread index, keys, and secrets
 └─ gateway.key      only on the gateway: gateway identity key
 ```
+
+`threads.db` and `output.db` are kept separate so bulky command output and images can expire once an archived thread ages out
+without rewriting conversation history.
 
 `~/.meh` is created readable only by your OS user. Files inside it are not encrypted by meh, so enable full-disk encryption on
 every device, especially your gateway.

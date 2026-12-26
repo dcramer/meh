@@ -1,0 +1,37 @@
+---
+title: Repairing and removing meh
+description: Bring back a device that stays offline, or take meh off a computer.
+---
+
+## Bring a device back
+
+If a device stays offline while powered on, select it in **Settings > Devices**. Choose **Start** for the computer running the
+app and its WSL systems, or **Set up again…** for any other machine. Both restart [mehd](/docs/mehd/) and reinstall it if it's
+missing.
+
+The device returns as the same device with its threads intact. If its `~/.meh` folder was deleted, it joins as a new device and
+the app offers to [replace the old entry](/docs/pairing/#replacing-a-device).
+
+## Remove meh
+
+Run `meh setup uninstall` to remove `mehd`, its background service, and meh's copies of agents from a device. If this device is
+your gateway, [move the gateway](/docs/moving/#moving-it) first, because uninstalling it cuts off your apps and other devices.
+Uninstalling doesn't remove the device from your gateway's list, so [remove it in the app](/docs/pairing/#removing-a-device) too.
+
+:::caution[Uninstalling can delete unpushed work]
+`meh setup uninstall` asks twice: first to remove `mehd`, and then whether to delete `~/.meh` (default: no). Answering yes, or
+passing `--delete-threads`, permanently deletes every thread, worktree, and agent sign-in on that device, plus gateway settings
+if it's your gateway, including work that wasn't pushed. Passing `--yes` alone removes `mehd` and keeps your threads.
+:::
+
+### Removing the desktop app
+
+On **macOS**, move **meh** to the Trash.
+
+On **Windows**, remove meh under **Installed apps** in Windows Settings. `mehd` stays inside WSL until you run
+`meh setup uninstall` there.
+
+On **Linux**, delete `~/.local/lib/meh` and `~/.local/share/applications/meh.desktop`.
+
+Finally, delete `~/.meh/app` if you want to clear the desktop app's settings, device key, drafts, unsent messages, queued changes,
+speech models, and cached threads.

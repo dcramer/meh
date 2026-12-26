@@ -4,31 +4,26 @@ description: A habitat with a wall around it, so a tricked agent can't take much
 plate: jar
 ---
 
-import Grid from "../../../drawings/Grid.astro";
 import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Status is="partial">Experimental and off by default. Enable it under **Habitat** in Settings.</Status>
 
-Agents never ask for permission, so in a normal worktree only your OS user's permissions hold a tricked agent back. A sandbox is a
-[habitat](/docs/habitats/) that runs the agent inside an OS-level wall on Mac or Linux workers.
+Agents in meh never ask for permission, so in a normal [worktree](/docs/worktrees/) only your OS user's permissions hold a
+tricked agent back. A sandbox is a [habitat](/docs/habitats/) that runs the agent and everything it starts inside an OS-level
+wall on Mac or Linux workers.
 
-<Grid
-  columns={["In a worktree", "In a sandbox"]}
-  rows={[
-    ["Its own files and commands", true, true],
-    ["Public internet", true, true],
-    ["Your local network, VPN and host services", true, false],
-    ["GitHub", { yes: "All you can reach" }, { partly: "Reads its repo, pushes its own branch" }],
-    ["Can reach its own API key or sign-in", true, { partly: "Claude subscription only" }],
-    ["Your other keys and sign-ins", true, false],
-    ["Your other files and projects", true, false],
-    ["Threads outside a sandbox", true, false],
-  ]}
-  caption="What an agent can reach inside a worktree compared with a sandbox."
-/>
+Inside a sandbox, the agent can edit its own files, run commands, reach the public internet, and talk to other sandboxed threads
+on the same device. It can't reach your other files and projects, your local network, VPNs, or host services, or threads running
+outside a sandbox. Your keys and sign-ins stay outside the wall, and on GitHub the agent can only read its own repository and
+push its own branch. The one exception for sign-ins is a Claude subscription, covered below.
 
 ## One door out
+
+Rather than giving a sandbox direct network access and trying to filter it inside the wall, meh routes all outbound traffic
+through [`mehd`](/docs/mehd/) on the worker. `mehd` blocks your local network, VPNs, and the host itself, attaches model keys
+outside the wall, and forwards GitHub and connector requests to your [gateway](/docs/gateway/), which checks repository, branch,
+and connector permissions.
 
 <Sky
   zones={[{ name: "The sandbox", has: ["agent", "files"] }]}
@@ -50,49 +45,64 @@ Agents never ask for permission, so in a normal worktree only your OS user's per
   caption="All outbound traffic passes through mehd, which blocks your local network, VPNs and the host itself."
 />
 
-## Before you turn it on
-
-- **macOS:** uses Apple's built-in Seatbelt, with nothing extra to install.
-- **Linux:** requires **bubblewrap** (`bwrap`). On Ubuntu, you may also need a one-time command to allow unprivileged sandboxes;
-  the device's page in **Settings > Devices** shows the exact command if it's needed.
-- **Supported agents and accounts:** works with Claude Code, Codex, and extension-added agents (such as Pi) using an API key, a
-  provider key (like OpenRouter), or ChatGPT through meh. Doesn't work with Antigravity, cloud-hosted Claude (Bedrock or Vertex),
-  or sign-ins configured directly on the device outside meh.
-- **Unsupported repositories:** sandboxes refuse projects that aren't on GitHub, or repositories using submodules, Git LFS, sparse
-  checkouts, or shallow/partial clones. When a thread can't start in a sandbox, meh
-  [refuses to start it and explains why](/docs/habitats/#which-one-a-thread-gets).
-
 ## Your keys stay outside
 
-When the agent calls its model provider, it sends a placeholder token through `mehd`. Outside the wall, `mehd` swaps in your real
-API key or ChatGPT pass before forwarding the request and streams the response back, so the real key never enters the sandbox.
+When a sandboxed agent calls its model provider, it sends a placeholder token through `mehd`. Outside the wall, `mehd` swaps in
+your real API key, provider key, or ChatGPT pass before forwarding the request, then streams the response back. The real
+credential never enters the sandbox's environment or memory.
 
-**Claude subscriptions are the one exception.** Only Claude Code may handle a Claude subscription sign-in, so that token lives
-inside the sandbox and a tricked agent could exfiltrate it. meh asks you to sign in once more per profile on each device for
-sandboxed threads (shared across that device's sandboxes), so you can revoke it independently.
+**Claude subscriptions are the one exception.** Only Claude Code may handle a Claude subscription sign-in, so that token has to
+live inside the sandbox where a tricked agent could steal it. To limit the damage, meh asks you to sign in once more per profile
+on each device for sandboxed threads, shared across that device's sandboxes, so you can revoke it without revoking your main
+sign-in.
 
 ## Its work comes home
 
-A sandbox works inside its own Git clone rather than a [worktree](/docs/worktrees/) (a worktree shares `.git` metadata with your
-main checkout, where hooks or config could run outside the wall).
+A sandbox works inside its own Git clone rather than a [worktree](/docs/worktrees/). A worktree shares `.git` metadata with your
+main checkout, where a tricked agent could plant Git hooks or config that execute outside the wall.
 
-After each finished turn, `mehd` packs the sandbox's new commits, verifies them outside the wall in an empty repository, and
-imports them onto the thread's own branch. Commits are rejected if unpushed objects exceed **40 MB** or if the branch was modified
-or checked out elsewhere.
+Because the sandbox isn't trusted to write directly to your main repository, `mehd` moves commits across the boundary in stages.
+After each finished turn, `mehd` packs the sandbox's new commits, verifies them outside the wall in an empty temporary
+repository, and only then imports them onto the thread's branch. That import fails if the unpushed objects exceed **40 MB**, or
+if the branch was modified or checked out elsewhere; when that happens, the commits stay in the clone.
 
-When the janitor removes a sandboxed thread's clone, commits already imported onto its branch stay in your repository, and saved
-uncommitted changes stay until the [thread expires](/docs/janitor/#when-a-thread-expires).
+Once commits are imported, they stay in your repository whatever happens to the thread. When a thread expires or you delete it,
+`mehd` first tries to bring over whatever is left in the clone. If the thread's own branch has moved on, it puts them on a
+separate branch such as `<branch>-sandbox-1`.
 
-## What it doesn't stop
+:::caution[Push before you delete a sandboxed thread]
+Deleting goes ahead even if importing fails. Any remaining commits that can't be brought over, for example because they exceed
+40 MB, are deleted with the clone.
+:::
 
-- **Exfiltrating what the agent can read:** the agent has public internet access, so a tricked agent can still upload your source
-  code or any files copied in by `.worktreeinclude` (such as `.env`). Keep real production secrets out of included files.
-- **Apps built for simulated phones:** both the [iOS Simulator](/docs/extensions/ios-simulator/) and the
-  [Android Emulator](/docs/extensions/android-emulator/) run outside the sandbox wall, so an app the agent builds and runs there
-  can reach what your host can (even though the agent itself can't).
-- **Kernel vulnerabilities:** the sandbox shares your OS kernel. A dedicated machine or virtual machine provides stronger
-  isolation; see [Security](/docs/security/#what-you-can-do).
+## What it needs to run
 
-## What it can't run
+macOS uses Apple's built-in Seatbelt, with nothing extra to install. Linux requires **bubblewrap** (`bwrap`); on Ubuntu, you may
+also need a one-time command to allow unprivileged sandboxes, which the worker's device page shows if needed. Windows workers
+can't run sandboxes.
 
-Docker, and on macOS, [Blender](/docs/extensions/blender/).
+Sandboxes work with Claude Code, Codex, and extension-added agents such as Pi when using an API key, a provider key like
+OpenRouter, ChatGPT through meh, or a separate Claude subscription sign-in. They don't work with Antigravity, cloud-hosted
+Claude such as Bedrock or Vertex, or sign-ins configured directly on the device outside meh.
+
+Sandboxes require a repository on GitHub and refuse repositories using submodules, Git LFS, sparse checkouts, or shallow or
+partial clones. When a thread can't start in a sandbox, meh [refuses to start it and explains
+why](/docs/habitats/#which-one-a-thread-gets) instead of silently falling back to a worktree.
+
+## What it doesn't stop, and what can't run
+
+**Uploading what the agent can read.** Because the sandbox allows public internet access, a tricked agent can still upload your
+source code or any files copied in by `.worktreeinclude`, such as `.env`. Keep real production secrets out of included files.
+
+**Apps built for simulated phones.** Both the [iOS Simulator](/docs/extensions/ios-simulator/) and the
+[Android Emulator](/docs/extensions/android-emulator/) run outside the sandbox wall. An app the agent builds and runs there can
+reach what your host can, even though the agent itself can't.
+
+**Kernel vulnerabilities.** The sandbox shares your OS kernel. A dedicated machine or virtual machine provides stronger
+isolation; see [Security](/docs/security/#what-you-can-do).
+
+**Connectors that run on the worker.** A [local command or localhost
+server](/docs/mcp/#where-connectors-run-and-where-keys-live) runs outside the wall, so a tricked agent can reach whatever that
+connector allows. Local commands that need a key aren't offered to sandboxed threads.
+
+**Unsupported tools.** Docker can't run in a sandbox, and on macOS neither can [Blender](/docs/extensions/blender/).

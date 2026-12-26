@@ -1,7 +1,7 @@
 ---
 title: Overview
 alone: Extensions
-description: An extension adds a panel, page, agent, provider, or toolset to meh without changing how agents run.
+description: How extensions add panels, pages, agents, providers, and tools to meh without changing how agents run.
 plate: jigsaw
 ---
 
@@ -10,30 +10,39 @@ import Status from "../../../../drawings/Status.astro";
 
 <Status is="partial">Built-in extensions and local ones you write work today. Installing an extension from Git isn't built yet.</Status>
 
-An extension adds capabilities to meh (panels, pages, live screens, tools, CLI commands, accounts, agents, or model providers) and
-never changes how an agent runs.
+Much of what meh does comes from extensions, including the coding agents. An extension can add panels, pages, live screens, MCP
+tools, CLI commands, accounts, agents, or model providers. By design, an extension never changes how an agent runs: it has no say in a prompt, a message, or a
+tool call.
 
-| Extension | Status | What it adds |
-| --- | --- | --- |
-| **Claude Code, Codex, Antigravity, Pi** | On by default | Built-in coding [agents](/docs/agents/) |
-| **OpenRouter, Vercel AI Gateway, OpenCode Go** | On by default | Shared model [providers](/docs/profiles/#kinds-of-account) |
-| **Changes**, **Files** | On by default | [Panels](/docs/desktop/#the-panel) showing what a thread modified |
-| [**GitHub**](/docs/pull-requests/) | On by default | `gh` CLI for agents, pull-request panel, and repository list when adding projects |
-| [**Sentry**](/docs/extensions/sentry/) | On by default | Sentry tools, `sentry` CLI, **Over time** account page, and thread trace export |
-| [**Browser**](/docs/extensions/browser/) | Add in Settings | Headless browser agents drive and you can watch |
-| [**iOS Simulator**](/docs/extensions/ios-simulator/) | Add in Settings | Simulated iPhone or iPad for testing apps on a Mac |
-| [**Android Emulator**](/docs/extensions/android-emulator/) | Add in Settings | Emulated Android phone or tablet on Linux or macOS |
-| [**Blender**](/docs/extensions/blender/) | Add in Settings | Headless Blender where agents model in Python and you inspect the scene |
-| **Graph** | Add in Settings | Thread relationship map (panel and project page) |
+## What comes with meh
 
-Add any of the optional built-in extensions under **Settings > Extensions**.
+Most built-in extensions are on from the start. That includes the coding [agents](/docs/agents/) (**Claude Code**, **Codex**,
+**Antigravity**, and **Pi**), the shared model [providers](/docs/profiles/#kinds-of-account) (**OpenRouter**, **Vercel AI
+Gateway**, and **OpenCode Go**), and **Changes** and **Files**, the default [panels](/docs/desktop/#the-panel) that show diffs
+and let you browse a thread's [worktree](/docs/worktrees/).
+
+[**GitHub**](/docs/pull-requests/) and [**Sentry**](/docs/extensions/sentry/) are also on by default and stay inactive until you
+sign in. GitHub gives agents the `gh` CLI, shows [pull requests](/docs/pull-requests/) beside a thread,
+and lists your repositories when you add a project. Sentry
+adds Sentry's tools, the `sentry` CLI, an **Over time** account page, and optional thread trace export.
+
+Five built-in extensions are optional and stay off until you add them. Four give agents live screens you can watch:
+[**Browser**](/docs/extensions/browser/) for a headless browser, [**iOS Simulator**](/docs/extensions/ios-simulator/) for Apple
+apps on a Mac, [**Android Emulator**](/docs/extensions/android-emulator/) for Android apps on Linux or macOS, and
+[**Blender**](/docs/extensions/blender/) for headless 3D modeling in Python. **Graph** adds a map of thread relationships as a
+panel and a project page.
 
 ## How it works<a id="views-and-programs" />
 
-An extension is built from any combination of a **view** (runs in an isolated WebAssembly runtime on your gateway with no network
-or file access while you look at it), a **program** (runs on the thread's device to give agents tools or live screens), and a
-**remote service** (called through your gateway, which holds your sign-in). Programs and services keep working even when every app
-is closed.
+An extension is built from any mix of three parts, each running where its data lives.
+
+A **view** renders panels and pages inside a sandboxed WebAssembly runtime (QuickJS) on your gateway, with no network, no
+filesystem access, and no access to sign-in tokens. It only runs while someone is looking at it or an agent reads the panel, and it
+can't trigger actions on its own: starting a thread or writing to a service requires your click.
+
+A **program** runs on the thread's worker to give agents MCP tools or a live screen. A **remote service** is called through your
+gateway, which keeps the OAuth token and attaches it only on hosts the extension declared, so workers and agents never see the
+token. Programs and remote services keep working even when every app is closed.
 
 <Sky
   zones={[
@@ -58,49 +67,56 @@ is closed.
   caption="Views run behind a wall on the gateway; programs run on the thread's worker; remote service sign-ins stay on the gateway."
 />
 
-## Adding an extension<a id="adding-one" />
+## Adding and removing one<a id="adding-one" />
 
-Add an extension once from any desktop app under **Settings > Extensions** after reviewing its permissions. The choice becomes part
-of your [shared settings](/docs/gateway/#shared-settings) and applies to every device, or only the devices you pick on its settings
-page.
+You add an extension once from a desktop app after reviewing its permissions. The choice is saved in
+[shared settings](/docs/gateway/#shared-settings) and applies to every device by default, or only the devices you pick. Removing
+an extension turns it off across every device.
 
-Each worker checks whether the extension's prerequisites are installed (such as Chrome or Xcode). If something is missing, the
-extension's page tells you what to install; once a worker is ready, it automatically gets a `<name>:ready`
-[tag](/docs/placement/#tags) so agents know where to route work. Agents pick up newly added extension tools the next time they
-start. Removing an extension turns it off across every device.
+Each worker checks whether the extension's prerequisites are installed, such as Chrome or Xcode, and reports what's missing. Once
+a worker passes those checks, it gets a `<name>:ready` [tag](/docs/placement/#tags) so placement and subthreads can route work
+there. Because an agent's MCP tool list is fixed when it starts, running agents pick up newly added extension tools on their next
+start.
 
 ## Live screens
 
-When an extension opens a browser, simulator, or emulator, meh shows it in a live panel beside the conversation on desktop apps,
-iPhone, iPad, and Android. The stream only encodes while someone is watching, and you can click, swipe, or type to take over
-halfway (for example, to sign in). On Linux desktop, H.264 video decodes with the system's `libavcodec`, falling back to still
-pictures only if that library is missing or lacks H.264 support.
+A live screen is a shared way for any extension to stream frames from the thread's worker and take clicks and typing back, so meh
+doesn't have to special-case browsers or phones. When an agent opens one, meh shows it beside the conversation on desktop, iPhone,
+iPad, and Android, and you can take over partway through, for example to sign in.
+
+Several design choices keep live screens out of the agent's way. Each screen belongs to its thread, never your own desktop browser
+or simulator, and starts only when an agent opens one so idle threads cost no memory. The viewport size stays whatever the agent
+asked for: watching from a phone doesn't resize the page underneath it. Closing the panel tab leaves the screen running for the
+agent, frames only encode while someone is watching, and only you can copy to your clipboard.
+
+On Linux desktop, H.264 video decodes with the system's `libavcodec`, falling back to still pictures if that library is missing or
+lacks H.264 support.
 
 ## Updates and security<a id="updates" />
 
-Extensions shipped by meh follow your [automatic update setting](/docs/updates/): with automatic updates on, they update
-automatically; with automatic updates off, clicking **Update** shows any permission changes before installing.
+Extensions shipped by meh follow your [automatic update setting](/docs/updates/). With automatic updates on, they update on their
+own; with them off, **Update** shows any permission changes before installing.
 
-There is no extension store and meh does not review third-party extensions. Permissions are summarized in meh's own words rather
-than the author's:
+There's no extension store, and meh doesn't review third-party extensions. Permissions are summarized in meh's own words rather
+than the author's, and you approve a hash of the exact files shown. If they change before install, meh refuses them.
 
-- **Outside a sandbox,** an extension's program runs as your OS user with full access to everything you can reach. Only install
-  programs you trust.
-- **Inside a [sandbox](/docs/sandbox/),** extension programs run inside the sandbox too, *except* **iOS Simulator** and **Android
-  Emulator**, which always run on the host device as your user (and **Blender**, which cannot yet start inside a sandbox on
-  macOS).
-- **Grouped devices:** a worker in a [group](/docs/profiles/#keeping-work-and-personal-apart) (such as Work) only receives the CLI
-  commands of extensions that are used in that group. GitHub's `gh` is off in every group until you turn it on there or for a
-  project, because its sign-in reaches every repository you can access.
+**Outside a sandbox,** an extension's program or CLI command runs as your OS user with full access to everything you can reach.
+Only install programs you trust.
+
+**Inside a [sandbox](/docs/sandbox/),** extension programs run inside the sandbox too, except **iOS Simulator** and **Android
+Emulator**, which always run on the host as your user, and **Blender**, which refuses to start inside a sandbox on macOS.
+
+**In a [group](/docs/groups/),** a worker only receives the CLI commands of extensions enabled for that group. GitHub's `gh` stays
+off in every group until you turn it on for that group or a project, because its sign-in reaches every repository you can access.
 
 ## Making your own<a id="making-one" />
 
-Ask an agent in any thread to build a custom panel (for example, *"Show me test coverage for this repository"*). The agent writes
-the extension and previews it beside the conversation with `extension_try`, updating live as you refine it. Only you (never the
-agent) can click **Keep** to save it across all your threads and devices.
+Ask an agent in any thread to build a custom panel, such as test coverage for a repository. The agent writes the extension and
+previews it beside the conversation with `extension_try`, updating live as you refine it. An agent can write and preview an
+extension, never install one: only you can click **Keep** to save it across your threads and devices.
 
-See [Building an extension](/docs/extensions/building/) for the full manifest, API, and message reference. If you only need to give
-agents a service's MCP tools, add a [connector](/docs/mcp/) instead.
+See [Building an extension](/docs/extensions/building/) for the manifest, API, and message reference. If you only need to give
+agents a remote service's MCP tools, add a [connector](/docs/mcp/) instead.
 
 ## Not built yet<a id="whats-next" />
 

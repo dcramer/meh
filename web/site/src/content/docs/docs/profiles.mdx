@@ -1,103 +1,86 @@
 ---
 title: Profiles
-description: A profile is an agent, an account, and an optional group.
+description: A profile pairs an agent with an account and an optional group. Here is what each kind of account is and where its sign-in lives.
 plate: coins
 ---
 
-import Grid from "../../../drawings/Grid.astro";
-
-A **profile** pairs an agent with an account and an optional group, such as "Claude, with your work account." Each thread uses
-one profile from start to finish, and only that account pays for it. You can add and manage profiles under **Settings >
-Profiles**.
+A **profile** pairs an agent with an account and an optional [group](/docs/groups/), such as Claude Code with your work account.
+Each thread uses one profile from start to finish, and only that account pays for it.
 
 ## Kinds of account
 
 ### The agent's own sign-in
 
-For subscriptions such as a Claude plan or a Google account for Antigravity, you sign in once on each worker inside meh, even if
-the agent is already signed in there for your terminal. meh runs the agent's own login command and opens the maker's page; the
-agent keeps its own sign-in and meh never reads it.
+For a Claude subscription or a Google account with Antigravity, you sign in once on each worker inside meh, even if the agent is
+already signed in there for your terminal. meh runs the agent's own login command and opens the maker's page; the agent keeps its
+own sign-in and meh never reads it.
 
 ### API key or shared provider
 
-You enter an API key once, and the gateway shares it with your workers. You can use a direct key from an agent's maker or a shared
-provider: **OpenRouter**, **Vercel AI Gateway**, **OpenCode Go**, or **Radius** (all marked experimental; Radius is offered
-alongside Pi and still requires your own key). When you add a shared provider key, you choose which agents may use it and which
-models to turn on (creating profiles for those agents). Pi and other added agents accept only shared provider keys unless their
-extension declares another sign-in method.
+You enter a key once, and the gateway shares it with your workers. You can use a direct API key from an agent's maker or an
+experimental shared provider: **OpenRouter**, **Vercel AI Gateway**, **OpenCode Go**, or **Radius**. Radius ships with Pi and
+still requires your own key. When you add a shared provider key, you choose which agents may use it and which models to turn on,
+creating one profile per agent under that key. Pi and other added agents accept only shared provider keys unless their extension
+declares another sign-in method.
 
 ### Sign in with ChatGPT
 
-For Codex, you sign in with ChatGPT once. The gateway holds the sign-in and hands workers short-lived passes as needed.
+For Codex, you sign in with ChatGPT once on the gateway. The gateway keeps the session, renews it, and hands workers short-lived
+passes as needed.
 
-### Agent Platform
+### Google Cloud
 
-For Antigravity on Google Cloud, you configure your project and location and use each worker's local `gcloud` login.
+For Antigravity billed to a Google Cloud project (shown on profiles as Agent Platform), you set the project and location and each
+worker uses its local `gcloud` login.
 
 ### Set up outside meh
 
-On each worker, you can also use an account already configured outside meh, such as Claude Code with Amazon Bedrock, Vertex AI,
-Foundry, Claude Platform on AWS, an organization's gateway, Console, or a long-lived token, or Codex with its own API key or a
-company provider.
+On each worker, you can also use an account already configured outside meh. That covers Claude Code on Amazon Bedrock, Google
+Cloud (Vertex AI), Microsoft Foundry, Claude Platform on AWS, an organization's gateway, Anthropic Console, or
+`CLAUDE_CODE_OAUTH_TOKEN`. It also covers Codex with its own API key or a company provider in `~/.codex/config.toml`.
 
 ### A worker where nobody is signed in
 
-Because Claude and Google don't allow meh to copy your subscription sign-in between devices, a new worker that needs one asks you
-in the notification bell. Click **Sign in** to open the maker's login page on the computer you're using, or click **Don't run
-threads** in that notification (or turn off **Run threads** under **Settings > Devices**) if you don't want threads on that
-device.
-
-If you start a thread on a worker before signing in, the thread waits and starts automatically once you finish signing in.
+Because Claude and Google don't allow meh to copy your subscription sign-in between devices, a worker that lacks one asks in the
+notification bell. You can run the maker's login from the computer you're on, or turn off **Run threads** for that device
+(**Don't run threads** in the notification). Threads started on that worker before you sign in wait and start automatically once
+you finish.
 
 ## Where sign-ins are kept
 
-<Grid
-  columns={["Gateway", "Workers"]}
-  rows={[
-    ["The agent's own sign-in (or outside setup / gcloud)", false, { yes: "Kept" }],
-    ["API key or provider key", { yes: "Kept" }, { partly: "Lent" }],
-    ["Sign in with ChatGPT", { yes: "Kept" }, { partly: "Lent, a short pass at a time" }],
-    ["Connector keys (remote vs local command)", { yes: "Kept" }, { partly: "Only for a local command" }],
-    ["GitHub extension sign-in", { yes: "Kept" }, false],
-  ]}
-  caption="Lent keys stay in memory only and disappear when mehd stops. Desktop apps and phones never hold any of these."
-/>
+Desktop apps and phones never hold any agent, connector, or GitHub sign-in.
 
-Lent keys stay in worker memory only and are cleared whenever `mehd` stops; desktop apps and phones never receive them.
+**On each worker only.** The agent's own subscription sign-ins, setups outside meh, and `gcloud` logins stay on the worker where
+you signed in. The gateway never receives them.
 
-How an agent receives an API or provider key depends on the agent and habitat:
+**On the gateway only.** Your GitHub extension sign-in and remote [connector](/docs/mcp/) keys stay on the gateway, which attaches
+them to outbound requests itself.
 
-- **Claude Code and Antigravity** receive API keys as environment variables in a worktree, so commands they run there can read
-  them.
-- **Codex** receives an OpenAI API key through its own login call (held in memory). Outside a sandbox, it fetches a shared
-  provider key via `mehd token` instead of an environment variable; inside a [sandbox](/docs/sandbox/), requests go through meh's
-  gateway proxy so the real key never enters the sandbox.
-- **Pi** routes requests through meh's local proxy and never receives the real key directly.
+**On the gateway, lent to workers in memory.** API keys, shared provider keys, and keys for local-command or localhost connectors
+live on the gateway and are lent to workers only for projects their [group](/docs/groups/) allows. ChatGPT works the same way,
+except workers only ever receive one short-lived pass at a time. Lent credentials stay in worker memory rather than on disk, so
+they disappear whenever `mehd` stops or the device is removed.
 
-With ChatGPT, your sign-in stays on the gateway and workers receive only short-lived passes.
+How a worker hands a lent key to an agent depends on the agent and [habitat](/docs/habitats/). Outside a [sandbox](/docs/sandbox/), **Claude Code**
+and **Antigravity** receive API or provider keys as environment variables in the worktree, so commands they run can read them.
+**Codex** receives an OpenAI API key through its own login call in memory and fetches ChatGPT passes or shared provider keys with
+`mehd token` instead of an environment variable. **Pi** routes requests through meh's local proxy and never sees the real key.
 
-When you remove a profile, the gateway deletes its stored key or signs out of ChatGPT; existing threads keep their history but
-can't run new turns on the removed profile. Subscription sign-ins kept locally on a worker can only be signed out on that device,
-so the app shows you the command to run.
+Inside a [sandbox](/docs/sandbox/), **Claude Code**, **Codex**, and **Pi** all route API keys, ChatGPT passes, and shared provider
+keys through meh's local sandbox proxy on the worker, so the real key never enters the sandbox. Only a Claude subscription sign-in
+has to live inside the sandbox itself.
+
+When you remove a profile, the gateway deletes its stored key or signs out of ChatGPT. Existing threads keep their history, though
+they can't run new turns on the removed profile. Subscription sign-ins kept locally on a worker can only be signed out on that
+device, so meh shows you the command to run. Removing your last profile for an agent also removes meh's copy of that agent.
 
 ## When a sign-in stops working
 
-If an account expires or stops working, affected threads pause and resume automatically once you sign in again. You get one
-notification per device:
-
-- Subscription on a worker: *"Sign in to Claude on &lt;device&gt; again"*
-- ChatGPT: *"Sign in to ChatGPT again"*
-- API or provider key: *"Enter a new key for &lt;provider&gt;"*
+If an account expires or its key stops working, affected threads pause and resume automatically once you sign in again or replace
+the key. The gateway groups alerts so you get one notice per affected device for local sign-ins, and one overall for shared keys
+or ChatGPT.
 
 ## Keeping work and personal apart
 
-Assign a profile to a **group** (such as `Work`) under its settings so only projects in that group, and
-[chats](/docs/new-thread/#without-a-project) started with that profile, can use it. Devices, projects, connectors, and skills can
-each belong to one group too; anything without a group works everywhere.
-
-Groups fill in automatically where unambiguous: a newly added project joins a group only if *all* of your existing projects from
-the same GitHub owner are already in that group, and any project or profile added from a grouped device inherits that device's
-group.
-
-Agents stay inside their thread's group for every subthread they start and can't change groups. Groups prevent accidental mix-ups
-between accounts, but they aren't a security boundary between devices that share a gateway (see [Security](/docs/security/)).
+Assign a profile to a **group** (such as `Work`) so only projects in that group, and chats started with that profile, can use it.
+See [Groups](/docs/groups/) for how groups separate projects, devices, accounts, connectors, skills, and extension commands.

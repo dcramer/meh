@@ -4,36 +4,35 @@ description: A simulated iPhone or iPad that agents build and test your app on, 
 plate: puppet
 ---
 
-The **iOS Simulator** extension lets an agent build, launch, and interact with your iOS or iPadOS app on a Mac, spotting layout
-issues or broken flows itself. The agent reads iOS's VoiceOver accessibility tree (so buttons missing accessibility labels are hard
-for agents to find too) and can open, run (an `.app` bundle or URL), inspect, tap, type, swipe, press hardware buttons, and close
-the simulator. You watch live video from any desktop or phone: click to tap, drag to swipe, and type with your own keyboard.
+The **iOS Simulator** extension lets an agent build, launch, and test an iOS or iPadOS app on a Mac, catching layout issues and
+broken flows itself. The agent reads iOS's VoiceOver accessibility tree, so controls missing accessibility labels are hard for
+agents to find too. It can launch an `.app` bundle or URL and interact with the UI while you watch and take over through a
+[live screen](/docs/extensions/#live-screens) on any desktop or phone.
 
-## Requirements and how it works<a id="how-it-works" />
+## What it needs<a id="how-it-works" />
 
-Running the extension requires a **Mac with Apple silicon**, full **Xcode** (selected with `xcode-select` and its license
-accepted), and an installed **iOS simulator runtime** (over 8 GB download).
+A worker needs a Mac with Apple silicon, full Xcode selected with `xcode-select` and its license accepted, and an installed iOS
+simulator runtime, which is an 8 GB download or more.
 
 [The extension](https://github.com/dcramer/meh/tree/main/extensions/ios-simulator) drives the headless simulator through Meta's
-[`idb`](https://github.com/meta/idb) companion (downloaded and hash-verified by meh on first use). Xcode builds your app on the
-Mac, the extension taps, types, and reads the screen, and live video streams to any desktop or mobile app while you watch.
+[`idb`](https://github.com/meta/idb) companion, downloaded and hash-verified by meh on first use. Xcode builds your app on the
+Mac, `idb` reads the accessibility tree and sends input, and video streams only while someone is watching.
 
-Streaming works the same way as every other [live screen](/docs/extensions/#live-screens).
+### From another computer<a id="you-dont-have-to-be-at-the-mac" />
 
-## From another device<a id="you-dont-have-to-be-at-the-mac" />
+Once a Mac passes those checks, it gets the `ios-simulator:ready` [tag](/docs/placement/#tags). A thread running on Linux or
+another computer can commit its changes and hand simulator checks to a [subthread](/docs/subthreads/) on that Mac.
 
-Once a Mac passes the extension's checks, it gets the `ios-simulator:ready` [tag](/docs/placement/#tags). A thread running on
-Linux or another machine can commit its changes and hand simulator checks to a subthread on that Mac.
+## One for each thread
 
-## An iPhone for each thread<a id="one-for-each-thread" />
+The first time an agent needs a simulator, meh creates a dedicated device rather than touching your own simulators. It defaults to
+the newest iPhone Pro, with iPads supported too.
 
-The first time an agent needs a simulator, meh creates a dedicated device (defaulting to the newest iPhone Pro; iPads are supported
-too) rather than touching your own simulators.
+After 10 minutes unused, the simulator shuts down to free memory while keeping your installed app for the next boot. It's deleted
+automatically during [cleanup](/docs/janitor/) once the thread is archived, deleted, or loses its worktree.
 
-- **Idle shutdown:** turns off after **10 minutes** unused, keeping your installed app intact for the next boot.
-- **Cleanup:** deleted automatically when the [janitor](/docs/janitor/) removes the thread's worktree after archiving.
-- **Resource limits:** a Mac runs at most **1 simulator per 8 GB of RAM** (at least 1). Each simulator uses about 3 GB of disk and
-  won't start if less than **10 GB** of disk space is free.
+A Mac runs at most 1 simulator per 8 GB of RAM, with at least 1 allowed. Each simulator takes about 3 GB of disk and won't start if
+less than 10 GB is free.
 
 ## Security<a id="what-to-look-out-for" />
 

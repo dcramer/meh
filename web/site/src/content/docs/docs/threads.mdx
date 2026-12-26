@@ -1,6 +1,6 @@
 ---
 title: Threads
-description: One conversation with one agent, kept as a list of everything that happened.
+description: One conversation with one agent, stored as an append-only event log on one worker.
 plate: spool
 ---
 
@@ -8,8 +8,9 @@ import Log from "../../../drawings/Log.astro";
 import Mark from "../../../drawings/Mark.astro";
 import Shot from "../../../drawings/Shot.astro";
 
-A thread is one conversation with one agent on one [worker](/docs/worker/). In a Git project, each thread gets its own
-[habitat](/docs/habitats/) (folder projects work directly in your folder).
+A thread is one conversation with one agent on one [worker](/docs/worker/). In a Git project, each thread runs in its own copy
+of the code, its [habitat](/docs/habitats/), so multiple agents don't step on each other or on your checkout. In a [folder
+project](/docs/projects/), it works directly in your folder.
 
 <Log
   events={[
@@ -28,78 +29,83 @@ A thread is one conversation with one agent on one [worker](/docs/worker/). In a
   ]}
 />
 
-This event log is append-only. A thread's title, state, and open question all derive from it, and a client that was offline asks
-for the events it missed, which is why every device shows the same state.
+The worker owns the thread and keeps this append-only event log on disk. The [gateway](/docs/gateway/) holds only the thread
+list and summaries, never the full conversation. Because a thread's title, state, and open question all derive from the log, a
+client that was offline asks for the events it missed and lands on the same state as every other device.
+
+Once a thread starts, it stays on that worker for good because its files, agent session, and log live there, and it keeps the
+same [profile](/docs/profiles/) for its whole life. Threads stay in creation order under each project instead of jumping around
+as their state changes, and [subthreads](/docs/subthreads/#what-you-see) appear nested under the thread that started them.
 
 ## The marks
 
 A filled dot means something is waiting on you; an outline belongs to the agent. Either flashes while the agent is actively
-working.
+working. Amber means something needs you everywhere in meh, and opening a thread marks it read across all your devices.
 
-| Mark | State | What it means |
-| --- | --- | --- |
-| <Mark is="needs-you" /> | **Needs you** | The agent asked a question, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working) |
-| <Mark is="failed" /> | **Failed** | The turn failed and you haven't viewed it yet |
-| <Mark is="unread" /> | **Unread** | The turn finished (or its pull request needs a fix) and you haven't read it yet |
-| <Mark is="running" /> | **Working** | Running on its own; nothing for you to do |
-| <Mark is="later" /> | **Goes on later** | [Waiting for something](/docs/agent-tools/#waiting), such as CI checks, a rate limit, or a free worker slot |
-| | **No mark** | Nothing waiting and you've read it |
+<Mark is="needs-you" /> **Needs you.** The agent can't go on without you: it asked a question or for a secret, got stuck, hit
+its turn limit, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working).
 
-Amber means something needs you everywhere in meh. Opening a thread marks it read across all your devices.
+<Mark is="failed" /> **Failed.** The turn failed, or a message couldn't be sent, and you haven't looked at it yet.
 
-## In the sidebar
+<Mark is="unread" /> **Unread.** The turn finished, or its pull request needs a fix, and you haven't read it yet.
 
-The sidebar lists pinned threads at the top, then projects (hiding any project with no open threads), then
-[chats](/docs/new-thread/#without-a-project) at the bottom. Threads stay newest-first under their project and don't jump around as
-they change state.
+<Mark is="running" /> **Working.** The agent is running on its own with nothing for you to do.
 
-Press **Mod+Shift+N** to jump to the next thread that needs you or is unread. [Subthreads](/docs/agent-tools/#handing-work-on)
-appear under their parent thread until you've read their result (and stay visible if they failed or need you).
+<Mark is="later" /> **Goes on later.** The thread is waiting on something else, such as CI checks, a rate limit, or a free
+worker slot.
+
+**No mark.** Nothing is waiting and you've read the thread.
 
 ## When a limit runs out
 
-<Shot name="paused" alt="A paused thread showing it hit its 5-hour limit and when it will resume automatically, with a link to cancel auto-resume." />
+<Shot name="paused" alt="A paused thread showing it hit its 5-hour limit, when it will pick up on its own, and a Don't resume link." />
 
-When an agent hits a subscription rate limit, the thread pauses and resumes automatically once the limit resets. If the agent
-doesn't report an exact reset time, meh retries every 30 minutes.
+When an agent hits a subscription rate limit, the worker pauses the thread and resumes it automatically once the limit resets,
+or retries every 30 minutes if the agent didn't report a reset time. **Don't resume** cancels the automatic pickup.
 
 ## When a turn is cut off
 
-Closing the app or updating meh doesn't interrupt running turns. A crash or power loss does. When the worker comes back, the
-thread resumes on its own in the same session: immediately the first time, after 10 seconds the second time, and after 60 seconds
-the third time. On a fourth crash within an hour, it pauses and waits for a message from you so a crash loop doesn't burn tokens.
+Closing an app never interrupts a turn because the worker runs it. Updating meh doesn't either: `mehd` detaches running turns
+across a restart so they keep going. A crash or power loss does cut a turn off. When the worker comes back, it resumes the
+thread in the same agent session: right away the first time, after 10 seconds the second time, and after 60 seconds the third.
+On a fourth crash within an hour, the turn fails and waits for you so a crash loop doesn't burn tokens.
 
-- **Nothing you sent is lost.** meh checks what the agent's own session already received and sends only the rest. With
-  Antigravity, which can't report what it heard, meh resends your message with a note that it may have seen it already.
-- **Interrupted commands stop.** The agent is told what stopped, though it may repeat its last step.
-- **Manually stopped threads stay stopped** until you send a message or click **Resume**.
+**Your messages aren't lost.** Before resuming, the worker asks the agent's own session what it already received and sends only
+the rest. Antigravity can't report what it heard, so meh resends your message with a note that it may have seen it already.
 
-## Archive, restore or delete
+**Interrupted commands stop.** The agent is told what it was in the middle of, though it may repeat its last step. A thread you
+stopped by hand stays stopped until you send a message or choose **Resume**.
 
-Finished threads are archived automatically after a while; see [Archiving and cleanup](/docs/janitor/#when-a-thread-is-archived) for every
-schedule and exception. When a thread's pull request is merged or closed, [the bell](/docs/desktop/#the-bell) records it.
+## Archiving, restoring and deleting
 
-- **Archive by hand:** stops the thread and its subthreads (asking first only if something is running or about to start) and hides
-  it from the sidebar. Its conversation stays searchable with **Mod+K**.
-- **Restore:** find an archived thread with **Mod+K** and choose **Restore** or send it a message. Any subthreads archived with
-  it come back too, and a restored thread is never archived automatically again.
-- **Delete:** permanently removes the thread and its subthreads (logs, the agent's own session, worktrees, saved changes, and a
-  chat's files). Any offline device deletes its copy once it reconnects. Git branches stay untouched.
+Finished threads are archived automatically after a while; [Archiving and cleanup](/docs/janitor/#when-a-thread-is-archived)
+covers the schedules and exceptions.
+
+**Archiving** stops the thread and its subthreads, asking first only if something is running or about to start, and hides them
+from the sidebar while keeping the conversation searchable.
+
+**Restoring** an archived thread, or sending it a message, brings back any subthreads archived with it. A restored thread won't
+be archived automatically again until another turn runs or its pull request changes state. Expired threads can't be restored.
+
+**Deleting** permanently removes the thread and its subthreads: their logs, agent sessions, worktrees, saved uncommitted
+changes, and any chat files. The gateway records the deletion so offline workers remove their copies once they reconnect. Your
+Git branch and its commits stay in the repository. In a sandbox, [push first](/docs/sandbox/#its-work-comes-home), because
+commits too large to import from its clone are deleted with it.
 
 ## What stays in the log
 
-The log keeps every message and command. Command output, attachments, saved uncommitted changes and chat files are deleted when a
-thread [expires](/docs/janitor/#when-a-thread-expires), by default 30 days after archiving.
+The worker keeps every message and command in the log until you delete the thread, or until **Delete expired threads** removes
+it. Command output, attachments over 16 KB, saved uncommitted changes, and a chat's files are removed sooner, once an archived
+thread [expires](/docs/janitor/#when-a-thread-expires), 30 days after archiving by default.
 
-Logs are stored unencrypted on the worker's disk, and a backup copy from before a meh update can remain for a week or more. If a
-command ever prints a password or secret, rotate it.
+Logs sit unencrypted on the worker's disk, and a backup copy from before a meh update can remain for a week or more. Because
+messages can't be edited out of the log, rotate any password or secret that a command prints.
 
 ## Your threads in your own tools
 
-Your gateway can send every thread to a tool of your own as traces. This is apart from meh's
-[telemetry](/docs/security/#telemetry). For Sentry Cloud, [pick a project](/docs/extensions/sentry/#your-threads-as-traces) under
-**Settings > Extensions > Sentry** in meh. For self-hosted Sentry or any other [OpenTelemetry](https://opentelemetry.io) receiver,
-enter its DSN or endpoint under **Settings > Advanced > Export**, with an authorization header if it needs one.
+Your gateway can export every completed turn as an [OpenTelemetry](https://opentelemetry.io) trace to Sentry or any receiver you
+configure under **Export threads**. This is separate from meh's own [telemetry](/docs/security/#telemetry). For Sentry Cloud,
+see [Sentry](/docs/extensions/sentry/#your-threads-as-traces).
 
-From then on, each completed turn in any thread is sent as one trace, with what was asked and answered, every tool call, the model,
-and token counts. **Nothing is scrubbed**, so a key that a command printed is sent too. To stop, set **Export threads** to **Off**.
+Each trace includes what was asked and answered, every tool call and its output, the model, and token counts. **Nothing is
+scrubbed**, so a key that a command printed leaves your network too. Set **Export threads** to **Off** to stop.
