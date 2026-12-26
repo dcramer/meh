@@ -38,6 +38,10 @@ struct SideButtons: View {
     }
 
     private var hasPullRequest: Bool { pr != nil && !isTyping && fits(top: [1, 3]) }
+    private var hasNewsAndSettings: Bool {
+        let isNewThreadAlone = !hasList && trail.place == .newThread && !isTyping
+        return (isList || isNewThreadAlone) && fits(top: [1], bottom: [2])
+    }
     private var hasNewThread: Bool {
         if isTyping || (!isList && trail.place == .newThread) { return false }
         if isList { return fits(top: [1], bottom: [2, 1]) }
@@ -49,7 +53,7 @@ struct SideButtons: View {
             group { top }
             if let thread { group { middle(thread) } }
             Spacer(minLength: 0)
-            if isList, fits(top: [1], bottom: [2]) {
+            if hasNewsAndSettings {
                 group {
                     button("bell", gateway.newsName, dot: gateway.news, updating: gateway.updating) {
                         act(.go(.notifications))
