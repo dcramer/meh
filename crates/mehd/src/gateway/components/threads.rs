@@ -29,7 +29,7 @@ pub use changing::{
 };
 pub use deleting::{
     Due, delete, deletes_there, each_with_all_below, forget_start, has_deleted, has_to_delete,
-    is_to_delete, with_all_below,
+    is_to_delete, levels_above, levels_below, with_all_below,
 };
 #[cfg(test)]
 pub use files::get_blob;

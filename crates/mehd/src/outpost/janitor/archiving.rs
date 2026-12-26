@@ -9,7 +9,7 @@ use meh_proto::{
     id::ThreadId,
     thread::{Doing, Later, Summary},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -133,7 +133,8 @@ impl Outpost {
         let Some(mut above) = summary.parent else {
             return false;
         };
-        loop {
+        let mut seen = BTreeSet::new();
+        while seen.insert(above) {
             match self.worker().summary(above) {
                 Ok(Summary {
                     parent: Some(parent),
@@ -143,6 +144,7 @@ impl Outpost {
                 Err(_) => return false,
             }
         }
+        false
     }
 
     fn has_a_busy_family(&self, thread: ThreadId) -> Result<bool, WorkerError> {

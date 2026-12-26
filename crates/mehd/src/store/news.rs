@@ -80,6 +80,23 @@ pub fn waits_for_someone_now(
     Ok(!was_told)
 }
 
+pub fn changes_its_parent(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::ParentChanged { .. })
+}
+
+pub fn was_adopted_while_it_waits(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &Summary,
+    why: &[EventKind],
+) -> Result<bool> {
+    if !why.iter().any(changes_its_parent) {
+        return Ok(false);
+    }
+    let question = what_it_asks(db, thread, summary)?;
+    Ok(what_it_needs(summary, question.as_ref(), why).is_some())
+}
+
 fn says_it_waits(kind: &EventKind) -> bool {
     matches!(
         kind,

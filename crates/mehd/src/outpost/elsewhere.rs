@@ -223,6 +223,11 @@ impl Outpost {
     pub async fn with_families(&self, project: ProjectId) -> Result<InProject, WorkerError> {
         let known = self.ask(threads_of(project, true)).await;
         let mut here = self.worker().all()?;
+        for (id, its) in known.iter().flatten() {
+            if let Some((_, summary)) = here.get_mut(id) {
+                summary.parent = its.listed.summary.parent;
+            }
+        }
         let own = here.iter();
         let own = own.map(|(id, (its, summary))| (*id, (*its, summary.parent)));
         let mut all: BTreeMap<_, _> = own.collect();

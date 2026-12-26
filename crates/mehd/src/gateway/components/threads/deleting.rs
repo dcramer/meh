@@ -21,16 +21,40 @@ pub fn with_all_below(view: &View, thread: ThreadId) -> Vec<(ThreadId, DeviceId)
     its.map(|(_, all)| all).unwrap_or_default()
 }
 
-pub fn each_with_all_below(
-    view: &View,
-    of: impl IntoIterator<Item = ThreadId>,
-) -> Vec<(ThreadId, Vec<(ThreadId, DeviceId)>)> {
+type Placed = BTreeMap<ThreadId, (DeviceId, Option<ThreadId>)>;
+
+fn with_those_starting(view: &View) -> Placed {
     let threads = &view.index().threads;
     let listed = threads.iter();
     let listed = listed.map(|(id, its)| (*id, (its.worker, its.summary.parent)));
     let starting = view.mine::<State>().starts.not_deleted();
     let starting = starting.filter(|(id, _)| !threads.contains_key(id));
-    let all: BTreeMap<_, _> = listed.chain(starting).collect();
+    listed.chain(starting).collect()
+}
+
+fn above(all: &Placed, thread: ThreadId) -> impl Iterator<Item = ThreadId> {
+    let parent = |id: &ThreadId| all.get(id)?.1.filter(|parent| all.contains_key(parent));
+    std::iter::successors(parent(&thread), parent).take(all.len())
+}
+
+pub fn levels_above(view: &View, thread: ThreadId) -> Vec<ThreadId> {
+    above(&with_those_starting(view), thread).collect()
+}
+
+pub fn levels_below(view: &View, thread: ThreadId) -> usize {
+    let all = with_those_starting(view);
+    let levels = all.keys().filter_map(|id| {
+        let at = above(&all, *id).position(|above| above == thread)?;
+        Some(at + 1)
+    });
+    levels.max().unwrap_or_default()
+}
+
+pub fn each_with_all_below(
+    view: &View,
+    of: impl IntoIterator<Item = ThreadId>,
+) -> Vec<(ThreadId, Vec<(ThreadId, DeviceId)>)> {
+    let all = with_those_starting(view);
     let families = Families::new(all.iter().map(|(id, (_, parent))| (*id, *parent)));
     let with_those_below = |thread| {
         let its = [thread].into_iter().chain(families.below(thread));

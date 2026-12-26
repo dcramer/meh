@@ -14,7 +14,7 @@ fn asks(id: QuestionId) -> Option<Box<Asks>> {
     }))
 }
 
-fn says_all_of_it(heard: &str, child: ThreadId, id: QuestionId) {
+pub(super) fn says_all_of_it(heard: &str, child: ThreadId, id: QuestionId) {
     let whole = format!("{QUESTION}\n\n1. SQLite\n2. Postgres (its pick)");
     assert_eq!(heard.matches(&whole).count(), 1, "{heard}");
     let answers = format!("thread_answer: thread {child}, question {id}");
@@ -22,7 +22,7 @@ fn says_all_of_it(heard: &str, child: ThreadId, id: QuestionId) {
 }
 
 impl Family {
-    async fn child_asks(&self) -> QuestionId {
+    pub(super) async fn child_asks(&self) -> QuestionId {
         let choices = vec!["SQLite".into(), "Postgres".into()];
         let asked = self
             .worker()

@@ -415,6 +415,14 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
     },
     Tool {
+        name: "thread_adopt",
+        about: "Take over an open thread and those below it, as if you had started it: its \
+                results and questions come to you. Only when the person asks you to coordinate \
+                that thread. To write to one, use thread_send.",
+        arguments: &[THREAD, ITS_PROJECT],
+        before: &[],
+    },
+    Tool {
         name: "thread_stop",
         about: "Stop a thread you started, and all it left running.",
         arguments: &[THREAD],

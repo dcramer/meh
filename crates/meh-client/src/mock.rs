@@ -57,13 +57,13 @@ use meh_link::{
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
             CancelWait, ChooseModel, ClearGoal, CountExpiring, DeleteThread, DeleteThreads,
-            DismissQuestion, DontResume, EditGoal, EditMessage, EventList, ExpireThreads, Expiring,
-            GetBlob, GetThread, GetVersion, GiveSecret, InterruptThread, KeepNote, KeepThread,
-            LeaveEdit, LeftAlone, LetTrialRun, ListArchived, ListEvents, ListScreens, ListThings,
-            ListTurns, LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
-            RemoveMessage, RenameThread, RestoreThread, ResumeGoal, SearchThreads, SearchTitles,
-            SendMessage, SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThingPage,
-            ThreadsFound, UseScreen,
+            DetachThread, DismissQuestion, DontResume, EditGoal, EditMessage, EventList,
+            ExpireThreads, Expiring, GetBlob, GetThread, GetVersion, GiveSecret, InterruptThread,
+            KeepNote, KeepThread, LeaveEdit, LeftAlone, LetTrialRun, ListArchived, ListEvents,
+            ListScreens, ListThings, ListTurns, LookInFolder, MarkUnread, MoveMessage, PinThread,
+            ReadThread, ReadTurn, RemoveMessage, RenameThread, RestoreThread, ResumeGoal,
+            SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread, StopTask,
+            StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -729,6 +729,12 @@ impl Mock {
                 let asked: RenameThread = parse(body)?;
                 drop(world);
                 self.append_event(asked.thread, EventKind::Renamed { title: asked.title });
+                reply(&())
+            }
+            DetachThread::NAME => {
+                let asked: DetachThread = parse(body)?;
+                drop(world);
+                self.append_event(asked.thread, EventKind::ParentChanged { parent: None });
                 reply(&())
             }
             ChooseModel::NAME => {

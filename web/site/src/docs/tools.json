@@ -328,6 +328,24 @@
       ]
     },
     {
+      "name": "thread_adopt",
+      "about": "Take over an open thread and those below it, as if you had started it: its results and questions come to you. Only when the person asks you to coordinate that thread. To write to one, use thread_send.",
+      "arguments": [
+        {
+          "name": "thread",
+          "kind": "string",
+          "required": true,
+          "about": "Its name, its link, the start of its ID, or its pull request, such as #482"
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "about": "The project it's in, by name or repository from project_list, if not yours. A link or a whole ID doesn't need it"
+        }
+      ]
+    },
+    {
       "name": "thread_stop",
       "about": "Stop a thread you started, and all it left running.",
       "arguments": [

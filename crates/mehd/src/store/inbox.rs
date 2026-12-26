@@ -350,10 +350,14 @@ pub fn tell_the_parent(
     summary: &Summary,
     why: &[EventKind],
 ) -> Result<Option<Told>> {
+    let id = thread.to_string();
     let Some(parent) = summary.parent else {
+        if why.iter().any(news::changes_its_parent) {
+            db.prepare_cached("UPDATE threads SET owes_news = 0 WHERE id = ?1")?
+                .execute([&id])?;
+        }
         return Ok(None);
     };
-    let id = thread.to_string();
     let goes_on = summary.goes_on_by_itself();
     let owed: bool = db
         .prepare_cached("SELECT owes_news FROM threads WHERE id = ?1")?
@@ -362,7 +366,10 @@ pub fn tell_the_parent(
         db.prepare_cached("UPDATE threads SET owes_news = ?2 WHERE id = ?1")?
             .execute(params![id, goes_on])?;
     }
-    if goes_on || !(owed || news::waits_for_someone_now(db, thread, summary, why)?) {
+    let is_news = owed
+        || news::waits_for_someone_now(db, thread, summary, why)?
+        || news::was_adopted_while_it_waits(db, thread, summary, why)?;
+    if goes_on || !is_news {
         return Ok(None);
     }
     tell(db, parent, news::of(db, thread, parent, summary, why)?)

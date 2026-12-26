@@ -659,6 +659,12 @@ impl Actor {
                     self.log(wont)?;
                 }
             }
+            Command::SetParent(parent) => {
+                let asked = ThreadCommand::SetParent { parent };
+                if let Some(changed) = asked.changes(&self.summary) {
+                    self.log(changed)?;
+                }
+            }
             Command::Renew => self.process.gets_new_tools(),
             Command::Ask {
                 question,

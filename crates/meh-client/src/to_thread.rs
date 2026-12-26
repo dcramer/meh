@@ -2,7 +2,7 @@ use crate::link::{Asked, Link};
 use meh_link::api::{
     threads::{
         ActOnSuggestion, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait, ChooseModel,
-        ClearGoal, DeleteThread, DismissQuestion, DontResume, EditGoal, EditMessage,
+        ClearGoal, DeleteThread, DetachThread, DismissQuestion, DontResume, EditGoal, EditMessage,
         InterruptThread, KeepNote, KeepThread, LeaveEdit, LetTrialRun, MarkUnread, MoveMessage,
         PinThread, ReadThread, RemoveMessage, RenameThread, RestoreThread, ResumeGoal, SendPaused,
         StopTask, StopThread, StopTrial,
@@ -69,6 +69,7 @@ to_thread!(
     ActOnSuggestion,
     ChooseModel,
     RenameThread,
+    DetachThread,
     PinThread,
     KeepThread,
     DontResume,
@@ -88,6 +89,7 @@ impl ToThread {
         match self {
             Self::ChooseModel(_)
             | Self::RenameThread(_)
+            | Self::DetachThread(_)
             | Self::PinThread(_)
             | Self::KeepThread(_)
             | Self::ReadThread(_)
@@ -126,6 +128,11 @@ impl ToThread {
                 ..asked
             }
             .into(),
+            Self::DetachThread(asked) => DetachThread {
+                was: summary.parent,
+                ..asked
+            }
+            .into(),
             Self::ChooseModel(asked) => ChooseModel {
                 was: Some(summary.choice.clone()),
                 ..asked
@@ -139,6 +146,7 @@ impl ToThread {
     pub fn whatever_it_was(self) -> Self {
         match self {
             Self::RenameThread(asked) => RenameThread { was: None, ..asked }.into(),
+            Self::DetachThread(asked) => DetachThread { was: None, ..asked }.into(),
             Self::ChooseModel(asked) => ChooseModel { was: None, ..asked }.into(),
             other => other,
         }

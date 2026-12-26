@@ -1,3 +1,4 @@
+mod adopting;
 mod answering;
 mod archiving;
 mod changing;
@@ -14,6 +15,7 @@ mod starting;
 mod tests;
 mod turned_off;
 
+pub use adopting::{adopt_thread, detach_thread};
 pub use answering::answer_question;
 pub use archiving::{archive_thread, restore_thread, stays_open_at_the_gateway};
 pub use changing::{
@@ -70,6 +72,7 @@ pub fn routes() -> Routes {
         .on(dont_resume)
         .on(keep_note)
         .on(rename_thread)
+        .on(detach_thread)
         .on(choose_model)
         .on(mark_unread)
         .on(archive_thread)
@@ -82,9 +85,11 @@ pub fn routes() -> Routes {
 }
 
 fn catches_up(view: &mut View, device: DeviceId) {
-    archiving::archives_there(view, device);
     turned_off::stops_there(view, device);
-    changing::changes_there(view, device);
+    match threads::changes_on(view, device).is_empty() {
+        true => archiving::archives_there(view, device),
+        false => changing::changes_there(view, device),
+    }
     marking::hears_what_it_missed(view, device);
     delivering::delivers_there(view, device);
 }

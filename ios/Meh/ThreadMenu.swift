@@ -102,10 +102,12 @@ final class Acts {
         let archived: Bool
         let expired: Bool
         let asksToArchive: Bool
+        let isBelow: Bool
 
         init(_ info: ThreadInfo) {
             (canStop, pinned, marks) = (info.stoppable, info.pinned, info.marks)
             (archived, expired, asksToArchive) = (info.archived, info.expired, info.asksToArchive != nil)
+            isBelow = info.parentTitle != nil
         }
     }
 
@@ -130,6 +132,7 @@ final class Acts {
         if let marks = its.marks { often.append(Act(name: marks.words, icon: marks.icon) { self.mark(thread, marks) }) }
         often.append(Act(name: "Rename", icon: "pencil") { self.askToRename(thread) })
         if its.expired { return [often] }
+        if its.isBelow { often.append(Act(name: "Make top-level", icon: "corner-left-up") { self.detach(thread) }) }
         if its.archived { return [often, [Act(name: "Restore", icon: "archive-restore") { self.restore(thread) }]] }
         let archive = its.asksToArchive ? "Archive…" : "Archive"
         return [often, [Act(name: archive, icon: "archive") { self.askToArchive(thread) }]]
@@ -145,6 +148,10 @@ final class Acts {
 
     func choose(_ choice: ModelChoice, in thread: String) {
         tell(thread, ["do": "choose", "choice": choice.said])
+    }
+
+    func detach(_ thread: String) {
+        tell(thread, ["do": "detach"])
     }
 
     func restore(_ thread: String) {

@@ -4,8 +4,9 @@ use super::{
     notifications::found_on,
     reports,
     threads::{
-        GIVES_UP_AFTER, Sent, is_below_another_project, passes, searches, sends_or_holds, starts,
-        starts_in_others, stays_open_at_the_gateway, streams_files, waits_for_a_check,
+        GIVES_UP_AFTER, Sent, adopt_thread, is_below_another_project, passes, searches,
+        sends_or_holds, starts, starts_in_others, stays_open_at_the_gateway, streams_files,
+        waits_for_a_check,
     },
     views::{reads_panel, tries_extension},
     wanted_skills,
@@ -137,6 +138,11 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                         return Err(Failure::from(ThreadRefuses::StaysOpen(why)).into());
                     }
                     passes(gateway, thread, command).await
+                }
+                ThreadCommand::SetParent { parent: Some(from) } => {
+                    let by = gateway.lets_in(device, &[Scope::Work])?;
+                    gateway.with(|core| adopt_thread(core, &by, thread, from))?;
+                    Ok(None)
                 }
                 command => passes(gateway, thread, command).await,
             })

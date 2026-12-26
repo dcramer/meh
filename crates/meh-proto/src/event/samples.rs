@@ -432,6 +432,16 @@ pub fn every_kind() -> Vec<EventKind> {
                 bytes: Some(1),
             }],
         },
+        EventKind::SubthreadAdopted {
+            thread,
+            title: text(),
+        },
+        EventKind::ParentChanged {
+            parent: Some(Sender {
+                thread,
+                title: text(),
+            }),
+        },
         EventKind::SubthreadFinished {
             thread,
             title: text(),
@@ -590,8 +600,10 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::GoalResumed { .. } => 56,
             EventKind::GoalStuck { .. } => 57,
             EventKind::GoalOver { .. } => 58,
+            EventKind::SubthreadAdopted { .. } => 59,
+            EventKind::ParentChanged { .. } => 60,
         });
     }
-    assert_eq!(seen.len(), 59, "a kind is missing from the list");
+    assert_eq!(seen.len(), 61, "a kind is missing from the list");
     kinds
 }

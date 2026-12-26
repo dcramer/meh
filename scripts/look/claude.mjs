@@ -335,6 +335,13 @@ async function turn(run, words, handover) {
       await say('Three subthreads are on it.');
       return end();
     }
+    if (what === 'adopt') {
+      const listed = await tool('thread_list', { scope: 'project' });
+      const [thread] = listed.content[0].text.split(' ');
+      const { content } = await tool('thread_adopt', { thread });
+      await say(content.map(({ text }) => text).join('\n'));
+      return end();
+    }
     if (what === 'across') {
       const [, project] = /across\s+([\w.-]+)/i.exec(words) ?? [];
       await tool('thread_start', { title: 'Check the docs', prompt: 'A slow look at the docs' });

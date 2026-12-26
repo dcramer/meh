@@ -40,6 +40,8 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::SuggestionOver { .. }
         | EventKind::ThreadSplitOff { .. }
         | EventKind::SubthreadStarted { .. }
+        | EventKind::SubthreadAdopted { .. }
+        | EventKind::ParentChanged { .. }
         | EventKind::SubthreadFinished { .. }
         | EventKind::ThreadTold { .. }
         | EventKind::ThreadRead { .. }

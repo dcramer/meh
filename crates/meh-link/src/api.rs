@@ -300,10 +300,12 @@ impl Families {
 
     pub fn below(&self, thread: ThreadId) -> Vec<ThreadId> {
         let mut found = vec![thread];
+        let mut seen = BTreeSet::from([thread]);
         let mut next = 0;
         while let Some(parent) = found.get(next) {
             next += 1;
-            found.extend(self.0.get(parent).into_iter().flatten());
+            let its = self.0.get(parent).into_iter().flatten();
+            found.extend(its.filter(|id| seen.insert(**id)));
         }
         found.remove(0);
         found
@@ -339,10 +341,13 @@ pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
             .parent
             .filter(|it| open.contains(it))
     };
-    let top = |id: ThreadId| std::iter::successors(Some(id), above).last();
-    let mut open: Vec<_> = open.iter().copied().collect();
-    open.sort_by_cached_key(|id| (Reverse(top(*id)), *id));
-    open
+    let top = |id: ThreadId| {
+        let line = std::iter::successors(Some(id), above);
+        line.take(open.len()).last()
+    };
+    let mut sorted: Vec<_> = open.iter().copied().collect();
+    sorted.sort_by_cached_key(|id| (Reverse(top(*id)), *id));
+    sorted
 }
 
 pub fn threads_below(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
@@ -373,10 +378,13 @@ pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
 
 pub fn root(all: &Threads, thread: ThreadId) -> Option<&Listed> {
     let mut found = all.get(&thread)?;
-    while let Some(parent) = found.summary.parent {
+    for _ in all {
+        let Some(parent) = found.summary.parent else {
+            return Some(found);
+        };
         found = all.get(&parent)?;
     }
-    Some(found)
+    None
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1293,6 +1301,14 @@ mod tests {
         assert_eq!(newer.unwrap().waits_for_you, Some(WaitsForYou::Unknown));
         let archived = serde_json::to_string(&PutAway::default()).unwrap();
         assert_eq!(archived, "{}");
+    }
+
+    #[test]
+    fn a_family_ends_even_if_two_devices_disagree_who_is_above() {
+        let [one, other] = [1, 2].map(ThreadId::made_at);
+        let families = Families::new([(one, Some(other)), (other, Some(one))]);
+        assert_eq!(families.below(one), [other]);
+        assert_eq!(families.below(other), [one]);
     }
 
     #[test]

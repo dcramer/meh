@@ -479,6 +479,7 @@ pub enum Does {
     Unread,
     Archive,
     Restore,
+    Detach,
 }
 
 #[cfg(test)]

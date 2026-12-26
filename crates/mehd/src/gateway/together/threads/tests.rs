@@ -1,3 +1,4 @@
+mod adopting;
 mod answering;
 mod by_agents;
 mod changing;
@@ -154,6 +155,7 @@ impl Home {
         info.threads.hears_of_others = !self.is_older;
         info.threads.tells_of_each = !self.is_older;
         info.threads.starts_in_others = !self.is_older;
+        info.threads.sets_parents = !self.is_older;
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];
         if has_checkout {

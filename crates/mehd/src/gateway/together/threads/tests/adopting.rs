@@ -1,0 +1,287 @@
+use super::*;
+use crate::gateway::together::{
+    for_agents,
+    threads::{archive_thread, detach_thread},
+};
+use meh_link::api::{
+    Ask, ask,
+    threads::{ArchiveThread, DetachThread},
+};
+use meh_proto::event::{Archived, Sender};
+use std::cell::Cell;
+
+fn id_of(at: u64) -> ThreadId {
+    format!("{at:026}").parse().unwrap()
+}
+
+fn coordinator() -> ThreadId {
+    id_of(11)
+}
+
+fn adopted() -> ThreadId {
+    id_of(12)
+}
+
+fn below() -> ThreadId {
+    id_of(13)
+}
+
+struct Adopting {
+    home: Home,
+    seq: Cell<u64>,
+}
+
+impl Adopting {
+    fn new() -> Self {
+        let its = Self {
+            home: Home::new(),
+            seq: Cell::new(1),
+        };
+        its.near_has(coordinator(), |_| {});
+        its.far_has(adopted(), |_| {});
+        its
+    }
+
+    fn has(&self, on: &Worker, thread: ThreadId, change: impl FnOnce(&mut Summary)) {
+        self.has_in(self.home.start.project, on, thread, change);
+    }
+
+    fn has_in(
+        &self,
+        project: ProjectId,
+        on: &Worker,
+        thread: ThreadId,
+        change: impl FnOnce(&mut Summary),
+    ) {
+        self.seq.set(self.seq.get() + 1);
+        let mut summary = self.home.its();
+        summary.seq = self.seq.get();
+        change(&mut summary);
+        let summary = Box::new(summary);
+        let report = Report::Thread {
+            thread,
+            project,
+            summary,
+        };
+        on.reports(&self.home.gateway, report);
+    }
+
+    fn near_has(&self, thread: ThreadId, change: impl FnOnce(&mut Summary)) {
+        self.has(&self.home.near, thread, change);
+    }
+
+    fn far_has(&self, thread: ThreadId, change: impl FnOnce(&mut Summary)) {
+        self.has(&self.home.far, thread, change);
+    }
+
+    fn parent_of(&self, thread: ThreadId) -> Option<ThreadId> {
+        self.home.gateway.index().threads[&thread].summary.parent
+    }
+
+    async fn asks(
+        &self,
+        by: DeviceId,
+        thread: ThreadId,
+        parent: Option<ThreadId>,
+    ) -> std::result::Result<(), String> {
+        let what = Ask::from(ask::Thread {
+            thread,
+            command: set_parent(parent),
+            parcel: None,
+        });
+        let answered = soon(for_agents::answers(&self.home.gateway, by, what)).await;
+        answered.map(drop).map_err(|why| why.to_string())
+    }
+
+    async fn adopts(&self, thread: ThreadId) -> std::result::Result<(), String> {
+        let near = self.home.near.id;
+        self.asks(near, thread, Some(coordinator())).await
+    }
+
+    fn detaches(&self, thread: ThreadId, was: ThreadId) -> Result<()> {
+        let was = Some(was);
+        let asked = DetachThread { thread, was };
+        at_once(detach_thread(
+            self.home.gateway.clone(),
+            self.home.someone(),
+            asked,
+        ))
+    }
+}
+
+fn set_parent(parent: Option<ThreadId>) -> ThreadCommand {
+    let parent = parent.map(|thread| Sender {
+        thread,
+        title: "Parent".into(),
+    });
+    ThreadCommand::SetParent { parent }
+}
+
+#[tokio::test]
+async fn an_adopted_thread_is_below_at_once_and_its_device_hears_it_once_its_back() {
+    let mut its = Adopting::new();
+    its.home.works();
+    its.far_has(below(), |its| its.parent = Some(adopted()));
+    let gateway = its.home.gateway.clone();
+    gateway.unlink(its.home.far.id, its.home.far.link);
+    its.adopts(adopted()).await.unwrap();
+    its.adopts(adopted()).await.unwrap();
+    assert_eq!(its.parent_of(adopted()), Some(coordinator()));
+    assert_eq!(its.parent_of(below()), Some(adopted()));
+
+    its.home.far.comes_back(&gateway);
+    let parent = its.home.its();
+    let mut its_child = its.home.its();
+    its_child.parent = Some(adopted());
+    its.home
+        .has(&its.home.far, &[(adopted(), parent), (below(), its_child)]);
+    assert_eq!(
+        its.parent_of(adopted()),
+        Some(coordinator()),
+        "its device hasn't heard it yet"
+    );
+    let told = is_told(set_parent(Some(coordinator())));
+    let order = its.home.far.is_asked(told).await;
+    its.home.far.answers(&gateway, order, &());
+}
+
+#[tokio::test]
+async fn threads_never_adopt_each_other_even_before_a_device_has_heard_of_it() {
+    let its = Adopting::new();
+    its.adopts(adopted()).await.unwrap();
+    let far = its.home.far.id;
+    let above = "a thread can't adopt itself or one above it";
+    let refused = its.asks(far, coordinator(), Some(adopted())).await;
+    assert_eq!(refused.unwrap_err(), above);
+    assert_eq!(its.adopts(coordinator()).await.unwrap_err(), above);
+    assert_eq!(its.parent_of(coordinator()), None);
+}
+
+#[tokio::test]
+async fn only_an_open_thread_that_nobody_coordinates_can_be_adopted() {
+    let its = Adopting::new();
+    let other = id_of(14);
+    its.far_has(other, |_| {});
+    its.far_has(adopted(), |its| its.parent = Some(other));
+    let refused = its.adopts(adopted()).await.unwrap_err();
+    assert_eq!(refused, "another thread coordinates that one already");
+    let gone = Some(id_of(99));
+    its.far_has(adopted(), |its| its.parent = gone);
+    its.adopts(adopted()).await.unwrap();
+
+    its.far_has(other, |its| its.archived = Some(Archived::ByHand));
+    let refused = its.adopts(other).await.unwrap_err();
+    assert!(refused.starts_with("that thread is archived"), "{refused}");
+    its.far_has(other, |_| {});
+    let refused = its.asks(its.home.far.id, other, Some(coordinator())).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "a device can only speak for its own threads"
+    );
+    let refused = its.asks(its.home.near.id, other, None).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "an agent can't do that to another thread"
+    );
+}
+
+#[tokio::test]
+async fn an_adopted_family_goes_no_deeper_than_one_that_was_started() {
+    let its = Adopting::new();
+    its.far_has(below(), |its| its.parent = Some(adopted()));
+    let deepest = id_of(14);
+    its.far_has(deepest, |its| its.parent = Some(below()));
+    let refused = its.adopts(adopted()).await.unwrap_err();
+    assert!(refused.contains("too deep"), "{refused}");
+    its.far_has(deepest, |_| {});
+    its.adopts(adopted()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_coordinator_only_adopts_what_it_could_have_started() {
+    let its = Adopting::new();
+    let web = ProjectId::made_at(2);
+    let web_is = |change: fn(&mut Project)| {
+        let mut project = Project::default();
+        change(&mut project);
+        let edited = its.home.bench.edits(|state| {
+            state.projects.insert(web, project);
+        });
+        edited.unwrap();
+    };
+    web_is(|web| web.group = Some("Work".into()));
+    let in_web = id_of(14);
+    its.has_in(web, &its.home.far, in_web, |_| {});
+    let refused = its.adopts(in_web).await.unwrap_err();
+    assert!(refused.ends_with("in one of the same group"), "{refused}");
+    web_is(|web| web.is_for_chats = true);
+    let refused = its.adopts(in_web).await.unwrap_err();
+    assert_eq!(refused, "a chat can't be adopted");
+
+    web_is(|_| {});
+    its.near_has(coordinator(), |its| its.is_sandboxed = true);
+    for thread in [in_web, adopted()] {
+        let refused = its.adopts(thread).await.unwrap_err();
+        assert!(refused.contains("a thread in a sandbox"), "{refused}");
+    }
+    its.near_has(below(), |its| its.is_sandboxed = true);
+    its.adopts(below()).await.unwrap();
+    its.near_has(coordinator(), |_| {});
+    its.adopts(in_web).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_thread_made_top_level_stays_so_until_its_adopted_again() {
+    let its = Adopting::new();
+    its.adopts(adopted()).await.unwrap();
+    let other = id_of(14);
+    let refused = its.detaches(adopted(), other).unwrap_err();
+    assert_eq!(refused.to_string(), "it was adopted since");
+    its.detaches(adopted(), coordinator()).unwrap();
+    its.detaches(adopted(), coordinator()).unwrap();
+    assert_eq!(its.parent_of(adopted()), None);
+    its.adopts(adopted()).await.unwrap();
+    assert_eq!(its.parent_of(adopted()), Some(coordinator()));
+}
+
+#[tokio::test]
+async fn a_device_that_cant_move_a_thread_yet_is_updated_first() {
+    let mut its = Adopting::new();
+    its.home.is_older = true;
+    its.home.says_hello(&its.home.far, false);
+    its.far_has(adopted(), |_| {});
+    let refused = its.adopts(adopted()).await.unwrap_err();
+    assert!(refused.starts_with("update meh on "), "{refused}");
+    assert_eq!(its.parent_of(adopted()), None);
+}
+
+#[tokio::test]
+async fn a_thread_made_top_level_isnt_archived_with_the_one_that_was_above_it() {
+    let mut its = Adopting::new();
+    its.home.works();
+    its.far_has(below(), |its| its.parent = Some(adopted()));
+    let gateway = its.home.gateway.clone();
+    gateway.unlink(its.home.far.id, its.home.far.link);
+    its.detaches(below(), adopted()).unwrap();
+    let archive = ArchiveThread { thread: adopted() };
+    let archives = archive_thread(gateway.clone(), its.home.someone(), archive);
+    soon(archives).await.unwrap();
+
+    its.home.far.comes_back(&gateway);
+    let parent = its.home.its();
+    let mut its_child = its.home.its();
+    its_child.parent = Some(adopted());
+    its.home
+        .has(&its.home.far, &[(adopted(), parent), (below(), its_child)]);
+    let is_archived = is_told(ThreadCommand::Archive);
+    let is_top_level = is_told(set_parent(None));
+    let is_either = |what: &What| is_top_level(what) || is_archived(what);
+    let mut order = its.home.far.next_order().await;
+    while !is_either(&order.what) {
+        order = its.home.far.next_order().await;
+    }
+    assert!(is_top_level(&order.what), "{:?}", order.what);
+    assert!(its.home.far.wasnt_asked(&is_archived));
+    its.home.far.answers(&gateway, order.id, &());
+    its.home.far.is_asked(is_archived).await;
+}

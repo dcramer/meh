@@ -101,12 +101,12 @@ pub const RESTS: &str = "ALTER TABLE used ADD COLUMN by_itself INTEGER NOT NULL 
      ALTER TABLE used ADD COLUMN rests TEXT NOT NULL DEFAULT '[]';
      UPDATE used_from SET had = 0;";
 
-macro_rules! below {
+macro_rules! family {
     () => {
-        "WITH RECURSIVE below (id) AS (
-             SELECT thread FROM used WHERE parent = ?1
+        "WITH RECURSIVE family (id) AS (
+             SELECT ?1
              UNION
-             SELECT used.thread FROM used JOIN below ON used.parent = below.id
+             SELECT used.thread FROM used JOIN family ON used.parent = family.id
          )
          "
     };
@@ -216,10 +216,10 @@ impl Book {
     pub fn by_profile(&self, thread: ThreadId) -> Kept<BTreeMap<ProfileId, Usage>> {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(concat!(
-                below!(),
+                family!(),
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
                      sum(cost_micros), profile
-                 FROM used WHERE thread = ?1 OR thread IN (SELECT id FROM below)
+                 FROM used WHERE thread = ?1 OR parent IN (SELECT id FROM family)
                  GROUP BY profile"
             ))?;
             let mut rows = query.query([thread.to_string()])?;
@@ -235,10 +235,11 @@ impl Book {
     pub fn below(&self, thread: ThreadId) -> Kept<Vec<(ThreadId, Usage)>> {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(concat!(
-                below!(),
+                family!(),
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
                      sum(cost_micros), thread
-                 FROM used WHERE thread IN (SELECT id FROM below) GROUP BY thread"
+                 FROM used WHERE parent IN (SELECT id FROM family) AND thread != ?1
+                 GROUP BY thread"
             ))?;
             let mut rows = query.query([thread.to_string()])?;
             let mut found = vec![];
@@ -253,9 +254,9 @@ impl Book {
     pub fn turns_with_those_below(&self, thread: ThreadId) -> Kept<Vec<Past>> {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(concat!(
-                below!(),
+                family!(),
                 "SELECT thread, began_ms, ended_ms, by_itself, rests
-                 FROM used WHERE thread = ?1 OR thread IN (SELECT id FROM below)
+                 FROM used WHERE thread = ?1 OR parent IN (SELECT id FROM family)
                  GROUP BY thread, seq ORDER BY ended_ms"
             ))?;
             let mut rows = query.query([thread.to_string()])?;
@@ -566,14 +567,18 @@ mod tests {
             turn(4, other, None, 8),
             turn(5, top, None, 16),
             turn(6, child, Some(top), 32),
+            turn(7, child, None, 64),
+            turn(8, other, Some(top), 128),
+            turn(9, top, Some(other), 256),
         ];
         bench.book.take(DeviceId::made_at(1), "a", &turns).unwrap();
         let used = |all: Vec<Usage>| all.iter().map(|it| it.output).collect::<Vec<_>>();
-        assert_eq!(used(bench.book.turns(top).unwrap()), [1, 16]);
+        assert_eq!(used(bench.book.turns(top).unwrap()), [1, 16, 256]);
         let below = |thread| bench.book.below(thread).unwrap();
-        assert_eq!(below(top), [(child, output(34)), (grandchild, output(4))]);
+        let of_both = [(child, output(34)), (grandchild, output(4))];
+        assert_eq!(below(top), [&of_both[..], &[(other, output(128))]].concat());
         assert_eq!(below(child), [(grandchild, output(4))]);
-        assert_eq!(below(other), []);
+        assert_eq!(below(other), [&[(top, output(256))], &of_both[..]].concat());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::{delivering, reported};
+use super::{archiving, delivering, reported};
 use crate::{
     gateway::{
         Core, Gateway, Keep, Result, View, While,
@@ -77,7 +77,7 @@ pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) 
     changes(gateway, caller, thread, ThreadCommand::Choose { choice }).await
 }
 
-fn isnt_decided_since(
+pub(super) fn isnt_decided_since(
     view: &View,
     thread: ThreadId,
     what: &str,
@@ -195,7 +195,7 @@ async fn changes(
     })
 }
 
-fn waits(core: &mut Core, thread: ThreadId, changed: Changed) -> Result<()> {
+pub(super) fn waits(core: &mut Core, thread: ThreadId, changed: Changed) -> Result<()> {
     let turned = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         let is_unread = changed.to == ThreadCommand::Unread;
         let turned = threads::changes(step, thread, changed)?;
@@ -247,5 +247,7 @@ async fn does_whats_changed(gateway: Gateway, on: DeviceId) -> Did {
         })
     };
     let did = |thread, changed: &Changed| gateway.with(|core| did_change(core, thread, changed));
-    threads::tells_each(&gateway, (None, on), owed, order, did).await
+    let told = threads::tells_each(&gateway, (None, on), owed, order, did).await;
+    gateway.with(|core| archiving::archives_there(&mut core.view(), on));
+    told
 }

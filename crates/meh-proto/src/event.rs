@@ -893,6 +893,14 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<Block>,
     },
+    SubthreadAdopted {
+        thread: ThreadId,
+        title: String,
+    },
+    ParentChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<Sender>,
+    },
     SubthreadFinished {
         thread: ThreadId,
         #[serde(default)]

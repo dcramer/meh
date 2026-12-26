@@ -80,8 +80,8 @@ use meh_link::{
         settings::Change,
         sign_ins::SignInTo,
         threads::{
-            ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread, RestoreThread,
-            ThreadsFound, UseScreen,
+            ArchiveThread, ChooseModel, DetachThread, MarkUnread, PinThread, RenameThread,
+            RestoreThread, ThreadsFound, UseScreen,
         },
         updates::{CheckAgent, UpdateAgent},
         views::{ClickInPanel, Clicked, Did},
@@ -2399,6 +2399,7 @@ impl Actor {
                 ArchiveThread { thread }.into()
             }
             Does::Restore => RestoreThread { thread }.into(),
+            Does::Detach => DetachThread { thread, was: None }.into(),
             Does::Stop => match self.page.stops(thread) {
                 Some(stops) => stops.into(),
                 None => return,

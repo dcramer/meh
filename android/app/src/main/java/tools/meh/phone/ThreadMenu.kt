@@ -32,11 +32,13 @@ class Acts(private val gateway: Gateway) {
         val pinned = info.bool("pinned")
         val asks = info.obj("asks_to_archive")
         val marks = info.obj("marks")
+        val isBelow = info.str("parent_title").isNotEmpty() && !info.bool("expired")
         val often = listOfNotNull(
             if (info.bool("stoppable")) Act("Stop", "stop") { gateway.act(thread, "stop") } else null,
             Act(if (pinned) "Unpin" else "Pin", "pin") { gateway.act(thread, "pin", "pinned" to !pinned) },
             marks?.let { Act(it.str("words"), it.str("icon")) { gateway.act(thread, it.str("do")) } },
-            Act("Rename", "pencil") { renaming = thread }
+            Act("Rename", "pencil") { renaming = thread },
+            if (isBelow) Act("Make top-level", "corner-left-up") { gateway.act(thread, "detach") } else null
         )
         val away = when {
             info.bool("expired") -> null

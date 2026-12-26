@@ -127,6 +127,20 @@ async fn agents_reach_meh_through_mcp() {
         let refused = place.use_tool(&own, "thread_update", unclear);
         assert!(refused.contains("either a title, or archive"), "{refused}");
     }
+
+    let docs = place.start_a_thread("Write the docs", "Docs").await;
+    place.until_in_a_turn(docs).await;
+    let adopted = place.use_tool(&own, "thread_adopt", json!({"thread": docs}));
+    assert!(
+        adopted.starts_with("Adopted \"Docs\", running."),
+        "{adopted}"
+    );
+    let children = place.use_tool(&own, "thread_list", json!({}));
+    assert!(children.contains("\"Docs\": running"), "{children}");
+    let is_below = |kind: &EventKind| matches!(kind, EventKind::ParentChanged { parent: Some(parent) } if parent.thread == race);
+    place.until_event(docs, is_below).await;
+    let says_so = |kind: &EventKind| matches!(kind, EventKind::SubthreadAdopted { thread, .. } if *thread == docs);
+    place.until_event(race, says_so).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

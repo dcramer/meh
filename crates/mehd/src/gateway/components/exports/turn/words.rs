@@ -160,6 +160,10 @@ pub(super) fn meh_tool(kind: &EventKind) -> Option<(&str, Value, Option<ThreadId
             let its = json!({"thread": thread, "title": title});
             ("thread_start", its, Some(*thread))
         }
+        EventKind::SubthreadAdopted { thread, title } => {
+            let its = json!({"thread": thread, "title": title});
+            ("thread_adopt", its, None)
+        }
         EventKind::ThreadTold {
             thread,
             title,

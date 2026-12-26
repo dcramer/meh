@@ -274,6 +274,9 @@ impl Summary {
         match &event.kind {
             EventKind::Created { .. } => return Err(ApplyError::NotCreated),
             EventKind::Renamed { title } => self.title.clone_from(title),
+            EventKind::ParentChanged { parent } => {
+                self.parent = parent.as_ref().map(|parent| parent.thread);
+            }
             EventKind::Shown { .. } | EventKind::ScreenUsed { .. } => {
                 self.last_shown = Some(event.seq);
             }
@@ -502,6 +505,7 @@ impl Summary {
             | EventKind::Unread { .. }
             | EventKind::Archived { .. }
             | EventKind::Expired
+            | EventKind::ParentChanged { .. }
             | EventKind::Trying { .. }
             | EventKind::Noted { .. } => true,
             EventKind::PrChanged { note, .. } => note.is_empty(),

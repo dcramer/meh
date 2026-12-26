@@ -322,6 +322,9 @@ impl Actor {
             EventKind::SubthreadStarted { thread, title, .. } => {
                 record.done(seq, format!("You started the thread {thread}"), &title);
             }
+            EventKind::SubthreadAdopted { thread, title } => {
+                record.done(seq, format!("You adopted the thread {thread}"), &title);
+            }
             EventKind::SubthreadFinished {
                 thread,
                 summary,

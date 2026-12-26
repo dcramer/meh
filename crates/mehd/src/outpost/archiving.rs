@@ -5,7 +5,7 @@ use meh_link::{
     api::PutAway,
 };
 use meh_proto::{event::Archived, id::ThreadId};
-use std::{future::Future, sync::Arc};
+use std::{collections::BTreeSet, future::Future, sync::Arc};
 use tokio::{sync::Semaphore, task::JoinSet};
 use tracing::Instrument;
 
@@ -15,7 +15,7 @@ impl Outpost {
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<(), WorkerError> {
         self.0.worker.archive(thread, why).await?;
         self.0.proxy.forget(self, thread);
-        let mut above = vec![thread];
+        let (mut above, mut seen) = (vec![thread], BTreeSet::from([thread]));
         while !above.is_empty() {
             let below = self.0.worker.look_up(|reads| reads.just_below(&above))?;
             let open = below.iter().filter(|its| its.is_open);
@@ -29,7 +29,8 @@ impl Outpost {
                 Ok::<_, WorkerError>(())
             });
             archived.await.into_iter().collect::<Result<(), _>>()?;
-            above = below.into_iter().map(|its| its.id).collect();
+            let below = below.into_iter().map(|its| its.id);
+            above = below.filter(|id| seen.insert(*id)).collect();
         }
         Ok(())
     }
@@ -56,9 +57,11 @@ impl Outpost {
 
     pub fn family(&self, thread: ThreadId) -> Result<Vec<ThreadId>, WorkerError> {
         let (mut family, mut above) = (vec![], vec![thread]);
+        let mut seen = BTreeSet::from([thread]);
         while !above.is_empty() {
             let below = self.0.worker.look_up(|reads| reads.just_below(&above))?;
-            above = below.into_iter().map(|its| its.id).collect();
+            let below = below.into_iter().map(|its| its.id);
+            above = below.filter(|id| seen.insert(*id)).collect();
             family.extend_from_slice(&above);
         }
         Ok(family)

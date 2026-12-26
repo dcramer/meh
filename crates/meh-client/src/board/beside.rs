@@ -48,8 +48,8 @@ fn families(all: &Threads, of: &BTreeSet<ThreadId>) -> BTreeSet<ThreadId> {
             let parent = all.get(id)?.summary.parent?;
             all.contains_key(&parent).then_some(parent)
         };
-        let top = std::iter::successors(Some(*thread), above).last();
-        let top = top.filter(|top| found.insert(*top));
+        let top = std::iter::successors(Some(*thread), above).take(all.len());
+        let top = top.last().filter(|top| found.insert(*top));
         found.extend(top.into_iter().flat_map(|top| family(all, top)));
     }
     found

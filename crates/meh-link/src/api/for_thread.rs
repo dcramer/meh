@@ -109,6 +109,10 @@ pub enum ThreadCommand {
         title: String,
         from: Sender,
     },
+    SetParent {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<Sender>,
+    },
     DontResume {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until_ms: Option<u64>,
@@ -155,6 +159,12 @@ impl ThreadCommand {
                 let title = gist::given(title)?;
                 (summary.title != title).then(|| EventKind::Renamed {
                     title: title.to_owned(),
+                })
+            }
+            Self::SetParent { parent } => {
+                let is_new = summary.parent != parent.as_ref().map(|parent| parent.thread);
+                is_new.then(|| EventKind::ParentChanged {
+                    parent: parent.clone(),
                 })
             }
             Self::Choose { choice } => {
@@ -259,6 +269,8 @@ impl ThreadCommand {
             Self::Suggestion { .. } => "acted on a suggestion in",
             Self::Choose { .. } => "changed the model of",
             Self::Rename { .. } | Self::RenameAsThread { .. } => "renamed",
+            Self::SetParent { parent: Some(_) } => "adopted",
+            Self::SetParent { parent: None } => "made top-level",
             Self::DontResume { .. } => "told not to resume",
             Self::Pin { pinned: true } => "pinned",
             Self::Pin { pinned: false } => "unpinned",

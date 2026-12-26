@@ -104,3 +104,4 @@ gateway 49 8115637e sql 48890d64
 gateway 50 8115637e sql 17db4fd3
 gateway 51 8115637e saves Extension: from_npm
 gateway 52 8115637e saves ThreadCommand: clear_goal,ThreadCommand: edit_goal,ThreadCommand: resume_goal
+gateway 53 8115637e saves ThreadCommand: set_parent

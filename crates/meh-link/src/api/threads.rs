@@ -34,6 +34,7 @@ pub const NEWEST: usize = 5;
 const MOST_LEFT: usize = 100;
 pub const MOST_ALSO_PUSHED: usize = 8;
 pub const MOST_SCREENS: usize = 100;
+pub const MOST_LEVELS_BELOW: usize = 2;
 const WITH_FILES: usize = 64 * 1024 * 1024;
 const LONG: usize = 1024 * 1024;
 const A_SECRET: usize = 64 * 1024;
@@ -94,6 +95,8 @@ pub struct ThreadsThere {
     pub follows_several_prs: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub starts_in_others: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sets_parents: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keeps_goals: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -829,6 +832,18 @@ pub struct RenameThread {
 asks_a_thread!(
     RenameThread: PUT "/v2/threads/{thread}/title" (thread), Operate => (),
     ThreadCommand: |it| ThreadCommand::Rename { title: it.title }
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetachThread {
+    pub thread: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<ThreadId>,
+}
+
+asks_a_thread!(
+    DetachThread: POST "/v2/threads/{thread}/detach" (thread), Operate => (),
+    ThreadCommand: |_| ThreadCommand::SetParent { parent: None }
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

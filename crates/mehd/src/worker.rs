@@ -312,6 +312,7 @@ enum Command {
     },
     StopTask(String),
     DontResume(Option<u64>),
+    SetParent(Option<Sender>),
     Renew,
     Ready,
     Ask {
@@ -1614,6 +1615,10 @@ impl Worker {
 
     pub async fn dont_resume(&self, thread: ThreadId, until_ms: Option<u64>) -> Result<()> {
         self.ask(thread, Command::DontResume(until_ms)).await
+    }
+
+    pub async fn set_parent(&self, thread: ThreadId, parent: Option<Sender>) -> Result<()> {
+        self.ask(thread, Command::SetParent(parent)).await
     }
 
     pub fn signed_in(&self, profiles: BTreeSet<ProfileId>) {

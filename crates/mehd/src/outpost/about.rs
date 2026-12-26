@@ -58,6 +58,7 @@ impl About {
                 hears_of_others: true,
                 follows_several_prs: true,
                 starts_in_others: true,
+                sets_parents: true,
                 keeps_goals: true,
                 runs_goal_actions: true,
                 tells_of_each: true,

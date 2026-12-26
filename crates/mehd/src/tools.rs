@@ -18,7 +18,7 @@ use crate::{
         Heard, On, Opened, Outpost,
         parcels::{Found, Sending, links},
     },
-    panels::reading,
+    panels::{extension::not_from_the_gateway, reading},
     problem::{self, Exit, Problem},
     processes::Environment,
     proxy::Proxy,
@@ -35,6 +35,7 @@ use meh_link::{
         Listed, PutAway, StartThread, ThreadCommand, Threads,
         ask::{self, KnownComputer},
         family, order,
+        threads::MOST_LEVELS_BELOW,
     },
     place,
     shared::Where,
@@ -289,7 +290,9 @@ impl Tools {
         let wanted = arguments["project"].as_str();
         let project = match name {
             "thread_send" | "thread_read" | "thread_search" | "thread_list" | "thread_start"
-            | "profile_list" | "device_list" => projects::looks_in(outpost, thread, wanted)?,
+            | "thread_adopt" | "profile_list" | "device_list" => {
+                projects::looks_in(outpost, thread, wanted)?
+            }
             _ => worker.project(thread).map_err(say)?,
         };
         name_threads(outpost, thread, project, &mut arguments).await?;
@@ -374,6 +377,10 @@ impl Tools {
                         .await,
                 );
                 Ok(reply)
+            }
+            "thread_adopt" => {
+                let One { thread: which, .. } = read(arguments)?;
+                adopt(outpost, thread, project, which, call_id).await
             }
             "thread_answer" => {
                 let GivesAnswer {
@@ -1299,8 +1306,6 @@ async fn nowhere(
     })
 }
 
-const DEEPEST: usize = 2;
-
 fn going_below(all: &Threads, parent: ThreadId) -> usize {
     all.values()
         .filter(|child| child.summary.parent == Some(parent))
@@ -1360,8 +1365,9 @@ async fn start(
         let why = format!("you already have {most} threads running, the most there can be");
         return Err(Problem::refused(why).hint("wait, for one of them"));
     }
-    let depth = std::iter::successors(own.parent, |id| all.get(id)?.summary.parent).count();
-    if depth >= DEEPEST {
+    let above = |id: &ThreadId| all.get(id)?.summary.parent;
+    let line = std::iter::successors(above(&parent), above);
+    if line.take(MOST_LEVELS_BELOW).count() == MOST_LEVELS_BELOW {
         let why = "this thread is nested too deep to start more. Do the work yourself";
         return Err(Problem::refused(why));
     }
@@ -1480,6 +1486,48 @@ async fn start(
         "couldn't note that a subthread started",
         worker
             .record_tool(parent, kind, saved_call(call_id, &reply))
+            .await,
+    );
+    Ok(reply)
+}
+
+async fn adopt(
+    outpost: &Outpost,
+    own: ThreadId,
+    project: ProjectId,
+    which: ThreadId,
+    call_id: Option<&str>,
+) -> Answer {
+    let worker = outpost.worker();
+    let listed = find(outpost, own, project, which).await?;
+    let title = listed.summary.title.clone();
+    if listed.summary.parent == Some(own) {
+        return Ok(format!("\"{title}\" is below this thread already."));
+    }
+    let parent = Some(Sender {
+        thread: own,
+        title: worker.summary(own).map_err(say)?.title,
+    });
+    let asked = ask::Thread {
+        thread: which,
+        command: ThreadCommand::SetParent { parent },
+        parcel: None,
+    };
+    let told = outpost.ask_until_answered(asked).await;
+    told.map_err(not_from_the_gateway)?;
+    let reply = format!(
+        "Adopted \"{title}\", {}. Its results and questions come to you from now on. Use wait to \
+         hear when it's finished.",
+        state(&listed.status)
+    );
+    let kind = EventKind::SubthreadAdopted {
+        thread: which,
+        title,
+    };
+    log_error(
+        "couldn't note that a thread was adopted",
+        worker
+            .record_tool(own, kind, saved_call(call_id, &reply))
             .await,
     );
     Ok(reply)

@@ -1,3 +1,4 @@
+mod adopting;
 mod questions;
 mod waits;
 

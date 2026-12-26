@@ -1234,3 +1234,13 @@ test("a line about a wait stays in its turn once that's over, whatever results c
   const result: EventKind = { kind: "subthread_finished", thread: "s", title: "s", summary: "Done.", end: "finished" };
   assert.deepEqual(turnsOf(you("a"), started, waits, finished, over, started, finished, result).all.map((turn) => is(turn.items)), [["message"], ["waited"], ["subthreads"]]);
 });
+
+test("adopting a thread shows in both, outside of the work", () => {
+  const adopted: EventKind = { kind: "subthread_adopted", thread: "s", title: "S" };
+  const turn = turnsOf(you("a"), started, adopted, said("m"), finished).last!;
+  assert.equal(only(shown(turn), "contact").did, "adopted");
+  const by = { thread: "p", title: "P" };
+  const notes = (...events: EventKind[]) => turnsOf(you("a"), started, said("m"), finished, ...events).last!.items.flatMap((item) => (item.is === "note" ? [[item.text, item.by]] : []));
+  assert.deepEqual(notes({ kind: "parent_changed", parent: by }), [["Adopted by", by]]);
+  assert.deepEqual(notes({ kind: "parent_changed" }), [["Made top-level.", undefined]]);
+});

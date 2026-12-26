@@ -406,6 +406,13 @@ export class Turns {
         this.#say({ key, is: "contact", did: "began", thread, title, message: "", files: (event.files ?? []).filter(isFile) }, at);
         break;
       }
+      case "subthread_adopted":
+        this.#began.set(event.thread, { title: event.title, at });
+        this.#say({ key, is: "contact", did: "adopted", thread: event.thread, title: event.title, message: "", files: [] }, at);
+        break;
+      case "parent_changed":
+        this.#say({ key, is: "note", text: event.parent ? "Adopted by" : "Made top-level.", by: event.parent }, at, this.#between(seq));
+        break;
       case "subthread_finished": {
         const isBetween = this.last?.state === "done" || this.last?.state === "ahead";
         this.#showResult(event, isBetween ? this.#between(seq) : this.#working(), key, at);

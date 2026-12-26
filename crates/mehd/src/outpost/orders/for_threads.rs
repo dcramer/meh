@@ -203,6 +203,7 @@ impl Outpost {
             ThreadCommand::RenameAsThread { title, .. } => {
                 worker.rename_as_thread(thread, title).await
             }
+            ThreadCommand::SetParent { parent } => worker.set_parent(thread, parent).await,
             ThreadCommand::DontResume { until_ms } => worker.dont_resume(thread, until_ms).await,
             ThreadCommand::Pin { pinned } => worker.pin(thread, pinned).await,
             ThreadCommand::Read { upto } => worker.read(thread, upto).await,

@@ -115,14 +115,14 @@ pub fn still_changes(view: &View, thread: ThreadId, changed: &Changed) -> bool {
 pub fn is_too_late(view: &View, thread: ThreadId, changed: &Changed) -> bool {
     let index = view.index();
     let listed = index.threads.get(&thread);
-    let keeps_no_goals = |on: &DeviceId| {
+    let cant = |on: &DeviceId| {
         let info = index.workers.get(on);
-        info.is_some_and(|info| !info.threads.keeps_goals)
+        info.is_some_and(|info| match changed.to {
+            ThreadCommand::SetParent { .. } => !info.threads.sets_parents,
+            _ => changed.to.is_about_a_goal() && !info.threads.keeps_goals,
+        })
     };
-    listed.is_some_and(|its| {
-        changed.is_too_late(&index.state, &its.summary)
-            || changed.to.is_about_a_goal() && keeps_no_goals(&its.worker)
-    })
+    listed.is_some_and(|its| changed.is_too_late(&index.state, &its.summary) || cant(&its.worker))
 }
 
 pub fn waits_with(view: &View, thread: ThreadId, change: &Changed) -> bool {

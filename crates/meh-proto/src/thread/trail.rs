@@ -296,7 +296,7 @@ impl Trail {
                     self.stops(at_ms);
                 }
             }
-            EventKind::SubthreadStarted { .. } => {
+            EventKind::SubthreadStarted { .. } | EventKind::SubthreadAdopted { .. } => {
                 self.part(event.seq, at_ms);
             }
             EventKind::Asked { id, .. } => {

@@ -20,7 +20,9 @@ use meh_client::{
     sidebar::{self, Group, Marks, Page, Row, Section},
     skills, words,
 };
-use meh_link::api::threads::{ArchiveThread, DeleteThread, PinThread, RenameThread, RestoreThread};
+use meh_link::api::threads::{
+    ArchiveThread, DeleteThread, DetachThread, PinThread, RenameThread, RestoreThread,
+};
 use meh_proto::{id::ThreadId, thread::State};
 
 const BETWEEN: Pixels = px(1.);
@@ -759,6 +761,12 @@ impl Shell {
             .by_key('o'),
             Line::default(),
         ];
+        if meh_client::parent(&hub.index, thread).is_some() && !has_expired {
+            let detach = Line::new("Make top-level", move |shell: &mut Self, _, cx| {
+                shell.tell(DetachThread { thread, was: None }, cx)
+            });
+            lines.insert(2, detach.by_key('m'));
+        }
         if let Some(marks) = marks {
             lines.insert(1, marks.by_key('u'));
         }

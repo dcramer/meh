@@ -101,6 +101,9 @@ impl Rights<'_> {
                 self.is_below(told.thread, |id| id == from.thread),
                 NOT_BELOW,
             ),
+            ThreadCommand::SetParent { parent: Some(from) } => {
+                only_if(self.runs(from.thread), NOT_ITS_OWN)
+            }
             ThreadCommand::Send { from, .. } => {
                 let from = from.as_ref();
                 let is_its_own = from.is_some_and(|from| self.runs(from.thread));
