@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import timers from 'node:timers/promises';
 import { BUILDS } from '../../web/site/src/download.js';
 import { listedIn } from './record.mjs';
 
@@ -26,12 +27,13 @@ export const notOffered = (names) => {
 };
 
 export async function site({ check, release: { version }, notice, sums, until }) {
-  const { get, isThe } = readsUntil(AbortSignal.timeout(Math.max(until * 1000 - Date.now(), 0)));
+  const signal = AbortSignal.timeout(Math.max(until * 1000 - Date.now(), 0));
+  const { get, isThe } = readsUntil(signal);
   const files = new Map();
   await check(`meh.tools offers ${version}, as it was verified`, async () => {
-    const offered = createHash('sha256').update(readFileSync(notice)).digest('hex');
-    if (offered !== sums.notice) throw new Error("the folder's notice isn't the one that was verified");
-    await isThe('/releases/notice', sums.notice, 'notice');
+    const offered = readFileSync(notice);
+    if (createHash('sha256').update(offered).digest('hex') !== sums.notice) throw new Error("the folder's notice isn't the one that was verified");
+    while (!offered.equals(await (await get('/releases/notice')).bytes())) await timers.setTimeout(15_000, undefined, { signal });
     await isThe('/install', sums.install, 'install command');
     await isThe(`/releases/${version}/release.txt`, sums['release.txt'], 'list of files');
     const list = await (await get(`/releases/${version}/release.txt`)).text();

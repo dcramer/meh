@@ -4,7 +4,9 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { PARTS, sumsIn, write } from './verify/record.mjs';
+import timers from 'node:timers/promises';
+import { PARTS, sumOf, sumsIn, write } from './verify/record.mjs';
+import { site } from './verify/site.mjs';
 
 const github = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -140,4 +142,22 @@ test('an update uses the signed bytes for the previous version from release-noti
   assert.equal(find('0.4.0').status, 0);
   assert.equal(readFileSync(join(repo, 'found'), 'utf8'), previous);
   assert.match(find('0.3.0').stderr, /never offered/);
+});
+
+test('a second cache can still have the old notice during the site check', async (t) => {
+  const notice = new URL('./notice.txt', import.meta.url);
+  const sums = { notice: sumOf(notice) };
+  const answers = ['old notice', readFileSync(notice)];
+  const deadline = new AbortController().signal;
+  t.mock.method(AbortSignal, 'timeout', () => deadline);
+  const wait = t.mock.method(timers, 'setTimeout', async (_, __, { signal }) => assert.equal(signal, deadline));
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    assert.equal(signal, deadline);
+    if (url.endsWith('/install')) return new Response('wrong installer');
+    assert.ok(answers.length);
+    return new Response(answers.shift());
+  });
+  const check = (_, run) => run();
+  await assert.rejects(site({ check, release: { version: '0.5.0' }, notice, sums, until: Date.now() / 1000 + 60 }), /install isn't the install command/);
+  assert.equal(wait.mock.callCount(), 1);
 });
