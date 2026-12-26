@@ -25,14 +25,14 @@ each other by themselves.
 ## meh is a hub
 
 A typical meta-harness is an app on your computer. You install it, and it works. If you add a second computer, that computer
-usually has its own settings and sign-ins, and your app connects to each one separately. It's like having every taxi driver's
-number and calling them yourself.
+usually has its own settings and sign-ins, and your app connects to each one separately. No computer is in charge of the others.
 
-meh is more like a taxi company with a dispatcher. You make one call, and the dispatcher knows every car and sends one. A driver
-who needs a second car asks the dispatcher too.
+meh has one administrator, the [gateway](/docs/gateway/). It's a program on one of your computers that knows all the others,
+keeps the settings and keys, and controls what runs where. Your computers do the work, and your apps show you what the gateway
+knows. Engineers call this hub and spoke.
 
-In meh, the dispatcher is the [gateway](/docs/gateway/), a program that runs on one of your computers. The cars are your
-computers, and the drivers are your agents. Engineers call this hub and spoke.
+Think of a company with a head office. It keeps the books, holds the keys and sends out the jobs, and the branches do them. The
+work itself stays at the branch: your code and conversations are on the computer where the agent runs.
 
 ## What the hub gets you
 
