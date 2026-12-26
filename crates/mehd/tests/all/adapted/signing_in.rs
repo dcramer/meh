@@ -20,7 +20,7 @@ use meh_proto::{
 };
 use mehd::{
     adapter::agents::{Agents, Programs},
-    door::Door,
+    agent_socket::AgentSocket,
     home::Home,
     install::Installer,
     outpost::{Outpost, Session},
@@ -122,7 +122,7 @@ impl Device {
             openai: String::new(),
             installer: installer.clone(),
         };
-        let door = Door::new(&folder.join("run"), mehd);
+        let door = AgentSocket::new(&folder.join("run"), mehd);
         let runtime = runners.runtime();
         let agents = Arc::new(Agents::new(programs, host, door, runtime.clone()));
         let store = Store::open(&folder.join("threads.db")).unwrap();

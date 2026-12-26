@@ -2,7 +2,7 @@ use super::wire::{
     LocalServerSpec, ScreenInventory, ServerInventory, TerminalInventory, TerminalSpec,
 };
 use crate::{
-    door::bind_unix,
+    agent_socket::bind_unix,
     mcp::{self, Era, Hidden, Place, Refusal, Run, Words},
     terminal::{Replay, Start as TerminalStart, Terminals},
 };

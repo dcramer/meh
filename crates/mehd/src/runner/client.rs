@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     adapter::{Reply, Work},
-    door,
+    agent_socket,
     habitat::sandbox::Asked,
     home::Home,
     mcp::Refusal,
@@ -1211,8 +1211,8 @@ impl Runners {
         let runner_id = format!("{:08x}", rand::random::<u32>());
         let sock_path = runner_socket(&self.run_dir, &runner_id);
         let agent_path = agent_socket(&self.run_dir, &runner_id);
-        door::check_socket_path(&sock_path).map_err(|error| error.to_string())?;
-        door::check_socket_path(&agent_path).map_err(|error| error.to_string())?;
+        agent_socket::check_socket_path(&sock_path).map_err(|error| error.to_string())?;
+        agent_socket::check_socket_path(&agent_path).map_err(|error| error.to_string())?;
         fs::create_dir_all(&self.run_dir).map_err(|error| error.to_string())?;
         let _ = fs::set_permissions(&self.run_dir, fs::Permissions::from_mode(0o700));
         let new = New {

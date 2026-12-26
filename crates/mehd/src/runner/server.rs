@@ -1,6 +1,6 @@
 use super::{engine::Engine, relay, transport::Connection};
 use crate::{
-    door::{self, Door},
+    agent_socket::{AgentSocket, bind_unix},
     harness::LiveHarnesses,
     home::Home,
     log::Log,
@@ -155,7 +155,7 @@ fn make_run_dir(home: &Home) -> io::Result<PathBuf> {
 fn listens_at(home: &Home, id: &str) -> io::Result<UnixListener> {
     let sock_path = runner_socket(&make_run_dir(home)?, id);
     let _ = fs::remove_file(&sock_path);
-    let listener = door::bind_unix(&sock_path)?;
+    let listener = bind_unix(&sock_path)?;
     fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600))?;
     Ok(listener)
 }
@@ -216,7 +216,7 @@ where
         harnesses,
     } = runner;
     let run_dir = make_run_dir(home)?;
-    let door = Door::at(agent_socket(&run_dir, &id), program);
+    let door = AgentSocket::with_path(agent_socket(&run_dir, &id), program);
     let engine = Engine::new(id.clone(), version, home.clone(), door.clone(), harnesses);
     let listener = match hears {
         Hears::OnTheHost(listener) => listener,

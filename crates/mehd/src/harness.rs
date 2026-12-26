@@ -3,7 +3,7 @@ mod described;
 
 use crate::{
     adapter::agents::Programs,
-    door::Door,
+    agent_socket::AgentSocket,
     native_agents::{NATIVE_AGENTS, native_agent},
     runner::SessionSetup,
     search_path,
@@ -52,7 +52,7 @@ impl ProbesSet {
 
 pub struct OneShotShop {
     pub programs: Programs,
-    pub door: Arc<Door>,
+    pub door: Arc<AgentSocket>,
 }
 
 impl Shop for OneShotShop {

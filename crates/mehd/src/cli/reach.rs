@@ -1,6 +1,6 @@
 use crate::{
+    agent_socket,
     config::{self, Config, Role},
-    door,
     home::Home,
     problem::{Exit, Problem, Result},
 };
@@ -119,7 +119,7 @@ fn computer() -> Result<Option<Way>> {
             with_itself(&home, config.device, config.name, &key, port)?,
             true,
         ),
-        Role::Gateway { .. } => return Err(door::not_running()),
+        Role::Gateway { .. } => return Err(agent_socket::not_running()),
         Role::Undecided | Role::Joining { .. } => return Ok(None),
     };
     Ok(Some(Way {
@@ -148,7 +148,7 @@ pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
     let text = error.to_string();
     match error {
         ClientError::Unreachable { .. } | ClientError::Lost if gateway_is_here => {
-            door::not_running()
+            agent_socket::not_running()
         }
         ClientError::Unreachable { .. } | ClientError::WrongGateway { .. } | ClientError::Lost => {
             Problem::unreachable(text).hint("meh doctor")
@@ -395,7 +395,7 @@ mod tests {
             let text = error.to_string();
             assert_eq!(problem(error, false).exit, exit, "{text}");
         }
-        assert_eq!(problem(away(), true), door::not_running());
+        assert_eq!(problem(away(), true), agent_socket::not_running());
     }
 
     #[test]

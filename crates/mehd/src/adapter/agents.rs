@@ -4,8 +4,8 @@ use super::{
     title,
 };
 use crate::{
+    agent_socket::AgentSocket,
     commands::stand_in,
-    door::Door,
     harness::{
         Accounts, Described, KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files,
         model_service::Told, on_device,
@@ -74,7 +74,7 @@ impl Agents {
     pub fn new(
         programs: Programs,
         setup: Arc<dyn SessionSetup>,
-        door: Arc<Door>,
+        door: Arc<AgentSocket>,
         runtime: Arc<dyn Runtime>,
     ) -> Self {
         Self {

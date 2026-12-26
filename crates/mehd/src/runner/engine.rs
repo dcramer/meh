@@ -13,8 +13,8 @@ use super::{
 };
 use crate::{
     adapter::{Output, Work, title},
+    agent_socket::{AgentHandler, AgentSocket, OwnerHandler},
     commands::{self, AskToRun, Run},
-    door::{AgentDoor, Door, Owner},
     harness::{LiveAgent, LiveEnv, LiveHarnesses, LiveStart, adapted},
     home::Home,
     internet::Internet,
@@ -206,7 +206,7 @@ pub struct Engine {
     runner_id: String,
     version: Version,
     started_at_ms: u64,
-    door: Arc<Door>,
+    door: Arc<AgentSocket>,
     harnesses: LiveHarnesses,
     services: Arc<LocalServices>,
     tokens: Mutex<BTreeMap<String, String>>,
@@ -232,7 +232,7 @@ impl Engine {
         runner_id: String,
         version: Version,
         home: Home,
-        door: Arc<Door>,
+        door: Arc<AgentSocket>,
         harnesses: LiveHarnesses,
     ) -> Arc<Self> {
         let run_dir = home.0.join("run");
@@ -381,7 +381,7 @@ impl Engine {
         }
     }
 
-    pub fn agent_door(self: &Arc<Self>) -> AgentDoor {
+    pub fn agent_door(self: &Arc<Self>) -> AgentHandler {
         let engine = self.clone();
         Arc::new(move |thread, method, mut params| {
             let engine = engine.clone();
@@ -428,7 +428,7 @@ impl Engine {
         })
     }
 
-    pub fn token_owner(self: &Arc<Self>) -> Owner {
+    pub fn token_owner(self: &Arc<Self>) -> OwnerHandler {
         let engine = self.clone();
         Arc::new(move |method, params| {
             let engine = engine.clone();
@@ -1991,7 +1991,7 @@ mod tests {
     impl Bench {
         fn new() -> Self {
             let folder = meh_testing::Folder::new();
-            let door = Door::new(&folder, "mehd".into());
+            let door = AgentSocket::new(&folder, "mehd".into());
             let engine = Engine::new(
                 "r".into(),
                 Version::own(),

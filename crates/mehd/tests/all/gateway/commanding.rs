@@ -6,8 +6,8 @@ use axum::{
 use meh_link::api::door::is_off_there;
 use meh_proto::id::ThreadId;
 use mehd::{
+    agent_socket::{AgentHandler, AgentSocket},
     commands::{AskToRun, Run},
-    door::{AgentDoor, Door},
     outpost::commands_wanted,
 };
 use serde_json::{Value, json};
@@ -31,7 +31,7 @@ pub struct Commanding {
     pub folder: meh_testing::Folder,
     name: &'static str,
     never_says: &'static str,
-    door: Arc<Door>,
+    door: Arc<AgentSocket>,
     program: PathBuf,
 }
 
@@ -49,9 +49,9 @@ impl Commanding {
     ) -> Self {
         let thread = remote.start("One").await;
         let folder = meh_testing::Folder::new();
-        let door = Door::new(&folder.join("run"), env!("CARGO_BIN_EXE_mehd").into());
+        let door = AgentSocket::new(&folder.join("run"), env!("CARGO_BIN_EXE_mehd").into());
         let outpost = remote.outpost.clone();
-        let agent: AgentDoor = Arc::new(move |thread, method, params| {
+        let agent: AgentHandler = Arc::new(move |thread, method, params| {
             let outpost = outpost.clone();
             Box::pin(async move {
                 assert_eq!(method, "command");

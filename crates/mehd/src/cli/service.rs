@@ -1,7 +1,7 @@
 use super::{out::Out, reach::not_set_up};
 use crate::{
+    agent_socket,
     config::{self, Config},
-    door,
     home::{Holder, Home},
     log,
     problem::{Exit, Problem, Reason, Result},
@@ -127,7 +127,8 @@ fn is_up(status: &Value) -> bool {
 
 pub async fn owner(home: &Home, method: &'static str, params: Value) -> Result<Value> {
     let socket = home.0.join("run/mehd.sock");
-    let asked = meh_telemetry::blocking(move || door::ask(&socket, None, method, params));
+    let asked =
+        meh_telemetry::blocking(move || agent_socket::request(&socket, None, method, params));
     asked.await.map_err(|error| error.to_string())?
 }
 
@@ -198,9 +199,9 @@ mod tests {
     #[tokio::test]
     async fn setting_up_waits_until_mehd_listens() {
         let dir = meh_testing::Folder::new();
-        let door = door::Door::new(&dir.join("run"), "/opt/meh/meh".into());
+        let door = agent_socket::AgentSocket::new(&dir.join("run"), "/opt/meh/meh".into());
         let asked = Arc::new(AtomicUsize::new(0));
-        let owner: door::Owner = Arc::new(move |_, _| {
+        let owner: agent_socket::OwnerHandler = Arc::new(move |_, _| {
             let listening = match asked.fetch_add(1, Ordering::Relaxed) {
                 0 | 1 => json!([]),
                 _ => json!(["127.0.0.1:7433"]),

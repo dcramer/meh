@@ -1,10 +1,10 @@
 use crate::{
     adapter::agents::Agents,
+    agent_socket::{AgentSocket, OwnerHandler},
     blocking_mutex::BlockingMutex,
     cli::with_itself,
     config::{Config, Hosted, Role},
     doctor,
-    door::{Door, Owner},
     gateway::{Elsewhere, Gateway, programs, updates},
     gateway_server,
     gateway_transfer::{self, join, move_out},
@@ -79,7 +79,7 @@ impl Daemon {
         move_out::install_received(&home)?;
         let mut config = gateway_transfer::finish_interrupted(&home, &key).await?;
         let program = std::env::current_exe()?;
-        let door = Door::new(&home.0.join("run"), program.clone());
+        let door = AgentSocket::new(&home.0.join("run"), program.clone());
         let tools = Tools::new();
         let programs = install::programs(&home);
         let installer = programs.installer.clone();
@@ -728,7 +728,7 @@ fn owner(
     outpost: Outpost,
     gateway: Option<Gateway>,
     listening: Arc<Mutex<BTreeSet<Entrance>>>,
-) -> Owner {
+) -> OwnerHandler {
     Arc::new(move |method, params: Value| {
         let (config, outpost, gateway) = (config.clone(), outpost.clone(), gateway.clone());
         let listening = listening.clone();

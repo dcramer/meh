@@ -1,7 +1,7 @@
 use super::{Behind, Raised, Runs, Wall, WayOut};
 use crate::{
     adapter::Reply,
-    door::bind_unix,
+    agent_socket::bind_unix,
     habitat::sandbox::{door::Listens, room::Room},
     host_environment,
     patience::output_within,

@@ -1,7 +1,7 @@
 use crate::{
     adapter::agents::Programs,
+    agent_socket,
     config::{Config, Role},
-    door,
     home::Home,
     install, log,
     outpost::Refused,
@@ -242,8 +242,10 @@ pub async fn check(home: &Home) -> Vec<Check> {
         }
     }
     let socket = home.0.join("run/mehd.sock");
-    let status =
-        meh_telemetry::blocking(move || door::ask(&socket, None, "status", Value::Null)).await;
+    let status = meh_telemetry::blocking(move || {
+        agent_socket::request(&socket, None, "status", Value::Null)
+    })
+    .await;
     let (mut info, mut path) = (None, None);
     match status {
         Ok(Ok(status)) => {

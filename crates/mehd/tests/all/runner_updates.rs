@@ -2172,7 +2172,7 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
 async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     use meh_link::{keys::DeviceKey, shared::McpServer};
     use mehd::{
-        door::Door,
+        agent_socket::AgentSocket,
         gateway::Gateway,
         gateway_server, link,
         outpost::Outpost,
@@ -2186,7 +2186,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     std::fs::create_dir_all(&run_dir).unwrap();
     let thread = ThreadId::made_at(crate::place::now_ms());
 
-    let door = Door::at(run_dir.join("a-disp.sock"), PathBuf::from("mehd"));
+    let door = AgentSocket::with_path(run_dir.join("a-disp.sock"), PathBuf::from("mehd"));
     let engine = Engine::new(
         "disp".to_owned(),
         Version::own(),
@@ -2677,7 +2677,7 @@ async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works(
 
     let base = folder.display().to_string();
     let mut max_home = base.len() + 2;
-    while mehd::door::check_socket_path(
+    while mehd::agent_socket::check_socket_path(
         &folder
             .join("h".repeat(max_home - base.len() - 1))
             .join("run/r-00000000.sock"),
@@ -2690,7 +2690,7 @@ async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works(
 
     let too_long_dir = folder.join("x".repeat(max_home + 1 - base.len() - 1));
     assert_eq!(too_long_dir.display().to_string().len(), max_home + 1);
-    assert!(mehd::door::check_socket_path(&too_long_dir.join("run/mehd.sock")).is_ok());
+    assert!(mehd::agent_socket::check_socket_path(&too_long_dir.join("run/mehd.sock")).is_ok());
     std::fs::create_dir_all(&too_long_dir).unwrap();
     let too_long_home = Home(too_long_dir);
 

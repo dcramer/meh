@@ -2,7 +2,7 @@ use super::{commanded, reach, runtime};
 #[cfg(target_os = "macos")]
 use crate::habitat::sandbox::wall::seatbelt;
 use crate::{
-    door,
+    agent_socket,
     problem::{Problem, Result},
     search_path::shell,
     steps,
@@ -28,13 +28,13 @@ pub(super) struct Thread {
 impl Thread {
     pub(super) fn of_this_process() -> Option<Self> {
         Some(Self {
-            socket: std::env::var_os(door::SOCKET)?.into(),
-            key: std::env::var(door::KEY).ok()?,
+            socket: std::env::var_os(agent_socket::SOCKET_ENV)?.into(),
+            key: std::env::var(agent_socket::KEY_ENV).ok()?,
         })
     }
 
     pub(super) fn ask(&self, method: &str, params: Value) -> Result<Value> {
-        door::ask(&self.socket, Some(&self.key), method, params)
+        agent_socket::request(&self.socket, Some(&self.key), method, params)
     }
 }
 
@@ -154,13 +154,14 @@ fn mcp(server: Option<String>) -> Result<()> {
         if let Some(name) = &server {
             let asked = json!({"name": name, "method": method, "params": params});
             let in_progress = in_progress.clone();
-            let stream = door::connect(&thread.socket).and_then(|stream| {
+            let stream = agent_socket::connect(&thread.socket).and_then(|stream| {
                 in_progress.begin(&id, stream.try_clone()?);
                 Ok(stream)
             });
             std::thread::spawn(move || {
-                let reply = stream
-                    .and_then(|stream| door::ask_over(stream, Some(&thread.key), "server", asked));
+                let reply = stream.and_then(|stream| {
+                    agent_socket::request_on(stream, Some(&thread.key), "server", asked)
+                });
                 let was_stopped = !in_progress.end(&id);
                 if was_stopped && reply.is_err() {
                     return;
@@ -228,7 +229,7 @@ fn answer(thread: &Thread, id: &Value, method: &str, params: Value) -> Value {
 }
 
 fn token(socket: &Path, name: &str) -> Result<()> {
-    let token = door::ask(socket, None, "token", json!({"name": name}))?;
+    let token = agent_socket::request(socket, None, "token", json!({"name": name}))?;
     println!("{}", token.as_str().unwrap_or_default());
     Ok(())
 }

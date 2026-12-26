@@ -1,5 +1,6 @@
 pub mod adapter;
 pub mod agent_releases;
+pub mod agent_socket;
 mod blob_extraction;
 mod blocking_mutex;
 pub mod cli;
@@ -11,7 +12,6 @@ pub mod daemon;
 mod database_copy;
 mod disk_reserve;
 mod doctor;
-pub mod door;
 mod files;
 pub mod gateway;
 mod gateway_client;

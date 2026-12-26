@@ -3,7 +3,7 @@ mod tests;
 
 use super::{Around, outside::Outside};
 use crate::{
-    door::bind_unix,
+    agent_socket::bind_unix,
     gateway_client::GatewayClient,
     http_stream::{ActivityTracker, StreamRewriter, rewrite_stream},
     proxied::{self, Asked, Target, is_key, key_for},

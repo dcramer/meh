@@ -16,8 +16,8 @@ use mehd::{
         Catalog, Work,
         agents::{Agents, Programs},
     },
+    agent_socket::AgentSocket,
     commands::shell,
-    door::Door,
     home::Home,
     install::Installer,
     runner::{ProviderSpec, Runtime, SignInSpec, client::Runners},
@@ -98,7 +98,7 @@ pub struct Bench {
     pub meh: Arc<Meh>,
     pub anthropic: PretendAnthropic,
     pub openai: PretendOpenai,
-    pub door: Arc<Door>,
+    pub door: Arc<AgentSocket>,
 }
 
 impl Bench {
@@ -126,7 +126,7 @@ impl Bench {
 
     pub async fn at(site: Site, harness: Harness, meh: Meh, anthropic: PretendAnthropic) -> Self {
         let openai = PretendOpenai::with(anthropic.mind.clone()).await;
-        let door = Door::new(&site.path("run"), env!("CARGO_BIN_EXE_mehd").into());
+        let door = AgentSocket::new(&site.path("run"), env!("CARGO_BIN_EXE_mehd").into());
         *meh.3.lock().unwrap() = Some((site.path("shell"), shell::a_persons_own()));
         let meh = Arc::new(meh);
         let plan = openai.account.clone();
