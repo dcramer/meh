@@ -101,6 +101,8 @@ jobs:
     needs: [look, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      says: ${{ steps.notice.outputs.says }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,15 +117,17 @@ jobs:
           name: built
           path: ${{ runner.temp }}/built
       - run: scripts/release-here.sh verify "$RUNNER_TEMP/built" inspect
-      - name: Show what the approval is for
+      - id: notice
+        name: Show what the approval is for
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.look.outputs.version }}
         run: |
+          says=$(gh api 'repos/{owner}/{repo}/contents/scripts/notice.txt?ref=main' -H 'Accept: application/vnd.github.raw+json')
+          printf 'says<<END_OF_NOTICE\n%s\nEND_OF_NOTICE\n' "$says" >> "$GITHUB_OUTPUT"
           {
             printf '# meh %s\nMade from %s. Every file passed the inspection.\n' "$VERSION" "$(git rev-parse HEAD)"
-            printf '## What the notice will say\n~~~\n'
-            gh api 'repos/{owner}/{repo}/contents/scripts/notice.txt?ref=main' -H 'Accept: application/vnd.github.raw+json'
+            printf '## What the notice will say\n~~~\n%s' "$says"
             printf '\n~~~\n## Files\n~~~\n%s\n~~~\n' "$(cd "$RUNNER_TEMP/built" && sha256sum mehd-* meh-*)"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -147,6 +151,7 @@ jobs:
       - name: Sign the files
         env:
           MEH_RELEASE_KEY: ${{ secrets.MEH_RELEASE_KEY }}
+          MEH_APPROVED: ${{ needs.inspect.outputs.says }}
           GH_TOKEN: ${{ github.token }}
           MEH_VERSION: ${{ needs.look.outputs.version }}
           DRAFT: ${{ needs.draft.outputs.id }}

@@ -262,6 +262,8 @@ case "$step" in
       [ -f "$to/$file" ] || fail "there's no $to/$file, and people would miss it. mise release apps makes the Linux app of the computer it runs on, also on a Mac"
     done
     main_notice
+    [ "$step" != sign ] || [ "${MEH_APPROVED:-}" = "$(cat "$work/notice.txt")" ] ||
+      fail "scripts/notice.txt changed since inspection. Re-run the inspect job to review it and approve signing again"
     grep -qx 'version latest' "$work/notice.txt" || fail "scripts/notice.txt holds everybody at another version, so the notice wouldn't offer this one"
     unlock "${4:-}"
     MEH_NOTICE="$work/notice.txt" scripts/release.sh "$work/key.pem" "$work" "$to"/mehd-* "$to"/meh-*

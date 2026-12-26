@@ -54,8 +54,8 @@ const releaseWith = async (secret, asked, more = {}, typed = '') => {
   return { status, stdout, stderr, calls: await readFile(join(folder, 'calls'), 'utf8') };
 };
 const release = (...asked) => releaseWith(key, asked);
-const refusesWith = async (secret, asked, why) => {
-  const { status, stderr, calls } = await releaseWith(secret, asked);
+const refusesWith = async (secret, asked, why, env) => {
+  const { status, stderr, calls } = await releaseWith(secret, asked, env);
   assert.equal(status, 1, stderr);
   assert.match(stderr, why);
   assert.doesNotMatch(calls, /release create|docker run/);
@@ -345,7 +345,11 @@ test('Publish offers a checked release once and resumes the phone and site steps
   await writeFile(text, 'version latest\n');
   const head = git('rev-parse', 'HEAD');
   await writeFile(join(built, 'build'), `0.4.1 ${head}\n`);
-  const signed = await releaseWith(key, ['sign', built], { MEH_VERSION: '0.4.1' });
+  const approving = { MEH_VERSION: '0.4.1', MEH_APPROVED: 'version latest' };
+  await writeFile(text, 'version latest\nnightly none\n');
+  await refusesWith('', ['sign', built], /Re-run the inspect job.*approve signing again/, approving);
+  await writeFile(text, 'version latest\n');
+  const signed = await releaseWith(key, ['sign', built], approving);
   assert.equal(signed.status, 0, signed.stderr);
   assert.doesNotMatch(signed.calls, /release create/);
   const notice = await readFile(join(built, 'notice'), 'utf8');
