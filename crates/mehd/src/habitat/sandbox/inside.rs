@@ -4,8 +4,8 @@ use super::objects::{Packed, pack, unpack};
 use crate::{
     git::{GitError, Result, exact, git},
     habitat::worktree::{
-        OnUnsaved, Within, Worktree, bring_back, is_on_its_own, is_saved, own_branch, uncommitted,
-        why_not,
+        OnUnsaved, Within, Worktree, bring_back, is_on_its_own, own_branch, save_unsaved_work,
+        uncommitted, why_not,
     },
     private::remove,
 };
@@ -46,7 +46,7 @@ pub fn save(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<bool> {
         return Ok(on_unsaved != OnUnsaved::Save);
     }
     git(&tree.path, ["update-ref", "-d", &uncommitted(&tree.branch)])?;
-    is_saved(&tree.path, tree, on_unsaved, false)
+    save_unsaved_work(&tree.path, tree, on_unsaved, false)
 }
 
 pub fn restore(own: &Path, tree: &Worktree) -> Result<()> {

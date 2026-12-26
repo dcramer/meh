@@ -133,7 +133,7 @@ impl Outpost {
             let projects = std::fs::read_dir(projects)?.flatten();
             for root in projects.map(|it| it.path()).chain([chats]) {
                 if root.is_dir() {
-                    habitat::delete_whats_left(&root)?;
+                    habitat::cleanup_staged_deletions(&root)?;
                 }
             }
             Ok::<_, std::io::Error>(())

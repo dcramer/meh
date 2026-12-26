@@ -1,4 +1,4 @@
-use super::{Worktree, off_branch, put_away::LEAVING, submodules};
+use super::{Worktree, off_branch, removal::STAGED_DELETE_PREFIX, submodules};
 use crate::git::{GitError, Result, git};
 use std::{
     fs, io,
@@ -69,7 +69,7 @@ pub fn is_leaving(tree: &Worktree, record: &Record) -> Result<bool> {
         return Ok(false);
     };
     let made_ms = record.made_ms()?;
-    let left = format!("{LEAVING}{}-", name.to_string_lossy());
+    let left = format!("{STAGED_DELETE_PREFIX}{}-", name.to_string_lossy());
     for entry in fs::read_dir(above)? {
         let name = entry?.file_name();
         let name = name.to_string_lossy();

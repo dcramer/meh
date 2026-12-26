@@ -315,13 +315,11 @@ impl Actor {
         }
         let deletes = async move {
             let cleanup = match put_away {
-                Ok(Some(leaving)) => {
-                    match meh_telemetry::blocking(move || leaving.delete()).await {
-                        Ok(Ok(())) => Ok(Cleanup::Removed),
-                        Ok(Err(error)) => Ok(Cleanup::RemovedInPart(error.to_string())),
-                        Err(error) => Err(error.into()),
-                    }
-                }
+                Ok(Some(staged)) => match meh_telemetry::blocking(move || staged.delete()).await {
+                    Ok(Ok(())) => Ok(Cleanup::Removed),
+                    Ok(Err(error)) => Ok(Cleanup::RemovedInPart(error.to_string())),
+                    Err(error) => Err(error.into()),
+                },
                 Ok(None) => Ok(Cleanup::Kept),
                 Err(error) => Err(error),
             };

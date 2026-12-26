@@ -14,16 +14,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const LEAVING: &str = ".leaving-";
-const IS_BEING_ADDED: &str = "initializing";
-const FULL_ACCESS: u32 = 0o700;
+pub const STAGED_DELETE_PREFIX: &str = ".leaving-";
+const INITIALIZING_LOCK: &str = "initializing";
+const OWNER_RWX_MODE: u32 = 0o700;
 
 #[must_use]
-pub struct Leaving(Option<PathBuf>);
+pub struct StagedDeletion(Option<PathBuf>);
 
-impl Leaving {
-    pub fn delete_or_leave(self) {
-        or_leave(self.delete());
+impl StagedDeletion {
+    pub fn delete_or_warn(self) {
+        warn_on_delete_error(self.delete());
     }
 
     pub fn delete(self) -> io::Result<()> {
@@ -31,25 +31,25 @@ impl Leaving {
     }
 }
 
-pub fn put_away(
+pub fn save_and_remove(
     repo: &Path,
     tree: &Worktree,
     on_unsaved: OnUnsaved,
     is_chat: bool,
-) -> Result<Option<Leaving>> {
+) -> Result<Option<StagedDeletion>> {
     one_at_a_time(repo, || {
-        if !is_saved(repo, tree, on_unsaved, is_chat)? {
+        if !save_unsaved_work(repo, tree, on_unsaved, is_chat)? {
             return Ok(None);
         }
-        or_go(on_unsaved, keep_where_it_ended(repo, tree))?;
+        ignore_error_on_go_anyway(on_unsaved, record_head_ref(repo, tree))?;
         if !worktree_exists(tree)? {
-            or_go(on_unsaved, give_branches(repo, tree))?;
+            ignore_error_on_go_anyway(on_unsaved, save_off_branch_commits(repo, tree))?;
         }
-        take_out(repo, tree).map(Some)
+        detach_worktree(repo, tree).map(Some)
     })
 }
 
-fn or_go(on_unsaved: OnUnsaved, saved: Result<()>) -> Result<()> {
+fn ignore_error_on_go_anyway(on_unsaved: OnUnsaved, saved: Result<()>) -> Result<()> {
     match saved {
         Err(error) if on_unsaved == OnUnsaved::GoAnyway => {
             tracing::warn!("exception.message" = %error, "a worktree goes without all of its work");
@@ -59,7 +59,7 @@ fn or_go(on_unsaved: OnUnsaved, saved: Result<()>) -> Result<()> {
     }
 }
 
-pub fn is_saved(
+pub fn save_unsaved_work(
     repo: &Path,
     tree: &Worktree,
     on_unsaved: OnUnsaved,
@@ -69,26 +69,26 @@ pub fn is_saved(
     if status.is_clean() {
         return Ok(true);
     }
-    let is_all_saved = match status.can_snapshot_all() {
+    let all_saved = match status.can_snapshot_all() {
         true => snapshot::save(repo, tree),
         false => Ok(false),
     };
     let may_lose_some = match on_unsaved {
         OnUnsaved::Save => false,
-        OnUnsaved::SaveSome => is_all_saved.is_ok(),
+        OnUnsaved::SaveSome => all_saved.is_ok(),
         OnUnsaved::GoAnyway => true,
     };
-    if !may_lose_some || matches!(is_all_saved, Ok(true)) {
-        return is_all_saved;
+    if !may_lose_some || matches!(all_saved, Ok(true)) {
+        return all_saved;
     }
     if worktree_exists(tree)? {
-        or_go(on_unsaved, give_branches(repo, tree))?;
-        or_go(on_unsaved, snapshot::save_some(repo, tree, is_chat))?;
+        ignore_error_on_go_anyway(on_unsaved, save_off_branch_commits(repo, tree))?;
+        ignore_error_on_go_anyway(on_unsaved, snapshot::save_some(repo, tree, is_chat))?;
     }
     Ok(true)
 }
 
-fn give_branches(repo: &Path, tree: &Worktree) -> Result<()> {
+fn save_off_branch_commits(repo: &Path, tree: &Worktree) -> Result<()> {
     match submodules::folder_of(&tree.path) {
         Ok(_) => off_branch::give_branches(repo, tree, |args| git(&tree.path, args)),
         Err(GitError::Git(_)) => match Record::of(repo, tree)? {
@@ -99,79 +99,88 @@ fn give_branches(repo: &Path, tree: &Worktree) -> Result<()> {
     }
 }
 
-fn keep_where_it_ended(repo: &Path, tree: &Worktree) -> Result<()> {
-    let ask = ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"];
+fn record_head_ref(repo: &Path, tree: &Worktree) -> Result<()> {
+    let args = ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"];
     let head = match submodules::folder_of(&tree.path) {
-        Ok(_) => Some(git(&tree.path, ask)?),
+        Ok(_) => Some(git(&tree.path, args)?),
         Err(GitError::Git(_)) => match Record::of(repo, tree)? {
-            Some(record) => Some(record.ask(&ask)?),
+            Some(record) => Some(record.ask(&args)?),
             None => None,
         },
         Err(error) => return Err(error),
     };
     let Some(head) = head else {
-        let known = [kept(&tree.branch), own_branch(&tree.branch)];
-        let ended = known.iter().find_map(|its| commit_at(repo, its));
-        return ended.map_or(Ok(()), |commit| keep(repo, tree, &commit));
+        let candidates = [kept(&tree.branch), own_branch(&tree.branch)];
+        let ended = candidates
+            .iter()
+            .find_map(|ref_name| commit_at(repo, ref_name));
+        return ended.map_or(Ok(()), |commit| update_saved_head(repo, tree, &commit));
     };
-    let (commit, on) = head.split_once('\n').unwrap_or((&head, ""));
-    match on.strip_prefix("refs/heads/") {
-        Some(on) if on != tree.branch => keep_branch(repo, tree, on, commit)?,
-        _ => forget_branch(repo, tree)?,
+    let (commit, symbolic_ref) = head.split_once('\n').unwrap_or((&head, ""));
+    match symbolic_ref.strip_prefix("refs/heads/") {
+        Some(branch) if branch != tree.branch => {
+            record_checked_out_branch(repo, tree, branch, commit)?
+        }
+        _ => delete_checked_out_branch_ref(repo, tree)?,
     }
-    keep(repo, tree, commit)
+    update_saved_head(repo, tree, commit)
 }
 
-fn keep_branch(repo: &Path, tree: &Worktree, on: &str, commit: &str) -> Result<()> {
-    let files = format!("{commit}^{{tree}}");
-    let named = snapshot::commit_of(repo, &files, &[commit], on)?;
-    git(repo, ["update-ref", &was_on(&tree.branch), &named]).map(drop)
+fn record_checked_out_branch(
+    repo: &Path,
+    tree: &Worktree,
+    branch: &str,
+    commit: &str,
+) -> Result<()> {
+    let tree_ref = format!("{commit}^{{tree}}");
+    let marker_commit = snapshot::commit_of(repo, &tree_ref, &[commit], branch)?;
+    git(repo, ["update-ref", &was_on(&tree.branch), &marker_commit]).map(drop)
 }
 
-fn forget_branch(repo: &Path, tree: &Worktree) -> Result<()> {
+fn delete_checked_out_branch_ref(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, ["update-ref", "-d", &was_on(&tree.branch)]).map(drop)
 }
 
-fn kept_branch(repo: &Path, tree: &Worktree) -> Result<Option<String>> {
-    let named = was_on(&tree.branch);
-    let on = git(
+fn recorded_checked_out_branch(repo: &Path, tree: &Worktree) -> Result<Option<String>> {
+    let ref_name = was_on(&tree.branch);
+    let branch = git(
         repo,
-        ["for-each-ref", "--format=%(contents:subject)", &named],
+        ["for-each-ref", "--format=%(contents:subject)", &ref_name],
     )?;
-    Ok(Some(on).filter(|on| !on.is_empty()))
+    Ok(Some(branch).filter(|branch| !branch.is_empty()))
 }
 
-pub fn keep(repo: &Path, tree: &Worktree, commit: &str) -> Result<()> {
+pub fn update_saved_head(repo: &Path, tree: &Worktree, commit: &str) -> Result<()> {
     git(repo, ["update-ref", &kept(&tree.branch), commit]).map(drop)
 }
 
-pub fn move_aside(tree: &Worktree) -> Result<Leaving> {
-    Ok(Leaving(match worktree_exists(tree)? {
+pub fn stage_for_deletion(tree: &Worktree) -> Result<StagedDeletion> {
+    Ok(StagedDeletion(match worktree_exists(tree)? {
         true => {
             let name = tree.path.file_name().unwrap_or_default().to_string_lossy();
-            let to = format!("{LEAVING}{name}-{}", now_ms());
-            let to = tree.path.with_file_name(to);
-            fs::rename(&tree.path, &to)?;
-            Some(to)
+            let staged_name = format!("{STAGED_DELETE_PREFIX}{name}-{}", now_ms());
+            let staged_path = tree.path.with_file_name(staged_name);
+            fs::rename(&tree.path, &staged_path)?;
+            Some(staged_path)
         }
         false => None,
     }))
 }
 
-fn take_out(repo: &Path, tree: &Worktree) -> Result<Leaving> {
-    let leaving = move_aside(tree)?;
-    let also_if_locked = ["worktree", "remove", "--force", "--force"].map(OsStr::new);
-    let args = also_if_locked.into_iter().chain([tree.path.as_ref()]);
+fn detach_worktree(repo: &Path, tree: &Worktree) -> Result<StagedDeletion> {
+    let staged = stage_for_deletion(tree)?;
+    let force_flags = ["worktree", "remove", "--force", "--force"].map(OsStr::new);
+    let args = force_flags.into_iter().chain([tree.path.as_ref()]);
     if let Err(error) = git(repo, args) {
         tracing::debug!("exception.message" = %error, "git didn't know a worktree that was put away");
     }
-    Ok(leaving)
+    Ok(staged)
 }
 
 pub fn delete(folder: &Path) -> io::Result<()> {
     let deleted = match fs::remove_dir_all(folder) {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            open_up(folder);
+            make_dirs_writable(folder);
             fs::remove_dir_all(folder)
         }
         deleted => deleted,
@@ -182,129 +191,138 @@ pub fn delete(folder: &Path) -> io::Result<()> {
     }
 }
 
-fn or_leave(deleted: io::Result<()>) {
+fn warn_on_delete_error(deleted: io::Result<()>) {
     if let Err(error) = deleted {
         tracing::warn!("exception.message" = %error, "couldn't delete all of a worktree that was put away");
     }
 }
 
-fn open_up(folder: &Path) {
-    let _ = fs::set_permissions(folder, fs::Permissions::from_mode(FULL_ACCESS));
+fn make_dirs_writable(folder: &Path) {
+    let _ = fs::set_permissions(folder, fs::Permissions::from_mode(OWNER_RWX_MODE));
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         if entry.file_type().is_ok_and(|it| it.is_dir()) {
-            open_up(&entry.path());
+            make_dirs_writable(&entry.path());
         }
     }
 }
 
-pub fn delete_whats_left(root: &Path) -> io::Result<()> {
-    let all = match fs::read_dir(root) {
+pub fn cleanup_staged_deletions(root: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(root) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        all => all?,
+        entries => entries?,
     };
-    for entry in all {
+    for entry in entries {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with(LEAVING) {
-            or_leave(delete(&entry.path()));
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(STAGED_DELETE_PREFIX)
+        {
+            warn_on_delete_error(delete(&entry.path()));
         }
     }
     Ok(())
 }
 
-pub fn forget(repo: &Path, tree: &Worktree) -> Result<()> {
+pub fn delete_saved_refs(repo: &Path, tree: &Worktree) -> Result<()> {
     if !repo.try_exists()? {
         return Ok(());
     }
     git(repo, ["update-ref", "-d", &uncommitted(&tree.branch)])?;
-    forget_branch(repo, tree)?;
+    delete_checked_out_branch_ref(repo, tree)?;
     git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
 }
 
 pub fn discard(repo: &Path, tree: &Worktree, has_folder: bool) -> Result<()> {
-    let leaving = one_at_a_time(repo, || {
-        let is_there = tree.path.exists();
-        let is_anothers = is_there && !has_folder;
+    let staged = one_at_a_time(repo, || {
+        let exists = tree.path.exists();
+        let belongs_to_other = exists && !has_folder;
         if repo.exists()
-            && !is_anothers
-            && let Err(error) = give_branches(repo, tree)
+            && !belongs_to_other
+            && let Err(error) = save_off_branch_commits(repo, tree)
         {
             tracing::warn!("exception.message" = %error, "a worktree is deleted with commits that may be on no branch");
         }
-        let _ = forget(repo, tree);
-        let goes = is_there && has_folder;
-        goes.then(|| take_out(repo, tree)).transpose()
+        let _ = delete_saved_refs(repo, tree);
+        let should_remove = exists && has_folder;
+        should_remove
+            .then(|| detach_worktree(repo, tree))
+            .transpose()
     })?;
-    if let Some(leaving) = leaving {
-        leaving.delete_or_leave();
+    if let Some(staged) = staged {
+        staged.delete_or_warn();
     }
     Ok(())
 }
 
 pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
-    one_at_a_time(repo, || match was_added_again(repo, tree)? {
+    one_at_a_time(repo, || match is_already_restored(repo, tree)? {
         true => Ok(()),
-        false => add_again(repo, tree),
+        false => recreate_worktree(repo, tree),
     })?;
     snapshot::bring_back(repo, tree)?;
     git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
 }
 
-fn was_added_again(repo: &Path, tree: &Worktree) -> Result<bool> {
-    let Ok(own) = submodules::folder_of(&tree.path) else {
+fn is_already_restored(repo: &Path, tree: &Worktree) -> Result<bool> {
+    let Ok(git_dir) = submodules::folder_of(&tree.path) else {
         return Ok(false);
     };
-    let lock = fs::read_to_string(own.join("locked"));
-    if lock.is_ok_and(|why| why.trim() == IS_BEING_ADDED) {
-        take_out(repo, tree)?.delete_or_leave();
+    let lock = fs::read_to_string(git_dir.join("locked"));
+    if lock.is_ok_and(|why| why.trim() == INITIALIZING_LOCK) {
+        detach_worktree(repo, tree)?.delete_or_warn();
         return Ok(false);
     }
-    is_back(repo, tree)
+    is_restored(repo, tree)
 }
 
-pub fn is_back(repo: &Path, tree: &Worktree) -> Result<bool> {
-    let Some(on) = checked_out(tree)? else {
+pub fn is_restored(repo: &Path, tree: &Worktree) -> Result<bool> {
+    let Some(branch) = checked_out(tree)? else {
         return Ok(false);
     };
-    Ok(on == tree.branch || Some(on) == kept_branch(repo, tree)?)
+    Ok(branch == tree.branch || Some(branch) == recorded_checked_out_branch(repo, tree)?)
 }
 
-pub fn comes_back_at(repo: &Path, tree: &Worktree) -> Result<String> {
+pub fn saved_head_commit(repo: &Path, tree: &Worktree) -> Result<String> {
     let ended = where_it_ended(repo, &tree.branch);
     ended
-        .and_then(|its| commit_at(repo, &its))
-        .ok_or_else(is_gone)
+        .and_then(|ref_name| commit_at(repo, &ref_name))
+        .ok_or_else(missing_branch_error)
 }
 
-fn is_gone() -> GitError {
+fn missing_branch_error() -> GitError {
     let why = "its worktree was cleaned up and its branch is gone, so it can't go on";
     GitError::Git(why.to_owned())
 }
 
-fn add_again(repo: &Path, tree: &Worktree) -> Result<()> {
+fn recreate_worktree(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, ["worktree", "prune"])?;
-    let mut branch = kept_branch(repo, tree)?.unwrap_or_else(|| tree.branch.clone());
+    let mut branch =
+        recorded_checked_out_branch(repo, tree)?.unwrap_or_else(|| tree.branch.clone());
     let own = own_branch(&branch);
-    let at = [kept(&tree.branch), own.clone()];
-    let at = at.iter().find_map(|its| commit_at(repo, its));
-    let at = at.ok_or_else(is_gone)?;
-    let is_elsewhere = ["for-each-ref", "--format=%(worktreepath)", &own];
-    if !git(repo, is_elsewhere)?.is_empty() {
-        branch = free_branch(repo, tree);
-        keep_branch(repo, tree, &branch, &at)?;
+    let candidates = [kept(&tree.branch), own.clone()];
+    let commit = candidates
+        .iter()
+        .find_map(|ref_name| commit_at(repo, ref_name));
+    let commit = commit.ok_or_else(missing_branch_error)?;
+    let check_checked_out = ["for-each-ref", "--format=%(worktreepath)", &own];
+    if !git(repo, check_checked_out)?.is_empty() {
+        branch = allocate_fallback_branch(repo, tree);
+        record_checked_out_branch(repo, tree, &branch, &commit)?;
     }
     let path: &OsStr = tree.path.as_ref();
     let add = ["worktree", "add", "--quiet"].map(OsStr::new).into_iter();
     if commit_at(repo, &own_branch(&branch)).is_some() {
         return git(repo, add.chain([path, branch.as_ref()])).map(drop);
     }
-    let again = ["-b".as_ref(), branch.as_ref(), path, at.as_ref()];
-    git(repo, add.chain(again)).map(drop)
+    let create_args = ["-b".as_ref(), branch.as_ref(), path, commit.as_ref()];
+    git(repo, add.chain(create_args)).map(drop)
 }
 
-fn free_branch(repo: &Path, tree: &Worktree) -> String {
-    let mut names = (2..).map(|at| format!("{}-{at}", tree.branch));
+fn allocate_fallback_branch(repo: &Path, tree: &Worktree) -> String {
+    let mut candidates = (2..).map(|suffix| format!("{}-{suffix}", tree.branch));
     let is_free = |name: &String| commit_at(repo, &own_branch(name)).is_none();
-    names.find(is_free).expect("some number is free")
+    candidates.find(is_free).expect("some number is free")
 }
 
 #[cfg(test)]
@@ -365,10 +383,10 @@ mod tests {
         let tree = repo.thread("Work");
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         fs::remove_dir_all(repo.repo()).unwrap();
-        forget(&repo.repo(), &tree).unwrap();
+        delete_saved_refs(&repo.repo(), &tree).unwrap();
 
         fs::create_dir(repo.repo()).unwrap();
-        forget(&repo.repo(), &tree).unwrap_err();
+        delete_saved_refs(&repo.repo(), &tree).unwrap_err();
     }
 
     #[test]
@@ -394,7 +412,7 @@ mod tests {
         assert!(tree.path.join("new").exists());
 
         go();
-        forget(&repo.repo(), &tree).unwrap();
+        delete_saved_refs(&repo.repo(), &tree).unwrap();
         let error = restore(&repo.repo(), &tree).unwrap_err().to_string();
         assert!(error.contains("its branch is gone"), "{error}");
     }
@@ -458,7 +476,7 @@ mod tests {
                 assert!(!tree.path.join("first").exists());
             }
             assert!(commit_at(&main, &own_branch(&tree.branch)).is_some());
-            forget(&main, &tree).unwrap();
+            delete_saved_refs(&main, &tree).unwrap();
             assert_eq!(refs_of_meh(&repo), "");
         }
     }
@@ -545,7 +563,7 @@ mod tests {
         let repo = Repo::new();
         let (tree, other) = goes_to_another_branch(&repo, "short");
         commit(&tree.path, "second");
-        move_aside(&tree).unwrap().delete().unwrap();
+        stage_for_deletion(&tree).unwrap().delete().unwrap();
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(checked_out(&tree).unwrap(), Some(other));
@@ -562,12 +580,12 @@ mod tests {
         let trees = tree.path.parent().unwrap();
         let there = || fs::read_dir(trees).unwrap().count();
 
-        let leaving = put_away(&repo.repo(), &tree, OnUnsaved::Save, false).unwrap();
+        let staged = save_and_remove(&repo.repo(), &tree, OnUnsaved::Save, false).unwrap();
         assert!(!tree.path.exists() && there() == 1);
         restore(&repo.repo(), &tree).unwrap();
         assert!(tree.path.join("README.md").exists(), "it isn't in the way");
-        drop(leaving);
-        delete_whats_left(trees).unwrap();
+        drop(staged);
+        cleanup_staged_deletions(trees).unwrap();
         assert!(tree.path.exists() && there() == 1);
     }
 
@@ -640,7 +658,7 @@ mod tests {
             commit_at(&main, &kept(&detached.branch)).as_ref(),
             Some(&only_there)
         );
-        forget(&main, &detached).unwrap();
+        delete_saved_refs(&main, &detached).unwrap();
         assert!(!git(&main, has_it).unwrap().is_empty());
     }
 
@@ -690,7 +708,7 @@ mod tests {
             .unwrap()
             .join("index.lock");
         fs::write(&lock, "").unwrap();
-        let goes = |on_unsaved| put_away(&repo.repo(), &tree, on_unsaved, false);
+        let goes = |on_unsaved| save_and_remove(&repo.repo(), &tree, on_unsaved, false);
         assert!(goes(OnUnsaved::SaveSome).is_err());
         assert!(tree.path.exists());
         goes(OnUnsaved::GoAnyway)
@@ -722,7 +740,11 @@ mod tests {
         fs::write(tree.path.join("staged"), "x").unwrap();
         git(&tree.path, ["add", "staged"]).unwrap();
         let name = own_name(&tree.branch);
-        fs::create_dir(tree.path.with_file_name(format!("{LEAVING}{name}-1"))).unwrap();
+        fs::create_dir(
+            tree.path
+                .with_file_name(format!("{STAGED_DELETE_PREFIX}{name}-1")),
+        )
+        .unwrap();
         fs::rename(&tree.path, repo.dir.join("elsewhere")).unwrap();
         assert!(!repo.puts_away(&tree, OnUnsaved::Save));
         let link = repo.repo().join(format!(".git/worktrees/{name}/gitdir"));
@@ -737,8 +759,12 @@ mod tests {
         fs::write(tree.path.join("staged"), "x").unwrap();
         git(&tree.path, ["add", "staged"]).unwrap();
         assert!(snapshot::save(&repo.repo(), &tree).unwrap());
-        keep_where_it_ended(&repo.repo(), &tree).unwrap();
-        let left = format!("{LEAVING}{}-{}", own_name(&tree.branch), now_ms() + 1);
+        record_head_ref(&repo.repo(), &tree).unwrap();
+        let left = format!(
+            "{STAGED_DELETE_PREFIX}{}-{}",
+            own_name(&tree.branch),
+            now_ms() + 1
+        );
         fs::rename(&tree.path, tree.path.with_file_name(left)).unwrap();
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         restore(&repo.repo(), &tree).unwrap();
@@ -752,7 +778,7 @@ mod tests {
         let trees = tree.path.parent().unwrap();
         fs::rename(trees, repo.dir.join("away")).unwrap();
         assert!(inspect(&repo.repo(), &tree).is_err());
-        assert!(put_away(&repo.repo(), &tree, OnUnsaved::GoAnyway, false).is_err());
+        assert!(save_and_remove(&repo.repo(), &tree, OnUnsaved::GoAnyway, false).is_err());
         fs::rename(repo.dir.join("away"), trees).unwrap();
         assert!(!inspect(&repo.repo(), &tree).unwrap().unsaved.uncommitted);
     }
@@ -779,12 +805,12 @@ mod tests {
             assert!(repo.puts_away(&tree, OnUnsaved::Save));
             let own = main.join(".git/worktrees").join(own_name(&tree.branch));
             if stopped_at == "snapshot" {
-                add_again(&main, &tree).unwrap();
+                recreate_worktree(&main, &tree).unwrap();
             } else {
                 let path = tree.path.to_str().unwrap();
                 let add = ["worktree", "add", "--quiet", "--no-checkout", path];
                 git(&main, add.into_iter().chain([&*tree.branch])).unwrap();
-                fs::write(own.join("locked"), IS_BEING_ADDED).unwrap();
+                fs::write(own.join("locked"), INITIALIZING_LOCK).unwrap();
             }
             for _ in 0..2 {
                 restore(&main, &tree).unwrap();

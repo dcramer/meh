@@ -26,13 +26,13 @@ use std::{
     sync::RwLockReadGuard,
 };
 pub use worktree::{
-    Counted, Leaving, MadeSince, OnUnsaved, PutAwayTree, Worktree, WorktreeStatus, delete,
-    delete_whats_left, drop_merged, has_any_of, slug, start_chat, where_it_ended,
+    Counted, MadeSince, OnUnsaved, PutAwayTree, StagedDeletion, Worktree, WorktreeStatus,
+    cleanup_staged_deletions, delete, drop_merged, has_any_of, slug, start_chat, where_it_ended,
 };
 #[cfg(test)]
 pub(crate) use worktree::{
-    Project, checked_out, comes_back_at, create, discard, has_nothing_saved, inspect, put_away,
-    restore,
+    Project, checked_out, create, discard, has_nothing_saved, inspect, restore, save_and_remove,
+    saved_head_commit,
 };
 
 type Reply<'a, T> = adapter::Reply<'a, T, WorkerError>;
@@ -63,7 +63,7 @@ pub trait Habitat: Send + Sync {
     fn copy_in(&self) -> Reply<'_, ()>;
 
     fn rests(&self) -> Reply<'_, bool>;
-    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>>;
+    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>>;
     fn restore(&self) -> Reply<'_, Restored>;
     fn has_come_back(&self) -> Reply<'_, bool>;
     fn expire(&self) -> Reply<'_, ()>;

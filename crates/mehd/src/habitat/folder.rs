@@ -1,7 +1,7 @@
 use super::{
     ExportError, ExportLimits, ExportedFile, Habitat, OnUnsaved, Pushed, Question, Reply, Restored,
     exported_file::resolve_path,
-    worktree::{Leaving, WorktreeStatus},
+    worktree::{StagedDeletion, WorktreeStatus},
 };
 use crate::{
     gateway_client::GatewayClient, repository::ForAgents, store::Local, worker::WorkerError,
@@ -129,7 +129,7 @@ impl Habitat for Folder {
         Box::pin(async { Ok(false) })
     }
 
-    fn put_away(&self, _on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>> {
+    fn put_away(&self, _on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
         Box::pin(async { Ok(None) })
     }
 

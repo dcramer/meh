@@ -5,7 +5,8 @@ use super::{
 use crate::{
     git::{GitError, Result, commit_at, exact, git, git_bytes, run, without_settings},
     habitat::worktree::{
-        Leaving, Worktree, came_home, free_spot, keep, kept, move_aside, own_branch,
+        StagedDeletion, Worktree, came_home, free_spot, kept, own_branch, stage_for_deletion,
+        update_saved_head,
     },
     repository::{one_at_a_time, remote, without_a_name},
 };
@@ -118,12 +119,12 @@ pub fn rename(repo: &Path, from: &str, to: &str) -> Result<()> {
     })
 }
 
-pub fn put_away(repo: &Path, tree: &Worktree) -> Result<Leaving> {
+pub fn put_away(repo: &Path, tree: &Worktree) -> Result<StagedDeletion> {
     one_at_a_time(repo, || {
         if let Some(ended) = commit_at(repo, &own_branch(&tree.branch)) {
-            keep(repo, tree, &ended)?;
+            update_saved_head(repo, tree, &ended)?;
         }
-        move_aside(tree)
+        stage_for_deletion(tree)
     })
 }
 
@@ -142,7 +143,7 @@ pub fn discard(repo: &Path, tree: &Worktree, has_folder: bool) -> Result<()> {
         let _ = git_bytes(repo, ["update-ref", "-d", &name]);
     }
     if has_folder {
-        one_at_a_time(repo, || move_aside(tree))?.delete_or_leave();
+        one_at_a_time(repo, || stage_for_deletion(tree))?.delete_or_warn();
     }
     Ok(())
 }

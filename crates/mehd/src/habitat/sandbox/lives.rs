@@ -10,8 +10,8 @@ use crate::{
     git::Result as Done,
     git_proxy::GitProxy,
     habitat::{
-        ExportError, ExportLimits, ExportedFile, Habitat, Leaving, NewTree, OnUnsaved, Pushed,
-        Question, Reply, Repos, Restored, WorktreeStatus,
+        ExportError, ExportLimits, ExportedFile, Habitat, NewTree, OnUnsaved, Pushed, Question,
+        Reply, Repos, Restored, StagedDeletion, WorktreeStatus,
         worktree::{self, Within, Worktree, why_off_its_own},
     },
     private::remove,
@@ -364,7 +364,7 @@ impl Habitat for Sandbox {
     fn comes_back_at(&self) -> Reply<'_, String> {
         Box::pin(async move {
             self.comes_home().await?;
-            self.in_repo(|repo, its| worktree::comes_back_at(repo, &its.tree))
+            self.in_repo(|repo, its| worktree::saved_head_commit(repo, &its.tree))
                 .await
         })
     }
@@ -442,7 +442,7 @@ impl Habitat for Sandbox {
                 self.comes_home().await?;
             }
             self.in_repo(|repo, its| {
-                let at = worktree::comes_back_at(repo, &its.tree)?;
+                let at = worktree::saved_head_commit(repo, &its.tree)?;
                 let copied = agent_worktree_include_files(repo, &its.tree.base)?;
                 for_agents(repo.to_owned(), &at, &copied)
             })
@@ -491,7 +491,7 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>> {
+    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
         Box::pin(async move {
             if self.is_there() && !self.save(on_unsaved).await? {
                 return Ok(None);
@@ -499,9 +499,9 @@ impl Habitat for Sandbox {
             let ended = self.runtime.end_room(self.thread).await;
             ended.map_err(WorkerError::Agent)?;
             self.in_repo(move |repo, its| {
-                let leaving = clone::put_away(repo, &its.tree)?;
+                let staged = clone::put_away(repo, &its.tree)?;
                 its.lodging.room.rests();
-                Ok::<_, WorkerError>(Some(leaving))
+                Ok::<_, WorkerError>(Some(staged))
             })
             .await
         })
@@ -531,7 +531,7 @@ impl Habitat for Sandbox {
     fn expire(&self) -> Reply<'_, ()> {
         Box::pin(async move {
             self.brings_home_whats_left(false).await?;
-            self.in_repo(|repo, its| worktree::forget(repo, &its.tree))
+            self.in_repo(|repo, its| worktree::delete_saved_refs(repo, &its.tree))
                 .await?;
             self.goes(false).await
         })

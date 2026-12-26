@@ -60,8 +60,8 @@ async fn is_put_away_with_commits_that_cant_come_home(project: &Project) -> (San
     let elsewhere = elsewhere(project);
     let add = ["worktree", "add", "--quiet", &elsewhere, &its.tree.branch];
     git(&project.repo(), add).unwrap();
-    let leaving = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
-    leaving.delete().unwrap();
+    let staged = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
+    staged.delete().unwrap();
     assert!(its.is_away());
     assert_eq!(branches_with(project, &head), "");
     (its, head)
@@ -124,8 +124,8 @@ async fn commits_that_still_cant_come_home_get_a_branch_of_their_own() {
 async fn a_sandbox_that_came_back_may_have_new_commits() {
     let project = Project::new();
     let its = a_sandbox(&project);
-    let leaving = its.put_away(OnUnsaved::Save).await.unwrap().unwrap();
-    leaving.delete().unwrap();
+    let staged = its.put_away(OnUnsaved::Save).await.unwrap().unwrap();
+    staged.delete().unwrap();
     its.restore().await.unwrap();
     commit(&its.tree.path, "later");
     let head = git(&its.tree.path, ["rev-parse", "HEAD"]).unwrap();
@@ -168,8 +168,8 @@ async fn is_put_away_with(project: &Project, more: &[&[&str]]) -> (Sandbox, Stri
     }
     std::fs::write(its.tree.path.join("notes"), "not committed").unwrap();
     std::fs::write(its.lodging.room.agent().join("session.jsonl"), "said").unwrap();
-    let leaving = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
-    leaving.delete().unwrap();
+    let staged = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
+    staged.delete().unwrap();
     (its, head)
 }
 

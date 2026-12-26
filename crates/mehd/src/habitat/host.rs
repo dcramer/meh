@@ -2,7 +2,7 @@ use super::{
     ExportError, ExportLimits, ExportedFile, Habitat, OnUnsaved, Pushed, Question, Reply, Repos,
     Restored,
     exported_file::resolve_path,
-    worktree::{self, Leaving, Worktree, WorktreeStatus},
+    worktree::{self, StagedDeletion, Worktree, WorktreeStatus},
 };
 use crate::{
     gateway_client::GatewayClient,
@@ -112,7 +112,7 @@ impl Habitat for Host {
     }
 
     fn comes_back_at(&self) -> Reply<'_, String> {
-        self.in_repo(|repo, host| worktree::comes_back_at(repo, &host.tree))
+        self.in_repo(|repo, host| worktree::saved_head_commit(repo, &host.tree))
     }
 
     fn comes_home(&self) -> Reply<'_, ()> {
@@ -150,7 +150,7 @@ impl Habitat for Host {
             if host.is_chat && !repo.exists() {
                 return Ok(ForAgents::default());
             }
-            let at = worktree::comes_back_at(repo, &host.tree)?;
+            let at = worktree::saved_head_commit(repo, &host.tree)?;
             let copied = agent_worktree_include_files(repo, &host.tree.base)?;
             for_agents(repo.to_owned(), &at, &copied)
         })
@@ -174,9 +174,9 @@ impl Habitat for Host {
         Box::pin(async { Ok(false) })
     }
 
-    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>> {
+    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
         self.in_repo(move |repo, host| {
-            worktree::put_away(repo, &host.tree, on_unsaved, host.is_chat)
+            worktree::save_and_remove(repo, &host.tree, on_unsaved, host.is_chat)
         })
     }
 
@@ -190,11 +190,11 @@ impl Habitat for Host {
     }
 
     fn has_come_back(&self) -> Reply<'_, bool> {
-        self.in_repo(|repo, host| worktree::is_back(repo, &host.tree))
+        self.in_repo(|repo, host| worktree::is_restored(repo, &host.tree))
     }
 
     fn expire(&self) -> Reply<'_, ()> {
-        self.in_repo(|repo, host| worktree::forget(repo, &host.tree))
+        self.in_repo(|repo, host| worktree::delete_saved_refs(repo, &host.tree))
     }
 
     fn discard(&self, has_folder: bool) -> Reply<'_, ()> {

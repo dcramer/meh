@@ -54,8 +54,8 @@ fn a_thread() -> Lives {
 
 impl Lives {
     async fn is_put_away(&self, on_unsaved: OnUnsaved) -> bool {
-        let leaving = self.habitat.put_away(on_unsaved).await.unwrap();
-        leaving.map(|leaving| leaving.delete().unwrap()).is_some()
+        let staged = self.habitat.put_away(on_unsaved).await.unwrap();
+        staged.map(|staged| staged.delete().unwrap()).is_some()
     }
 
     fn has(&self, file: &str) -> bool {

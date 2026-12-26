@@ -5,8 +5,8 @@ mod made;
 mod naming;
 mod off_branch;
 mod pushing;
-mod put_away;
 mod record;
+mod removal;
 mod snapshot;
 mod status;
 mod submodules;
@@ -16,7 +16,7 @@ use crate::{
     repository::one_at_a_time,
 };
 use naming::{is_taken, new_names};
-pub(super) use put_away::{is_saved, keep, move_aside};
+pub(super) use removal::{save_unsaved_work, stage_for_deletion, update_saved_head};
 pub(super) use snapshot::bring_back;
 use std::{
     collections::HashSet,
@@ -36,9 +36,9 @@ pub use chat::{commit_all, start_chat, start_chat_over};
 pub use made::{Counted, MadeSince, made_since};
 pub use naming::{free_name, is_named_after, name_branch, slug};
 pub use pushing::{Within, is_on_its_own, push, why_not, why_off_its_own};
-pub use put_away::{
-    LEAVING, Leaving, comes_back_at, delete, delete_whats_left, discard, forget, is_back, put_away,
-    restore,
+pub use removal::{
+    STAGED_DELETE_PREFIX, StagedDeletion, cleanup_staged_deletions, delete, delete_saved_refs,
+    discard, is_restored, restore, save_and_remove, saved_head_commit,
 };
 pub use status::{OnUnsaved, WorktreeStatus, inspect, last_worked_in_ms};
 

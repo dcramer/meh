@@ -1,7 +1,7 @@
 use crate::{
     habitat::{
         Question, WorktreeStatus,
-        worktree::{LEAVING, delete},
+        worktree::{STAGED_DELETE_PREFIX, delete},
     },
     log_error,
     private::remove,
@@ -177,7 +177,8 @@ impl Room {
 
     pub(super) fn leaving(&self) -> PathBuf {
         let name = self.0.file_name().unwrap_or_default().to_string_lossy();
-        self.0.with_file_name(format!("{LEAVING}{name}"))
+        self.0
+            .with_file_name(format!("{STAGED_DELETE_PREFIX}{name}"))
     }
 
     pub fn make(&self) -> io::Result<()> {

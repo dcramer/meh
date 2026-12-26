@@ -181,7 +181,7 @@ mod tests {
         assert!(!inspect(&repo.repo(), &tree).unwrap().is_clean());
 
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
-        forget(&repo.repo(), &tree).unwrap();
+        delete_saved_refs(&repo.repo(), &tree).unwrap();
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(read("new"), None, "it was too long ago");
     }
@@ -439,8 +439,8 @@ mod tests {
     fn too_much_that_is_new_isnt_saved_but_in_a_chat_it_is() {
         let repo = Repo::new();
         let goes = |tree: &Worktree, on_unsaved, is_chat| {
-            let leaving = put_away(&repo.repo(), tree, on_unsaved, is_chat).unwrap();
-            leaving.map(|leaving| leaving.delete().unwrap()).is_some()
+            let staged = save_and_remove(&repo.repo(), tree, on_unsaved, is_chat).unwrap();
+            staged.map(|staged| staged.delete().unwrap()).is_some()
         };
         for is_chat in [false, true] {
             let tree = repo.thread("Built");

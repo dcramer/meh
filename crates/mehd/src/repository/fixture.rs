@@ -1,6 +1,6 @@
 use crate::{
     git::git,
-    habitat::{OnUnsaved, PutAwayTree, Worktree, create, drop_merged, put_away},
+    habitat::{OnUnsaved, PutAwayTree, Worktree, create, drop_merged, save_and_remove},
 };
 use std::{
     fs,
@@ -50,8 +50,8 @@ impl Repo {
     }
 
     pub fn puts_away(&self, tree: &Worktree, on_unsaved: OnUnsaved) -> bool {
-        let leaving = put_away(&self.repo(), tree, on_unsaved, false).unwrap();
-        leaving.map(|leaving| leaving.delete().unwrap()).is_some()
+        let staged = save_and_remove(&self.repo(), tree, on_unsaved, false).unwrap();
+        staged.map(|staged| staged.delete().unwrap()).is_some()
     }
 
     pub fn drops_branch(&self, tree: &Worktree, merged_at: &str) -> bool {

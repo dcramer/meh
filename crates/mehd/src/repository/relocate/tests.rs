@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    habitat::{OnUnsaved, Project, create, has_any_of, inspect, put_away, restore},
+    habitat::{OnUnsaved, Project, create, has_any_of, inspect, restore, save_and_remove},
     repository::fixture::Repo,
 };
 use std::os::unix::fs::symlink;
@@ -84,8 +84,8 @@ fn submodules_move_along_more_than_once() {
         assert!(!inspect(&to, &thread.tree).unwrap().unsaved.uncommitted);
         from = to;
     }
-    let leaving = put_away(&from, &thread.tree, OnUnsaved::Save, false).unwrap();
-    leaving.unwrap().delete().unwrap();
+    let staged = save_and_remove(&from, &thread.tree, OnUnsaved::Save, false).unwrap();
+    staged.unwrap().delete().unwrap();
     assert!(!thread.tree.folder().exists());
 }
 

@@ -135,8 +135,8 @@ impl Life {
     }
 
     async fn is_put_away(&self, on_unsaved: OnUnsaved) -> bool {
-        let leaving = self.sandbox.put_away(on_unsaved).await.unwrap();
-        leaving.map(|leaving| leaving.delete().unwrap()).is_some()
+        let staged = self.sandbox.put_away(on_unsaved).await.unwrap();
+        staged.map(|staged| staged.delete().unwrap()).is_some()
     }
 }
 
