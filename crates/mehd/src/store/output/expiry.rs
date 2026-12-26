@@ -19,7 +19,7 @@ pub(super) const SCAN_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 const MAX_STEPS_PER_BATCH: usize = 200;
 const MAX_FILES_PER_BATCH: usize = 10;
-const MAX_BYTES_PER_BATCH: i64 = 2 * 1024 * 1024;
+const BATCH_BYTE_BUDGET: i64 = 2 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct ExpiryState {
@@ -91,7 +91,7 @@ impl Output {
 
     fn next_batch(&self, thread: ThreadId, min_seq_exclusive: i64) -> Outcome<OutputBatch> {
         let (db, thread) = (self.db()?, thread.to_string());
-        let mut remaining_bytes = MAX_BYTES_PER_BATCH;
+        let mut remaining_bytes = BATCH_BYTE_BUDGET;
         let mut fits = |size: i64| {
             let had_room = remaining_bytes > 0;
             remaining_bytes -= size;
@@ -180,7 +180,7 @@ impl Output {
 }
 
 impl Store {
-    pub fn next_expirable_thread(&mut self, at: Instant) -> Result<Option<ThreadId>> {
+    pub fn next_thread_for_output_cleanup(&mut self, at: Instant) -> Result<Option<ThreadId>> {
         if !self.is_settled {
             return Ok(None);
         }
@@ -199,7 +199,7 @@ impl Store {
         Ok(self.output_expiry.pending_threads.last().copied())
     }
 
-    pub fn finish_expiring_thread(&mut self, thread: ThreadId) {
+    pub fn remove_from_cleanup_queue(&mut self, thread: ThreadId) {
         self.output_expiry
             .pending_threads
             .retain(|pending| *pending != thread);

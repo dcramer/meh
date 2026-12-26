@@ -129,7 +129,7 @@ impl McpProxy {
             its => its?,
         };
         let learned = server
-            .discover_with_extra(outpost, thread, Some(uri))
+            .discover_with_skill_uri(outpost, thread, Some(uri))
             .await?;
         Ok(learned.skills.iter().any(|its| its.uri == uri))
     }

@@ -49,7 +49,6 @@ use tracing::Instrument;
 
 mod agents_side;
 mod checks;
-mod file_arguments;
 mod instructions;
 mod legacy_skills;
 mod merged_server;
@@ -58,6 +57,7 @@ mod result_card;
 mod server_connection;
 pub mod skills;
 mod structured_output;
+mod tool_arguments;
 
 const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings, under Connectors";
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -566,7 +566,7 @@ impl McpProxy {
             .retain(|(entry_thread, _), _| *entry_thread != thread);
     }
 
-    pub async fn check_server(
+    pub async fn refresh_connector_status(
         &self,
         outpost: &Outpost,
         setup: &ServerSetup,
@@ -884,7 +884,8 @@ impl McpProxy {
         params: Value,
     ) -> Answer {
         let tool_ref = (&server.config, tool);
-        let prepared = file_arguments::prepare_arguments(outpost, thread, tool_ref, params).await?;
+        let prepared =
+            tool_arguments::prepare_tool_arguments(outpost, thread, tool_ref, params).await?;
         let params = prepared.params.clone();
         self.send_to_server(
             server.clone(),
@@ -926,7 +927,7 @@ impl McpProxy {
         let (Some(display), Some(full_result)) = (display, full_result) else {
             return Ok(result);
         };
-        let loader = result_card::ResultCardLoader {
+        let loader = result_card::ResultDisplayLoader {
             outpost,
             thread,
             target: call.target,
@@ -1250,24 +1251,28 @@ impl Server {
         outpost: &Outpost,
         thread: ThreadId,
     ) -> Result<ServerCapabilities, Refusal> {
-        self.discover_with_extra(outpost, thread, None).await
+        self.discover_with_skill_uri(outpost, thread, None).await
     }
 
-    fn skill_addresses(&self, outpost: &Outpost, extra: Option<&str>) -> BTreeSet<String> {
+    fn skill_addresses(
+        &self,
+        outpost: &Outpost,
+        extra_skill_uri: Option<&str>,
+    ) -> BTreeSet<String> {
         let Some(whose) = self.config.whose() else {
             return BTreeSet::new();
         };
         let mut all = outpost.state().addresses_of(whose);
         all.extend(outpost.given_by(whose));
-        all.extend(extra.map(str::to_owned));
+        all.extend(extra_skill_uri.map(str::to_owned));
         all
     }
 
-    async fn discover_with_extra(
+    async fn discover_with_skill_uri(
         &self,
         outpost: &Outpost,
         thread: ThreadId,
-        extra: Option<&str>,
+        extra_skill_uri: Option<&str>,
     ) -> Result<ServerCapabilities, Refusal> {
         if matches!(self.connection, ServerConnection::Gateway) {
             let (hello, listed) = server_connection::discover_gateway_server(
@@ -1287,7 +1292,7 @@ impl Server {
         let listed = listed.unwrap_or_else(too_long);
         let mut listed = listed.map_err(|why| self.record_failure(outpost, why))?;
         let hello = self.connection.hello().expect("local server has hello");
-        let addresses = self.skill_addresses(outpost, extra);
+        let addresses = self.skill_addresses(outpost, extra_skill_uri);
         if !are_served(hello) {
             listed.skills = Some(Found::none_of(addresses));
         } else if !addresses.is_empty() {

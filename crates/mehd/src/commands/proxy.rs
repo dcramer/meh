@@ -356,7 +356,7 @@ impl CommandProxy {
         }
     }
 
-    fn downgrade_redirect_headers(&self, headers: &mut HeaderMap) {
+    fn downgrade_link_and_location_headers(&self, headers: &mut HeaderMap) {
         for (name, value) in headers {
             if [LINK, LOCATION].contains(name)
                 && let Ok(rewritten) = self.https_rewriter.rewrite_all(value.as_bytes()).try_into()
@@ -374,7 +374,7 @@ impl CommandProxy {
         let is_head = request.method() == Method::HEAD;
         let response = self.forward_to_gateway(host, request).await;
         let (mut parts, body) = response.into_parts();
-        self.downgrade_redirect_headers(&mut parts.headers);
+        self.downgrade_link_and_location_headers(&mut parts.headers);
         let is_readable = is_json(&parts.headers) && !parts.headers.contains_key(CONTENT_ENCODING);
         if is_head || !is_readable {
             return Response::from_parts(parts, body);

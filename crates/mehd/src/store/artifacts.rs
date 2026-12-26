@@ -30,7 +30,7 @@ pub const TABLE: &str = "CREATE TABLE things (
 const SELECT_ARTIFACTS: &str =
     "SELECT seq, place, at_ms, kind, title, url, used_by, used_id, about FROM things";
 
-const SELECT_RECENT_SHOWN: &str =
+const SELECT_RECENT_PAGES_AND_DRAWINGS: &str =
     "SELECT things.seq, things.place, at_ms, kind, title, url, used_by, used_id, about, threads.id
      FROM threads CROSS JOIN things ON things.thread = threads.id
      WHERE archived_at_ms IS NULL AND (things.seq, things.place) IN (
@@ -145,17 +145,18 @@ pub fn backfill_artifacts(tx: &Transaction) -> std::result::Result<(), Failure> 
 }
 
 impl Reads<'_> {
-    pub fn recent_shown(&self, thread: ThreadId) -> Result<Vec<Thing>> {
-        let sql =
-            format!("{SELECT_RECENT_SHOWN} AND threads.id = ?3 ORDER BY seq DESC, place DESC");
+    pub fn recent_pages_and_drawings(&self, thread: ThreadId) -> Result<Vec<Thing>> {
+        let sql = format!(
+            "{SELECT_RECENT_PAGES_AND_DRAWINGS} AND threads.id = ?3 ORDER BY seq DESC, place DESC"
+        );
         let limits: [&dyn ToSql; 3] = [&MAX_URL_LEN, &(NEWEST as i64), &thread.to_string()];
         let mut query = self.db.prepare_cached(&sql)?;
         let rows = query.query_map(&limits[..], read_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn recent_shown_by_thread(&self) -> Result<BTreeMap<ThreadId, Vec<Thing>>> {
-        let sql = format!("{SELECT_RECENT_SHOWN} ORDER BY seq DESC, place DESC");
+    pub fn recent_pages_and_drawings_by_thread(&self) -> Result<BTreeMap<ThreadId, Vec<Thing>>> {
+        let sql = format!("{SELECT_RECENT_PAGES_AND_DRAWINGS} ORDER BY seq DESC, place DESC");
         let mut query = self.db.prepare_cached(&sql)?;
         let mut rows = query.query([MAX_URL_LEN, NEWEST as i64])?;
         let mut grouped = BTreeMap::<_, Vec<_>>::new();
@@ -286,17 +287,23 @@ mod tests {
             "a".repeat(MAX_URL_LEN as usize)
         ));
         store.append(thread, 3, shows(vec![long])).unwrap();
-        let newest = store.reads().recent_shown(thread).unwrap();
+        let newest = store.reads().recent_pages_and_drawings(thread).unwrap();
         let urls: Vec<_> = newest.iter().filter_map(|its| its.url.as_deref()).collect();
         let last = [7, 6, 5, 4, 3].map(|at| format!("https://acme.dev/{at}"));
         assert_eq!(urls, last);
-        let each = store.reads().recent_shown_by_thread().unwrap();
+        let each = store.reads().recent_pages_and_drawings_by_thread().unwrap();
         assert_eq!(each, [(thread, newest)].into());
 
         let archived = EventKind::archived(meh_proto::event::Archived::ByHand);
         store.append(thread, 4, archived).unwrap();
-        assert_eq!(store.reads().recent_shown(thread).unwrap(), []);
-        assert!(store.reads().recent_shown_by_thread().unwrap().is_empty());
+        assert_eq!(store.reads().recent_pages_and_drawings(thread).unwrap(), []);
+        assert!(
+            store
+                .reads()
+                .recent_pages_and_drawings_by_thread()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

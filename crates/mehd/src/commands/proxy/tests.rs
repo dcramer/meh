@@ -423,7 +423,7 @@ fn every_link_to_its_own_hosts_leads_back_here() {
     ] {
         headers.append(name, HeaderValue::from_static(value));
     }
-    test_proxy().downgrade_redirect_headers(&mut headers);
+    test_proxy().downgrade_link_and_location_headers(&mut headers);
     let links: Vec<_> = headers.get_all(LINK).iter().collect();
     let expected = [
         "<http://acme.dev/a?page=2>; rel=next",

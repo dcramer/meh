@@ -108,7 +108,7 @@ impl Worker {
     }
 
     async fn expire_some_output(&self) -> Result<bool> {
-        let next = self.with_store(|store| store.next_expirable_thread(Instant::now()));
+        let next = self.with_store(|store| store.next_thread_for_output_cleanup(Instant::now()));
         let Some(thread) = next.await? else {
             return Ok(false);
         };
@@ -118,7 +118,7 @@ impl Worker {
         let expired = log_error("couldn't let go of what a thread printed", expired);
         if expired != Some(true) {
             self.with_store(move |store| {
-                store.finish_expiring_thread(thread);
+                store.remove_from_cleanup_queue(thread);
                 Ok(())
             })
             .await?;

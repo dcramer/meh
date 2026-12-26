@@ -25,7 +25,7 @@ pub enum DisplayError {
     Card(String),
 }
 
-pub struct ResultCardLoader<'a> {
+pub struct ResultDisplayLoader<'a> {
     pub outpost: &'a Outpost,
     pub thread: ThreadId,
     pub target: &'a ServerTarget,
@@ -73,7 +73,7 @@ pub fn append_note(result: &mut Value, note: &str) {
     }
 }
 
-impl ResultCardLoader<'_> {
+impl ResultDisplayLoader<'_> {
     pub async fn load_event(
         &self,
         display: ResultDisplay,

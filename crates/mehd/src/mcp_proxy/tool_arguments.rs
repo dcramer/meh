@@ -34,7 +34,7 @@ fn extract_string_arg<'a>(
     }
 }
 
-pub async fn prepare_arguments(
+pub async fn prepare_tool_arguments(
     outpost: &Outpost,
     thread: ThreadId,
     (config, tool): (&ServerConfig, &Value),

@@ -1,4 +1,4 @@
-use super::file_arguments::TAKES_META_KEY;
+use super::tool_arguments::TAKES_META_KEY;
 use serde_json::{Map, Value, json};
 
 const RESULT_REF_PREFIX: &str = "#/properties/result";

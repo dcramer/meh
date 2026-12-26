@@ -55,10 +55,10 @@ fn expires(store: &mut Store, thread: ThreadId) {
 fn expire_all(store: &mut Store) -> usize {
     let mut batches = 0;
     let at = store.output_expiry.last_scan.unwrap_or_else(Instant::now) + SCAN_INTERVAL;
-    while let Some(thread) = store.next_expirable_thread(at).unwrap() {
+    while let Some(thread) = store.next_thread_for_output_cleanup(at).unwrap() {
         match store.expire_output_batch(thread).unwrap() {
             true => batches += 1,
-            false => store.finish_expiring_thread(thread),
+            false => store.remove_from_cleanup_queue(thread),
         }
     }
     batches
@@ -240,16 +240,18 @@ fn an_expired_thread_keeps_what_was_pasted_and_no_file_that_was_attached() {
     assert_eq!(expire_all(&mut store), 0, "it's only archived");
 
     expires(&mut store, old.thread);
-    let next = store.next_expirable_thread(Instant::now()).unwrap();
+    let next = store
+        .next_thread_for_output_cleanup(Instant::now())
+        .unwrap();
     assert_eq!(next, Some(old.thread), "without waiting for the hour");
     expire_all(&mut store);
     assert_eq!(kept(&store), (0, 1));
     let pasted = store.blob(blobs(&said)[0], old.thread).unwrap();
     assert_eq!(pasted.unwrap().1, words.as_bytes());
     assert_eq!(expire_all(&mut store), 0, "that's all");
-    store.finish_expiring_thread(old.thread);
+    store.remove_from_cleanup_queue(old.thread);
     let later = Instant::now() + SCAN_INTERVAL * 2;
-    assert_eq!(store.next_expirable_thread(later).unwrap(), None);
+    assert_eq!(store.next_thread_for_output_cleanup(later).unwrap(), None);
 
     let takes = crate::store::output::expiry::output_sizes_in(&old.folder).unwrap();
     assert!(takes[&old.thread] > 0, "what stays takes space too");
@@ -270,9 +272,9 @@ fn an_attachment_that_is_kept_apart_after_its_thread_expired_goes_without_waitin
     store.append(old.thread, ARCHIVED, archive()).unwrap();
     expires(&mut store, old.thread);
     let now = Instant::now();
-    while let Some(thread) = store.next_expirable_thread(now).unwrap() {
+    while let Some(thread) = store.next_thread_for_output_cleanup(now).unwrap() {
         while store.expire_output_batch(thread).unwrap() {}
-        store.finish_expiring_thread(thread);
+        store.remove_from_cleanup_queue(thread);
     }
     assert_eq!(count(&store.db, "blobs"), 1, "it wasn't heard yet");
     store
@@ -280,7 +282,10 @@ fn an_attachment_that_is_kept_apart_after_its_thread_expired_goes_without_waitin
         .execute("UPDATE inbox SET body = NULL", [])
         .unwrap();
     moves_all(&mut store);
-    assert_eq!(store.next_expirable_thread(now).unwrap(), Some(old.thread));
+    assert_eq!(
+        store.next_thread_for_output_cleanup(now).unwrap(),
+        Some(old.thread)
+    );
     expire_all(&mut store);
     assert_eq!((count(&store.db, "blobs"), kept(&store)), (0, (0, 0)));
 }

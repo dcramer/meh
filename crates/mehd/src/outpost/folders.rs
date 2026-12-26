@@ -98,7 +98,7 @@ impl Outpost {
     pub fn knows_whats_newest(&self) {
         let all = self
             .worker()
-            .look_up(|reads| reads.recent_shown_by_thread());
+            .look_up(|reads| reads.recent_pages_and_drawings_by_thread());
         let Some(all) = log_error("couldn't read what threads showed last", all) else {
             return;
         };
@@ -106,7 +106,9 @@ impl Outpost {
     }
 
     pub fn knows_whats_newest_in(&self, thread: ThreadId) {
-        let its = self.worker().look_up(|reads| reads.recent_shown(thread));
+        let its = self
+            .worker()
+            .look_up(|reads| reads.recent_pages_and_drawings(thread));
         let Some(newest) = log_error("couldn't read what a thread showed last", its) else {
             return;
         };

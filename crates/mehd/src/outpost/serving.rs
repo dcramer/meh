@@ -179,7 +179,11 @@ impl Outpost {
         lent: Lent,
     ) -> Result<ConnectorUse, String> {
         let setup = self.set_up_by_itself(id, &lent)?;
-        let used = self.0.mcp_proxy.check_server(self, &setup).await;
+        let used = self
+            .0
+            .mcp_proxy
+            .refresh_connector_status(self, &setup)
+            .await;
         self.tell_connectors();
         used
     }

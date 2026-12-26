@@ -495,7 +495,7 @@ impl McpProxy {
             let fetch = async move {
                 let pages = outpost
                     .mcp_proxy()
-                    .fetch_all_pages(&outpost, thread, &target, method, key);
+                    .fetch_paginated_items(&outpost, thread, &target, method, key);
                 let pages = timeout(LIST_TIMEOUT, pages).await;
                 match pages.unwrap_or_else(|_| Err("it took too long".into())) {
                     Ok(items) => Some((order, items)),
@@ -515,7 +515,7 @@ impl McpProxy {
         results.collect()
     }
 
-    async fn fetch_all_pages(
+    async fn fetch_paginated_items(
         &self,
         outpost: &Outpost,
         thread: ThreadId,
