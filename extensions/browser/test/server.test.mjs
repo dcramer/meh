@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createSite } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -457,9 +457,87 @@ const tests = ({ name, path }) => {
   });
 };
 
+const startsWith = async (it, { name, path }, withGpu) => {
+  const folder = mkdtempSync(join(tmpdir(), "meh-browser-"));
+  const [log, chrome] = [join(folder, "starts"), join(folder, "chrome")];
+  const script = `#!/bin/sh\necho "$$ $*" >> "${log}"\ncase "$*" in *--use-angle*) ${withGpu};; esac\nexec "$REAL_CHROME" "$@"\n`;
+  writeFileSync(chrome, script, { mode: 0o755 });
+  const listening = createServer((socket) => socket.resume());
+  await new Promise((done) => listening.listen(join(folder, "screen"), done));
+  const server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "film.mjs", process.execPath, import.meta.filename, "tools"], {
+    env: { ...process.env, REAL_CHROME: path, NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: chrome }) },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const isOver = new Promise((done) => server.once("exit", done));
+  const end = () => {
+    server.stdin.end();
+    return isOver;
+  };
+  it.after(async () => {
+    await end();
+    listening.close();
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
+  });
+  const answers = createInterface({ input: server.stdout });
+  const call = async (name) => {
+    const answered = new Promise((done) => answers.once("line", done));
+    server.stdin.write(`${JSON.stringify({ id: 1, method: "tools/call", params: { name, arguments: {} } })}\n`);
+    return JSON.parse(await answered).result.content[0].text;
+  };
+  const starts = () => {
+    if (!existsSync(log)) return [];
+    const lines = readFileSync(log, "utf8").split("\n").slice(0, -1);
+    return lines.map((line) => ({ pid: Number.parseInt(line, 10), usesGpu: line.includes("--use-angle") }));
+  };
+  const running = () => Number(readlinkSync(join(folder, "profile", "SingletonLock")).split("-").at(-1));
+  return { call, end, starts, running };
+};
+
+const BROKEN_GPUS = {
+  "makes Chrome quit": "exit 134",
+  "can't draw": 'exec "$REAL_CHROME" "$@" --disable-gpu',
+  "can't draw, with Chrome behind a script": '"$REAL_CHROME" "$@" --disable-gpu; exit',
+};
+
+const seesCard = () => {
+  const devices = "/sys/bus/pci/devices";
+  return existsSync(devices) && readdirSync(devices).some((id) => readFileSync(join(devices, id, "class"), "utf8").startsWith("0x03"));
+};
+
+const testsGpu = (browser) => {
+  for (const [how, withGpu] of Object.entries(BROKEN_GPUS))
+    test(`with a graphics card that ${how}, the browser runs without it`, async (it) => {
+      const { call, starts, running } = await startsWith(it, browser, withGpu);
+      assert.match(await call("list"), /about:blank/);
+      assert.deepEqual(starts().map(({ usesGpu }) => usesGpu), [true, false]);
+      assert.equal(running(), starts()[1].pid);
+    });
+
+  test("it keeps a graphics card that works, until Chrome crashes", { skip: !seesCard() && "needs a graphics card" }, async (it) => {
+    const draws = 'exec "$REAL_CHROME" "$@" --use-angle=swiftshader --enable-unsafe-swiftshader';
+    const { call, starts, running } = await startsWith(it, browser, draws);
+    await call("list");
+    assert.deepEqual(starts().map(({ usesGpu }) => usesGpu), [true]);
+    process.kill(running(), "SIGKILL");
+    await comes(async () => (await call("endpoint")) && starts().length, { is: (count) => count > 1 });
+    assert.deepEqual(starts().map(({ usesGpu }) => usesGpu), [true, false]);
+  });
+
+  test("ending it while Chrome starts leaves no Chrome", async (it) => {
+    const { call, end, starts } = await startsWith(it, browser, "exec sleep 60");
+    call("list");
+    await comes(starts, { is: (all) => all.length === 1 });
+    await end();
+    assert.equal(starts().length, 1);
+    assert.throws(() => process.kill(starts()[0].pid, 0), { code: "ESRCH" });
+  });
+};
+
 if (process.argv[2] === "tools") pretendTools(process.argv[process.argv.indexOf("--cdp-endpoint") + 1]);
 else {
   const browser = installed();
-  if (browser.path && spawnSync(browser.path, ["--version"]).status === 0) tests(browser);
-  else test("all of it", { skip: "needs a browser that starts" });
+  if (browser.path && spawnSync(browser.path, ["--version"]).status === 0) {
+    tests(browser);
+    if (process.platform === "linux") testsGpu(browser);
+  } else test("all of it", { skip: "needs a browser that starts" });
 }

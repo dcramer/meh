@@ -7,6 +7,9 @@ import { canFilm, film } from "./film.mjs";
 
 const IDLE_MS = 10 * 60 * 1000;
 const STARTS_WITHIN_MS = 20_000;
+const GPU_ANSWERS_WITHIN_MS = 5_000;
+const GPU_FLAGS = ["--enable-features=Vulkan", "--use-angle=gl-egl"];
+const CLOSES_WITHIN_MS = 2_000;
 const COPIES_WITHIN_MS = 300;
 const POINTS_WITHIN_MS = 1500;
 const MOVES_EVERY_MS = 30;
@@ -641,8 +644,44 @@ const goesOn = (link, page) => {
   page.unanswered = undefined;
 };
 
-const start = async () => {
-  if (!CHROME) throw new Error("This device has no Chrome any more.");
+let usesGpu = process.platform === "linux";
+let launching;
+let isEnding = false;
+
+const kill = (its) =>
+  new Promise((done) => {
+    if (!its.pid || its.exitCode !== null || its.signalCode !== null) return done();
+    its.once("exit", done);
+    its.kill("SIGKILL");
+  });
+
+const within = (ms, asked) => {
+  let late;
+  const limit = new Promise((done) => (late = setTimeout(done, ms)));
+  return Promise.race([asked.catch(() => {}), limit]).finally(() => clearTimeout(late));
+};
+
+const hasGpu = async (link) => {
+  const info = await within(GPU_ANSWERS_WITHIN_MS, link.ask("SystemInfo.getInfo"));
+  return info?.gpu?.featureStatus?.webgl?.startsWith("enabled") ?? false;
+};
+
+const launchWithGpu = async () => {
+  const launched = await launch(GPU_FLAGS).catch(() => undefined);
+  if (launched && (await hasGpu(launched.link))) return launched;
+  usesGpu = false;
+  if (!launched) return;
+  const { its, link } = launched;
+  const isGone = new Promise((done) => its.once("exit", done));
+  if (its.exitCode === null && its.signalCode === null) {
+    quietly(link.ask("Browser.close"));
+    await within(CLOSES_WITHIN_MS, isGone);
+  }
+  await kill(its);
+};
+
+const launch = async (flags) => {
+  if (isEnding) throw new Error("The browser is closing.");
   const profile = join(data, "profile");
   mkdirSync(profile, { recursive: true });
   const its = spawn(
@@ -656,10 +695,12 @@ const start = async () => {
       "--no-default-browser-check",
       "--password-store=basic",
       "--use-mock-keychain",
+      ...flags,
       BLANK,
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
+  launching = its;
   let said = "";
   its.stderr.on("data", (more) => (said = `${said}${more}`.slice(-2000)));
   let isOver = false;
@@ -667,8 +708,9 @@ const start = async () => {
     said = error.message;
     isOver = true;
   });
-  its.once("exit", () => {
+  its.once("exit", (_, signal) => {
     isOver = true;
+    if (signal && signal !== "SIGTERM") usesGpu = false;
     if (chrome?.its !== its) return;
     chrome = undefined;
     pages.clear();
@@ -677,24 +719,31 @@ const start = async () => {
     tell();
   });
   const by = Date.now() + STARTS_WITHIN_MS;
-  while (!isOver && Date.now() < by) {
-    const known = await fetch(`${at}/json/version`).catch(() => undefined);
-    if (!known?.ok) {
+  try {
+    while (!isOver && Date.now() < by) {
+      const signal = AbortSignal.timeout(by - Date.now() + 1);
+      const known = await fetch(`${at}/json/version`, { signal }).catch(() => undefined);
+      if (known?.ok) return { its, link: await devtools((await known.json()).webSocketDebuggerUrl) };
       await new Promise((done) => setTimeout(done, 50));
-      continue;
     }
-    const link = await devtools((await known.json()).webSocketDebuggerUrl);
-    link.hears = hears(link);
-    await link.ask("Target.setDiscoverTargets", { discover: true });
-    canFilm(link).then((films) => {
-      if (chrome?.its !== its) return;
-      chrome.films = films;
-      tell();
-    });
-    return { its, link };
+  } catch (error) {
+    said ||= error.message;
   }
-  its.kill("SIGKILL");
+  await kill(its);
   throw new Error(`The browser didn't start. ${said.trim()}`);
+};
+
+const start = async () => {
+  if (!CHROME) throw new Error("This device has no Chrome any more.");
+  const { its, link } = (usesGpu && (await launchWithGpu())) || (await launch([]));
+  link.hears = hears(link);
+  await link.ask("Target.setDiscoverTargets", { discover: true });
+  canFilm(link).then((films) => {
+    if (chrome?.its !== its) return;
+    chrome.films = films;
+    tell();
+  });
+  return { its, link };
 };
 
 let starting;
@@ -893,8 +942,10 @@ eachLine(tools.stdout, async (line) => {
 });
 
 const end = async () => {
+  isEnding = true;
   tools.kill();
   await closeChrome();
+  if (launching) await kill(launching);
   process.exit();
 };
 tools.once("error", (error) => {
