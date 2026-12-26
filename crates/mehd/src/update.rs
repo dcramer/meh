@@ -4,9 +4,9 @@ pub mod rollback;
 pub use binary_check::Broken;
 
 use crate::{
-    arriving::{self, Arriving, SentFile},
     disk_reserve::describe_write_error,
     home::Home,
+    incoming_file::{self, IncomingBuild, ReceivedFile},
     operation_lock::OperationLock,
     ports,
 };
@@ -100,7 +100,7 @@ impl Offer {
 struct Wanted {
     version: Version,
     is_for: Channel,
-    sent: Arc<SentFile>,
+    sent: Arc<ReceivedFile>,
 }
 
 impl Wanted {
@@ -129,7 +129,7 @@ pub struct Updater {
     feed: Feed,
     keys: Option<Keys>,
     running: watch::Sender<Option<Running>>,
-    arriving: Arc<Mutex<Option<Arriving>>>,
+    arriving: Arc<Mutex<Option<IncomingBuild>>>,
 }
 
 impl Default for Updater {
@@ -165,7 +165,7 @@ impl Updater {
         }
         let nightly = updates.nightlies.as_ref().and_then(Notices::kept);
         updates.nightly.send_replace(nightly);
-        arriving::clear(&home.0.join("updates"));
+        incoming_file::clear_temp_files(&home.0.join("updates"));
         updates
     }
 
@@ -284,7 +284,7 @@ impl Updater {
         let say = |error: Unfit| error.to_string();
         build.fits(&running, BuildNumber::own()).map_err(say)?;
         self.allows(&build).map_err(say)?;
-        let arriving = Arriving::start(&home.0.join("updates"), build);
+        let arriving = IncomingBuild::start(&home.0.join("updates"), build);
         *self.arriving.lock().unwrap() =
             Some(arriving.map_err(|error| describe_write_error(&error))?);
         Ok(())
@@ -328,11 +328,11 @@ impl Updater {
         let whole = {
             let mut held = self.arriving.lock().unwrap();
             let mut arriving = held.take().ok_or("nothing is being sent. Send it again")?;
-            if !arriving.is_next(at, bytes) {
+            if !arriving.is_next_chunk(at, bytes) {
                 *held = Some(arriving);
                 return Err("something else is being sent there too. Send it again".to_owned());
             }
-            if !arriving.take(at, bytes)? {
+            if !arriving.write_chunk(at, bytes)? {
                 *held = Some(arriving);
                 return Ok(false);
             }

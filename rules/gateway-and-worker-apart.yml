@@ -88,8 +88,8 @@ message: >-
   Both the gateway and a worker use this module, so it uses neither of them, nor what is built on them. Take what it needs as
   an argument, or put it in a module beside this one.
 files:
-  - 'crates/mehd/src/{agent_releases,arriving,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,home,http_response,internet,keyed_lock,let_in,lifted,machine,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,pc,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}.rs'
-  - 'crates/mehd/src/{agent_releases,arriving,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,home,http_response,internet,keyed_lock,let_in,lifted,machine,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,pc,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}/**'
+  - 'crates/mehd/src/{agent_releases,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,home,http_response,incoming_file,internet,keyed_lock,let_in,lifted,machine,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,pc,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}.rs'
+  - 'crates/mehd/src/{agent_releases,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,home,http_response,incoming_file,internet,keyed_lock,let_in,lifted,machine,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,pc,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 utils:
   is-above:

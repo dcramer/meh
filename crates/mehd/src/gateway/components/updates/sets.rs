@@ -4,7 +4,6 @@ use super::{
     put_handed, show,
 };
 use crate::{
-    arriving::{self, Arriving, SentFile},
     blocking_mutex::block_in_place,
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -14,6 +13,7 @@ use crate::{
         },
         shared::access::Caller,
     },
+    incoming_file::{self, IncomingBuild, ReceivedFile},
 };
 use meh_link::{
     answer::{Failure, FailureKind},
@@ -39,7 +39,7 @@ const STALLED: Duration = Duration::from_secs(60);
 const RUNNING: &str = "running";
 const COMING: &str = "coming";
 
-type Place = Arc<Mutex<Option<Arriving>>>;
+type Place = Arc<Mutex<Option<IncomingBuild>>>;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct KeptSet {
@@ -160,7 +160,7 @@ pub fn percent(at: u64, size: u64) -> Percent {
 
 impl Sets {
     pub fn load(tx: &Tx, folder: PathBuf) -> Result<Self> {
-        arriving::clear(&folder);
+        incoming_file::clear_temp_files(&folder);
         let mut all: BTreeMap<String, KeptSet> = kept(tx, KeptKind::Build)?;
         let mut held = |which: &str| {
             let mut held = Held::read(all.remove(which)?)?;
@@ -485,13 +485,14 @@ pub async fn take_part(
         return Err(say("that's more than fits in a part"));
     }
     let (at, whole) = block_in_place(|| {
-        let its = arriving.take().filter(|it| it.is_for(&build));
+        let its = arriving.take().filter(|it| it.matches_build(&build));
         let mut its = match its {
             Some(its) => its,
-            None => Arriving::start(&folder, build.clone())?,
+            None => IncomingBuild::start(&folder, build.clone())?,
         };
-        let is_whole = its.is_next(part.at, bytes) && its.take(part.at, bytes).map_err(say)?;
-        let at = its.at();
+        let is_whole =
+            its.is_next_chunk(part.at, bytes) && its.write_chunk(part.at, bytes).map_err(say)?;
+        let at = its.offset();
         if !is_whole {
             *arriving = Some(its);
             return Ok((at, None));
@@ -524,7 +525,7 @@ pub async fn take_part(
     Ok(BuildTaken { at })
 }
 
-async fn check_binary_here(gateway: &Gateway, build: &Build, file: &SentFile) -> Result<()> {
+async fn check_binary_here(gateway: &Gateway, build: &Build, file: &ReceivedFile) -> Result<()> {
     let itself = gateway.with(|core| core.view().mine::<State>().itself.clone());
     let Err(error) = itself.check_binary_here(build, file.path()).await else {
         return Ok(());
@@ -545,7 +546,7 @@ async fn check_binary_here(gateway: &Gateway, build: &Build, file: &SentFile) ->
     Err(say(error))
 }
 
-pub async fn was_fetched(gateway: &Gateway, build: &Build, file: &SentFile) -> Result<()> {
+pub async fn was_fetched(gateway: &Gateway, build: &Build, file: &ReceivedFile) -> Result<()> {
     check_binary_here(gateway, build, file).await?;
     let version = build.version.clone();
     gateway.with(|core| {

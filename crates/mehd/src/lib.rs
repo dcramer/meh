@@ -1,6 +1,5 @@
 pub mod adapter;
 pub mod agent_releases;
-mod arriving;
 mod blocking_mutex;
 pub mod cli;
 pub mod commands;
@@ -24,6 +23,7 @@ pub mod habitat;
 pub mod harness;
 pub mod home;
 mod http_response;
+mod incoming_file;
 pub mod install;
 pub mod internet;
 mod keyed_lock;

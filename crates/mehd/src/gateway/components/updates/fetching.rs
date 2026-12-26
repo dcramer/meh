@@ -5,13 +5,13 @@ use super::{
     show,
 };
 use crate::{
-    arriving::Arriving,
     blocking_mutex::block_in_place,
     disk_reserve::describe_write_error,
     gateway::{
         Gateway, View,
         base::work::{Did, Every, Job, Next},
     },
+    incoming_file::IncomingBuild,
     update::Updater,
 };
 use meh_link::{
@@ -121,8 +121,8 @@ async fn fetch_one(
         return Ok(());
     };
     let fetching = Fetching(gateway, &build);
-    let arriving = block_in_place(|| Arriving::start(&folder, build.clone()));
-    let mut arriving = arriving.map_err(|error| describe_write_error(&error))?;
+    let incoming = block_in_place(|| IncomingBuild::start(&folder, build.clone()));
+    let mut incoming = incoming.map_err(|error| describe_write_error(&error))?;
     let mut coming = itself.open(&build).await.map_err(why_not)?;
     let mut said: Option<(u8, Instant)> = None;
     let mut is_whole = false;
@@ -133,8 +133,8 @@ async fn fetch_one(
         if bytes.is_empty() {
             continue;
         }
-        is_whole = block_in_place(|| arriving.take(arriving.at(), &bytes))?;
-        let done = percent(arriving.at(), build.size);
+        is_whole = block_in_place(|| incoming.write_chunk(incoming.offset(), &bytes))?;
+        let done = percent(incoming.offset(), build.size);
         if said.is_none_or(|(said, at)| said != done || at.elapsed() >= SAYS_EVERY) {
             gateway.with(|core| {
                 let mut view = core.view();
@@ -148,7 +148,7 @@ async fn fetch_one(
     if !is_whole {
         return Err("the download broke off".into());
     }
-    let (build, file) = block_in_place(|| arriving.finish())?;
+    let (build, file) = block_in_place(|| incoming.finish())?;
     was_fetched(gateway, &build, &file)
         .await
         .map_err(Failure::from)

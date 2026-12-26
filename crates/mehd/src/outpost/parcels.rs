@@ -3,11 +3,11 @@ use super::{
     elsewhere::{BACK_WITHIN, LOOKS_EVERY},
 };
 use crate::{
-    arriving::Incoming,
     disk_reserve::{check_room, describe_write_error},
     files::{CanSee, Names, link},
     gateway_client::DownloadError,
     habitat::{NotTaken, Taken, Wants, read_up_to},
+    incoming_file::IncomingFile,
     words::say,
 };
 use axum::body::Body;
@@ -125,13 +125,13 @@ fn fits(files: &[Found], most: u64) -> Result<(), String> {
     }
 }
 
-async fn takes(incoming: &mut Incoming, body: Body) -> Result<Option<String>, String> {
+async fn takes(incoming: &mut IncomingFile, body: Body) -> Result<Option<String>, String> {
     let mut body = body.into_data_stream();
     while let Some(more) = poll_fn(|cx| Pin::new(&mut body).poll_next(cx)).await {
         let Ok(more) = more else { break };
-        incoming.take(incoming.at(), &more)?;
+        incoming.write_chunk(incoming.offset(), &more)?;
     }
-    Ok((!incoming.is_whole()).then(|| "it stopped partway".to_owned()))
+    Ok((!incoming.is_complete()).then(|| "it stopped partway".to_owned()))
 }
 
 impl Outpost {
@@ -300,12 +300,12 @@ impl Outpost {
         file: &Enclosed,
         to: &Path,
     ) -> Result<(), String> {
-        let incoming = Incoming::start(to, file.size, &file.sum);
+        let incoming = IncomingFile::start(to, file.size, &file.sum);
         let mut incoming = incoming.map_err(|error| describe_write_error(&error))?;
         let gateway_client = self.gateway_client().ok_or(NO_GATEWAY)?;
         let mut gives_up = Instant::now() + BACK_WITHIN;
-        while !incoming.is_whole() {
-            let had = incoming.at();
+        while !incoming.is_complete() {
+            let had = incoming.offset();
             let asked = GetEnclosed {
                 thread: parcel.from,
                 parcel: parcel.id,
@@ -322,7 +322,7 @@ impl Outpost {
                 Err(DownloadError { message, .. }) => Some(message),
             };
             let Some(why) = broke_off else { continue };
-            if incoming.at() > had {
+            if incoming.offset() > had {
                 gives_up = Instant::now() + BACK_WITHIN;
             } else if Instant::now() >= gives_up {
                 return Err(why);
