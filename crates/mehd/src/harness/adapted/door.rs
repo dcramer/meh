@@ -1,11 +1,11 @@
 use crate::{
+    credential_proxy::{CredentialProxy, ProxyRequest, is_uncompressed, track_request_body},
     harness::model_service::paths_of,
     http_response::text_response,
     http_stream::ActivityTracker,
     internet::Internet,
     ports::Block,
     runner::ProviderSpec,
-    swapping::{Asks, RealOne, is_plain, passed_on_if_any},
 };
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use axum::{
@@ -175,8 +175,9 @@ impl Inside {
         let its_own = its_own.filter_map(|(name, is)| Some((name.parse().ok()?, is.clone())));
         let signs_in = (AUTHORIZATION, format!("Bearer {key}"));
         let sender = self.internet.sender();
-        let real = sender
-            .and_then(|sender| RealOne::new(sender, &at, its_own.chain([signs_in]), [key.clone()]));
+        let real = sender.and_then(|sender| {
+            CredentialProxy::new(sender, &at, its_own.chain([signs_in]), [key.clone()])
+        });
         let Some(real) = real else {
             return failed("meh can't reach models from here");
         };
@@ -184,14 +185,14 @@ impl Inside {
             .iter()
             .for_each(|name| drop(parts.headers.remove(name)));
         let moved = ActivityTracker::new();
-        let asks = Asks {
+        let asks = ProxyRequest {
             method: parts.method,
             headers: &parts.headers,
-            body: passed_on_if_any(Body::new(body), &moved),
-            to_switch_to: None,
+            body: track_request_body(Body::new(body), &moved),
+            upgrade_protocol: None,
         };
         let answer = tokio::select! {
-            answer = real.sends(asks) => answer,
+            answer = real.forward(asks) => answer,
             () = moved.wait_idle(QUIET_FOR) => return failed(TOO_QUIET),
         };
         match answer {
@@ -199,7 +200,7 @@ impl Inside {
             Ok(answer) if answer.status().is_redirection() => {
                 failed("meh doesn't follow where that leads")
             }
-            Ok(answer) if !is_plain(answer.headers()) => {
+            Ok(answer) if !is_uncompressed(answer.headers()) => {
                 failed("the answer came in a form meh can't check")
             }
             Ok(answer) => {
@@ -208,7 +209,7 @@ impl Inside {
                     goes_quiet.wait_idle(QUIET_FOR).await;
                     TOO_QUIET.to_owned()
                 };
-                real.back(answer, ends, moved)
+                real.stream_response(answer, ends, moved)
             }
         }
     }

@@ -3,6 +3,7 @@ mod tests;
 
 use super::serving::{runs_there, until_its_listed};
 use crate::{
+    credential_proxy::{CredentialProxy, ProxyRequest, is_uncompressed, track_request_body},
     gateway::{
         Gateway, View,
         shared::{
@@ -14,7 +15,6 @@ use crate::{
     http_stream::ActivityTracker,
     mcp::Token,
     service_request::ServiceRequest,
-    swapping::{Asks, RealOne, is_plain, passed_on_if_any},
 };
 use axum::{
     http::{HeaderValue, StatusCode, header::AUTHORIZATION},
@@ -113,7 +113,7 @@ pub async fn carry(
         Err(why) => return no(&why),
     };
     let signs_in = [(AUTHORIZATION, token.header())];
-    let real = RealOne::new(&http, &at, signs_in, token.as_its_sent());
+    let real = CredentialProxy::new(&http, &at, signs_in, token.as_its_sent());
     let Some(real) = real else {
         return no("meh can't send that sign-in");
     };
@@ -124,16 +124,16 @@ pub async fn carry(
     };
     let ends = once_it_may_not(gateway.clone(), worker, until_out, moved.clone(), still_may);
     let mut ends = Box::pin(ends);
-    let asks = Asks {
+    let asks = ProxyRequest {
         method,
         headers: &headers,
-        body: passed_on_if_any(body, &moved),
-        to_switch_to: None,
+        body: track_request_body(body, &moved),
+        upgrade_protocol: None,
     };
     let answer = tokio::select! {
         biased;
         why = &mut ends => return no(&why),
-        answer = real.sends(asks) => answer,
+        answer = real.forward(asks) => answer,
     };
     if let Ok(answer) = &answer {
         sign_ins::answered(&gateway, whose, &token.value, answer.status());
@@ -145,7 +145,7 @@ pub async fn carry(
                 "{host} doesn't accept your sign-in. Run it again, or sign in to it again in meh"
             ))
         }
-        Ok(answer) if !is_plain(answer.headers()) => {
+        Ok(answer) if !is_uncompressed(answer.headers()) => {
             let host = at.host_str().unwrap_or_default();
             text_response(
                 StatusCode::BAD_GATEWAY,
@@ -153,7 +153,7 @@ pub async fn carry(
             )
         }
         Ok(answer) => {
-            let mut its = real.back(answer, ends, moved);
+            let mut its = real.stream_response(answer, ends, moved);
             let ours = HeaderValue::from_static("1");
             its.headers_mut().insert(FROM_THE_SERVICE, ours);
             its

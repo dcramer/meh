@@ -1,10 +1,10 @@
 use super::{After, Inside, Next, QUIET_FOR, Why};
 use crate::{
+    credential_proxy::{CredentialProxy, ProxyRequest, is_uncompressed, track_request_body},
     harness::model_service::ModelService,
     http_response::text_response,
     http_stream::ActivityTracker,
     proxied::{ENCRYPTED, is_key},
-    swapping::{Asks, RealOne, is_plain, passed_on_if_any},
 };
 use axum::{
     body::Body,
@@ -58,7 +58,7 @@ impl Inside {
         let (Ok(at), Some(sender)) = (at, self.internet.sender()) else {
             return cant();
         };
-        let real = RealOne::new(sender, &at, service.sent_with(&key), [key.clone()]);
+        let real = CredentialProxy::new(sender, &at, service.sent_with(&key), [key.clone()]);
         let Some(real) = real else {
             return cant();
         };
@@ -67,14 +67,14 @@ impl Inside {
         let (mut parts, body) = request.into_parts();
         parts.headers.remove(service.shown_in.header());
         let moved = ActivityTracker::new();
-        let asks = Asks {
+        let asks = ProxyRequest {
             method: parts.method,
             headers: &parts.headers,
-            body: passed_on_if_any(Body::new(body), &moved),
-            to_switch_to: upgrades.is_some().then_some(WEBSOCKET),
+            body: track_request_body(Body::new(body), &moved),
+            upgrade_protocol: upgrades.is_some().then_some(WEBSOCKET),
         };
         let answer = tokio::select! {
-            answer = real.sends(asks) => answer,
+            answer = real.forward(asks) => answer,
             () = moved.wait_idle(QUIET_FOR) => return failed(TOO_QUIET),
         };
         let answer = match answer {
@@ -86,7 +86,7 @@ impl Inside {
             return failed("meh doesn't follow where that leads");
         }
         if status == StatusCode::SWITCHING_PROTOCOLS {
-            let mut headers = real.back_headers(&answer);
+            let mut headers = real.sanitize_response_headers(&answer);
             let (Some(upgrades), Ok(there)) = (upgrades, answer.upgrade().await) else {
                 return failed("that switched to something nobody asked for");
             };
@@ -95,7 +95,7 @@ impl Inside {
             *next.lock().unwrap() = Some((upgrades, After::Joins(Box::new(there))));
             return (status, headers).into_response();
         }
-        if !is_plain(answer.headers()) {
+        if !is_uncompressed(answer.headers()) {
             return failed("the answer came in a form meh can't check");
         }
         let goes_quiet = moved.clone();
@@ -103,6 +103,6 @@ impl Inside {
             goes_quiet.wait_idle(QUIET_FOR).await;
             TOO_QUIET.to_owned()
         };
-        real.back(answer, ends, moved)
+        real.stream_response(answer, ends, moved)
     }
 }
