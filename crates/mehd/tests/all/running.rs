@@ -47,8 +47,8 @@ async fn the_log_is_swapped_when_its_full_and_nothing_is_missed() {
     };
     let fill = |last: &str| {
         let line = format!("{}\n", "x".repeat(1023));
-        open().write_all(line.repeat(10 * 1024).as_bytes()).unwrap();
-        writeln!(open(), "{last}").unwrap();
+        let full = format!("{}{last}\n", line.repeat(10 * 1024));
+        assert_eq!(open().write(full.as_bytes()).unwrap(), full.len());
     };
     let is_small = || std::fs::metadata(&log).unwrap().len() < 100_000;
 
