@@ -362,7 +362,7 @@ impl Screen {
 
     fn belongs_at(&self) -> Option<meh_screens::view::View> {
         let agent = self.hand.at();
-        self.sight.belongs_at(self.its.looks, self.mode, agent)
+        self.sight.belongs_at(&self.its, self.mode, agent)
     }
 
     fn does(&mut self, input: Input, window: &mut Window, cx: &mut Context<Self>) {

@@ -92,14 +92,15 @@ impl Sight {
         self.glide.is_some()
     }
 
-    pub fn belongs_at(&self, looks: bool, mode: Mode, agent: Option<Side>) -> Option<View> {
+    pub fn belongs_at(&self, its: &OnScreen, mode: Mode, agent: Option<Side>) -> Option<View> {
         let (fits, aim) = (self.fits()?, self.aim());
         let middle = (fits.its.0 / 2., fits.its.1 / 2.);
         Some(match (self.keeps, aim, agent) {
             (Keeps::All, ..) => fits.whole(),
             (Keeps::Still, Some(view), _) => fits.held(view),
             (Keeps::Agent, Some(view), _) if mode == Mode::Interact => fits.held(view),
-            _ if looks => fits.on(middle, fits.near()),
+            _ if its.touch => fits.whole(),
+            _ if its.looks => fits.on(middle, fits.near()),
             (Keeps::Agent, Some(view), Some(at)) => fits.follows(view, at),
             (_, _, at) => fits.agent(at),
         })
@@ -260,6 +261,35 @@ mod tests {
         assert_eq!(sight.finds((320., 10.)), None);
         assert_eq!(sight.finds((-80., 450.)), None);
         assert_eq!(sight.nearest((320., 890.)), Some((640., 799.)));
+    }
+
+    #[test]
+    fn a_phone_is_shown_whole_however_little_room_there_is() {
+        let phone = OnScreen {
+            touch: true,
+            ..OnScreen::default()
+        };
+        for its in [(411., 923.), (923., 411.), (800., 1280.)] {
+            let mut sight = Sight {
+                room: (433., 420.),
+                its,
+                ..Sight::default()
+            };
+            let whole = sight.fits().unwrap().whole();
+            for mode in [Mode::Observe, Mode::Interact] {
+                assert_eq!(sight.belongs_at(&phone, mode, None), Some(whole));
+            }
+            sight.jumps(whole);
+            let agent = Some((200., 380.));
+            let follows = sight.belongs_at(&phone, Mode::Observe, agent);
+            assert_eq!(follows, Some(whole));
+            assert!(sight.zooms(2., None, Duration::ZERO));
+            assert_eq!(
+                sight.belongs_at(&phone, Mode::Observe, agent),
+                sight.view(),
+                "it stays as you zoomed it"
+            );
+        }
     }
 
     #[test]

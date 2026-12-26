@@ -241,6 +241,7 @@ impl Glass {
         let mut open = self.open.iter();
         let its = open.find(|it| (&it.by, &it.id) == (by, id)).cloned();
         self.is_closed = its.is_none();
+        let is_first = self.its.id.is_empty();
         self.its = its.unwrap_or_else(|| std::mem::take(&mut self.its));
         if self.is_closed {
             (self.touch, self.pressed) = (Touch::None, None);
@@ -249,6 +250,9 @@ impl Glass {
         if !stays && !self.modes().contains(&self.mode) {
             self.closes();
             self.mode = Mode::Observe;
+        }
+        if is_first {
+            self.settles(Duration::ZERO);
         }
     }
 
@@ -334,7 +338,7 @@ impl Glass {
             });
         }
         let agent = self.hand.at();
-        let to = self.sight.belongs_at(self.its.looks, self.mode, agent)?;
+        let to = self.sight.belongs_at(&self.its, self.mode, agent)?;
         let typed_at = self.typed_at.filter(|_| self.mode == Mode::Interact);
         let is_hidden = |at: &Side| to.shows(*at).1 > fits.room.1 - EDGE;
         Some(match typed_at.filter(is_hidden) {
@@ -836,6 +840,31 @@ mod tests {
         assert!(!glass.drawn(now).follows);
         does(&mut glass, json!({"do": "follows"}), now);
         assert_ne!(glass.sight.view(), Some(dragged));
+    }
+
+    #[test]
+    fn a_phone_is_shown_whole_also_when_its_picture_comes_first() {
+        let now = Instant::now();
+        let mut glass = Glass::default();
+        let (thread, by, id) = which();
+        for asked in [
+            json!({"do": "opens", "thread": thread, "by": by, "id": id}),
+            json!({"do": "takes_room", "width": 433, "height": 420}),
+            json!({"do": "shows", "width": 411, "height": 923}),
+        ] {
+            does(&mut glass, asked, now);
+        }
+        let phone = OnScreen {
+            by,
+            id,
+            touch: true,
+            ..OnScreen::default()
+        };
+        glass.has_open(thread, &[phone]);
+        assert_eq!(
+            glass.sight.view(),
+            Some(glass.sight.fits().unwrap().whole())
+        );
     }
 
     #[test]

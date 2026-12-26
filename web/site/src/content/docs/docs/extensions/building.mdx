@@ -718,7 +718,7 @@ Each in `open` can also have:
 | `points` | `true` if your program can say what's at a spot. Then people can turn on Annotate and click it to write a note about it, which arrives as `point` and touches nothing |
 | `hovers` | `true` if it can also say that quickly, so people who annotate see what's under the mouse before they click |
 | `agent` | Where the agent is: `x`, `y` and `clicks`, how often it clicked so far. The view follows it there, and shows its pointer |
-| `touch` | `true` for a touchscreen, so the agent gets a finger and not a pointer |
+| `touch` | `true` for a touchscreen, so the agent gets a finger and not a pointer. The view then shows all of it, and doesn't follow the agent |
 | `follow`, `whole` | For one that `looks`: the `id` of the button that follows the agent, and of the one that shows it all. They then go below the picture, where every screen has them |
 
 What your program gets, where `screen` is the `id` of the one it's about, and `do` is what happened. Ignore any
