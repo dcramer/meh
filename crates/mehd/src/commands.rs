@@ -1,4 +1,4 @@
-pub mod door;
+pub mod proxy;
 pub mod shell;
 pub mod stand_in;
 mod upstream;

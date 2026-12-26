@@ -1,6 +1,8 @@
 use super::plumbing::{Thread, outside};
 use crate::{
-    commands::{Around, AskToRun, METHOD, PAST_THE_DOOR, Run, door::hold, proxies, stand_in},
+    commands::{
+        Around, AskToRun, METHOD, PAST_THE_DOOR, Run, proxies, proxy::connect_keepalive, stand_in,
+    },
     problem::{Problem, Result},
 };
 use meh_link::api::door::is_off_there;
@@ -38,8 +40,8 @@ pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
     let Some(run) = run else {
         return runs_its_own(&name, &args, is_off_there(&name));
     };
-    let held = hold(run.port, &run.key)?;
-    fcntl_setfd(&held, FdFlags::empty()).map_err(std::io::Error::from)?;
+    let keepalive = connect_keepalive(run.port, &run.key)?;
+    fcntl_setfd(&keepalive, FdFlags::empty()).map_err(std::io::Error::from)?;
     Err(started(run, args).exec().into())
 }
 

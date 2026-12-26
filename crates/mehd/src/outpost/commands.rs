@@ -8,7 +8,7 @@ use super::{
 use crate::{
     commands::{
         AskToRun, Run,
-        door::{self, Leads, Opened},
+        proxy::{self, ProxyConfig, StartedProxy},
         shell, stand_in,
     },
     formatting::error_string,
@@ -449,8 +449,8 @@ impl Outpost {
         let files = runs.files();
         let socket = brought.command.takes_a_socket().then(|| runs.socket());
         let outpost = Arc::downgrade(&self.0);
-        let leads = Leads {
-            ask: AskThroughDoor {
+        let config = ProxyConfig {
+            request_target: AskThroughDoor {
                 thread,
                 extension,
                 command: name.clone(),
@@ -460,9 +460,9 @@ impl Outpost {
             },
             hosts,
             gateway_client: Box::new(move || Outpost(outpost.upgrade()?).gateway_client()),
-            around,
+            upstream_proxy: around,
         };
-        let Opened { port, key } = door::open(leads, socket.as_deref(), runs).await?;
+        let StartedProxy { port, key } = proxy::start(config, socket.as_deref(), runs).await?;
         let socket = socket.unwrap_or_default();
         let filled_in = FilledIn {
             door: &format!("http://meh:{key}@127.0.0.1:{port}"),

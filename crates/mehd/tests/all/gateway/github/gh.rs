@@ -6,7 +6,7 @@ use crate::harness::network::{listen, without_the_internet};
 use axum::http::request::Parts;
 use meh_link::shared::Whose;
 use meh_proto::extension::ours_in;
-use mehd::commands::{door::hold, stand_in};
+use mehd::commands::{proxy::connect_keepalive, stand_in};
 use std::{io::Write as _, ops::Deref, os::unix::fs::PermissionsExt, path::Path, process::Stdio};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
@@ -458,8 +458,8 @@ async fn somebodys_own_git_settings_never_take_its_key_past_the_door() {
     let runs = Runs::begins("/usr/bin/true".into()).await;
     let run = runs.asks_to_run().await.unwrap();
     let (port, key) = (run.port, run.key.clone());
-    let held = meh_telemetry::blocking(move || hold(port, &key));
-    let _held = held.await.unwrap().unwrap();
+    let keepalive = meh_telemetry::blocking(move || connect_keepalive(port, &key));
+    let _keepalive = keepalive.await.unwrap().unwrap();
     let files = PathBuf::from(&run.environment["GH_CONFIG_DIR"]);
     let ours = std::fs::read_to_string(files.join("gitconfig")).unwrap();
     let [devices, own] = ["devices", ".gitconfig"].map(|name| runs.folder.join(name));
@@ -547,8 +547,8 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
     ] {
         let run = runs.asks_to_run().await.unwrap();
         let (port, key) = (run.port, run.key.clone());
-        let held = meh_telemetry::blocking(move || hold(port, &key));
-        let held = held.await.unwrap().unwrap();
+        let keepalive = meh_telemetry::blocking(move || connect_keepalive(port, &key));
+        let keepalive = keepalive.await.unwrap().unwrap();
         let socket = PathBuf::from(&run.environment["GH_CONFIG_DIR"]);
         let socket = socket.parent().unwrap().join("door");
         let http = tls::internet().unix_socket(socket).build().unwrap();
@@ -583,7 +583,7 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
         let said = refused.text().await.unwrap();
         assert!(said.contains(why), "{what}: {said}");
         assert_eq!(runs.asked(), [], "{what}: none of it reached GitHub");
-        drop(held);
+        drop(keepalive);
         if what == "gone" {
             return;
         }

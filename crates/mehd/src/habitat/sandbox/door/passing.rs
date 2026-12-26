@@ -1,5 +1,5 @@
 use super::{Inside, QUIET_FOR, Target};
-use crate::{commands::door::HOP_BY_HOP, http_response::text_response};
+use crate::{commands::proxy::HOP_BY_HOP, http_response::text_response};
 use axum::{
     body::Body,
     http::{

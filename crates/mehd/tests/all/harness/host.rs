@@ -4,7 +4,7 @@ use mehd::{
     adapter::{Refusal, Work},
     commands::{
         AskToRun, Run,
-        door::{self, Leads, Opened},
+        proxy::{self, ProxyConfig, StartedProxy},
         shell, stand_in,
     },
     runner::{CallContext, HostCall, SessionSetup},
@@ -132,8 +132,8 @@ impl HostCall for Meh {
         let folder = self.2.lock().unwrap().clone().unwrap();
         Box::pin(async move {
             let program = folder.join(&asked.name);
-            let leads = Leads {
-                ask: AskThroughDoor {
+            let config = ProxyConfig {
+                request_target: AskThroughDoor {
                     thread,
                     extension: "acme".parse().unwrap(),
                     command: asked.name,
@@ -143,9 +143,9 @@ impl HostCall for Meh {
                 },
                 hosts: BTreeSet::new(),
                 gateway_client: Box::new(|| None),
-                around: asked.around,
+                upstream_proxy: asked.around,
             };
-            let Opened { port, key } = door::open(leads, None, ()).await?;
+            let StartedProxy { port, key } = proxy::start(config, None, ()).await?;
             Ok(Some(Run {
                 program: program.to_string_lossy().into_owned(),
                 environment: BTreeMap::from([("ACME_BY".to_owned(), thread.to_string())]),

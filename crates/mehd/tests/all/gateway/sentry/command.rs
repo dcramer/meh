@@ -9,7 +9,7 @@ use crate::asks::Asks;
 use crate::harness::network::without_the_internet;
 use axum::body::Bytes;
 use meh_link::api::settings::Change;
-use mehd::commands::door::hold;
+use mehd::commands::proxy::connect_keepalive;
 use std::{ops::Deref, path::PathBuf, process::Stdio};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -199,7 +199,7 @@ async fn a_stream_goes_through_as_it_comes_and_ends_when_its_turned_off() {
     let runs = Runs::begins("/usr/bin/true".into()).await;
     let run = runs.asks_to_run().await.unwrap();
     let (port, key) = (run.port, run.key.clone());
-    let held = meh_telemetry::blocking(move || hold(port, &key))
+    let keepalive = meh_telemetry::blocking(move || connect_keepalive(port, &key))
         .await
         .unwrap()
         .unwrap();
@@ -237,7 +237,7 @@ async fn a_stream_goes_through_as_it_comes_and_ends_when_its_turned_off() {
     let may_not = async || runs.asks_to_run().await.err();
     let why = meh_testing::until(may_not, Option::is_some).await;
     assert_eq!(why.as_deref(), Some("Sentry was removed from meh"));
-    drop(held);
+    drop(keepalive);
 }
 
 #[test]
