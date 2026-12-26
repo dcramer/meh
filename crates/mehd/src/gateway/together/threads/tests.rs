@@ -777,6 +777,134 @@ async fn a_second_follower_hears_the_cached_live_status_until_an_event_clears_it
 }
 
 #[tokio::test]
+async fn catch_up_does_not_resurrect_obsolete_live_status_or_duplicate_current_one() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    let asked = FollowThread {
+        thread,
+        after: 0,
+        turns: None,
+    };
+    let (_until_out, session) = watch::channel(());
+    let headers = HeaderMap::new();
+    let first = listens(
+        (home.gateway.clone(), home.someone(), asked),
+        session.clone(),
+        &headers,
+        threads::follow_thread,
+    )
+    .await
+    .unwrap();
+    home.near
+        .is_asked(|what| matches!(what, What::Watch(_)))
+        .await;
+    let read = home.near.is_asked(is_reading).await;
+
+    home.near.reports(
+        &home.gateway,
+        Report::Live {
+            thread,
+            live: Live::Thinking {
+                summary: Some("Obsolete thought".into()),
+            },
+        },
+    );
+    let completion = Event {
+        seq: 1,
+        at_ms: 1,
+        kind: EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text("Finished.")],
+        },
+    };
+    home.near.reports(
+        &home.gateway,
+        Report::Event {
+            thread,
+            event: completion.clone(),
+        },
+    );
+    home.near.answers(&home.gateway, read, &json!([completion]));
+    let read = home.near.is_asked(is_reading).await;
+    home.near.answers(&home.gateway, read, &json!([]));
+    home.near.reports(
+        &home.gateway,
+        Report::Live {
+            thread,
+            live: Live::Thinking {
+                summary: Some("Fresh thought".into()),
+            },
+        },
+    );
+
+    let mut body = first.into_body().into_data_stream();
+    let mut seen = String::new();
+    while !seen.contains("Fresh thought") {
+        let bytes = soon(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut body).poll_next(cx)
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    assert!(!seen.contains("Obsolete thought"), "{seen}");
+    assert_eq!(seen.matches("Fresh thought").count(), 1, "{seen}");
+
+    let second = listens(
+        (home.gateway.clone(), home.someone(), asked),
+        session,
+        &headers,
+        threads::follow_thread,
+    )
+    .await
+    .unwrap();
+    let read = home.near.is_asked(is_reading).await;
+    home.near.reports(
+        &home.gateway,
+        Report::Live {
+            thread,
+            live: Live::Thinking {
+                summary: Some("Single delivery".into()),
+            },
+        },
+    );
+    home.near.answers(&home.gateway, read, &json!([]));
+    let mut body = second.into_body().into_data_stream();
+    let mut seen = String::new();
+    while !seen.contains("Single delivery") {
+        let bytes = soon(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut body).poll_next(cx)
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    home.near.reports(
+        &home.gateway,
+        Report::Live {
+            thread,
+            live: Live::Thinking {
+                summary: Some("After catch up".into()),
+            },
+        },
+    );
+    while !seen.contains("After catch up") {
+        let bytes = soon(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut body).poll_next(cx)
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    assert_eq!(seen.matches("Single delivery").count(), 1, "{seen}");
+    assert_eq!(seen.matches("After catch up").count(), 1, "{seen}");
+}
+
+#[tokio::test]
 async fn what_you_read_while_its_device_is_off_stays_read_and_it_hears_so() {
     let mut home = Home::new();
     home.lists_as(Some(5));

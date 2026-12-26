@@ -14,8 +14,6 @@ enum Point {
 pub struct SteerReadPoint {
     generating: bool,
     output: bool,
-    reply_open: bool,
-    text: bool,
     missed_calls: bool,
     calls: HashSet<String>,
     seen: HashSet<String>,
@@ -27,8 +25,6 @@ impl SteerReadPoint {
     pub fn prompt_started(&mut self) {
         self.generating = true;
         self.output = false;
-        self.reply_open = false;
-        self.text = false;
         self.missed_calls = false;
         self.calls.clear();
         self.seen.clear();
@@ -39,7 +35,6 @@ impl SteerReadPoint {
     pub fn prompt_ended(&mut self) {
         self.output = false;
         self.generating = false;
-        self.reply_open = false;
         self.missed_calls = false;
         self.prior_step_calls.extend(self.calls.drain());
         if self.point == Point::Held {
@@ -57,9 +52,7 @@ impl SteerReadPoint {
 
     pub fn steer_sent(&mut self, first: bool) {
         if first || self.point == Point::None {
-            self.point = if !self.reply_open && self.text {
-                Point::Reached
-            } else if self.generating {
+            self.point = if self.generating {
                 Point::Held
             } else {
                 Point::Anchored
@@ -80,7 +73,6 @@ impl SteerReadPoint {
                 if self.output {
                     self.output = false;
                     self.generating = false;
-                    self.reply_open = false;
                     self.prior_step_calls.extend(self.calls.drain());
                     if self.point == Point::Held {
                         self.point = Point::Anchored;
@@ -96,7 +88,6 @@ impl SteerReadPoint {
                 }
                 let released = self.output_seen(true);
                 self.generating = true;
-                self.text = kind == "agent_message_chunk";
                 released
             }
             "plan" => self.output_seen(true),
@@ -125,7 +116,6 @@ impl SteerReadPoint {
             if self.point == Point::Held && unseen && self.generating {
                 self.point = Point::Anchored;
                 self.generating = false;
-                self.reply_open = true;
                 return false;
             }
             self.generating = false;
@@ -138,12 +128,10 @@ impl SteerReadPoint {
 
     fn output_seen(&mut self, shows_next_step: bool) -> bool {
         self.output = true;
-        self.reply_open = true;
         if self.point != Point::Anchored || !shows_next_step {
             return false;
         }
         self.point = Point::Reached;
-        self.text = false;
         true
     }
 }
@@ -203,12 +191,17 @@ mod tests {
     }
 
     #[test]
-    fn steer_between_steps_after_text_is_ready_at_once() {
+    fn steer_after_text_and_usage_update_ignores_previous_steps_tool_call() {
         let mut point = SteerReadPoint::default();
         point.prompt_started();
         assert!(!point.observe(&message("Done.")));
         assert!(!point.observe(&usage()));
         point.steer_sent(true);
+        assert!(!point.is_reached());
+        assert!(!point.observe(&call("c1", "in_progress")));
+        assert!(!point.is_reached());
+        assert!(!point.observe(&call_update("c1", "completed")));
+        assert!(point.observe(&thought("Reading the follow-up.")));
         assert!(point.is_reached());
     }
 }

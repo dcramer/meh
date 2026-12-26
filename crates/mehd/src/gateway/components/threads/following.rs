@@ -25,11 +25,18 @@ pub enum Wake<T> {
     Back,
 }
 
+#[derive(Clone)]
+enum ThreadWake {
+    News(ThreadNews),
+    LiveStatus { revision: u64, live: Live },
+}
+
 struct Watched {
     on: DeviceId,
     by: usize,
     live: Option<Live>,
-    wake: broadcast::Sender<Wake<ThreadNews>>,
+    live_revision: u64,
+    wake: broadcast::Sender<Wake<ThreadWake>>,
 }
 
 #[derive(Default)]
@@ -37,13 +44,39 @@ pub struct Followed(HashMap<ThreadId, Watched>);
 
 pub fn has_news(view: &mut View, thread: ThreadId, news: ThreadNews) {
     if let Some(watched) = view.mine_mut::<State>().followed.0.get_mut(&thread) {
-        match &news {
-            ThreadNews::Live { live } => live.apply_status(&mut watched.live),
-            ThreadNews::Event { event } if event.kind.clears_live_status() => watched.live = None,
-            ThreadNews::Gone => watched.live = None,
-            _ => {}
-        }
-        let _ = watched.wake.send(Wake::News(news));
+        let wake = match news {
+            ThreadNews::Live { live } => {
+                let is_status = matches!(live, Live::Thinking { .. } | Live::Trouble { .. });
+                let had_live = watched.live.is_some();
+                live.apply_status(&mut watched.live);
+                if is_status {
+                    watched.live_revision += 1;
+                    ThreadWake::LiveStatus {
+                        revision: watched.live_revision,
+                        live,
+                    }
+                } else {
+                    if had_live && watched.live.is_none() {
+                        watched.live_revision += 1;
+                    }
+                    ThreadWake::News(ThreadNews::Live { live })
+                }
+            }
+            ThreadNews::Event { event } => {
+                if event.kind.clears_live_status() && watched.live.take().is_some() {
+                    watched.live_revision += 1;
+                }
+                ThreadWake::News(ThreadNews::Event { event })
+            }
+            ThreadNews::Gone => {
+                if watched.live.take().is_some() {
+                    watched.live_revision += 1;
+                }
+                ThreadWake::News(ThreadNews::Gone)
+            }
+            other => ThreadWake::News(other),
+        };
+        let _ = watched.wake.send(Wake::News(wake));
     }
 }
 
@@ -53,7 +86,11 @@ pub fn follow(view: &mut View) {
     let mut moved = vec![];
     for (thread, watched) in followed {
         match threads.get(thread).map(|listed| listed.worker) {
-            None => drop(watched.wake.send(Wake::News(ThreadNews::Gone))),
+            None => drop(
+                watched
+                    .wake
+                    .send(Wake::News(ThreadWake::News(ThreadNews::Gone))),
+            ),
             Some(on) if on != watched.on => moved.push((*thread, on)),
             Some(_) => {}
         }
@@ -64,7 +101,9 @@ pub fn follow(view: &mut View) {
         let followed = &mut view.mine_mut::<State>().followed.0;
         if let Some(watched) = followed.get_mut(&thread) {
             watched.on = on;
-            watched.live = None;
+            if watched.live.take().is_some() {
+                watched.live_revision += 1;
+            }
             let _ = watched.wake.send(Wake::Back);
         }
     }
@@ -80,7 +119,7 @@ fn followed_on(view: &View, device: DeviceId) -> Vec<ThreadId> {
     its.filter(is_there).collect()
 }
 
-fn wakes(view: &View, device: DeviceId, wake: &Wake<ThreadNews>) {
+fn wakes(view: &View, device: DeviceId, wake: &Wake<ThreadWake>) {
     let followed = &view.mine::<State>().followed.0;
     for thread in followed_on(view, device) {
         let _ = followed[&thread].wake.send(wake.clone());
@@ -89,8 +128,10 @@ fn wakes(view: &View, device: DeviceId, wake: &Wake<ThreadNews>) {
 
 pub fn disconnected(view: &mut View, device: DeviceId) {
     for thread in followed_on(view, device) {
-        if let Some(watched) = view.mine_mut::<State>().followed.0.get_mut(&thread) {
-            watched.live = None;
+        if let Some(watched) = view.mine_mut::<State>().followed.0.get_mut(&thread)
+            && watched.live.take().is_some()
+        {
+            watched.live_revision += 1;
         }
     }
     wakes(view, device, &Wake::Away);
@@ -108,7 +149,8 @@ struct Following {
     gateway: Gateway,
     caller: Caller,
     asked: FollowThread,
-    wake: broadcast::Receiver<Wake<ThreadNews>>,
+    live_revision: u64,
+    wake: broadcast::Receiver<Wake<ThreadWake>>,
 }
 
 impl Following {
@@ -122,6 +164,7 @@ impl Following {
                 on: device,
                 by: 0,
                 live: None,
+                live_revision: 0,
                 wake: broadcast::channel(NEWS_HELD).0,
             });
             watched.by += 1;
@@ -136,6 +179,7 @@ impl Following {
             gateway,
             caller,
             asked,
+            live_revision: 0,
             wake,
         })
     }
@@ -161,11 +205,14 @@ impl Following {
             if !listener.hears(&state).await {
                 return Ok(());
             }
-            if state == ThreadNews::CaughtUp
-                && let Some(live) = self.current_live()
-                && !listener.hears(&ThreadNews::Live { live }).await
-            {
-                return Ok(());
+            if state == ThreadNews::CaughtUp {
+                let (revision, live) = self.current_live();
+                self.live_revision = revision;
+                if let Some(live) = live
+                    && !listener.hears(&ThreadNews::Live { live }).await
+                {
+                    return Ok(());
+                }
             }
             if !self.passes_on(&listener).await {
                 return Ok(());
@@ -173,14 +220,16 @@ impl Following {
         }
     }
 
-    fn current_live(&self) -> Option<Live> {
+    fn current_live(&self) -> (u64, Option<Live>) {
         self.gateway.with(|core| {
             core.view()
                 .mine::<State>()
                 .followed
                 .0
                 .get(&self.asked.thread)
-                .and_then(|watched| watched.live.clone())
+                .map_or((0, None), |watched| {
+                    (watched.live_revision, watched.live.clone())
+                })
         })
     }
 
@@ -188,7 +237,7 @@ impl Following {
         loop {
             let wake = self.wake.recv().await;
             let news = match wake {
-                Ok(Wake::News(ThreadNews::Event { event })) => {
+                Ok(Wake::News(ThreadWake::News(ThreadNews::Event { event }))) => {
                     let last = self.asked.after;
                     if event.seq <= last {
                         continue;
@@ -200,7 +249,14 @@ impl Following {
                     let event = event.brief();
                     ThreadNews::Event { event }
                 }
-                Ok(Wake::News(news)) => news,
+                Ok(Wake::News(ThreadWake::LiveStatus { revision, live })) => {
+                    if revision <= self.live_revision {
+                        continue;
+                    }
+                    self.live_revision = revision;
+                    ThreadNews::Live { live }
+                }
+                Ok(Wake::News(ThreadWake::News(news))) => news,
                 Ok(Wake::Away) => ThreadNews::Offline,
                 Ok(Wake::Back) | Err(RecvError::Lagged(_)) => return true,
                 Err(RecvError::Closed) => return false,

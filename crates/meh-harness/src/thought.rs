@@ -50,7 +50,7 @@ impl ThoughtLine {
 
     fn summary(&self) -> Option<String> {
         if let Some(heading) = latest_heading(&self.buffer) {
-            return clean_summary(&heading);
+            return clean_summary(&plain_text(&heading));
         }
         if let Some(sentence) = &self.first_sentence {
             return Some(sentence.clone());
@@ -362,6 +362,10 @@ mod tests {
                 thought.push("Compare **/*.ts and [notes](file:///a) in `session.rs`. More")
             ),
             Some(Some("Compare **/*.ts and notes in session.rs.".into()))
+        );
+        assert_eq!(
+            summary_of(thought.push("\n**Updating [the tests](file:///a.rs) in `session.rs`**\n")),
+            Some(Some("Updating the tests in session.rs".into()))
         );
     }
 

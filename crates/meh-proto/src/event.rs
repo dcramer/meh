@@ -1103,6 +1103,8 @@ impl EventKind {
     pub fn clears_live_status(&self) -> bool {
         match self {
             Self::AgentMessage { .. }
+            | Self::Replied { .. }
+            | Self::Delivered { .. }
             | Self::TurnStarted
             | Self::TurnFinished { .. }
             | Self::Asked { .. }
@@ -1235,6 +1237,20 @@ mod tests {
             EventKind::AgentMessage {
                 id: MessageId::made_at(1),
                 content: vec![],
+            }
+            .clears_live_status()
+        );
+        assert!(
+            EventKind::Replied {
+                id: MessageId::made_at(1),
+                content: vec![],
+            }
+            .clears_live_status()
+        );
+        assert!(
+            EventKind::Delivered {
+                messages: vec![MessageId::made_at(1)],
+                answers: vec![],
             }
             .clears_live_status()
         );

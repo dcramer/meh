@@ -857,6 +857,34 @@ async fn a_new_page_hears_the_start_first_and_then_what_it_shows() {
 }
 
 #[tokio::test]
+async fn live_status_replayed_before_page_is_ready_still_shows_on_load() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.page.open(&bench.board, thread, None);
+    let page = bench.page_of(thread, vec![], None);
+    bench.comes(What::News(ThreadNews::Turns { page: page.into() }));
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    bench.comes(What::News(ThreadNews::Live {
+        live: Live::Thinking {
+            summary: Some("Checking the tests".into()),
+        },
+    }));
+    bench.ready();
+    let told = bench.told_all();
+    let load_at = told.iter().position(|it| it["tell"] == "load").unwrap();
+    let live_at = told
+        .iter()
+        .position(|it| {
+            it["tell"] == "live"
+                && it["live"]["live"] == "thinking"
+                && it["live"]["summary"] == "Checking the tests"
+        })
+        .expect("live status restored on load");
+    assert!(load_at < live_at, "{told:?}");
+}
+
+#[tokio::test]
 async fn a_new_page_hears_that_no_page_can_run() {
     let mut threads = Threads::new();
     threads.thread("a", |_| {});

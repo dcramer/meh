@@ -11,4 +11,7 @@ test('prefers completed markdown headings over earlier sentences and skips fence
   assert.equal(thought.push('\n**Updating [the tests](file:///a.mjs)**\n'), 'Updating the tests');
   thought.clear();
   assert.equal(thought.push('**Inspecting `session.mjs`**\n'), 'Inspecting session.mjs');
+  thought.clear();
+  const long = 'inspecting the live status replay path across the worker and gateway without any sentence punctuation in the first hundred thirty characters';
+  assert.equal(thought.push(long), long);
 });

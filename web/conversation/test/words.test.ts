@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts";
-import { type PlacedStep, type Turn, needsFix, stretches } from "../src/items.ts";
+import { type PlacedStep, type Turn, needsFix, runningNow, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
 import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
@@ -129,6 +129,15 @@ test("what it does between steps is thinking, writing, or trying again", () => {
   assert.equal(status(turns.last!, calm, reading, true, 1), "A helper is reading a file.");
   turns.hear({ live: "text", message: "m", append: "It" }, MINUTE);
   assert.equal(status(turns.last!, { ...calm, thought: "Checking" }), "Writing.");
+  const withHelper = turnsOf(
+    you("a"),
+    started,
+    step("h", "other", "Inspect callers", { status: "done" }),
+    said("m"),
+    step("hr", "read", "src/session.rs", { status: "running", helper: "h" }),
+  ).last!;
+  const active = runningNow(withHelper);
+  assert.equal(status(withHelper, calm, active?.steps[0], active?.isHelper, active?.steps.length ?? 0), "A helper is reading a file.");
 });
 
 test("a turn that waits for you says that instead", () => {

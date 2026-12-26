@@ -390,12 +390,11 @@ impl State {
             settled.push(heard(first.handover.clone()));
         }
         let reached = self.read_point.observe(update);
-        let ready = reached || (self.read_point.is_reached() && works(update));
         let first_settled = self
             .asked
             .first()
             .is_none_or(|asked| !asked.is_first || asked.is_heard);
-        if ready && first_settled && self.has_waiting_steer() {
+        if reached && first_settled && self.has_waiting_steer() {
             settled.extend(self.release_waiting_steers());
         }
         settled

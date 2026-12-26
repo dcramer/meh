@@ -1,5 +1,6 @@
 const MAX_BUFFER = 16 * 1024;
 const MAX_SUMMARY = 240;
+const FALLBACK_CHARS = 120;
 
 const HEADING = /^ {0,3}\*\*([^*\r\n]+)\*\*[ \t]*$/;
 const SENTENCE = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/;
@@ -68,7 +69,11 @@ export class ThoughtLine {
       this.#buffer = cut >= 0 ? this.#buffer.slice(cut + 1) : this.#buffer.slice(-MAX_BUFFER);
     }
     const heading = latestHeading(this.#buffer);
-    const summary = heading ? clean(heading) : this.#firstSentence;
+    let summary = heading ? clean(heading) : this.#firstSentence;
+    if (!summary) {
+      const candidate = clean(this.#buffer);
+      if (candidate && candidate.length >= FALLBACK_CHARS) summary = candidate;
+    }
     if (summary && summary !== this.#emitted) {
       this.#emitted = summary;
       return summary;

@@ -190,7 +190,7 @@ export class TurnView {
     this.#knowsIsCalm = this.#isCalm;
     const isInTheList = isOpen && this.#isCalm && isDoingSomething(all.at(-1)!);
     const now = turn.begun && !isOver && !isHeld && !isInTheList ? this.#now.el : null;
-    if (now) this.#now.show(turn, isOpen, all.at(-1));
+    if (now) this.#now.show(turn, isOpen);
     else this.#now.el.remove();
     const plan = all.at(-1)?.plan;
     const planNode = plan && this.#item(plan, news);
@@ -406,7 +406,6 @@ class NowLine {
   #said = el("span", { class: "says" });
   #body = el("span", { class: "now-body" }, this.#thought, this.#said);
   #turn: Turn | null = null;
-  #stretch: Stretch | undefined;
   #isOpen = false;
   #shown = "";
 
@@ -415,9 +414,8 @@ class NowLine {
     this.el = el("div", { class: "entry line now-line" }, this.#mark, this.#body);
   }
 
-  show(turn: Turn, isWorkOpen: boolean, stretch?: Stretch) {
+  show(turn: Turn, isWorkOpen: boolean) {
     this.#turn = turn;
-    this.#stretch = stretch;
     this.#isOpen = isWorkOpen;
     this.el.classList.toggle("inside", isWorkOpen);
     setIcon(this.#mark, turn.state === "paused" ? "paused" : turn.workingSince === null ? "wait" : "running");
@@ -426,7 +424,7 @@ class NowLine {
 
   tick() {
     if (!this.#turn) return;
-    const now = runningNow(this.#turn, this.#stretch);
+    const now = runningNow(this.#turn);
     const step = now?.steps[0];
     const parts = words.statusParts(this.#turn, this.#context.mood, step, now?.isHelper, now?.steps.length ?? 0);
     const key = JSON.stringify(parts);

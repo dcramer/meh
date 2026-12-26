@@ -521,6 +521,7 @@ pub struct Conversation<V> {
     asking: Option<Asking>,
     printed: BTreeMap<String, Printed>,
     workflows: BTreeMap<String, WorkflowProgress>,
+    live_status: Option<Live>,
     edits: BTreeMap<MessageId, EditId>,
 }
 
@@ -626,6 +627,7 @@ impl<V: View> Conversation<V> {
             asking: None,
             printed: BTreeMap::new(),
             workflows: BTreeMap::new(),
+            live_status: None,
             edits: BTreeMap::new(),
         };
         (conversation, came)
@@ -1397,6 +1399,7 @@ impl<V: View> Conversation<V> {
         self.waiting = Waiting::No;
         self.printed.clear();
         self.workflows.clear();
+        self.live_status = None;
         (self.closable, self.queues, self.starts) = (false, false, false);
         self.sends_when_stopped = false;
         let copy = {
@@ -1483,6 +1486,9 @@ impl<V: View> Conversation<V> {
         }
         for task in self.workflows.keys() {
             self.tell_workflow(task);
+        }
+        if let Some(live) = &self.live_status {
+            self.tell(&Tells::Live { live });
         }
         if self.ready {
             self.tell_what_to_find();
@@ -1580,7 +1586,10 @@ impl<V: View> Conversation<V> {
                     self.workflows.insert(task.clone(), progress);
                     self.tell_workflow(&task);
                 }
-                live => self.tell(&Tells::Live { live: &live }),
+                live => {
+                    live.apply_status(&mut self.live_status);
+                    self.tell(&Tells::Live { live: &live });
+                }
             },
             ThreadNews::CaughtUp => {
                 self.waiting = Waiting::No;
@@ -1669,6 +1678,9 @@ impl<V: View> Conversation<V> {
     }
 
     fn event(&mut self, event: Event) {
+        if event.kind.clears_live_status() {
+            self.live_status = None;
+        }
         if let EventKind::Background { tasks } = &event.kind {
             let runs = |id: &String| tasks.iter().any(|task| task.id == *id);
             self.printed.retain(|id, _| runs(id));

@@ -776,8 +776,7 @@ impl Translator {
             self.thought.clear();
             return vec![];
         }
-        if !self.thinks_in_notes
-            && event["delta"]["type"] == "thinking_delta"
+        if event["delta"]["type"] == "thinking_delta"
             && event["index"].as_u64() == self.thinking_block
             && let Some(text) = event["delta"]["thinking"].as_str()
         {
@@ -1573,6 +1572,17 @@ mod tests {
         );
         let delta = json!({"type": "stream_event", "event": {"type": "content_block_delta",
             "index": 0, "delta": {"type": "thinking_delta", "thinking": "Checking the parser. Next"}}});
+        assert_eq!(
+            claude.message(&delta, NOW),
+            [Output::Live(Live::Thinking {
+                summary: Some("Checking the parser.".into()),
+            })]
+        );
+        claude.thinks_in_notes = true;
+        assert_eq!(
+            claude.message(&thinks, NOW),
+            [Output::Live(Live::Thinking { summary: None })]
+        );
         assert_eq!(
             claude.message(&delta, NOW),
             [Output::Live(Live::Thinking {
