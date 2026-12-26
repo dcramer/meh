@@ -7,7 +7,8 @@ import { type Page, pagesForTests } from "./view-host.ts";
 type Activity = { thread: string; parent?: string; groups: { id: string }[] };
 type SamplePage = { place: string; threads: { items: Activity[]; omitted: number }; details: Record<string, unknown> };
 type Place = { id: string; left: number; top: number; width: number; height: number };
-type View = { x: number; y: number; zoom: number };
+type Point = { x: number; y: number };
+type View = Point & { zoom: number };
 
 const SAMPLE_NOW = 1_700_000_000_000;
 const testPages = pagesForTests();
@@ -51,6 +52,13 @@ const VIEW = `const { a, e, f } = new DOMMatrix(document.querySelector("#world")
 const view = (page: Page) => page.tab.inFrame<View>(`${VIEW}; return { x: e, y: f, zoom: a }`);
 const untilAt = (page: Page, { x, y, zoom }: View) =>
   page.tab.untilInFrame(`${VIEW}; return Math.hypot(e - ${x}, f - ${y}) < 1 && Math.abs(a - ${zoom}) < 0.001`);
+const savedState = async (page: Page, { x, y }: Point) => {
+  await page.tab.until(`return posted.some((it) => {
+    const view = it.message?.startsWith("{") && JSON.parse(it.message).value?.view;
+    return view && Math.hypot(view.x - ${x}, view.y - ${y}) < 0.1;
+  })`);
+  return (await page.requests()).filter((it) => it.type === "set_state").at(-1)!.value;
+};
 const box = (id: string) => `.box[data-id="${id}"]`;
 const detailsText = (page: Page) => page.tab.inFrame<string>(`const it = document.querySelector("#details"); return it.hidden ? "" : it.innerText`);
 const goToRunning = (page: Page) => page.tab.clickInFrame('[aria-label^="Go to what runs"]');
@@ -157,10 +165,8 @@ test("what somebody looks at stays there when there's news, and when the page co
   await page.send({ type: "render", data: null, threads: { items: news, omitted: 0 } });
   const isThere = `${seen}; return r && document.querySelector('${box("t9")}') && Math.hypot(r.x - ${x}, r.y - ${y}) < 1`;
   await page.tab.untilInFrame(isThere);
-  const now = await view(page);
-  await page.tab.until(`return posted.some((it) => it.message?.startsWith("{") && Math.abs(JSON.parse(it.message).value?.view?.x - ${now.x}) < 0.1)`);
-  const states = (await page.requests()).filter((it) => it.type === "set_state");
-  await page.load({ code, html, threads: { items: news, omitted: 0 }, state: states.at(-1)!.value });
+  const state = await savedState(page, await view(page));
+  await page.load({ code, html, threads: { items: news, omitted: 0 }, state });
   await page.tab.untilInFrame(isThere);
   assert.match(await detailsText(page), /Cart API/);
 });
@@ -173,9 +179,8 @@ test("a picked box that was dragged under its details is still there when the pa
   const dragged = { x, y: y + 60, zoom };
   await page.tab.clickInFrame(box(PAGE), { x: 0, y: 60 });
   await untilAt(page, dragged);
-  await page.tab.until(`return posted.some((it) => it.message?.startsWith("{") && Math.abs(JSON.parse(it.message).value?.view?.y - ${dragged.y}) < 0.1)`);
-  const states = (await page.requests()).filter((it) => it.type === "set_state");
-  await page.load({ code, html, threads, state: states.at(-1)!.value });
+  const state = await savedState(page, dragged);
+  await page.load({ code, html, threads, state });
   await page.tab.untilInFrame(isDrawn);
   await page.tab.inFrame(TWO_FRAMES);
   const back = await view(page);
