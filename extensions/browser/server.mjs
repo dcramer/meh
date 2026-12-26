@@ -14,6 +14,7 @@ const TOLD_WITHIN_MS = 300;
 const LONGEST_NAME = 40;
 const LONGEST_FACT = 1000;
 const IS_MAC = process.platform === "darwin";
+const GPU_FLAGS = process.platform === "linux" ? ["--enable-features=Vulkan", "--use-angle=vulkan"] : [];
 const SIZE = { width: 1280, height: 800 };
 const CODES = {
   Backspace: 8,
@@ -656,6 +657,7 @@ const start = async () => {
       "--no-default-browser-check",
       "--password-store=basic",
       "--use-mock-keychain",
+      ...GPU_FLAGS,
       BLANK,
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
