@@ -1,3 +1,4 @@
+mod activity_trail;
 mod artifacts;
 pub mod connector_names;
 pub mod inbox;
@@ -14,7 +15,6 @@ mod search;
 pub mod sessions;
 mod smaller;
 pub mod tidying;
-mod trails;
 mod turns;
 mod usage_backfill;
 

@@ -12,7 +12,7 @@ impl Worker {
         let mut kept = self.shared.trails.0.lock().unwrap();
         let known = kept.iter().position(|(its, _)| *its == thread);
         let mut trail = known.map_or_else(Trail::default, |at| kept.remove(at).1);
-        self.look_up(|reads| reads.brings_up_to_date(thread, &mut trail))?;
+        self.look_up(|reads| reads.advance_trail(thread, &mut trail))?;
         if kept.len() >= KEPT {
             kept.remove(0);
         }
