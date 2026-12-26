@@ -368,7 +368,7 @@ fn door() -> Door {
     let around = Around::default();
     Door {
         key: String::new(),
-        outside: Outside::new(&around).unwrap(),
+        upstream: Upstream::new(&around).unwrap(),
         leads: leads(around),
         https_rewriter: StreamRewriter::downgrade_https_hosts(["acme.dev".to_owned()]),
         held: watch::Sender::new(Held::NotYet),

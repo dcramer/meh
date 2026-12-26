@@ -1,7 +1,7 @@
 pub mod door;
-mod outside;
 pub mod shell;
 pub mod stand_in;
+mod upstream;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

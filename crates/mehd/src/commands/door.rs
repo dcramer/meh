@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{Around, outside::Outside};
+use super::{Around, upstream::Upstream};
 use crate::{
     agent_socket::bind_unix,
     gateway_client::GatewayClient,
@@ -84,7 +84,7 @@ enum Held {
 struct Door {
     key: String,
     leads: Leads,
-    outside: Outside,
+    upstream: Upstream,
     https_rewriter: StreamRewriter,
     held: watch::Sender<Held>,
 }
@@ -117,7 +117,7 @@ pub async fn open(
     socket: Option<&Path>,
     until_over: impl Send + 'static,
 ) -> Result<Opened, String> {
-    let outside = Outside::new(&leads.around)?;
+    let upstream = Upstream::new(&leads.around)?;
     let socket = socket.map(bind_unix).transpose();
     let socket = socket.map_err(|why| why.to_string())?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
@@ -128,7 +128,7 @@ pub async fn open(
     let door = Arc::new(Door {
         key: key.clone(),
         leads,
-        outside,
+        upstream,
         https_rewriter,
         held: watch::Sender::new(Held::NotYet),
     });
@@ -329,7 +329,7 @@ impl Door {
             true if port == 80 => Ok(After::Serves(host)),
             true => Err(no(&format!("{host} is only behind this at http://{host}"))),
             false => {
-                let there = self.outside.reaches(&host, port).await;
+                let there = self.upstream.connect_tcp(&host, port).await;
                 there.map(After::Passes).map_err(|why| {
                     let why = format!("couldn't reach {host}: {why}");
                     refused(StatusCode::BAD_GATEWAY, &why)
@@ -419,7 +419,7 @@ impl Door {
             let body = Body::new(body).into_data_stream();
             *asks.body_mut() = Some(reqwest::Body::wrap_stream(body));
         }
-        match self.outside.asks(asks).await {
+        match self.upstream.send_http(asks).await {
             Ok(answer) => {
                 let (status, mut headers) = (answer.status(), answer.headers().clone());
                 HOP_BY_HOP
