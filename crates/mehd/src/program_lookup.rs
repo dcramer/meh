@@ -6,9 +6,9 @@ use std::{
     time::Duration,
 };
 
-const SAYS_ITS_VERSION_WITHIN: Duration = Duration::from_secs(20);
+const VERSION_CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn in_apps(app: &str) -> Option<PathBuf> {
+fn find_macos_app(app: &str) -> Option<PathBuf> {
     let program = Path::new(&format!("{app}.app"))
         .join("Contents/MacOS")
         .join(app);
@@ -20,62 +20,66 @@ fn in_apps(app: &str) -> Option<PathBuf> {
     all.find(|program| program.is_file())
 }
 
-fn place_of(needed: &Needed, path: &str) -> Option<PathBuf> {
+fn find_program(needed: &Needed, path: &str) -> Option<PathBuf> {
     let mut programs = needed.programs().iter();
     let in_path = programs.find_map(|name| found_in(path, name));
     let is_mac = cfg!(target_os = "macos");
     in_path.or_else(|| {
         let mut apps = needed.apps().iter().filter(|_| is_mac);
-        apps.find_map(|app| in_apps(app))
+        apps.find_map(|app| find_macos_app(app))
     })
 }
 
-pub fn places(needed: &[Needed], path: &str) -> FoundPrograms {
+pub fn find_programs(needed: &[Needed], path: &str) -> FoundPrograms {
     let found = needed
         .iter()
-        .filter_map(|it| Some((it.key().to_owned(), place_of(it, path)?)));
+        .filter_map(|it| Some((it.key().to_owned(), find_program(it, path)?)));
     found.collect()
 }
 
-async fn is_new_enough(needed: &Needed, program: &Path, path: &str) -> bool {
+async fn meets_version(needed: &Needed, program: &Path, path: &str) -> bool {
     if !needed.has_a_version() {
         return true;
     }
-    let mut asked = Command::new(program);
-    asked.arg("--version").env("PATH", path);
-    let said = answer_within(SAYS_ITS_VERSION_WITHIN, asked).await;
-    let said = said.and_then(Result::ok);
-    said.is_some_and(|said| needed.is_new_enough(&String::from_utf8_lossy(&said.stdout)))
+    let mut command = Command::new(program);
+    command.arg("--version").env("PATH", path);
+    let output = answer_within(VERSION_CHECK_TIMEOUT, command).await;
+    let output = output.and_then(Result::ok);
+    output.is_some_and(|output| needed.is_new_enough(&String::from_utf8_lossy(&output.stdout)))
 }
 
-pub async fn lacks<'a>(needed: &'a [Needed], found: &FoundPrograms, path: &str) -> Vec<&'a Needed> {
-    let mut lacks = vec![];
+pub async fn missing_programs<'a>(
+    needed: &'a [Needed],
+    found: &FoundPrograms,
+    path: &str,
+) -> Vec<&'a Needed> {
+    let mut missing = vec![];
     for it in needed {
-        let is_fine = match found.get(it.key()) {
-            Some(program) => is_new_enough(it, program, path).await,
+        let ok = match found.get(it.key()) {
+            Some(program) => meets_version(it, program, path).await,
             None => false,
         };
-        if !is_fine {
-            lacks.push(it);
+        if !ok {
+            missing.push(it);
         }
     }
-    lacks
+    missing
 }
 
-pub fn read_by(found: &FoundPrograms) -> Vec<PathBuf> {
-    let mut all = vec![];
+pub fn readable_paths(found: &FoundPrograms) -> Vec<PathBuf> {
+    let mut paths = vec![];
     for program in found.values() {
-        all.push(program.clone());
+        paths.push(program.clone());
         let real = program.canonicalize().ok();
-        let its_own = real.as_deref().and_then(Path::parent);
+        let parent = real.as_deref().and_then(Path::parent);
         let is_shared = |folder: &Path| folder.file_name().is_none_or(|name| name == "bin");
-        all.extend(
-            its_own
+        paths.extend(
+            parent
                 .filter(|folder| !is_shared(folder))
                 .map(Path::to_owned),
         );
     }
-    all
+    paths
 }
 
 #[cfg(test)]
@@ -101,17 +105,17 @@ mod tests {
         let path = bin.display().to_string();
         let lacking = async |version: &str| {
             let needed = needs(version);
-            let found = places(&needed, &path);
-            let lacks = lacks(&needed, &found, "/usr/bin:/bin").await;
-            lacks
+            let found = find_programs(&needed, &path);
+            let missing = missing_programs(&needed, &found, "/usr/bin:/bin").await;
+            missing
                 .into_iter()
                 .map(|it| it.key().to_owned())
                 .collect::<Vec<_>>()
         };
         assert!(lacking("5.2").await.is_empty());
         assert_eq!(lacking("5.3").await, ["toy-stable"]);
-        let found = places(&needs("5.2"), &path);
-        let mut reads = read_by(&found);
+        let found = find_programs(&needs("5.2"), &path);
+        let mut reads = readable_paths(&found);
         reads.sort();
         let mut expected = [
             bin.join("toy"),

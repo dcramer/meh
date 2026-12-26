@@ -53,7 +53,7 @@ mod consistent_status_tests;
 #[cfg(test)]
 mod no_agents;
 mod private;
-mod programs;
+mod program_lookup;
 mod proxied;
 mod proxy;
 mod random_token;

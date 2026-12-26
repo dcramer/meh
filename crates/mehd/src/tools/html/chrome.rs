@@ -1,7 +1,7 @@
 use crate::{
     problem::{self, Exit, Problem},
     process::{Process, pipes},
-    programs,
+    program_lookup,
     scratch::Scratch,
     search_path,
     words::say,
@@ -192,7 +192,9 @@ pub async fn installed() -> Option<PathBuf> {
     let path = search_path::first().await.map(|(_, path)| path);
     let path = path.or_else(|| std::env::var("PATH").ok());
     let path = path.unwrap_or_default();
-    programs::places(&BROWSERS, &path).into_values().next()
+    program_lookup::find_programs(&BROWSERS, &path)
+        .into_values()
+        .next()
 }
 
 fn late(within: Duration, started_in: Option<Duration>, waits_for: &str) -> String {

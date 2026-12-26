@@ -13,7 +13,7 @@ use crate::{
     mcp::{self, Start},
     process::Process,
     processes::{self, Environment},
-    programs,
+    program_lookup,
     search_path::{self, Answer, Variable},
     words::say,
     worker::WorkerError,
@@ -119,8 +119,8 @@ impl Ready {
         path: Option<Variable>,
     ) -> Result<Checked, String> {
         let folders = folders_in(path.as_ref().map(|(_, path)| path));
-        let found = programs::places(&ours.server.requires, &folders);
-        let lacks = programs::lacks(&ours.server.requires, &found, &folders).await;
+        let found = program_lookup::find_programs(&ours.server.requires, &folders);
+        let lacks = program_lookup::missing_programs(&ours.server.requires, &found, &folders).await;
         if !lacks.is_empty() {
             return Ok(Checked {
                 works: lacking(&lacks),
@@ -134,7 +134,7 @@ impl Ready {
                 reads: vec![],
             },
         };
-        checked.reads.extend(programs::read_by(&found));
+        checked.reads.extend(program_lookup::readable_paths(&found));
         Ok(checked)
     }
 
@@ -200,7 +200,7 @@ impl Ready {
         start.environment.extend(its);
         let path = folders_in(start.environment.get("PATH"));
         if !self.programs.is_empty() {
-            let found = json!(programs::places(&self.programs, &path)).to_string();
+            let found = json!(program_lookup::find_programs(&self.programs, &path)).to_string();
             start.environment.insert(PROGRAMS.to_owned(), found);
         }
         if let Some(bin) = self.node.parent().filter(|bin| bin.is_absolute()) {
