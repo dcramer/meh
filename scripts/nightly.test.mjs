@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -92,7 +92,6 @@ before(async () => {
   [repo, built, signed, hub, notes] = ['repo', 'built', 'signed', 'hub', 'notes'].map((name) => join(folder, name));
   for (const each of ['bin', 'repo/scripts', 'built', 'hub']) await mkdir(join(folder, each), { recursive: true });
   for (const name of ['nightly', 'release', 'set', 'version', 'keys', 'from-main']) await cp(resolve(import.meta.dirname, `${name}.sh`), join(repo, `scripts/${name}.sh`));
-  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.1.2"\n');
   await writeFile(join(folder, 'bin/gh'), GH, { mode: 0o755 });
   const [release, spare, first, second] = await Promise.all(['release', 'spare', 'nightly', 'nightly-spare'].map(makeKey));
   key = first;
@@ -117,8 +116,8 @@ const version = () => execFileSync(join(repo, 'scripts/version.sh'), { encoding:
 test('a nightly is signed with its own key, published, and only then offered', async () => {
   await commit();
   const build = version();
-  assert.match(build, /^0\.1\.2-dev\.2\+/);
-  assert.equal(works(['look']), `is_new=true\ncommit=${git('rev-parse', 'HEAD')}\nsince=\n`);
+  assert.match(build, /^0\.1\.0-dev\.2\+/);
+  assert.equal(works(['look']), `is_new=true\ncommit=${git('rev-parse', 'HEAD')}\nsince=\nversion=${build}\n`);
 
   refuses(['sign', built, signed], /MEH_NIGHTLY_KEY isn't set/);
   refuses(['sign', built, signed], /belongs to none of these/, { MEH_NIGHTLY_KEY: (await makeKey('another')).pem });
@@ -129,12 +128,12 @@ test('a nightly is signed with its own key, published, and only then offered', a
   const said = list.toString().split('\n');
   assert.deepEqual(said.slice(0, 6), [`mehd ${build}`, 'build 2', `commit ${git('rev-parse', 'HEAD')}`, 'for nightly', ...keys.split(' ').map((each) => `key ${each}`)]);
   for (const name of FILES) assert.ok(said.includes(`${createHash('sha256').update(name).digest('hex')}  ${name}  ${name.length}`), name);
-  const [, notice, signature] = (await readFile(join(signed, 'notice'), 'utf8')).match(/^([^]*)signed (.*)\n$/);
-  assert.match(notice, /^meh nightly \d+\nversion 0\.1\.2-dev\.2\+[0-9a-f]{7}\nbuild 2\n$/);
+  const [, notice, signature] = (await readFile(join(signed, 'notice'), 'utf8')).match(/^([^]*)signed (.*)\n/);
+  assert.match(notice, /^meh nightly \d+\nversion 0\.1\.0-dev\.2\+[0-9a-f]{7}\nbuild 2\n/);
   assert.ok(isSigned(notice, Buffer.from(signature, 'base64'), key.open));
 
-  refuses(['publish', signed, notes], /v0\.1\.2-dev\.2 isn't this commit on GitHub/);
-  const named = `${git('rev-parse', 'HEAD')} refs/tags/v0.1.2-dev.2\n`;
+  refuses(['publish', signed, notes], /v0\.1\.0-dev\.2 isn't this commit on GitHub/);
+  const named = `${git('rev-parse', 'HEAD')} refs/tags/v0.1.0-dev.2\n`;
   for (const _ of ['first', 'again']) {
     works(['tag']);
     assert.equal(await tags(), named);
@@ -142,12 +141,12 @@ test('a nightly is signed with its own key, published, and only then offered', a
   refuses(['publish', signed, notes], /GitHub has other files/, { SPOILS: 'yes' });
   assert.deepEqual(await shown(), [], 'what differs stays a draft');
   refuses(['publish', signed], /HTTP 502/, { LATE: 'yes' });
-  assert.deepEqual(await shown(), ['v0.1.2-dev.2']);
+  assert.deepEqual(await shown(), ['v0.1.0-dev.2']);
   assert.match(works(['look']), /^is_new=true\n/, 'it was never offered');
   works(['publish', signed, notes]);
-  assert.deepEqual(await shown(), ['v0.1.2-dev.2'], 'a published one can never be made again, so it is used');
+  assert.deepEqual(await shown(), ['v0.1.0-dev.2'], 'a published one can never be made again, so it is used');
   assert.match(await readFile(join(folder, 'said'), 'utf8'), /^A nightly\. /, 'it goes out without notes too');
-  assert.deepEqual((await readdir(join(hub, 'v0.1.2-dev.2'))).sort(), [...FILES, 'release.txt', 'release.txt.sig'].sort());
+  assert.deepEqual((await readdir(join(hub, 'v0.1.0-dev.2'))).sort(), [...FILES, 'release.txt', 'release.txt.sig'].sort());
   assert.deepEqual(await readFile(join(folder, 'notice')), await readFile(join(signed, 'notice')));
   const made = (await calls()).split('\n');
   for (const call of made.filter((call) => /^release (create|edit)/.test(call))) assert.match(call, /--prerelease/, 'or meh.tools would give it to everybody');
@@ -161,19 +160,21 @@ test('nothing new, no answer, or a release makes no nightly', async () => {
   assert.equal(await readFile(join(folder, 'notice'), 'utf8'), offered, 'a run that goes on has to reach TestFlight');
   refuses(['look'], /GitHub didn't say which nightly is on offer: gh: Bad gateway/, { DOWN: 'yes' });
   await commit();
-  refuses(['publish', signed, notes], /but this is 0\.1\.2-dev\.3/);
-  assert.match(works(['look']), /^is_new=true\n.*\nsince=v0\.1\.2-dev\.2\n$/);
-  git('tag', 'v0.1.2-dev.2', 'HEAD~1');
+  refuses(['publish', signed, notes], /but this is 0\.1\.0-dev\.3/);
+  assert.match(works(['look']), /^is_new=true\n.*\nsince=v0\.1\.0-dev\.2\n/);
+  git('tag', 'v0.1.0-dev.2', 'HEAD~1');
   await writeFile(join(folder, 'stable'), 'meh notice 1\nversion 0.1.1\nbuild 2\n');
-  assert.match(works(['look']), /\nsince=v0\.1\.2-dev\.2\n$/, 'a release without a tag');
+  assert.match(works(['look']), /\nsince=v0\.1\.0-dev\.2\n/, 'a release without a tag');
   git('tag', 'v0.1.1', 'HEAD~2');
-  assert.match(works(['look']), /\nsince=v0\.1\.2-dev\.2\n$/, 'one from before is no news');
+  assert.match(works(['look']), /\nsince=v0\.1\.0-dev\.2\n/, 'one from before is no news');
   git('tag', '-f', 'v0.1.1', 'HEAD~1');
-  assert.match(works(['look']), /\nsince=v0\.1\.1\n$/, 'a device on Nightly has the release that was offered since');
-  git('tag', '-d', 'v0.1.2-dev.2');
-  assert.match(works(['look']), /\nsince=v0\.1\.1\n$/);
+  assert.match(works(['look']), /\nsince=v0\.1\.1\n/, 'a device on Nightly has the release that was offered since');
+  git('tag', '-d', 'v0.1.0-dev.2');
+  assert.match(works(['look']), /\nsince=v0\.1\.1\n/);
   git('tag', '-d', 'v0.1.1');
+  const pinned = version();
   git('tag', 'v0.1.2');
+  assert.match(works(['look'], { MEH_VERSION: pinned }), /^is_new=true/);
   assert.match(works(['look']), /^is_new=false\n/);
   refuses(['sign', built, signed], /but this is 0\.1\.2 /, { MEH_NIGHTLY_KEY: key.pem });
   git('tag', '-d', 'v0.1.2');
@@ -181,7 +182,7 @@ test('nothing new, no answer, or a release makes no nightly', async () => {
 
 test('the last 14 are kept, in the order they were built, and releases always', async () => {
   for (const tag of ['v0.1.0', 'v0.1.1', ...Array.from({ length: 15 }, (_, at) => `v0.1.1-dev.${at + 3}`)]) await mkdir(join(hub, tag), { recursive: true });
-  await appendFile(join(folder, 'tags'), ['v0.1.0', 'v0.1.1', ...Array.from({ length: 16 }, (_, at) => `v0.1.1-dev.${at + 3}`), 'v0.1.2-dev.90'].map((tag) => `abc refs/tags/${tag}\n`).join(''));
+  await appendFile(join(folder, 'tags'), ['v0.1.0', 'v0.1.1', ...Array.from({ length: 16 }, (_, at) => `v0.1.1-dev.${at + 3}`), 'v0.1.0-dev.90'].map((tag) => `abc refs/tags/${tag}\n`).join(''));
   for (let more = 0; more < 20; more += 1) git('commit', '-q', '--allow-empty', '-m', 'more');
   await commit();
   works(['tag']);
@@ -190,9 +191,9 @@ test('the last 14 are kept, in the order they were built, and releases always', 
   works(['publish', signed, notes]);
   assert.equal(await readFile(join(folder, 'said'), 'utf8'), 'Better.');
   const kept = Array.from({ length: 13 }, (_, at) => `v0.1.1-dev.${at + 5}`);
-  assert.deepEqual(await shown(), ['v0.1.0', 'v0.1.1', 'v0.1.2-dev.24', ...kept].sort());
+  assert.deepEqual(await shown(), ['v0.1.0', 'v0.1.1', 'v0.1.0-dev.24', ...kept].sort());
   const named = (await tags()).trim().split('\n').map((line) => line.split('refs/tags/')[1]);
-  assert.deepEqual(named.sort(), ['v0.1.0', 'v0.1.1', 'v0.1.2-dev.24', 'v0.1.2-dev.90', ...kept].sort(), 'one that was never published goes, unless it is still being built');
+  assert.deepEqual(named.sort(), ['v0.1.0', 'v0.1.1', 'v0.1.0-dev.24', 'v0.1.0-dev.90', ...kept].sort(), 'one that was never published goes, unless it is still being built');
   git('reset', '-q', '--hard', 'HEAD~1');
   await writeFile(join(signed, 'build'), `${version()} ${git('rev-parse', 'HEAD')}\n`);
   refuses(['publish', signed, notes], /build 24 is on offer already, and nobody goes back to 23/);
@@ -203,20 +204,19 @@ test('GitHub builds only what is on main, and a tag only if it is the version th
   const land = () => git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   land();
   git('tag', 'v0.1.2');
-  assert.match(commit('v0.1.2').stderr, /release-notes\/0\.1\.2\.md has to say what's new/);
-  mkdirSync(join(repo, 'release-notes'));
-  writeFileSync(join(repo, 'release-notes/0.1.2.md'), 'Better.\n');
-  writeFileSync(join(repo, 'scripts/notice.txt'), 'version latest\n');
-  git('add', '-A');
-  git('commit', '-qm', 'notes');
+  assert.match(commit('v0.1.3').stderr, /no tag/);
+  assert.equal(version(), '0.1.2');
+  git('tag', 'v1.2.0-dev.3');
+  assert.equal(version(), '0.1.2');
+  git('commit', '--allow-empty', '-qm', 'next');
+  assert.match(version(), /^0\.2\.0-dev\./);
   land();
   const head = git('rev-parse', 'HEAD');
-  git('tag', '-f', 'v0.1.2');
-  git('tag', 'v0.3.0');
+  git('tag', 'v0.1.3');
   assert.equal(commit(head).stdout, `${head}\n`);
-  for (const ref of ['v0.1.2', 'refs/tags/v0.1.2']) assert.equal(commit(ref).stdout, `${head}\n`);
+  for (const ref of ['v0.1.3', 'refs/tags/v0.1.3']) assert.equal(commit(ref).stdout, `${head}\n`);
   for (const ref of [`refs/tags/${head}`, 'refs/heads/main']) assert.match(commit(ref).stderr, /a release is a tag such as v0\.2\.0/);
-  assert.match(commit('v0.3.0').stderr, /the tag is v0\.3\.0, but Cargo\.toml says 0\.1\.2 there/);
+  assert.match(commit('v0.1.3-dev.1').stderr, /expected a release tag/);
   const elsewhere = git('commit-tree', '-m', 'elsewhere', `${head}^{tree}`);
   git('tag', '-f', 'v0.1.2', elsewhere);
   for (const ref of [elsewhere, 'v0.1.2']) assert.match(commit(ref).stderr, /isn't on main/);

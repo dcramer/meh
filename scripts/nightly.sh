@@ -17,7 +17,7 @@ scripts/nightly.sh publish <signed> [notes]   put it on GitHub with the notes in
 case "${1:-}-$#" in look-1 | tag-1 | notes-3 | notes-4 | sign-3 | inspect-2 | publish-2 | publish-3) ;; *) usage ;; esac
 kept=14
 . scripts/keys.sh
-version=$(scripts/version.sh)
+version=${MEH_VERSION:-$(scripts/version.sh)}
 build=$(scripts/version.sh --build)
 commit=$(git rev-parse HEAD)
 name=${version%%+*}
@@ -58,7 +58,7 @@ case "$1" in
     release=v$(sed -n 's/^version //p' "$work/stable")
     is_before() { git merge-base --is-ancestor "refs/tags/$1" "$2" 2> /dev/null; }
     if is_before "$release" HEAD && { ! is_before "$since" HEAD || is_before "$since" "refs/tags/$release"; }; then since=$release; fi
-    printf 'is_new=%s\ncommit=%s\nsince=%s\n' "$is_new" "$commit" "$since"
+    printf 'is_new=%s\ncommit=%s\nsince=%s\nversion=%s\n' "$is_new" "$commit" "$since" "$version"
     ;;
   tag)
     is_nightly || fail "$version isn't a nightly"

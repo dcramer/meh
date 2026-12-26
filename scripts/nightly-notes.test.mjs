@@ -48,6 +48,9 @@ test('the titles of what is in a nightly, the largest first', () => {
   land('fix(app): On a Mac', { 'web/conversation/src/b.ts': 1 });
   land('fix(connectors): Shared', { 'crates/meh-client/src/a.rs': 1 });
   const { page, phone } = notes(from);
+  const stable = write(commits(from, repo), from, 'v0.4.1');
+  assert.match(stable.page, /still in beta/);
+  assert.doesNotMatch(stable.page, /Nobody has tried/);
   const shown = page.split('\n').filter((line) => /^(##|-)/.test(line));
   assert.deepEqual(shown, ['## New', '- Add', '## Changed for you', '- Move', '## Fixed', '- Large', '- Small', '- Accént', '- On a Mac', '- Shared']);
   assert.equal(phone, 'Fixed\n\n- Large\n- Accént');

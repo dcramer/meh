@@ -22,7 +22,7 @@ mise release offer <folder>                   once it's published, on main as Gi
 The Release and Notice workflows do the rest. Only when GitHub can't run them, do it here:
 mise release mac <folder>                     on a Mac: every mehd and both Mac apps, signed, into an empty folder
 mise release apps <folder>                    with Docker: the Linux app, and on x64 the Windows app, from those mehds
-scripts/release-here.sh draft <folder> <key>  sign what's in the folder and make a draft of it on GitHub
+scripts/release-here.sh draft <folder> <notes> <key>  sign what's in the folder and make a draft of it on GitHub
 mise release says                             what the next would sign, and if it could
 scripts/release-here.sh notice <key>          sign what scripts/notice.txt says, for meh.tools
 Without <key>, the last two take the key from MEH_RELEASE_KEY, as they do on GitHub"
@@ -31,7 +31,7 @@ Without <key>, the last two take the key from MEH_RELEASE_KEY, as they do on Git
 step=${1:-}
 to=${2:-}
 case "$step" in '' | help | --help | -h) usage; exit ;; esac
-case "$step-$#" in mac-2 | apps-2 | draft-[23] | verify-[23] | ready-2 | offer-2 | says-1 | notice-[12]) ;; *) usage >&2; exit 1 ;; esac
+case "$step-$#" in mac-2 | apps-2 | draft-[34] | verify-[23] | ready-2 | offer-2 | says-1 | notice-[12]) ;; *) usage >&2; exit 1 ;; esac
 
 MEH_BUILT_FOR=stable
 export MEH_BUILT_FOR
@@ -172,9 +172,6 @@ MEH_BUILD=$(scripts/version.sh --build)
 export MEH_VERSION MEH_BUILD
 build="$version $(git rev-parse HEAD)"
 is_release() { case "$version" in *-dev.*) return 1 ;; esac; }
-notes=release-notes/$version.md
-! is_release || [ -s "$notes" ] || fail "$notes has to say what's new for the people who use meh. Commit it, and tag that commit"
-
 if [ "$step" != draft ]; then
   . scripts/built-in.sh
   scripts/release.sh --check "$MEH_RELEASE_KEYS"
@@ -224,6 +221,8 @@ case "$step" in
     [ "$chip" != x64 ] || send_symbols target/in-ubuntu/24.04/symbols
     ;;
   draft)
+    notes=$3
+    [ -s "$notes" ] || fail "$notes has to say what's new"
     is_release || fail "this is $version, and a release is the commit with the tag v${version%%-*}"
     is_of_this_commit
     [ "$(tag_on_github "$version")" = "$(git rev-parse HEAD)" ] || fail "push the tag first: git push origin v$version"
@@ -234,7 +233,7 @@ case "$step" in
     main_notice
     grep -qx 'version latest' "$work/notice.txt" || fail "scripts/notice.txt holds everybody at another version, so the notice wouldn't offer this one"
     ! gh release view "v$version" > /dev/null 2>&1 || fail "GitHub already has a release or a draft of $version"
-    unlock "${3:-}"
+    unlock "${4:-}"
     MEH_NOTICE="$work/notice.txt" scripts/release.sh "$work/key.pem" "$work" "$to"/mehd-* "$to"/meh-*
     rm "$work/key.pem"
     cp "$work/notice" "$work/install" "$work/$version"/release.txt* "$to/"

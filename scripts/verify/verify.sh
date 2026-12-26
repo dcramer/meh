@@ -117,10 +117,6 @@ else
     [ ! -f "$file" ] || cmp "$file" "$run/$name/$(basename "$file")" || fail "GitHub has another $(basename "$file") than $from"
   done
   cp "$from/notice" "$run/$name/notice"
-  git fetch --quiet origin main
-  main=$(git rev-parse FETCH_HEAD)
-  gh release view "v$version" --json body --jq .body > "$run/notes"
-  git show "$main:release-notes/$version.md" > "$run/notes-on-main" || fail "main has no release-notes/$version.md"
   last=$(scripts/verify/previous.sh "$version")
   previous=''
   if is_asked update || is_asked windows-update || is_asked mac-update; then previous=$last; fi
@@ -150,5 +146,5 @@ if uses_macs; then
   scripts/verify/client.sh
 fi
 set -- --only "$only" --last "$last" ${previous:+--previous "$run/$previous"}
-is_nightly || set -- "$@" --installer "$report/install.sh" --notes "$run/notes" --written-notes "$run/notes-on-main"
+is_nightly || set -- "$@" --installer "$report/install.sh"
 verify "$run/$name" "$@"

@@ -183,7 +183,7 @@ rust_for() {
 
 make_project() {
   scripts/pages.sh >&2
-  MEH_NAME=$(scripts/version.sh --name)
+  MEH_NAME=${MEH_NAME:-$(scripts/version.sh --name)}
   MEH_BUILD=$(scripts/version.sh --build)
   MEH_NAME=$MEH_NAME MEH_BUILD=$MEH_BUILD xcodegen generate --quiet --spec ios/project.yml
 }
@@ -451,7 +451,9 @@ project, choose this phone and build once, so Xcode makes one"
     ;;
   testflight)
     case "$*" in team | beta) to=$1 ;; *) fail "say who it's for: mise ios testflight team, or beta for everybody" ;; esac
-    version=$(scripts/version.sh)
+    version=${MEH_VERSION:-$(scripts/version.sh)}
+    MEH_VERSION=$version
+    export MEH_VERSION
     case "$version" in
       *.changed) fail 'commit first. What testers get is built from a commit' ;;
       *-dev.*) MEH_BUILT_FOR=nightly ;;
@@ -468,12 +470,16 @@ project, choose this phone and build once, so Xcode makes one"
     [ -n "${MEH_SENTRY_DSN:-}" ] || fail "this build couldn't report to Sentry. Sign in with gh auth login, so it can read the DSN from GitHub.
 Or go without, with MEH_SENTRY_DSN=none"
     team=GYRQ5A56S5
-    MEH_NAME=$(scripts/version.sh --name)
+    MEH_NAME=${version%%-*}
     MEH_BUILD=$(scripts/version.sh --build)
     apple_build=$MEH_BUILD
     [ "$MEH_BUILT_FOR" = nightly ] || apple_build=$MEH_BUILD.1
     app_store
     already=$(node scripts/ios-testflight.mjs has "$MEH_NAME" "$apple_build" "$to") || fail "couldn't ask Apple which builds it has"
+    if [ "$already" = newer ]; then
+      echo "TestFlight already has a newer build of $MEH_NAME, so Beta keeps it"
+      exit 0
+    fi
     if [ "$already" = no ]; then
       release=$repo/target/ios-release.noindex
       rm -rf "$release"

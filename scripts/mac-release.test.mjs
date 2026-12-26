@@ -592,6 +592,7 @@ test('ios.sh testflight signs for the team that has the app, with the .p8 from t
       case "$1" in
         rev-parse) case "$*" in *refs/tags*) [ -n "\${TAGGED:-}" ] || exit 1; echo "${folder}/.git" ;; *) echo "${folder}/.git" ;; esac ;;
         merge-base) [ "$2" != --is-ancestor ] || [ -z "\${ELSEWHERE:-}" ] || exit 1; echo "${folder}/.git" ;;
+        tag) [ -z "\${TAGGED:-}" ] || echo v0.4.1 ;;
         rev-list) echo 42 ;;
         worktree) exit 0 ;;
         config) exit 1 ;;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
 import { appStore } from './app-store.mjs';
-import { forTestFlight, has, offer } from './ios-testflight.mjs';
+import { forTestFlight, uploadStatus, offer } from './ios-testflight.mjs';
 
 const apple = ({ states, refuses, dislikes, texts = [], groups = [], uploads = [] }) => {
   const asked = [];
@@ -14,7 +14,7 @@ const apple = ({ states, refuses, dislikes, texts = [], groups = [], uploads = [
       const detail = outside ? [{ type: 'buildBetaDetails', id: 'd1', attributes: { externalBuildState: outside, internalBuildState: inside } }] : [];
       return { data: [{ id: 'b1', attributes: { processingState: processing } }], included: [...detail, ...groups.map((id) => ({ type: 'betaGroups', id }))] };
     }
-    if (method === 'GET' && path.startsWith('/v1/apps/a1/buildUploads?')) return { data: uploads.map((state) => ({ attributes: { state: { state } } })) };
+    if (method === 'GET' && path.startsWith('/v1/apps/a1/buildUploads?')) return { data: uploads.map((state) => ({ attributes: { state: { state }, cfBundleVersion: '1500' } })) };
     if (method === 'GET') return { data: texts };
     asked.push([`${method} ${path}`, body.data]);
     if (body.data.attributes?.whatsNew?.match(dislikes ?? /^$/)) throw Object.assign(new Error('App Store Connect (422)'), { status: 422 });
@@ -94,11 +94,14 @@ test('Apple gets an hour', async () => {
 });
 
 test('an upload that Apple has not turned into a build yet is not sent again', async () => {
-  const knows = (uploads, states = [[]]) => has(apple({ states, uploads }).store, about);
-  assert.equal(await knows([]), false);
-  assert.equal(await knows([], [['PROCESSING']]), true);
-  assert.equal(await knows(['PROCESSING']), true);
-  assert.equal(await knows(['AWAITING_UPLOAD', 'FAILED']), false, 'one that broke off has to be sent again');
+  const knows = (uploads, states = [[]]) => uploadStatus(apple({ states, uploads }).store, about);
+  const { store } = apple({ states: [[]], uploads: ['COMPLETE'] });
+  assert.equal(await uploadStatus(store, { ...about, build: '999.1' }), 'newer');
+  assert.equal(await uploadStatus(store, { ...about, build: '1500.1' }), 'no');
+  assert.equal(await knows([]), 'no');
+  assert.equal(await knows([], [['PROCESSING']]), 'yes');
+  assert.equal(await knows(['PROCESSING']), 'yes');
+  assert.equal(await knows(['AWAITING_UPLOAD', 'FAILED']), 'no', 'one that broke off has to be sent again');
 });
 
 test('a build for the team reaches nobody else, and asks for no review', async () => {

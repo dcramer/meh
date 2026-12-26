@@ -22,6 +22,7 @@ jobs:
     outputs:
       is_new: ${{ steps.look.outputs.is_new }}
       commit: ${{ steps.look.outputs.commit }}
+      version: ${{ steps.look.outputs.version }}
       since: ${{ steps.look.outputs.since }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,6 +36,7 @@ jobs:
         run: scripts/nightly.sh look >> "$GITHUB_OUTPUT"
       - if: steps.look.outputs.is_new == 'true'
         env:
+          MEH_VERSION: ${{ steps.look.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: scripts/nightly.sh tag
 
@@ -45,6 +47,7 @@ jobs:
     with:
       for: nightly
       ref: ${{ needs.look.outputs.commit }}
+      version: ${{ needs.look.outputs.version }}
       builds: true
     secrets: inherit
 
@@ -84,6 +87,8 @@ jobs:
           retention-days: 7
 
   publish:
+    env:
+      MEH_VERSION: ${{ needs.look.outputs.version }}
     needs: [look, build]
     runs-on: ubuntu-24.04
     environment:
@@ -142,6 +147,7 @@ jobs:
     uses: ./.github/workflows/testflight.yml
     with:
       ref: ${{ needs.look.outputs.commit }}
+      version: ${{ needs.look.outputs.version }}
       to: beta
       notes: ${{ needs.publish.outputs.phone }}
     secrets: inherit

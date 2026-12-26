@@ -1,7 +1,6 @@
 # How release notes are written
 
-An agent writes a release's notes, and a model writes a nightly's. The model gets this whole file, so it only says what's true of
-both.
+The same model proposes notes for releases and nightlies. It gets this whole file.
 
 ## Who reads them
 

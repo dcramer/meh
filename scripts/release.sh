@@ -72,7 +72,7 @@ to=$2
 shift 2
 
 if [ "$built_for" = nightly ]; then
-  MEH_VERSION=$("$here/version.sh")
+  MEH_VERSION=${MEH_VERSION:-$("$here/version.sh")}
   MEH_BUILD=$("$here/version.sh" --build)
   case "$MEH_VERSION" in
     *.changed) echo "commit first. A nightly is built from a commit" >&2; exit 1 ;;
@@ -92,9 +92,7 @@ if [ "$built_for" = nightly ]; then
   exit
 fi
 
-version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$here/../Cargo.toml")
-[ -n "$version" ] || { echo "couldn't find the version in Cargo.toml" >&2; exit 1; }
-
+version=${MEH_VERSION:-$("$here/version.sh" --name)}
 MEH_VERSION=$version
 MEH_BUILD=${MEH_BUILD:-$("$here/version.sh" --build)}
 MEH_BUILT_FOR=stable

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { setTimeout as after } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { ownStore } from './app-store.mjs';
@@ -44,12 +44,15 @@ export async function find(store, app, { version, build }) {
   return { id: data[0].id, processing: data[0].attributes.processingState, detail: detail?.id, inside: detail?.attributes.internalBuildState, outside: detail?.attributes.externalBuildState, groups };
 }
 
-export async function has(store, about) {
+export async function uploadStatus(store, about) {
   const app = await store.app();
-  if (await find(store, app, about)) return true;
-  const asked = new URLSearchParams({ 'filter[cfBundleVersion]': about.build, 'filter[cfBundleShortVersionString]': about.version, 'filter[platform]': 'IOS' });
+  if (await find(store, app, about)) return 'yes';
+  const asked = new URLSearchParams({ 'filter[cfBundleShortVersionString]': about.version, 'filter[platform]': 'IOS', limit: '200' });
   const { data = [] } = await store.ask('GET', `/v1/apps/${app}/buildUploads?${asked}`);
-  return data.some((one) => ON_ITS_WAY.includes(one.attributes.state?.state));
+  const builds = data.filter((one) => ON_ITS_WAY.includes(one.attributes.state?.state)).map((one) => one.attributes.cfBundleVersion);
+  if (builds.includes(about.build)) return 'yes';
+  if (builds.some((build) => build.localeCompare(about.build, 'en', { numeric: true }) > 0)) return 'newer';
+  return 'no';
 }
 
 export async function offer(store, { version, build, to, notes = '', channel, rest = after, now = Date.now }) {
@@ -122,11 +125,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const store = ownStore();
     if (step === 'has') {
       if (to === 'team') await store.team(await store.app());
-      console.log((await has(store, { version, build })) ? 'yes' : 'no');
+      console.log(await uploadStatus(store, { version, build }));
     } else if (step === 'offer') {
-      const written = `release-notes/${version}.md`;
       const channel = process.env.MEH_BUILT_FOR;
-      const notes = channel === 'stable' && existsSync(written) ? readFileSync(written, 'utf8') : process.env.MEH_NOTES;
+      const notes = channel === 'stable'
+        ? execFileSync('gh', ['release', 'view', `v${version}`, '--json', 'body', '--jq', '.body'], { encoding: 'utf8' })
+        : process.env.MEH_NOTES;
       console.log(`${to === 'team' ? 'The team' : GROUP} has build ${build}. ${await offer(store, { version, build, to, notes, channel })}`);
     } else {
       throw new Error("don't know what to do: has or offer");

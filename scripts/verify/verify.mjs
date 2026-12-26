@@ -15,7 +15,7 @@ const root = resolve(import.meta.dirname, '../..');
 const text = { type: 'string' };
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'stable' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' }, here: { type: 'boolean', default: false }, 'site-until': text, 'site-notice': text },
+  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, channel: { ...text, default: 'stable' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' }, here: { type: 'boolean', default: false }, 'site-until': text, 'site-notice': text },
 });
 const release = resolve(positionals[0]);
 const { version, commit = '' } = values;
@@ -57,18 +57,12 @@ const note = (scenario, result) => {
   console.log(`${result.outcome.padEnd(14)} ${result.name}${result.why ? `: ${result.why}` : ''}`);
 };
 
-function inspect({ check }) {
+function inspect() {
   const said = execFileSync('docker', ['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--user', `${process.getuid()}:${process.getgid()}`, '--env', 'HOME=/tmp', '--volume', `${root}/scripts:/scripts:ro`,
     '--volume', `${release}:/release:ro`, '--volume', `${resolve(values.installer)}:/install.sh:ro`, 'meh-verify',
     'node', '/scripts/verify/inspect.mjs', '/release', version, values.keys, '/install.sh', values.unsigned ? 'unsigned' : 'signed', values.channel, values['nightly-keys']], { encoding: 'utf8' });
   for (const line of said.trim().split('\n')) note('inspect', JSON.parse(line));
-  if (values.notes) {
-    return check('GitHub shows the release notes that are on main', () => {
-      const [shown, written] = [values.notes, values['written-notes']].map((file) => readFileSync(file, 'utf8').replaceAll('\r', '').trim());
-      if (!written || shown !== written) throw new Error(`they differ from release-notes/${version}.md`);
-    });
-  }
 }
 
 const run = async (scenario) => {

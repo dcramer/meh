@@ -77,7 +77,7 @@ export function write({ from, found }, since, tag, answer) {
   const written = fromAnswer(answer, found);
   const lines = written ?? fromTitles(found);
   const all = [
-    `What's new since ${last}. Nobody has tried this one by hand, so it may break.`,
+    tag.includes('-dev.') ? `What's new since ${last}. Nobody has tried this one by hand, so it may break.` : `What's new since ${last}. meh is still in beta.`,
     page(lines) || (found.length ? '' : "There's nothing in it that you'd notice."),
     `[Everything since ${last}](https://github.com/dcramer/meh/compare/${from}...${tag})`,
   ]
@@ -95,7 +95,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const end = randomUUID();
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `phone<<${end}\n${notes.phone}\n${end}\n`);
   } catch (error) {
-    console.log(`::warning::This nightly has no notes: ${error instanceof Error ? error.message.split('\n')[0] : error}`);
+    console.log(`::warning::This build has no notes: ${error instanceof Error ? error.message.split('\n')[0] : error}`);
     process.exit(1);
   }
 }

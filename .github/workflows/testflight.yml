@@ -9,6 +9,8 @@ on:
       to:
         type: string
         required: true
+      version:
+        type: string
       notes:
         description: What's new for phones, as plain text. Without it, a nightly's testers get a general line
         type: string
@@ -86,6 +88,7 @@ jobs:
           APPLE_KEY: ${{ secrets.APPLE_KEY }}
           APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
           APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
+          MEH_VERSION: ${{ inputs.version }}
           MEH_NOTES: ${{ inputs.notes }}
         run: |
           if [ "$TO" = beta ] && ! grep -q 'mise ios testflight beta' scripts/ios.sh; then set --; else set -- "$TO"; fi

@@ -75,7 +75,6 @@ before(async () => {
   for (const name of ['.node-version', 'agents/node.sums', 'rust-toolchain.toml']) await cp(resolve(import.meta.dirname, '..', name), join(repo, name));
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\n');
   await writeFile(join(repo, 'scripts/nightly-keys.txt'), 'one\ntwo\n');
-  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.1.0"\n');
   await writeFile(join(repo, '.gitignore'), '/target\n');
   await program('uname', 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac');
   await program('docker', '[ "$1" != build ] || cat > /dev/null');
@@ -128,23 +127,20 @@ test('every part of a release has the settings that GitHub has', async () => {
 });
 
 test('only a pushed tag with everything people download becomes a draft', async () => {
-  await refuses(['draft', built], /a release is the commit with the tag v0\.1\.0/);
-  git('tag', 'v0.1.0');
-  await refuses(['draft', built], /release-notes\/0\.1\.0\.md has to say what's new/);
-  git('tag', '-d', 'v0.1.0');
-  await mkdir(join(repo, 'release-notes'));
-  await writeFile(join(repo, 'release-notes/0.1.0.md'), 'The first one.\n');
-  git('add', '-A');
-  git('commit', '-qm', 'notes');
+  const notes = join(folder, 'notes.md');
+  await refuses(['draft', built, notes], /has to say what's new/);
+  await writeFile(notes, 'The first one.\n');
+  await refuses(['draft', built, notes], /a release is the commit with the tag v0\.1\.0/);
+  git('commit', '-q', '--allow-empty', '-m', 'release');
   git('tag', 'v0.1.0');
   await writeFile(join(built, 'build'), '0.1.0 another\n');
-  await refuses(['draft', built], /is of 0\.1\.0 another, but this is 0\.1\.0 /);
+  await refuses(['draft', built, notes], /is of 0\.1\.0 another, but this is 0\.1\.0 /);
   await writeFile(join(built, 'build'), `0.1.0 ${git('rev-parse', 'HEAD')}\n`);
-  await refuses(['draft', built], /git push origin v0\.1\.0/);
+  await refuses(['draft', built, notes], /git push origin v0\.1\.0/);
   git('push', '-q', 'origin', 'v0.1.0');
   for (const name of ['meh-windows-x64.exe', 'meh-linux-arm64.tar.gz']) {
     await rm(join(built, name));
-    await refuses(['draft', built], new RegExp(`no .*${name}`));
+    await refuses(['draft', built, notes], new RegExp(`no .*${name}`));
     await writeFile(join(built, name), name);
   }
   const tagAgain = async () => {
@@ -155,12 +151,12 @@ test('only a pushed tag with everything people download becomes a draft', async 
   await writeFile(join(repo, 'scripts/notice.txt'), 'version 0.0.9\n');
   git('commit', '-qam', 'hold');
   await tagAgain();
-  await refuses(['draft', built], /holds everybody at another version/);
+  await refuses(['draft', built, notes], /holds everybody at another version/);
   git('reset', '-q', '--hard', 'HEAD~1');
   await tagAgain();
-  await refusesWith(makeKey('another.pem')[0], ['draft', built], /belongs to none of these/);
-  await refusesWith('', ['draft', built], /MEH_RELEASE_KEY isn't set/);
-  const { status, stderr, calls } = await release('draft', built);
+  await refusesWith(makeKey('another.pem')[0], ['draft', built, notes], /belongs to none of these/);
+  await refusesWith('', ['draft', built, notes], /MEH_RELEASE_KEY isn't set/);
+  const { status, stderr, calls } = await release('draft', built, notes);
   assert.equal(status, 0, stderr);
   const [, files] = calls.match(/gh release create v0\.1\.0 --verify-tag --draft (.*)/);
   for (const name of [...DOWNLOADS, 'release.txt', 'release.txt.sig', 'install']) assert.ok(files.includes(`/${name}`), name);
@@ -168,10 +164,10 @@ test('only a pushed tag with everything people download becomes a draft', async 
   assert.match(await readFile(join(built, 'notice'), 'utf8'), /^version 0\.1\.0$/m, 'trying an update before publishing needs it');
   assert.match(await readFile(join(built, 'notice'), 'utf8'), /^build \d+$/m);
   for (const name of ['release.txt', 'release.txt.sig', 'install']) await readFile(join(built, name));
-  assert.match(files, /--notes-file release-notes\/0\.1\.0\.md /);
+  assert.ok(files.includes(`--notes-file ${notes} `));
   assert.match(calls, /the key is gone/);
   await program('gh', 'exit 0');
-  await refuses(['draft', built], /already has a release or a draft of 0\.1\.0/);
+  await refuses(['draft', built, notes], /already has a release or a draft of 0\.1\.0/);
 });
 
 test('only what was verified and published goes on the site, and without the key', async () => {

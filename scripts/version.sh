@@ -5,11 +5,8 @@ cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
 
-version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-[ -n "$version" ] || fail "couldn't find the version in Cargo.toml"
 case "${1:-}" in
-  '' | --build) ;;
-  --name) echo "$version"; exit ;;
+  '' | --build | --name) ;;
   *) fail "don't know $1" ;;
 esac
 commit=$(git rev-parse --verify --quiet HEAD) || fail "only a git checkout knows which build it is. MEH_VERSION and MEH_BUILD can say it"
@@ -24,13 +21,18 @@ done
 build=$(git rev-list --count "$on_main")
 [ "${1:-}" != --build ] || { echo "$build"; exit; }
 
+tags=$(git tag --merged HEAD --sort=-version:refname -l 'v*')
+last=$(printf '%s\n' "$tags" | grep -xE 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' | head -1)
 changed=''
 git diff --quiet HEAD -- || changed=.changed
-released=$(git rev-parse --verify --quiet "refs/tags/v$version^{commit}" || true)
-if [ "$released" = "$commit" ] && [ -z "$changed" ]; then
-  [ "$on_main" = "$commit" ] || fail "v$version isn't on main, so it could lack what a later build needs"
-  echo "$version"
+if [ -n "$last" ] && [ "$(git rev-parse "refs/tags/$last^{commit}")" = "$commit" ] && [ -z "$changed" ]; then
+  [ "$on_main" = "$commit" ] || fail "$last isn't on main, so it could lack what a later build needs"
+  echo "${last#v}"
   exit
 fi
-[ -z "$released" ] || version=${version%.*}.$((${version##*.} + 1))
+previous=${last:-v0.0.0}
+minor=${previous%.*}
+version=${minor%%.*}
+version=${version#v}.$((${minor##*.} + 1)).0
+[ "${1:-}" != --name ] || { echo "$version"; exit; }
 echo "$version-dev.$build+$(git rev-parse --short=7 HEAD)$changed"
