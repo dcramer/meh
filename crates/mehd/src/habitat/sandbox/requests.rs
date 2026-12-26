@@ -100,13 +100,13 @@ impl SandboxRequest {
                 git(&tree.path, ["branch", "-m", "--", &from, &to])?;
                 Value::Null
             }
-            SandboxAction::Save { on_unsaved } => json!(save_worktree(&tree, on_unsaved)?),
+            SandboxAction::Save { on_unsaved } => json!(apply_save_request(&tree, on_unsaved)?),
             SandboxAction::Restore { git } => json!(inside::restore(&git, &tree)?),
         })
     }
 }
 
-fn save_worktree(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<SaveResult, WorkerError> {
+fn apply_save_request(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<SaveResult, WorkerError> {
     Ok(SaveResult {
         is_saved: inside::save(tree, on_unsaved)?,
         leaves_nothing_else: has_no_extra_git_state(&tree.path, tree),

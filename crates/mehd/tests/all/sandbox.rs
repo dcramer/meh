@@ -21,7 +21,7 @@ use mehd::{
     habitat::SandboxInstance,
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
-        egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
+        egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
         isolation::platform_backend,
         layout::SandboxLayout,
     },
@@ -89,10 +89,10 @@ impl ProxyHost for Owner {
 }
 
 impl Landlord for Owner {
-    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         let account = Account::key(REAL);
-        Ok(ProxyConfig {
-            port: None,
+        Ok(EgressProxyConfig {
+            dev_server_port: None,
             thread,
             profile: ProfileId::made_at(1),
             repository: "acme/api".to_owned(),
@@ -123,7 +123,7 @@ impl ProxyHost for OnAPlan {
 }
 
 impl Landlord for OnAPlan {
-    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         if self.was_updated.load(Relaxed) {
             return Err("it has no plan for sandboxes any more".to_owned());
         }
@@ -131,7 +131,7 @@ impl Landlord for OnAPlan {
             file: "auth.json".to_owned(),
             told_in: None,
         };
-        Ok(ProxyConfig {
+        Ok(EgressProxyConfig {
             models,
             profile: self.profile,
             ..Owner.proxy_config(thread)?
@@ -156,7 +156,7 @@ impl ProxyHost for WithExtensions {
 }
 
 impl Landlord for WithExtensions {
-    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         Owner.proxy_config(thread)
     }
 
@@ -698,7 +698,10 @@ async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
         its.work.clone(),
     ));
     its.runners = runners(&its.its);
-    assert!(!its.its.is_signed_in(), "nobody signed in for sandboxes");
+    assert!(
+        !its.its.passes_sign_in_precheck(),
+        "nobody signed in for sandboxes"
+    );
     let own = |of: ProfileId| {
         let all = home.sign_ins_of_sandboxes();
         let folder = all.join(of.to_string());
@@ -707,7 +710,7 @@ async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
         folder
     };
     let (kept, anothers) = (own(profile), own(ProfileId::made_at(2)));
-    assert!(its.its.is_signed_in());
+    assert!(its.its.passes_sign_in_precheck());
 
     let dana = Account::Subscription {
         email: Some("dana@acme.dev".to_owned()),

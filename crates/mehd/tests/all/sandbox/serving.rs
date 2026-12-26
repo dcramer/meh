@@ -6,7 +6,7 @@ use mehd::{
     habitat::SandboxInstance,
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
-        egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
+        egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
         layout::SandboxLayout,
     },
     home::Home,
@@ -32,10 +32,10 @@ impl ProxyHost for Serves {
 }
 
 impl Landlord for Serves {
-    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
-        let port = Some(self.0);
-        Ok(ProxyConfig {
-            port,
+    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
+        let dev_server_port = Some(self.0);
+        Ok(EgressProxyConfig {
+            dev_server_port,
             ..Owner.proxy_config(thread)?
         })
     }

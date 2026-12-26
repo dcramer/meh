@@ -97,7 +97,7 @@ fn parse_lsof_listeners(output: &str) -> impl Iterator<Item = u32> {
     })
 }
 
-pub fn external_listeners_in_block(start_port: u16, sandbox_tag: &str) -> BTreeSet<u32> {
+pub fn observed_external_listeners(start_port: u16, sandbox_tag: &str) -> BTreeSet<u32> {
     let range = format!("{start_port}-{}", start_port + BLOCK_SIZE - 1);
     let mut lsof = Command::new("/usr/sbin/lsof");
     lsof.args(["-nP", "-Fpn", "-sTCP:LISTEN"]);
@@ -136,7 +136,7 @@ mod tests {
         drop(tcp);
         let udp = UdpSocket::bind((Ipv6Addr::LOCALHOST, port)).unwrap();
         assert!(!is_port_free(port));
-        let others = external_listeners_in_block(block.start_port, "tools.meh.room.none");
+        let others = observed_external_listeners(block.start_port, "tools.meh.room.none");
         assert!(others.contains(&std::process::id()));
         drop(udp);
     }

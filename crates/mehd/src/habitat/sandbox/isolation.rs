@@ -38,7 +38,7 @@ pub struct ProxyBinding {
 
 pub struct SpawnedSandbox {
     pub launcher_pid: u32,
-    pub init_pid: u32,
+    pub supervisor_pid: u32,
 }
 
 pub fn platform_backend(user_home: PathBuf) -> Arc<dyn IsolationBackend> {
@@ -48,9 +48,9 @@ pub fn platform_backend(user_home: PathBuf) -> Arc<dyn IsolationBackend> {
     return Arc::new(Seatbelt { home: user_home });
 }
 
-pub fn wrap_without_keychain(command: Vec<String>) -> Vec<String> {
+pub fn restrict_macos_keychain_lookups(command: Vec<String>) -> Vec<String> {
     #[cfg(target_os = "macos")]
-    return seatbelt::wrap_without_keychain(command);
+    return seatbelt::restrict_macos_keychain_lookups(command);
     #[cfg(not(target_os = "macos"))]
     command
 }
@@ -69,7 +69,7 @@ pub trait IsolationBackend: Send + Sync {
     fn terminate<'a>(&'a self, layout: &'a SandboxLayout) -> Reply<'a, ()>;
     fn is_port_listening(&self, layout: &SandboxLayout, port: u16) -> io::Result<bool>;
 
-    fn runner_pid(&self, init_pid: u32) -> u32 {
-        init_pid
+    fn runner_or_supervisor_pid(&self, supervisor_pid: u32) -> u32 {
+        supervisor_pid
     }
 }

@@ -83,7 +83,7 @@ impl GuardState {
     pub fn cleanup(&self) -> Result<(), String> {
         processes::kill_all_with_tag(&self.name)?;
         if let Some(folders) = &self.leads_in_from {
-            folders.remove_symlinks(&self.name);
+            folders.remove_files_with_prefix(&self.name);
         }
         delete(&self.folder).map_err(|error| error.to_string())
     }
@@ -99,9 +99,9 @@ impl GuardState {
             .collect()
     }
 
-    async fn check_external_listeners(&self) -> io::Result<BTreeSet<u32>> {
+    async fn scan_external_listeners(&self) -> io::Result<BTreeSet<u32>> {
         let (start_port, sandbox_tag) = (self.block, self.room.clone());
-        let scan = move || port_block::external_listeners_in_block(start_port, &sandbox_tag);
+        let scan = move || port_block::observed_external_listeners(start_port, &sandbox_tag);
         Ok(meh_telemetry::blocking(scan).await?)
     }
 
@@ -123,10 +123,10 @@ impl GuardState {
                 _ = sigterm.recv() => break,
                 _ = sigint.recv() => break,
                 () = sleep(PORT_CHECK_INTERVAL) => {
-                    let others = self.check_external_listeners().await?;
+                    let others = self.scan_external_listeners().await?;
                     if !others.is_empty() {
                         sleep(PORT_RECHECK_DELAY).await;
-                        if !self.check_external_listeners().await?.is_disjoint(&others) {
+                        if !self.scan_external_listeners().await?.is_disjoint(&others) {
                             eprintln!("a program outside listens on a port of this sandbox");
                             break;
                         }

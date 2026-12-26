@@ -42,7 +42,7 @@ impl SandboxHandle for CantStart {
         path
     }
 
-    fn is_signed_in(&self) -> bool {
+    fn passes_sign_in_precheck(&self) -> bool {
         true
     }
 

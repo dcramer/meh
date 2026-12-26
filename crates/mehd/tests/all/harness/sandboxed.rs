@@ -23,7 +23,7 @@ use mehd::{
         LivesIn, NewSandbox, Worktree,
         sandbox::{
             Grounds, Landlord, Lodgers, OnDevice,
-            egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
+            egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
             isolation::platform_backend,
             layout::SandboxLayout,
         },
@@ -69,9 +69,9 @@ impl ProxyHost for Owner {
 }
 
 impl Landlord for Owner {
-    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
-        Ok(ProxyConfig {
-            port: None,
+    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
+        Ok(EgressProxyConfig {
+            dev_server_port: None,
             thread,
             profile: ProfileId::made_at(1),
             repository: "acme/api".to_owned(),

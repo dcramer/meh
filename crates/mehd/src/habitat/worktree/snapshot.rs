@@ -169,7 +169,11 @@ mod tests {
         fs::remove_file(tree.path.join("old")).unwrap();
         fs::write(tree.path.join("changed"), "again").unwrap();
         fs::write(tree.path.join("new"), "x").unwrap();
-        assert!(inspect(&repo.repo(), &tree).unwrap().can_snapshot_all());
+        assert!(
+            inspect(&repo.repo(), &tree)
+                .unwrap()
+                .is_full_snapshot_eligible()
+        );
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         assert!(!tree.path.exists());
 
@@ -178,7 +182,11 @@ mod tests {
         assert_eq!(read("old"), None);
         assert_eq!(read("changed").unwrap(), "again");
         assert_eq!(read("new").unwrap(), "x");
-        assert!(!inspect(&repo.repo(), &tree).unwrap().is_clean());
+        assert!(
+            !inspect(&repo.repo(), &tree)
+                .unwrap()
+                .can_remove_without_saving()
+        );
 
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         delete_saved_refs(&repo.repo(), &tree).unwrap();
@@ -208,7 +216,11 @@ mod tests {
         let before = status(&tree);
         assert_eq!(before.lines().count(), 6, "{before}");
 
-        assert!(inspect(&repo.repo(), &tree).unwrap().can_snapshot_all());
+        assert!(
+            inspect(&repo.repo(), &tree)
+                .unwrap()
+                .is_full_snapshot_eligible()
+        );
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(status(&tree), before);
@@ -439,7 +451,7 @@ mod tests {
     fn too_much_that_is_new_isnt_saved_but_in_a_chat_it_is() {
         let repo = Repo::new();
         let goes = |tree: &Worktree, on_unsaved, is_chat| {
-            let staged = save_and_remove(&repo.repo(), tree, on_unsaved, is_chat).unwrap();
+            let staged = prepare_removal(&repo.repo(), tree, on_unsaved, is_chat).unwrap();
             staged.map(|staged| staged.delete().unwrap()).is_some()
         };
         for is_chat in [false, true] {

@@ -106,13 +106,14 @@ impl InRoom {
             .bind_proxy(&self.layout)
             .map_err(said)?;
         let binds_it_itself = binding.forward_socket.is_none();
-        let forwarder = binding
-            .forward_socket
-            .zip(config.port)
-            .and_then(|(at, port)| {
-                let opened = PortForwarder::bind(port, &at);
-                log_error("couldn't lead to what a sandbox serves", opened)
-            });
+        let forwarder =
+            binding
+                .forward_socket
+                .zip(config.dev_server_port)
+                .and_then(|(at, port)| {
+                    let opened = PortForwarder::bind(port, &at);
+                    log_error("couldn't lead to what a sandbox serves", opened)
+                });
         let internet = self.grounds.internet.clone();
         let proxy = EgressProxy::start(binding.listener, config, keys, landlord.clone(), internet);
         let its = Arc::new(Opened {
@@ -202,7 +203,7 @@ impl InRoom {
             work_dir: self.work.clone(),
             read_paths: self.reads(),
             write_paths,
-            dev_port: opened.proxy.config().port,
+            dev_port: opened.proxy.config().dev_server_port,
             environment: self.environment(opened),
         })
     }
@@ -235,8 +236,8 @@ impl InRoom {
         };
         let spawned = isolation.spawn(&spec, launch).await?;
         let file = runner_pid_file(&self.layout.sockets_dir(), new.id);
-        fs::write(file, spawned.init_pid.to_string()).map_err(said)?;
-        Ok(spawned.init_pid)
+        fs::write(file, spawned.supervisor_pid.to_string()).map_err(said)?;
+        Ok(spawned.supervisor_pid)
     }
 
     fn gives_skills(&self, packs: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
@@ -324,7 +325,7 @@ impl Starts for InRoom {
     }
 
     fn runner_behind(&self, first: u32) -> u32 {
-        self.grounds.isolation.runner_pid(first)
+        self.grounds.isolation.runner_or_supervisor_pid(first)
     }
 
     fn is_for_one(&self) -> bool {
@@ -366,7 +367,7 @@ impl SandboxHandle for InRoom {
             .rewrite_path(&self.layout, &self.reads(), given)
     }
 
-    fn is_signed_in(&self) -> bool {
+    fn passes_sign_in_precheck(&self) -> bool {
         let Ok(opened) = self.door() else {
             return true;
         };

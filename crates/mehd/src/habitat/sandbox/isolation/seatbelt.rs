@@ -36,12 +36,12 @@ const START_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(3);
 const NO_PROXY_STATE_ERROR: &str = "a sandbox has no door yet";
 pub const GUARD_SUBCOMMAND: &str = "guard";
-const DENY_KEYCHAIN_PROFILE: &str = "(version 1)(allow default)(deny mach-lookup \
+const DENY_KEYCHAIN_LOOKUPS_PROFILE: &str = "(version 1)(allow default)(deny mach-lookup \
 (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\") \
 (global-name \"com.apple.security.agent\") (global-name \"com.apple.authd\"))";
 
-pub fn wrap_without_keychain(command: Vec<String>) -> Vec<String> {
-    let prefix = [guard::SANDBOX_EXEC_BIN, "-p", DENY_KEYCHAIN_PROFILE];
+pub fn restrict_macos_keychain_lookups(command: Vec<String>) -> Vec<String> {
+    let prefix = [guard::SANDBOX_EXEC_BIN, "-p", DENY_KEYCHAIN_LOOKUPS_PROFILE];
     prefix
         .map(str::to_owned)
         .into_iter()
@@ -174,7 +174,7 @@ impl Seatbelt {
             let pid = guard.id().unwrap_or_default();
             return Ok(SpawnedSandbox {
                 launcher_pid: pid,
-                init_pid: pid,
+                supervisor_pid: pid,
             });
         }
         let _ = guard.kill().await;

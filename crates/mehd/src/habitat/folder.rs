@@ -74,7 +74,7 @@ impl Habitat for Folder {
     }
 
     fn look(&self) -> Reply<'_, WorktreeStatus> {
-        Box::pin(async { Ok(WorktreeStatus::CLEAN) })
+        Box::pin(async { Ok(WorktreeStatus::NONE_UNSAVED) })
     }
 
     fn has_nothing_saved(&self) -> Reply<'_, bool> {

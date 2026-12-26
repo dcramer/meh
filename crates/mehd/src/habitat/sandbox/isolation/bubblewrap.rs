@@ -298,7 +298,7 @@ impl Bubblewrap {
         {
             return Ok(SpawnedSandbox {
                 launcher_pid,
-                init_pid: info.child_pid,
+                supervisor_pid: info.child_pid,
             });
         }
         Process::new(child).end().await;
@@ -420,12 +420,14 @@ impl IsolationBackend for Bubblewrap {
         Ok(false)
     }
 
-    fn runner_pid(&self, init_pid: u32) -> u32 {
-        let children = fs::read_to_string(format!("/proc/{init_pid}/task/{init_pid}/children"));
+    fn runner_or_supervisor_pid(&self, supervisor_pid: u32) -> u32 {
+        let children = fs::read_to_string(format!(
+            "/proc/{supervisor_pid}/task/{supervisor_pid}/children"
+        ));
         let oldest = children
             .ok()
             .and_then(|all| all.split(' ').next()?.parse().ok());
-        oldest.unwrap_or(init_pid)
+        oldest.unwrap_or(supervisor_pid)
     }
 }
 

@@ -40,7 +40,7 @@ pub trait SandboxHandle: Starts {
     fn preview_host(&self) -> Option<&'static str>;
     fn is_port_listening(&self, port: u16) -> Result<bool, String>;
     fn rewrite_path(&self, path: String) -> String;
-    fn is_signed_in(&self) -> bool;
+    fn passes_sign_in_precheck(&self) -> bool;
     fn prepare_session(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession>;
 }
 
@@ -431,7 +431,9 @@ impl Runtime for Arc<MultiRuntime> {
     ) -> Reply<'_, StartResult> {
         Box::pin(async move {
             let spec = match self.sandboxes.sandbox_for(spec.thread)? {
-                Some(sandbox) if !sandbox.is_signed_in() => return Ok(StartResult::NotSignedIn),
+                Some(sandbox) if !sandbox.passes_sign_in_precheck() => {
+                    return Ok(StartResult::NotSignedIn);
+                }
                 Some(sandbox) => sandbox.prepare_session(spec).await?,
                 None => spec,
             };

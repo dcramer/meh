@@ -33,7 +33,7 @@ use mehd::{
         SandboxInstance,
         sandbox::{
             Grounds, InRoom, Landlord,
-            egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
+            egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
             isolation::platform_backend,
             layout::SandboxLayout,
         },
@@ -323,7 +323,7 @@ impl ProxyHost for Owner {
 }
 
 impl Landlord for Owner {
-    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         let its = json!({
             "apis": {(named(self.api)): {"url": AT}},
             "models": {"url": format!("{AT}/models")},
@@ -333,8 +333,8 @@ impl Landlord for Owner {
         let account = Account::at_provider("acme", KeyId::made_at(1), REAL);
         let models =
             Described::default().gets_to_its_models(small_agent(), &account, Some(&provider));
-        Ok(ProxyConfig {
-            port: None,
+        Ok(EgressProxyConfig {
+            dev_server_port: None,
             thread,
             profile: ProfileId::made_at(1),
             repository: "acme/api".to_owned(),

@@ -96,15 +96,15 @@ impl UserFolders {
         Ok(links)
     }
 
-    pub fn remove_symlinks(&self, name: &str) {
+    pub fn remove_files_with_prefix(&self, name: &str) {
         for folder in [&self.temporary, &self.cache] {
             let entries = fs::read_dir(folder).into_iter().flatten().flatten();
             let matching = entries.filter(|entry| {
                 let file_name = entry.file_name();
                 file_name.to_str().is_some_and(|s| s.starts_with(name))
             });
-            for link in matching {
-                let _ = fs::remove_file(link.path());
+            for entry in matching {
+                let _ = fs::remove_file(entry.path());
             }
         }
     }

@@ -1,5 +1,5 @@
 use super::{
-    egress_proxy::{ProxyConfig, ProxyHost},
+    egress_proxy::{EgressProxyConfig, ProxyHost},
     layout::{SandboxLayout, list_sandbox_threads},
     starting::{Grounds, InRoom},
 };
@@ -21,7 +21,7 @@ pub trait Lodgers: Send + Sync {
 }
 
 pub trait Landlord: ProxyHost {
-    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String>;
+    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String>;
 
     fn read_by_extensions(&self) -> Vec<PathBuf> {
         vec![]

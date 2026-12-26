@@ -27,7 +27,7 @@ struct Company {
 }
 
 impl Company {
-    async fn opens(&self, cfg: ProxyConfig) -> RunningProxy {
+    async fn opens(&self, cfg: EgressProxyConfig) -> RunningProxy {
         let its = self.clone();
         let answers = async move |mut asked: Asked| {
             let what = format!("{} {}", asked.method(), asked.uri());
@@ -63,7 +63,7 @@ impl Company {
     }
 }
 
-fn on_a_plan() -> ProxyConfig {
+fn on_a_plan() -> EgressProxyConfig {
     let account = Account::ChatGpt {
         id: "oaiapp_1".to_owned(),
         email: None,

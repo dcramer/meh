@@ -83,9 +83,9 @@ struct RunningProxy {
     host: Arc<FakeHost>,
 }
 
-fn config(of: Harness, account: &Account) -> ProxyConfig {
-    ProxyConfig {
-        port: None,
+fn config(of: Harness, account: &Account) -> EgressProxyConfig {
+    EgressProxyConfig {
+        dev_server_port: None,
         thread: ThreadId::made_at(1),
         profile: ProfileId::made_at(2),
         repository: "acme/api".to_owned(),
@@ -93,11 +93,11 @@ fn config(of: Harness, account: &Account) -> ProxyConfig {
     }
 }
 
-fn with_a_key(of: Harness) -> ProxyConfig {
+fn with_a_key(of: Harness) -> EgressProxyConfig {
     config(of, &Account::key(REAL))
 }
 
-fn with_a_subscription() -> ProxyConfig {
+fn with_a_subscription() -> EgressProxyConfig {
     let person = Account::Subscription {
         email: None,
         plan: None,
@@ -106,7 +106,11 @@ fn with_a_subscription() -> ProxyConfig {
     config(Harness::ClaudeCode, &person)
 }
 
-async fn start_proxy(config: ProxyConfig, internet: Internet, host: FakeHost) -> RunningProxy {
+async fn start_proxy(
+    config: EgressProxyConfig,
+    internet: Internet,
+    host: FakeHost,
+) -> RunningProxy {
     lets_a_mac_open_enough();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();

@@ -87,7 +87,7 @@ impl ProxyState {
         if request.is_push() {
             let parsed = timeout(PUSH_PARSE_TIMEOUT, request.pushed_refs()).await;
             let Ok(Some(ref_names)) = parsed else {
-                return block(BlockReason::UnparseablePush);
+                return block(BlockReason::UnreadablePushRefs);
             };
             if let Err(why) = self.check_push_refs(&ref_names) {
                 return block(why);

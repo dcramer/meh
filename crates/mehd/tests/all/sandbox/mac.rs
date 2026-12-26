@@ -3,7 +3,7 @@ use meh_proto::id::ThreadId;
 use mehd::{
     habitat::{
         SandboxInstance,
-        sandbox::{Grounds, InRoom, wrap_without_keychain},
+        sandbox::{Grounds, InRoom, restrict_macos_keychain_lookups},
     },
     home::Home,
     internet::Internet,
@@ -274,7 +274,7 @@ async fn the_macs_own_services_are_refused() {
 
 fn away_from_it(command: &[&str]) -> [String; 2] {
     let command = command.iter().map(|word| (*word).to_owned()).collect();
-    let command = wrap_without_keychain(command);
+    let command = restrict_macos_keychain_lookups(command);
     let said = Command::new(&command[0]).args(&command[1..]).output();
     let said = said.unwrap();
     [said.stdout, said.stderr].map(|it| String::from_utf8(it).unwrap())

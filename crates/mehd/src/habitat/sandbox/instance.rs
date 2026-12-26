@@ -51,7 +51,7 @@ pub struct Sandbox {
 }
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-const MAX_SYNC_RETRIES: usize = 5;
+const MAX_SYNC_ATTEMPTS: usize = 5;
 const CACHED_IDLE_QUESTIONS: [Question; 2] = [Question::LastWorkedIn, Question::IsUntouched];
 
 pub(super) type Outcome<T> = Result<T, WorkerError>;
@@ -164,7 +164,7 @@ impl Sandbox {
     }
 
     async fn sync_commits_to_repo(&self) -> Outcome<String> {
-        for _ in 0..MAX_SYNC_RETRIES {
+        for _ in 0..MAX_SYNC_ATTEMPTS {
             let baseline = self.in_repo(|repo, sandbox| {
                 let last_synced =
                     commits::last_home(repo, &sandbox.tree.branch).map_err(agent_error)?;
@@ -284,7 +284,7 @@ impl Sandbox {
         self.request(rename).await
     }
 
-    async fn save_before_removal(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
+    async fn prepare_for_removal(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
         let marker = self.instance.room.no_extra_work_marker();
         let saved: Outcome<SaveResult> = self.request(SandboxAction::Save { on_unsaved }).await;
         let saved = match saved {
@@ -356,7 +356,7 @@ impl Habitat for Sandbox {
     fn look(&self) -> Reply<'_, WorktreeStatus> {
         Box::pin(async move {
             if !self.is_there() {
-                return Ok(WorktreeStatus::CLEAN);
+                return Ok(WorktreeStatus::NONE_UNSAVED);
             }
             match self.cached_status() {
                 Some(cached) => Ok(cached.look),
@@ -375,7 +375,7 @@ impl Habitat for Sandbox {
     fn comes_back_at(&self) -> Reply<'_, String> {
         Box::pin(async move {
             self.comes_home().await?;
-            self.in_repo(|repo, sandbox| worktree::saved_head_commit(repo, &sandbox.tree))
+            self.in_repo(|repo, sandbox| worktree::current_or_saved_head(repo, &sandbox.tree))
                 .await
         })
     }
@@ -457,7 +457,7 @@ impl Habitat for Sandbox {
                 self.comes_home().await?;
             }
             self.in_repo(|repo, sandbox| {
-                let commit = worktree::saved_head_commit(repo, &sandbox.tree)?;
+                let commit = worktree::current_or_saved_head(repo, &sandbox.tree)?;
                 let copied = agent_worktree_include_files(repo, &sandbox.tree.base)?;
                 for_agents(repo.to_owned(), &commit, &copied)
             })
@@ -514,7 +514,7 @@ impl Habitat for Sandbox {
 
     fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
         Box::pin(async move {
-            if self.is_there() && !self.save_before_removal(on_unsaved).await? {
+            if self.is_there() && !self.prepare_for_removal(on_unsaved).await? {
                 return Ok(None);
             }
             let ended = self.runtime.end_room(self.thread).await;

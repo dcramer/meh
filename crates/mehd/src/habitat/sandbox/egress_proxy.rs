@@ -82,8 +82,8 @@ pub trait ProxyHost: Send + Sync {
     }
 }
 
-pub struct ProxyConfig {
-    pub port: Option<u16>,
+pub struct EgressProxyConfig {
+    pub dev_server_port: Option<u16>,
     pub thread: ThreadId,
     pub profile: ProfileId,
     pub repository: String,
@@ -144,7 +144,7 @@ impl Drop for EgressProxy {
 }
 
 struct ProxyState {
-    config: ProxyConfig,
+    config: EgressProxyConfig,
     host: Arc<dyn ProxyHost>,
     internet: Internet,
     secret: Option<String>,
@@ -167,7 +167,7 @@ enum Handler<'a> {
 impl EgressProxy {
     pub fn start(
         listener: ProxyListener,
-        config: ProxyConfig,
+        config: EgressProxyConfig,
         keys: ProxyKeys,
         host: Arc<dyn ProxyHost>,
         internet: Internet,
@@ -193,7 +193,7 @@ impl EgressProxy {
         }
     }
 
-    pub fn config(&self) -> &ProxyConfig {
+    pub fn config(&self) -> &EgressProxyConfig {
         &self.state.config
     }
 

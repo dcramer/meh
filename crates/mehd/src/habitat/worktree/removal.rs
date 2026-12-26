@@ -31,14 +31,14 @@ impl StagedDeletion {
     }
 }
 
-pub fn save_and_remove(
+pub fn prepare_removal(
     repo: &Path,
     tree: &Worktree,
     on_unsaved: OnUnsaved,
     is_chat: bool,
 ) -> Result<Option<StagedDeletion>> {
     one_at_a_time(repo, || {
-        if !save_unsaved_work(repo, tree, on_unsaved, is_chat)? {
+        if !apply_unsaved_work_policy(repo, tree, on_unsaved, is_chat)? {
             return Ok(None);
         }
         ignore_error_on_go_anyway(on_unsaved, record_head_ref(repo, tree))?;
@@ -59,17 +59,17 @@ fn ignore_error_on_go_anyway(on_unsaved: OnUnsaved, saved: Result<()>) -> Result
     }
 }
 
-pub fn save_unsaved_work(
+pub fn apply_unsaved_work_policy(
     repo: &Path,
     tree: &Worktree,
     on_unsaved: OnUnsaved,
     is_chat: bool,
 ) -> Result<bool> {
     let status = inspect(repo, tree)?;
-    if status.is_clean() {
+    if status.can_remove_without_saving() {
         return Ok(true);
     }
-    let all_saved = match status.can_snapshot_all() {
+    let all_saved = match status.is_full_snapshot_eligible() {
         true => snapshot::save(repo, tree),
         false => Ok(false),
     };
@@ -121,7 +121,7 @@ fn record_head_ref(repo: &Path, tree: &Worktree) -> Result<()> {
         Some(branch) if branch != tree.branch => {
             record_checked_out_branch(repo, tree, branch, commit)?
         }
-        _ => delete_checked_out_branch_ref(repo, tree)?,
+        _ => delete_checkout_marker(repo, tree)?,
     }
     update_saved_head(repo, tree, commit)
 }
@@ -137,7 +137,7 @@ fn record_checked_out_branch(
     git(repo, ["update-ref", &was_on(&tree.branch), &marker_commit]).map(drop)
 }
 
-fn delete_checked_out_branch_ref(repo: &Path, tree: &Worktree) -> Result<()> {
+fn delete_checkout_marker(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, ["update-ref", "-d", &was_on(&tree.branch)]).map(drop)
 }
 
@@ -229,7 +229,7 @@ pub fn delete_saved_refs(repo: &Path, tree: &Worktree) -> Result<()> {
         return Ok(());
     }
     git(repo, ["update-ref", "-d", &uncommitted(&tree.branch)])?;
-    delete_checked_out_branch_ref(repo, tree)?;
+    delete_checkout_marker(repo, tree)?;
     git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
 }
 
@@ -256,7 +256,7 @@ pub fn discard(repo: &Path, tree: &Worktree, has_folder: bool) -> Result<()> {
 }
 
 pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
-    one_at_a_time(repo, || match is_already_restored(repo, tree)? {
+    one_at_a_time(repo, || match prepare_existing_checkout(repo, tree)? {
         true => Ok(()),
         false => recreate_worktree(repo, tree),
     })?;
@@ -264,7 +264,7 @@ pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
 }
 
-fn is_already_restored(repo: &Path, tree: &Worktree) -> Result<bool> {
+fn prepare_existing_checkout(repo: &Path, tree: &Worktree) -> Result<bool> {
     let Ok(git_dir) = submodules::folder_of(&tree.path) else {
         return Ok(false);
     };
@@ -273,17 +273,17 @@ fn is_already_restored(repo: &Path, tree: &Worktree) -> Result<bool> {
         detach_worktree(repo, tree)?.delete_or_warn();
         return Ok(false);
     }
-    is_restored(repo, tree)
+    has_expected_branch(repo, tree)
 }
 
-pub fn is_restored(repo: &Path, tree: &Worktree) -> Result<bool> {
+pub fn has_expected_branch(repo: &Path, tree: &Worktree) -> Result<bool> {
     let Some(branch) = checked_out(tree)? else {
         return Ok(false);
     };
     Ok(branch == tree.branch || Some(branch) == recorded_checked_out_branch(repo, tree)?)
 }
 
-pub fn saved_head_commit(repo: &Path, tree: &Worktree) -> Result<String> {
+pub fn current_or_saved_head(repo: &Path, tree: &Worktree) -> Result<String> {
     let ended = where_it_ended(repo, &tree.branch);
     ended
         .and_then(|ref_name| commit_at(repo, &ref_name))
@@ -580,7 +580,7 @@ mod tests {
         let trees = tree.path.parent().unwrap();
         let there = || fs::read_dir(trees).unwrap().count();
 
-        let staged = save_and_remove(&repo.repo(), &tree, OnUnsaved::Save, false).unwrap();
+        let staged = prepare_removal(&repo.repo(), &tree, OnUnsaved::Save, false).unwrap();
         assert!(!tree.path.exists() && there() == 1);
         restore(&repo.repo(), &tree).unwrap();
         assert!(tree.path.join("README.md").exists(), "it isn't in the way");
@@ -708,7 +708,7 @@ mod tests {
             .unwrap()
             .join("index.lock");
         fs::write(&lock, "").unwrap();
-        let goes = |on_unsaved| save_and_remove(&repo.repo(), &tree, on_unsaved, false);
+        let goes = |on_unsaved| prepare_removal(&repo.repo(), &tree, on_unsaved, false);
         assert!(goes(OnUnsaved::SaveSome).is_err());
         assert!(tree.path.exists());
         goes(OnUnsaved::GoAnyway)
@@ -778,7 +778,7 @@ mod tests {
         let trees = tree.path.parent().unwrap();
         fs::rename(trees, repo.dir.join("away")).unwrap();
         assert!(inspect(&repo.repo(), &tree).is_err());
-        assert!(save_and_remove(&repo.repo(), &tree, OnUnsaved::GoAnyway, false).is_err());
+        assert!(prepare_removal(&repo.repo(), &tree, OnUnsaved::GoAnyway, false).is_err());
         fs::rename(repo.dir.join("away"), trees).unwrap();
         assert!(!inspect(&repo.repo(), &tree).unwrap().unsaved.uncommitted);
     }

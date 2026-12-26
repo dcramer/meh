@@ -26,7 +26,7 @@ pub enum BlockReason {
     #[error("a sandbox only pushes its own branch, not {0}")]
     AnotherBranch(String),
     #[error("meh can't tell what that push would change")]
-    UnparseablePush,
+    UnreadablePushRefs,
     #[error("meh only passes on what's for models, not {0}")]
     NotForModels(String),
 }

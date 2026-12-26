@@ -183,7 +183,7 @@ impl Actor {
             return Ok(None);
         }
         let status = self.habitat().look().await?;
-        Ok((!status.can_snapshot_all()).then_some(Cleanup::Kept))
+        Ok((!status.is_full_snapshot_eligible()).then_some(Cleanup::Kept))
     }
 
     pub(super) async fn cleaned_up(

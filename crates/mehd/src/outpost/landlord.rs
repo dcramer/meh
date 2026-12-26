@@ -7,7 +7,7 @@ use crate::{
         LivesIn,
         sandbox::{
             Landlord,
-            egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
+            egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
         },
     },
     harness::model_service::GetsToItsModels,
@@ -38,17 +38,17 @@ impl Outpost {
         })
     }
 
-    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         let local = self.0.worker.local(thread).map_err(error_string)?;
         let LivesIn::Sandbox(instance) = local.lives_in else {
             return Err("that thread has no sandbox".to_owned());
         };
         let profile = self.0.worker.summary(thread).map_err(error_string)?.profile;
-        Ok(ProxyConfig {
+        Ok(EgressProxyConfig {
             thread,
             profile,
             repository: instance.repository,
-            port: local.port,
+            dev_server_port: local.port,
             models: self.gets_to_its_models(profile)?,
         })
     }
@@ -135,7 +135,7 @@ impl ProxyHost for Outposts {
 }
 
 impl Landlord for Outposts {
-    fn proxy_config(&self, thread: ThreadId) -> Result<ProxyConfig, String> {
+    fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         self.outpost.get().ok_or(NOT_STARTED)?.proxy_config(thread)
     }
 

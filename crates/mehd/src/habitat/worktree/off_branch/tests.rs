@@ -16,7 +16,9 @@ fn stays(repo: &Repo, tree: &Worktree) {
         "{title}"
     );
     assert!(
-        !inspect(&repo.repo(), tree).unwrap().can_snapshot_all(),
+        !inspect(&repo.repo(), tree)
+            .unwrap()
+            .is_full_snapshot_eligible(),
         "{title}"
     );
     assert!(!repo.puts_away(tree, OnUnsaved::Save), "{title}");
@@ -30,7 +32,9 @@ fn goes(repo: &Repo, tree: &Worktree) {
         "{title}"
     );
     assert!(
-        inspect(&repo.repo(), tree).unwrap().can_snapshot_all(),
+        inspect(&repo.repo(), tree)
+            .unwrap()
+            .is_full_snapshot_eligible(),
         "{title}"
     );
     assert!(repo.puts_away(tree, OnUnsaved::Save));
@@ -48,7 +52,11 @@ fn what_an_unfinished_rebase_or_patch_put_aside_keeps_the_worktree() {
     assert!(run(&tree, "rebase --continue"));
     let changed = fs::read_to_string(tree.path.join("one")).unwrap();
     assert_eq!(changed, "changed");
-    assert!(inspect(&repo.repo(), &tree).unwrap().can_snapshot_all());
+    assert!(
+        inspect(&repo.repo(), &tree)
+            .unwrap()
+            .is_full_snapshot_eligible()
+    );
 
     let tree = repo.thread("Patch");
     let patch = repo.dir.join("a.patch");

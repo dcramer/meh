@@ -112,7 +112,7 @@ impl Habitat for Host {
     }
 
     fn comes_back_at(&self) -> Reply<'_, String> {
-        self.in_repo(|repo, host| worktree::saved_head_commit(repo, &host.tree))
+        self.in_repo(|repo, host| worktree::current_or_saved_head(repo, &host.tree))
     }
 
     fn comes_home(&self) -> Reply<'_, ()> {
@@ -150,7 +150,7 @@ impl Habitat for Host {
             if host.is_chat && !repo.exists() {
                 return Ok(ForAgents::default());
             }
-            let at = worktree::saved_head_commit(repo, &host.tree)?;
+            let at = worktree::current_or_saved_head(repo, &host.tree)?;
             let copied = agent_worktree_include_files(repo, &host.tree.base)?;
             for_agents(repo.to_owned(), &at, &copied)
         })
@@ -176,7 +176,7 @@ impl Habitat for Host {
 
     fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
         self.in_repo(move |repo, host| {
-            worktree::save_and_remove(repo, &host.tree, on_unsaved, host.is_chat)
+            worktree::prepare_removal(repo, &host.tree, on_unsaved, host.is_chat)
         })
     }
 
@@ -190,7 +190,7 @@ impl Habitat for Host {
     }
 
     fn has_come_back(&self) -> Reply<'_, bool> {
-        self.in_repo(|repo, host| worktree::is_restored(repo, &host.tree))
+        self.in_repo(|repo, host| worktree::has_expected_branch(repo, &host.tree))
     }
 
     fn expire(&self) -> Reply<'_, ()> {

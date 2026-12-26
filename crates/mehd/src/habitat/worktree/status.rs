@@ -75,7 +75,7 @@ pub struct WorktreeStatus {
 }
 
 impl WorktreeStatus {
-    pub const CLEAN: Self = Self {
+    pub const NONE_UNSAVED: Self = Self {
         unsaved: Unsaved { uncommitted: false },
         can_be_saved: true,
         has_too_much_new: false,
@@ -86,11 +86,11 @@ impl WorktreeStatus {
         has_too_much_new: false,
     };
 
-    pub fn is_clean(&self) -> bool {
+    pub fn can_remove_without_saving(&self) -> bool {
         !self.unsaved.uncommitted
     }
 
-    pub fn can_snapshot_all(&self) -> bool {
+    pub fn is_full_snapshot_eligible(&self) -> bool {
         self.can_be_saved && !self.has_too_much_new
     }
 }
@@ -132,7 +132,7 @@ fn inspect_missing(repo: &Path, tree: &Worktree) -> Result<WorktreeStatus> {
     };
     Ok(match has_work {
         true => WorktreeStatus::UNKNOWN,
-        false => WorktreeStatus::CLEAN,
+        false => WorktreeStatus::NONE_UNSAVED,
     })
 }
 
@@ -187,12 +187,16 @@ mod tests {
     fn knows_what_would_be_lost() {
         let repo = Repo::new();
         let tree = repo.thread("Work");
-        let is_clean = || inspect(&repo.repo(), &tree).unwrap().is_clean();
-        assert!(is_clean());
+        let can_remove = || {
+            inspect(&repo.repo(), &tree)
+                .unwrap()
+                .can_remove_without_saving()
+        };
+        assert!(can_remove());
         fs::write(tree.path.join("new"), "x").unwrap();
-        assert!(!is_clean());
+        assert!(!can_remove());
         commit(&tree.path, "new");
-        assert!(is_clean(), "its branch stays");
+        assert!(can_remove(), "its branch stays");
     }
 
     #[test]
@@ -205,7 +209,11 @@ mod tests {
         assert!(!inspect(&repo.repo(), &tree).unwrap().unsaved.uncommitted);
         fs::write(tree.path.join("User Story.md"), "x").unwrap();
         git(&tree.path, ["mv", "README.md", "Read Some.md"]).unwrap();
-        assert!(inspect(&repo.repo(), &tree).unwrap().can_snapshot_all());
+        assert!(
+            inspect(&repo.repo(), &tree)
+                .unwrap()
+                .is_full_snapshot_eligible()
+        );
     }
 
     #[test]
@@ -217,13 +225,25 @@ mod tests {
         git(&inside, ["init", "--quiet"]).unwrap();
         give_identity(&inside);
         commit(&inside, "file");
-        assert!(!inspect(&repo.repo(), &nested).unwrap().can_snapshot_all());
+        assert!(
+            !inspect(&repo.repo(), &nested)
+                .unwrap()
+                .is_full_snapshot_eligible()
+        );
 
         let loose = repo.thread("Loose");
         git(&loose.path, ["checkout", "--quiet", "--detach"]).unwrap();
-        assert!(inspect(&repo.repo(), &loose).unwrap().can_snapshot_all());
+        assert!(
+            inspect(&repo.repo(), &loose)
+                .unwrap()
+                .is_full_snapshot_eligible()
+        );
         commit(&loose.path, "on-no-branch");
-        assert!(!inspect(&repo.repo(), &loose).unwrap().can_snapshot_all());
+        assert!(
+            !inspect(&repo.repo(), &loose)
+                .unwrap()
+                .is_full_snapshot_eligible()
+        );
     }
 
     #[test]

@@ -87,7 +87,7 @@ impl Thread<'_> {
     }
 
     fn can_be_saved(&self) -> bool {
-        self.status().can_snapshot_all()
+        self.status().is_full_snapshot_eligible()
     }
 
     fn says_it_has_work(&self) -> bool {
@@ -447,7 +447,7 @@ fn a_merged_pull_request_says_nothing_about_a_submodules_commits() {
     let thread = project.with_submodules("Merged");
     commit(&thread.at("libs/sub"), "work");
     run(&thread.tree.path, "commit --quiet --all -m bump");
-    assert!(!thread.status().is_clean());
+    assert!(!thread.status().can_remove_without_saving());
 }
 
 #[test]

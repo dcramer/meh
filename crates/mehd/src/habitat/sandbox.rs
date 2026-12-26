@@ -18,7 +18,7 @@ mod starting;
 mod store;
 
 pub use instance::{NewSandbox, Sandbox, SandboxInstance};
-pub use isolation::wrap_without_keychain;
+pub use isolation::restrict_macos_keychain_lookups;
 pub use on_device::{Landlord, Lodgers, OnDevice};
 pub use requests::SandboxRequest;
 pub use starting::{Grounds, InRoom};
