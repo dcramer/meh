@@ -476,11 +476,11 @@ Or go without, with MEH_SENTRY_DSN=none"
     [ "$MEH_BUILT_FOR" = nightly ] || apple_build=$MEH_BUILD.1
     app_store
     already=$(node scripts/ios-testflight.mjs has "$MEH_NAME" "$apple_build" "$to") || fail "couldn't ask Apple which builds it has"
-    if [ "$already" = newer ]; then
+    if [ "$to" = beta ] && [ "$already" = newer ]; then
       echo "TestFlight already has a newer build of $MEH_NAME, so Beta keeps it"
       exit 0
     fi
-    if [ "$already" = no ]; then
+    if [ "$already" != yes ]; then
       release=$repo/target/ios-release.noindex
       rm -rf "$release"
       mkdir -p "$release"

@@ -678,6 +678,16 @@ echo "signed $(basename "$last") $how with $(tr -d '\\n\\t' < "$2")" >> "${logFi
     const asked = await readFile(logFile, 'utf8');
     assert.match(asked, /^node scripts\/ios-testflight\.mjs has \S+ 42 team /m);
     assert.match(asked, /^node scripts\/ios-testflight\.mjs offer \S+ 42 team /m);
+
+    await rm(logFile);
+    const overtaken = { ...env, HAS: 'newer' };
+    const beta = run('sh', [script('ios.sh'), 'testflight', 'beta'], overtaken);
+    assert.equal(beta.status, 0, beta.stderr);
+    assert.match(beta.stdout, /Beta keeps it/);
+    assert.doesNotMatch(await readFile(logFile, 'utf8'), /xcodebuild|mjs offer/);
+    const older = run('sh', [script('ios.sh'), 'testflight', 'team'], overtaken);
+    assert.equal(older.status, 0, older.stderr);
+    assert.match(await readFile(logFile, 'utf8'), /xcodebuild -exportArchive/);
   } finally {
     await rm(folder, { recursive: true });
     await rm(join(root, 'target/ios-release.noindex'), { recursive: true, force: true });
