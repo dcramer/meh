@@ -35,6 +35,7 @@ impl Screen {
         }
         self.closes_note(window, cx);
         self.is_over_nothing(cx);
+        self.releases_the_button(window, cx);
         self.mode = to;
         self.sight.stops();
         if to == Mode::Interact {
@@ -42,6 +43,21 @@ impl Screen {
         }
         self.settles(STEPS_FOR, cx);
         cx.notify();
+    }
+
+    fn releases_the_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_pressed = |holds: &mut Holds| matches!(holds, Holds::Button(_));
+        let Some(Holds::Button(which)) = self.holds.take_if(is_pressed) else {
+            return;
+        };
+        if let Some(at) = self.sight.nearest_to(window.mouse_position()) {
+            let press = Press {
+                which: Some(which),
+                clicks: 1,
+                held: window.modifiers(),
+            };
+            self.mouse(MouseIs::Up, at, press, window, cx);
+        }
     }
 
     fn shows_size(&self) -> Option<(u32, u32)> {
