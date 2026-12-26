@@ -1,7 +1,7 @@
 pub mod definitions;
 pub mod devices;
+mod files;
 pub mod html;
-mod images;
 mod plan;
 mod profiles;
 mod projects;
@@ -614,10 +614,10 @@ impl Tools {
                     .map_err(error_string)?;
                 Ok(reply)
             }
-            "html_show" | "image_show" => {
+            "html_show" | "file_show" => {
                 let content = match name {
                     "html_show" => vec![html::shown(outpost, thread, read(arguments)?).await?],
-                    _ => images::shown(outpost, thread, &read(arguments)?).await?,
+                    _ => files::shown(outpost, thread, &read(arguments)?).await?,
                 };
                 let by = "show".to_owned();
                 let reply = "Shown.".to_owned();

@@ -214,7 +214,12 @@ impl Shell {
     }
 
     pub(super) fn open_block(&mut self, at: BlockRef, window: &mut Window, cx: &mut Context<Self>) {
-        let block = self.page.read(cx).block(at);
+        let block = self.page.read(cx).block(at).or_else(|| {
+            self.side
+                .larges
+                .values()
+                .find_map(|large| large.page.read(cx).block(at))
+        });
         if let Some(block) = block {
             let tab = Tab::block(at.seq, at.index, &block);
             self.open_tab(tab, window, cx);

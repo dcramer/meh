@@ -2,7 +2,8 @@ import { type IconName, el, icon, iconButton } from "../dom.ts";
 import { copyButton, type Send } from "../markdown-view.ts";
 import { target } from "../markdown.ts";
 import { blobUrl, drawCleared, isCleared, wentWithThread } from "../missing.ts";
-import type { Block, BlockRef, Data, GalleryItem } from "../proto.ts";
+import { shownPathOf } from "../items.ts";
+import type { BesideBlock, Block, BlockRef, Data, GalleryItem } from "../proto.ts";
 import { app } from "./app.ts";
 import { chart } from "./chart.ts";
 import { code } from "./code.ts";
@@ -41,7 +42,14 @@ export interface CardContext extends Panel {
 type Draws = Pick<CardContext, "send" | "frames">;
 type App = Extract<Block, { type: "app" }>;
 
-export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardContext, openItself?: () => void): HTMLElement {
+export function drawCard(
+  block: Block,
+  ref: BlockRef,
+  by: Node[],
+  context: CardContext,
+  openItself?: () => void,
+  beside?: readonly BesideBlock[],
+): HTMLElement {
   if (block.type === "app" && !block.card) return appCard(block, ref, context);
   const { send, frames } = context;
   const name = nameOf(block);
@@ -54,7 +62,8 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
   const [hasLine, hasMore] = [has?.(block) === "line", has?.(block) === "more"];
   const more = hasMore ? el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => frames.unfold(ref)) }) : undefined;
   const line = hasLine ? el("span", { class: "media-line" }) : undefined;
-  const preview = draws(block, { ref, name, isWhole: false, most: IN_THREAD, send, frames, line, more, cleared: () => card.replaceWith(clearedCard(block)) });
+  const path = shownPathOf(block);
+  const preview = draws(block, { ref, name, ...(path && { path }), ...(beside?.length && { beside }), isWhole: false, most: IN_THREAD, send, frames, line, more, cleared: () => card.replaceWith(clearedCard(block)) });
   const card = el(
     "figure",
     { class: "card", label: name },
@@ -97,13 +106,13 @@ function appCard(block: App, ref: BlockRef, context: CardContext): HTMLElement {
   return card;
 }
 
-export function drawWhole(block: Block, ref: BlockRef, { send, frames, path }: Draws & { path?: string }): HTMLElement {
+export function drawWhole(block: Block, ref: BlockRef, { send, frames, path, beside }: Draws & { path?: string; beside?: readonly BesideBlock[] }): HTMLElement {
   const name = nameOf(block);
   const { draws, whole } = COMPONENTS[kindOf(block)];
   const inPlace = () => el("div", { class: "still" }, clearedCard(block));
   if (wentWithThread(block)) return el("div", { class: "whole", label: name }, inPlace());
   const cleared = () => all.replaceChildren(inPlace());
-  const its: Its = { ref, name, ...(path && { path }), isWhole: true, most: WHOLE, send, frames, cleared };
+  const its: Its = { ref, name, ...(path && { path }), ...(beside?.length && { beside }), isWhole: true, most: WHOLE, send, frames, cleared };
   if (whole) return whole(block, its);
   const all = el(
     "div",

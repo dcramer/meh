@@ -2251,7 +2251,12 @@ impl Actor {
         let Some(BlockRef { seq, index }) = BlockRef::read(said) else {
             return;
         };
-        let (at, event) = (At { seq, index }, self.page.event_at(seq));
+        let event = self.page.event_at(seq).or_else(|| {
+            self.large
+                .as_ref()
+                .and_then(|large| large.page.event_at(seq))
+        });
+        let at = At { seq, index };
         let block = event.as_ref().and_then(|it| it.kind.content().get(index));
         let row = block.map(|block| Row::thing(&Thing::shown(at, 0, block), str::to_owned));
         self.tell(json!({

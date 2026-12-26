@@ -479,6 +479,33 @@ test("file paths in subthread rows and messages from other threads stay plain te
   assert.equal(await tab.run("return document.querySelector('.theirs .words').textContent"), "See report and docs.");
 });
 
+test("links in a shown markdown delivery open sibling files shown with it, and refuse everything else", async () => {
+  const { tab, scene } = await host.open("running", { isOneBlock: true });
+  await tab.run(`meh.hear({
+    tell: "only",
+    thread: ${JSON.stringify(scene.thread)},
+    hasExpired: false,
+    at: { seq: 5, index: 0 },
+    block: {
+      type: "resource",
+      uri: "meh://shown/docs/report.md",
+      mime: "text/markdown",
+      data: { text: "See [Sheet 21](../21.jpg), [Missing](99.jpg), [Key](~/.ssh/id_rsa) and [Web](https://example.com)." },
+    },
+    path: "docs/report.md",
+    beside: [
+      { path: "docs/report.md", at: { seq: 5, index: 0 } },
+      { path: "21.jpg", at: { seq: 5, index: 1 } },
+    ],
+  })`);
+  await tab.run(atRest);
+  const links = await tab.run<string[]>("return [...document.querySelectorAll('.prose .link')].map((node) => node.textContent)");
+  assert.deepEqual(links, ["Sheet 21", "Web"]);
+  await tab.run("document.querySelector('.prose .link').click()");
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
+  assert.deepEqual(opened, [["attachment", "5/1"]]);
+});
+
 test("a turn that had nothing for you is one quiet line, and nobody hears about it", async () => {
   const { tab } = await host.open("quiet");
   const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ').trim()");

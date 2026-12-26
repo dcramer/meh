@@ -25,7 +25,7 @@ use crate::{
     saving,
     sending::Sending,
     subthreads,
-    tells::{Answering, AppReply, Comes, GalleryEntry, Host, Tells},
+    tells::{Answering, AppReply, BesideBlock, Comes, GalleryEntry, Host, Tells},
     workflow::WorkflowProgress,
 };
 use meh_link::{
@@ -78,7 +78,7 @@ mod files;
 #[cfg(test)]
 mod tests;
 
-use files::{LinkedFiles, file_uri, parse_url, wait_for};
+use files::{LinkedFiles, file_uri, parse_url, shown_path, wait_for};
 
 const DRAW: &str = "draw";
 const GONE: &str = "it isn't there anymore";
@@ -1338,6 +1338,31 @@ impl<V: View> Conversation<V> {
             at.ok().map(|at| copy.events[at].clone())
         })
         .flatten()
+        .or_else(|| {
+            let open = self.lock();
+            open.only.iter().find(|event| event.seq == seq).cloned()
+        })
+    }
+
+    fn beside_blocks(&self, seq: u64) -> Vec<BesideBlock> {
+        let open = self.lock();
+        let Some(event) = open.only.iter().find(|event| event.seq == seq) else {
+            return vec![];
+        };
+        let EventKind::Shown { content, .. } = &event.kind else {
+            return vec![];
+        };
+        content
+            .iter()
+            .enumerate()
+            .filter_map(|(index, block)| {
+                let path = shown_path(block)?;
+                Some(BesideBlock {
+                    path,
+                    at: BlockRef { seq, index },
+                })
+            })
+            .collect()
     }
 
     fn opens(&mut self, opening: impl FnOnce() -> Opening) {
@@ -1423,13 +1448,23 @@ impl<V: View> Conversation<V> {
         if let (Some((at, block)), Some(thread)) = (&self.only, self.thread()) {
             let at = *at;
             let has_expired = self.has_expired;
-            let path = self.only_file.as_deref();
+            let (shown_self, beside) = match self.only_file.is_some() {
+                true => (None, vec![]),
+                false => {
+                    let shown_self = shown_path(block);
+                    let beside = self.beside_blocks(at.seq);
+                    (shown_self, beside)
+                }
+            };
+            let path = self.only_file.as_deref().or(shown_self.as_deref());
+            let beside = (!beside.is_empty()).then_some(beside.as_slice());
             self.tell(&Tells::Only {
                 thread,
                 has_expired,
                 at,
                 block,
                 path,
+                beside,
             });
             self.drawing = step(DRAW);
             return;

@@ -579,18 +579,18 @@ pub const TOOLS: &[Tool] = &[
         }],
     },
     Tool {
-        name: "image_show",
-        about: "Show images, and 3D models they can turn, in the conversation: what they asked to \
-                see, or a screenshot that proves your work. Images your other tools return are \
-                folded away, so show the ones that matter.",
+        name: "file_show",
+        about: "Show files in the conversation: reports, images, 3D models, tables or data. One \
+                call is one delivery, and links in Markdown open sibling files shown with it. A \
+                path in text isn't a delivery.",
         arguments: &[argument(
             "files",
             Kind::List,
-            "Paths of PNG, JPEG, WebP, GIF or .glb files. A screenshot's path is in the answer of the \
-             tool that took it",
+            "Paths of files to show (Markdown, images, .glb, CSV, JSON, code, audio, or any file). \
+             Relative links inside a Markdown file open sibling files included in the same call",
         )
         .required()],
-        before: &[],
+        before: &[renamed("image_show")],
     },
     Tool {
         name: "page_open",

@@ -15,7 +15,7 @@ use crate::{
     pull_request::Together,
     said::{About, BlockRef, Place, Said},
     sidebar, subthreads,
-    tells::{Answering, AppReply, Comes, GalleryEntry, Host, Platform, Tells},
+    tells::{Answering, AppReply, BesideBlock, Comes, GalleryEntry, Host, Platform, Tells},
     workflow::WorkflowProgress,
 };
 use meh_link::{
@@ -620,6 +620,10 @@ fn tells() -> String {
             at: BlockRef { seq, index: 0 },
             block: &content[0],
             path: None,
+            beside: Some(&[BesideBlock {
+                path: "21.jpg".to_owned(),
+                at: BlockRef { seq, index: 1 },
+            }]),
         },
         Tells::Gallery {
             thread,

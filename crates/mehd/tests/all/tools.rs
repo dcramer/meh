@@ -389,6 +389,37 @@ async fn an_agent_shows_images_by_their_paths() {
         panic!("{content:?}");
     };
     assert_eq!((&**mime, name.as_deref()), ("image/gif", Some("dot.gif")));
+
+    let critic = place.folder.join("critic");
+    std::fs::create_dir_all(critic.join("sheets")).unwrap();
+    let report = critic.join("report.md");
+    let sheet = critic.join("sheets/21.gif");
+    std::fs::write(&report, "# Critic\n\nSee [21](sheets/21.gif).").unwrap();
+    std::fs::write(&sheet, gif).unwrap();
+    let reply = place.use_tool(
+        &own,
+        "file_show",
+        json!({"files": [report.to_str().unwrap(), sheet.to_str().unwrap()]}),
+    );
+    assert_eq!(reply, "Shown.");
+    let events = place.events(race).await;
+    let delivery = events
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            EventKind::Shown { content, .. } => Some(content),
+            _ => None,
+        })
+        .last()
+        .unwrap();
+    assert_eq!(delivery.len(), 2);
+    assert!(matches!(
+        &delivery[0],
+        Block::Resource { uri, mime, .. } if uri == "meh://shown/report.md" && mime == "text/markdown"
+    ));
+    assert!(matches!(
+        &delivery[1],
+        Block::Image { mime, name, .. } if mime == "image/gif" && name.as_deref() == Some("sheets/21.gif")
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]

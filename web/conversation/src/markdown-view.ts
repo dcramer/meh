@@ -9,6 +9,7 @@ import { offsetOf, settledIn } from "./settled.ts";
 import { whose } from "./computer.ts";
 
 export type Send = (call: Call) => void;
+export type ResolveFile = (path: string) => (() => void) | null;
 
 const COPIED_MS = 1500;
 const DIGITS_IN_INDENT = 2;
@@ -28,11 +29,18 @@ export class MarkdownView {
   #send: Send;
   #options: Options;
   #folds: Folds;
+  #resolveFile?: ResolveFile;
 
-  constructor(send: Send, options: Options = {}, folds: Folds = { key: "", opened: new Set(), keep: (_, change) => change() }) {
+  constructor(
+    send: Send,
+    options: Options = {},
+    folds: Folds = { key: "", opened: new Set(), keep: (_, change) => change() },
+    resolveFile?: ResolveFile,
+  ) {
     this.#send = send;
     this.#options = options;
     this.#folds = folds;
+    this.#resolveFile = resolveFile;
   }
 
   update(text: string, live = false) {
@@ -46,7 +54,7 @@ export class MarkdownView {
     blocks.forEach((block, i) => {
       if (this.#raw[first + i] === block.raw) return;
       this.#raw[first + i] = block.raw;
-      const node = drawBlock(block, this.#send, within(this.#folds, first + i));
+      const node = drawBlock(block, this.#send, within(this.#folds, first + i), "ltr", this.#resolveFile);
       const old = this.el.children[first + i];
       if (!old) this.el.append(node);
       else if (!patchInto(old, node)) old.replaceWith(node);
@@ -60,11 +68,12 @@ export class MarkdownView {
 
 const within = (folds: Folds, at: number | string): Folds => ({ ...folds, key: `${folds.key} ${at}` });
 
-const drawBlocks = (blocks: Md[], send: Send, folds: Folds, around: Way) => blocks.map((block, i) => drawBlock(block, send, within(folds, i), around));
+const drawBlocks = (blocks: Md[], send: Send, folds: Folds, around: Way, resolveFile?: ResolveFile) =>
+  blocks.map((block, i) => drawBlock(block, send, within(folds, i), around, resolveFile));
 
-function drawBlock(block: Md, send: Send, folds: Folds, around: Way = "ltr"): HTMLElement {
+function drawBlock(block: Md, send: Send, folds: Folds, around: Way = "ltr", resolveFile?: ResolveFile): HTMLElement {
   const way = wayOf(block) ?? around;
-  return turned(drawTurned(block, send, folds, way), way, around);
+  return turned(drawTurned(block, send, folds, way, resolveFile), way, around);
 }
 
 function turned<E extends HTMLElement>(node: E, way: Way, around: Way): E {
@@ -72,18 +81,18 @@ function turned<E extends HTMLElement>(node: E, way: Way, around: Way): E {
   return node;
 }
 
-function drawTurned(block: Md, send: Send, folds: Folds, way: Way): HTMLElement {
+function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?: ResolveFile): HTMLElement {
   switch (block.is) {
     case "p":
-      return el("p", {}, ...drawInline(block.of, send));
+      return el("p", {}, ...drawInline(block.of, send, resolveFile));
     case "heading":
-      return el(`h${Math.min(block.level + 1, 6)}` as "h2", {}, ...drawInline(block.of, send));
+      return el(`h${Math.min(block.level + 1, 6)}` as "h2", {}, ...drawInline(block.of, send, resolveFile));
     case "code":
       return codeBlock(block.text, block.lang, send);
     case "quote":
-      return el("blockquote", {}, ...drawBlocks(block.of, send, folds, way));
+      return el("blockquote", {}, ...drawBlocks(block.of, send, folds, way, resolveFile));
     case "fold":
-      return fold(turned(el("span", {}, ...drawInline(block.head, send)), wayOf(block.head) ?? way, way), drawBlocks(block.of, send, folds, way), block.open, folds);
+      return fold(turned(el("span", {}, ...drawInline(block.head, send, resolveFile)), wayOf(block.head) ?? way, way), drawBlocks(block.of, send, folds, way, resolveFile), block.open, folds);
     case "rule":
       return el("hr");
     case "list": {
@@ -94,7 +103,7 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way): HTMLElement 
         if (digits > DIGITS_IN_INDENT) list.style.paddingInlineStart = `calc(var(--indent) + ${digits - DIGITS_IN_INDENT}ch)`;
       }
       for (const [i, item] of block.items.entries()) {
-        const li = el("li", {}, ...drawBlocks(item.of, send, within(folds, i), way));
+        const li = el("li", {}, ...drawBlocks(item.of, send, within(folds, i), way, resolveFile));
         if (item.done !== null) {
           const mark = el("span", { class: "mark", label: item.done ? "Done" : "Not done" }, icon(item.done ? "done" : "pending"));
           mark.setAttribute("role", "img");
@@ -111,7 +120,7 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way): HTMLElement 
           "tr",
           {},
           ...cells.map((cell, i) => {
-            const node = turned(el(tag, {}, ...drawInline(cell, send)), wayOf(cell) ?? way, way);
+            const node = turned(el(tag, {}, ...drawInline(cell, send, resolveFile)), wayOf(cell) ?? way, way);
             node.style.textAlign = block.align[i] ?? "";
             return node;
           }),
@@ -156,19 +165,25 @@ export function openAround(node: Element) {
   for (let at = node.closest(".details > [hidden]"); at; at = at.closest(".details > [hidden]")) openers.get(at)!();
 }
 
-export function drawInline(nodes: Inline[], send: Send): Node[] {
-  return nodes.map((node) => {
+export function drawInline(nodes: Inline[], send: Send, resolveFile?: ResolveFile): Node[] {
+  return nodes.flatMap((node): Node[] => {
     switch (node.is) {
       case "text":
-        return document.createTextNode(node.text);
+        return [document.createTextNode(node.text)];
       case "code":
-        return el("code", {}, node.text);
+        return [el("code", {}, node.text)];
       case "break":
-        return el("br");
-      case "link":
-        return link(node.to, drawInline(node.of, send), send);
+        return [el("br")];
+      case "link": {
+        const label = drawInline(node.of, send, resolveFile);
+        if (!("url" in node.to) && resolveFile) {
+          const open = resolveFile(node.to.path);
+          return open ? [linkNode(node.to.path, label, open)] : label;
+        }
+        return [link(node.to, label, send)];
+      }
       default:
-        return el(node.is, {}, ...drawInline(node.of, send));
+        return [el(node.is, {}, ...drawInline(node.of, send, resolveFile))];
     }
   });
 }
@@ -177,16 +192,21 @@ export function drawSaid(text: string, send: Send, options: Options = {}): Node[
   return drawInline(inline(text, options), send);
 }
 
-function link(to: Target, label: Node[], send: Send): HTMLElement {
-  const open = () =>
-    send("url" in to ? { call: "openLink", url: to.url } : { call: "openPanel", name: "file", detail: to.path });
-  const address = "url" in to ? to.url : to.path;
+function linkNode(address: string, label: Node[], open: () => void): HTMLElement {
   const node = el("a", { class: "link", title: address, onclick: open }, ...label);
   node.setAttribute("role", "link");
   node.tabIndex = 0;
   node.addEventListener("keydown", (event) => {
     if (event.key === "Enter") open();
   });
+  return node;
+}
+
+function link(to: Target, label: Node[], send: Send): HTMLElement {
+  const open = () =>
+    send("url" in to ? { call: "openLink", url: to.url } : { call: "openPanel", name: "file", detail: to.path });
+  const address = "url" in to ? to.url : to.path;
+  const node = linkNode(address, label, open);
   if (!("url" in to)) return node;
   const shown = node.textContent ?? "";
   const elsewhere = disguised(shown, to.url);

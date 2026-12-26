@@ -8,6 +8,7 @@ use crate::{
 use meh_link::{api::files::UNKNOWN_KIND, client::ClientError};
 use meh_proto::{
     cards,
+    content::Block,
     id::{BlobId, ThreadId},
 };
 use std::{
@@ -206,6 +207,20 @@ pub fn file_uri(path: &str) -> String {
         }
     }
     uri
+}
+
+pub fn shown_path(block: &Block) -> Option<String> {
+    match block {
+        Block::Image {
+            name: Some(name), ..
+        } if !name.is_empty() => Some(name.clone()),
+        Block::Resource { uri, .. } => {
+            let rest = uri.strip_prefix("meh://shown/")?;
+            let decoded = percent_decode(rest)?;
+            (!decoded.is_empty()).then_some(decoded)
+        }
+        _ => None,
+    }
 }
 
 fn percent_decode(input: &str) -> Option<String> {

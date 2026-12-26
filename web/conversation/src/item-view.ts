@@ -178,7 +178,7 @@ export class CardView implements ItemView {
   constructor(item: ItemOf<"card">, context: ViewContext) {
     const { block, ref } = item.placed;
     const isPage = item.by === "preview" && block.type === "resource_link";
-    this.el = row(item, isPage ? pageCard(block, ref, context) : drawCard(block, ref, drawParts(words.madeBy(item.by), context.send), context));
+    this.el = row(item, isPage ? pageCard(block, ref, context) : drawCard(block, ref, drawParts(words.madeBy(item.by), context.send), context, undefined, item.beside));
   }
 
   update() {}

@@ -22,6 +22,8 @@ export type Awaited =
 
 export type BackgroundTask = { id: string, subject: string, since_ms?: number, is_left?: boolean, helper?: string };
 
+export type BesideBlock = { path: string, at: BlockRef };
+
 export type Block =
   | { "type": "text", text: string }
   | { "type": "image", mime: string, data: Data, name?: string, size?: Size, thumbhash?: string, mark?: string }
@@ -447,7 +449,7 @@ export type Summary = {
 export type Tell =
   | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names }
   | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending>, picturesHere: Array<string> }
-  | { "tell": "only", thread: Id, hasExpired: boolean, at: BlockRef, block: Block, path?: string }
+  | { "tell": "only", thread: Id, hasExpired: boolean, at: BlockRef, block: Block, path?: string, beside?: Array<BesideBlock> }
   | { "tell": "gallery", thread: Id, hasExpired: boolean, pictures: Array<GalleryEntry>, at: number }
   | { "tell": "viewPictures", pictures: Array<GalleryEntry>, at: number }
   | { "tell": "showAt", at: number }

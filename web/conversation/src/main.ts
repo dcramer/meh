@@ -656,7 +656,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     tellMotion();
     tellDrawn(began);
   },
-  only({ thread: id, hasExpired, at, block, path }) {
+  only({ thread: id, hasExpired, at, block, path, beside }) {
     const began = performance.now();
     thread = id;
     setThread(id);
@@ -665,7 +665,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     frames.clear();
     leaveAll();
     wholeStage = null;
-    document.body.replaceChildren(drawWhole(block, at, { send, frames, path }));
+    document.body.replaceChildren(drawWhole(block, at, { send, frames, path, beside }));
     tellDrawn(began);
   },
   gallery({ thread: id, hasExpired, pictures, at }) {

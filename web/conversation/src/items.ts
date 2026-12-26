@@ -1,5 +1,5 @@
 import { kindOf } from "./cards/kinds.ts";
-import type { Block, BlockRef, CutOff, Id, ModelChoice, Made, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
+import type { BesideBlock, Block, BlockRef, CutOff, Id, ModelChoice, Made, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
@@ -18,7 +18,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "steps"; helper: string | null; name: string; steps: PlacedStep[] }
   | { is: "plan"; items: PlanItem[] }
   | { is: "gallery"; pictures: Picture[] }
-  | { is: "card"; placed: Placed; by: Step | string }
+  | { is: "card"; placed: Placed; by: Step | string; beside?: BesideBlock[] }
   | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; page: Placed | null; state: "open" | "answered" | "dropped" | "withdrawn" | "dismissed" }
   | { is: "secret"; id: Id; name: string; why: string; minutes: number; state: "open" | "given" | "declined" | "dropped" | "withdrawn"; device: Id | null; toldAt: number; path: string | null; until: number | null; gone: "archived" | "replaced" | null }
@@ -73,6 +73,19 @@ export const isFile = (block: Block): block is FileLink => block.type === "resou
 
 export const isPage = (block: Block): block is Extract<Block, { type: "resource" }> => kindOf(block) === "html";
 export const isPicture = (block: Block): boolean => kindOf(block) === "picture";
+
+export function shownPathOf(block: Block): string | undefined {
+  if (block.type === "image") return block.name || undefined;
+  if (block.type === "resource" && block.uri.startsWith("meh://shown/")) {
+    const rest = block.uri.slice("meh://shown/".length);
+    try {
+      return decodeURIComponent(rest) || undefined;
+    } catch {
+      return rest || undefined;
+    }
+  }
+  return undefined;
+}
 
 export const isGoing = ({ state }: SubthreadNow) => state === "needs_you" || state === "working" || state === "later";
 

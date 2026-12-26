@@ -1,5 +1,5 @@
 import type { Send } from "../markdown-view.ts";
-import type { Block, BlockRef } from "../proto.ts";
+import type { BesideBlock, Block, BlockRef } from "../proto.ts";
 import type { Frames } from "./frames.ts";
 
 export type Most = { lines: number; rows: number };
@@ -12,6 +12,7 @@ export interface Its {
   ref: BlockRef;
   name: string;
   path?: string;
+  beside?: readonly BesideBlock[];
   isWhole: boolean;
   most: Most;
   send: Send;
