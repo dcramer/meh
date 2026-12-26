@@ -111,10 +111,6 @@ test('apps are only built around the mehds that a Mac signed at the same commit'
 });
 
 test('every part of a release has the settings that GitHub has', async () => {
-  await mkdir(join(repo, 'release-notes'));
-  await writeFile(join(repo, 'release-notes/0.1.0.md'), 'The first one.\n');
-  git('add', '-A');
-  git('commit', '-qm', 'notes');
   git('tag', 'v0.1.0');
   const gh = await readFile(join(folder, 'bin/gh'), 'utf8');
   await program('gh', 'case "$*" in *MEH_GITHUB_APP*) echo another ;; *) echo none ;; esac');
@@ -123,7 +119,6 @@ test('every part of a release has the settings that GitHub has', async () => {
   await refuses(['apps', built], /didn't say what MEH_SENTRY_DSN is/);
   await writeFile(join(folder, 'bin/gh'), gh);
   git('tag', '-d', 'v0.1.0');
-  git('reset', '-q', '--hard', 'HEAD~1');
 });
 
 test('only a pushed tag with everything people download becomes a draft', async () => {

@@ -120,7 +120,7 @@ else
   if is_asked update || is_asked windows-update || is_asked mac-update; then previous=$last; fi
   if [ -n "$previous" ]; then
     download "$previous"
-    git fetch --quiet origin release-notice
+    git fetch --quiet origin refs/heads/release-notice:refs/remotes/origin/release-notice
     scripts/verify/previous.sh "$previous" "$run/$previous/notice"
   fi
 fi

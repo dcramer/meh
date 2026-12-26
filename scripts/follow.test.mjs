@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -24,7 +24,6 @@ before(async () => {
   for (const at of ['repo/scripts', '.local/bin']) await mkdir(join(folder, at), { recursive: true });
   for (const name of ['follow', 'mehd-here', 'version']) await copyFile(resolve(import.meta.dirname, `${name}.sh`), join(repo, `scripts/${name}.sh`));
   await program(join(repo, 'scripts/give.sh'), `[ "$*" = --runs ] && exec '${folder}/runs'`);
-  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.1.0"\n');
   git('init', '-q', '-b', 'main');
   git('add', '-A');
   for (const nth of ['one', 'two', 'three']) git('commit', '-q', '--allow-empty', '-m', nth);
@@ -46,7 +45,7 @@ test('only a main that is newer than what a gateway on Dev runs goes to its devi
 });
 
 test('a branch or a change goes nowhere, and says so', async () => {
-  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.1.0"\n\n');
+  await appendFile(join(repo, 'scripts/give.sh'), '\n');
   assert.deepEqual(await follows('echo linux-x64 dev 2'), ['', 'you changed something here, so your devices keep the mehd they have']);
   git('commit', '-qam', 'four');
   assert.deepEqual(await follows('echo linux-x64 dev 2'), ['', "this isn't what's on main, so your devices keep the mehd they have"]);

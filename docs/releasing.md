@@ -12,8 +12,9 @@ Tags, releases and the Release workflow need the user's yes. What has to stay tr
 2. GitHub opens an empty draft on that commit, then tests, builds and inspects the downloads. Read the run summary.
    Only the person chooses **Review deployments > release > Approve and deploy**. GitHub keeps the signed files for 14 days from upload.
 3. GitHub signs the files and tries them on Linux x64 and Macs. Wait for **ready**. It compares GitHub's checksums
-   with the files that passed and puts the signed notice in the draft last. The run keeps the pictures. It doesn't
-   install or update on Windows or Linux on ARM. Before starting a release, Windows can be tried on a nightly
+   with the files that passed and puts the signed notice in the draft last. The run keeps Linux screenshots in
+   `tried-linux` for 14 days and Mac screenshots in `verified-macs` for 30 days.
+   GitHub skips installation and updates on Windows and Linux on ARM. Before starting a release, Windows can be tried on a nightly
    with `mise release verify nightly`.
 4. Follow the draft link from **ready**. Read and edit the proposed notes. They're what **Changelog** opens.
    Only the person clicks **Publish release**. Leave it a full release and the latest. Publishing makes the tag

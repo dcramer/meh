@@ -8,6 +8,8 @@ permissions:
   contents: write
   actions: write
 
+concurrency: offer
+
 jobs:
   offer:
     if: '!github.event.release.prerelease'
