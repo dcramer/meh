@@ -6,8 +6,9 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    board::Board,
     html_page::{
-        CONTINUE, GATEWAY_IS_AWAY, PAGE_IS_GONE, Page, PageAction, PageHost, PageLocation,
+        CONTINUE, GATEWAY_IS_AWAY, PAGE_IS_GONE, Page, PageAction, PageHost, PageKey, PageLocation,
         RequestRef,
     },
     query::Shows,
@@ -30,6 +31,10 @@ struct Source {
     title: String,
     at: Value,
     looked: Arc<Looked>,
+}
+
+fn is_gone(key: Option<&PageKey>, board: &Board) -> bool {
+    key.is_some_and(|key| !key.is_available(board))
 }
 
 pub(super) fn why_not(now: &Shows<Looked>) -> Option<String> {
@@ -102,7 +107,7 @@ impl Shell {
         } = its;
         if self.html.is_the_same(&looked, location, &at) {
             let key = self.html.key(cx);
-            if !key.is_some_and(|key| key.is_available(&self.hub.read(cx).board)) {
+            if is_gone(key.as_ref(), &self.hub.read(cx).board) {
                 return self.html.unload(cx);
             }
             return self.html.update_look(cx);
@@ -310,5 +315,27 @@ impl Shell {
             Ok(())
         });
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_client::board::Stores;
+    use meh_proto::id::DeviceId;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_page_that_could_not_be_made_is_not_taken_for_one_that_is_gone() {
+        let board = Board::new(Stores::memory()).0;
+        let removed = PageKey {
+            gateway: DeviceId::made_at(1),
+            extension: "graph".into(),
+            from: "one".into(),
+            location: PageLocation::Account,
+            hash: String::new(),
+        };
+        assert!(is_gone(Some(&removed), &board));
+        assert!(!is_gone(None, &board));
     }
 }
