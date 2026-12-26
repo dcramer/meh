@@ -18,6 +18,7 @@ pub struct Extensions {
     pub update_all: Option<UpdateAll>,
     pub to_start_with: ToStartWith,
     pub repositories: Vec<Repository>,
+    pub can_add_repository: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +35,8 @@ pub struct Repository {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Source {
+    pub repository: String,
+    pub detail: String,
     pub words: String,
     pub url: String,
 }
@@ -110,6 +113,8 @@ pub struct Button {
     pub does: Does,
     #[serde(default)]
     pub asks: Option<Question>,
+    #[serde(default)]
+    pub notice: Option<Says>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +204,7 @@ pub struct Line {
     pub words: String,
     pub more: Option<String>,
     pub is_new: bool,
+    pub is_program: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +227,7 @@ pub struct Page {
     pub gets: Vec<Gets>,
     pub options: Vec<Choice>,
     pub brings: Vec<Line>,
+    pub runs: Option<String>,
     pub may: Option<Vec<Line>>,
     pub once_added: OnceAdded,
     pub works: bool,

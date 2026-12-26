@@ -236,10 +236,10 @@ async fn whats_in_a_repository_is_listed_and_nothing_is_on() {
     )
     .await;
     let rows = home.to_add().await;
-    assert_eq!(names(&rows), ["BOX", "TOY", "L"]);
+    assert_eq!(names(&rows), ["BOX", "L", "TOY"]);
     let from = rows.iter().map(|row| row.repository.as_deref());
     assert!(from.into_iter().all(|its| its == Some("Acme/tools")));
-    assert!(rows[2].says.is_some() && rows[2].button.is_none());
+    assert!(rows[1].says.is_some() && rows[1].button.is_none());
     let state = home.gateway().index().state;
     assert!(!state.extensions.contains_key(TOY));
     assert!(state.skills.contains_key(ITS), "it has a skill");
@@ -329,10 +329,23 @@ async fn a_push_changes_only_the_one_it_changed_and_a_program_waits() {
     home.pushes(Folder::new().panel("box", "2").program("toy", "2"))
         .await;
     assert_eq!((home.mark(TOY), home.mark("own:box")), (toy.clone(), newer));
-    let review = home.page(TOY).await.buttons.remove(0);
+    let mut page = home.page(TOY).await;
+    assert_eq!(page.source.as_ref(), Some(source));
+    assert_eq!(page.runs.as_deref(), Some("node server.mjs"));
+    assert!(page.may.as_ref().unwrap().iter().any(|it| it.is_program));
+    let review = page.buttons.remove(0);
+    let remove = page.buttons[0].asks.as_ref().unwrap();
+    assert_eq!(remove.source, page.source);
+    assert_eq!(remove.extensions[0].runs, page.runs);
+    assert!(review.notice.is_some());
+    let list = home.list().await;
+    assert_eq!(list.row(TOY).unwrap().button.as_ref(), Some(&review));
     assert_eq!(review.label, "Review");
     let changes = review.asks.as_ref().unwrap().source.as_ref().unwrap();
     assert!(changes.url.contains("/compare/"), "{}", changes.url);
+    assert_eq!(changes.repository, "Acme/tools");
+    assert!(changes.detail.starts_with("1 file changed, now at commit "));
+    assert!(changes.url.ends_with(&home.repository.there().commit));
 
     home.pushes(Folder::new().panel("box", "2").program("toy", "3"))
         .await;

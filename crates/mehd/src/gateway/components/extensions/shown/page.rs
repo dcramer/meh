@@ -9,7 +9,7 @@ use crate::now_ms;
 use meh_link::{
     api::{
         Index,
-        extensions::shown::{Button, Choice, Does, Gets, Page, Question},
+        extensions::shown::{Button, Choice, Does, Gets, Page, Question, Source},
         settings::Change,
         updates::UpdateCommand,
     },
@@ -48,7 +48,12 @@ impl Shown {
             .filter(|it| it.offer.id == id.as_str())
             .map(|it| self.update_to(it))
             .collect();
-        buttons.push(self.removes(id, &listed.name));
+        let source = kept.source.as_ref().map(source_of);
+        let runs = source
+            .as_ref()
+            .and(kept.program.as_ref())
+            .map(|program| program.command.clone());
+        buttons.push(self.removes(id, &listed.name, source.clone(), runs.clone()));
         let its = self.where_it_runs(id);
         let its = its.map(|its| its.shown(id, self.may_change));
         let devices = its.as_ref().map_or(&[][..], |its| &its.devices);
@@ -76,7 +81,8 @@ impl Shown {
             once_added: once_added(index, id),
             works: works_somewhere(index, id),
             agent,
-            source: kept.source.as_ref().map(source_of),
+            source,
+            runs,
         })
     }
 
@@ -90,11 +96,20 @@ impl Shown {
         all.collect()
     }
 
-    fn removes(&self, extension: ExtensionId, name: &str) -> Button {
+    fn removes(
+        &self,
+        extension: ExtensionId,
+        name: &str,
+        source: Option<Source>,
+        runs: Option<String>,
+    ) -> Button {
+        let extensions = runs.map(super::permissions::removed_program);
         let asks = Question {
             title: format!("Remove {name}?"),
             text: what_removing_does(&self.index, extension, now_ms()),
             button: "Remove".to_owned(),
+            source,
+            extensions: extensions.into_iter().collect(),
             ..Question::default()
         };
         Button {

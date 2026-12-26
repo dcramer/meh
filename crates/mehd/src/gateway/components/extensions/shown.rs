@@ -175,6 +175,7 @@ fn button(label: &str, name: String, does: Does) -> Button {
         name,
         does,
         asks: None,
+        notice: None,
     }
 }
 
@@ -183,6 +184,7 @@ struct Offered {
     kept: Kept,
     offer: Offer,
     yours: Yours,
+    files_changed: Option<usize>,
 }
 
 impl Offered {
@@ -193,6 +195,7 @@ impl Offered {
             kept,
             offer,
             yours,
+            files_changed: None,
         }
     }
 
@@ -259,12 +262,22 @@ impl Shown {
         let listed = listed.map(|its| (its.clone(), 0));
         let mut skills_of: BTreeMap<_, _> = listed.collect();
         skills_of.extend(skills);
-        Self {
+        let mut shown = Self {
             catalogs: state.catalogs.clone(),
             work: view.index().work.clone(),
             skills: skills_of,
             ..Self::with(index, offers, recommended, may_change)
+        };
+        for it in &mut shown.offered {
+            if !it.is_from_meh()
+                && matches!(it.yours, Yours::Older { .. })
+                && let Some(had) = settings.extensions.get(&it.offer.id)
+                && let Some(old) = state.packages.get(&had.mark)
+            {
+                it.files_changed = asking::files_changed(&old.package, &it.offer.package);
+            }
         }
+        shown
     }
 
     fn with(
@@ -313,11 +326,10 @@ impl Shown {
             let rows = its.map(|it| self.listed_row(it, &marks));
             (kind.title(), rows.collect())
         });
-        let mut to_add: Vec<_> = self.to_add().collect();
-        to_add.sort_by_key(|it| it.listed.name.to_lowercase());
-        let to_add = to_add.into_iter().map(|it| self.row_to_add(it, &marks));
-        let to_add = to_add.chain(self.unusable());
-        let sections = kinds.chain([("More to add", to_add.collect())]);
+        let to_add = self.to_add().map(|it| self.row_to_add(it, &marks));
+        let mut to_add: Vec<_> = to_add.chain(self.unusable()).collect();
+        to_add.sort_by_key(|it| it.name.to_lowercase());
+        let sections = kinds.chain([("More to add", to_add)]);
         let sections = sections.filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty());
         Extensions {
             is_experimental: marks.are_in_the_title(),
@@ -331,6 +343,7 @@ impl Shown {
             update_all: self.update_all(),
             to_start_with: self.to_start_with(),
             repositories: self.repositories(),
+            can_add_repository: self.may_change,
         }
     }
 
@@ -340,7 +353,12 @@ impl Shown {
             self.how_its_agent_is(id?)
                 .or_else(|| devices::in_the_list(&self.index, id?))
         };
+        let button = self
+            .updates()
+            .find(|update| !update.is_from_meh() && update.offer.id == it.id)
+            .and_then(|update| self.if_it_may(self.update_to(update)));
         Row {
+            button,
             is_experimental: marks.marks(&it.id, it.is_experimental),
             update: self.update_of(&it.id),
             says: it.stands.why_idle().or_else(how_it_is),

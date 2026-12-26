@@ -133,7 +133,7 @@ impl Shown {
         let asks = Question {
             title: format!("Remove {name}?"),
             text: goes,
-            button: "Remove".to_owned(),
+            button: "Remove repository".to_owned(),
             ..Question::default()
         };
         let does = Does::RemovesRepository(RemoveRepository {

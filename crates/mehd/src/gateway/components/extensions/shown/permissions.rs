@@ -265,7 +265,7 @@ impl Permission {
             Self::Program(Runs {
                 is_on_the_device, ..
             }) => {
-                let says = line("square-terminal", RUNS_A_PROGRAM);
+                let says = program_line();
                 match is_on_the_device {
                     true => and(says, "Apps your agents run on it aren't sandboxed"),
                     false => says,
@@ -282,6 +282,21 @@ impl Permission {
             Self::ThreadActivity => line("bot", "See what threads did"),
             Self::Say => line("message-square", "Send messages and start threads"),
         }
+    }
+}
+
+fn program_line() -> Line {
+    Line {
+        is_program: true,
+        ..line("square-terminal", RUNS_A_PROGRAM)
+    }
+}
+
+pub(super) fn removed_program(command: String) -> Asked {
+    Asked {
+        runs: Some(command),
+        may: vec![program_line()],
+        ..Asked::default()
     }
 }
 

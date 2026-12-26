@@ -163,6 +163,7 @@ mod tests {
                 name,
                 does,
                 asks,
+                notice: None,
             }),
             ..Row::default()
         }

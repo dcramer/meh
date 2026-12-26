@@ -14,7 +14,7 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{
-    extension::{GitSource, Kept, Origin, name_of, ours_in},
+    extension::{GitSource, Kept, Origin, Package, name_of, ours_in},
     id::ThreadId,
     words,
 };
@@ -145,9 +145,12 @@ impl Shown {
         };
         let settings = &self.index.state;
         let had = settings.extensions.get(&it.offer.id);
-        let text = match it.kept.runs_a_program() {
-            true => "It runs a program on your devices, so look at what changed first.",
-            false => "Look at what changed first.",
+        let text = if it.kept.runs_a_program() {
+            "It runs a program on your devices, so look at what changed first."
+        } else if ours_in(&it.kept.manifest).is_ok_and(|ours| ours.scopes.say) {
+            "It can send messages, so look at what changed first."
+        } else {
+            "What it asks for has changed."
         };
         let asks = it.wants_more().then(|| Question {
             title: format!("Update {}?", it.listed.name),
@@ -155,13 +158,19 @@ impl Shown {
             button: "Update".to_owned(),
             extensions: it.asked(settings, true).into_iter().collect(),
             source: Some(match had.and_then(|had| had.source.as_ref()) {
-                Some(had) => changes_between(had, source),
+                Some(had) => changes_between(had, source, it.files_changed),
                 None => source_of(source),
             }),
             ..Question::default()
         });
         let label = if asks.is_some() { "Review" } else { "Update" };
         Button {
+            notice: asks.as_ref().map(|_| {
+                super::says(
+                    super::Tone::NeedsYou,
+                    "There's a new version. The old one is still on",
+                )
+            }),
             asks,
             ..button(label, label.to_owned(), it.adds_it(settings))
         }
@@ -224,14 +233,53 @@ pub(super) fn source_of(source: &GitSource) -> Source {
     } = source;
     let url = format!("{}/tree/{commit}/{folder}", repository_url(repository));
     Source {
+        repository: repository.clone(),
+        detail: format!("Commit {}", in_short(commit)),
         words: format!("{repository} at {}", in_short(commit)),
         url: url.trim_end_matches('/').to_owned(),
     }
 }
 
-fn changes_between(had: &GitSource, now: &GitSource) -> Source {
+pub(super) fn files_changed(old: &Package, new: &Package) -> Option<usize> {
+    if old.to_fetch.is_some() || new.to_fetch.is_some() {
+        return None;
+    }
+    let changed = new
+        .files
+        .iter()
+        .filter(|(path, text)| old.files.get(*path) != Some(*text));
+    let removed = old
+        .files
+        .keys()
+        .filter(|path| !new.files.contains_key(*path));
+    let pages = match (&old.view, &new.view) {
+        (Some(old), Some(new)) => {
+            usize::from(old.html != new.html) + usize::from(old.code != new.code)
+        }
+        (None, None) => 0,
+        _ => 2,
+    };
+    Some(
+        changed.count()
+            + removed.count()
+            + pages
+            + usize::from(old.manifest != new.manifest)
+            + usize::from(old.code != new.code),
+    )
+}
+
+fn changes_between(had: &GitSource, now: &GitSource, changed: Option<usize>) -> Source {
     let url = repository_url(&now.repository);
+    let commit = in_short(&now.commit);
+    let detail = match changed {
+        Some(n) => format!(
+            "{} changed, now at commit {commit}",
+            words::count(n as u64, "file")
+        ),
+        None => format!("Now at commit {commit}"),
+    };
     Source {
+        detail,
         url: format!("{url}/compare/{}...{}", had.commit, now.commit),
         ..source_of(now)
     }
@@ -342,6 +390,19 @@ mod tests {
     use super::*;
     use meh_proto::extension::{API, Package};
     use serde_json::Value;
+
+    #[test]
+    fn counts_changed_files_only_when_both_packages_are_here() {
+        let mut old = Package::new("{}", "a");
+        old.files.insert("a".into(), "1".into());
+        old.files.insert("b".into(), "2".into());
+        let mut new = old.clone();
+        new.files.remove("b");
+        new.files.insert("c".into(), "3".into());
+        new.code = "b".into();
+        assert_eq!(files_changed(&old, &new), Some(3));
+        assert_eq!(files_changed(&old, &new.to_be_fetched()), None);
+    }
 
     fn toy(name: &str, api: u32) -> Package {
         let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
