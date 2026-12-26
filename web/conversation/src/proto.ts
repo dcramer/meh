@@ -194,7 +194,15 @@ export type FrameEvent =
 
 export type FrameOf = { "is": "card", at: BlockRef } | { "is": "model" };
 
-export type Goal = { id: Id, text: string, since_ms: number, turns: number, stuck: string | null };
+export type Goal = {
+  id: Id;
+  text: string;
+  since_ms: number;
+  turns: number;
+  note: string | null;
+  needs_you: boolean;
+  can_resume: boolean;
+};
 
 export type GoalEnd = "met" | "dropped" | "cleared" | "unknown";
 
@@ -389,7 +397,7 @@ export type StepKind = "read" | "edit" | "run" | "search" | "other";
 
 export type StepStatus = "running" | "done" | "failed";
 
-export type StuckBy = "blocked" | "no_progress" | "turn_limit" | "failed" | "unknown";
+export type StuckBy = "blocked" | "no_progress" | "turn_limit" | "failed" | "paused" | "unknown";
 
 export type SubthreadEnd = "finished" | "stopped" | "failed";
 

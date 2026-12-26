@@ -20,8 +20,10 @@ pub enum ThreadRefuses {
     GoalIsMissing,
     #[error("there's no goal to {}", .0.word())]
     NoGoalTo(GoalAction),
-    #[error("the goal isn't stuck")]
+    #[error("the goal isn't paused or stuck")]
     NotStuck,
+    #[error("the goal is paused already")]
+    PausedAlready,
     #[error("/goal {} only works as a new message, with nothing else in it", .0.word())]
     ActsAlone(GoalAction),
     #[error("this thread has expired, so it can only be read")]
@@ -96,6 +98,7 @@ impl From<ThreadRefuses> for Failure {
             | ThreadRefuses::GoalIsMissing
             | ThreadRefuses::NoGoalTo(_)
             | ThreadRefuses::NotStuck
+            | ThreadRefuses::PausedAlready
             | ThreadRefuses::ActsAlone(_)
             | ThreadRefuses::StaysOpen(_) => FailureKind::Other,
         };

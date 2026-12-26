@@ -70,13 +70,15 @@ fn goal(now: Option<&Goal>) -> Command {
         about: about.into(),
     };
     let clear = now.map(|_| suggestion("clear", "Stop working toward this goal"));
+    let is_going = now.is_some_and(|goal| !goal.is_paused());
+    let pause = is_going.then(|| suggestion("pause", "Don't go on until you resume it"));
     let is_stuck = now.is_some_and(|goal| goal.stuck.is_some());
-    let resume = is_stuck.then(|| suggestion("resume", "Go on after it got stuck"));
+    let resume = is_stuck.then(|| suggestion("resume", "Go on with it"));
     Command {
         name: COMMAND_NAME.into(),
         about: "Keep going until this is met".into(),
         hint: "<goal>".into(),
-        suggestions: clear.into_iter().chain(resume).collect(),
+        suggestions: clear.into_iter().chain(pause).chain(resume).collect(),
     }
 }
 

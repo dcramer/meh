@@ -3,7 +3,8 @@ use crate::gateway::{
     Core, Keep, While,
     together::threads::{
         cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
-        mark_unread, pin_thread, rename_thread, resume_goal, start_thread,
+        mark_unread, pin_thread, rename_thread, resume_goal, sending::can_run_goal_command,
+        start_thread,
     },
 };
 use meh_link::api::{
@@ -383,6 +384,71 @@ async fn a_device_that_keeps_no_goals_never_gets_the_command() {
         home.near
             .wasnt_asked(|what| matches!(what, What::Thread(_)))
     );
+}
+
+#[tokio::test]
+async fn a_device_on_0_4_0_never_takes_a_newer_word_for_a_goal() {
+    let home = Home::new();
+    let device = home.near.id;
+    let mut index = home.gateway.with(|core| core.view().index().clone());
+    let threads = &mut index.workers.get_mut(&device).unwrap().threads;
+    threads.pauses_goals = false;
+    let refused = |text: &str| {
+        let content = [Block::text(text)];
+        let can = can_run_goal_command(&index, device, &content, None);
+        can.err().map(|why| why.to_string())
+    };
+    for text in ["/goal clear", "/goal resume", "/goal stop the leak"] {
+        assert_eq!(refused(text), None, "{text}");
+    }
+    for text in ["/goal pause", "/goal stop", "/goal Clear"] {
+        let why = refused(text).unwrap();
+        assert!(why.contains("needs an update"), "{text}: {why}");
+    }
+}
+
+#[tokio::test]
+async fn a_paused_goal_resumed_and_edited_while_its_device_is_off_goes_on() {
+    let mut home = Home::new();
+    let thread = home.start.id;
+    let goal = MessageId::made_at(5);
+    let mut paused = home.its();
+    for kind in [
+        EventKind::GoalSet {
+            id: goal,
+            text: "Tests pass".into(),
+        },
+        EventKind::GoalStuck {
+            id: goal,
+            why: StuckBy::Paused,
+            note: "Paused".into(),
+        },
+    ] {
+        let (seq, at_ms) = (paused.seq + 1, 1);
+        paused.apply(&Event { seq, at_ms, kind }).unwrap();
+    }
+    let its = [(thread, paused)];
+    home.has(&home.near, &its);
+    home.works();
+    home.is_off();
+    let asked = ResumeGoal { thread, goal };
+    at_once(resume_goal(home.gateway.clone(), home.someone(), asked)).unwrap();
+    let text = "All tests pass".to_owned();
+    let asked = EditGoal { thread, goal, text };
+    at_once(edit_goal(home.gateway.clone(), home.someone(), asked)).unwrap();
+    let shown = home.listed().summary.goal.unwrap();
+    assert_eq!((&*shown.text, shown.stuck), ("All tests pass", None));
+    home.comes_back_with(&its);
+    let text = "All tests pass".to_owned();
+    let edits = is_told(ThreadCommand::EditGoal { goal, text });
+    let order = home.near.is_asked(edits).await;
+    let resumes = is_told(ThreadCommand::ResumeGoal { goal });
+    assert!(
+        home.near.wasnt_asked(&resumes),
+        "it goes on with the new text"
+    );
+    home.near.answers(&home.gateway, order, &Value::Null);
+    home.near.is_asked(resumes).await;
 }
 
 #[tokio::test]

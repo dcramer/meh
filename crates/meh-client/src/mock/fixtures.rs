@@ -1671,6 +1671,7 @@ fn worker_info(
         threads: ThreadsThere {
             keeps_goals: true,
             runs_goal_actions: true,
+            pauses_goals: true,
             ..ThreadsThere::default()
         },
         ..WorkerInfo::default()

@@ -26,8 +26,9 @@ impl Query for WantSkills {
     fn version(&self, index: &Index) -> Version {
         let thread = self.goes_with().and_then(|id| index.threads.get(&id));
         let goal = thread.and_then(|listed| listed.summary.goal.as_ref());
+        let is_held = thread.is_some_and(|listed| listed.summary.waits_for_you.is_some());
         Version::newest_of((
-            goal.map(|goal| (goal.id, goal.stuck.is_some())),
+            goal.map(|goal| (goal.id, goal.stuck.is_some(), goal.is_paused(), is_held)),
             &index.state,
             &index.skill_sources,
             &index.connectors,

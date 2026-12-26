@@ -191,6 +191,10 @@ fn how_it_ended(
         _ => {
             let said = last_message(db, thread)?.unwrap_or_default();
             let said = first_line(&said).unwrap_or_else(|| "Finished.".to_owned());
+            let said = match summary.has_a_paused_goal() {
+                true => format!("{said} (Its goal isn't met: the person paused it.)"),
+                false => said,
+            };
             (SubthreadEnd::Finished, said)
         }
     })

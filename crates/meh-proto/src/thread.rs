@@ -18,7 +18,7 @@ use crate::{
     },
     extension::Notes,
     gist,
-    goal::{Goal, GoalEnd, Stuck},
+    goal::{Goal, GoalEnd, Stuck, StuckBy},
     id::{MessageId, ProfileId, QuestionId, SecretRequestId, ThreadId},
     pr::PrId,
     readable::in_an_app,
@@ -455,12 +455,14 @@ impl Summary {
                 if let Some(goal) = self.goal.as_mut().filter(|goal| goal.id == *id) {
                     goal.text.clone_from(text);
                     goal.edits += 1;
-                    goal.stuck = None;
+                    goal.stuck.take_if(|stuck| !stuck.is_a_pause());
                     self.read();
                 }
             }
             EventKind::GoalResumed { id } if self.has_the_goal(*id) => {
-                self.goes_on_with_its_goal();
+                if let Some(goal) = &mut self.goal {
+                    goal.stuck = None;
+                }
                 self.read();
             }
             EventKind::GoalStuck { id, why, note } => {
@@ -470,6 +472,9 @@ impl Summary {
                         note: note.clone(),
                         since_ms: event.at_ms,
                     });
+                    if *why == StuckBy::Paused {
+                        self.read();
+                    }
                 }
             }
             EventKind::GoalOver { id, end, .. } if self.has_the_goal(*id) => {
@@ -647,12 +652,17 @@ impl Summary {
 
     fn goes_on_with_its_goal(&mut self) {
         if let Some(goal) = &mut self.goal {
-            goal.stuck = None;
+            goal.stuck.take_if(|stuck| !stuck.is_a_pause());
         }
     }
 
     pub fn stuck(&self) -> Option<&Stuck> {
-        self.goal.as_ref()?.stuck.as_ref()
+        let stuck = self.goal.as_ref()?.stuck.as_ref();
+        stuck.filter(|stuck| !stuck.is_a_pause())
+    }
+
+    pub fn has_a_paused_goal(&self) -> bool {
+        self.goal.as_ref().is_some_and(Goal::is_paused)
     }
 
     fn stop_waiting(&mut self) {

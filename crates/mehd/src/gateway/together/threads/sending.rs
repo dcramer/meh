@@ -101,7 +101,10 @@ pub fn can_run_goal_command(
             "keep a goal".to_owned(),
         ),
         Some(GoalCommand::Act(action)) => (
-            can.is_none_or(|can| can.runs_goal_actions),
+            can.is_none_or(|can| match goal::is_read_by_0_4_0(content) {
+                true => can.runs_goal_actions,
+                false => can.pauses_goals,
+            }),
             format!("{} a goal this way", action.word()),
         ),
     };

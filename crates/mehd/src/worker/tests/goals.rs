@@ -699,7 +699,7 @@ async fn a_typed_resume_gets_a_stuck_goal_going() {
         .types(thread, early, "/goal resume")
         .await
         .unwrap_err();
-    assert_eq!(why.to_string(), "the goal isn't stuck");
+    assert_eq!(why.to_string(), "the goal isn't paused or stuck");
     bench.updates_its_goal(thread, &goal, None).await.unwrap();
     bench.finish().await;
     bench.rests(thread).await;
@@ -738,4 +738,97 @@ async fn a_goal_command_that_cant_work_is_refused_and_changes_nothing() {
     let alone = "/goal clear only works as a new message, with nothing else in it";
     assert_eq!(why.to_string(), alone);
     assert_eq!(bench.worker.summary(thread).unwrap().seq, events);
+}
+
+#[tokio::test]
+async fn a_paused_goal_waits_for_a_resume_whatever_a_person_writes() {
+    let mut bench = Bench::new();
+    let (thread, goal) = bench.with_a_goal("all tests pass").await;
+    let ids = [50, 51, 52].map(MessageId::made_at);
+    bench.types(thread, ids[0], "/goal pause").await.unwrap();
+    let again = bench.types(thread, ids[1], "/goal pause").await;
+    assert_eq!(again.unwrap_err().to_string(), "the goal is paused already");
+    bench.did_something().await;
+    bench.finish().await;
+    let rests = bench.rests(thread).await;
+    assert_eq!((rests.mark(), rests.stuck()), (Mark::Idle, None));
+    assert!(!rests.is_over(), "it isn't archived as if it were finished");
+    bench.restart();
+    bench.say_as_a_person(thread, "what's left?").await;
+    bench.started().await;
+    let told = bench.last_heard();
+    assert!(told.contains("paused your goal") && told.contains("all tests pass"));
+    let blocked = bench.updates_its_goal(thread, &goal, None).await;
+    assert!(matches!(blocked, Err(WorkerError::GoalIsPaused)));
+    bench.did_something().await;
+    bench.finish().await;
+    assert!(bench.rests(thread).await.has_a_paused_goal());
+    bench.edits(thread, &goal, "most tests pass").await;
+    assert!(bench.rests(thread).await.has_a_paused_goal());
+    assert_eq!(bench.turns(thread), 2);
+    bench.types(thread, ids[2], "/goal resume").await.unwrap();
+    bench.started().await;
+    let told = bench.last_heard();
+    assert!(told.contains("wants you to go on") && told.contains("most tests pass"));
+    bench.did_something().await;
+    bench.finish().await;
+    bench.started().await;
+    assert_eq!(bench.turns(thread), 4);
+}
+
+#[tokio::test]
+async fn a_goal_paused_during_a_wait_hears_of_it_and_goes_no_further() {
+    let mut bench = Bench::new();
+    let (thread, _) = bench.with_a_goal("all tests pass").await;
+    let waits = [wait("the build")];
+    bench.worker.wait(thread, waits[0].clone()).await.unwrap();
+    bench.did_something().await;
+    bench.finish().await;
+    bench.is_settled().await;
+    let id = MessageId::made_at(50);
+    bench.types(thread, id, "/goal pause").await.unwrap();
+    bench.worker.know(thread, over(&waits)).await.unwrap();
+    bench.started().await;
+    assert!(bench.last_heard().contains("paused your goal"));
+    bench.did_something().await;
+    bench.finish().await;
+    bench.rests(thread).await;
+    assert_eq!(bench.turns(thread), 2);
+}
+
+#[tokio::test]
+async fn a_paused_goal_can_still_be_met_or_cleared() {
+    for clears in [false, true] {
+        let mut bench = Bench::new();
+        let (thread, goal) = bench.with_a_goal("all tests pass").await;
+        let ids = [50, 51].map(MessageId::made_at);
+        bench.types(thread, ids[0], "/goal pause").await.unwrap();
+        if clears {
+            bench.types(thread, ids[1], "/goal stop").await.unwrap();
+        } else {
+            let met = bench.updates_its_goal(thread, &goal, Some(GoalEnd::Met));
+            met.await.unwrap();
+        }
+        assert_eq!(bench.goal(thread), None);
+        bench.finish().await;
+        assert!(bench.rests(thread).await.is_over());
+    }
+}
+
+#[tokio::test]
+async fn a_typed_resume_goes_on_after_a_stop_also_during_a_wait() {
+    for waits in [false, true] {
+        let mut bench = Bench::new();
+        let (thread, _) = bench.with_a_goal("all tests pass").await;
+        if waits {
+            bench.worker.wait(thread, wait("the build")).await.unwrap();
+        }
+        bench.worker.stop_turn(thread).await.unwrap();
+        bench.fake.say(finished(TurnEnd::Interrupted));
+        bench.is_settled().await;
+        let id = MessageId::made_at(50);
+        bench.types(thread, id, "/goal resume").await.unwrap();
+        bench.started().await;
+        assert!(bench.last_heard().contains("wants you to go on"), "{waits}");
+    }
 }

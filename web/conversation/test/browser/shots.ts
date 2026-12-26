@@ -156,6 +156,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "goal", scene: "goal", height: 560, inset: 96, joined: true },
   { name: "goal-editing", scene: "goal", height: 560, inset: 96, joined: true, do: `document.querySelector(".goal [title='Edit the goal']").click()` },
   { name: "goal-stuck", scene: "goalStuck", height: 560, inset: 96, joined: true },
+  { name: "goal-paused", scene: "goalPaused", height: 560, inset: 96, joined: true },
   { name: "goal-met", scene: "goalMet", height: 560, inset: 96 },
   { name: "goal-phone", scene: "goal", height: 660, inset: 8, platform: "mobile" },
   { name: "goal-phone-open", scene: "goalStuck", height: 660, inset: 8, platform: "mobile", do: `document.querySelector(".goal").click()` },

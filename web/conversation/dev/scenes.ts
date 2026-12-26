@@ -157,13 +157,13 @@ export function summaryAfter(before: Summary, event: Event): Summary {
       return { ...now, background: event.tasks.map((task) => ({ since_ms: since(task.id), ...task })) };
     }
     case "goal_set":
-      return { ...now, goal: { id: event.id, text: event.text, since_ms: event.at_ms, turns: 1, stuck: null } };
+      return { ...now, goal: { id: event.id, text: event.text, since_ms: event.at_ms, turns: 1, ...GOING } };
     case "goal_edited":
-      return { ...now, goal: before.goal && { ...before.goal, text: event.text, stuck: null } };
+      return { ...now, goal: before.goal && { ...before.goal, text: event.text, ...GOING } };
     case "goal_resumed":
-      return { ...now, goal: before.goal && { ...before.goal, stuck: null } };
+      return { ...now, goal: before.goal && { ...before.goal, ...GOING } };
     case "goal_stuck":
-      return { ...now, goal: before.goal && { ...before.goal, stuck: event.note ?? "It can't get any further." } };
+      return { ...now, goal: before.goal && { ...before.goal, note: event.note ?? "It can't get any further.", needs_you: event.why !== "paused", can_resume: true } };
     case "goal_over":
       return { ...now, goal: null };
     case "waiting":
@@ -179,6 +179,7 @@ export function summaryAfter(before: Summary, event: Event): Summary {
   }
 }
 
+const GOING = { note: null, needs_you: false, can_resume: false };
 const GOAL = "All checkout tests pass 20 times in a row, with nothing skipped";
 
 type Line = [minutesAgo: number, kind: EventKind];
@@ -769,6 +770,14 @@ export function scenes(now: number): Record<string, Scene> {
       [40, { kind: "turn_started" }],
       [3, { kind: "agent_message", id: "m2", content: text("Every test has its own cart now, and 41 of 42 pass each time. The last one pays through Stripe's sandbox, and there's no key for it here.") }],
       [2, { kind: "goal_stuck", id: "m1", why: "blocked", note: "Needs a Stripe test key" }],
+      [2, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+    goalPaused: scene("Flaky checkout tests", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text(`/goal ${GOAL}`) }],
+      [40, { kind: "goal_set", id: "m1", text: GOAL }],
+      [40, { kind: "turn_started" }],
+      [3, { kind: "agent_message", id: "m2", content: text("The first run passed. Next are the other 19.") }],
+      [3, { kind: "goal_stuck", id: "m1", why: "paused", note: "Paused" }],
       [2, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
     goalMet: scene("Flaky checkout tests", [

@@ -1,7 +1,7 @@
 use meh_link::api::Index;
 use meh_proto::{
     command::{Command, Suggestion},
-    goal::{COMMAND_NAME, GoalAction},
+    goal::{COMMAND_NAME, Goal, GoalAction},
     id::{DeviceId, ThreadId},
 };
 
@@ -9,12 +9,19 @@ fn goal(index: &Index, worker: DeviceId, thread: Option<ThreadId>) -> Option<Com
     let its = &index.workers.get(&worker)?.threads;
     let summary = thread.and_then(|thread| index.threads.get(&thread));
     let goal = summary.and_then(|listed| listed.summary.goal.as_ref());
+    let is_paused = goal.is_some_and(Goal::is_paused);
+    let is_stuck = goal.is_some_and(|goal| goal.stuck.is_some());
+    let is_held = summary.is_some_and(|listed| listed.summary.waits_for_you.is_some());
     let suggests = |action: GoalAction| {
         let (works, about) = match action {
             GoalAction::Clear => (goal.is_some(), "Stop working toward this goal"),
+            GoalAction::Pause => (
+                its.pauses_goals && goal.is_some() && !is_paused,
+                "Don't go on until you resume it",
+            ),
             GoalAction::Resume => (
-                goal.is_some_and(|goal| goal.stuck.is_some()),
-                "Go on after it got stuck",
+                is_stuck || its.pauses_goals && goal.is_some() && is_held,
+                "Go on with it",
             ),
         };
         let suggestion = Suggestion {
@@ -48,14 +55,27 @@ mod tests {
     use meh_proto::{
         goal::{Goal, Stuck, StuckBy},
         id::{MessageId, ProfileId, ProjectId},
+        thread::WaitsForYou,
     };
 
-    fn suggests(stuck: Option<Stuck>, runs_goal_actions: bool) -> Vec<String> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Worker {
+        BeforeActions,
+        BeforePauses,
+        Now,
+    }
+
+    fn suggests(
+        stuck: Option<Stuck>,
+        waits_for_you: Option<WaitsForYou>,
+        version: Worker,
+    ) -> Vec<String> {
         let (worker, thread) = (DeviceId::made_at(1), ThreadId::made_at(1));
         let mut index = Index::default();
         let mut info = WorkerInfo::default();
         info.threads.keeps_goals = true;
-        info.threads.runs_goal_actions = runs_goal_actions;
+        info.threads.runs_goal_actions = version != Worker::BeforeActions;
+        info.threads.pauses_goals = version == Worker::Now;
         index.workers.insert(worker, info);
         let mut summary = summary(ProfileId::made_at(1));
         summary.goal = Some(Goal {
@@ -66,6 +86,7 @@ mod tests {
             turns: 1,
             stuck,
         });
+        summary.waits_for_you = waits_for_you;
         let listed = Listed::new(worker, ProjectId::made_at(1), summary);
         index.threads.insert(thread, listed);
         assert!(list_commands(&index, None, None).is_empty());
@@ -79,13 +100,35 @@ mod tests {
 
     #[test]
     fn only_what_works_now_is_suggested() {
-        let stuck = Stuck {
-            why: StuckBy::NoProgress,
-            note: String::new(),
-            since_ms: 1,
+        let stuck = |why| {
+            Some(Stuck {
+                why,
+                note: String::new(),
+                since_ms: 1,
+            })
         };
-        assert_eq!(suggests(None, true), ["clear"]);
-        assert_eq!(suggests(Some(stuck.clone()), true), ["clear", "resume"]);
-        assert_eq!(suggests(Some(stuck), false), [""; 0]);
+        let (failed, paused) = (stuck(StuckBy::NoProgress), stuck(StuckBy::Paused));
+        let stopped = Some(WaitsForYou::YouStoppedIt);
+        for (stuck, held, version, expected) in [
+            (None, None, Worker::Now, &["clear", "pause"][..]),
+            (None, stopped, Worker::Now, &["clear", "pause", "resume"]),
+            (
+                failed.clone(),
+                None,
+                Worker::Now,
+                &["clear", "pause", "resume"],
+            ),
+            (paused, None, Worker::Now, &["clear", "resume"]),
+            (None, stopped, Worker::BeforePauses, &["clear"]),
+            (
+                failed.clone(),
+                None,
+                Worker::BeforePauses,
+                &["clear", "resume"],
+            ),
+            (failed, None, Worker::BeforeActions, &[]),
+        ] {
+            assert_eq!(suggests(stuck, held, version), expected);
+        }
     }
 }

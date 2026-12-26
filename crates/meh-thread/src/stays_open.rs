@@ -47,7 +47,7 @@ pub fn stays_open(summary: &Summary) -> Option<StaysOpen> {
             let is_held = summary
                 .waits_for_you
                 .is_some_and(WaitsForYou::needs_a_person);
-            is_held.then_some(StaysOpen::NeedsThePerson)
+            (is_held || !summary.is_over()).then_some(StaysOpen::NeedsThePerson)
         }
         Doing::Archived => None,
     }

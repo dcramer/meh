@@ -40,6 +40,7 @@ pub enum StuckBy {
     NoProgress,
     TurnLimit,
     Failed,
+    Paused,
     #[serde(other)]
     Unknown,
 }
@@ -70,6 +71,10 @@ impl Goal {
         }
     }
 
+    pub fn is_paused(&self) -> bool {
+        self.stuck.as_ref().is_some_and(Stuck::is_a_pause)
+    }
+
     pub fn name(&self) -> String {
         let id = self.id.to_string().to_lowercase();
         let name = &id[id.len().saturating_sub(NAME)..];
@@ -81,12 +86,19 @@ impl Goal {
 }
 
 impl Stuck {
+    pub const PAUSED: &str = "Paused";
+
+    pub fn is_a_pause(&self) -> bool {
+        self.why == StuckBy::Paused
+    }
+
     pub fn words(&self) -> &str {
         match self.why {
             _ if !self.note.is_empty() => &self.note,
             StuckBy::NoProgress => "It went on several times without doing anything.",
             StuckBy::TurnLimit => "It went on very often without you.",
             StuckBy::Failed => "Its last turn failed.",
+            StuckBy::Paused => Self::PAUSED,
             StuckBy::Blocked | StuckBy::Unknown => "It can't get any further.",
         }
     }
@@ -100,16 +112,27 @@ fn after_the_command(text: &str) -> Option<&str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GoalAction {
     Clear,
+    Pause,
     Resume,
 }
 
 impl GoalAction {
-    pub const ALL: [Self; 2] = [Self::Clear, Self::Resume];
+    pub const ALL: [Self; 3] = [Self::Clear, Self::Pause, Self::Resume];
 
     pub fn word(self) -> &'static str {
         match self {
             Self::Clear => "clear",
+            Self::Pause => "pause",
             Self::Resume => "resume",
+        }
+    }
+
+    fn parse(argument: &str) -> Option<Self> {
+        match argument.to_lowercase().as_str() {
+            "clear" | "stop" | "off" | "reset" | "none" | "cancel" => Some(Self::Clear),
+            "pause" => Some(Self::Pause),
+            "resume" => Some(Self::Resume),
+            _ => None,
         }
     }
 }
@@ -123,14 +146,16 @@ pub enum GoalCommand<'a> {
 
 pub fn command_in(content: &[Block]) -> Option<GoalCommand<'_>> {
     let argument = after_the_command(texts(content).next()?)?;
-    let action = GoalAction::ALL
-        .into_iter()
-        .find(|its| its.word() == argument);
-    Some(match action {
+    Some(match GoalAction::parse(argument) {
         Some(action) => GoalCommand::Act(action),
         None if argument.is_empty() => GoalCommand::Empty,
         None => GoalCommand::Set(argument),
     })
+}
+
+pub fn is_read_by_0_4_0(content: &[Block]) -> bool {
+    let argument = texts(content).next().and_then(after_the_command);
+    argument.is_some_and(|argument| ["clear", "resume"].contains(&argument))
 }
 
 pub fn is_command(text: &str) -> bool {
@@ -203,13 +228,29 @@ mod tests {
                 "/goal clear the backlog",
                 "Some(Set(\"clear the backlog\"))",
             ),
-            ("/goal Clear", "Some(Set(\"Clear\"))"),
+            ("/goal Clear", "Some(Act(Clear))"),
+            ("/goal stop", "Some(Act(Clear))"),
+            ("/goal OFF", "Some(Act(Clear))"),
+            ("/goal reset", "Some(Act(Clear))"),
+            ("/goal none", "Some(Act(Clear))"),
+            ("/goal cancel", "Some(Act(Clear))"),
+            ("/goal Pause", "Some(Act(Pause))"),
+            ("/goal stop the leak", "Some(Set(\"stop the leak\"))"),
             ("/goal", "Some(Empty)"),
             ("clear", "None"),
         ] {
             assert_eq!(read(text), expected, "{text}");
         }
         assert_eq!(set_by(&[Block::text("/goal clear")]), None);
+    }
+
+    #[test]
+    fn only_the_first_two_actions_are_read_by_0_4_0() {
+        let is_read = |text: &str| is_read_by_0_4_0(&[Block::text(text)]);
+        assert!(is_read("/goal clear") && is_read("/goal  resume "));
+        for text in ["/goal Clear", "/goal stop", "/goal pause", "clear"] {
+            assert!(!is_read(text), "{text}");
+        }
     }
 
     #[test]

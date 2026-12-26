@@ -116,7 +116,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 const WAITS: Duration = Duration::from_secs(5);
 const QUERIES_KEPT_READY: usize = 128;
 
-pub const STEPS: [Step; 53] = [
+pub const STEPS: [Step; 54] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -219,6 +219,7 @@ pub const STEPS: [Step; 53] = [
         "StuckBy: turn_limit",
         "StuckBy: unknown",
     ]),
+    Step::Saves(&["StuckBy: paused"]),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "

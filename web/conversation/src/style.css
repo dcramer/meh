@@ -621,8 +621,8 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
 .tray-preview { flex: 1; min-width: 0; margin-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--quiet); }
 .goal { --under: var(--raise); flex: none; display: flex; width: 100%; padding-left: calc(var(--bleed) - 6px); border-radius: var(--corner-control); background: var(--under); color: var(--text); text-align: left; }
 .goal > .mark { flex: none; display: grid; place-items: center; width: var(--mark); height: 30px; margin-right: calc(var(--indent) - var(--mark)); }
-.goal.stuck > .tray-words { flex-direction: column; align-items: stretch; gap: 0; }
-.goal.stuck .tray-note { max-width: none; }
+.goal.has-note > .tray-words { flex-direction: column; align-items: stretch; gap: 0; }
+.goal.has-note .tray-note { max-width: none; }
 .goal > .is-opens { flex: none; align-self: center; margin: 0 calc(var(--bleed) - 6px) 0 0; }
 .goal-sheet { display: flex; flex-direction: column; gap: 16px; min-height: 0; padding: 0 calc(var(--bleed) - 6px) calc(var(--bleed) - 6px); font-size: 16px; line-height: 24px; }
 .goal-words { min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }

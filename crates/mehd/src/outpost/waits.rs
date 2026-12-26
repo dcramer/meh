@@ -269,7 +269,7 @@ impl Outpost {
                 Some(_) => ". Its whole question is in thread_read",
                 None => "",
             };
-            let mut is = format!("{id} \"{}\": {}{asks}", its.title, state(&listed.status));
+            let mut is = format!("{id} \"{}\": {}{asks}", its.title, state(&listed));
             let has_work = listed.status.is_over();
             let is_near = listed.worker == self.own();
             if has_work && is_near && listed.project != project {

@@ -392,7 +392,7 @@ export function setAgo({ since_ms, turns }: Pick<Goal, "since_ms" | "turns">, no
   return turns ? `${set} ${count(turns, "turn")} so far` : set;
 }
 
-const GOAL = /^\s*\/goal\s+(?!(?:clear|resume)\s*$)(?=\S)/;
+const GOAL = /^\s*\/goal\s+(?!(?:clear|stop|off|reset|none|cancel|pause|resume)\s*$)(?=\S)/i;
 
 export const setsGoal = (text: string) => GOAL.test(text);
 

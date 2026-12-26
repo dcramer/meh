@@ -61,6 +61,7 @@ impl About {
                 sets_parents: true,
                 keeps_goals: true,
                 runs_goal_actions: true,
+                pauses_goals: true,
                 tells_of_each: true,
                 ..ThreadsThere::default()
             },

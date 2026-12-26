@@ -148,7 +148,7 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
         sidebar: row.says,
         detail: row.detail,
         bell: bell.map(|bell| bell.what).unwrap_or_default(),
-        agents: tools::state(&index.threads[&child].status),
+        agents: tools::state(&index.threads[&child]),
     }
 }
 
@@ -282,7 +282,7 @@ fn an_archived_thread_is_that_and_nothing_else() {
         let mut summary = thread(None);
         changes.iter().for_each(|change| change(&mut summary));
         let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
-        tools::state(&listed.status)
+        tools::state(&listed)
     };
     assert_eq!(agents(&[ARCHIVED, DUE]), "archived");
     assert_eq!(agents(&[ARCHIVED, DUE, MERGED]), "merged and archived");

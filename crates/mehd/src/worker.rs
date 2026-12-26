@@ -119,6 +119,8 @@ pub enum WorkerError {
          you can't get any further, use the status blocked"
     )]
     NobodyDroppedIt,
+    #[error("the person paused this goal, so there's nothing to say about it until they resume it")]
+    GoalIsPaused,
     #[error("this thread is already waiting for {MOST_WAITS} things")]
     TooManyWaits,
     #[error("{0}")]

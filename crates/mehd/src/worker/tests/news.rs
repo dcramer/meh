@@ -614,3 +614,37 @@ async fn a_thread_that_is_held_isnt_said_to_have_finished_once_its_adopted() {
     let words = "It used up its turns without the person, and it goes on once they write to it.";
     assert_eq!(news.collect::<Vec<_>>(), [(words.to_owned(), true)]);
 }
+
+#[tokio::test]
+async fn a_parent_still_hears_what_a_subthread_with_a_paused_goal_answers() {
+    let mut bench = Bench::new();
+    let parent = bench.idle_thread().await;
+    let child = bench.child(parent).await;
+    bench.started().await;
+    let [sets, pauses] = [50, 51].map(MessageId::made_at);
+    bench.finish().await;
+    for (id, text) in [(sets, "/goal all pass"), (pauses, "/goal pause")] {
+        let said = Said {
+            id: Some(id),
+            ..Said::new(vec![Block::text(text)], Some(DeviceId::made_at(1)))
+        };
+        bench.worker.hear(child, said).await.unwrap();
+        if id == sets {
+            bench.started().await;
+        }
+    }
+    bench.finish().await;
+    bench.worker.settled().await;
+    let log = bench.worker.after(parent, 0, 1000).unwrap();
+    let last = log.into_iter().rev().find_map(|event| match event.kind {
+        EventKind::SubthreadFinished {
+            summary,
+            waits_for_you,
+            ..
+        } => Some((summary, waits_for_you)),
+        _ => None,
+    });
+    let (said, waits_for_you) = last.unwrap();
+    assert!(said.contains("the person paused it"), "{said}");
+    assert!(!waits_for_you, "it doesn't need the person");
+}

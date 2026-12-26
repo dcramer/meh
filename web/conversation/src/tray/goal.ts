@@ -70,12 +70,12 @@ export class GoalRow {
       this.drawer?.close();
       return this.#changed();
     }
-    const { text, stuck } = goal;
-    this.el.classList.toggle("stuck", stuck !== null);
-    this.#mark.replaceChildren(stuck === null ? icon("goal") : el("span", { class: "needs-you" }));
+    const { text, note, needs_you, can_resume } = goal;
+    this.el.classList.toggle("has-note", note !== null);
+    this.#mark.replaceChildren(needs_you ? el("span", { class: "needs-you" }) : icon("goal"));
     this.#said.textContent = this.#whole.textContent = text;
-    this.#note.textContent = stuck ?? "";
-    this.#resume.hidden = stuck === null;
+    this.#note.textContent = note ?? "";
+    this.#resume.hidden = !can_resume;
     this.#tellTime();
     this.#changed();
   }
@@ -96,7 +96,7 @@ export class GoalRow {
     if (!this.#goal) return;
     const about = setAgo(this.#goal, Date.now());
     if (!this.drawer) this.#said.title = about;
-    this.#about.textContent = this.#goal.stuck ?? about;
+    this.#about.textContent = this.#goal.note ?? about;
   }
 
   #ask(call: "resumeGoal" | "clearGoal") {

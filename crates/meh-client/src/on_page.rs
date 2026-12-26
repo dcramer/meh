@@ -2,7 +2,7 @@ use meh_proto::{
     event::{BackgroundTask, PullRequest, Wait, WakeUp},
     goal::Goal,
     id::{MessageId, ProfileId},
-    thread::Summary,
+    thread::{Summary, WaitsForYou},
 };
 use serde::Serialize;
 
@@ -20,17 +20,26 @@ pub struct GoalOnPage {
     pub text: String,
     pub since_ms: u64,
     pub turns: u32,
-    pub stuck: Option<String>,
+    pub note: Option<String>,
+    pub needs_you: bool,
+    pub can_resume: bool,
 }
 
-impl From<&Goal> for GoalOnPage {
-    fn from(goal: &Goal) -> Self {
+impl GoalOnPage {
+    fn new(goal: &Goal, summary: &Summary) -> Self {
+        let is_stopped = summary.waits_for_you == Some(WaitsForYou::YouStoppedIt);
+        let note = match &goal.stuck {
+            Some(stuck) => Some(stuck.words()),
+            None => is_stopped.then_some("Goes on after your next message"),
+        };
         Self {
             id: goal.id,
             text: goal.text.clone(),
             since_ms: goal.since_ms,
             turns: goal.turns,
-            stuck: goal.stuck.as_ref().map(|stuck| stuck.words().to_owned()),
+            note: note.map(str::to_owned),
+            needs_you: goal.stuck.is_some() && !goal.is_paused(),
+            can_resume: goal.stuck.is_some(),
         }
     }
 }
@@ -70,7 +79,10 @@ impl OnPage {
             is_about_to_start,
             asks_nothing: !summary.asks_something() && summary.archived.is_none(),
             has_expired: summary.has_expired(),
-            goal: summary.goal.as_ref().map(GoalOnPage::from),
+            goal: summary
+                .goal
+                .as_ref()
+                .map(|goal| GoalOnPage::new(goal, summary)),
             background: summary.background.clone(),
             waits: summary.waits.clone(),
             wake_ups: summary.wake_ups.clone(),

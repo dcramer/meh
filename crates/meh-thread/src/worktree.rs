@@ -1,4 +1,4 @@
-use meh_proto::thread::{Doing, OnItsDevice, Status, Summary};
+use meh_proto::thread::{OnItsDevice, Status, Summary};
 
 pub const STAYS_ARCHIVED_MS: u64 = 60 * 60 * 1000;
 const MAY_STILL_BE_USED_MS: u64 = 60 * 60 * 1000;
@@ -57,7 +57,7 @@ pub fn when_it_goes(
 #[must_use]
 pub fn is_finished(summary: &Summary) -> bool {
     let needs = Status::of(summary, OnItsDevice::default()).needs;
-    summary.now().doing == Doing::Over && needs.is_none() && !summary.pinned
+    summary.is_over() && needs.is_none() && !summary.pinned
 }
 
 #[cfg(test)]

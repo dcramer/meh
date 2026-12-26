@@ -48,7 +48,7 @@ use meh_proto::{
     goal::{Goal, GoalEnd},
     id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
     profile::Harness,
-    thread::{Does, Needs, Status, WaitsForYou, Went},
+    thread::{Does, Needs, WaitsForYou, Went},
 };
 use search::search;
 use serde::Deserialize;
@@ -186,7 +186,8 @@ struct Of {
     number: Option<u64>,
 }
 
-pub fn state(status: &Status) -> &'static str {
+pub fn state(listed: &Listed) -> &'static str {
+    let status = &listed.status;
     match status.needs {
         Some(Needs::SignIn) => return "held until the person signs in again",
         Some(Needs::Answer) => return "waiting for the person",
@@ -231,6 +232,9 @@ pub fn state(status: &Status) -> &'static str {
         (Does::Paused, _) => "out of usage, until someone sends a message",
         (_, Went::Failed) => "failed",
         (Does::Waits, _) => "waiting for something, and then it carries on",
+        (Does::Nothing, _) if listed.summary.has_a_paused_goal() => {
+            "its goal is paused, until the person resumes it"
+        }
         (Does::Nothing, Went::NeedsAFix) => "finished, and its pull request needs a fix",
         (Does::Nothing, Went::Merged) => "merged",
         (Does::Nothing, Went::Fine) => "finished",
@@ -1517,7 +1521,7 @@ async fn adopt(
     let reply = format!(
         "Adopted \"{title}\", {}. Its results and questions come to you from now on. Use wait to \
          hear when it's finished.",
-        state(&listed.status)
+        state(&listed)
     );
     let kind = EventKind::SubthreadAdopted {
         thread: which,
@@ -1596,7 +1600,7 @@ fn described(
     };
     let (title, state, branch) = (
         &listed.summary.title,
-        state(&listed.status),
+        state(&listed),
         &local.worktree.branch,
     );
     let head = match branch.is_empty() {
@@ -1661,7 +1665,7 @@ async fn list(outpost: &Outpost, own: ThreadId, project: ProjectId, whole_projec
         let (name, title) = (names::name(&all, thread), &thread.summary().title);
         format!(
             "{name} \"{title}\": {}{within}{place}",
-            state(&thread.listed.status)
+            state(&thread.listed)
         )
     };
     let mut known: Vec<_> = all.iter().filter(is_wanted).map(|it| line(&it)).collect();

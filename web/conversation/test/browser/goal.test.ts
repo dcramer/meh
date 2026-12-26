@@ -16,7 +16,7 @@ const writes = (tab: Tab, text: string) => tab.run(`document.querySelector(".tra
 
 for (const platform of ["desktop", "mobile"] as const) {
   const isPhone = platform === "mobile";
-  const open = async (scene: "goal" | "goalStuck" | "goalMet") => {
+  const open = async (scene: "goal" | "goalStuck" | "goalPaused" | "goalMet") => {
     const opened = await host.open(scene, { platform, width: isPhone ? 360 : 1000, height: 700 });
     if (isPhone && scene !== "goalMet") await opened.tab.run(`document.querySelector(".goal").click()`);
     return opened;
@@ -81,6 +81,22 @@ for (const platform of ["desktop", "mobile"] as const) {
     assert.match(await tab.run<string>(`return document.querySelector(".tray").innerText`), /Needs a Stripe test key/);
     await press(tab, "Resume");
     assert.deepEqual(await asked(tab), ["resumeGoal", scene.summary.goal!.id, undefined]);
+  });
+
+  test(`a paused goal says so, offers to go on and doesn't ask for you, on ${platform}`, async () => {
+    const { tab, scene } = await open("goalPaused");
+    assert.match(await tab.run<string>(`return document.querySelector(".tray").innerText`), /Paused/);
+    assert.equal(await tab.run(`return document.querySelector(".goal .needs-you")`), null);
+    await press(tab, "Resume");
+    assert.deepEqual(await asked(tab), ["resumeGoal", scene.summary.goal!.id, undefined]);
+  });
+
+  test(`a stopped goal says when it goes on, on ${platform}`, async () => {
+    const { tab, scene } = await open("goal");
+    const goal = { ...scene.summary.goal!, note: "Goes on after your next message" };
+    await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, goal })} })`);
+    await tab.until(`return document.querySelector(".tray").innerText.includes("Goes on after your next message")`);
+    assert.equal(await tab.run(`return document.querySelector(".goal .needs-you")`), null);
   });
 
   test(`a goal that's met leaves only its line, on ${platform}`, async () => {

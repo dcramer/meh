@@ -11,7 +11,7 @@ use crate::{
 use meh_link::api::ThreadCommand;
 use meh_proto::{
     event::{EventKind, TurnEnd},
-    goal::{self, Goal, GoalAction, GoalEnd, StuckBy},
+    goal::{self, Goal, GoalAction, GoalEnd, Stuck, StuckBy},
     id::MessageId,
 };
 use meh_thread::{goes_on_for_its_goal, is_after_its_goal};
@@ -52,8 +52,18 @@ fn is_edited(goal: &Goal) -> String {
 
 fn is_resumed(goal: &Goal) -> String {
     format!(
-        "The person knows that you were stuck, and wants you to go on.\n\n{}",
+        "The person wants you to go on with your goal.\n\n{}",
         goes_on(goal)
+    )
+}
+
+fn is_paused(goal: &Goal) -> String {
+    format!(
+        "The person paused your goal {}, so meh starts no more turns for it. Don't go on toward it \
+         until they resume it, also when they write about something else. If you're in the middle of \
+         something for it, leave that in order. The goal is:\n\n{}",
+        goal.name(),
+        goal.text
     )
 }
 
@@ -157,7 +167,8 @@ impl Actor {
         let set = new.map(|Goal { id, text, .. }| EventKind::GoalSet { id, text });
         let set: Vec<_> = set.collect();
         let is_from_a_person = |item: &Item| item.what(&[]).is_from_a_person();
-        let stuck = self.summary.goal.as_ref().filter(|its| its.stuck.is_some());
+        let stuck = self.summary.goal.as_ref();
+        let stuck = stuck.filter(|_| self.summary.stuck().is_some());
         let resumed = stuck.filter(|_| set.is_empty() && heard.iter().any(is_from_a_person));
         let resumed = resumed.map(|goal| EventKind::GoalResumed { id: goal.id });
         set.into_iter().chain(resumed).collect()
@@ -171,7 +182,11 @@ impl Actor {
     pub(super) fn its_open_goal(&self, going: &Going) -> Option<String> {
         let goal = self.summary.goal.as_ref()?;
         let says_so = going.is_for_the_goal() || self.says_its_a_goal(going).is_some();
-        (goal.stuck.is_none() && !says_so).then(|| goes_on(goal))
+        match goal.stuck {
+            _ if says_so => None,
+            None => Some(goes_on(goal)),
+            Some(_) => goal.is_paused().then(|| is_paused(goal)),
+        }
     }
 
     pub(super) fn gets_stuck(&self, local: &Local, end: &TurnEnd) -> Option<EventKind> {
@@ -203,43 +218,58 @@ impl Actor {
         self.write_unsaved()?;
         let goal = self.summary.goal.as_ref();
         let goal = goal.ok_or(ThreadRefuses::NoGoalTo(action))?;
-        let asked = match action {
-            GoalAction::Clear => ThreadCommand::ClearGoal { goal: goal.id },
-            GoalAction::Resume if goal.stuck.is_none() => {
-                return Err(ThreadRefuses::NotStuck.into());
+        let id = goal.id;
+        let is_held = goal.stuck.is_some() || self.next_local().hold.why().is_some();
+        let kind = match action {
+            GoalAction::Clear => EventKind::GoalOver {
+                id,
+                end: GoalEnd::Cleared,
+                note: String::new(),
+            },
+            GoalAction::Pause if goal.is_paused() => {
+                return Err(ThreadRefuses::PausedAlready.into());
             }
-            GoalAction::Resume => ThreadCommand::ResumeGoal { goal: goal.id },
+            GoalAction::Pause => EventKind::GoalStuck {
+                id,
+                why: StuckBy::Paused,
+                note: Stuck::PAUSED.to_owned(),
+            },
+            GoalAction::Resume if !is_held => return Err(ThreadRefuses::NotStuck.into()),
+            GoalAction::Resume => EventKind::GoalResumed { id },
         };
-        self.change_goal(&asked, by)
+        self.write_goal_change(kind, by)
     }
 
-    pub(super) fn change_goal(
-        &mut self,
-        asked: &ThreadCommand,
-        by: Option<MessageId>,
-    ) -> Result<()> {
+    pub(super) fn change_goal(&mut self, asked: &ThreadCommand) -> Result<()> {
         self.write_unsaved()?;
         if let ThreadCommand::EditGoal { text, .. } = asked {
             is_a_goal(text)?;
         }
-        let its = self.summary.goal.clone();
-        let Some((mut goal, kind)) = its.zip(asked.changes(&self.summary)) else {
+        match asked.changes(&self.summary) {
+            Some(kind) => self.write_goal_change(kind, None),
+            None => Ok(()),
+        }
+    }
+
+    fn write_goal_change(&mut self, kind: EventKind, by: Option<MessageId>) -> Result<()> {
+        let Some(mut goal) = self.summary.goal.clone() else {
             return Ok(());
         };
         let mut local = self.next_local();
-        let text = match &kind {
-            EventKind::GoalEdited { text, .. } => {
-                goal.text.clone_from(text);
-                goal.edits += 1;
-                is_edited(&goal)
-            }
+        if let EventKind::GoalEdited { text, .. } = &kind {
+            goal.text.clone_from(text);
+            goal.edits += 1;
+        }
+        let (text, starts) = match &kind {
+            EventKind::GoalEdited { .. } if goal.is_paused() => (is_paused(&goal), false),
+            EventKind::GoalEdited { .. } => (is_edited(&goal), true),
             EventKind::GoalResumed { .. } => {
                 local.hold.hears(true);
-                is_resumed(&goal)
+                (is_resumed(&goal), true)
             }
-            _ => is_cleared(&goal),
+            EventKind::GoalStuck { .. } => (is_paused(&goal), false),
+            _ => (is_cleared(&goal), false),
         };
-        let starts = !matches!(kind, EventKind::GoalOver { .. });
         if starts {
             local.is_free_again();
             local.goal_turns = local.goal_turns.was_changed();
@@ -279,6 +309,9 @@ impl Actor {
                 name: goal.name(),
                 text: goal.text,
             });
+        }
+        if end.is_none() && goal.is_paused() {
+            return Err(WorkerError::GoalIsPaused);
         }
         let asked_for = self.next_local().goal_turns.heard_a_person_since();
         if end == Some(GoalEnd::Dropped) && !asked_for {

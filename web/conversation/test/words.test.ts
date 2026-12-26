@@ -295,6 +295,6 @@ test("small sentences", () => {
 });
 
 test("only what sets a goal is shown as one", () => {
-  for (const text of ["/goal All tests pass", "/goal clear the backlog", "/goal  resumes"]) assert.ok(setsGoal(text), text);
-  for (const text of ["/goal", "/goal clear", "/goal  resume\n", "clear"]) assert.ok(!setsGoal(text), text);
+  for (const text of ["/goal All tests pass", "/goal clear the backlog", "/goal stop the leak", "/goal  resumes"]) assert.ok(setsGoal(text), text);
+  for (const text of ["/goal", "/goal clear", "/goal Clear", "/goal stop", "/goal pause", "/goal  resume\n", "clear"]) assert.ok(!setsGoal(text), text);
 });

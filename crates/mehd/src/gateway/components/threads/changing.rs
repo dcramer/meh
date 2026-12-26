@@ -35,11 +35,7 @@ impl Changed {
                 matches!(&other.to, ThreadCommand::Note { by: other, .. } if other == by)
             }
             ThreadCommand::EditGoal { goal, .. } => {
-                matches!(
-                    &other.to,
-                    ThreadCommand::EditGoal { goal: other, .. }
-                        | ThreadCommand::ResumeGoal { goal: other } if other == goal
-                )
+                matches!(&other.to, ThreadCommand::EditGoal { goal: other, .. } if other == goal)
             }
             ThreadCommand::ResumeGoal { .. } => self.to == other.to,
             ThreadCommand::ClearGoal { goal } => matches!(
@@ -49,6 +45,15 @@ impl Changed {
                     | ThreadCommand::ClearGoal { goal: other } if other == goal
             ),
             to => discriminant(to) == discriminant(&other.to),
+        }
+    }
+
+    fn has_to_come_before(&self, other: &Self) -> bool {
+        match (&self.to, &other.to) {
+            (ThreadCommand::EditGoal { goal, .. }, ThreadCommand::ResumeGoal { goal: resumed }) => {
+                goal == resumed
+            }
+            _ => false,
         }
     }
 
@@ -163,7 +168,8 @@ pub fn changes_after(
 fn waits(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<()> {
     let mut all = known(step, thread);
     all.retain(|its| !changed.is_instead_of(its));
-    all.push(changed);
+    let goes_before = all.iter().position(|its| changed.has_to_come_before(its));
+    all.insert(goes_before.unwrap_or(all.len()), changed);
     keeps(step, thread, all)
 }
 

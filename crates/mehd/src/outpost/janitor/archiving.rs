@@ -15,7 +15,7 @@ const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 fn may_leave(summary: &Summary) -> bool {
     let wanted = summary.pinned || summary.restored;
-    !wanted && summary.now().doing == Doing::Over
+    !wanted && summary.is_over()
 }
 
 fn completed(summary: &Summary) -> Option<Archived> {
@@ -54,7 +54,7 @@ fn goes_by_itself(all: &Threads, thread: ThreadId) -> bool {
 
 fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
     let since = summary.last_active_ms.max(kept_ms);
-    summary.now().doing == Doing::Over
+    summary.is_over()
         && !summary.pinned
         && summary.parent.is_none()
         && summary.pr.is_none()

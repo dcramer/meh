@@ -636,7 +636,7 @@ impl Actor {
             Command::Tell { events, item } => self.tell(events, item)?,
             Command::Wait { waits, tool_call } => self.wait_for(waits, tool_call).await?,
             Command::CancelWait(id) => self.cancel_wait(id)?,
-            Command::ChangeGoal(asked) => self.change_goal(&asked, None)?,
+            Command::ChangeGoal(asked) => self.change_goal(&asked)?,
             Command::UpdateGoal {
                 name,
                 end,

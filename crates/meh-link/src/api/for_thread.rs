@@ -196,8 +196,9 @@ impl ThreadCommand {
                 })
             }
             Self::ResumeGoal { goal } => {
-                let is_stuck = summary.has_the_goal(*goal) && summary.stuck().is_some();
-                is_stuck.then_some(EventKind::GoalResumed { id: *goal })
+                let its = summary.goal.as_ref().filter(|its| its.id == *goal)?;
+                let is_held = its.stuck.is_some() || summary.waits_for_you.is_some();
+                is_held.then_some(EventKind::GoalResumed { id: *goal })
             }
             Self::ClearGoal { goal } => summary.has_the_goal(*goal).then(|| EventKind::GoalOver {
                 id: *goal,
