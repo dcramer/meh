@@ -5,8 +5,8 @@ use crate::gateway::shared::{
 };
 use meh_extensions::Extension;
 use meh_proto::extension::{
-    Brought, Kept, MANIFEST, MOST_FILES, Package, READ_FIRST, SERVERS, as_written, package_of,
-    too_big, too_many_files,
+    Brought, Kept, MANIFEST, MOST_FILES, Package, READ_FIRST, SERVERS, as_written, is_name,
+    package_of, too_big, too_many_files,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -136,7 +136,10 @@ impl Folder {
         };
         let usable = read.and_then(|package| {
             entry.name = package.name()?;
-            if let Some(title) = Kept::without_files(&package).name() {
+            let kept = Kept::without_files(&package);
+            entry.icon = kept.icon().filter(|icon| is_name(icon));
+            entry.needs_a_newer_meh = kept.needs_a_newer_meh();
+            if let Some(title) = kept.name() {
                 entry.title = title;
             }
             match package.fits() {
@@ -167,6 +170,7 @@ fn read_all(repository: &str, folders: &[Folder], contents: &Contents) -> Readin
     }
     for (mut entry, package) in read {
         if names.get(&entry.name).is_some_and(|count| *count > 1) {
+            entry.needs_a_newer_meh = false;
             entry.unusable = Some(format!("there are several called {}", entry.name));
             entry.mark = String::new();
         } else if let Some(package) = package {

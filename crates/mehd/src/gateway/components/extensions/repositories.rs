@@ -46,6 +46,10 @@ pub struct Entry {
     pub folder: String,
     pub name: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_a_newer_meh: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub mark: String,
     #[serde(skip_serializing_if = "Option::is_none")]

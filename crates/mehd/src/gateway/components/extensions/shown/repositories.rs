@@ -61,9 +61,13 @@ impl Shown {
                 (!is_listed_already).then(|| Row {
                     id: row_id(&catalog.name, &entry.folder),
                     name: entry.title.clone(),
-                    icon: "puzzle".to_owned(),
+                    icon: entry.icon.clone().unwrap_or_else(|| "puzzle".to_owned()),
                     repository: Some(catalog.name.clone()),
-                    says: Some(says(Tone::Failed, why)),
+                    says: if entry.needs_a_newer_meh {
+                        super::Stands::NeedsANewerMeh.why_idle()
+                    } else {
+                        Some(says(Tone::Failed, why))
+                    },
                     ..Row::default()
                 })
             });

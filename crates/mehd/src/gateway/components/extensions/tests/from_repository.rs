@@ -220,7 +220,7 @@ fn names(rows: &[Row]) -> Vec<&str> {
 
 #[tokio::test]
 async fn whats_in_a_repository_is_listed_and_nothing_is_on() {
-    let unusable = json!({"name": "later", "extensions": {"tools.meh": {"api": 999, "name": "L"}}});
+    let unusable = json!({"name": "later", "extensions": {"tools.meh": {"api": 999, "name": "L", "icon": "rocket"}}});
     let home = Home::with(
         Folder::new()
             .panel("toy", "1")
@@ -239,7 +239,12 @@ async fn whats_in_a_repository_is_listed_and_nothing_is_on() {
     assert_eq!(names(&rows), ["BOX", "L", "TOY"]);
     let from = rows.iter().map(|row| row.repository.as_deref());
     assert!(from.into_iter().all(|its| its == Some("Acme/tools")));
-    assert!(rows[1].says.is_some() && rows[1].button.is_none());
+    assert_eq!(rows[1].icon, "rocket");
+    assert_eq!(
+        rows[1].says.as_ref().unwrap().words,
+        "Update meh to use this"
+    );
+    assert!(rows[1].button.is_none());
     let state = home.gateway().index().state;
     assert!(!state.extensions.contains_key(TOY));
     assert!(state.skills.contains_key(ITS), "it has a skill");
