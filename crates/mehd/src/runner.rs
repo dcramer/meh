@@ -2,9 +2,9 @@ pub mod client;
 pub mod collector;
 pub mod engine;
 pub mod everywhere;
-mod followed;
 pub mod pretend;
 pub mod relay;
+mod screen_stream;
 pub mod scripts;
 pub mod server;
 pub mod services;
@@ -15,8 +15,8 @@ pub mod wire;
 pub use crate::mcp::Refusal;
 pub use crate::processes::Uses;
 pub use crate::terminal::Replay;
-pub use followed::Followed;
 pub use meh_screens::host::Used;
+pub use screen_stream::ScreenStream;
 pub use wire::*;
 
 use crate::{
@@ -371,7 +371,7 @@ pub trait Runtime: Send + Sync {
         _by: &'a str,
         _id: &'a str,
         _takes: Takes,
-    ) -> Reply<'a, Followed> {
+    ) -> Reply<'a, ScreenStream> {
         Box::pin(async { Err("that closed".to_owned()) })
     }
     fn drew_screen<'a>(

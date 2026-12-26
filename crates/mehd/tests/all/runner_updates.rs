@@ -3055,9 +3055,9 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
         watch: None,
     };
     let follows = async || {
-        let followed = runtime.follow_screen(thread, "toy", "a", takes).await;
-        let followed = followed.ok().unwrap();
-        (followed.body.into_data_stream(), followed._sending)
+        let stream = runtime.follow_screen(thread, "toy", "a", takes).await;
+        let stream = stream.ok().unwrap();
+        (stream.body.into_data_stream(), stream._sending)
     };
     let ((mut fast, _sends_fast), (mut slow, _sends_slow)) = (follows().await, follows().await);
     let says = async |stream: &mut axum::body::BodyDataStream| {

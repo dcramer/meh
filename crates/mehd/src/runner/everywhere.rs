@@ -1,6 +1,6 @@
 use super::{
-    Attached, CallContext, CallId, Followed, HostCall, Inventory, LOCALHOST, LocalServerSpec,
-    NO_SANDBOX, NoAnswer, ProgramMatch, Refusal, Replay, RunId, RunningScript, Runtime,
+    Attached, CallContext, CallId, HostCall, Inventory, LOCALHOST, LocalServerSpec, NO_SANDBOX,
+    NoAnswer, ProgramMatch, Refusal, Replay, RunId, RunningScript, Runtime, ScreenStream,
     StartResult, StartScript, StartSession, StartedLocalServer, TerminalSpec, Used, Uses,
     client::Runners, starting::Starts,
 };
@@ -657,7 +657,7 @@ impl Runtime for Arc<Everywhere> {
         by: &'a str,
         id: &'a str,
         takes: Takes,
-    ) -> Reply<'a, Followed> {
+    ) -> Reply<'a, ScreenStream> {
         Box::pin(async move {
             let its = self.with_screen(thread, by)?;
             its.follow_screen(thread, by, id, takes).await

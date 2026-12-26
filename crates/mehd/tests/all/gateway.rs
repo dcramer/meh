@@ -369,11 +369,11 @@ impl Runtime for Echoes {
         by: &'a str,
         id: &'a str,
         takes: Takes,
-    ) -> Reply<'a, mehd::runner::Followed> {
+    ) -> Reply<'a, mehd::runner::ScreenStream> {
         let services = self.services().services.clone();
         Box::pin(async move {
             let (lines, sending) = services.follow_screen(thread, by, id, takes)?;
-            Ok(mehd::runner::Followed::from_lines(lines, sending))
+            Ok(mehd::runner::ScreenStream::from_lines(lines, sending))
         })
     }
     fn drew_screen<'a>(

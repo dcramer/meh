@@ -1,7 +1,7 @@
 use super::{
     Attached, AttachedScript, AttachedSession, CallContext, CloseOutcome, CloseWhen, DurableOutput,
-    Followed, GivenBack, HostCall, InterruptOutcome, LocalServerSpec, NoAnswer, NotSent,
-    NumberedOutput, ProgramMatch, Replay, RunId, RunningScript, Runtime, ScriptId, Session,
+    GivenBack, HostCall, InterruptOutcome, LocalServerSpec, NoAnswer, NotSent, NumberedOutput,
+    ProgramMatch, Replay, RunId, RunningScript, Runtime, ScreenStream, ScriptId, Session,
     SessionOutput, StartOutcome, StartResult, StartScript, StartSession, StartedLocalServer,
     StartedSession, TerminalSpec, scripts,
     server::{agent_socket, cleanup_files, runner_socket},
@@ -2110,7 +2110,7 @@ impl Runtime for Arc<Runners> {
         by: &'a str,
         id: &'a str,
         takes: Takes,
-    ) -> Reply<'a, Followed> {
+    ) -> Reply<'a, ScreenStream> {
         Box::pin(async move {
             let (runner_id, conn) = self.runner_of_screen(thread, by, id)?;
             let watch_id = format!("{:016x}", rand::random::<u64>());
@@ -2188,7 +2188,7 @@ impl Runtime for Arc<Runners> {
                     let _ = conn.request::<_, RunnerReply>(&next).await;
                 }
             });
-            Ok(Followed::from_lines(lines, Sending::new(forward)))
+            Ok(ScreenStream::from_lines(lines, Sending::new(forward)))
         })
     }
 

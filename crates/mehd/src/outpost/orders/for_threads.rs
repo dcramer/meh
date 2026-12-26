@@ -1,7 +1,7 @@
 use crate::{
     outpost::{NO_GATEWAY, Outpost},
     panels::{self, preview},
-    runner::Followed,
+    runner::ScreenStream,
     worker::Said,
 };
 use meh_link::{
@@ -263,7 +263,7 @@ impl Outpost {
         }
         let gateway_client = self.gateway_client().ok_or(NO_GATEWAY)?;
         tokio::spawn(async move {
-            let Ok(Followed { body, _sending }) = runtime
+            let Ok(ScreenStream { body, _sending }) = runtime
                 .follow_screen(asked.thread, &asked.by, &asked.id, asked.takes())
                 .await
             else {
