@@ -1,4 +1,4 @@
-mod reading;
+pub(super) mod reading;
 
 use super::{
     State,
@@ -62,8 +62,14 @@ pub struct Catalog {
     pub looked_ms: u64,
     pub had_skills: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub refused: Option<String>,
+    pub refused: Option<RefusedCommit>,
     pub entries: Vec<Entry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedCommit {
+    pub commit: String,
+    pub why: String,
 }
 
 pub type Catalogs = BTreeMap<String, Arc<Catalog>>;
@@ -71,7 +77,13 @@ pub type Catalogs = BTreeMap<String, Arc<Catalog>>;
 impl Catalog {
     fn is_newest(&self, head: &Head) -> bool {
         let read_by = Version::own().to_string();
-        self.commit == head.commit && self.read_by == read_by
+        let refused = self.refused.as_ref().map(|its| &its.commit);
+        *refused.unwrap_or(&self.commit) == head.commit && self.read_by == read_by
+    }
+
+    fn has_its_packages(&self, state: &State) -> bool {
+        let mut usable = self.entries.iter().filter(|its| !its.mark.is_empty());
+        usable.all(|its| state.packages.contains_key(&its.mark))
     }
 
     pub fn entry(&self, extension: &str) -> Option<&Entry> {
@@ -219,10 +231,12 @@ fn as_long_as_its_this(why: impl Into<String>) -> Failed {
 }
 
 pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
-    let (github, known) = gateway.with(|core| {
+    let (github, known, has_its_packages) = gateway.with(|core| {
         let view = core.view();
-        let known = view.mine::<State>().catalogs.get(&repository).cloned();
-        (view.github().clone(), known.unwrap_or_default())
+        let state = view.mine::<State>();
+        let known = state.catalogs.get(&repository).cloned().unwrap_or_default();
+        let has_its_packages = known.has_its_packages(state);
+        (view.github().clone(), known, has_its_packages)
     });
     let name = match known.name.is_empty() {
         true => &repository,
@@ -233,8 +247,8 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
         let why = format!("another repository is called {name} now");
         return Err(as_long_as_its_this(why));
     }
-    let (reading, refused) = match known.is_newest(&head) {
-        true => (None, known.refused.clone()),
+    let (reading, refused) = match has_its_packages && known.is_newest(&head) {
+        true => (None, known.refused.as_ref().map(|its| its.why.clone())),
         false => {
             let clone = github.clone_of(head.id, &head.name).await;
             let read = match clone.map_err(Unreadable::from) {
@@ -248,12 +262,19 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
             }
         }
     };
+    let (commit, refused_commit) = match &refused {
+        None => (head.commit, None),
+        Some(why) => {
+            let (commit, why) = (head.commit, why.clone());
+            (known.commit.clone(), Some(RefusedCommit { commit, why }))
+        }
+    };
     let catalog = Catalog {
         id: head.id,
         name: head.name,
-        commit: head.commit,
+        commit,
         read_by: Version::own().to_string(),
-        refused: refused.clone(),
+        refused: refused_commit,
         ..Catalog::clone(&known)
     };
     has_looked(&gateway, &repository, catalog, reading)?;
@@ -394,8 +415,9 @@ pub fn its_extensions(
 ) -> BTreeSet<String> {
     let all = settings.extensions.iter().filter(|(_, kept)| {
         let source = kept.source.as_ref();
-        source.is_some_and(|its| {
-            Some(its.id) == id || its.repository.eq_ignore_ascii_case(repository)
+        source.is_some_and(|its| match id {
+            Some(id) => its.id == id,
+            None => its.repository.eq_ignore_ascii_case(repository),
         })
     });
     all.map(|(extension, _)| extension.clone()).collect()

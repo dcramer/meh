@@ -245,6 +245,28 @@ impl Outpost {
         Ok(())
     }
 
+    pub(in crate::outpost) fn keep_until_fetched(&self, before: &State, now: &State) {
+        let still_used = now.extensions.keys().filter_map(|id| {
+            let (newest, _) = kept(now, id)?;
+            newest.to_fetch.as_ref()?;
+            let (package, ours) = kept(before, id)?;
+            let installation = now.installation(id);
+            let was_used_unchecked =
+                !has_to_be_checked(&package, &ours) && before.installation(id) == installation;
+            let record = Record {
+                installation,
+                package,
+                works: Works::READY,
+                reads: vec![],
+                opens: None,
+            };
+            was_used_unchecked.then(|| (id.clone(), record))
+        });
+        let still_used: Vec<_> = still_used.collect();
+        let saved = self.change_records(|records| records.extend(still_used));
+        log_error("couldn't keep an extension until its update is here", saved);
+    }
+
     fn tell_extensions(&self) {
         let there = self.0.here.there();
         self.set_info(|info| info.extensions.checked = Some(there));

@@ -204,7 +204,8 @@ impl Package {
 
     pub fn can_be_sent_whole(&self) -> bool {
         let brings_its_folder = |ours: Ours| ours.brings_its_folder();
-        self.is_small() || !ours_in(&self.manifest).is_ok_and(brings_its_folder)
+        let has_no_files = self.files.keys().all(|path| path == SERVERS);
+        self.is_small() || has_no_files || !ours_in(&self.manifest).is_ok_and(brings_its_folder)
     }
 
     fn size(&self) -> usize {
@@ -347,6 +348,10 @@ mod tests {
         assert!(later.can_be_yours().is_err());
         let kept = Kept::without_files(&whole).with_files_of(&later);
         assert_eq!((kept.package(), kept.as_known_to(17)), (Some(later), None));
+        let mut without_files = whole.clone();
+        without_files.files.retain(|path, _| path == SERVERS);
+        without_files.code = "x".repeat(Package::LARGEST_SENT_WHOLE).into();
+        assert!(without_files.can_be_sent_whole());
         let older = with(SINCE_WHOLE_FOLDERS - 1);
         assert!(older.can_be_sent_whole(), "a device can't fetch it yet");
         assert!(older.can_be_yours().is_err());

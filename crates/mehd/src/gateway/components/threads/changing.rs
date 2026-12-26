@@ -168,31 +168,41 @@ pub fn changes_after(
 
 fn waits(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<()> {
     let mut all = known(step, thread);
-    all.retain(|its| !changed.is_instead_of(its));
-    let goes_before = all.iter().position(|its| changed.has_to_come_before(its));
-    all.insert(goes_before.unwrap_or(all.len()), changed);
+    queue(&mut all, changed);
     keeps(step, thread, all)
 }
 
-pub fn forget_notes(step: &mut Step, by: &str) -> Result<()> {
-    let index = step.index();
+fn queue(all: &mut Vec<Changed>, changed: Changed) {
+    all.retain(|its| !changed.is_instead_of(its));
+    let goes_before = all.iter().position(|its| changed.has_to_come_before(its));
+    all.insert(goes_before.unwrap_or(all.len()), changed);
+}
+
+pub fn forget_notes(step: &mut Step, removed: &[String]) -> Result<()> {
+    let (index, at_ms) = (step.index(), step.now_ms());
     let noted = index.threads.iter().filter(|(_, listed)| {
-        listed.summary.notes.contains_key(by) && !listed.summary.has_expired()
+        let notes = &listed.summary.notes;
+        removed.iter().any(|by| notes.contains_key(by)) && !listed.summary.has_expired()
     });
     let noted: Vec<_> = noted
         .map(|(thread, listed)| (*thread, listed.clone()))
         .collect();
     for (thread, mut listed) in noted {
-        let to = ThreadCommand::Note {
-            by: by.to_owned(),
-            note: Value::Null,
-        };
-        owes(step, thread, to.clone())?;
-        let last_active_ms = listed.summary.last_active_ms;
-        listed.happens(
-            to.changes(&listed.summary).into_iter().collect(),
-            last_active_ms,
-        );
+        let mut waiting = known(step, thread);
+        for by in removed {
+            if !listed.summary.notes.contains_key(by) {
+                continue;
+            }
+            let to = ThreadCommand::Note {
+                by: by.clone(),
+                note: Value::Null,
+            };
+            let last_active_ms = listed.summary.last_active_ms;
+            let change = to.changes(&listed.summary);
+            listed.happens(change.into_iter().collect(), last_active_ms);
+            queue(&mut waiting, Changed { to, at_ms });
+        }
+        keeps(step, thread, waiting)?;
         put(step, thread, listed)?;
     }
     Ok(())

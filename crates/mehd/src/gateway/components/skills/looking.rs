@@ -184,14 +184,18 @@ async fn asks_github(gateway: &Gateway, repository: String) -> Did {
     }
     let (found, why) = match same.is_some() && has_its_copies {
         true => (None, None),
-        false => match from_github::fetch(&github, (head.id, &head.name), &head.commit).await {
-            Ok(opened) => (Some(written(&root, &from, &mark, opened).await?), None),
-            Err(Unusable::HasNone(why)) => (Some(Found::default()), Some(why)),
-            Err(Unusable::AsLongAsItsThis(why)) => (None, Some(why)),
-            Err(Unusable::ForNow(trouble) | Unusable::CantSee(trouble)) => {
-                return Err(trouble.into());
+        false => {
+            match from_github::fetch(&github, (head.id, &head.name), &repository, &head.commit)
+                .await
+            {
+                Ok(opened) => (Some(written(&root, &from, &mark, opened).await?), None),
+                Err(Unusable::HasNone(why)) => (Some(Found::default()), Some(why)),
+                Err(Unusable::AsLongAsItsThis(why)) => (None, Some(why)),
+                Err(Unusable::ForNow(trouble) | Unusable::CantSee(trouble)) => {
+                    return Err(trouble.into());
+                }
             }
-        },
+        }
     };
     has_looked(gateway, &from, mark, head, found, why.clone())?;
     match why {

@@ -145,8 +145,11 @@ async fn only_what_was_used_lately_stays_and_never_one_in_use() {
     home.github.clones().tidy(later).unwrap();
     assert_eq!(home.left(), 1, "it's in use");
     drop(clone);
+    home.folder.write("clones/unfinished-2/HEAD", "");
+    home.folder.write("clones/.DS_Store", "");
     home.github.clones().tidy(SystemTime::now()).unwrap();
-    assert_eq!(home.left(), 1);
+    assert_eq!(home.left(), 3, "one that was just begun stays");
+    fs::remove_file(home.folder.join("clones/.DS_Store")).unwrap();
     home.github.clones().tidy(later).unwrap();
     assert_eq!(home.left(), 0);
     home.github.clones().tidy(later).unwrap();

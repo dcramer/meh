@@ -365,6 +365,8 @@ pub struct ExtensionsThere {
     pub checked: Option<BTreeMap<String, ExtensionThere>>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub own_commands: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub needs_newer_meh: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -58,6 +58,9 @@ POST   /v2/extensions                   admin    AddExtension 1 MB
 GET    /v2/extensions/drawings/{sum}    read     GetDrawing
 GET    /v2/extensions/offers            admin    GetOfferedExtensions
 GET    /v2/extensions/packages/{mark}   admin    GetExtensionPackage
+POST   /v2/extensions/repositories      admin    AddRepository
+POST   /v2/extensions/repositories/add  admin    AddFromRepository
+POST   /v2/extensions/repositories/remove admin    RemoveRepository
 GET    /v2/extensions/{extension}       read     GetExtension
 GET    /v2/extensions/{extension}/account admin    ReadAccount
 POST   /v2/extensions/{extension}/account admin    WriteToAccount

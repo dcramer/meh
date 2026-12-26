@@ -179,6 +179,25 @@ pub fn without_newer(state: &mut shared::State, knows: u32) {
     });
 }
 
+pub fn show_what_needs_newer_meh(view: &mut View, worker: DeviceId) {
+    let knows = view.links_as(worker).knows_extensions;
+    let index = view.index();
+    let all = index.state.extensions.iter();
+    let newer = all.filter(|(id, kept)| index.state.has_on(id) && !kept.is_known_to(knows));
+    let newer = newer.filter(|(id, _)| !shipped::IN_OLDER_ONES.contains(&id.as_str()));
+    let too_new = newer.filter(|(id, _)| mark_on_a_device(view, id, knows).is_none());
+    let too_new = too_new.map(|(id, _)| id.clone()).collect();
+    let Some(info) = index.workers.get(&worker) else {
+        return;
+    };
+    if info.extensions.needs_newer_meh == too_new {
+        return;
+    }
+    let mut info = Box::new(info.clone());
+    info.extensions.needs_newer_meh = too_new;
+    view.show(News::Worker { worker, info });
+}
+
 pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceId) {
     let had_it = |id: &str, kept: &Kept| {
         let info = index.workers.get(&worker);

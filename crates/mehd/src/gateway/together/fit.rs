@@ -29,7 +29,5 @@ fn forget_notes_of_removed(step: &mut Step) -> Result<()> {
     let now = step.settings().extensions_gone.iter();
     let removed = now.filter(|(id, stamp)| before.get(*id) != Some(stamp));
     let removed: Vec<_> = removed.map(|(id, _)| id.clone()).collect();
-    removed
-        .iter()
-        .try_for_each(|id| threads::forget_notes(step, id))
+    threads::forget_notes(step, &removed)
 }

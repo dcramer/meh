@@ -26,6 +26,7 @@ const MOST_FILES: usize = 500_000;
 const LARGEST_LISTING: u64 = 100 * 1024 * 1024;
 const FETCHED_AT_ONCE: usize = 4_000;
 const KEPT_UNUSED: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(60 * 60);
 const UNFINISHED: &str = "unfinished-";
 const HEAD: &str = "HEAD";
 const NEWEST: &str = "refs/meh/newest";
@@ -215,6 +216,7 @@ fn entries(folder: &Path, commit: &str) -> git_command::Result<Option<Vec<TreeEn
         entries.extend(str::from_utf8(&line).ok().and_then(entry));
         line.clear();
     }
+    drop(listed);
     match lists.wait()?.success() {
         true => Ok(Some(entries)),
         false => Err(GitError::Git("couldn't list its files".to_owned())),
@@ -260,7 +262,14 @@ fn discard(folder: &Path) -> io::Result<()> {
     match fs::rename(folder, &gone) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
-        Ok(()) => fs::remove_dir_all(gone),
+        Ok(()) => remove(&gone),
+    }
+}
+
+fn remove(folder: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
     }
 }
 
@@ -394,6 +403,12 @@ impl RepositoryClone {
     }
 }
 
+fn is_left_behind(unfinished: &Path, now: SystemTime) -> bool {
+    let made = fs::metadata(unfinished).and_then(|its| its.modified());
+    let age = made.ok().and_then(|made| now.duration_since(made).ok());
+    age.is_some_and(|age| age > LEFT_BEHIND_AFTER)
+}
+
 fn last_used(folder: &Path) -> SystemTime {
     let head = fs::metadata(folder.join(HEAD)).and_then(|its| its.modified());
     head.unwrap_or(SystemTime::UNIX_EPOCH)
@@ -446,7 +461,10 @@ impl Clones {
         for folder in all {
             let name = folder.file_name().and_then(|name| name.to_str());
             let Some(id) = name.and_then(|name| name.parse().ok()) else {
-                fs::remove_dir_all(folder)?;
+                let is_unfinished = name.is_some_and(|name| name.starts_with(UNFINISHED));
+                if is_unfinished && is_left_behind(&folder, now) {
+                    remove(&folder)?;
+                }
                 continue;
             };
             let Ok(_locked) = self.lock_of(id).try_lock_owned() else {

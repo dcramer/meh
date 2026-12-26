@@ -195,11 +195,13 @@ fn on_device(
     if !index.state.has_on(id) {
         return OnDevice::default();
     }
+    if info.extensions.needs_newer_meh.contains(id) {
+        let why = "Update meh there".to_owned();
+        return ExtensionOn::CantRun { why }.into();
+    }
     let mut all = place::checked(index, device);
     let there = all.find(|(its, _)| *its == id);
-    let is_fetched = there.is_none_or(|(_, its)| {
-        its.works != Works::Unknown || !matches!(its.check, Check::Running | Check::Failed { .. })
-    });
+    let is_fetched = there.is_none_or(|(_, its)| its.check == Check::Over);
     if is_fetched && !facts.has_to_be_checked {
         return ExtensionOn::READY.into();
     }

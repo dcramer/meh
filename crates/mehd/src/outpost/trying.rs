@@ -450,23 +450,23 @@ fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result
     if manifest.exists() || code.exists() {
         return Ok(Made::Already);
     }
-    let mut files: Vec<_> = TO_CHECK_WITH
+    let mut files: BTreeMap<_, _> = TO_CHECK_WITH
         .map(|(file, text)| (file, text.to_owned()))
         .into();
     let made = match kept {
         Some(kept) => {
-            files.push((CODE, kept.code.to_string()));
+            files.insert(CODE, kept.code.to_string());
             let more = kept.files.iter();
             files.extend(more.map(|(path, text)| (&**path, text.to_string())));
             let view = kept.view.iter().flat_map(PageSource::files);
             files.extend(view.map(|(path, text)| (path, text.to_string())));
-            files.push((MANIFEST, kept.manifest.to_string()));
+            files.insert(MANIFEST, kept.manifest.to_string());
             Made::FromKept
         }
         None => {
-            files.push((CODE, STARTER.to_owned()));
-            files.push((TEST, ITS_TESTS.to_owned()));
-            files.push((MANIFEST, format!("{:#}\n", starting_with(name))));
+            files.insert(CODE, STARTER.to_owned());
+            files.insert(TEST, ITS_TESTS.to_owned());
+            files.insert(MANIFEST, format!("{:#}\n", starting_with(name)));
             Made::New
         }
     };
@@ -552,11 +552,17 @@ mod tests {
     #[test]
     fn one_they_kept_is_what_a_new_try_of_it_starts_from() {
         let tree = meh_testing::Folder::new();
-        let kept = Package::new("{}", "kept");
+        let kept = Package {
+            files: [("tsconfig.json".to_owned(), "its own".into())].into(),
+            ..Package::new("{}", "kept")
+        };
         let made = make(&tree, "coverage", "coverage", Some(&kept));
         assert_eq!(made, Ok(Made::FromKept));
-        let code = fs::read_to_string(tree.join("coverage").join(CODE));
-        assert_eq!(code.unwrap(), "kept");
+        let read = |file: &str| fs::read_to_string(tree.join("coverage").join(file)).unwrap();
+        assert_eq!(
+            (read(CODE), read("tsconfig.json")),
+            ("kept".into(), "its own".into())
+        );
     }
 
     #[test]

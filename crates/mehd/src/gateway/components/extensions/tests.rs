@@ -21,8 +21,8 @@ use meh_link::{
     api::{
         News, Scope, What, WorkerInfo,
         extensions::{
-            AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions, InPieces,
-            OfferedExtension, RunsOn, WriteToAccount, Written, Yours,
+            AddExtension, ExtensionFrom, GetExtensionPackage, GetExtensions, GetOfferedExtensions,
+            InPieces, OfferedExtension, RunsOn, WriteToAccount, Written, Yours,
         },
         mcp::Links,
         settings::{Change, Grouped},
@@ -480,7 +480,7 @@ async fn one_of_your_own_is_never_replaced_by_an_offer() {
     assert_eq!(offer.yours, Yours::Own);
     assert!(!its.is_due());
     let refused = its.adds(&offer.mark).await.unwrap_err();
-    assert!(refused.to_string().contains("of your own"), "{refused}");
+    assert!(refused.to_string().contains("with that name"), "{refused}");
     assert_eq!(its.mark(), mine.mark());
 }
 
@@ -1155,6 +1155,44 @@ async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_remov
     assert_eq!(offer.mark, mark);
     adds(offer).await.unwrap();
     assert!(gateway.index().state.has_on(SENTRY));
+}
+
+#[tokio::test]
+async fn one_that_ships_takes_the_place_of_yours_only_after_a_question() {
+    let its = Shipping::started().await;
+    let gateway = &its.bench.gateway;
+    let extension = SENTRY.to_owned();
+    gateway.set(Change::RemoveExtension { extension }).unwrap();
+    let mut mine = toy(&json!({}), "mine");
+    mine.manifest = mine
+        .manifest
+        .replace("\"name\":\"toy\"", "\"name\":\"sentry\"")
+        .into();
+    let laptop = Laptop::joins(gateway);
+    let caller = || gateway.lets_in(laptop.id, &[Scope::Admin]).unwrap();
+    let adds = async |from: ExtensionFrom, agrees_to: Option<String>| {
+        let asked = AddExtension { from, agrees_to };
+        add_extension(gateway.clone(), caller(), asked).await
+    };
+    adds(ExtensionFrom::Tried { package: mine }, None)
+        .await
+        .unwrap();
+    let is_on = |id: &str| gateway.index().state.has_on(id);
+    assert!(is_on("own:sentry") && !is_on(SENTRY));
+
+    let list = requests::get_extensions(gateway.clone(), caller(), GetExtensions {}).await;
+    let list = list.unwrap();
+    let button = list.row(SENTRY).unwrap().button.clone().unwrap();
+    assert!(button.asks.unwrap().title.starts_with("Replace"));
+    let [asked] = button.does.adds() else {
+        panic!("{:?}", button.does)
+    };
+    let from = asked.adds.from.clone();
+    assert!(adds(from.clone(), None).await.is_err(), "nobody was asked");
+    assert!(is_on("own:sentry") && !is_on(SENTRY));
+    let agreed = asked.adds.agrees_to.clone();
+    assert_eq!(adds(from, agreed).await.unwrap(), None);
+    assert!(!is_on("own:sentry") && is_on(SENTRY));
 }
 
 #[tokio::test]

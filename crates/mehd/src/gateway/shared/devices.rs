@@ -89,12 +89,15 @@ pub fn is_a_new_worker(step: &Step, worker: DeviceId) -> Result<bool> {
 pub fn worker_is(step: &mut Step, worker: DeviceId, info: WorkerInfo) -> Result<()> {
     let mut info = WorkerInfo { was: None, ..info };
     info.agents.keys_lent.clear();
+    info.extensions.needs_newer_meh.clear();
     if step.settings().devices.contains_key(&worker) {
         store::put_worker(step.tx(), worker, &info)?;
     }
     let was = was_before(step.index(), worker, &info);
     if let Some(before) = step.index().workers.get(&worker) {
         info.agents.keys_lent.clone_from(&before.agents.keys_lent);
+        let needs_newer_meh = &before.extensions.needs_newer_meh;
+        info.extensions.needs_newer_meh.clone_from(needs_newer_meh);
     }
     let info = Box::new(WorkerInfo { was, ..info });
     step.show(News::Worker { worker, info });

@@ -16,7 +16,7 @@ use crate::{
 };
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
-    extension::is_from_an_extension,
+    extension::{is_from_an_extension, name_of},
     id::ProfileId,
     thread::{Status, Summary},
 };
@@ -179,10 +179,10 @@ impl Said<'_> {
     fn adds_one(&self, id: &str, shown: &mut Index) {
         let state = &self.index.state;
         self.adds_facts(id, shown);
-        if let Some(kept) = state.extensions.get(id) {
-            let kept = (id.to_owned(), kept.clone());
-            shown.state.extensions.extend([kept]);
-        }
+        let same_name = state.extensions.iter();
+        let same_name = same_name.filter(|(its, _)| name_of(its) == name_of(id));
+        let same_name = same_name.map(|(its, kept)| (its.clone(), kept.clone()));
+        shown.state.extensions.extend(same_name);
         if let Some(its) = state.extensions_used_in.get(id) {
             let its = (id.to_owned(), its.clone());
             shown.state.extensions_used_in.extend([its]);

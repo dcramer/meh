@@ -120,6 +120,11 @@ fn a_new_check_keeps_the_last_answer_until_there_is_another() {
     assert_eq!(on(Works::Unknown, Check::Running), ExtensionOn::Checking);
     assert_eq!(on(Works::Unknown, Check::Over), ExtensionOn::Unknown);
     let why = "it broke".to_owned();
+    let mut unchecked = Bench::new(json!({"api": 11}));
+    let id = unchecked.device("atlas", Works::READY, broke());
+    let shown = &unchecked.state().on[&id];
+    assert!(shown.is.is_ready() && shown.check == broke(), "{shown:?}");
+
     let failed = on(Works::Unknown, broke());
     assert_eq!(failed, ExtensionOn::NotChecked { why });
 }

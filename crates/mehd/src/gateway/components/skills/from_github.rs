@@ -76,6 +76,7 @@ impl From<repository_files::Unusable> for Unusable {
 pub(super) async fn fetch(
     github: &GitHub,
     (id, name): (u64, &str),
+    listed_as: &str,
     commit: &str,
 ) -> std::result::Result<Opened, Unusable> {
     let clone = github.clone_of(id, name).await?;
@@ -83,7 +84,7 @@ pub(super) async fn fetch(
     let sheets = clone
         .contents(listing.needs_to_choose(), MOST_BYTES)
         .await?;
-    let chosen = listing.choose(&sheets, name)?;
+    let chosen = listing.choose(&sheets, listed_as)?;
     let contents = clone.contents(chosen.needs(), MOST_BYTES).await;
     let contents = contents.map_err(|why| match why {
         CloneError::TooBig => repository_files::Unusable::TooBig.into(),

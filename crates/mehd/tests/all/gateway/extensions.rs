@@ -809,28 +809,37 @@ async fn a_large_folder_is_fetched_and_the_old_one_runs_until_the_new_one_is_the
     let remote = remote().await;
     remote.ready().await;
     tokio::spawn(remote.outpost.clone().follow_extensions());
-    let first = with_a_large_folder("1");
-    change(&remote.app, [Asks::Extension(first.clone())]).await;
+    let mut small = with_a_large_folder("1");
+    let lib = "export const version = '1';\n";
+    small.files.insert("lib/version.mjs".to_owned(), lib.into());
+    change(&remote.app, [Asks::Extension(small)]).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
-    let kept = || remote.outpost.state().extensions[TOY].package().unwrap();
-    let of_the_first = kept();
-    assert_eq!(of_the_first.files.keys().collect::<Vec<_>>(), [SERVERS]);
-    assert_eq!(of_the_first.mark(), first.mark());
     let who = || remote.calls(thread, "who", Value::Null);
     assert_eq!(who().await.unwrap(), "1");
 
-    let second = with_a_large_folder("2");
     let code = remote.outpost.home().code_of_extensions().join("toy");
-    std::fs::write(code.join(second.mark()), "in the way").unwrap();
-    change(&remote.app, [Asks::Extension(second.clone())]).await;
-    let failed = |there: &ExtensionThere| matches!(there.check, Check::Failed { .. });
-    meh_testing::until(async || remote.there(), failed).await;
-    assert_eq!(who().await.unwrap(), "1", "the new one isn't there yet");
-    std::fs::remove_file(code.join(second.mark())).unwrap();
-    remote.checks_again(Works::READY, true).await;
-    let is_second = |says: &Result<String, String>| says.as_deref() == Ok("2");
-    let _ = meh_testing::until(who, is_second).await;
+    for (before, version) in [("1", "2"), ("2", "3")] {
+        let newer = with_a_large_folder(version);
+        let in_the_way = code.join(newer.mark());
+        std::fs::write(&in_the_way, "").unwrap();
+        change(&remote.app, [Asks::Extension(newer.clone())]).await;
+        let failed = |there: &ExtensionThere| matches!(there.check, Check::Failed { .. });
+        meh_testing::until(async || remote.there(), failed).await;
+        let given = remote.outpost.state().extensions[TOY].package().unwrap();
+        assert_eq!(given.files.keys().collect::<Vec<_>>(), [SERVERS]);
+        assert_eq!(given.mark(), newer.mark());
+        assert_eq!(who().await.unwrap(), before, "the new one isn't there yet");
+        let index = remote.net.gateway.index();
+        let shown = index.extension(TOY);
+        let its = &shown.on[&remote.worker];
+        assert!(its.is.is_ready() && matches!(its.check, Check::Failed { .. }));
+
+        std::fs::remove_file(in_the_way).unwrap();
+        remote.checks_again(Works::READY, true).await;
+        let is_newer = |says: &Result<String, String>| says.as_deref() == Ok(version);
+        let _ = meh_testing::until(who, is_newer).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

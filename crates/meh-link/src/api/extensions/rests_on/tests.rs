@@ -128,6 +128,16 @@ fn what_one_extension_is_marks_only_that_one() {
 }
 
 #[test]
+fn another_one_with_its_name_marks_it_too() {
+    let index = gateway();
+    let has_another = |index: &mut Index| {
+        let panel = json!({"api": 11, "panel": {"name": "Toy", "icon": "box"}});
+        index.state.extensions.insert("toy".to_owned(), kept(panel));
+    };
+    assert!(marked_anew(&index, has_another).contains(TOY));
+}
+
+#[test]
 fn a_command_of_several_marks_them_only_with_the_one_that_brings_it() {
     let brings = || {
         let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});

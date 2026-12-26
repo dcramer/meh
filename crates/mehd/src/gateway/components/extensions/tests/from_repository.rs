@@ -1,4 +1,7 @@
-use super::{super::repositories::look, *};
+use super::{
+    super::repositories::{Catalog, look, reading::MOST_EXTENSIONS},
+    *,
+};
 use crate::gateway::{
     bench::remote_repository::RemoteRepository,
     components::extensions::requests::{
@@ -6,10 +9,13 @@ use crate::gateway::{
     },
 };
 use meh_link::api::extensions::{
-    AddRepository, GetExtension, GetExtensions,
+    AddRepository, ExtensionOn, GetExtension, GetExtensions,
     shown::{Another, Button, Does, Extensions, Page, Question, Repository, Row},
 };
-use meh_proto::extension::{Origin, SERVERS};
+use meh_proto::{
+    extension::{Origin, SERVERS},
+    id::DeviceId,
+};
 use meh_testing::Committed;
 
 const ITS: &str = "acme/tools";
@@ -88,6 +94,12 @@ impl Home {
         .unwrap();
         drop(core);
         home
+    }
+
+    fn changes(&self, change: impl FnOnce(&mut crate::gateway::Step) -> Result<()>) {
+        let mut core = self.gateway().core();
+        core.save(While::ItsTheGateway, Keep::ForSure, change)
+            .unwrap();
     }
 
     async fn with(folder: Folder) -> Self {
@@ -364,6 +376,26 @@ async fn a_device_that_cant_bring_a_whole_folder_has_it_off_and_an_older_one_as_
     let files = home.gateway().own_extension(&home.mark(TOY)).await.unwrap();
     let whole: Package = serde_json::from_slice(&files).unwrap();
     assert_eq!((whole.mark(), whole.files.len()), (home.mark(TOY), 4));
+    let mut worker = Worker::joins(home.gateway(), 9);
+    let says_hello = |worker: &Worker| {
+        worker.reports(home.gateway(), hello(WorkerInfo::default(), []));
+    };
+    let shown_there = |id: &str, on: DeviceId| {
+        let index = home.gateway().index();
+        index.extension(id).on[&on].is.clone()
+    };
+    let older = Links {
+        knows_extensions: 17,
+        ..Links::OURS
+    };
+    worker.comes_back_as(home.gateway(), older);
+    says_hello(&worker);
+    let why = "Update meh there".to_owned();
+    assert_eq!(shown_there(TOY, worker.id), ExtensionOn::CantRun { why });
+    assert_eq!(shown_there("own:box", worker.id), ExtensionOn::READY);
+    worker.comes_back(home.gateway());
+    says_hello(&worker);
+    assert_eq!(shown_there(TOY, worker.id), ExtensionOn::READY);
     let gone = home.gateway().own_extension("0f").await;
     assert!(gone.is_err());
 }
@@ -421,6 +453,75 @@ async fn whats_gone_or_unusable_stays_on_and_its_page_says_so() {
     assert_eq!(home.mark(TOY), mark);
     home.repository.there().is_gone = true;
     home.looks().await.unwrap_err();
+    assert_eq!(home.mark(TOY), mark);
+}
+
+#[tokio::test]
+async fn a_commit_that_cant_be_used_leaves_everything_at_the_one_before() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let good = home.repository.there().commit.clone();
+    let mut too_many = Folder::new().panel("toy", "2");
+    for at in 0..=MOST_EXTENSIONS {
+        too_many = too_many.panel(&format!("t{at}"), "1");
+    }
+    home.commits(&too_many);
+    home.looks().await.unwrap_err();
+    let fetches = home.repository.fetches();
+    home.looks().await.unwrap_err();
+    assert_eq!(home.repository.fetches(), fetches, "it's read once");
+    home.adds("TOY").await;
+    let source = home.kept(TOY).unwrap().source.unwrap();
+    assert_eq!(source.commit, good);
+    home.pushes(Folder::new().panel("toy", "3")).await;
+    let source = home.kept(TOY).unwrap().source.unwrap();
+    assert_eq!(source.commit, home.repository.there().commit);
+}
+
+#[tokio::test]
+async fn whats_offered_without_its_package_is_read_again() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    home.changes(|step| {
+        step.change(|state: &mut State| state.packages.clear());
+        Ok(())
+    });
+    home.looks().await.unwrap();
+    home.adds("TOY").await;
+}
+
+#[tokio::test]
+async fn removing_the_one_with_the_old_name_keeps_whats_from_the_renamed_one() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    home.adds("TOY").await;
+    home.changes(|step| {
+        step.change(|state: &mut State| {
+            let catalog = state.catalogs.get_mut(ITS).unwrap();
+            *catalog = Catalog {
+                id: 8,
+                ..Catalog::clone(catalog)
+            }
+            .into();
+        });
+        Ok(())
+    });
+    let (question, removed) = home.removes_the_repository().await;
+    removed.unwrap();
+    assert!(!question.text.contains("TOY"), "{}", question.text);
+    assert!(home.kept(TOY).is_some());
+}
+
+#[tokio::test]
+async fn an_older_app_cant_replace_one_from_a_repository_without_asking() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    home.adds("TOY").await;
+    let mark = home.mark(TOY);
+    let package = toy(&json!({}), "mine");
+    let asked = AddExtension {
+        from: ExtensionFrom::Tried { package },
+        agrees_to: None,
+    };
+    let refused = add_extension(home.gateway().clone(), home.caller(), asked).await;
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("another one with that name"), "{why}");
     assert_eq!(home.mark(TOY), mark);
 }
 

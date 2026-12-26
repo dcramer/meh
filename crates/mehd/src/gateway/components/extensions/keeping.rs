@@ -19,6 +19,7 @@ use meh_proto::extension::{GitSource, Origin, Package, is_own, own_id};
 use std::collections::BTreeSet;
 
 pub(super) const CHANGED: &str = "that changed since it was shown. Look again";
+const HAS_ANOTHER: &str = "you have another one with that name. Remove it first";
 
 pub(super) fn refused(why: &str) -> GatewayError {
     GatewayError::Worker(why.into())
@@ -138,17 +139,19 @@ pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<Agreed> {
             None => Err(refused(CHANGED)),
         };
     }
-    let is_from_meh = step.mine::<State>().offered.contains(&offer);
+    let is_shipped = !is_own(&offer.id);
+    let is_from_meh = is_shipped || step.mine::<State>().offered.contains(&offer);
     let from_elsewhere = step
         .settings()
         .same_name_from_elsewhere(&offer.id, Origin::Meh);
     if is_from_meh && !from_elsewhere.is_empty() {
         if agrees_to.is_none() {
-            return Err(refused(
-                "you have one of your own with that name. Remove it first",
-            ));
+            return Err(refused(HAS_ANOTHER));
         }
         remove_same_name_from_elsewhere(step, &offer.id, Origin::Meh)?;
+        if is_shipped {
+            return add_offered(step, &offer, yours).map(|()| Agreed::Yes);
+        }
         keep_offered(step, &offer)?;
         turn_on(step, &offer.id)?;
         return Ok(Agreed::Yes);
@@ -192,6 +195,14 @@ pub fn keep_tried(step: &mut Step, package: Package, agrees_to: Option<&str>) ->
     let mark = package.mark();
     if agrees_to.is_some_and(|to| to != agreed_to(step.settings(), &extension, &mark)) {
         return Ok(Agreed::ToAnother);
+    }
+    let settings = step.settings();
+    let from_elsewhere = settings.same_name_from_elsewhere(&extension, Origin::Own);
+    let mut unasked = from_elsewhere
+        .iter()
+        .filter(|id| **id != extension || settings.extensions[*id].origin() != Origin::Meh);
+    if agrees_to.is_none() && unasked.next().is_some() {
+        return Err(refused(HAS_ANOTHER));
     }
     remove_same_name_from_elsewhere(step, &extension, Origin::Own)?;
     let release = None;

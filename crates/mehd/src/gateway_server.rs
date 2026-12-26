@@ -64,9 +64,13 @@ mod tests {
     fn each_request_there_is_has_somebody_who_answers() {
         let types = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meh-link/src/api");
         let mut said = vec![];
-        for file in fs::read_dir(types).unwrap() {
-            let path = file.unwrap().path();
-            if path.is_dir() || path.ends_with("endpoint.rs") {
+        let mut paths = vec![types];
+        while let Some(path) = paths.pop() {
+            if path.is_dir() {
+                paths.extend(fs::read_dir(path).unwrap().map(|its| its.unwrap().path()));
+                continue;
+            }
+            if path.ends_with("endpoint.rs") {
                 continue;
             }
             let code = fs::read_to_string(path).unwrap();

@@ -363,6 +363,31 @@ async fn a_renamed_repository_goes_on_and_nobody_gets_in_with_its_old_name() {
 }
 
 #[tokio::test]
+async fn a_skill_without_a_name_keeps_its_id_when_its_repository_is_renamed() {
+    let home = Home::new().await;
+    let sheet = "---\ndescription: The only one\n---\n";
+    home.repository
+        .commits(&[Committed::File("SKILL.md", sheet)]);
+    home.looks().await.unwrap();
+    let ids = || -> Vec<_> {
+        home.shown()
+            .skills
+            .iter()
+            .map(|its| its.id.clone())
+            .collect()
+    };
+    let before = ids();
+    assert_eq!(before.len(), 1);
+    home.turns_on(&before[0]).await;
+    home.repository.is_renamed("Acme/better");
+    home.repository
+        .commits(&[Committed::File("SKILL.md", &format!("{sheet}2"))]);
+    home.looks().await.unwrap();
+    assert_eq!(ids(), before);
+    assert_eq!(home.is(&before[0]).0, SkillIsNow::On);
+}
+
+#[tokio::test]
 async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
     let home = Home::new().await;
     home.repository.there().is_private = true;

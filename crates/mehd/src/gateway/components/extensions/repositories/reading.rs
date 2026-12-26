@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-const MOST_EXTENSIONS: usize = 100;
+pub const MOST_EXTENSIONS: usize = 100;
 const LARGEST_REPOSITORY: u64 = 32 * 1024 * 1024;
 const FOLDER: &str = "extensions/";
 const SKILL: &str = "SKILL.md";

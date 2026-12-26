@@ -129,6 +129,7 @@ impl Outpost {
         held.described = self.described(&state);
         self.catalog().hears_of_agents(held.described.clone());
         self.makes_places_for_added_agents(&mut held);
+        self.keep_until_fetched(&held.settings.state, &state);
         held.settings.state = state;
         held.settings.has_been_heard = true;
         let moved = log_error(

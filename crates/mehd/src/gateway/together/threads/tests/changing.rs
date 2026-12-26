@@ -512,19 +512,23 @@ async fn a_later_pause_is_left_alone() {
 }
 
 #[tokio::test]
-async fn a_note_goes_with_the_extension_that_was_removed() {
+async fn notes_go_with_the_extensions_that_were_removed_together() {
+    const GONE: [&str; 2] = ["own:acme", "own:toy"];
     let mut home = Home::new();
     home.lists();
     home.works();
     home.is_off();
-    at_once(home.notes("own:acme", json!(1))).unwrap();
+    for by in GONE {
+        at_once(home.notes(by, json!(1))).unwrap();
+    }
     let removes = |state: &mut meh_link::shared::State| {
         let gone = Stamp {
             ms: u64::MAX,
             count: 0,
             device: home.near.id,
         };
-        state.extensions_gone.insert("own:acme".into(), gone);
+        let all = GONE.map(|by| (by.to_owned(), gone));
+        state.extensions_gone.extend(all);
         Ok(())
     };
     home.gateway
@@ -534,16 +538,21 @@ async fn a_note_goes_with_the_extension_that_was_removed() {
             })
         })
         .unwrap();
+    assert!(home.listed().summary.notes.is_empty());
     home.comes_back_with(&[(home.start.id, home.its())]);
     assert!(home.listed().summary.notes.is_empty());
-    let is_note = |note: Value| {
-        let by = "own:acme".to_owned();
+    let is_note = |by: &str, note: Value| {
+        let by = by.to_owned();
         is_told(ThreadCommand::Note { by, note })
     };
-    let forgets = home.near.is_asked(is_note(Value::Null)).await;
-    home.near.answers(&home.gateway, forgets, &Value::Null);
+    for by in GONE {
+        let forgets = home.near.is_asked(is_note(by, Value::Null)).await;
+        home.near.answers(&home.gateway, forgets, &Value::Null);
+    }
     meh_testing::until(async || home.still_owed(), |owed| *owed == 0).await;
-    assert!(home.near.wasnt_asked(is_note(json!(1))));
+    for by in GONE {
+        assert!(home.near.wasnt_asked(is_note(by, json!(1))));
+    }
 }
 
 #[tokio::test]

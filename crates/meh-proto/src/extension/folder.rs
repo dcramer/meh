@@ -95,8 +95,8 @@ fn package(
 }
 
 pub fn package_of(mut texts: BTreeMap<String, Arc<str>>) -> Result<Package, String> {
-    for (path, text) in &texts {
-        check_size(path, text.len())?;
+    for path in READ_FIRST {
+        check_size(path, texts.get(path).map_or(0, |its| its.len()))?;
     }
     let first = READ_FIRST.into_iter();
     let first = first.filter_map(|file| Some((file, Ok(texts.get(file)?.clone()))));
@@ -104,6 +104,9 @@ pub fn package_of(mut texts: BTreeMap<String, Arc<str>>) -> Result<Package, Stri
     let both = texts.get(MANIFEST).zip(texts.get(SERVERS));
     let brought = both.map_or_else(Brought::default, |(its, servers)| Brought::by(its, servers));
     texts.retain(|path, _| path == SERVERS || brought.has(path));
+    for (path, text) in &texts {
+        check_size(path, text.len())?;
+    }
     if texts.len() > MOST_FILES {
         return Err(too_many_files());
     }
