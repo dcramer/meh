@@ -154,6 +154,20 @@ impl Cutter {
     }
 
     pub fn show(&self, view: &WebView, visible: bool, holes: &[(i32, i32, u32, u32)]) {
+        let page = view.webview();
+        match (page.is_visible(), visible) {
+            (true, false) => {
+                self.let_go(view);
+                page.hide();
+            }
+            (false, true) => {
+                page.show();
+                if let Some(window) = page.toplevel() {
+                    window.size_allocate(&window.allocation());
+                }
+            }
+            _ => {}
+        }
         let all = Rectangle {
             x: 0,
             y: 0,
@@ -181,7 +195,7 @@ impl Cutter {
                 }
             }
             self.x.get_input_focus()?.reply()?;
-            view.webview().queue_draw();
+            page.queue_draw();
             Ok(())
         };
         if let Err(error) = cut() {

@@ -15,9 +15,11 @@ use std::{
     io::Write as _,
     path::{Path, PathBuf},
     process::Command,
+    rc::Rc,
+    time::Duration,
 };
 use wry::{
-    Rect, WebViewBuilder,
+    Rect, WebView, WebViewBuilder,
     dpi::{PhysicalPosition, PhysicalSize},
 };
 use x11rb::{
@@ -32,6 +34,7 @@ const TELLS: &str = "MEH_TEST_TELLS";
 const PAGE: &str = "<script>
     const tell = () => window.ipc.postMessage(`the page is ${innerWidth} wide`);
     addEventListener('resize', tell);
+    document.addEventListener('visibilitychange', () => window.ipc.postMessage(`the page is ${document.visibilityState}`));
     addEventListener('pointerdown', () => window.ipc.postMessage('the page was clicked'));
     addEventListener('keydown', (event) => {
         if (event.key !== 'b') return;
@@ -93,6 +96,13 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
         "the page left f11",
     ]);
     assert!(!told().contains("the page left ctrl-b"));
+    does("key ctrl+h");
+    hears(&[
+        "the app has the keyboard",
+        "the page is hidden",
+        "the page is visible",
+        "the page is 300 wide",
+    ]);
 }
 
 fn screen_at_192_dpi() -> (Ends, (RustConnection, String)) {
@@ -182,19 +192,36 @@ fn shows_a_page(tells: &Path) {
     let builder = WebViewBuilder::new()
         .with_html(PAGE)
         .with_ipc_handler(move |said| tell(&tells, said.body()));
-    let (view, cutter) = build(&parent, builder, || {}).unwrap();
-    on_unused_key(&view, move |it| {
+    let (view, cutter) = &*Box::leak(Box::new(build(&parent, builder, || {}).unwrap()));
+    let x = Rc::new(x);
+    let asks = x.clone();
+    on_unused_key(view, move |it| {
         let held = if it.modifiers.control { "ctrl-" } else { "" };
         tell(&left, &format!("the page left {held}{}", it.key));
+        if it.key == "h" {
+            cutter.show(view, false, &[]);
+            let has = asks.get_input_focus().unwrap().reply().unwrap().focus;
+            if has == window {
+                tell(&left, "the app has the keyboard");
+            }
+            gtk::glib::timeout_add_local_once(Duration::from_millis(200), move || {
+                fills(view, 600);
+                cutter.show(view, true, &[]);
+            });
+        }
         true
     });
     view.zoom(zoom(2., 1.)).unwrap();
-    let (position, size) = (PhysicalPosition::new(0, 0), PhysicalSize::new(800, 600));
+    fills(view, 800);
+    cutter.show(view, true, &[]);
+    std::mem::forget(x);
+}
+
+fn fills(view: &WebView, width: u32) {
+    let (position, size) = (PhysicalPosition::new(0, 0), PhysicalSize::new(width, 600));
     view.set_bounds(Rect {
         position: position.into(),
         size: size.into(),
     })
     .unwrap();
-    cutter.show(&view, true, &[]);
-    std::mem::forget((x, view, cutter));
 }
