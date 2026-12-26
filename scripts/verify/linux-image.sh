@@ -20,7 +20,7 @@ docker run --rm --user "$(id -u):$(stat -c %g /dev/kvm)" --device /dev/kvm --env
     sed "s|@KEY@|$(cat /kept/key.pub)|; s|@NODE@|$3|g" /setup.yaml >> user-data
     cloud-localds seed.img user-data
     qemu-img resize -q "$2" 30G
-    timeout 1800 qemu-system-x86_64 -enable-kvm -cpu host -smp 8 -m 8G -display none -serial file:/kept/linux.log \
+    timeout 1800 qemu-system-x86_64 -enable-kvm -cpu host -smp "$(nproc)" -m 8G -display none -serial file:/kept/linux.log \
       -drive "file=$2,if=virtio,cache=unsafe,discard=unmap" -drive file=seed.img,if=virtio,format=raw \
       -nic user,model=virtio
     grep -q meh-prepared /kept/linux.log

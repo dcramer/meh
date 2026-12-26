@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { availableParallelism, homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Frame } from './frame.mjs';
@@ -42,7 +42,7 @@ export class Guests {
     const user = `${process.getuid()}:${statSync('/dev/kvm').gid}`;
     docker(['run', '--detach', '--rm', '--init', '--name', name, '--network', 'none', '--cap-drop', 'ALL',
       '--security-opt', 'no-new-privileges', '--device', '/dev/kvm', '--user', user, '--env', 'HOME=/tmp',
-      '--ulimit', 'nofile=65536:65536', '--memory', memory, '--cpus', '8', '--volume', `${KEPT}:/kept:ro`, '--volume', `${releases}:/releases:ro`,
+      '--ulimit', 'nofile=65536:65536', '--memory', memory, '--cpus', String(Math.min(8, availableParallelism())), '--volume', `${KEPT}:/kept:ro`, '--volume', `${releases}:/releases:ro`,
       '--volume', `${here}:/verify:ro`, IMAGE, 'sleep', `${MOST_SECONDS}`]);
     running.add(this);
     try {

@@ -154,7 +154,7 @@ async function household(home, release) {
     home.screen('pc', 'click:Connect', "click:Can't get to it?", 'wait:Link or SSH name');
     await home.picture('pc', '3-connect', 'Link or SSH name');
     home.screen('pc', 'click:Link or SSH name', `paste:${link}`, 'press:{ENTER}');
-    await home.leavesTheRest('pc', release);
+    await home.leavesTheRest('pc');
     await home.becomes('desk', "the app doesn't say it's this release", (index) => showsApp(index, release));
   });
   return [await showsAThread(home)];

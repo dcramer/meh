@@ -91,11 +91,11 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  macs:
+  verify:
     needs: [build, draft]
     permissions:
       actions: read
       contents: read
-    uses: ./.github/workflows/verify-macs.yml
+    uses: ./.github/workflows/verify.yml
     with:
       ref: ${{ needs.build.outputs.commit }}

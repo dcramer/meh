@@ -61,8 +61,8 @@ export const INSTALL = 'curl -fsSL https://meh.tools/install | sh';
 export const REFUSED = [6, 7, 28];
 
 export class Home {
-  constructor({ name, project, itself, oldItself = itself, guests, pictures, check, drew, release, at = 'desk' }) {
-    Object.assign(this, { name, project, itself, oldItself, guests, pictures, drew, at, tested: release.version, density: 1 });
+  constructor({ name, project, itself, guests, pictures, check, drew, at = 'desk' }) {
+    Object.assign(this, { name, project, itself, guests, pictures, drew, at, density: 1 });
     this.check = (what, does) => check(what, async () => {
       try {
         await does();
@@ -217,24 +217,10 @@ export class Home {
     return this.finishes(guest, thread, seq);
   }
 
-  async leavesTheRest(guest, release) {
-    this.screen(guest, "click:I'll do this later");
-    const offersExtensions = release.version === this.tested || this.shows(guest, 'Continue', 10);
-    if (offersExtensions) {
-      this.screen(guest, 'wait:Continue');
-      await this.picture(guest, '3b-extensions', 'Continue');
-      this.screen(guest, 'click:Continue');
-    }
-    this.screen(guest, 'wait:Settings');
-  }
-
-  shows(guest, name, seconds) {
-    try {
-      this.screen(guest, `within:${seconds}`, `wait:${name}`);
-      return true;
-    } catch {
-      return false;
-    }
+  async leavesTheRest(guest) {
+    this.screen(guest, "click:I'll do this later", 'wait:Continue');
+    await this.picture(guest, '3b-extensions', 'Continue');
+    this.screen(guest, 'click:Continue', 'wait:Settings');
   }
 
   async showsConversation(guest) {
@@ -252,17 +238,6 @@ export class Home {
 
   isDark(guest, hour) {
     isSo(hour >= EVENING || hour < MORNING, `it's ${hour} o'clock on ${guest}, so the app shows a sun`);
-  }
-
-  choosesItself(guest, release) {
-    this.screen(guest, 'click:Continue');
-    if (release.version === this.tested || this.shows(guest, `This ${this.itself}`, 10)) {
-      this.screen(guest, `click:This ${this.itself}`);
-    } else {
-      this.itself = this.oldItself;
-      this.screen(guest, `click:No, set up this ${this.itself}`);
-    }
-    this.screen(guest, `wait:Set up this ${this.itself}`);
   }
 
   setsUp(guest) {
@@ -357,12 +332,12 @@ export async function setsUpByItself(home, release) {
   const { check } = home;
   await check('The app sets this computer up with the mehd it carries', async () => {
     isSo(!home.isThere('desk', '~/.local/bin/mehd'), 'there was a mehd before');
-    home.choosesItself('desk', release);
+    home.screen('desk', 'click:Continue', `click:This ${home.itself}`, `wait:Set up this ${home.itself}`);
     home.answersTheSystem('desk');
     await home.picture('desk', '2-where', `Set up this ${home.itself}`);
     await home.setsUp('desk');
     await home.picture('desk', '3-project', "I'll do this later");
-    await home.leavesTheRest('desk', release);
+    await home.leavesTheRest('desk');
     home.pair('desk');
     await home.becomes('desk', "it doesn't run the release's mehd", (index) => runs(index, 'desk', release));
     await home.becomes('desk', "the app doesn't say it's this release", (index) => showsApp(index, release));
