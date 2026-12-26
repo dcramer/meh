@@ -93,8 +93,8 @@ pub fn fed<S: AsRef<OsStr>>(
     input: &[u8],
     args: impl IntoIterator<Item = S>,
 ) -> Result<Vec<u8>> {
-    let scratch = TempDir::new()?;
-    let file = scratch.join("input");
+    let temp_dir = TempDir::new()?;
+    let file = temp_dir.join("input");
     fs::write(&file, input)?;
     git.stdin(File::open(file)?);
     run_within(limit, git, dir, args)

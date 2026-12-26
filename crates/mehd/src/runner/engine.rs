@@ -206,7 +206,7 @@ pub struct Engine {
     runner_id: String,
     version: Version,
     started_at_ms: u64,
-    door: Arc<AgentSocket>,
+    agent_socket: Arc<AgentSocket>,
     harnesses: LiveHarnesses,
     services: Arc<LocalServices>,
     tokens: Mutex<BTreeMap<String, String>>,
@@ -232,7 +232,7 @@ impl Engine {
         runner_id: String,
         version: Version,
         home: Home,
-        door: Arc<AgentSocket>,
+        agent_socket: Arc<AgentSocket>,
         harnesses: LiveHarnesses,
     ) -> Arc<Self> {
         let run_dir = home.0.join("run");
@@ -304,7 +304,7 @@ impl Engine {
                 runner_id,
                 version,
                 started_at_ms: now_ms(),
-                door,
+                agent_socket,
                 harnesses,
                 services,
                 tokens: Mutex::default(),
@@ -381,7 +381,7 @@ impl Engine {
         }
     }
 
-    pub fn agent_door(self: &Arc<Self>) -> AgentHandler {
+    pub fn agent_handler(self: &Arc<Self>) -> AgentHandler {
         let engine = self.clone();
         Arc::new(move |thread, method, mut params| {
             let engine = engine.clone();
@@ -428,7 +428,7 @@ impl Engine {
         })
     }
 
-    pub fn token_owner(self: &Arc<Self>) -> OwnerHandler {
+    pub fn owner_handler(self: &Arc<Self>) -> OwnerHandler {
         let engine = self.clone();
         Arc::new(move |method, params| {
             let engine = engine.clone();
@@ -1268,14 +1268,14 @@ impl Engine {
             run_id: run_id.clone(),
         };
 
-        let mut environment = self.door.environment(thread, spec.port);
+        let mut environment = self.agent_socket.environment(thread, spec.port);
         environment.extend(spec.told.environment.clone());
         if let Some(path) = &spec.path {
             environment.insert("PATH".to_owned(), path.clone());
         }
         let env = LiveEnv {
-            program: self.door.program.clone(),
-            agent_socket: self.door.socket().to_path_buf(),
+            program: self.agent_socket.program.clone(),
+            agent_socket: self.agent_socket.socket().to_path_buf(),
             host: Arc::new(EngineHost(self.clone())),
         };
         let mut spec = spec;
@@ -1991,12 +1991,12 @@ mod tests {
     impl Bench {
         fn new() -> Self {
             let folder = meh_testing::Folder::new();
-            let door = AgentSocket::new(&folder, "mehd".into());
+            let agent_socket = AgentSocket::new(&folder, "mehd".into());
             let engine = Engine::new(
                 "r".into(),
                 Version::own(),
                 Home(folder.to_path_buf()),
-                door,
+                agent_socket,
                 LiveHarnesses::default(),
             );
             Self {

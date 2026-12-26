@@ -13,17 +13,17 @@ const NEWER: &str = "#!/bin/sh\necho mehd 99.0.0\n";
 
 #[tokio::test]
 async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
-    let world = Simulation::new(1);
-    let outpost = world.devices[LOCAL_DEVICE].clone();
-    let home = Home(world.dir.join("home"));
-    let own = world.dir.join("mehd");
+    let simulation = Simulation::new(1);
+    let outpost = simulation.devices[LOCAL_DEVICE].clone();
+    let home = Home(simulation.dir.join("home"));
+    let own = simulation.dir.join("mehd");
     let in_its_way = home.0.join("updates/previous");
     std::fs::create_dir_all(&in_its_way).unwrap();
     std::fs::write(&own, "the old one").unwrap();
 
     let updates = Updater::default();
     updates.look_at_itself().unwrap();
-    let program = world.dir.join("newer");
+    let program = simulation.dir.join("newer");
     std::fs::write(&program, NEWER).unwrap();
     let build = Build {
         file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
@@ -58,8 +58,8 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     assert_eq!((&told.rolled_back, told.again_ms), (&None, None));
     assert!(told.never_ran);
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "the old one");
-    let thread = world.thread(LOCAL_DEVICE, "Still works", None).await;
-    world.ends(LOCAL_DEVICE, thread, "Still works").await;
+    let thread = simulation.thread(LOCAL_DEVICE, "Still works", None).await;
+    simulation.ends(LOCAL_DEVICE, thread, "Still works").await;
     assert!(!ready.is_finished(), "it waits until it's installed again");
 
     std::fs::remove_dir(in_its_way).unwrap();
@@ -71,17 +71,17 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
 
 #[tokio::test]
 async fn an_agents_update_waits_for_its_turns_but_not_for_one_that_is_only_open() {
-    let world = Simulation::new(1);
-    let outpost = &world.devices[LOCAL_DEVICE];
+    let simulation = Simulation::new(1);
+    let outpost = &simulation.devices[LOCAL_DEVICE];
     let agent = Harness::IN_MEH[0];
     let now = || (outpost.has_a_turn(agent), outpost.is_agent_open(agent));
     assert_eq!(now(), (false, false));
 
-    world.crowd.is_led(true);
-    let thread = world.thread(LOCAL_DEVICE, "Fix race", None).await;
+    simulation.runtime.is_led(true);
+    let thread = simulation.thread(LOCAL_DEVICE, "Fix race", None).await;
     assert_eq!(now(), (true, true));
 
-    world.ends(LOCAL_DEVICE, thread, "Fix race").await;
-    world.until_idle(LOCAL_DEVICE, thread).await;
+    simulation.ends(LOCAL_DEVICE, thread, "Fix race").await;
+    simulation.until_idle(LOCAL_DEVICE, thread).await;
     assert_eq!(now(), (false, true), "its copy is still used");
 }

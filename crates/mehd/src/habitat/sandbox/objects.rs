@@ -53,8 +53,8 @@ pub fn pack(dir: &Path, commit: String, known: &[String]) -> Result<Packed> {
 }
 
 pub fn pack_up_to(most: usize, dir: &Path, commit: String, known: &[String]) -> Result<Packed> {
-    let scratch = TempDir::new()?;
-    let (which, packed) = (scratch.join("which"), scratch.join("packed"));
+    let temp_dir = TempDir::new()?;
+    let (which, packed) = (temp_dir.join("which"), temp_dir.join("packed"));
     let known = existing(dir, known)?;
     let known = known.iter().map(|known| format!("^{known}\n"));
     fs::write(&which, format!("{commit}\n") + &known.collect::<String>())?;

@@ -58,24 +58,24 @@ impl Inside {
         let (Ok(at), Some(sender)) = (at, self.internet.sender()) else {
             return cant();
         };
-        let real = CredentialProxy::new(sender, &at, service.sent_with(&key), [key.clone()]);
-        let Some(real) = real else {
+        let proxy = CredentialProxy::new(sender, &at, service.sent_with(&key), [key.clone()]);
+        let Some(proxy) = proxy else {
             return cant();
         };
         let upgrades =
             wants_a_websocket(request.headers()).then(|| hyper::upgrade::on(&mut request));
         let (mut parts, body) = request.into_parts();
         parts.headers.remove(service.shown_in.header());
-        let moved = ActivityTracker::new();
-        let asks = ProxyRequest {
+        let activity = ActivityTracker::new();
+        let request = ProxyRequest {
             method: parts.method,
             headers: &parts.headers,
-            body: track_request_body(Body::new(body), &moved),
+            body: track_request_body(Body::new(body), &activity),
             upgrade_protocol: upgrades.is_some().then_some(WEBSOCKET),
         };
         let answer = tokio::select! {
-            answer = real.forward(asks) => answer,
-            () = moved.wait_idle(QUIET_FOR) => return failed(TOO_QUIET),
+            answer = proxy.forward(request) => answer,
+            () = activity.wait_idle(QUIET_FOR) => return failed(TOO_QUIET),
         };
         let answer = match answer {
             Ok(answer) => answer,
@@ -86,7 +86,7 @@ impl Inside {
             return failed("meh doesn't follow where that leads");
         }
         if status == StatusCode::SWITCHING_PROTOCOLS {
-            let mut headers = real.sanitize_response_headers(&answer);
+            let mut headers = proxy.sanitize_response_headers(&answer);
             let (Some(upgrades), Ok(there)) = (upgrades, answer.upgrade().await) else {
                 return failed("that switched to something nobody asked for");
             };
@@ -98,11 +98,11 @@ impl Inside {
         if !is_uncompressed(answer.headers()) {
             return failed("the answer came in a form meh can't check");
         }
-        let goes_quiet = moved.clone();
+        let idle_activity = activity.clone();
         let ends = async move {
-            goes_quiet.wait_idle(QUIET_FOR).await;
+            idle_activity.wait_idle(QUIET_FOR).await;
             TOO_QUIET.to_owned()
         };
-        real.stream_response(answer, ends, moved)
+        proxy.stream_response(answer, ends, activity)
     }
 }

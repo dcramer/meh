@@ -207,8 +207,8 @@ fn late(within: Duration, started_in: Option<Duration>, waits_for: &str) -> Stri
     )
 }
 
-fn last_words(scratch: &Path) -> Option<String> {
-    let said = std::fs::read(scratch.join(ERRORS)).ok()?;
+fn last_words(profile_dir: &Path) -> Option<String> {
+    let said = std::fs::read(profile_dir.join(ERRORS)).ok()?;
     let said = String::from_utf8_lossy(&said);
     let last = said.lines().rfind(|line| !line.trim().is_empty())?;
     Some(last.chars().take(LONGEST_SAID).collect())

@@ -2,7 +2,7 @@ use crate::group_access::{GroupAccess, check_path};
 use meh_proto::extension::{Fix, Lack, Works};
 use std::path::Path;
 
-pub fn with_a_way_in(works: Works) -> Works {
+pub fn with_group_access_fix(works: Works) -> Works {
     match works {
         Works::Missing { what, fix } => {
             let Lack { what, fix } = opened(Lack { what, fix }, "a restart");

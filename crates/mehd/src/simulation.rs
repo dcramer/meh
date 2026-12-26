@@ -58,7 +58,7 @@ struct DeliveredMessage {
 
 #[derive(Default)]
 struct FakeRuntimeState {
-    heard: Vec<DeliveredMessage>,
+    delivered: Vec<DeliveredMessage>,
     outputs: HashMap<ThreadId, mpsc::UnboundedSender<SessionOutput>>,
     next_seq: HashMap<ThreadId, u64>,
     is_led: bool,
@@ -71,7 +71,7 @@ struct FakeAgentRuntime(Arc<Mutex<FakeRuntimeState>>);
 struct FakeSession {
     thread: ThreadId,
     title: String,
-    crowd: FakeAgentRuntime,
+    runtime: FakeAgentRuntime,
 }
 
 fn turn_ends(end: TurnEnd) -> EventKind {
@@ -80,17 +80,17 @@ fn turn_ends(end: TurnEnd) -> EventKind {
 
 impl FakeAgentRuntime {
     fn led() -> Self {
-        let crowd = Self::default();
-        crowd.is_led(true);
-        crowd
+        let runtime = Self::default();
+        runtime.is_led(true);
+        runtime
     }
 
     fn durable(&self, thread: ThreadId, output: DurableOutput) {
-        let mut room = self.0.lock().unwrap();
-        let next = room.next_seq.entry(thread).or_default();
+        let mut state = self.0.lock().unwrap();
+        let next = state.next_seq.entry(thread).or_default();
         *next += 1;
         let seq = *next;
-        let _ = room.outputs[&thread].send(SessionOutput::Durable(NumberedOutput { seq, output }));
+        let _ = state.outputs[&thread].send(SessionOutput::Durable(NumberedOutput { seq, output }));
     }
 
     fn say(&self, thread: ThreadId, kind: EventKind) {
@@ -118,15 +118,15 @@ impl FakeAgentRuntime {
 
     fn hears(&self, who: ThreadId, handover: &str, content: &[Block]) {
         let text = texts(content).collect::<Vec<_>>().join("\n");
-        self.0.lock().unwrap().heard.push(DeliveredMessage {
+        self.0.lock().unwrap().delivered.push(DeliveredMessage {
             who,
             handover: handover.to_owned(),
             text,
         });
     }
 
-    fn times_heard(&self) -> usize {
-        self.0.lock().unwrap().heard.len()
+    fn delivered_count(&self) -> usize {
+        self.0.lock().unwrap().delivered.len()
     }
 
     fn is_led(&self, is_led: bool) {
@@ -137,10 +137,13 @@ impl FakeAgentRuntime {
         self.0.lock().unwrap().cant_start = cant_start;
     }
 
-    fn heard_by(&self, thread: ThreadId) -> Vec<String> {
-        let room = self.0.lock().unwrap();
-        let its = room.heard.iter().filter(|heard| heard.who == thread);
-        its.map(|heard| heard.text.clone()).collect()
+    fn delivered_to(&self, thread: ThreadId) -> Vec<String> {
+        let state = self.0.lock().unwrap();
+        let its = state
+            .delivered
+            .iter()
+            .filter(|delivered| delivered.who == thread);
+        its.map(|delivered| delivered.text.clone()).collect()
     }
 }
 
@@ -151,21 +154,22 @@ impl Session for FakeSession {
         content: &'a [Block],
         _: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        self.crowd.hears(self.thread, handover, content);
-        self.crowd.say(self.thread, EventKind::TurnStarted);
-        self.crowd.names(self.thread, handover);
-        if !self.crowd.0.lock().unwrap().is_led {
-            self.crowd.finish(self.thread, &self.title);
+        self.runtime.hears(self.thread, handover, content);
+        self.runtime.say(self.thread, EventKind::TurnStarted);
+        self.runtime.names(self.thread, handover);
+        if !self.runtime.0.lock().unwrap().is_led {
+            self.runtime.finish(self.thread, &self.title);
         }
         Box::pin(async { Ok(()) })
     }
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        self.crowd.hears(self.thread, handover, content);
-        self.crowd.names(self.thread, handover);
+        self.runtime.hears(self.thread, handover, content);
+        self.runtime.names(self.thread, handover);
         Box::pin(async { Ok(()) })
     }
     fn interrupt(&self, _: bool) -> Reply<'_, InterruptOutcome> {
-        self.crowd.say(self.thread, turn_ends(TurnEnd::Interrupted));
+        self.runtime
+            .say(self.thread, turn_ends(TurnEnd::Interrupted));
         Box::pin(async { Ok(InterruptOutcome::Interrupted) })
     }
     fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome> {
@@ -180,7 +184,8 @@ impl Session for FakeSession {
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
         let tasks = vec![];
-        self.crowd.say(self.thread, EventKind::Background { tasks });
+        self.runtime
+            .say(self.thread, EventKind::Background { tasks });
         Box::pin(async { Ok(()) })
     }
     fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
@@ -193,9 +198,9 @@ impl Catalog for FakeAgentRuntime {
         pretend::ready(launch.pretend(Harness::IN_MEH[0]))
     }
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
-        let heard = self.0.lock().unwrap().heard.clone();
+        let delivered = self.0.lock().unwrap().delivered.clone();
         let mut handovers = asks.handovers.clone();
-        handovers.retain(|handover| heard.iter().any(|it| it.handover == *handover));
+        handovers.retain(|handover| delivered.iter().any(|it| it.handover == *handover));
         let would_show_the_rest = true;
         Box::pin(async move {
             Ok(Known::Has {
@@ -224,17 +229,17 @@ impl Runtime for FakeAgentRuntime {
         let (say, outputs) = mpsc::unbounded_channel();
         let thread = spec.thread;
         {
-            let mut room = self.0.lock().unwrap();
-            room.outputs.insert(thread, say);
-            room.next_seq.insert(thread, 0);
+            let mut state = self.0.lock().unwrap();
+            state.outputs.insert(thread, say);
+            state.next_seq.insert(thread, 0);
         }
         let title = spec.title.unwrap_or_default();
         let id = format!("session of {title}");
-        let crowd = self.clone();
-        let member = FakeSession {
+        let runtime = self.clone();
+        let session = FakeSession {
             thread,
             title,
-            crowd,
+            runtime,
         };
         let capabilities = Capabilities {
             steer: true,
@@ -246,7 +251,7 @@ impl Runtime for FakeAgentRuntime {
             Ok(StartResult::Started(StartedSession {
                 run_id: format!("{:032x}", rand::random::<u128>()),
                 runner_id: "crowd".to_owned(),
-                session: Box::new(member),
+                session: Box::new(session),
                 id,
                 capabilities,
                 outputs,
@@ -398,7 +403,7 @@ type News = (SubthreadEnd, bool, String);
 
 struct Checkpoint {
     folder: PathBuf,
-    heard_so_far: usize,
+    delivered_so_far: usize,
 }
 
 struct Simulation {
@@ -406,11 +411,11 @@ struct Simulation {
     folder: PathBuf,
     setup: Setup,
     project: ProjectId,
-    crowd: FakeAgentRuntime,
+    runtime: FakeAgentRuntime,
     github: FakeGitHub,
     fixes_itself: bool,
     devices: Vec<Outpost>,
-    stops: Arc<Mutex<Vec<Checkpoint>>>,
+    checkpoints: Arc<Mutex<Vec<Checkpoint>>>,
     running: JoinSet<()>,
     _whole: Option<meh_testing::Folder>,
 }
@@ -441,9 +446,9 @@ async fn carry_letters(from: Outpost, to: Vec<Outpost>) {
 
 impl Simulation {
     fn new(devices: usize) -> Self {
-        let mut world = Self::not_started(devices);
-        world.start(&world.folder.clone(), true);
-        world
+        let mut simulation = Self::not_started(devices);
+        simulation.start(&simulation.folder.clone(), true);
+        simulation
     }
 
     fn not_started(devices: usize) -> Self {
@@ -460,34 +465,35 @@ impl Simulation {
             folder,
             setup: Setup::default(),
             project: ProjectId::made_at(1),
-            crowd: FakeAgentRuntime::led(),
+            runtime: FakeAgentRuntime::led(),
             github: FakeGitHub::default(),
             fixes_itself: true,
             devices: vec![],
-            stops: Arc::default(),
+            checkpoints: Arc::default(),
             running: JoinSet::new(),
         }
     }
 
-    fn after(&self, stop: &Checkpoint) -> Self {
-        let crowd = FakeAgentRuntime::default();
-        let so_far = self.crowd.0.lock().unwrap().heard[..stop.heard_so_far].to_vec();
-        crowd.0.lock().unwrap().heard = so_far;
-        let mut world = Self {
+    fn after(&self, checkpoint: &Checkpoint) -> Self {
+        let runtime = FakeAgentRuntime::default();
+        let so_far =
+            self.runtime.0.lock().unwrap().delivered[..checkpoint.delivered_so_far].to_vec();
+        runtime.0.lock().unwrap().delivered = so_far;
+        let mut simulation = Self {
             _whole: None,
-            dir: stop.folder.clone(),
-            folder: stop.folder.clone(),
+            dir: checkpoint.folder.clone(),
+            folder: checkpoint.folder.clone(),
             setup: Setup::default(),
             project: self.project,
-            crowd,
+            runtime,
             github: self.github.clone(),
             fixes_itself: self.fixes_itself,
             devices: vec![],
-            stops: Arc::default(),
+            checkpoints: Arc::default(),
             running: JoinSet::new(),
         };
-        world.start(&stop.folder, false);
-        world
+        simulation.start(&checkpoint.folder, false);
+        simulation
     }
 
     fn start(&mut self, folder: &Path, is_copied: bool) {
@@ -497,29 +503,29 @@ impl Simulation {
         for (at, home) in homes.into_iter().enumerate() {
             let mut store = Store::open(&databases[at]).unwrap();
             if is_copied {
-                let (stops, crowd) = (self.stops.clone(), self.crowd.clone());
+                let (checkpoints, runtime) = (self.checkpoints.clone(), self.runtime.clone());
                 let (databases, dir) = (databases.clone(), self.dir.join("stops"));
                 store.after_each_commit(move || {
-                    let mut stops = stops.lock().unwrap();
-                    let folder = dir.join(stops.len().to_string());
-                    let heard_so_far = crowd.times_heard();
+                    let mut checkpoints = checkpoints.lock().unwrap();
+                    let folder = dir.join(checkpoints.len().to_string());
+                    let delivered_so_far = runtime.delivered_count();
                     copy_databases(&databases, &folder);
-                    stops.push(Checkpoint {
+                    checkpoints.push(Checkpoint {
                         folder,
-                        heard_so_far,
+                        delivered_so_far,
                     });
                 });
             }
-            let crowd = Arc::new(self.crowd.clone());
-            let worker = Worker::start(store, crowd.clone(), crowd.clone()).unwrap();
+            let runtime = Arc::new(self.runtime.clone());
+            let worker = Worker::start(store, runtime.clone(), runtime.clone()).unwrap();
             let own = DeviceId::made_at(at as u64 + 1);
             let outpost = Outpost::new(
                 own,
                 Home(home),
                 self.dir.join("user"),
                 worker,
-                crowd.clone(),
-                crowd,
+                runtime.clone(),
+                runtime,
             )
             .unwrap();
             self.running.spawn(outpost.clone().bring_facts_to_threads());
@@ -545,7 +551,7 @@ impl Simulation {
 
     async fn thread(&self, on: usize, title: &str, parent: Option<ThreadId>) -> ThreadId {
         let thread = self.create(on, title, parent).await;
-        self.until_heard(thread, 1).await;
+        self.until_delivered(thread, 1).await;
         thread
     }
 
@@ -577,16 +583,16 @@ impl Simulation {
     }
 
     async fn tell(&self, on: usize, thread: ThreadId, text: &str) {
-        let times = self.crowd.heard_by(thread).len();
+        let times = self.runtime.delivered_to(thread).len();
         let (content, person) = (vec![Block::text(text)], Some(DeviceId::made_at(1)));
         let worker = self.devices[on].worker();
         worker.send(thread, content, person).await.unwrap();
-        self.until_heard(thread, times + 1).await;
+        self.until_delivered(thread, times + 1).await;
     }
 
-    async fn until_heard(&self, thread: ThreadId, times: usize) {
+    async fn until_delivered(&self, thread: ThreadId, times: usize) {
         let what = format!("{thread} should have heard {times} messages");
-        self.until(&what, || self.crowd.heard_by(thread).len() >= times)
+        self.until(&what, || self.runtime.delivered_to(thread).len() >= times)
             .await;
     }
 
@@ -603,15 +609,15 @@ impl Simulation {
             }
         };
         let state = || {
-            let heard = self.crowd.0.lock().unwrap().heard.clone();
-            (what.to_owned(), &self.dir, heard)
+            let delivered = self.runtime.0.lock().unwrap().delivered.clone();
+            (what.to_owned(), &self.dir, delivered)
         };
         soon_or_say(wait, state).await;
     }
 
     async fn ends(&self, on: usize, thread: ThreadId, title: &str) {
         let before = self.turns_over(on, thread);
-        self.crowd.finish(thread, title);
+        self.runtime.finish(thread, title);
         let is_over = || self.turns_over(on, thread) > before;
         self.until("a turn should end", is_over).await;
     }
@@ -673,14 +679,14 @@ impl Simulation {
             "{}: {rows:?}",
             self.dir.display()
         );
-        let heard = self.crowd.heard_by(parent);
+        let delivered = self.runtime.delivered_to(parent);
         for row in rows.iter().filter(|row| row.id.starts_with("wait:")) {
-            let ends = heard
+            let ends = delivered
                 .iter()
                 .filter(|text| text.contains("You were waiting for"));
             assert!(
                 ends.count() <= 1,
-                "{}: {row:?}\n{heard:#?}",
+                "{}: {row:?}\n{delivered:#?}",
                 self.dir.display()
             );
         }
@@ -720,34 +726,40 @@ impl Simulation {
             matches!(&event.kind, EventKind::SubthreadFinished { thread, .. } if *thread == child)
         });
         assert_eq!(shown.count(), told.len(), "{place}: \"{title}\"");
-        let heard = self.crowd.heard_by(parent);
+        let delivered = self.runtime.delivered_to(parent);
         let name = format!("\"{title}\"");
-        let mentions = heard.iter().filter(|text| text.contains(&name)).count();
+        let mentions = delivered.iter().filter(|text| text.contains(&name)).count();
         let news = format!("subthread \"{title}\"");
-        let times: usize = heard.iter().map(|text| text.matches(&news).count()).sum();
+        let times: usize = delivered
+            .iter()
+            .map(|text| text.matches(&news).count())
+            .sum();
         assert!(
             times <= told.len(),
-            "{place}: \"{title}\" is in it twice\n{heard:#?}"
+            "{place}: \"{title}\" is in it twice\n{delivered:#?}"
         );
         assert_eq!(
             mentions,
             told.len(),
-            "{place}: \"{title}\" ended {} times\n{heard:#?}",
+            "{place}: \"{title}\" ended {} times\n{delivered:#?}",
             told.len()
         );
-        let is_doubtful = heard.iter().any(|text| text.contains(MAY_REPEAT));
-        assert!(!is_doubtful, "{place}: its session could say\n{heard:#?}");
+        let is_doubtful = delivered.iter().any(|text| text.contains(MAY_REPEAT));
+        assert!(
+            !is_doubtful,
+            "{place}: its session could say\n{delivered:#?}"
+        );
     }
 
-    async fn survives_every_stop(mut self, parent: ThreadId) {
+    async fn survives_every_checkpoint(mut self, parent: ThreadId) {
         self.finds_everything_told(parent).await;
         self.running.shutdown().await;
         self.devices.clear();
-        let stops = std::mem::take(&mut *self.stops.lock().unwrap());
-        assert!(stops.len() > 20, "only {} commits", stops.len());
-        for stop in &stops {
-            let world = self.after(stop);
-            world.finds_everything_told(parent).await;
+        let checkpoints = std::mem::take(&mut *self.checkpoints.lock().unwrap());
+        assert!(checkpoints.len() > 20, "only {} commits", checkpoints.len());
+        for checkpoint in &checkpoints {
+            let simulation = self.after(checkpoint);
+            simulation.finds_everything_told(parent).await;
         }
     }
 }

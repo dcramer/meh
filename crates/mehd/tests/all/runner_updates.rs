@@ -2186,12 +2186,12 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     std::fs::create_dir_all(&run_dir).unwrap();
     let thread = ThreadId::made_at(crate::place::now_ms());
 
-    let door = AgentSocket::with_path(run_dir.join("a-disp.sock"), PathBuf::from("mehd"));
+    let agent_socket = AgentSocket::with_path(run_dir.join("a-disp.sock"), PathBuf::from("mehd"));
     let engine = Engine::new(
         "disp".to_owned(),
         Version::own(),
         home.clone(),
-        door,
+        agent_socket,
         mehd::harness::LiveHarnesses::default(),
     );
     let sock_path = runner_socket(&run_dir, "disp");
@@ -2256,11 +2256,11 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     runners1.attach_all(false).await.unwrap();
     runners1.begin_all(BTreeMap::new(), BTreeMap::new()).await;
 
-    let agent_door = engine.agent_door();
+    let agent_handler = engine.agent_handler();
     let call1 = tokio::spawn({
-        let agent_door = agent_door.clone();
+        let agent_handler = agent_handler.clone();
         async move {
-            agent_door(
+            agent_handler(
                 thread,
                 "server".to_owned(),
                 json!({"name": "first", "method": "tools/call", "params": {"name": "do", "arguments": {}}}),
@@ -2275,7 +2275,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     meh_testing::until(async || !engine.is_attached(), |detached| *detached).await;
 
     let call2 = tokio::spawn(async move {
-        agent_door(
+        agent_handler(
             thread,
             "server".to_owned(),
             json!({"name": "buffered", "method": "tools/call", "params": {"name": "do", "arguments": {}}}),

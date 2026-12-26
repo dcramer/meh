@@ -98,7 +98,7 @@ pub struct Bench {
     pub meh: Arc<Meh>,
     pub anthropic: PretendAnthropic,
     pub openai: PretendOpenai,
-    pub door: Arc<AgentSocket>,
+    pub agent_socket: Arc<AgentSocket>,
 }
 
 impl Bench {
@@ -126,7 +126,7 @@ impl Bench {
 
     pub async fn at(site: Site, harness: Harness, meh: Meh, anthropic: PretendAnthropic) -> Self {
         let openai = PretendOpenai::with(anthropic.mind.clone()).await;
-        let door = AgentSocket::new(&site.path("run"), env!("CARGO_BIN_EXE_mehd").into());
+        let agent_socket = AgentSocket::new(&site.path("run"), env!("CARGO_BIN_EXE_mehd").into());
         *meh.3.lock().unwrap() = Some((site.path("shell"), shell::a_persons_own()));
         let meh = Arc::new(meh);
         let plan = openai.account.clone();
@@ -136,7 +136,7 @@ impl Bench {
             let token = is_known.then(|| json!(plan.lock().unwrap().key));
             Box::pin(async move { token.ok_or_else(|| "no".to_owned()) }) as Work<_>
         });
-        door.clone().open(None, owner).await.unwrap();
+        agent_socket.clone().open(None, owner).await.unwrap();
         let account = site.path("account");
         Self {
             runners: RunnerGuard {
@@ -167,7 +167,7 @@ impl Bench {
             meh,
             anthropic,
             openai,
-            door,
+            agent_socket,
         }
     }
 
@@ -265,7 +265,7 @@ impl Bench {
         let agents = Arc::new(Agents::new(
             programs,
             self.meh.clone(),
-            self.door.clone(),
+            self.agent_socket.clone(),
             runtime,
         ));
         let mut sign_in = self.sign_in.clone();

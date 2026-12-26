@@ -14,11 +14,11 @@ fn asks(id: QuestionId) -> Option<Box<Asks>> {
     }))
 }
 
-pub(super) fn says_all_of_it(heard: &str, child: ThreadId, id: QuestionId) {
+pub(super) fn says_all_of_it(delivered: &str, child: ThreadId, id: QuestionId) {
     let whole = format!("{QUESTION}\n\n1. SQLite\n2. Postgres (its pick)");
-    assert_eq!(heard.matches(&whole).count(), 1, "{heard}");
+    assert_eq!(delivered.matches(&whole).count(), 1, "{delivered}");
     let answers = format!("thread_answer: thread {child}, question {id}");
-    assert!(heard.contains(&answers), "{heard}");
+    assert!(delivered.contains(&answers), "{delivered}");
 }
 
 impl Family {
@@ -41,12 +41,12 @@ async fn a_parent_hears_the_whole_question_and_its_row_stays_short() {
     let short = (SubthreadEnd::Finished, true, "It asks: Which database?");
     let news = its.hears(1).await;
     assert_eq!((news[0].0, news[0].1, news[0].2.as_str()), short);
-    assert_eq!(its.world.crowd.heard_by(its.parent).len(), 1);
-    let heard = its.next_words_to(its.parent).await;
-    says_all_of_it(&heard, its.child, id);
+    assert_eq!(its.simulation.runtime.delivered_to(its.parent).len(), 1);
+    let delivered = its.next_words_to(its.parent).await;
+    says_all_of_it(&delivered, its.child, id);
 
     let tools = Tools::new();
-    tools.connect(its.world.devices[LOCAL_DEVICE].clone());
+    tools.connect(its.simulation.devices[LOCAL_DEVICE].clone());
     let last = json!({"thread": its.child, "limit": 1});
     let read = tools.run(its.parent, "thread_read", last).await.unwrap();
     assert!(read.contains(QUESTION), "{read}");
@@ -61,7 +61,7 @@ async fn a_parent_hears_the_whole_question_and_its_row_stays_short() {
         .worker()
         .answer_as_thread(its.child, id, "SQLite".into(), own, parent);
     answer.await.unwrap();
-    its.world.until_heard(its.child, 2).await;
+    its.simulation.until_delivered(its.child, 2).await;
     let last = json!({"thread": its.child, "limit": 1});
     let read = tools.run(its.parent, "thread_read", last).await.unwrap();
     assert!(!read.contains(QUESTION), "{read}");
@@ -93,16 +93,18 @@ async fn a_question_from_elsewhere_arrives_once_whichever_of_its_two_ways_is_fir
         };
         if summary_is_first {
             its.worker().know(its.parent, ended).await.unwrap();
-            its.world.until_heard(its.parent, 2).await;
-            its.world.ends(LOCAL_DEVICE, its.parent, "Parent").await;
+            its.simulation.until_delivered(its.parent, 2).await;
+            its.simulation
+                .ends(LOCAL_DEVICE, its.parent, "Parent")
+                .await;
             its.worker().put_news(news, None).unwrap();
             its.next_words_to(its.parent).await;
         } else {
             its.worker().put_news(news, None).unwrap();
             its.worker().know(its.parent, ended).await.unwrap();
-            its.world.until_heard(its.parent, 2).await;
+            its.simulation.until_delivered(its.parent, 2).await;
         }
-        let heard = its.world.crowd.heard_by(its.parent).join("\n");
-        says_all_of_it(&heard, far, question);
+        let delivered = its.simulation.runtime.delivered_to(its.parent).join("\n");
+        says_all_of_it(&delivered, far, question);
     }
 }

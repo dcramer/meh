@@ -21,54 +21,58 @@ use meh_thread::{Fact, Other};
 use serde_json::json;
 
 struct Family {
-    world: Simulation,
+    simulation: Simulation,
     parent: ThreadId,
     child: ThreadId,
 }
 
 impl Family {
     async fn new() -> Self {
-        let world = Simulation::new(1);
-        let parent = world.thread(LOCAL_DEVICE, "Parent", None).await;
-        world.ends(LOCAL_DEVICE, parent, "Parent").await;
-        let child = world.thread(LOCAL_DEVICE, "Child", Some(parent)).await;
+        let simulation = Simulation::new(1);
+        let parent = simulation.thread(LOCAL_DEVICE, "Parent", None).await;
+        simulation.ends(LOCAL_DEVICE, parent, "Parent").await;
+        let child = simulation.thread(LOCAL_DEVICE, "Child", Some(parent)).await;
         Self {
-            world,
+            simulation,
             parent,
             child,
         }
     }
 
     fn worker(&self) -> &Worker {
-        self.world.devices[LOCAL_DEVICE].worker()
+        self.simulation.devices[LOCAL_DEVICE].worker()
     }
 
     fn says(&self, kind: EventKind) {
-        self.world.crowd.say(self.child, kind);
+        self.simulation.runtime.say(self.child, kind);
     }
 
     async fn ends(&self) {
-        self.world.ends(LOCAL_DEVICE, self.child, "Child").await;
+        self.simulation
+            .ends(LOCAL_DEVICE, self.child, "Child")
+            .await;
     }
 
     fn told(&self) -> usize {
-        let news = rows(&self.world.devices[LOCAL_DEVICE], self.parent);
+        let news = rows(&self.simulation.devices[LOCAL_DEVICE], self.parent);
         let count = news.len();
         assert!(count <= 1 || news[0].id != news[1].id);
         count
     }
 
     async fn hears(&self, times: usize) -> Vec<super::News> {
-        let is_shown = || self.world.news(self.parent).len() >= times;
-        self.world.until("the parent should hear", is_shown).await;
-        let news = self.world.news(self.parent);
+        let is_shown = || self.simulation.news(self.parent).len() >= times;
+        self.simulation
+            .until("the parent should hear", is_shown)
+            .await;
+        let news = self.simulation.news(self.parent);
         assert_eq!(news.len(), times, "{news:?}");
         news
     }
 
     async fn next_words_to(&self, thread: ThreadId) -> String {
-        self.world.tell(LOCAL_DEVICE, thread, "and now?").await;
-        self.world.crowd.heard_by(thread).pop().unwrap()
+        self.simulation.tell(LOCAL_DEVICE, thread, "and now?").await;
+        self.simulation.runtime.delivered_to(thread).pop().unwrap()
     }
 }
 
@@ -113,7 +117,7 @@ async fn a_subthread_that_ends_its_turn_to_wait_isnt_finished() {
     assert_eq!(its.told(), 0, "it goes on by itself");
     let ended = its.worker().know(its.child, are_over(&[id], &[(far, 5)]));
     ended.await.unwrap();
-    its.world.until_heard(its.child, 2).await;
+    its.simulation.until_delivered(its.child, 2).await;
     assert_eq!(its.told(), 0);
     its.ends().await;
     assert_eq!(its.hears(1).await, [finished("result of Child")]);
@@ -147,7 +151,9 @@ async fn a_subthread_isnt_finished_while_something_runs_or_it_has_plans() {
         let summary = its.worker().summary(its.child).unwrap();
         summary.background.is_empty()
     };
-    its.world.until("the tests should end", nothing_runs).await;
+    its.simulation
+        .until("the tests should end", nothing_runs)
+        .await;
     assert_eq!(its.told(), 0, "it still has plans");
     its.says(EventKind::WakeUps { wake_ups: vec![] });
     its.hears(1).await;
@@ -186,10 +192,12 @@ async fn a_failure_is_told_at_once_whatever_runs() {
     its.says(turn_ends(TurnEnd::Failed {
         error: "It broke".into(),
     }));
-    its.world.until_idle(LOCAL_DEVICE, its.child).await;
+    its.simulation.until_idle(LOCAL_DEVICE, its.child).await;
     let failed = (SubthreadEnd::Failed, false, "Failed: It broke".to_owned());
-    let is_shown = || its.world.news(its.parent) == [failed.clone()];
-    its.world.until("the parent should hear", is_shown).await;
+    let is_shown = || its.simulation.news(its.parent) == [failed.clone()];
+    its.simulation
+        .until("the parent should hear", is_shown)
+        .await;
 }
 
 #[tokio::test]
@@ -200,14 +208,14 @@ async fn nothing_is_told_between_a_turn_and_the_next_that_starts_by_itself() {
     its.worker().send(its.child, more, person).await.unwrap();
     its.ends().await;
     assert_eq!(its.told(), 0);
-    its.world.until_heard(its.child, 2).await;
+    its.simulation.until_delivered(its.child, 2).await;
     its.worker()
         .wake(its.child, "The checks failed.".into())
         .await
         .unwrap();
     its.ends().await;
     assert_eq!(its.told(), 0);
-    its.world.until_heard(its.child, 3).await;
+    its.simulation.until_delivered(its.child, 3).await;
     its.ends().await;
     its.hears(1).await;
 }
@@ -226,7 +234,7 @@ async fn a_subthread_that_needs_the_person_says_so_and_each_end_is_news() {
         "It asks: Blue or green?".to_owned(),
     );
     assert_eq!(its.hears(1).await, [asks]);
-    its.world.tell(LOCAL_DEVICE, its.child, "Blue").await;
+    its.simulation.tell(LOCAL_DEVICE, its.child, "Blue").await;
     its.ends().await;
     assert_eq!(its.hears(2).await[1], finished("result of Child"));
     let words = its.next_words_to(its.parent).await;
@@ -247,7 +255,7 @@ async fn a_limit_is_only_news_once_someone_has_to_do_something() {
         cut_off: None,
     });
     its.says(turn_ends(TurnEnd::Interrupted));
-    its.world.until_idle(LOCAL_DEVICE, its.child).await;
+    its.simulation.until_idle(LOCAL_DEVICE, its.child).await;
     assert_eq!(its.told(), 0, "it goes on by itself");
     its.worker().dont_resume(its.child, None).await.unwrap();
     let news = its.hears(1).await;
@@ -257,7 +265,9 @@ async fn a_limit_is_only_news_once_someone_has_to_do_something() {
 #[tokio::test]
 async fn a_dead_sign_in_is_news() {
     let its = Family::new().await;
-    its.world.crowd.durable(its.child, DurableOutput::SignedOut);
+    its.simulation
+        .runtime
+        .durable(its.child, DurableOutput::SignedOut);
     its.says(turn_ends(TurnEnd::Interrupted));
     let news = its.hears(1).await;
     assert!(news[0].1 && news[0].2.contains("signed out"), "{news:?}");
@@ -266,15 +276,17 @@ async fn a_dead_sign_in_is_news() {
 #[tokio::test]
 async fn a_running_parent_hears_between_two_tools() {
     let its = Family::new().await;
-    its.world.tell(LOCAL_DEVICE, its.parent, "carry on").await;
+    its.simulation
+        .tell(LOCAL_DEVICE, its.parent, "carry on")
+        .await;
     its.ends().await;
-    let news = its.world.news(its.parent);
+    let news = its.simulation.news(its.parent);
     assert_eq!(news.len(), 1);
-    assert_eq!(its.world.crowd.heard_by(its.parent).len(), 2);
+    assert_eq!(its.simulation.runtime.delivered_to(its.parent).len(), 2);
     its.worker().tool_done(its.parent).await.unwrap();
-    let heard = its.world.crowd.heard_by(its.parent);
+    let delivered = its.simulation.runtime.delivered_to(its.parent);
     let expected = "<meh-note>\nYour subthread \"Child\" finished: result of Child\n</meh-note>";
-    assert_eq!(heard[2..], [expected]);
+    assert_eq!(delivered[2..], [expected]);
 }
 
 #[tokio::test]
@@ -282,7 +294,7 @@ async fn news_starts_no_turn_and_waits_for_the_next() {
     let its = Family::new().await;
     its.ends().await;
     its.hears(1).await;
-    assert_eq!(its.world.crowd.heard_by(its.parent).len(), 1);
+    assert_eq!(its.simulation.runtime.delivered_to(its.parent).len(), 1);
     let words = its.next_words_to(its.parent).await;
     assert!(
         words.contains("Your subthread \"Child\" finished"),
@@ -310,13 +322,13 @@ async fn an_archived_parent_stays_archived_and_hears_when_its_back() {
 #[tokio::test]
 async fn a_deleted_parent_leaves_nothing_behind() {
     let its = Family::new().await;
-    its.world.crowd.finish(its.child, "Child");
+    its.simulation.runtime.finish(its.child, "Child");
     its.hears(1).await;
     its.worker().delete(its.parent).await.unwrap();
-    its.world.tell(LOCAL_DEVICE, its.child, "go on").await;
+    its.simulation.tell(LOCAL_DEVICE, its.child, "go on").await;
     its.ends().await;
-    its.world.settles().await;
-    assert!(rows(&its.world.devices[LOCAL_DEVICE], its.parent).is_empty());
+    its.simulation.settles().await;
+    assert!(rows(&its.simulation.devices[LOCAL_DEVICE], its.parent).is_empty());
 }
 
 #[tokio::test]
@@ -328,7 +340,7 @@ async fn a_parent_with_a_question_hears_with_the_answer() {
     asked.await.unwrap();
     its.ends().await;
     its.hears(1).await;
-    assert_eq!(its.world.crowd.heard_by(its.parent).len(), 1);
+    assert_eq!(its.simulation.runtime.delivered_to(its.parent).len(), 1);
     let summary = its.worker().summary(its.parent).unwrap();
     assert!(summary.question.is_some());
     let words = its.next_words_to(its.parent).await;
@@ -341,31 +353,33 @@ async fn a_parent_with_a_question_hears_with_the_answer() {
 #[tokio::test]
 async fn a_subthread_stopped_before_its_turn_began_was_stopped() {
     let mut its = Family::new().await;
-    its.world.setup = Setup {
+    its.simulation.setup = Setup {
         script: Some("sleep 60".into()),
         ..Setup::default()
     };
     let slow = its
-        .world
+        .simulation
         .create(LOCAL_DEVICE, "Slow", Some(its.parent))
         .await;
     its.worker().stop_turn(slow).await.unwrap();
     let stopped = (SubthreadEnd::Stopped, false, "Stopped.".to_owned());
     assert_eq!(its.hears(1).await[0], stopped);
 
-    its.world.setup = Setup::default();
+    its.simulation.setup = Setup::default();
     its.worker().set_most_turns(Some(1)).unwrap();
     let in_line = its
-        .world
+        .simulation
         .create(LOCAL_DEVICE, "In line", Some(its.parent))
         .await;
     let archived = its.worker().archive(in_line, Archived::ByHand);
     archived.await.unwrap();
-    let is_shown = || its.world.news(its.parent).len() == 2;
-    its.world.until("the parent should hear", is_shown).await;
-    assert_eq!(its.world.news(its.parent)[1], stopped);
-    let heard = its.world.crowd.heard_by(in_line);
-    assert!(heard.is_empty(), "{heard:?}");
+    let is_shown = || its.simulation.news(its.parent).len() == 2;
+    its.simulation
+        .until("the parent should hear", is_shown)
+        .await;
+    assert_eq!(its.simulation.news(its.parent)[1], stopped);
+    let delivered = its.simulation.runtime.delivered_to(in_line);
+    assert!(delivered.is_empty(), "{delivered:?}");
 }
 
 #[tokio::test]
@@ -373,11 +387,13 @@ async fn a_thread_nobody_started_owes_no_news() {
     let its = Family::new().await;
     let owes = "SELECT count(*) FROM threads WHERE owes_news AND id = ?1";
     let owes = |thread: ThreadId| {
-        let db = database(&its.world.devices[LOCAL_DEVICE]);
+        let db = database(&its.simulation.devices[LOCAL_DEVICE]);
         let count = db.query_row(owes, [thread.to_string()], |row| row.get::<_, i64>(0));
         count.unwrap()
     };
-    its.world.tell(LOCAL_DEVICE, its.parent, "carry on").await;
+    its.simulation
+        .tell(LOCAL_DEVICE, its.parent, "carry on")
+        .await;
     assert_eq!((owes(its.parent), owes(its.child)), (0, 1));
     its.ends().await;
     assert_eq!(owes(its.child), 0);
@@ -393,21 +409,21 @@ async fn what_an_agent_answered_to_isnt_told_again_after_a_restart() {
         id: meh_proto::id::MessageId::made_at(1),
         content: vec![Block::text("I see")],
     };
-    its.world.crowd.say(its.parent, said);
+    its.simulation.runtime.say(its.parent, said);
     let answered = || {
         let its_last = its.worker().last_message(its.parent).unwrap();
         its_last.as_deref() == Some("I see")
     };
-    its.world.until("it should answer", answered).await;
-    its.world.restart().await;
-    its.world.until_heard(its.parent, 3).await;
-    let heard = its.world.crowd.heard_by(its.parent);
-    let (last, news) = (heard.last().unwrap(), "Your subthread \"Child\"");
+    its.simulation.until("it should answer", answered).await;
+    its.simulation.restart().await;
+    its.simulation.until_delivered(its.parent, 3).await;
+    let delivered = its.simulation.runtime.delivered_to(its.parent);
+    let (last, news) = (delivered.last().unwrap(), "Your subthread \"Child\"");
     assert!(!last.contains(news), "{last}");
 
-    its.world.restart().await;
-    its.world.until_heard(its.parent, 4).await;
-    assert_eq!(its.world.news(its.parent).len(), 1);
+    its.simulation.restart().await;
+    its.simulation.until_delivered(its.parent, 4).await;
+    assert_eq!(its.simulation.news(its.parent).len(), 1);
 }
 
 #[tokio::test]
@@ -417,11 +433,11 @@ async fn what_an_agent_heard_isnt_told_again_after_a_restart_though_it_said_noth
     its.hears(1).await;
     let words = its.next_words_to(its.parent).await;
     assert!(!words.contains(MAY_REPEAT), "{words}");
-    its.world.restart().await;
-    its.world.until_heard(its.parent, 3).await;
-    let heard = its.world.crowd.heard_by(its.parent);
+    its.simulation.restart().await;
+    its.simulation.until_delivered(its.parent, 3).await;
+    let delivered = its.simulation.runtime.delivered_to(its.parent);
     let news = "Your subthread \"Child\" finished";
-    assert!(!heard[2].contains(news) && !heard[2].contains(MAY_REPEAT));
+    assert!(!delivered[2].contains(news) && !delivered[2].contains(MAY_REPEAT));
 }
 
 fn from_elsewhere(thread: ThreadId, parent: ThreadId, line: Option<u64>) -> Finished {
@@ -452,18 +468,26 @@ async fn a_wait_that_ends_takes_in_news_about_the_same_also_if_it_comes_later() 
     };
     news(far, Some(5));
     its.hears(1).await;
-    assert_eq!(its.world.crowd.heard_by(its.parent).len(), 1, "it waits");
+    assert_eq!(
+        its.simulation.runtime.delivered_to(its.parent).len(),
+        1,
+        "it waits"
+    );
     let ended = are_over(&[id], &[(far, 5), (other, 9)]);
     its.worker().know(its.parent, ended).await.unwrap();
-    its.world.until_heard(its.parent, 2).await;
+    its.simulation.until_delivered(its.parent, 2).await;
     news(other, Some(9));
-    its.world.ends(LOCAL_DEVICE, its.parent, "Parent").await;
+    its.simulation
+        .ends(LOCAL_DEVICE, its.parent, "Parent")
+        .await;
     its.hears(2).await;
     let words = its.next_words_to(its.parent).await;
     assert!(!words.contains("subthread \"Far\""), "{words}");
-    let heard = its.world.crowd.heard_by(its.parent);
-    assert_eq!(heard[1].matches("subthread \"Far\"").count(), 1);
-    its.world.ends(LOCAL_DEVICE, its.parent, "Parent").await;
+    let delivered = its.simulation.runtime.delivered_to(its.parent);
+    assert_eq!(delivered[1].matches("subthread \"Far\"").count(), 1);
+    its.simulation
+        .ends(LOCAL_DEVICE, its.parent, "Parent")
+        .await;
 
     news(other, Some(20));
     its.hears(3).await;
@@ -484,11 +508,15 @@ async fn an_older_device_tells_again_after_a_wait_that_began_once_its_first_news
     });
     let id = wait.id;
     its.worker().wait(its.parent, wait).await.unwrap();
-    its.world.ends(LOCAL_DEVICE, its.parent, "Parent").await;
+    its.simulation
+        .ends(LOCAL_DEVICE, its.parent, "Parent")
+        .await;
     let ended = are_over(&[id], &[(far, 5), (other, 9)]);
     its.worker().know(its.parent, ended).await.unwrap();
-    its.world.until_heard(its.parent, 3).await;
-    its.world.ends(LOCAL_DEVICE, its.parent, "Parent").await;
+    its.simulation.until_delivered(its.parent, 3).await;
+    its.simulation
+        .ends(LOCAL_DEVICE, its.parent, "Parent")
+        .await;
 
     let again = Finished {
         summary: "it went on, and this is new".into(),
@@ -528,7 +556,9 @@ async fn a_question_that_blocks_is_news_whatever_runs_in_the_background() {
 #[tokio::test]
 async fn deleting_a_subthread_in_line_is_news_also_if_it_had_finished_before() {
     let its = Family::new().await;
-    its.world.tell(LOCAL_DEVICE, its.parent, "carry on").await;
+    its.simulation
+        .tell(LOCAL_DEVICE, its.parent, "carry on")
+        .await;
     its.ends().await;
     its.hears(1).await;
     its.worker().set_most_turns(Some(1)).unwrap();
@@ -561,23 +591,33 @@ async fn a_device_that_sends_the_same_twice_is_heard_once() {
     let words = its.next_words_to(its.parent).await;
     assert_eq!(words.matches("subthread \"Far\"").count(), 1, "{words}");
     its.worker().put_news(news, None).unwrap();
-    its.world.ends(LOCAL_DEVICE, its.parent, "Parent").await;
+    its.simulation
+        .ends(LOCAL_DEVICE, its.parent, "Parent")
+        .await;
     its.hears(1).await;
 }
 
 #[tokio::test]
 async fn a_parent_elsewhere_is_told_in_order() {
-    let world = Simulation::new(2);
-    let parent = world.thread(LOCAL_DEVICE, "Parent", None).await;
-    let child = world.thread(REMOTE_DEVICE, "Child", Some(parent)).await;
+    let simulation = Simulation::new(2);
+    let parent = simulation.thread(LOCAL_DEVICE, "Parent", None).await;
+    let child = simulation
+        .thread(REMOTE_DEVICE, "Child", Some(parent))
+        .await;
     for _ in 0..2 {
-        world.ends(REMOTE_DEVICE, child, "Child").await;
-        world.tell(REMOTE_DEVICE, child, "go on").await;
+        simulation.ends(REMOTE_DEVICE, child, "Child").await;
+        simulation.tell(REMOTE_DEVICE, child, "go on").await;
     }
-    world.crowd.say(child, turn_ends(TurnEnd::Interrupted));
-    let is_told = || world.news(parent).len() == 3;
-    world.until("the parent should hear", is_told).await;
-    let ends: Vec<_> = world.news(parent).into_iter().map(|news| news.0).collect();
+    simulation
+        .runtime
+        .say(child, turn_ends(TurnEnd::Interrupted));
+    let is_told = || simulation.news(parent).len() == 3;
+    simulation.until("the parent should hear", is_told).await;
+    let ends: Vec<_> = simulation
+        .news(parent)
+        .into_iter()
+        .map(|news| news.0)
+        .collect();
     let expected = [
         SubthreadEnd::Finished,
         SubthreadEnd::Finished,
@@ -587,11 +627,11 @@ async fn a_parent_elsewhere_is_told_in_order() {
 }
 
 async fn after_an_older_mehd() -> Simulation {
-    let mut world = Simulation::not_started(1);
-    what_was_there(&world.folder.join("0").join(DATABASE));
-    world.crowd.is_led(false);
-    world.start(&world.folder.clone(), false);
-    world
+    let mut simulation = Simulation::not_started(1);
+    what_was_there(&simulation.folder.join("0").join(DATABASE));
+    simulation.runtime.is_led(false);
+    simulation.start(&simulation.folder.clone(), false);
+    simulation
 }
 
 fn old(id: &str) -> ThreadId {
@@ -600,9 +640,9 @@ fn old(id: &str) -> ThreadId {
 
 #[tokio::test]
 async fn what_an_older_mehd_left_is_told_once() {
-    let world = after_an_older_mehd().await;
+    let simulation = after_an_older_mehd().await;
     let parent = old("0000000001AAAAAAAAAAAAAAAA");
-    let worker = world.devices[LOCAL_DEVICE].worker();
+    let worker = simulation.devices[LOCAL_DEVICE].worker();
     let letters = || worker.letters().unwrap().next;
     let far_parent = old("0000000020XXXXXXXXXXXXXXXX");
     for (thread, line) in [
@@ -615,7 +655,7 @@ async fn what_an_older_mehd_left_is_told_once() {
         assert_eq!((finished.thread, finished.line), (old(thread), Some(line)));
         worker.letter_arrived(&letter).unwrap();
     }
-    world.settles().await;
+    simulation.settles().await;
     let log = worker.after(parent, 0, 100).unwrap();
     let times = |of: &str| {
         let is_it = |kind: &EventKind| matches!(kind, EventKind::SubthreadFinished { title, .. } if title == of);
@@ -623,25 +663,31 @@ async fn what_an_older_mehd_left_is_told_once() {
     };
     let titles = ["Told", "Missed", "Again", "Working", "Waited", "Archived"];
     assert_eq!(titles.map(times), [0, 1, 1, 1, 1, 0]);
-    world.tell(LOCAL_DEVICE, parent, "anything else?").await;
-    let heard = world.crowd.heard_by(parent).join("\n");
-    assert_eq!(heard.matches("You were waiting for").count(), 1, "{heard}");
+    simulation
+        .tell(LOCAL_DEVICE, parent, "anything else?")
+        .await;
+    let delivered = simulation.runtime.delivered_to(parent).join("\n");
+    assert_eq!(
+        delivered.matches("You were waiting for").count(),
+        1,
+        "{delivered}"
+    );
     for title in ["Missed", "Again", "Working", "Waited"] {
         let news = format!("subthread \"{title}\"");
-        assert_eq!(heard.matches(&news).count(), 1, "{title}: {heard}");
+        assert_eq!(delivered.matches(&news).count(), 1, "{title}: {delivered}");
     }
-    assert!(!heard.contains("\"Told\"") && !heard.contains("\"Archived\""));
+    assert!(!delivered.contains("\"Told\"") && !delivered.contains("\"Archived\""));
 }
 
 #[tokio::test]
 async fn a_message_an_older_mehd_held_doesnt_keep_a_wait_going() {
-    let world = after_an_older_mehd().await;
+    let simulation = after_an_older_mehd().await;
     let parent = old("0000000009JJJJJJJJJJJJJJJJ");
-    let worker = world.devices[LOCAL_DEVICE].worker();
-    let is_told = || world.news(parent).len() == 1;
-    world.until("the parent should hear", is_told).await;
+    let worker = simulation.devices[LOCAL_DEVICE].worker();
+    let is_told = || simulation.news(parent).len() == 1;
+    simulation.until("the parent should hear", is_told).await;
     let is_over = || worker.summary(parent).unwrap().waits.is_empty();
-    world.until("the wait should end", is_over).await;
+    simulation.until("the wait should end", is_over).await;
 }
 
 #[tokio::test]
@@ -660,12 +706,12 @@ async fn a_subthread_that_cant_start_again_after_it_was_woken_failed() {
     let mut its = Family::new().await;
     its.ends().await;
     its.hears(1).await;
-    its.world.restart().await;
-    its.world.crowd.cant_start(true);
+    its.simulation.restart().await;
+    its.simulation.runtime.cant_start(true);
     let woken = its.worker().wake(its.child, "The checks failed.".into());
     woken.await.unwrap();
     let has_failed = || its.worker().summary(its.child).unwrap().now().failed;
-    its.world.until("it should fail", has_failed).await;
+    its.simulation.until("it should fail", has_failed).await;
     assert_eq!(its.hears(2).await[1].0, SubthreadEnd::Failed);
 }
 
@@ -693,16 +739,18 @@ async fn a_subthread_that_asks_beside_a_dev_server_needs_the_person() {
 
 #[tokio::test]
 async fn a_subthread_deleted_on_another_device_was_stopped() {
-    let world = Simulation::new(2);
-    let parent = world.thread(LOCAL_DEVICE, "Parent", None).await;
-    world.ends(LOCAL_DEVICE, parent, "Parent").await;
-    let child = world.thread(REMOTE_DEVICE, "Child", Some(parent)).await;
-    let there = world.devices[REMOTE_DEVICE].worker();
+    let simulation = Simulation::new(2);
+    let parent = simulation.thread(LOCAL_DEVICE, "Parent", None).await;
+    simulation.ends(LOCAL_DEVICE, parent, "Parent").await;
+    let child = simulation
+        .thread(REMOTE_DEVICE, "Child", Some(parent))
+        .await;
+    let there = simulation.devices[REMOTE_DEVICE].worker();
     there.wait(child, wait_for(Awaited::Time)).await.unwrap();
-    world.ends(REMOTE_DEVICE, child, "Child").await;
+    simulation.ends(REMOTE_DEVICE, child, "Child").await;
     there.delete(child).await.unwrap();
-    world.settles().await;
-    let news = world.news(parent);
+    simulation.settles().await;
+    let news = simulation.news(parent);
     assert_eq!(news.len(), 1, "{news:?}");
     assert_eq!(news[0].0, SubthreadEnd::Stopped);
 }
@@ -714,7 +762,7 @@ async fn a_subthread_that_ends_keeps_the_reason_you_should_look() {
     let noted = its.worker().unread_because(its.child, why.clone());
     noted.await.unwrap();
     its.ends().await;
-    its.world.settles().await;
+    its.simulation.settles().await;
     let summary = its.worker().summary(its.child).unwrap();
     assert!(summary.is_unread());
     assert_eq!(summary.unread_because, Some(why));
@@ -725,21 +773,23 @@ async fn a_subthread_is_unread_if_its_parent_rests_and_doesnt_wait_for_it() {
     let its = Family::new().await;
     let is_unread = || its.worker().summary(its.child).unwrap().unread.is_some();
     its.ends().await;
-    its.world.settles().await;
+    its.simulation.settles().await;
     assert!(is_unread());
 
     let wait = wait_for(Awaited::Threads {
         threads: vec![its.child],
     });
-    its.world.tell(LOCAL_DEVICE, its.child, "go on").await;
+    its.simulation.tell(LOCAL_DEVICE, its.child, "go on").await;
     its.worker().wait(its.parent, wait).await.unwrap();
     its.ends().await;
-    its.world.until_heard(its.parent, 2).await;
+    its.simulation.until_delivered(its.parent, 2).await;
     assert!(!is_unread(), "its parent waited for it");
 
-    its.world.tell(LOCAL_DEVICE, its.child, "go on").await;
+    its.simulation.tell(LOCAL_DEVICE, its.child, "go on").await;
     its.ends().await;
-    its.world.ends(LOCAL_DEVICE, its.parent, "Parent").await;
-    its.world.settles().await;
+    its.simulation
+        .ends(LOCAL_DEVICE, its.parent, "Parent")
+        .await;
+    its.simulation.settles().await;
     assert!(!is_unread(), "its parent was at work");
 }

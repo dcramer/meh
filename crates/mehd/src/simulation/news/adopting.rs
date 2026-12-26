@@ -21,8 +21,8 @@ async fn a_thread_that_already_asks_something_tells_the_one_that_adopts_it() {
     its.belongs_to(Some(its.parent)).await;
     let news = its.hears(1).await;
     assert!(news[0].1, "it waits for someone");
-    let heard = its.next_words_to(its.parent).await;
-    says_all_of_it(&heard, its.child, id);
+    let delivered = its.next_words_to(its.parent).await;
+    says_all_of_it(&delivered, its.child, id);
 }
 
 #[tokio::test]
@@ -35,7 +35,9 @@ async fn a_thread_that_finished_before_its_device_heard_who_adopted_it_tells_the
     assert_eq!(its.told(), 0, "nobody coordinates it");
     its.belongs_to(Some(its.parent)).await;
     assert_eq!(its.hears(1).await, [finished("result of Child")]);
-    its.world.tell(LOCAL_DEVICE, its.child, "carry on").await;
+    its.simulation
+        .tell(LOCAL_DEVICE, its.child, "carry on")
+        .await;
     its.ends().await;
     its.hears(2).await;
 }

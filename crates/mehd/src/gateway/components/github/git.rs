@@ -64,12 +64,12 @@ pub async fn carry(
         let is_the_same = account(view) == began_as;
         is_the_same.then_some(()).ok_or_else(|| CHANGED.to_owned())
     };
-    let moved = ActivityTracker::new();
+    let activity = ActivityTracker::new();
     let passes = |body: Body| {
         rewrite_stream(
             body.into_data_stream(),
             StreamRewriter::default(),
-            moved.clone(),
+            activity.clone(),
         )
     };
     request.body = passes(request.body);
@@ -77,7 +77,7 @@ pub async fn carry(
         gateway.clone(),
         worker,
         until_out,
-        moved.clone(),
+        activity.clone(),
         may.clone(),
     );
     let mut ends = Box::pin(ends);

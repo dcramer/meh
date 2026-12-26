@@ -520,10 +520,10 @@ mod tests {
     async fn only_one_that_stops_for_long_is_over() {
         let limit = Duration::from_secs(60);
         let (began, activity) = (Instant::now(), ActivityTracker::new());
-        let moves = activity.clone();
+        let tracker = activity.clone();
         tokio::spawn(async move {
             tokio::time::sleep(limit / 2).await;
-            moves.record();
+            tracker.record();
         });
         activity.wait_idle(limit).await;
         assert_eq!(began.elapsed(), limit + limit / 2);

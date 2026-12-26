@@ -12,7 +12,7 @@ type Sizes = BTreeMap<ThreadId, Taken>;
 
 #[derive(Default)]
 pub(super) struct Measured {
-    day: LoadHistory,
+    history: LoadHistory,
     uses: Option<Uses>,
     folders: Option<Sizes>,
     own: Option<Own>,
@@ -53,7 +53,7 @@ impl Outpost {
 
     pub fn has_measured(&self, now_ms: u64, load: &Load, uses: Uses) {
         self.0.measured.send_modify(|measured| {
-            measured.day.add(now_ms, load, &uses);
+            measured.history.add(now_ms, load, &uses);
             measured.uses = Some(uses);
         });
     }
@@ -149,7 +149,7 @@ impl Outpost {
             let uses = measured.uses.clone().unwrap_or_default();
             ask::Measured {
                 load,
-                moments: measured.day.moments().to_vec(),
+                moments: measured.history.moments().to_vec(),
                 memory: uses.memory,
                 cpu: uses.cpu,
                 taken: folders
@@ -171,7 +171,7 @@ impl Outpost {
         had.own = own.or(had.own);
         had.cleaned = cleaned.or(had.cleaned.take());
         self.0.measured.send_if_modified(|measured| {
-            measured.day.prune_before(last);
+            measured.history.prune_before(last);
             false
         });
         Ok(())

@@ -107,22 +107,22 @@ pub fn delete_all(home: &Home) {
 
 #[derive(Clone)]
 pub struct SendProgress {
-    moved: ActivityTracker,
+    activity: ActivityTracker,
     is_whole: Arc<AtomicBool>,
 }
 
 impl SendProgress {
     pub fn new() -> Self {
         Self {
-            moved: ActivityTracker::new(),
+            activity: ActivityTracker::new(),
             is_whole: Arc::default(),
         }
     }
 
     pub async fn stalls(&self) {
-        self.moved.wait_idle(STALLS_AFTER).await;
+        self.activity.wait_idle(STALLS_AFTER).await;
         if self.is_whole.load(Ordering::Relaxed) {
-            self.moved.wait_idle(KEPT_WITHIN).await;
+            self.activity.wait_idle(KEPT_WITHIN).await;
         }
     }
 }
@@ -143,7 +143,7 @@ impl Stream for Chunks {
         ready!(Pin::new(&mut its.file).poll_read(context, &mut piece))?;
         let is_whole = piece.filled().is_empty();
         its.progress.is_whole.store(is_whole, Ordering::Relaxed);
-        its.progress.moved.record();
+        its.progress.activity.record();
         let piece = Bytes::copy_from_slice(piece.filled());
         Poll::Ready((!is_whole).then_some(Ok(piece)))
     }
@@ -202,7 +202,7 @@ mod tests {
         let goes_on = async {
             for _ in 0..10 {
                 tokio::time::sleep(STALLS_AFTER / 2).await;
-                progress.moved.record();
+                progress.activity.record();
             }
         };
         tokio::join!(goes_on, progress.stalls());

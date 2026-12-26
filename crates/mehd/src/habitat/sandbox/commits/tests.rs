@@ -287,8 +287,8 @@ fn an_import_that_was_cut_short_goes_on() {
     let room = project.room("Cut short", "main");
     commit(&room.tree.path, "work");
     let packed = project.packs(&room);
-    let scratch = TempDir::new().unwrap();
-    let private = private_beside(&project.store, &scratch).unwrap();
+    let temp_dir = TempDir::new().unwrap();
+    let private = private_beside(&project.store, &temp_dir).unwrap();
     let git = without_settings();
     unpack(
         CHECKED_WITHIN,

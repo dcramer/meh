@@ -1058,7 +1058,7 @@ fn add(
     let under_way = summary.pace.turn.clone();
     let is_counted = !summary.as_stored().goes_on;
     summary.apply(&event)?;
-    let files = lift_from(&mut event);
+    let files = extract_event_blobs(&mut event);
     put(db, output, thread, &event, &files)?;
     search::note(db, thread, &event)?;
     turns::note(db, thread, &event)?;
@@ -1072,7 +1072,7 @@ fn add(
 
 fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
     let big = "SELECT thread, seq FROM events WHERE length(body) > ?1";
-    lift_each(tx, big)?;
+    extract_blobs_from_rows(tx, big)?;
     tx.execute("DELETE FROM settings WHERE key = 'lifted'", [])?;
     Ok(())
 }
@@ -1080,11 +1080,11 @@ fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
 fn keep_what_apps_were_given_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
     let big = "SELECT thread, seq FROM events
                WHERE length(body) > ?1 AND body ->> '$.kind' = 'shown'";
-    lift_each(tx, big)?;
+    extract_blobs_from_rows(tx, big)?;
     turns::rebuild_outlines(tx)
 }
 
-fn lift_each(tx: &Transaction, which: &str) -> std::result::Result<(), Failure> {
+fn extract_blobs_from_rows(tx: &Transaction, which: &str) -> std::result::Result<(), Failure> {
     let big = {
         let mut query = tx.prepare(which)?;
         let rows = query.query_map([INLINE_LIMIT as i64], |row| {
@@ -1101,7 +1101,7 @@ fn lift_each(tx: &Transaction, which: &str) -> std::result::Result<(), Failure> 
         let (Ok(mut event), Ok(id)) = (serde_json::from_str::<Event>(&body), thread.parse()) else {
             continue;
         };
-        let files = lift_from(&mut event);
+        let files = extract_event_blobs(&mut event);
         keep_here(tx, id, &files)?;
         tx.execute(
             "UPDATE events SET body = ?3 WHERE thread = ?1 AND seq = ?2",
@@ -1129,7 +1129,7 @@ fn has_files_apart(kind: &EventKind) -> bool {
     files.any(|(_, data)| exceeds_inline_limit(data))
 }
 
-fn lift_from(event: &mut Event) -> Vec<ExtractedBlob> {
+fn extract_event_blobs(event: &mut Event) -> Vec<ExtractedBlob> {
     extract(event.kind.content_mut(), event.at_ms)
 }
 
@@ -1551,7 +1551,7 @@ pub mod tests {
         }
     }
 
-    fn lifted(event: &Event) -> BlobId {
+    fn extracted_blob_id(event: &Event) -> BlobId {
         match &content(event)[0] {
             Block::Image {
                 data: Data::Blob { id, .. },
@@ -1567,7 +1567,7 @@ pub mod tests {
         let (thread, _) = with_thread(&mut store);
         let big = [7; 20_000];
         let (event, _) = store.append(thread, 2, seen(&big)).unwrap();
-        let blob = store.blob(lifted(&event), thread).unwrap();
+        let blob = store.blob(extracted_blob_id(&event), thread).unwrap();
         assert_eq!(blob, Some(("image/png".into(), big.to_vec())));
         assert_eq!(
             store.reads().after(thread, 1, 10).unwrap(),
@@ -1707,7 +1707,12 @@ pub mod tests {
 
         let store = Store::open(&path).unwrap();
         let event = store.reads().after(thread, 1, 10).unwrap().remove(0);
-        assert!(store.blob(lifted(&event), thread).unwrap().is_some());
+        assert!(
+            store
+                .blob(extracted_blob_id(&event), thread)
+                .unwrap()
+                .is_some()
+        );
         drop(store);
         let store = Store::open(&path).unwrap();
         assert_eq!(store.reads().after(thread, 1, 10).unwrap(), [event]);
@@ -1730,7 +1735,7 @@ pub mod tests {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
         let (event, _) = store.append(thread, 2, seen(&[0; 20_000])).unwrap();
-        let blob = lifted(&event);
+        let blob = extracted_blob_id(&event);
         assert_eq!(
             store.blob(blob, ThreadId::made_at(9)).unwrap(),
             None,

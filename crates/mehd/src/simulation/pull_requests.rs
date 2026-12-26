@@ -77,9 +77,9 @@ fn checked(state: CheckState, pr: PrDetail) -> PrDetail {
 }
 
 struct Watched {
-    world: Simulation,
+    simulation: Simulation,
     thread: ThreadId,
-    first_stop: usize,
+    first_checkpoint: usize,
 }
 
 impl Watched {
@@ -88,45 +88,53 @@ impl Watched {
     }
 
     async fn with_auto_fix(is_on: bool) -> Self {
-        let mut world = Simulation::not_started(1);
-        world.fixes_itself = is_on;
-        world.github = FakeGitHub::has(sample_open_pr());
-        world.start(&world.folder.clone(), true);
-        let thread = world.thread(LOCAL_DEVICE, "One", None).await;
-        world.ends(LOCAL_DEVICE, thread, "One").await;
+        let mut simulation = Simulation::not_started(1);
+        simulation.fixes_itself = is_on;
+        simulation.github = FakeGitHub::has(sample_open_pr());
+        simulation.start(&simulation.folder.clone(), true);
+        let thread = simulation.thread(LOCAL_DEVICE, "One", None).await;
+        simulation.ends(LOCAL_DEVICE, thread, "One").await;
         let its = Self {
-            world,
+            simulation,
             thread,
-            first_stop: 0,
+            first_checkpoint: 0,
         };
         its.hears(&sample_open_pr()).await;
-        let first_stop = its.world.stops.lock().unwrap().len() - 1;
-        Self { first_stop, ..its }
+        let first_checkpoint = its.simulation.checkpoints.lock().unwrap().len() - 1;
+        Self {
+            first_checkpoint,
+            ..its
+        }
     }
 
     async fn hears(&self, pr: &PrDetail) {
-        let outpost = &self.world.devices[LOCAL_DEVICE];
-        self.world.github.change(pr);
-        let now = self.world.github.look().unwrap();
+        let outpost = &self.simulation.devices[LOCAL_DEVICE];
+        self.simulation.github.change(pr);
+        let now = self.simulation.github.look().unwrap();
         outpost.take_pr(self.thread, &now).await.unwrap();
     }
 
     async fn asks_to_wait_for(&self, what: &str) {
         let tools = Tools::new();
-        tools.connect(self.world.devices[LOCAL_DEVICE].clone());
+        tools.connect(self.simulation.devices[LOCAL_DEVICE].clone());
         let answer = tools.run(self.thread, "wait", json!({"on": [what]}));
         let answer = [Block::text(answer.await.unwrap())];
-        self.world.crowd.hears(self.thread, "a-tool", &answer);
+        self.simulation
+            .runtime
+            .hears(self.thread, "a-tool", &answer);
     }
 
     async fn until_told(&self, news: &str) {
-        let is_told = || self.heard().iter().any(|text| text.contains(news));
-        self.world.until("it should be told", is_told).await;
+        let is_told = || self.delivered().iter().any(|text| text.contains(news));
+        self.simulation.until("it should be told", is_told).await;
     }
 
     fn begins_here(self) -> Self {
-        let first_stop = self.world.stops.lock().unwrap().len() - 1;
-        Self { first_stop, ..self }
+        let first_checkpoint = self.simulation.checkpoints.lock().unwrap().len() - 1;
+        Self {
+            first_checkpoint,
+            ..self
+        }
     }
 
     async fn waits(&self, what: Awaited, text: &str, ms: u64) {
@@ -136,50 +144,50 @@ impl Watched {
             text: text.into(),
             until_ms: now_ms() + ms,
         };
-        let worker = self.world.devices[LOCAL_DEVICE].worker();
+        let worker = self.simulation.devices[LOCAL_DEVICE].worker();
         worker.wait(self.thread, wait).await.unwrap();
     }
 
-    fn heard(&self) -> Vec<String> {
-        self.world.crowd.heard_by(self.thread)
+    fn delivered(&self) -> Vec<String> {
+        self.simulation.runtime.delivered_to(self.thread)
     }
 
     async fn hears_the_rest(&self) {
-        let outpost = &self.world.devices[LOCAL_DEVICE];
+        let outpost = &self.simulation.devices[LOCAL_DEVICE];
         let is_known = || {
             let known = outpost.known_prs(self.thread);
-            let now = self.world.github.now();
+            let now = self.simulation.github.now();
             now.iter().all(|pr| known.contains(pr))
         };
-        self.world
+        self.simulation
             .until("GitHub's news should come", is_known)
             .await;
         let has_settled = || has_settled(outpost, self.thread);
-        self.world.until("it should settle", has_settled).await;
-        self.world.settles().await;
-        self.world
+        self.simulation.until("it should settle", has_settled).await;
+        self.simulation.settles().await;
+        self.simulation
             .tell(LOCAL_DEVICE, self.thread, "anything else?")
             .await;
-        self.world.settles().await;
+        self.simulation.settles().await;
     }
 
     fn was_told_once(&self, news: &[&str]) {
-        let heard = self.heard();
+        let delivered = self.delivered();
         for news in news {
-            let mentions = heard.iter().filter(|text| text.contains(news));
+            let mentions = delivered.iter().filter(|text| text.contains(news));
             let (again, first): (Vec<_>, Vec<_>) = mentions
                 .partition(|text| text.contains(MAY_REPEAT) || text.contains(MAY_HAVE_HAD_IT));
             let times: usize = first.iter().map(|text| text.matches(news).count()).sum();
             assert!(
                 times <= 1 && times + again.len() >= 1,
-                "{}: \"{news}\" was told {times} times\n{heard:#?}",
-                self.world.dir.display()
+                "{}: \"{news}\" was told {times} times\n{delivered:#?}",
+                self.simulation.dir.display()
             );
         }
     }
 
     fn pushes(&self) -> String {
-        let worker = self.world.devices[LOCAL_DEVICE].worker();
+        let worker = self.simulation.devices[LOCAL_DEVICE].worker();
         let tree = worker.local(self.thread).unwrap().worktree;
         let git = |args: &[&str]| {
             let ran = git::command()
@@ -200,23 +208,23 @@ impl Watched {
     }
 
     fn times_logged(&self, wanted: impl Fn(&EventKind) -> bool) -> usize {
-        let worker = self.world.devices[LOCAL_DEVICE].worker();
+        let worker = self.simulation.devices[LOCAL_DEVICE].worker();
         let log = worker.after(self.thread, 0, 1000).unwrap();
         log.iter().filter(|event| wanted(&event.kind)).count()
     }
 
-    async fn at_every_stop(mut self, check: impl AsyncFn(&Self)) {
-        self.world.crowd.is_led(false);
+    async fn at_every_checkpoint(mut self, check: impl AsyncFn(&Self)) {
+        self.simulation.runtime.is_led(false);
         check(&self).await;
-        self.world.running.shutdown().await;
-        self.world.devices.clear();
-        let stops = std::mem::take(&mut *self.world.stops.lock().unwrap());
-        assert!(stops.len() > self.first_stop + 2);
-        for stop in &stops[self.first_stop..] {
+        self.simulation.running.shutdown().await;
+        self.simulation.devices.clear();
+        let checkpoints = std::mem::take(&mut *self.simulation.checkpoints.lock().unwrap());
+        assert!(checkpoints.len() > self.first_checkpoint + 2);
+        for checkpoint in &checkpoints[self.first_checkpoint..] {
             let its = Self {
-                world: self.world.after(stop),
+                simulation: self.simulation.after(checkpoint),
                 thread: self.thread,
-                first_stop: 0,
+                first_checkpoint: 0,
             };
             check(&its).await;
         }
@@ -228,14 +236,14 @@ async fn news_of_a_pull_request_is_told_once_wherever_mehd_stops() {
     let its = Watched::new().await;
     its.hears(&approved(sample_open_pr())).await;
     its.hears(&failed(approved(sample_open_pr()))).await;
-    its.world.until_heard(its.thread, 2).await;
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.simulation.until_delivered(its.thread, 2).await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
     let last = PrDetail {
         state: PrState::Merged,
         ..failed(approved(sample_open_pr()))
     };
     its.hears(&last).await;
-    its.at_every_stop(async |its| {
+    its.at_every_checkpoint(async |its| {
         its.hears(&last).await;
         its.hears_the_rest().await;
         its.was_told_once(&[APPROVED, MERGED]);
@@ -245,7 +253,7 @@ async fn news_of_a_pull_request_is_told_once_wherever_mehd_stops() {
             )
         };
         assert_eq!([APPROVED, MERGED].map(times), [1, 1]);
-        if its.heard().iter().any(|text| text.contains(FAILED)) {
+        if its.delivered().iter().any(|text| text.contains(FAILED)) {
             its.was_told_once(&[FAILED]);
             assert_eq!(times(FAILED), 1);
         }
@@ -257,9 +265,9 @@ async fn news_of_a_pull_request_is_told_once_wherever_mehd_stops() {
 async fn while_auto_fix_is_on_a_failure_starts_one_turn_wherever_mehd_stops() {
     let its = Watched::new().await.begins_here();
     its.hears(&failed(sample_open_pr())).await;
-    its.world.until_heard(its.thread, 2).await;
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
-    its.at_every_stop(async |its| {
+    its.simulation.until_delivered(its.thread, 2).await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.at_every_checkpoint(async |its| {
         its.hears(&failed(sample_open_pr())).await;
         its.hears_the_rest().await;
         its.was_told_once(&[FAILED]);
@@ -270,14 +278,14 @@ async fn while_auto_fix_is_on_a_failure_starts_one_turn_wherever_mehd_stops() {
 #[tokio::test]
 async fn while_auto_fix_is_off_a_failure_goes_with_your_next_message_wherever_mehd_stops() {
     let its = Watched::with_auto_fix(false).await.begins_here();
-    let turns = its.heard().len();
+    let turns = its.delivered().len();
     its.hears(&failed(sample_open_pr())).await;
     let says_so = |kind: &EventKind| matches!(kind, EventKind::Unread { because: Some(why), .. } if why == FAILED);
     let is_told = || its.times_logged(says_so) == 1;
-    its.world.until("you should hear", is_told).await;
-    its.world.settles().await;
-    assert_eq!(its.heard().len(), turns, "nothing started");
-    its.at_every_stop(async |its| {
+    its.simulation.until("you should hear", is_told).await;
+    its.simulation.settles().await;
+    assert_eq!(its.delivered().len(), turns, "nothing started");
+    its.at_every_checkpoint(async |its| {
         its.hears(&failed(sample_open_pr())).await;
         its.hears_the_rest().await;
         its.was_told_once(&[FAILED]);
@@ -292,36 +300,38 @@ async fn while_auto_fix_is_off_a_failure_goes_with_your_next_message_wherever_me
 #[tokio::test]
 async fn a_fix_that_waits_for_its_turn_never_begins_once_you_turn_auto_fix_off() {
     let its = Watched::new().await;
-    let outpost = &its.world.devices[LOCAL_DEVICE];
+    let outpost = &its.simulation.devices[LOCAL_DEVICE];
     let worker = outpost.worker();
     let waits = || worker.look_up(|reads| reads.about_to_fix()).unwrap();
     assert!(worker.hold_turns());
-    let turns = its.heard().len();
+    let turns = its.delivered().len();
     its.hears(&failed(sample_open_pr())).await;
     let is_queued = || waits() == [its.thread];
-    its.world.until("a fix should wait", is_queued).await;
+    its.simulation.until("a fix should wait", is_queued).await;
     outpost.set_state(State {
         options_on: BTreeMap::new(),
         ..outpost.state()
     });
-    its.world.until("none should", || waits().is_empty()).await;
+    its.simulation
+        .until("none should", || waits().is_empty())
+        .await;
     worker.let_turns();
-    its.world.crowd.is_led(false);
-    its.world.settles().await;
-    assert_eq!(its.heard().len(), turns);
-    its.world
+    its.simulation.runtime.is_led(false);
+    its.simulation.settles().await;
+    assert_eq!(its.delivered().len(), turns);
+    its.simulation
         .tell(LOCAL_DEVICE, its.thread, "anything else?")
         .await;
-    its.world.settles().await;
-    assert!(its.heard().last().unwrap().contains(FAILED));
+    its.simulation.settles().await;
+    assert!(its.delivered().last().unwrap().contains(FAILED));
 }
 
 #[tokio::test]
 async fn a_failure_from_before_a_thread_was_archived_starts_nothing_once_its_back() {
     let mut its = Watched::new().await;
-    its.world.running.abort_all();
+    its.simulation.running.abort_all();
     its.hears(&failed(sample_open_pr())).await;
-    let outpost = &its.world.devices[LOCAL_DEVICE];
+    let outpost = &its.simulation.devices[LOCAL_DEVICE];
     assert!(!has_settled(outpost, its.thread));
     outpost.archive(its.thread, Archived::ByHand).await.unwrap();
     assert!(has_settled(outpost, its.thread));
@@ -337,9 +347,9 @@ async fn a_wait_for_a_review_tells_it_once_wherever_mehd_stops() {
         ..approved(sample_open_pr())
     };
     its.hears(&last).await;
-    its.world.until_heard(its.thread, 2).await;
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
-    its.at_every_stop(async |its| {
+    its.simulation.until_delivered(its.thread, 2).await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.at_every_checkpoint(async |its| {
         its.hears(&last).await;
         its.hears_the_rest().await;
         its.was_told_once(&[APPROVED, CONFLICTS]);
@@ -354,9 +364,9 @@ async fn a_wait_for_checks_tells_them_once_wherever_mehd_stops() {
         .await;
     let last = failed(approved(sample_open_pr()));
     its.hears(&last).await;
-    its.world.until_heard(its.thread, 2).await;
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
-    its.at_every_stop(async |its| {
+    its.simulation.until_delivered(its.thread, 2).await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.at_every_checkpoint(async |its| {
         its.hears(&last).await;
         its.hears_the_rest().await;
         its.was_told_once(&[APPROVED, FAILED]);
@@ -371,14 +381,14 @@ async fn news_ends_its_wait_at_once_so_cancelling_it_loses_nothing() {
         (Awaited::Review { pr: None }, "a review of #482"),
     ] {
         let mut its = Watched::new().await;
-        its.world.running.abort_all();
+        its.simulation.running.abort_all();
         its.waits(what, text, 600_000).await;
-        let worker = its.world.devices[LOCAL_DEVICE].worker();
+        let worker = its.simulation.devices[LOCAL_DEVICE].worker();
         let wait = worker.summary(its.thread).unwrap().waits[0].id;
         its.hears(&passed(approved(sample_open_pr()))).await;
         worker.cancel_wait(its.thread, wait).await.unwrap();
-        its.world.until_heard(its.thread, 2).await;
-        its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
+        its.simulation.until_delivered(its.thread, 2).await;
+        its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
         its.was_told_once(&[APPROVED, PASSED]);
     }
 }
@@ -395,7 +405,7 @@ async fn news_goes_on_after_the_repository_is_renamed() {
         .await;
     let renamed = named("https://github.com/acme/backend/pull/482");
     its.hears(&failed(approved(renamed))).await;
-    its.world.until_heard(its.thread, 2).await;
+    its.simulation.until_delivered(its.thread, 2).await;
     its.was_told_once(&[APPROVED, FAILED]);
 }
 
@@ -403,9 +413,9 @@ async fn news_goes_on_after_the_repository_is_renamed() {
 async fn a_wait_for_some_time_ends_once_wherever_mehd_stops() {
     let its = Watched::new().await;
     its.waits(Awaited::Time, "a minute", 5).await;
-    its.world.until_heard(its.thread, 2).await;
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
-    its.at_every_stop(async |its| {
+    its.simulation.until_delivered(its.thread, 2).await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.at_every_checkpoint(async |its| {
         if its.times_logged(|kind| matches!(kind, EventKind::Waiting(_))) == 0 {
             return;
         }
@@ -418,31 +428,36 @@ async fn a_wait_for_some_time_ends_once_wherever_mehd_stops() {
 #[tokio::test]
 async fn failed_checks_never_start_a_stopped_thread_wherever_mehd_stops() {
     let its = Watched::new().await;
-    its.world.tell(LOCAL_DEVICE, its.thread, "go on").await;
+    its.simulation.tell(LOCAL_DEVICE, its.thread, "go on").await;
     its.waits(Awaited::Review { pr: None }, "a review of #482", 600_000)
         .await;
-    let worker = its.world.devices[LOCAL_DEVICE].worker();
+    let worker = its.simulation.devices[LOCAL_DEVICE].worker();
     worker.stop_turn(its.thread).await.unwrap();
-    its.world.until_idle(LOCAL_DEVICE, its.thread).await;
-    let from = its.world.stops.lock().unwrap().len() - 1;
+    its.simulation.until_idle(LOCAL_DEVICE, its.thread).await;
+    let from = its.simulation.checkpoints.lock().unwrap().len() - 1;
     let its = Watched {
-        first_stop: from,
+        first_checkpoint: from,
         ..its
     };
     let last = failed(approved(sample_open_pr()));
     its.hears(&last).await;
-    its.at_every_stop(async |its| {
+    its.at_every_checkpoint(async |its| {
         its.hears(&last).await;
         let waits = || {
-            let worker = its.world.devices[LOCAL_DEVICE].worker();
+            let worker = its.simulation.devices[LOCAL_DEVICE].worker();
             !worker.summary(its.thread).unwrap().waits.is_empty()
         };
-        its.world.until("the wait should end", || !waits()).await;
-        let heard = its.heard();
-        let place = its.world.dir.display();
+        its.simulation
+            .until("the wait should end", || !waits())
+            .await;
+        let delivered = its.delivered();
+        let place = its.simulation.dir.display();
         let said = its.times_logged(|kind| matches!(kind, EventKind::UserMessage { .. }));
-        let starts = heard.iter().filter(|text| !text.contains(CUT_OFF)).count();
-        assert!(starts <= said, "it waits for you, {place}: {heard:#?}");
+        let starts = delivered
+            .iter()
+            .filter(|text| !text.contains(CUT_OFF))
+            .count();
+        assert!(starts <= said, "it waits for you, {place}: {delivered:#?}");
         its.hears_the_rest().await;
         its.was_told_once(&[APPROVED, FAILED]);
     })
@@ -457,19 +472,21 @@ fn says_they_still_fail(kind: &EventKind) -> bool {
 async fn you_hear_once_that_checks_still_fail_wherever_mehd_stops() {
     let its = Watched::new().await;
     its.hears(&failed(sample_open_pr())).await;
-    its.world.until_heard(its.thread, 2).await;
+    its.simulation.until_delivered(its.thread, 2).await;
     let its = its.begins_here();
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
     let is_told = || its.times_logged(says_they_still_fail) == 1;
-    its.world.until("you should hear", is_told).await;
-    its.world.crowd.say(its.thread, EventKind::note("Later."));
-    its.world
-        .crowd
+    its.simulation.until("you should hear", is_told).await;
+    its.simulation
+        .runtime
+        .say(its.thread, EventKind::note("Later."));
+    its.simulation
+        .runtime
         .say(its.thread, turn_ends(TurnEnd::Finished));
-    its.at_every_stop(async |its| {
+    its.at_every_checkpoint(async |its| {
         let is_told = || its.times_logged(says_they_still_fail) > 0;
-        its.world.until("you should hear", is_told).await;
-        its.world.settles().await;
+        its.simulation.until("you should hear", is_told).await;
+        its.simulation.settles().await;
         assert_eq!(its.times_logged(says_they_still_fail), 1);
     })
     .await;
@@ -478,7 +495,7 @@ async fn you_hear_once_that_checks_still_fail_wherever_mehd_stops() {
 #[tokio::test]
 async fn you_hear_that_checks_still_fail_once_for_each_commit() {
     let its = Watched::new().await;
-    its.world.crowd.is_led(false);
+    its.simulation.runtime.is_led(false);
     let at = |commit: &str| PrDetail {
         head: commit.repeat(40),
         ..sample_open_pr()
@@ -486,10 +503,10 @@ async fn you_hear_that_checks_still_fail_once_for_each_commit() {
     for (turns, commit, times) in [(2, "a", 1), (2, "a", 1), (3, "b", 2)] {
         its.hears(&at(commit)).await;
         its.hears(&failed(at(commit))).await;
-        its.world.until_heard(its.thread, turns).await;
-        its.world.settles().await;
+        its.simulation.until_delivered(its.thread, turns).await;
+        its.simulation.settles().await;
         let is_told = || its.times_logged(says_they_still_fail) >= times;
-        its.world.until("you should hear", is_told).await;
+        its.simulation.until("you should hear", is_told).await;
     }
     assert_eq!(its.times_logged(says_they_still_fail), 2);
 }
@@ -499,23 +516,23 @@ async fn a_failure_is_told_once_however_a_wait_for_checks_finds_it() {
     let now = failed(sample_open_pr());
     for (is_heard_before, already_waits) in [(false, false), (true, false), (false, true)] {
         let its = Watched::new().await;
-        its.world.tell(LOCAL_DEVICE, its.thread, "go on").await;
+        its.simulation.tell(LOCAL_DEVICE, its.thread, "go on").await;
         if already_waits {
             its.asks_to_wait_for("checks").await;
         }
         let its = its.begins_here();
-        its.world.github.change(&now);
+        its.simulation.github.change(&now);
         if is_heard_before {
             its.hears(&now).await;
         }
         its.asks_to_wait_for("checks").await;
-        its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
+        its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
         its.until_told(FAILED).await;
-        its.world.crowd.is_led(false);
-        its.world
-            .crowd
+        its.simulation.runtime.is_led(false);
+        its.simulation
+            .runtime
             .say(its.thread, turn_ends(TurnEnd::Finished));
-        its.at_every_stop(async |its| {
+        its.at_every_checkpoint(async |its| {
             its.hears_the_rest().await;
             its.was_told_once(&[FAILED]);
         })
@@ -526,24 +543,26 @@ async fn a_failure_is_told_once_however_a_wait_for_checks_finds_it() {
 #[tokio::test]
 async fn a_failure_that_ended_a_wait_isnt_told_again_by_the_next_one() {
     let its = Watched::new().await;
-    its.world.tell(LOCAL_DEVICE, its.thread, "go on").await;
+    its.simulation.tell(LOCAL_DEVICE, its.thread, "go on").await;
     its.asks_to_wait_for("checks").await;
     its.hears(&failed(sample_open_pr())).await;
     let ends = || its.times_logged(|kind| matches!(kind, EventKind::WaitOver { .. }));
-    its.world.until("the wait should end", || ends() == 1).await;
+    its.simulation
+        .until("the wait should end", || ends() == 1)
+        .await;
     its.asks_to_wait_for("checks").await;
     let is_over = || ends() == 2;
-    its.world
+    its.simulation
         .until("the next one should end too", is_over)
         .await;
     let its = its.begins_here();
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
     its.until_told(FAILED).await;
-    its.world.crowd.is_led(false);
-    its.world
-        .crowd
+    its.simulation.runtime.is_led(false);
+    its.simulation
+        .runtime
         .say(its.thread, turn_ends(TurnEnd::Finished));
-    its.at_every_stop(async |its| {
+    its.at_every_checkpoint(async |its| {
         its.hears_the_rest().await;
         its.was_told_once(&[FAILED]);
     })
@@ -556,7 +575,7 @@ async fn checks_from_before_a_push_never_end_a_wait_for_those_after_it() {
         [(false, true), (false, false), (true, true), (true, false)]
     {
         let its = Watched::new().await;
-        its.world.tell(LOCAL_DEVICE, its.thread, "go on").await;
+        its.simulation.tell(LOCAL_DEVICE, its.thread, "go on").await;
         let at = |head: &str| PrDetail {
             head: head.to_owned(),
             ..sample_open_pr()
@@ -568,22 +587,22 @@ async fn checks_from_before_a_push_never_end_a_wait_for_those_after_it() {
         let before = failed(before);
         let after = at(&its.pushes());
         if finds_it_when_it_looks {
-            its.world.github.change(&before);
+            its.simulation.github.change(&before);
         }
-        let looks = its.world.github.looks();
+        let looks = its.simulation.github.looks();
         its.asks_to_wait_for("checks").await;
-        its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
-        let has_looked = || its.world.github.looks() > looks;
-        its.world.until("meh should look", has_looked).await;
+        its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
+        let has_looked = || its.simulation.github.looks() > looks;
+        its.simulation.until("meh should look", has_looked).await;
         its.hears(&before).await;
-        let worker = its.world.devices[LOCAL_DEVICE].worker();
+        let worker = its.simulation.devices[LOCAL_DEVICE].worker();
         assert_eq!(worker.summary(its.thread).unwrap().waits.len(), 1);
         its.hears(&passed(after)).await;
         its.until_told(PASSED).await;
-        let heard = its.heard();
+        let delivered = its.delivered();
         assert!(
-            !heard.iter().any(|text| text.contains(FAILED)),
-            "{heard:#?}"
+            !delivered.iter().any(|text| text.contains(FAILED)),
+            "{delivered:#?}"
         );
     }
 }
@@ -591,15 +610,15 @@ async fn checks_from_before_a_push_never_end_a_wait_for_those_after_it() {
 #[tokio::test]
 async fn a_review_that_nobody_told_the_agent_ends_a_wait_for_one() {
     let its = Watched::new().await;
-    its.world.tell(LOCAL_DEVICE, its.thread, "go on").await;
+    its.simulation.tell(LOCAL_DEVICE, its.thread, "go on").await;
     let its = its.begins_here();
     its.hears(&approved(sample_open_pr())).await;
     its.asks_to_wait_for("review").await;
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
     its.until_told(APPROVED).await;
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
-    its.at_every_stop(async |its| {
-        its.world.settles().await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.at_every_checkpoint(async |its| {
+        its.simulation.settles().await;
         let waits = its.times_logged(|kind| matches!(kind, EventKind::Waiting(_)));
         if waits > 0 {
             its.until_told(APPROVED).await;
@@ -613,11 +632,11 @@ async fn a_review_that_nobody_told_the_agent_ends_a_wait_for_one() {
 #[tokio::test]
 async fn a_merge_that_ends_two_waits_is_told_once() {
     let its = Watched::new().await;
-    its.world.tell(LOCAL_DEVICE, its.thread, "go on").await;
+    its.simulation.tell(LOCAL_DEVICE, its.thread, "go on").await;
     for what in ["checks", "review"] {
         its.asks_to_wait_for(what).await;
     }
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
     let its = its.begins_here();
     let merged = PrDetail {
         state: PrState::Merged,
@@ -625,11 +644,11 @@ async fn a_merge_that_ends_two_waits_is_told_once() {
     };
     its.hears(&merged).await;
     its.until_told(MERGED).await;
-    its.world.ends(LOCAL_DEVICE, its.thread, "One").await;
-    its.at_every_stop(async |its| {
+    its.simulation.ends(LOCAL_DEVICE, its.thread, "One").await;
+    its.at_every_checkpoint(async |its| {
         its.hears_the_rest().await;
         its.was_told_once(&[MERGED]);
-        let worker = its.world.devices[LOCAL_DEVICE].worker();
+        let worker = its.simulation.devices[LOCAL_DEVICE].worker();
         assert_eq!(worker.summary(its.thread).unwrap().waits, []);
     })
     .await;
@@ -638,11 +657,11 @@ async fn a_merge_that_ends_two_waits_is_told_once() {
 #[tokio::test]
 async fn any_link_to_its_own_pull_request_waits_for_its_checks() {
     let its = Watched::new().await;
-    its.world.tell(LOCAL_DEVICE, its.thread, "go on").await;
+    its.simulation.tell(LOCAL_DEVICE, its.thread, "go on").await;
     for rest in ["", "/files", "/checks?check_run_id=1", "#issuecomment-1"] {
         let link = format!("https://github.com/acme/api/pull/482{rest}");
         its.asks_to_wait_for(&link).await;
-        let worker = its.world.devices[LOCAL_DEVICE].worker();
+        let worker = its.simulation.devices[LOCAL_DEVICE].worker();
         let waits = worker.summary(its.thread).unwrap().waits;
         let whats: Vec<_> = waits.into_iter().map(|wait| wait.what).collect();
         assert_eq!(
@@ -664,12 +683,12 @@ async fn a_pull_request_that_is_over_is_not_waited_for() {
     for what in ["checks", "review"] {
         let its = Watched::new().await;
         its.hears(&merged).await;
-        its.world.tell(LOCAL_DEVICE, its.thread, "go on").await;
+        its.simulation.tell(LOCAL_DEVICE, its.thread, "go on").await;
         its.asks_to_wait_for(what).await;
-        its.world.crowd.is_led(false);
-        its.world.crowd.finish(its.thread, "One");
-        its.world.settles().await;
-        let worker = its.world.devices[LOCAL_DEVICE].worker();
+        its.simulation.runtime.is_led(false);
+        its.simulation.runtime.finish(its.thread, "One");
+        its.simulation.settles().await;
+        let worker = its.simulation.devices[LOCAL_DEVICE].worker();
         assert_eq!(worker.summary(its.thread).unwrap().waits, [], "{what}");
     }
 }
@@ -685,9 +704,9 @@ async fn the_gateways_message_arrives_after_the_repository_is_renamed() {
     its.hears(&named("https://github.com/acme/api/pull/482"))
         .await;
     let renamed = named("https://github.com/acme/backend/pull/482");
-    its.world.github.change(&failed(renamed));
-    let outpost = &its.world.devices[LOCAL_DEVICE];
-    let news = its.world.github.told(482, BTreeMap::new()).unwrap();
+    its.simulation.github.change(&failed(renamed));
+    let outpost = &its.simulation.devices[LOCAL_DEVICE];
+    let news = its.simulation.github.told(482, BTreeMap::new()).unwrap();
     outpost.take_prs(&[news]).await.unwrap();
     its.until_told(FAILED).await;
 }
@@ -696,10 +715,10 @@ async fn the_gateways_message_arrives_after_the_repository_is_renamed() {
 async fn you_dont_hear_that_checks_still_fail_on_a_thread_you_stopped() {
     let its = Watched::new().await;
     its.hears(&failed(sample_open_pr())).await;
-    its.world.until_heard(its.thread, 2).await;
-    let worker = its.world.devices[LOCAL_DEVICE].worker();
+    its.simulation.until_delivered(its.thread, 2).await;
+    let worker = its.simulation.devices[LOCAL_DEVICE].worker();
     worker.stop_turn(its.thread).await.unwrap();
-    its.world.settles().await;
+    its.simulation.settles().await;
     assert!(!worker.summary(its.thread).unwrap().now().is_running());
     assert_eq!(its.times_logged(says_they_still_fail), 0);
 }
@@ -722,7 +741,7 @@ async fn another_one_is_found_beside_an_open_one_and_the_same_isnt_news() {
     its.hears(&second()).await;
     its.hears(&second()).await;
     assert_eq!(changes(), 2);
-    let worker = its.world.devices[LOCAL_DEVICE].worker();
+    let worker = its.simulation.devices[LOCAL_DEVICE].worker();
     let numbers = || -> Vec<_> {
         let summary = worker.summary(its.thread).unwrap();
         summary.pull_requests().map(|pr| pr.number).collect()
@@ -741,22 +760,22 @@ async fn several_that_fail_at_once_are_one_message_wherever_mehd_stops() {
     const ITS_CHECKS: &str = "Checks failed on #483: test.";
     let its = Watched::new().await;
     its.hears(&second()).await;
-    its.world.crowd.is_led(false);
+    its.simulation.runtime.is_led(false);
     let its = its.begins_here();
-    let turns = its.heard().len();
+    let turns = its.delivered().len();
     for pr in [failed(sample_open_pr()), failed(second())] {
-        its.world.github.change(&pr);
+        its.simulation.github.change(&pr);
     }
-    let both = || [482, 483].map(|at| its.world.github.told(at, BTreeMap::new()).unwrap());
-    its.world.devices[LOCAL_DEVICE]
+    let both = || [482, 483].map(|at| its.simulation.github.told(at, BTreeMap::new()).unwrap());
+    its.simulation.devices[LOCAL_DEVICE]
         .take_prs(&both())
         .await
         .unwrap();
-    its.world.until_heard(its.thread, turns + 1).await;
-    let heard = its.heard();
-    let last = heard.last().unwrap();
+    its.simulation.until_delivered(its.thread, turns + 1).await;
+    let delivered = its.delivered();
+    let last = delivered.last().unwrap();
     assert!(last.contains(FAILED) && last.contains(ITS_CHECKS), "{last}");
-    its.at_every_stop(async |its| {
+    its.at_every_checkpoint(async |its| {
         its.hears_the_rest().await;
         its.was_told_once(&[FAILED, ITS_CHECKS]);
     })
@@ -767,10 +786,10 @@ async fn several_that_fail_at_once_are_one_message_wherever_mehd_stops() {
 async fn a_link_to_one_of_several_waits_for_that_one() {
     let its = Watched::new().await;
     its.hears(&second()).await;
-    its.world.tell(LOCAL_DEVICE, its.thread, "go on").await;
+    its.simulation.tell(LOCAL_DEVICE, its.thread, "go on").await;
     its.asks_to_wait_for("https://github.com/acme/api/pull/482")
         .await;
-    let worker = its.world.devices[LOCAL_DEVICE].worker();
+    let worker = its.simulation.devices[LOCAL_DEVICE].worker();
     let waits = || worker.summary(its.thread).unwrap().waits;
     let of_the_first = Awaited::Checks {
         pr: sample_open_pr().id(),

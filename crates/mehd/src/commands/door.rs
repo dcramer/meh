@@ -85,7 +85,7 @@ struct Door {
     key: String,
     leads: Leads,
     outside: Outside,
-    over_http: StreamRewriter,
+    https_rewriter: StreamRewriter,
     held: watch::Sender<Held>,
 }
 
@@ -124,12 +124,12 @@ pub async fn open(
     let listener = listener.map_err(|why| why.to_string())?;
     let port = listener.local_addr().map_err(|why| why.to_string())?.port();
     let key = format!("{:032x}", rand::random::<u128>());
-    let over_http = StreamRewriter::downgrade_https_hosts(leads.hosts.iter().cloned());
+    let https_rewriter = StreamRewriter::downgrade_https_hosts(leads.hosts.iter().cloned());
     let door = Arc::new(Door {
         key: key.clone(),
         leads,
         outside,
-        over_http,
+        https_rewriter,
         held: watch::Sender::new(Held::NotYet),
     });
     tokio::spawn(async move {
@@ -341,9 +341,9 @@ impl Door {
     fn leads_back_here(&self, headers: &mut HeaderMap) {
         for (name, value) in headers {
             if [LINK, LOCATION].contains(name)
-                && let Ok(over_http) = self.over_http.rewrite_all(value.as_bytes()).try_into()
+                && let Ok(rewritten) = self.https_rewriter.rewrite_all(value.as_bytes()).try_into()
             {
-                *value = over_http;
+                *value = rewritten;
             }
         }
     }
@@ -360,7 +360,7 @@ impl Door {
         parts.headers.remove(CONTENT_LENGTH);
         let body = rewrite_stream(
             body.into_data_stream(),
-            self.over_http.clone(),
+            self.https_rewriter.clone(),
             ActivityTracker::new(),
         );
         Response::from_parts(parts, body)

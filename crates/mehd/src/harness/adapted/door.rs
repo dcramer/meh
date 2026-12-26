@@ -175,25 +175,25 @@ impl Inside {
         let its_own = its_own.filter_map(|(name, is)| Some((name.parse().ok()?, is.clone())));
         let signs_in = (AUTHORIZATION, format!("Bearer {key}"));
         let sender = self.internet.sender();
-        let real = sender.and_then(|sender| {
+        let proxy = sender.and_then(|sender| {
             CredentialProxy::new(sender, &at, its_own.chain([signs_in]), [key.clone()])
         });
-        let Some(real) = real else {
+        let Some(proxy) = proxy else {
             return failed("meh can't reach models from here");
         };
         SHOWN_IN
             .iter()
             .for_each(|name| drop(parts.headers.remove(name)));
-        let moved = ActivityTracker::new();
-        let asks = ProxyRequest {
+        let activity = ActivityTracker::new();
+        let request = ProxyRequest {
             method: parts.method,
             headers: &parts.headers,
-            body: track_request_body(Body::new(body), &moved),
+            body: track_request_body(Body::new(body), &activity),
             upgrade_protocol: None,
         };
         let answer = tokio::select! {
-            answer = real.forward(asks) => answer,
-            () = moved.wait_idle(QUIET_FOR) => return failed(TOO_QUIET),
+            answer = proxy.forward(request) => answer,
+            () = activity.wait_idle(QUIET_FOR) => return failed(TOO_QUIET),
         };
         match answer {
             Err(why) => failed(&why),
@@ -204,12 +204,12 @@ impl Inside {
                 failed("the answer came in a form meh can't check")
             }
             Ok(answer) => {
-                let goes_quiet = moved.clone();
+                let idle_activity = activity.clone();
                 let ends = async move {
-                    goes_quiet.wait_idle(QUIET_FOR).await;
+                    idle_activity.wait_idle(QUIET_FOR).await;
                     TOO_QUIET.to_owned()
                 };
-                real.stream_response(answer, ends, moved)
+                proxy.stream_response(answer, ends, activity)
             }
         }
     }

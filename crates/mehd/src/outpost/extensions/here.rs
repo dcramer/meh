@@ -167,7 +167,7 @@ impl Here {
 fn after_a_run(before: &Works, says: Works) -> Works {
     match (before, says) {
         (Works::Ready { .. }, Works::Ready { but: None }) => before.clone(),
-        (_, says) => locked::with_a_way_in(says),
+        (_, says) => locked::with_group_access_fix(says),
     }
 }
 
@@ -362,7 +362,7 @@ impl Outpost {
         package: Package,
         (Checked { works, reads }, opens): (Checked, Option<PathBuf>),
     ) -> Result<(), String> {
-        let works = locked::with_a_way_in(works);
+        let works = locked::with_group_access_fix(works);
         let state = self.state();
         if !state.has_on(&wanted.id) || state.installation(&wanted.id) != wanted.installation {
             return Ok(());
@@ -385,7 +385,7 @@ impl Outpost {
             return;
         }
         let locked = works.locked().map(Path::to_owned);
-        let lets_in = match &locked {
+        let can_launch_with_group = match &locked {
             Some(path) => {
                 let environment = search_path::now().await.into_iter().collect();
                 group_access::launcher_for(path, &environment)
@@ -394,14 +394,14 @@ impl Outpost {
             }
             None => false,
         };
-        let opens = locked.filter(|_| lets_in);
+        let opens = locked.filter(|_| can_launch_with_group);
         let changed = self.change_records(|records| match (records.get_mut(id), opens) {
             (Some(record), Some(path)) => record.opens = Some(path),
             (Some(record), None) => record.works = after_a_run(&record.works, works),
             (None, _) => {}
         });
         log_error("couldn't keep if an extension works here", changed);
-        if lets_in {
+        if can_launch_with_group {
             return self.check_extension(id, true).await;
         }
         self.is_checked(id, Check::Over);

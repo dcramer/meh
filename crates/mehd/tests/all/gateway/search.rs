@@ -297,9 +297,10 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         let has_it = |index: &Index| index.workers[&device].projects.has.contains(&web);
         until(&mut two.news, &mut two.index, has_it).await;
     }
-    let post = |outpost: &Outpost| tokio::spawn(outpost.clone().deliver_subthread_notifications());
-    post(&two.remote.outpost);
-    let its_post = post(&two.own);
+    let deliver_notifications =
+        |outpost: &Outpost| tokio::spawn(outpost.clone().deliver_subthread_notifications());
+    deliver_notifications(&two.remote.outpost);
+    let own_delivery = deliver_notifications(&two.own);
     let parent = two.start(near, "Parent").await;
     let tools = Tools::new();
     tools.connect(two.own.clone());
@@ -365,7 +366,7 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
             use_tool("thread_send", sent).await.unwrap();
             let waits = use_tool("wait", json!({"on": [name]})).await.unwrap();
             assert!(waits.contains("Waiting for"), "{waits}");
-            its_post.abort();
+            own_delivery.abort();
             two.own.worker().let_turns();
             let is_at_rest = async || {
                 let its = two.own.worker().after(child, 0, 1000).unwrap();
@@ -376,7 +377,7 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
             settled(two.own.worker()).await;
             let waits = two.own.worker().summary(parent).unwrap().waits;
             assert_eq!(waits.len(), 1, "it goes on until the news is there");
-            post(&two.own);
+            deliver_notifications(&two.own);
             let has_all = |said: &Option<String>| {
                 let its = ["Your subthread \"Beside\" finished: ", place];
                 said.as_ref()

@@ -73,9 +73,9 @@ pub fn make_the_first_commit(repo: &Path, with_files: bool) -> Result<()> {
 }
 
 fn empty_repository() -> Result<TempDir> {
-    let scratch = TempDir::new()?;
-    git(&scratch, ["init", "--quiet"])?;
-    Ok(scratch)
+    let temp_dir = TempDir::new()?;
+    git(&temp_dir, ["init", "--quiet"])?;
+    Ok(temp_dir)
 }
 
 pub async fn loose_files(
@@ -92,13 +92,13 @@ pub async fn loose_files(
             return Ok(FoundInFolder::HasRepositories);
         }
     }
-    let scratch = move || (!is_a_repository).then(empty_repository).transpose();
-    let scratch = meh_telemetry::blocking(scratch).await;
-    let scratch = scratch.map_err(|error| unreadable(&error))?;
-    let scratch = scratch.map_err(|error| unreadable(&error))?;
+    let temp_dir = move || (!is_a_repository).then(empty_repository).transpose();
+    let temp_dir = meh_telemetry::blocking(temp_dir).await;
+    let temp_dir = temp_dir.map_err(|error| unreadable(&error))?;
+    let temp_dir = temp_dir.map_err(|error| unreadable(&error))?;
     let mut git = program::command();
     git.arg("-C").arg(folder);
-    if let Some(at) = &scratch {
+    if let Some(at) = &temp_dir {
         git.arg("--git-dir").arg(at.join(".git"));
         git.arg("--work-tree").arg(folder);
     }

@@ -281,16 +281,16 @@ impl Config {
             name: self.name.clone(),
             kind: DeviceKind::Computer,
         };
-        let machine = machine_id::read(home);
+        let machine_id = machine_id::read(home);
         let (paired, another_name) = match code {
             Some(code) => {
-                client::pair_machine(&address, code, false, introduction, machine).await?
+                client::pair_machine(&address, code, false, introduction, machine_id).await?
             }
             None => {
                 let code = Code::generate();
                 show(code.reveal());
                 let (heard, _) = watch::channel(None);
-                client::pair_once_let_in(&address, &code, introduction, machine, heard).await?
+                client::pair_once_let_in(&address, &code, introduction, machine_id, heard).await?
             }
         };
         let _kept = key.replace(&home.0.join("device.key"))?;

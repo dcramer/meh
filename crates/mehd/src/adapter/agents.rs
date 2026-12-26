@@ -74,11 +74,14 @@ impl Agents {
     pub fn new(
         programs: Programs,
         setup: Arc<dyn SessionSetup>,
-        door: Arc<AgentSocket>,
+        agent_socket: Arc<AgentSocket>,
         runtime: Arc<dyn Runtime>,
     ) -> Self {
         Self {
-            shop: OneShotShop { programs, door },
+            shop: OneShotShop {
+                programs,
+                agent_socket,
+            },
             probes: ProbesSet::new(setup.clone()),
             setup,
             runtime,
@@ -442,7 +445,7 @@ impl Catalog for Agents {
     }
 
     fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
-        self.shop.door.environment(thread, port)
+        self.shop.agent_socket.environment(thread, port)
     }
 
     fn sign_in_words(&self, thread: ThreadId, profile: ProfileId, device: &str) -> String {

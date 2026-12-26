@@ -27,8 +27,8 @@ fn say(error: impl ToString) -> String {
 
 impl Seatbelt {
     pub(super) async fn tries_to_get_out(&self) -> Result<(), String> {
-        let scratch = TempDir::new().map_err(say)?;
-        let folder = scratch.canonicalize().map_err(say)?;
+        let temp_dir = TempDir::new().map_err(say)?;
+        let folder = temp_dir.canonicalize().map_err(say)?;
         let room = Room::of(&folder, ThreadId::made_at(0));
         room.make().map_err(say)?;
         let (work, hidden) = (folder.join("work"), folder.join("hidden"));

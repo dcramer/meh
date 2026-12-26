@@ -468,7 +468,7 @@ pub async fn take_part(
         Look::Has(all) => return Ok(all),
         Look::Takes { place, .. } => place,
     };
-    let mut arriving = place.lock().await;
+    let mut incoming_build = place.lock().await;
     let (build, folder) = match look_for(&gateway, &part.sum)? {
         Look::Has(all) => return Ok(all),
         Look::Takes { build, folder, .. } => (*build, folder),
@@ -485,7 +485,7 @@ pub async fn take_part(
         return Err(say("that's more than fits in a part"));
     }
     let (at, whole) = block_in_place(|| {
-        let its = arriving.take().filter(|it| it.matches_build(&build));
+        let its = incoming_build.take().filter(|it| it.matches_build(&build));
         let mut its = match its {
             Some(its) => its,
             None => IncomingBuild::start(&folder, build.clone())?,
@@ -494,7 +494,7 @@ pub async fn take_part(
             its.is_next_chunk(part.at, bytes) && its.write_chunk(part.at, bytes).map_err(say)?;
         let at = its.offset();
         if !is_whole {
-            *arriving = Some(its);
+            *incoming_build = Some(its);
             return Ok((at, None));
         }
         Ok::<_, GatewayError>((at, Some(its.finish().map_err(say)?)))

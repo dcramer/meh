@@ -122,9 +122,9 @@ impl Device {
             openai: String::new(),
             installer: installer.clone(),
         };
-        let door = AgentSocket::new(&folder.join("run"), mehd);
+        let agent_socket = AgentSocket::new(&folder.join("run"), mehd);
         let runtime = runners.runtime();
-        let agents = Arc::new(Agents::new(programs, host, door, runtime.clone()));
+        let agents = Arc::new(Agents::new(programs, host, agent_socket, runtime.clone()));
         let store = Store::open(&folder.join("threads.db")).unwrap();
         let worker = Worker::start(store, agents.clone(), runtime.clone()).unwrap();
         let (own, user) = (DeviceId::made_at(1), folder.join("user"));

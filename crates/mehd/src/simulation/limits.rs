@@ -16,9 +16,9 @@ fn reading(window: &str, used_percent: f64, as_of_ms: u64) -> Reading {
 
 #[tokio::test]
 async fn a_device_that_comes_back_says_how_much_of_each_limit_is_used() {
-    let world = Simulation::new(1);
-    let thread = world.thread(LOCAL_DEVICE, "One", None).await;
-    let outpost = &world.devices[LOCAL_DEVICE];
+    let simulation = Simulation::new(1);
+    let thread = simulation.thread(LOCAL_DEVICE, "One", None).await;
+    let outpost = &simulation.devices[LOCAL_DEVICE];
     let mut updates = outpost.worker().updates();
     let newest = [reading("5-hour", 40., 2), reading("week", 9., 1)];
     for readings in [
@@ -26,7 +26,7 @@ async fn a_device_that_comes_back_says_how_much_of_each_limit_is_used() {
         vec![newest[0].clone()],
     ] {
         let said = SessionOutput::Ephemeral(EphemeralOutput::Quota(readings));
-        let _ = world.crowd.0.lock().unwrap().outputs[&thread].send(said);
+        let _ = simulation.runtime.0.lock().unwrap().outputs[&thread].send(said);
         let is_read = async {
             while !matches!(
                 updates.recv().await.unwrap(),

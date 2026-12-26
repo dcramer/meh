@@ -1,5 +1,5 @@
 use super::super::{
-    APART, STEPS, Store, StoreError, insert_body, insert_event, keep_here, lift_from,
+    APART, STEPS, Store, StoreError, extract_event_blobs, insert_body, insert_event, keep_here,
     tests::{with_old_thread, with_thread},
 };
 use super::*;
@@ -811,7 +811,7 @@ fn threads_are_made_small_once_everything_moved() {
                 vec![Block::text("y".repeat(30_000)), picture(&noise(20_000))],
             ),
         };
-        let files = lift_from(&mut event);
+        let files = extract_event_blobs(&mut event);
         keep_here(&store.db, old.thread, &files).unwrap();
         insert_event(&store.db, old.thread, &event).unwrap();
     }

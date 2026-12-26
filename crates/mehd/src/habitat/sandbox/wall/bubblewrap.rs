@@ -322,8 +322,8 @@ impl Wall for Bubblewrap {
                 return Err("Sandboxes don't work in WSL yet".into());
             }
             let said = |error: io::Error| WhyNot::from(error.to_string());
-            let scratch = TempDir::new().map_err(said)?;
-            let behind = nothing_behind(&scratch).map_err(said)?;
+            let temp_dir = TempDir::new().map_err(said)?;
+            let behind = nothing_behind(&temp_dir).map_err(said)?;
             let mut command = std::process::Command::new(PROGRAM);
             command
                 .args(arguments(&behind, &self.home))

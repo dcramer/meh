@@ -20,9 +20,18 @@ async fn two_waits_that_end_at_once_tell_the_same_news_once() {
     its.hears(1).await;
     let ended = are_over(&ids, &[(far, 5), (other, 9)]);
     its.worker().know(its.parent, ended).await.unwrap();
-    its.world.until_heard(its.parent, 2).await;
-    let heard = its.world.crowd.heard_by(its.parent).pop().unwrap();
-    assert_eq!(heard.matches("subthread \"Far\"").count(), 1, "{heard}");
+    its.simulation.until_delivered(its.parent, 2).await;
+    let delivered = its
+        .simulation
+        .runtime
+        .delivered_to(its.parent)
+        .pop()
+        .unwrap();
+    assert_eq!(
+        delivered.matches("subthread \"Far\"").count(),
+        1,
+        "{delivered}"
+    );
 }
 
 #[tokio::test]
@@ -37,8 +46,10 @@ async fn an_older_device_tells_again_after_a_wait_that_took_in_its_first_news() 
     its.hears(1).await;
     let ended = are_over(&[id], &[(far, 5)]);
     its.worker().know(its.parent, ended).await.unwrap();
-    its.world.until_heard(its.parent, 2).await;
-    its.world.ends(LOCAL_DEVICE, its.parent, "Parent").await;
+    its.simulation.until_delivered(its.parent, 2).await;
+    its.simulation
+        .ends(LOCAL_DEVICE, its.parent, "Parent")
+        .await;
 
     let again = Finished {
         summary: "it went on, and this is new".into(),
@@ -53,14 +64,16 @@ async fn an_older_device_tells_again_after_a_wait_that_took_in_its_first_news() 
 #[tokio::test]
 async fn a_woken_subthread_in_line_isnt_over() {
     let its = Family::new().await;
-    its.world.tell(LOCAL_DEVICE, its.parent, "carry on").await;
+    its.simulation
+        .tell(LOCAL_DEVICE, its.parent, "carry on")
+        .await;
     its.ends().await;
     its.hears(1).await;
     its.worker().set_most_turns(Some(1)).unwrap();
     let woken = its.worker().wake(its.child, "The checks failed.".into());
     woken.await.unwrap();
     let tools = Tools::new();
-    tools.connect(its.world.devices[LOCAL_DEVICE].clone());
+    tools.connect(its.simulation.devices[LOCAL_DEVICE].clone());
     let threads = json!({"on": [its.child]});
     let answer = tools.run(its.parent, "wait", threads).await.unwrap();
     let summary = its.worker().summary(its.child).unwrap();
@@ -71,11 +84,11 @@ async fn a_woken_subthread_in_line_isnt_over() {
 async fn a_wait_for_two_ends_when_one_needs_someone_to_resume_it() {
     let its = Family::new().await;
     let slow = its
-        .world
+        .simulation
         .thread(LOCAL_DEVICE, "Slow", Some(its.parent))
         .await;
     let tools = Tools::new();
-    tools.connect(its.world.devices[LOCAL_DEVICE].clone());
+    tools.connect(its.simulation.devices[LOCAL_DEVICE].clone());
     let both = json!({"on": [its.child, slow]});
     tools.run(its.parent, "wait", both).await.unwrap();
     its.says(EventKind::Paused {
@@ -88,27 +101,29 @@ async fn a_wait_for_two_ends_when_one_needs_someone_to_resume_it() {
     its.says(turn_ends(TurnEnd::Interrupted));
     let news = its.hears(1).await;
     assert!(news[0].1, "{news:?}");
-    its.world.until_heard(its.parent, 2).await;
+    its.simulation.until_delivered(its.parent, 2).await;
 }
 
 #[tokio::test]
 async fn a_wait_for_two_goes_on_when_what_one_needed_was_answered_since() {
     let its = Family::new().await;
     let slow = its
-        .world
+        .simulation
         .thread(LOCAL_DEVICE, "Slow", Some(its.parent))
         .await;
-    its.world.tell(LOCAL_DEVICE, its.parent, "carry on").await;
+    its.simulation
+        .tell(LOCAL_DEVICE, its.parent, "carry on")
+        .await;
     let asked = its
         .worker()
         .ask_user(its.child, "Blue or green?".into(), vec![], None);
     asked.await.unwrap();
     its.ends().await;
-    its.world.tell(LOCAL_DEVICE, its.child, "Blue").await;
+    its.simulation.tell(LOCAL_DEVICE, its.child, "Blue").await;
     its.ends().await;
     its.hears(2).await;
     let tools = Tools::new();
-    tools.connect(its.world.devices[LOCAL_DEVICE].clone());
+    tools.connect(its.simulation.devices[LOCAL_DEVICE].clone());
     let both = json!({"on": [its.child, slow]});
     let answer = tools.run(its.parent, "wait", both).await.unwrap();
     let summary = its.worker().summary(its.parent).unwrap();
@@ -125,7 +140,7 @@ async fn what_was_said_for_an_earlier_wait_doesnt_end_a_new_one() {
     let (earlier, now) = (WaitId::made_at(1), both.id);
     its.worker().wait(its.parent, both).await.unwrap();
     its.ends().await;
-    let (session, mut answers) = its.world.devices[LOCAL_DEVICE].open(None).await;
+    let (session, mut answers) = its.simulation.devices[LOCAL_DEVICE].open(None).await;
     let mut says = async |waits, are| {
         let thread = its.parent;
         let order = order::Order {
@@ -144,5 +159,7 @@ async fn what_was_said_for_an_earlier_wait_doesnt_end_a_new_one() {
     says(vec![now], BTreeMap::new()).await;
     assert_eq!(waits(), 1, "nobody knows yet how the other one is");
     says(vec![now], [(far, None)].into()).await;
-    its.world.until("the wait is over", || waits() == 0).await;
+    its.simulation
+        .until("the wait is over", || waits() == 0)
+        .await;
 }

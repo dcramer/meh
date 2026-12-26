@@ -159,8 +159,8 @@ mod tests {
     #[tokio::test]
     async fn it_says_what_a_thread_shows_and_has_on_screen_also_first_thing_after_a_restart() {
         let folder = meh_testing::Folder::new();
-        let runner = Arc::new(StubRuntime::default());
-        let outpost = test_worker::outpost_with_runtime(&folder, runner.clone(), runner.clone());
+        let runtime = Arc::new(StubRuntime::default());
+        let outpost = test_worker::outpost_with_runtime(&folder, runtime.clone(), runtime.clone());
         let thread = with_a_thread(&outpost, &folder).await;
         let (_session, mut reports) = outpost.open(None).await;
         let follows = tokio::spawn(outpost.clone().follow());
@@ -172,20 +172,20 @@ mod tests {
             by: "browser".into(),
             id: "a".into(),
         }];
-        runner.set_open_screens(thread, open.clone());
+        runtime.set_open_screens(thread, open.clone());
         told(&mut reports, |there| there.screens == open).await;
 
         let there = outpost.folder_of(thread);
-        let again = test_worker::restart_outpost_with_runtime(&outpost, runner.clone());
+        let again = test_worker::restart_outpost_with_runtime(&outpost, runtime.clone());
         assert_eq!(again.folder_of(thread), there);
         let many = (0..500).map(|id| ScreenRef {
             by: "browser".into(),
             id: id.to_string(),
         });
-        runner.set_open_screens(thread, many);
+        runtime.set_open_screens(thread, many);
         let is_bounded = |there: &There| there.screens.len() == MOST_SCREENS;
         told(&mut reports, is_bounded).await;
-        runner.set_open_screens(thread, vec![]);
+        runtime.set_open_screens(thread, vec![]);
         told(&mut reports, |there| there.screens.is_empty()).await;
         outpost
             .worker()

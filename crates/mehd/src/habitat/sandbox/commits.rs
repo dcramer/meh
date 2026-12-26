@@ -89,8 +89,8 @@ fn check_and_bring_over(store: &Path, repo: &Path, branch: &str, packed: &Packed
     if objects.0.len() > MOST_PACKED {
         return Err(NotTaken::TooBig(branch.to_owned()));
     }
-    let scratch = TempDir::new().map_err(GitError::from)?;
-    let private = private_beside(store, &scratch)?;
+    let temp_dir = TempDir::new().map_err(GitError::from)?;
+    let private = private_beside(store, &temp_dir)?;
     unpack(
         CHECKED_WITHIN,
         limited(without_settings()),
@@ -107,8 +107,8 @@ fn check_and_bring_over(store: &Path, repo: &Path, branch: &str, packed: &Packed
     bring_over(repo, &private)
 }
 
-fn private_beside(store: &Path, scratch: &TempDir) -> git::Result<PathBuf> {
-    let private = scratch.join("private");
+fn private_beside(store: &Path, temp_dir: &TempDir) -> git::Result<PathBuf> {
+    let private = temp_dir.join("private");
     fs::create_dir(&private)?;
     let init = ["init", "--quiet", "--bare", "--template="];
     run(without_settings(), &private, init)?;

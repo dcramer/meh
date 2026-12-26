@@ -31,7 +31,7 @@ pub struct Commanding {
     pub folder: meh_testing::Folder,
     name: &'static str,
     never_says: &'static str,
-    door: Arc<AgentSocket>,
+    agent_socket: Arc<AgentSocket>,
     program: PathBuf,
 }
 
@@ -49,7 +49,7 @@ impl Commanding {
     ) -> Self {
         let thread = remote.start("One").await;
         let folder = meh_testing::Folder::new();
-        let door = AgentSocket::new(&folder.join("run"), env!("CARGO_BIN_EXE_mehd").into());
+        let agent_socket = AgentSocket::new(&folder.join("run"), env!("CARGO_BIN_EXE_mehd").into());
         let outpost = remote.outpost.clone();
         let agent: AgentHandler = Arc::new(move |thread, method, params| {
             let outpost = outpost.clone();
@@ -60,7 +60,7 @@ impl Commanding {
             })
         });
         let owner = Arc::new(|_, _| Box::pin(async { Err("no".to_owned()) }) as _);
-        door.clone().open(Some(agent), owner).await.unwrap();
+        agent_socket.clone().open(Some(agent), owner).await.unwrap();
         let tools = folder.join("bin");
         std::fs::create_dir(&tools).unwrap();
         for tool in ["basename", "cat", "env", "git", "sed", "sh", "uname"] {
@@ -72,7 +72,7 @@ impl Commanding {
             folder,
             name,
             never_says,
-            door,
+            agent_socket,
             program,
         };
         its.is_fetched().await;
@@ -105,7 +105,7 @@ impl Commanding {
             .env("PATH", self.folder.join("bin"))
             .env("HOME", &*self.folder)
             .envs(own)
-            .envs(self.door.environment(self.thread, None))
+            .envs(self.agent_socket.environment(self.thread, None))
             .current_dir(&*self.folder)
             .stdin(Stdio::null())
             .kill_on_drop(true);

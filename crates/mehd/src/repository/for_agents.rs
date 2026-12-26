@@ -137,12 +137,12 @@ impl ForAgents {
         if self.listed.is_empty() && self.copied.is_empty() {
             return Ok(());
         }
-        let scratch = TempDir::new()?;
-        let list = scratch.join("list");
+        let temp_dir = TempDir::new()?;
+        let list = temp_dir.join("list");
         write(&list, &self.listed)?;
         let index = |args: &[OsString]| {
             let mut git = program::command();
-            git.env("GIT_INDEX_FILE", scratch.join("index"));
+            git.env("GIT_INDEX_FILE", temp_dir.join("index"));
             git.stdin(File::open(&list)?);
             let args = args.iter().cloned();
             let safely = RUNS_NOTHING_OF_THE_REPOSITORYS.map(OsString::from);

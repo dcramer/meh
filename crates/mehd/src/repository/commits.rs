@@ -80,8 +80,8 @@ pub fn receive(
 }
 
 fn take_in(repo: &Path, commit: &str, bundle: &[u8]) -> Result<()> {
-    let scratch = TempDir::new()?;
-    let file = scratch.join("commits.bundle");
+    let temp_dir = TempDir::new()?;
+    let file = temp_dir.join("commits.bundle");
     std::fs::write(&file, bundle)?;
     let only_that = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"];
     let args = only_that.iter().map(OsStr::new);

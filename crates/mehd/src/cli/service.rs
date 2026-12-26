@@ -199,7 +199,7 @@ mod tests {
     #[tokio::test]
     async fn setting_up_waits_until_mehd_listens() {
         let dir = meh_testing::Folder::new();
-        let door = agent_socket::AgentSocket::new(&dir.join("run"), "/opt/meh/meh".into());
+        let agent_socket = agent_socket::AgentSocket::new(&dir.join("run"), "/opt/meh/meh".into());
         let asked = Arc::new(AtomicUsize::new(0));
         let owner: agent_socket::OwnerHandler = Arc::new(move |_, _| {
             let listening = match asked.fetch_add(1, Ordering::Relaxed) {
@@ -208,7 +208,7 @@ mod tests {
             };
             Box::pin(async move { Ok(json!({"gateway": listening})) })
         });
-        door.open(None, owner).await.unwrap();
+        agent_socket.open(None, owner).await.unwrap();
         let status = wait_for(&Home(dir.clone())).await.unwrap();
         assert_eq!(status["gateway"], json!(["127.0.0.1:7433"]));
         assert!(is_up(&json!({"gateway": null})));

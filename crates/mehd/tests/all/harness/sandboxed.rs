@@ -228,8 +228,13 @@ impl Sandboxed {
             openai: String::new(),
             installer: Arc::new(bench.installer()),
         };
-        let (meh, door) = (bench.meh.clone(), bench.door.clone());
-        let agents = Arc::new(Agents::new(programs, meh, door, everywhere.runtime()));
+        let (meh, agent_socket) = (bench.meh.clone(), bench.agent_socket.clone());
+        let agents = Arc::new(Agents::new(
+            programs,
+            meh,
+            agent_socket,
+            everywhere.runtime(),
+        ));
         let mut sign_in = bench.sign_in.clone();
         sign_in.plan = bench
             .on_a_chatgpt_plan

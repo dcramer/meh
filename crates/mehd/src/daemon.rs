@@ -79,7 +79,7 @@ impl Daemon {
         move_out::install_received(&home)?;
         let mut config = gateway_transfer::finish_interrupted(&home, &key).await?;
         let program = std::env::current_exe()?;
-        let door = AgentSocket::new(&home.0.join("run"), program.clone());
+        let agent_socket = AgentSocket::new(&home.0.join("run"), program.clone());
         let tools = Tools::new();
         let programs = install::programs(&home);
         let installer = programs.installer.clone();
@@ -113,7 +113,7 @@ impl Daemon {
         let agents = Arc::new(Agents::new(
             programs,
             Arc::new(tools.clone()),
-            door.clone(),
+            agent_socket.clone(),
             runtime.clone(),
         ));
         store.keep_only_tool_calls(&attached.pending_calls)?;
@@ -195,7 +195,7 @@ impl Daemon {
             gateway.clone(),
             listening.clone(),
         );
-        door.open(None, owner).await?;
+        agent_socket.open(None, owner).await?;
         std::fs::write(home.0.join("run/mehd.pid"), std::process::id().to_string())?;
 
         let updates = outpost.updates().clone();
@@ -250,11 +250,11 @@ impl Daemon {
                 tokio::spawn(updates.clone().can_be_replaced(itself));
                 let telling = outpost.clone();
                 let say_who_can_reach_it = move |listen: &[IpAddr], own: &[Entrance]| {
-                    let is_shut_in = host_environment::is_wsl_network_isolated(listen, own);
+                    let is_isolated = host_environment::is_wsl_network_isolated(listen, own);
                     telling.set_info(|info| {
                         info.wsl
                             .iter_mut()
-                            .for_each(|it| it.is_shut_in = is_shut_in);
+                            .for_each(|it| it.is_shut_in = is_isolated);
                     });
                 };
                 say_who_can_reach_it(listen, &listen::entrances(listen, *port));

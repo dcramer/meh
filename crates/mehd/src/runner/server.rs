@@ -216,8 +216,8 @@ where
         harnesses,
     } = runner;
     let run_dir = make_run_dir(home)?;
-    let door = AgentSocket::with_path(agent_socket(&run_dir, &id), program);
-    let engine = Engine::new(id.clone(), version, home.clone(), door.clone(), harnesses);
+    let socket = AgentSocket::with_path(agent_socket(&run_dir, &id), program);
+    let engine = Engine::new(id.clone(), version, home.clone(), socket.clone(), harnesses);
     let listener = match hears {
         Hears::OnTheHost(listener) => listener,
         Hears::InARoom(listener) => {
@@ -225,7 +225,8 @@ where
             listener
         }
     };
-    door.open(Some(engine.agent_door()), engine.token_owner())
+    socket
+        .open(Some(engine.agent_handler()), engine.owner_handler())
         .await?;
 
     let pid_path = runner_pid_file(&run_dir, &id);

@@ -92,10 +92,10 @@ pub async fn passes(
         rest: body.into_data_stream(),
         _room: room,
     };
-    let moved = ActivityTracker::new();
-    let body = rewrite_stream(holds, StreamRewriter::default(), moved.clone());
+    let activity = ActivityTracker::new();
+    let body = rewrite_stream(holds, StreamRewriter::default(), activity.clone());
     let stalls = async move {
-        moved.wait_idle(STALLS_FOR).await;
+        activity.wait_idle(STALLS_FOR).await;
         "nothing of it moved any more".to_owned()
     };
     Ok((about, cancel_on(stalls, body)))

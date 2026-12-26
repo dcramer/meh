@@ -100,7 +100,7 @@ impl Offer {
 struct Wanted {
     version: Version,
     is_for: Channel,
-    sent: Arc<ReceivedFile>,
+    received: Arc<ReceivedFile>,
 }
 
 impl Wanted {
@@ -129,7 +129,7 @@ pub struct Updater {
     feed: Feed,
     keys: Option<Keys>,
     running: watch::Sender<Option<Running>>,
-    arriving: Arc<Mutex<Option<IncomingBuild>>>,
+    incoming_build: Arc<Mutex<Option<IncomingBuild>>>,
 }
 
 impl Default for Updater {
@@ -149,7 +149,7 @@ impl Default for Updater {
             feed: Feed::default(),
             keys: Keys::BUILT_IN,
             running: watch::Sender::new(None),
-            arriving: Arc::default(),
+            incoming_build: Arc::default(),
         }
     }
 }
@@ -284,9 +284,9 @@ impl Updater {
         let say = |error: Unfit| error.to_string();
         build.fits(&running, BuildNumber::own()).map_err(say)?;
         self.allows(&build).map_err(say)?;
-        let arriving = IncomingBuild::start(&home.0.join("updates"), build);
-        *self.arriving.lock().unwrap() =
-            Some(arriving.map_err(|error| describe_write_error(&error))?);
+        let incoming_build = IncomingBuild::start(&home.0.join("updates"), build);
+        *self.incoming_build.lock().unwrap() =
+            Some(incoming_build.map_err(|error| describe_write_error(&error))?);
         Ok(())
     }
 
@@ -326,17 +326,17 @@ impl Updater {
 
     pub async fn take_part(&self, at: u64, bytes: &[u8]) -> Result<bool, String> {
         let whole = {
-            let mut held = self.arriving.lock().unwrap();
-            let mut arriving = held.take().ok_or("nothing is being sent. Send it again")?;
-            if !arriving.is_next_chunk(at, bytes) {
-                *held = Some(arriving);
+            let mut held = self.incoming_build.lock().unwrap();
+            let mut incoming_build = held.take().ok_or("nothing is being sent. Send it again")?;
+            if !incoming_build.is_next_chunk(at, bytes) {
+                *held = Some(incoming_build);
                 return Err("something else is being sent there too. Send it again".to_owned());
             }
-            if !arriving.write_chunk(at, bytes)? {
-                *held = Some(arriving);
+            if !incoming_build.write_chunk(at, bytes)? {
+                *held = Some(incoming_build);
                 return Ok(false);
             }
-            arriving.finish()?
+            incoming_build.finish()?
         };
         let (build, file) = whole;
         let version = build
@@ -350,7 +350,7 @@ impl Updater {
                 Some(proof) => Set::read(&proof.release).map_or(Channel::Nightly, |it| it.is_for),
                 None => Channel::Dev,
             },
-            sent: Arc::new(file),
+            received: Arc::new(file),
         };
         if wanted.is_withdrawn(self.notice.borrow().as_ref()) {
             return Err(format!("{} was withdrawn", version.name()));
@@ -511,7 +511,7 @@ impl Updater {
             let Some(Wanted {
                 version,
                 is_for,
-                sent,
+                received,
             }) = wanted.borrow_and_update().clone()
             else {
                 self.now.send_replace(false);
@@ -531,13 +531,13 @@ impl Updater {
             let say = |how: NewVersion| {
                 let update = NewVersion {
                     version: version.to_string(),
-                    sum: sent.sum().to_owned(),
+                    sum: received.sum().to_owned(),
                     ..how
                 };
                 report(Some(update));
             };
             if !*self.now.borrow()
-                && let Some(failed) = last.keeps_back(sent.sum())
+                && let Some(failed) = last.keeps_back(received.sum())
             {
                 say(failed.clone().told());
                 self.asked_within(KEEPS_BACK, &mut wanted).await;
@@ -549,7 +549,7 @@ impl Updater {
                 continue;
             }
             tracing::info!("{version} is ready, installing");
-            let error = match install(home, own, sent.path(), version, sent.sum()).await {
+            let error = match install(home, own, received.path(), version, received.sum()).await {
                 Ok(()) => {
                     lock.keep_until_restart();
                     return version;
@@ -562,12 +562,14 @@ impl Updater {
             last.note(Failed::to_install(
                 version,
                 is_for,
-                sent.sum(),
+                received.sum(),
                 describe_write_error(&error),
             ));
             if is_for != Channel::Stable {
                 self.wanted.send_if_modified(|wanted| {
-                    wanted.take_if(|it| Arc::ptr_eq(&it.sent, &sent)).is_some()
+                    wanted
+                        .take_if(|it| Arc::ptr_eq(&it.received, &received))
+                        .is_some()
                 });
             }
         }
@@ -828,7 +830,7 @@ mod tests {
             "the new version can't be used: it's build 7, not build 8"
         );
         let wanted = updates.wanted.borrow().clone().unwrap();
-        let waiting = std::fs::read(wanted.sent.path()).unwrap();
+        let waiting = std::fs::read(wanted.received.path()).unwrap();
         assert_eq!(waiting, bytes, "the good one is still there");
         assert_eq!(updates.version(), Some(version("99.0.0-dev.7")));
     }
@@ -858,7 +860,7 @@ mod tests {
         });
         assert_eq!((finished, begun), (Ok(true), Ok(false)));
         let wanted = updates.wanted.borrow().clone().unwrap();
-        let path = wanted.sent.path().to_owned();
+        let path = wanted.received.path().to_owned();
         assert_eq!(std::fs::read(&path).unwrap(), slow.1);
 
         assert!(updates.take_part(5, &slow.1[5..]).await.is_err());

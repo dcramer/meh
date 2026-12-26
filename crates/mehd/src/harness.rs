@@ -52,7 +52,7 @@ impl ProbesSet {
 
 pub struct OneShotShop {
     pub programs: Programs,
-    pub door: Arc<AgentSocket>,
+    pub agent_socket: Arc<AgentSocket>,
 }
 
 impl Shop for OneShotShop {
@@ -70,8 +70,8 @@ impl Shop for OneShotShop {
 
     fn door(&self) -> DoorSpec<'_> {
         DoorSpec {
-            program: &self.door.program,
-            socket: self.door.socket(),
+            program: &self.agent_socket.program,
+            socket: self.agent_socket.socket(),
         }
     }
 
