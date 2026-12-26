@@ -190,7 +190,7 @@ private fun TopBar(
         }
         val isNew = gateway.hasSomethingNew(thread)
         Box {
-            IconButton("file", if (isNew) "Overview, something new" else "Overview", trail.panel != null) {
+            IconButton("layout-grid", if (isNew) "Overview, something new" else "Overview", trail.panel != null) {
                 focus.clearFocus()
                 if (trail.panelPage == "list" && trail.panel != null) trail.closePanel() else trail.lists()
             }

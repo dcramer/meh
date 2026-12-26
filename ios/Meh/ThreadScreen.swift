@@ -88,7 +88,7 @@ struct ThreadScreen: View {
             HStack(spacing: 0) {
                 let isNew = gateway.looks.hasSomethingNew(in: thread)
                 IconButton(
-                    icon: "file", name: "Overview", says: isNew ? "Overview, something new" : nil, isOn: showsPanel,
+                    icon: "layout-grid", name: "Overview", says: isNew ? "Overview, something new" : nil, isOn: showsPanel,
                     hasNews: isNew, action: turnPanel)
                 IconButton(icon: "ellipsis", name: "More", isOn: card.isOpen) { card.open(thread) }
                     .opensCard(card, isBeside: false)

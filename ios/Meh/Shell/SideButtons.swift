@@ -96,7 +96,7 @@ struct SideButtons: View {
     @ViewBuilder
     private func middle(_ thread: String) -> some View {
         button(
-            "file", "Overview", isOn: trail.panel != nil, dot: gateway.looks.hasSomethingNew(in: thread) ? .unread : nil
+            "layout-grid", "Overview", isOn: trail.panel != nil, dot: gateway.looks.hasSomethingNew(in: thread) ? .unread : nil
         ) { act(.panel) }
         if let pr, hasPullRequest {
             PullRequestButton(pr: pr) {
@@ -145,7 +145,7 @@ struct SideButtons: View {
     private func says(_ name: String, icon: String, dot: RowState?) -> String {
         switch (icon, dot) {
         case ("panel-left", .needsYou): "\(name), another needs you"
-        case ("file", .unread): "\(name), something new"
+        case ("layout-grid", .unread): "\(name), something new"
         default: name
         }
     }
