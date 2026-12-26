@@ -190,7 +190,11 @@ impl Shop {
 
     fn keeps(&self, url: &str) {
         let (extension, package) = (ID.to_owned(), package(url));
-        let keeps = KeepExtension { extension, package };
+        let keeps = KeepExtension {
+            extension,
+            package,
+            source: None,
+        };
         self.bench.gateway.set(keeps).unwrap();
     }
 

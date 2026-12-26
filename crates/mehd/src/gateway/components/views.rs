@@ -20,6 +20,7 @@ use meh_proto::{
 };
 use meh_telemetry::step;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     future::Future,
@@ -158,6 +159,13 @@ pub struct Trial {
     pub now: Option<String>,
     pub fails: bool,
     pub good: Option<Package>,
+    pub kept: KeptInTrial,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeptInTrial {
+    pub note: Option<Value>,
+    pub choice: Option<Value>,
 }
 
 #[derive(Default)]
@@ -241,6 +249,12 @@ pub fn tries(view: &mut View, thread: ThreadId, its: Trial) {
         trials.pop_first();
     }
     trials.insert(thread, its);
+}
+
+pub fn keeps_in_trial(view: &mut View, thread: ThreadId, change: impl FnOnce(&mut KeptInTrial)) {
+    if let Some(trial) = view.mine_mut::<State>().trials.get_mut(&thread) {
+        change(&mut trial.kept);
+    }
 }
 
 pub fn rests_on(view: &View, as_of: &str) -> Option<Arc<RestsOn>> {

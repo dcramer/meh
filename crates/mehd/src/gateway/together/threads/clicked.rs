@@ -33,7 +33,7 @@ use meh_proto::{
 };
 use serde_json::Value;
 
-const TOO_MUCH: &str = "that's more than an extension can keep about a thread";
+pub const TOO_MUCH: &str = "that's more than an extension can keep about a thread";
 
 enum Does {
     Sends(MessageId, Written),

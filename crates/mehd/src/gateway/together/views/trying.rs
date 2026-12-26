@@ -80,10 +80,14 @@ impl Found {
             let manifest = manifest.or_else(|| known.map(|its| its.manifest.clone()));
             let failed = known.is_some_and(|its| its.now == now && its.fails);
             let is_newer = known.is_none_or(|its| its.read < number);
+            let since = trying.as_ref().map_or(0, |its| its.since);
+            let same_trial = before.as_ref().filter(|its| its.since == since);
+            let kept = same_trial.map(|its| its.kept.clone()).unwrap_or_default();
             let trial = Trial {
                 extension,
+                kept,
                 manifest: manifest.unwrap_or_default(),
-                since: trying.as_ref().map_or(0, |its| its.since),
+                since,
                 read: number,
                 fails: failed || now.is_none(),
                 now,

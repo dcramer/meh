@@ -176,3 +176,41 @@ async fn one_that_became_something_this_meh_cant_describe_isnt_asked_about() {
     refuses(&its.updates_with().await).await;
     assert_eq!(its.mark(), had);
 }
+
+#[tokio::test]
+async fn one_that_replaces_another_is_asked_about_and_starts_as_a_new_one() {
+    let its = Office::offering(toy(&json!({}), "meh's"));
+    let mine = toy(&json!({"say": true}), "mine");
+    its.keeps(mine.clone()).await.unwrap();
+    let mark = its.offered().await.mark;
+    let installation = || its.bench.gateway.index().state.installation(TOY);
+    let before = installation();
+    let presses = async |agrees_to: Option<String>| {
+        let (extension, mark) = (TOY.to_owned(), mark.clone());
+        let from = ExtensionFrom::Offer { extension, mark };
+        let asked = AddExtension { from, agrees_to };
+        let gateway = its.bench.gateway.clone();
+        add_extension(gateway, its.caller(), asked).await
+    };
+    let another = presses(Some("nothing".to_owned())).await.unwrap().unwrap();
+    assert_eq!((its.mark(), installation()), (mine.mark(), before.clone()));
+    let question = another.now.asks.as_ref().unwrap();
+    assert_eq!(
+        (&*question.title, &*question.button),
+        ("Replace Toy?", "Replace")
+    );
+    for _ in 0..2 {
+        assert_eq!(its.presses(&another.now).await.unwrap(), None);
+    }
+    assert_eq!((its.mark(), its.is_on()), (mark.clone(), true));
+    assert_ne!(installation(), before);
+    assert_eq!(its.packages(), [mark.clone()]);
+
+    let after = installation();
+    its.keeps(mine.clone()).await.unwrap();
+    assert_eq!(its.mark(), mine.mark());
+    assert_ne!(installation(), after, "it's from somewhere else");
+    let after = installation();
+    its.keeps(toy(&json!({}), "2")).await.unwrap();
+    assert_eq!(installation(), after, "it's still yours");
+}

@@ -18,7 +18,9 @@ use crate::shared::{
     setting::{CantSet, Setting, has_room},
 };
 use meh_proto::{
-    extension::{self, API, Brings, ExtensionId, Kept, Ours, Package, Works, is_own, own_id},
+    extension::{
+        self, API, Brings, ExtensionId, GitSource, Kept, Ours, Package, Works, is_own, own_id,
+    },
     id::{ClickId, DeviceId, ProfileId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
@@ -393,6 +395,7 @@ impl Check {
 pub struct KeepExtension {
     pub extension: String,
     pub package: Package,
+    pub source: Option<GitSource>,
 }
 
 impl Setting for KeepExtension {
@@ -415,6 +418,7 @@ impl Setting for KeepExtension {
         }
         let mut kept = Kept::without_files(&self.package);
         (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
+        kept.source.clone_from(&self.source);
         let is_on = state.has_on(&self.extension);
         let was_off_in_groups = is_on && state.starts_off_in_groups(&self.extension);
         let has = kept.options();

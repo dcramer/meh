@@ -28,14 +28,7 @@ pub(super) fn due(state: &State, settings: &shared::State, own: Version) -> Vec<
     if settings.no_updates {
         return vec![];
     }
-    let is_due = |offer: &&Offer| match yours(state, settings, offer, own) {
-        Yours::Older { .. } => true,
-        Yours::Current => {
-            let kept = settings.extensions.get(&offer.id);
-            kept.is_some_and(|kept| kept.release.is_none())
-        }
-        Yours::Nothing | Yours::Own | Yours::Unknown => false,
-    };
+    let is_due = |offer: &&Offer| matches!(yours(state, settings, offer, own), Yours::Older { .. });
     state.offered.iter().filter(is_due).cloned().collect()
 }
 

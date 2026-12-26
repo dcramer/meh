@@ -14,7 +14,7 @@ use meh_link::{
     release::Version,
     shared::{self, setting::CantSet},
 };
-use meh_proto::extension::{Package, is_own, own_id};
+use meh_proto::extension::{GitSource, Origin, Package, is_own, own_id};
 use std::collections::BTreeSet;
 
 pub(super) const CHANGED: &str = "that changed since it was shown. Look again";
@@ -54,8 +54,17 @@ pub fn fit(step: &mut Step) -> Result<()> {
     Ok(())
 }
 
-fn keep(step: &mut Step, extension: String, package: Package) -> Result<()> {
-    let keeps = KeepExtension { extension, package };
+fn keep(
+    step: &mut Step,
+    extension: String,
+    package: Package,
+    source: Option<GitSource>,
+) -> Result<()> {
+    let keeps = KeepExtension {
+        extension,
+        package,
+        source,
+    };
     step.set(&keeps)?;
     put_files(step, &keeps.package)
 }
@@ -74,7 +83,17 @@ pub(super) fn keep_offered(step: &mut Step, offer: &Offer) -> Result<()> {
         release,
         ..offer.package.clone()
     };
-    keep(step, offer.id.clone(), package)
+    keep(step, offer.id.clone(), package, None)
+}
+
+fn remove_same_name_from_elsewhere(step: &mut Step, id: &str, origin: Origin) -> Result<()> {
+    let now_ms = step.now_ms();
+    step.edit(|state| {
+        for other in state.same_name_from_elsewhere(id, origin) {
+            state.remove_extension(&other, now_ms)?;
+        }
+        Ok(())
+    })
 }
 
 pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<Agreed> {
@@ -107,6 +126,21 @@ pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<Agreed> {
             None => Err(refused(CHANGED)),
         };
     }
+    let is_from_meh = step.mine::<State>().offered.contains(&offer);
+    let from_elsewhere = step
+        .settings()
+        .same_name_from_elsewhere(&offer.id, Origin::Meh);
+    if is_from_meh && !from_elsewhere.is_empty() {
+        if agrees_to.is_none() {
+            return Err(refused(
+                "you have one of your own with that name. Remove it first",
+            ));
+        }
+        remove_same_name_from_elsewhere(step, &offer.id, Origin::Meh)?;
+        keep_offered(step, &offer)?;
+        turn_on(step, &offer.id)?;
+        return Ok(Agreed::Yes);
+    }
     add_offered(step, &offer, yours).map(|()| Agreed::Yes)
 }
 
@@ -128,16 +162,14 @@ fn add_offered(step: &mut Step, offer: &Offer, yours: Yours) -> Result<()> {
         }
         Yours::Older { .. } => keep_offered(step, offer),
         Yours::Current => Ok(()),
-        Yours::Own | Yours::Unknown => Err(refused(
-            "you have one of your own with that name. Remove it first",
-        )),
+        Yours::Own | Yours::Unknown => Err(refused(CHANGED)),
     }
 }
 
 pub fn is_yours(settings: &shared::State, mark: &str) -> bool {
     let mut all = settings.extensions.iter();
     all.any(|(id, kept)| {
-        kept.mark == mark && kept.release.is_none() && is_own(id) && settings.has_on(id)
+        kept.mark == mark && kept.origin() == Origin::Own && is_own(id) && settings.has_on(id)
     })
 }
 
@@ -149,8 +181,10 @@ pub fn keep_tried(step: &mut Step, package: Package, agrees_to: Option<&str>) ->
     if agrees_to.is_some_and(|to| to != agreed_to(step.settings(), &extension, &mark)) {
         return Ok(Agreed::ToAnother);
     }
+    remove_same_name_from_elsewhere(step, &extension, Origin::Own)?;
     let release = None;
-    keep(step, extension.clone(), Package { release, ..package })?;
+    let package = Package { release, ..package };
+    keep(step, extension.clone(), package, None)?;
     turn_on(step, &extension)?;
     Ok(Agreed::Yes)
 }

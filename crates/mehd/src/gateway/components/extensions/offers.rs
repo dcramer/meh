@@ -5,7 +5,7 @@ use meh_link::{
     shared,
 };
 use meh_proto::extension::{
-    Kept, ONE_SHAPE, Package, as_written, is_experimental, ours_in, own_id,
+    Kept, ONE_SHAPE, Origin, Package, as_written, is_experimental, ours_in, own_id,
 };
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -88,6 +88,9 @@ pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own:
     let Some(kept) = settings.extensions.get(&offer.id) else {
         return Yours::Nothing;
     };
+    if kept.origin() != Origin::Meh {
+        return Yours::Own;
+    }
     if kept.mark == offer.mark {
         return Yours::Current;
     }

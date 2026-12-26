@@ -4,7 +4,7 @@ mod tests;
 use super::{AUTO_FIX, GITHUB, McpServer, Profile, State, Whose};
 use crate::{api::extensions::RunsOn, seen};
 use meh_proto::{
-    extension::{ExtensionId, is_own},
+    extension::{ExtensionId, Origin, is_own, name_of},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Harness,
@@ -261,6 +261,15 @@ impl State {
         let was_there = self.drop_extension(id);
         self.forget_extension(id, was_there, now_ms);
         Ok(())
+    }
+
+    pub fn same_name_from_elsewhere(&self, id: &str, origin: Origin) -> Vec<String> {
+        let all = self.extensions.iter().filter(|(its, kept)| {
+            let is_same = *its == id;
+            let is_a_namesake = name_of(its) == name_of(id) && self.has_on(its);
+            (is_same && kept.origin() != origin) || (!is_same && is_a_namesake)
+        });
+        all.map(|(id, _)| id.clone()).collect()
     }
 
     pub fn turn_extension_off(&mut self, id: &str, now_ms: u64) -> Result<(), CantSet> {

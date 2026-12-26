@@ -43,7 +43,7 @@ pub use id::{
     ExtensionId, NotAnExtension, is_from_an_extension, is_name, is_own, name_of, own_id, ready_tag,
     tags_which,
 };
-pub use kept::Kept;
+pub use kept::{GitSource, Kept, Origin};
 pub use notes::{Notes, fits, fits_a_project, has_room, may_note};
 pub use npm::{AtNpm, NpmPackage};
 pub use offered::{OfferedModel, version_in};

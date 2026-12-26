@@ -536,9 +536,14 @@ async fn a_note_goes_with_the_extension_that_was_removed() {
         .unwrap();
     home.comes_back_with(&[(home.start.id, home.its())]);
     assert!(home.listed().summary.notes.is_empty());
+    let is_note = |note: Value| {
+        let by = "own:acme".to_owned();
+        is_told(ThreadCommand::Note { by, note })
+    };
+    let forgets = home.near.is_asked(is_note(Value::Null)).await;
+    home.near.answers(&home.gateway, forgets, &Value::Null);
     meh_testing::until(async || home.still_owed(), |owed| *owed == 0).await;
-    let is_note = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Note { .. })));
-    assert!(home.near.wasnt_asked(is_note));
+    assert!(home.near.wasnt_asked(is_note(json!(1))));
 }
 
 #[tokio::test]

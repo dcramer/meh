@@ -153,7 +153,11 @@ impl Gateway {
 
     pub(super) fn keeps(&self, extension: &str, package: Package) {
         let extension = extension.to_owned();
-        let keeps = KeepExtension { extension, package };
+        let keeps = KeepExtension {
+            extension,
+            package,
+            source: None,
+        };
         let kept = self.core().save(While::ItMoves, Keep::ForSure, |step| {
             extensions::put_files(step, &keeps.package)?;
             step.set(&keeps)

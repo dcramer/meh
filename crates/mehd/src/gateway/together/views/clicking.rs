@@ -12,11 +12,11 @@ use crate::{
             access::Caller,
             account::{self, refused},
         },
-        together::threads::{does_whats_clicked, use_panel},
+        together::threads::{TOO_MUCH, does_whats_clicked, use_panel},
     },
     now_ms,
 };
-use meh_extensions::Action;
+use meh_extensions::{Action, Say};
 use meh_link::answer::FailureKind;
 use meh_link::api::{
     threads::UsePanel,
@@ -24,7 +24,10 @@ use meh_link::api::{
         ClickInPanel, ClickInSettings, Clicked, Did, LookAtPanel, LookAtSettings, Looked, mark_of,
     },
 };
-use meh_proto::{extension::ExtensionId, id::ClickId};
+use meh_proto::{
+    extension::{ExtensionId, fits},
+    id::{ClickId, ThreadId},
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -245,12 +248,43 @@ async fn in_an_extensions(
             let did = Some(done(thread));
             views::keeps(step, click, Receipt { did, ..its })
         };
+        let said = match given.keeps_apart(&core.view()) {
+            true => kept_in_the_trial(core, thread, said)?,
+            false => said,
+        };
         does_whats_clicked(core, &caller, (thread, &panel), said, keeps).map(done)
     });
     match did {
         Err(GatewayError::Worker(why)) => Ok(Did::Refused { why: why.words }.into()),
         did => did.map(Ended::from),
     }
+}
+
+fn kept_in_the_trial(core: &mut Core, thread: ThreadId, said: Vec<Say>) -> Result<Vec<Say>> {
+    let is_too_much = said.iter().any(|say| match say {
+        Say::Keep { keep } | Say::Choose { choice: keep } => !fits(keep),
+        Say::Send { .. } | Say::Start { .. } => false,
+    });
+    if is_too_much {
+        return Err(refused(TOO_MUCH));
+    }
+    let some = |value: Value| (!value.is_null()).then_some(value);
+    let mut rest = vec![];
+    views::keeps_in_trial(&mut core.view(), thread, |kept| {
+        for say in said {
+            match say {
+                Say::Keep { keep } => kept.note = some(keep),
+                Say::Choose { choice } => kept.choice = some(choice),
+                Say::Start { title, text, .. } => rest.push(Say::Start {
+                    title,
+                    text,
+                    keep: Value::Null,
+                }),
+                say @ Say::Send { .. } => rest.push(say),
+            }
+        }
+    });
+    Ok(rest)
 }
 
 pub async fn click_in_panel(

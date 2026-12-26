@@ -14,12 +14,15 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{
-    extension::{Kept, ours_in},
+    extension::{Kept, Origin, name_of, ours_in},
     id::ThreadId,
     words,
 };
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
+
+const WHAT_REPLACING_DOES: &str =
+    "The one you have goes, with its sign-in, notes and settings. This one starts fresh.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agreed {
@@ -33,7 +36,12 @@ pub fn agreed_to(settings: &State, id: &str, mark: &str) -> String {
         (&kept.mark, kept.on_since_ms, is_on)
     });
     let installation = settings.installation(id);
-    let all = json!((id, had, installation, mark));
+    let namesakes = settings
+        .extensions
+        .iter()
+        .filter(|(its, _)| *its != id && name_of(its) == name_of(id) && settings.has_on(its));
+    let namesakes: Vec<_> = namesakes.map(|(its, kept)| (its, &kept.mark)).collect();
+    let all = json!((id, had, installation, mark, namesakes));
     hex(Sha256::new().chain_update(all.to_string()))
 }
 
@@ -79,11 +87,24 @@ impl Offered {
 impl Shown {
     pub(super) fn adds(&self, it: &Offered) -> Option<Button> {
         let (settings, name) = (&self.index.state, &it.listed.name);
+        let replaces = settings.same_name_from_elsewhere(&it.offer.id, Origin::Meh);
+        let (title, text, answer) = match replaces.is_empty() {
+            true => (
+                format!("Add {name}?"),
+                format!("{}.", it.listed.about),
+                "Add",
+            ),
+            false => (
+                format!("Replace {name}?"),
+                WHAT_REPLACING_DOES.to_owned(),
+                "Replace",
+            ),
+        };
         let asks = Question {
-            title: format!("Add {name}?"),
-            text: format!("{}.", it.listed.about),
+            title,
+            text,
             is_experimental: it.listed.is_experimental,
-            button: "Add".to_owned(),
+            button: answer.to_owned(),
             adds_an_agent: it.listed.kind == Kind::Agent,
             extensions: vec![it.asked(settings, false)?],
         };
@@ -120,7 +141,11 @@ impl Shown {
         let is_it = |it: &&Offered| it.offer.id == id;
         let now = match self.updates().find(is_it) {
             Some(update) => self.updates_to(&[update]),
-            None => self.adds(self.to_add().find(is_it)?)?,
+            None => {
+                let mut offered = self.offered.iter();
+                let is_open = |yours| matches!(yours, Yours::Nothing | Yours::Own);
+                self.adds(offered.find(|it| is_it(it) && is_open(it.yours))?)?
+            }
         };
         let why = CHANGED.to_owned();
         Some(Another { why, now })
@@ -188,15 +213,21 @@ pub fn asks_of_a_trial(
             }),
         )
     };
-    let (title, keeps) = match settings.extensions.contains_key(id) {
-        true => (format!("Replace {name}?"), "Replace it"),
-        false => (format!("Keep {name}?"), "Keep it"),
+    let from_elsewhere = settings.same_name_from_elsewhere(id, Origin::Own);
+    let is_new = from_elsewhere.is_empty();
+    let (title, keeps) = match is_new && !settings.extensions.contains_key(id) {
+        true => (format!("Keep {name}?"), "Keep it"),
+        false => (format!("Replace {name}?"), "Replace it"),
+    };
+    let text = match is_new {
+        true => to_agree_to(kept),
+        false => format!("{WHAT_REPLACING_DOES} {}", to_agree_to(kept)),
     };
     let agrees_to = Some(agreed_to(settings, id, &mark));
     let keep = |extensions| Button {
         asks: Some(Question {
             title,
-            text: to_agree_to(kept),
+            text,
             is_experimental: listed.is_experimental,
             button: keeps.to_owned(),
             extensions,
@@ -215,7 +246,7 @@ pub fn asks_of_a_trial(
     let may_let_it = kept.runs_a_program() && view.may(caller, Scope::App);
     AsksOfATrial {
         lets_run: asked(false).filter(|_| may_let_it).map(lets_run),
-        keep: asked(true)
+        keep: asked(is_new)
             .filter(|_| view.may(caller, Scope::Admin))
             .map(keep),
     }

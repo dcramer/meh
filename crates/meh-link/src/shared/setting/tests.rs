@@ -510,6 +510,7 @@ fn whats_too_long_or_one_too_many_is_refused() {
     let large = KeepExtension {
         extension: "own:large".into(),
         package: Package::new("{}", "c".repeat(Package::LARGEST)),
+        source: None,
     };
     all.refuses(&large);
     all.refuses(&Change::AddSkills {
@@ -560,6 +561,7 @@ fn an_extension_goes_with_what_was_chosen_for_it_each_time_later_than_before() {
     let kept = |code: &str| KeepExtension {
         extension: extension(),
         package: Package::new("{}", code),
+        source: None,
     };
     let removed = || Change::RemoveExtension {
         extension: extension(),
@@ -612,11 +614,13 @@ fn an_option_is_on_only_while_its_extension_has_it_and_is_on() {
     all.does(&KeepExtension {
         extension: GITHUB.to_owned(),
         package: Package::new(without.to_string(), ""),
+        source: None,
     });
     assert!(all.state.options_on.is_empty(), "it has none any more");
     all.does(&KeepExtension {
         extension: GITHUB.to_owned(),
         package: Package::new(manifest.to_string(), ""),
+        source: None,
     });
 
     all.does(&turned(AUTO_FIX, true));
@@ -759,6 +763,7 @@ fn the_first_that_brings_a_command_keeps_it() {
         let keeps = KeepExtension {
             extension: id.to_owned(),
             package: Package::new(manifest.to_string(), ""),
+            source: None,
         };
         state.show(&keeps, at).unwrap();
     };

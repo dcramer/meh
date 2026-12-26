@@ -572,17 +572,22 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
         assert_eq!(is(without(), &with()), older(true), "{more}");
         assert_eq!(is(with(), &without()), older(false), "{more}");
     }
-    assert_eq!(is(old.clone(), &old), Yours::Current);
+    assert_eq!(is(old.clone(), &old), Yours::Own);
 }
 
 #[tokio::test]
-async fn one_from_before_releases_were_kept_is_updated_from_then_on() {
+async fn your_own_copy_of_one_of_mehs_stays_yours() {
     let same = toy(&json!({}), "1");
     let its = Office::offering(same.clone());
-    its.has(same);
-    let _works = its.works();
-    let released = |kept: &Option<Kept>| kept.as_ref().is_some_and(|it| it.release.is_some());
-    meh_testing::until(async || its.kept(), released).await;
+    its.keeps(same.clone()).await.unwrap();
+    assert_eq!(its.offered().await.yours, Yours::Own);
+    assert!(!its.is_due());
+    its.offers(toy(&json!({}), "2"));
+    assert!(!its.is_due());
+    assert_eq!(
+        (its.mark(), its.kept().unwrap().release),
+        (same.mark(), None)
+    );
 }
 
 #[tokio::test]

@@ -17,6 +17,7 @@ use meh_proto::{
     thread::Summary,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::mem::discriminant;
 
 const MOST_FOR_A_THREAD: usize = 100;
@@ -59,9 +60,9 @@ impl Changed {
 
     pub(super) fn is_too_late(&self, state: &Settings, summary: &Summary) -> bool {
         let is_by_one_removed_since = match &self.to {
-            ThreadCommand::Note { by, .. } => {
+            ThreadCommand::Note { by, note } => {
                 let gone = state.extensions_gone.get(by);
-                gone.is_some_and(|gone| gone.ms >= self.at_ms)
+                !note.is_null() && gone.is_some_and(|gone| gone.ms >= self.at_ms)
             }
             _ => false,
         };
@@ -171,6 +172,30 @@ fn waits(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<()> {
     let goes_before = all.iter().position(|its| changed.has_to_come_before(its));
     all.insert(goes_before.unwrap_or(all.len()), changed);
     keeps(step, thread, all)
+}
+
+pub fn forget_notes(step: &mut Step, by: &str) -> Result<()> {
+    let index = step.index();
+    let noted = index.threads.iter().filter(|(_, listed)| {
+        listed.summary.notes.contains_key(by) && !listed.summary.has_expired()
+    });
+    let noted: Vec<_> = noted
+        .map(|(thread, listed)| (*thread, listed.clone()))
+        .collect();
+    for (thread, mut listed) in noted {
+        let to = ThreadCommand::Note {
+            by: by.to_owned(),
+            note: Value::Null,
+        };
+        owes(step, thread, to.clone())?;
+        let last_active_ms = listed.summary.last_active_ms;
+        listed.happens(
+            to.changes(&listed.summary).into_iter().collect(),
+            last_active_ms,
+        );
+        put(step, thread, listed)?;
+    }
+    Ok(())
 }
 
 pub fn is_taken_back(view: &View, thread: ThreadId, message: MessageId) -> bool {

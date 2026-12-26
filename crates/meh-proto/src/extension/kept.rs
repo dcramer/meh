@@ -25,6 +25,8 @@ pub struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<GitSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installation: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub on_since_ms: u64,
@@ -40,6 +42,20 @@ pub struct Kept {
     files: BTreeMap<String, Arc<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<PageSource>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitSource {
+    pub id: u64,
+    pub repository: String,
+    pub commit: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Meh,
+    Repository(u64),
+    Own,
 }
 
 fn with_its_agents_name<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<str>, D::Error> {
@@ -146,6 +162,7 @@ impl Kept {
             manifest: package.manifest.clone(),
             mark: package.mark(),
             release: package.release.clone(),
+            source: None,
             installation: None,
             on_since_ms: 0,
             service: package.service().ok().flatten(),
@@ -154,6 +171,14 @@ impl Kept {
             code: None,
             files: BTreeMap::new(),
             view: None,
+        }
+    }
+
+    pub fn origin(&self) -> Origin {
+        match (&self.source, &self.release) {
+            (Some(source), _) => Origin::Repository(source.id),
+            (None, Some(_)) => Origin::Meh,
+            (None, None) => Origin::Own,
         }
     }
 

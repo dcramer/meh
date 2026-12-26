@@ -18,7 +18,7 @@ use meh_link::{
     },
 };
 use meh_proto::{
-    extension::{ExtensionId, Package, ours_in, scopes_in},
+    extension::{ExtensionId, Origin, Package, ours_in, scopes_in},
     folder::Watched,
     id::{ProjectId, ThreadId},
     ui::MEHS_PANELS,
@@ -125,7 +125,8 @@ impl Given {
         of: Of,
     ) -> Result<Self> {
         let who = who_tries(trial);
-        Self::that(view, (&trial.extension, manifest, who), of).map(|its| Self {
+        let its = Self::that(view, (&trial.extension, manifest, who), of)?;
+        let its = Self {
             tried: Some(Tried {
                 thread,
                 package: Err("it hasn't been read yet".to_owned()),
@@ -135,7 +136,33 @@ impl Given {
                 is_older: false,
             }),
             ..its
-        })
+        };
+        Ok(its.with_what_its_trial_keeps(view, trial))
+    }
+
+    pub fn keeps_apart(&self, view: &View) -> bool {
+        let state = &view.index().state;
+        let replaces = || state.same_name_from_elsewhere(&self.id, Origin::Own);
+        self.tried.is_some() && !replaces().is_empty()
+    }
+
+    fn with_what_its_trial_keeps(mut self, view: &View, trial: &Trial) -> Self {
+        if !self.keeps_apart(view) {
+            return self;
+        }
+        if let About::Thread(its) = &mut self.about {
+            let kept = &trial.kept;
+            for (all, value) in [
+                (&mut its.notes, &kept.note),
+                (&mut its.choices, &kept.choice),
+            ] {
+                match value {
+                    Some(value) => drop(all.insert(self.id.clone(), value.clone())),
+                    None => drop(all.remove(&self.id)),
+                }
+            }
+        }
+        self
     }
 
     pub fn trial(&self, view: &View) -> Option<Trial> {

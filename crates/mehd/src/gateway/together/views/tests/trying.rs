@@ -532,3 +532,44 @@ fn a_report_is_read_by_and_from_a_device_or_gateway_without_one() {
     assert_eq!((read.read, read.problem), (newer.read, None));
     assert_eq!(read.drew, newer.drew);
 }
+
+#[tokio::test]
+async fn a_trial_of_somebody_elses_name_keeps_its_notes_to_itself() {
+    let shows_its_note = |text: &str| {
+        toy(
+            &json!({}),
+            &format!(
+                "render(thread) {{ return ui.text(\"{text} \" + JSON.stringify(thread.saved)); }},
+                actions: {{ async keeps(thread) {{ await thread.save(\"{text}\"); }} }}"
+            ),
+        )
+    };
+    let mut from_meh = shows_its_note("Meh's");
+    from_meh.release = Some("0.0.1".to_owned());
+    let desk = Desk::with(from_meh);
+    let clicks = async || {
+        let looked = desk.looks().await.unwrap();
+        assert_eq!(desk.clicks_as(desk.laptop.id, &looked).await, Did::DONE);
+    };
+    let note = || {
+        let index = desk.gateway.index();
+        index.threads[&desk.thread].summary.notes.get(TOY).cloned()
+    };
+    clicks().await;
+    assert_eq!(desk.says().await, "Meh's \"Meh's\"");
+
+    desk.tries(&shows_its_note("One"));
+    assert!(!desk.says().await.contains("Meh's"));
+    clicks().await;
+    assert_eq!(desk.says().await, "One \"One\"");
+    desk.writes(&shows_its_note("Two"));
+    assert_eq!(desk.says().await, "Two \"One\"", "it's the same trial");
+    assert_eq!(note(), Some(json!("Meh's")));
+    let keep = desk.is_tried().await.keep.unwrap();
+    assert_eq!(keep.asks.unwrap().title, "Replace Toy?");
+
+    desk.stops();
+    assert_eq!(desk.says().await, "Meh's \"Meh's\"");
+    desk.tries(&shows_its_note("Two"));
+    assert!(!desk.says().await.contains("One"), "it's another trial");
+}

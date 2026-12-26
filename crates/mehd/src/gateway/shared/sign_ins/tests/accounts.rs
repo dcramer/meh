@@ -103,7 +103,11 @@ impl Shop {
 
     fn keeps(&self, package: Package) {
         let extension = ID.to_owned();
-        let keeps = KeepExtension { extension, package };
+        let keeps = KeepExtension {
+            extension,
+            package,
+            source: None,
+        };
         self.office.bench.gateway.set(keeps).unwrap();
     }
 
@@ -377,7 +381,13 @@ async fn one_that_0_2_0_stored_is_there_before_and_after_its_extension_has_the_n
     let package = manifest(|its| {
         its["who"] = json!({"url": "https://acme.dev/me", "pointer": "/login"});
     });
-    again.set(KeepExtension { extension, package }).unwrap();
+    again
+        .set(KeepExtension {
+            extension,
+            package,
+            source: None,
+        })
+        .unwrap();
     assert_eq!(shop.token_at(&again), token, "it's the same account");
 }
 

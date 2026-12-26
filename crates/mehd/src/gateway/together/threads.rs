@@ -22,7 +22,7 @@ pub use changing::{
     cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
     mark_unread, pin_thread, rename_thread, resume_goal,
 };
-pub use clicked::does_whats_clicked;
+pub use clicked::{TOO_MUCH, does_whats_clicked};
 pub use deleting::{delete_thread, delete_threads};
 pub use delivering::starts_what_waits;
 pub use expiring::{by_itself::count_expiring, expire_threads};
