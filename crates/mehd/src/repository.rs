@@ -6,8 +6,8 @@ pub mod fixture;
 mod for_agents;
 pub mod guide;
 mod included;
-mod moved;
 mod pushes;
+mod relocate;
 mod shared_skills;
 mod uncommitted;
 
@@ -28,8 +28,8 @@ pub use fetching::fetch;
 pub use first_commit::{FoundInFolder, has_no_commits, init, loose_files, make_the_first_commit};
 pub use for_agents::{ForAgents, for_agents};
 pub use included::{included, included_for_agents, included_in_a_new_one, includes_any};
-pub use moved::{can_move, is_free, move_to, was_moved};
 pub use pushes::{PUSHED, last_push, pushed_branches};
+pub use relocate::{check_relocate, is_empty_or_absent, move_repository, update_relocated_links};
 pub use shared_skills::shared_skills;
 pub use uncommitted::uncommitted_skills;
 

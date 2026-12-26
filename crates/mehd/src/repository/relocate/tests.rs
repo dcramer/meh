@@ -20,8 +20,8 @@ fn a_repository_moves_with_its_worktrees_and_what_was_saved() {
     assert!(repo.puts_away(&archived, OnUnsaved::Save));
     says(&from, "worktree add --quiet --detach .inside");
 
-    can_move(&from, &to).unwrap();
-    move_to(&from, &to).unwrap();
+    check_relocate(&from, &to).unwrap();
+    move_repository(&from, &to).unwrap();
 
     assert!(!from.exists());
     assert_eq!(says(live.folder(), "status --porcelain"), "?? work");
@@ -49,7 +49,7 @@ fn a_repository_behind_a_link_moves_with_its_worktrees_more_than_once() {
     says(&from, "worktree add --quiet --detach .inside");
     for name in ["one", "two"] {
         let to = linked.join(name);
-        move_to(&from, &to).unwrap();
+        move_repository(&from, &to).unwrap();
         for tree in [live.folder(), &to.join(".inside")] {
             assert_eq!(says(tree, "status --porcelain"), "");
         }
@@ -71,7 +71,7 @@ fn submodules_move_along_more_than_once() {
         let folder = project.repo.dir.join(at).join("deeper");
         fs::create_dir_all(&folder).unwrap();
         let to = folder.join("repo");
-        move_to(&from, &to).unwrap();
+        move_repository(&from, &to).unwrap();
         for tree in [thread.tree.folder(), &to] {
             for sub in ["", "libs/sub", "libs/sub/inner"] {
                 let folder = tree.join(sub);
@@ -94,12 +94,12 @@ fn what_cant_move_stays() {
     let repo = Repo::new();
     let (from, to) = (repo.repo(), repo.dir.join("new"));
     let tree = repo.thread("One").folder().to_owned();
-    let why = |from: &Path, to: &Path| can_move(from, to).unwrap_err().to_string();
+    let why = |from: &Path, to: &Path| check_relocate(from, to).unwrap_err().to_string();
     assert_eq!(why(&tree, &to), "it's a worktree of another repository");
     assert_eq!(why(&from, &tree), "there's something at that path already");
     assert_eq!(why(&from, &from.join("in")), "that's inside itself");
     fs::write(from.join(".git/index.lock"), "").unwrap();
-    let why = move_to(&from, &to).unwrap_err().to_string();
+    let why = move_repository(&from, &to).unwrap_err().to_string();
     assert!(why.contains("index.lock"), "{why}");
     assert!(from.exists() && !to.exists());
 }

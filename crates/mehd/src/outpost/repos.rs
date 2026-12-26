@@ -101,7 +101,7 @@ pub fn clones_folder(worker: &Worker, home: &Home) -> Result<PathBuf, WorkerErro
 
 fn follow(worker: &Worker, from: &Path, to: &Path) -> Result<(), WorkerError> {
     worker.repo_moves(from, to, || {
-        repository::was_moved(from, to);
+        repository::update_relocated_links(from, to);
         Ok(())
     })
 }
@@ -233,7 +233,7 @@ impl Outpost {
                 self.shown(to)
             )
         };
-        match repository::can_move(&from, to) {
+        match repository::check_relocate(&from, to) {
             Ok(()) => Ok(from),
             Err(why) => Err(stays(why.to_string())),
         }
@@ -251,7 +251,7 @@ impl Outpost {
             worker
                 .set_setting(MOVING, &Some((&from, &to)))
                 .map_err(error_string)?;
-            let moved = worker.repo_moves(&from, &to, || repository::move_to(&from, &to));
+            let moved = worker.repo_moves(&from, &to, || repository::move_repository(&from, &to));
             if moved.is_ok() {
                 let mut held = outpost.0.held.lock().unwrap();
                 held.checkouts.point(&from, &to);
@@ -287,14 +287,14 @@ impl Outpost {
         if to == now {
             return Ok(shown);
         }
-        let is_free = repository::is_free(&to).map_err(error_string)?;
-        if move_repo || is_free {
+        let is_empty = repository::is_empty_or_absent(&to).map_err(error_string)?;
+        if move_repo || is_empty {
             self.make_ready(to.parent().ok_or("choose a folder")?)
                 .await?;
         }
         if move_repo {
             self.move_repo(project, to).await?;
-        } else if is_free {
+        } else if is_empty {
             let (name, remote) = self.name_and_remote(project)?;
             let remote = remote.ok_or_else(|| {
                 format!("{name} has no remote to clone it from, so it can only be moved")
