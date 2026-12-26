@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::{Local, output::letting_go::LOOKS_EVERY};
+use crate::store::{Local, output::expiry::SCAN_INTERVAL};
 use meh_link::api::threads::SearchThreads;
 use meh_proto::{
     content::Looks,
@@ -52,16 +52,16 @@ fn expires(store: &mut Store, thread: ThreadId) {
     store.append(thread, GOES, EventKind::Expired).unwrap();
 }
 
-fn lets_go(store: &mut Store) -> usize {
-    let mut pieces = 0;
-    let at = store.letting_go.looked.unwrap_or_else(Instant::now) + LOOKS_EVERY;
-    while let Some(thread) = store.next_to_let_go(at).unwrap() {
-        match store.let_go_of_some(thread).unwrap() {
-            true => pieces += 1,
-            false => store.has_let_go(thread),
+fn expire_all(store: &mut Store) -> usize {
+    let mut batches = 0;
+    let at = store.output_expiry.last_scan.unwrap_or_else(Instant::now) + SCAN_INTERVAL;
+    while let Some(thread) = store.next_expirable_thread(at).unwrap() {
+        match store.expire_output_batch(thread).unwrap() {
+            true => batches += 1,
+            false => store.finish_expiring_thread(thread),
         }
     }
-    pieces
+    batches
 }
 
 fn is_as_it_was_but_for_its_output(now: &Event, whole: &Event) -> bool {
@@ -102,7 +102,7 @@ fn is_all_there(store: &mut Store, thread: ThreadId) -> bool {
 fn once_a_thread_expires_its_output_goes_and_the_conversation_stays() {
     let (old, mut store) = archived();
     let before = old.reads(&mut store);
-    assert_eq!(lets_go(&mut store), 0);
+    assert_eq!(expire_all(&mut store), 0);
     assert_eq!(old.reads(&mut store), before);
 
     expires(&mut store, old.thread);
@@ -115,7 +115,7 @@ fn once_a_thread_expires_its_output_goes_and_the_conversation_stays() {
         turns: turns_of(&store),
         ..before
     };
-    assert_eq!(lets_go(&mut store), 1);
+    assert_eq!(expire_all(&mut store), 1);
     assert_eq!(kept(&store), (0, 0));
     assert_eq!(
         store.reads().after(old.thread, 0, 1000).unwrap(),
@@ -170,7 +170,7 @@ fn of_old_threads_only_an_expired_one_loses_anything() {
     let before = keeps.map(|thread| reads(&mut store, thread));
     let its = reads(&mut store, goes);
     moves_all(&mut store);
-    lets_go(&mut store);
+    expire_all(&mut store);
     assert_eq!(keeps.map(|thread| reads(&mut store, thread)), before);
     assert_eq!(kept(&store), (3 * 8, 3 * 3));
     assert_eq!(store.reads().after(goes, 0, 1000).unwrap(), its.short);
@@ -186,7 +186,7 @@ fn what_hasnt_expired_keeps_everything_however_old() {
     for keeps in [EventKind::Restored, said, archive()] {
         let (old, mut store) = archived();
         store.append(old.thread, GOES - 1, keeps.clone()).unwrap();
-        assert_eq!(lets_go(&mut store), 0, "{keeps:?}");
+        assert_eq!(expire_all(&mut store), 0, "{keeps:?}");
         assert!(is_all_there(&mut store, old.thread), "{keeps:?}");
     }
 }
@@ -207,7 +207,7 @@ fn only_the_expired_thread_loses_anything() {
         .unwrap();
     let its = reads(&mut store, other);
     expires(&mut store, old.thread);
-    lets_go(&mut store);
+    expire_all(&mut store);
     assert_eq!(reads(&mut store, other), its);
     assert_eq!(kept(&store), (2, 0));
 }
@@ -237,21 +237,21 @@ fn an_expired_thread_keeps_what_was_pasted_and_no_file_that_was_attached() {
     store.append(old.thread, ARCHIVED, archive()).unwrap();
     moves_all(&mut store);
     assert_eq!(count(&store.db, "blobs"), 0, "it's heard, so it moved");
-    assert_eq!(lets_go(&mut store), 0, "it's only archived");
+    assert_eq!(expire_all(&mut store), 0, "it's only archived");
 
     expires(&mut store, old.thread);
-    let next = store.next_to_let_go(Instant::now()).unwrap();
+    let next = store.next_expirable_thread(Instant::now()).unwrap();
     assert_eq!(next, Some(old.thread), "without waiting for the hour");
-    lets_go(&mut store);
+    expire_all(&mut store);
     assert_eq!(kept(&store), (0, 1));
     let pasted = store.blob(blobs(&said)[0], old.thread).unwrap();
     assert_eq!(pasted.unwrap().1, words.as_bytes());
-    assert_eq!(lets_go(&mut store), 0, "that's all");
-    store.has_let_go(old.thread);
-    let later = Instant::now() + LOOKS_EVERY * 2;
-    assert_eq!(store.next_to_let_go(later).unwrap(), None);
+    assert_eq!(expire_all(&mut store), 0, "that's all");
+    store.finish_expiring_thread(old.thread);
+    let later = Instant::now() + SCAN_INTERVAL * 2;
+    assert_eq!(store.next_expirable_thread(later).unwrap(), None);
 
-    let takes = crate::store::output::letting_go::sizes_in(&old.folder).unwrap();
+    let takes = crate::store::output::expiry::output_sizes_in(&old.folder).unwrap();
     assert!(takes[&old.thread] > 0, "what stays takes space too");
     assert_eq!(count(&store.db, "commands"), 3);
 
@@ -270,9 +270,9 @@ fn an_attachment_that_is_kept_apart_after_its_thread_expired_goes_without_waitin
     store.append(old.thread, ARCHIVED, archive()).unwrap();
     expires(&mut store, old.thread);
     let now = Instant::now();
-    while let Some(thread) = store.next_to_let_go(now).unwrap() {
-        while store.let_go_of_some(thread).unwrap() {}
-        store.has_let_go(thread);
+    while let Some(thread) = store.next_expirable_thread(now).unwrap() {
+        while store.expire_output_batch(thread).unwrap() {}
+        store.finish_expiring_thread(thread);
     }
     assert_eq!(count(&store.db, "blobs"), 1, "it wasn't heard yet");
     store
@@ -280,8 +280,8 @@ fn an_attachment_that_is_kept_apart_after_its_thread_expired_goes_without_waitin
         .execute("UPDATE inbox SET body = NULL", [])
         .unwrap();
     moves_all(&mut store);
-    assert_eq!(store.next_to_let_go(now).unwrap(), Some(old.thread));
-    lets_go(&mut store);
+    assert_eq!(store.next_expirable_thread(now).unwrap(), Some(old.thread));
+    expire_all(&mut store);
     assert_eq!((count(&store.db, "blobs"), kept(&store)), (0, (0, 0)));
 }
 
@@ -321,7 +321,7 @@ fn what_an_app_was_given_is_kept_apart_once_its_big_and_goes_with_the_output() {
     moves_all(&mut store);
     assert_eq!(opened(&store).kind, big);
     expires(&mut store, old.thread);
-    lets_go(&mut store);
+    expire_all(&mut store);
     assert_eq!(store.blob(blobs(&shown)[0], old.thread).unwrap(), None);
     assert_eq!(opened(&store), shown, "it still says that there was more");
 }
@@ -361,15 +361,15 @@ fn what_hadnt_moved_yet_moves_and_goes() {
     let mut store = old.open();
     store.append(old.thread, ARCHIVED, archive()).unwrap();
     expires(&mut store, old.thread);
-    assert_eq!(lets_go(&mut store), 0);
+    assert_eq!(expire_all(&mut store), 0);
     moves_all(&mut store);
     assert_eq!(kept(&store), (8, 3));
-    lets_go(&mut store);
+    expire_all(&mut store);
     assert_eq!(kept(&store), (0, 0));
 }
 
 #[test]
-fn wherever_letting_go_stops_nothing_else_is_lost_and_it_goes_on() {
+fn wherever_expiry_stops_nothing_else_is_lost_and_it_goes_on() {
     let (old, mut store) = expired();
     let before = old.reads(&mut store);
     let stops = old.folder.join("stops");
@@ -386,7 +386,7 @@ fn wherever_letting_go_stops_nothing_else_is_lost_and_it_goes_on() {
     store.db.wal_hook(Some(stop())).unwrap();
     let output = store.output.db.as_mut().unwrap();
     output.wal_hook(Some(stop())).unwrap();
-    lets_go(&mut store);
+    expire_all(&mut store);
     store.db.wal_hook(NONE).unwrap();
     store.output.db.as_mut().unwrap().wal_hook(NONE).unwrap();
     let made = *made.lock().unwrap();
@@ -402,7 +402,7 @@ fn wherever_letting_go_stops_nothing_else_is_lost_and_it_goes_on() {
             let is_well = now == *whole || is_as_it_was_but_for_its_output(&now, whole);
             assert!(is_well, "{at}: {now:?}");
         }
-        lets_go(&mut store);
+        expire_all(&mut store);
         assert_eq!(kept(&store), (0, 0), "{at}");
         for whole in &before.whole {
             let now = store.opened(old.thread, whole.seq - 1).unwrap().unwrap();
@@ -421,11 +421,11 @@ fn when_nothing_can_be_written_its_put_off_and_nothing_else_is_lost() {
     let before = old.reads(&mut store);
     let output = store.output.db().unwrap();
     output.pragma_update(None, "query_only", true).unwrap();
-    assert!(store.let_go_of_some(old.thread).is_err());
+    assert!(store.expire_output_batch(old.thread).is_err());
     assert_eq!(old.reads(&mut store), before);
     let output = store.output.db().unwrap();
     output.pragma_update(None, "query_only", false).unwrap();
-    lets_go(&mut store);
+    expire_all(&mut store);
     assert_eq!(kept(&store), (0, 0));
 }
 
@@ -435,13 +435,13 @@ fn nothing_goes_while_an_update_is_on_trial() {
     drop(store);
     let trial = OnTrial::begin(old);
     let mut store = trial.old.open();
-    assert_eq!(lets_go(&mut store), 0);
+    assert_eq!(expire_all(&mut store), 0);
     let thread = trial.old.thread;
-    assert!(!store.let_go_of_some(thread).unwrap());
+    assert!(!store.expire_output_batch(thread).unwrap());
     assert!(is_all_there(&mut store, thread));
     let old = trial.works();
     assert!(store.settles().unwrap());
-    lets_go(&mut store);
+    expire_all(&mut store);
     assert_eq!(kept(&store), (0, 0));
     drop(store);
     assert_eq!(kept(&old.open()), (0, 0));
@@ -462,7 +462,7 @@ fn it_goes_in_small_pieces_and_the_file_gets_smaller() {
     let full = size();
     assert!(full > 10_000_000, "{full}");
     expires(&mut store, old.thread);
-    let pieces = lets_go(&mut store);
+    let pieces = expire_all(&mut store);
     assert!((5..=20).contains(&pieces), "{pieces}");
     while store.give_room_back().unwrap() {}
     drop(store);
@@ -474,7 +474,7 @@ fn what_an_older_mehd_let_go_of_before_a_thread_expired_still_reads_well() {
     let (old, mut store) = archived();
     let before = old.reads(&mut store);
     expires(&mut store, old.thread);
-    lets_go(&mut store);
+    expire_all(&mut store);
     let just_archived = "UPDATE threads SET summary = json_remove(summary, '$.expired_at_ms')";
     store.db.execute(just_archived, []).unwrap();
     store.append(old.thread, GOES, EventKind::Restored).unwrap();
@@ -485,10 +485,10 @@ fn what_an_older_mehd_let_go_of_before_a_thread_expired_still_reads_well() {
     assert_eq!(opened(&store, new.seq), new);
 
     store.append(old.thread, GOES, archive()).unwrap();
-    assert_eq!(lets_go(&mut store), 0);
+    assert_eq!(expire_all(&mut store), 0);
     assert_eq!(opened(&store, new.seq), new);
     expires(&mut store, old.thread);
-    lets_go(&mut store);
+    expire_all(&mut store);
     for whole in before.whole.iter().chain([&new]) {
         let now = opened(&store, whole.seq);
         assert!(is_as_it_was_but_for_its_output(&now, whole), "{now:?}");
@@ -506,7 +506,7 @@ fn a_long_command_that_only_printed_blanks_still_printed_nothing() {
     let (blanks, _) = store.append(old.thread, ARCHIVED, blanks).unwrap();
     store.append(old.thread, ARCHIVED, archive()).unwrap();
     expires(&mut store, old.thread);
-    lets_go(&mut store);
+    expire_all(&mut store);
     let now = store.opened(old.thread, blanks.seq - 1).unwrap().unwrap();
     let (now, whole) = (packing::step(&now), packing::step(&blanks));
     assert_eq!(now.unwrap().brief, None);
@@ -520,7 +520,7 @@ fn output_that_cant_be_read_goes_and_holds_up_nothing() {
     let damaged = "UPDATE printed SET packed = x'00'";
     assert_eq!(output.execute(damaged, []).unwrap(), 9);
     expires(&mut store, old.thread);
-    lets_go(&mut store);
+    expire_all(&mut store);
     assert_eq!(kept(&store), (0, 0));
     assert_eq!(count(&store.db, "commands"), 0);
     assert_eq!(store.reads().after(old.thread, 0, 1000).unwrap().len(), 20);
@@ -531,10 +531,10 @@ fn commands_that_cant_be_kept_yet_stay_where_they_are() {
     let (old, mut store) = expired();
     let before = old.reads(&mut store);
     store.db.pragma_update(None, "query_only", true).unwrap();
-    assert!(store.let_go_of_some(old.thread).is_err());
+    assert!(store.expire_output_batch(old.thread).is_err());
     store.db.pragma_update(None, "query_only", false).unwrap();
     assert_eq!(old.reads(&mut store), before);
-    assert_eq!(lets_go(&mut store), 1);
+    assert_eq!(expire_all(&mut store), 1);
 }
 
 #[test]
@@ -546,7 +546,7 @@ fn a_thread_from_before_commands_stayed_keeps_them_too() {
     moves_all(&mut store);
     store.append(old.thread, ARCHIVED, archive()).unwrap();
     expires(&mut store, old.thread);
-    lets_go(&mut store);
+    expire_all(&mut store);
     assert_eq!(kept(&store), (0, 0));
     for whole in &before.whole {
         let now = store.opened(old.thread, whole.seq - 1).unwrap().unwrap();

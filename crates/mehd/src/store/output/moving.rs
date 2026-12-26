@@ -228,7 +228,7 @@ impl Store {
 
     fn may_let_go_at_once(&mut self, thread: ThreadId) -> Result<()> {
         if has_expired(&self.db, thread)? {
-            self.letting_go.looks_again();
+            self.output_expiry.reset_scan();
         }
         Ok(())
     }
@@ -370,15 +370,15 @@ impl Store {
             return Ok(false);
         }
         let deleted: BTreeSet<ThreadId> = self.setting(DELETED)?;
-        let fails = &mut self.letting_go.cant_be_forgotten;
+        let fails = &mut self.output_expiry.failed_deletions;
         let Some(thread) = deleted.into_iter().find(|its| !fails.contains(its)) else {
             return Ok(false);
         };
         if !exists(&self.db, thread)? {
-            let part = self.output.all_of(thread);
-            let forgotten = part.and_then(|part| {
-                let has_some = !part.is_nothing();
-                self.output.forget_some(thread, &part).map(|()| has_some)
+            let batch = self.output.next_delete_batch(thread);
+            let forgotten = batch.and_then(|batch| {
+                let has_some = !batch.is_empty();
+                self.output.delete_batch(thread, &batch).map(|()| has_some)
             });
             match forgotten {
                 Ok(true) => return Ok(true),

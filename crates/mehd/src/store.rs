@@ -43,7 +43,7 @@ use meh_thread::{
     Approval, Edits, GoalTurns, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Tries,
     Withdraws,
 };
-use output::{Output, Printed, Stays, letting_go::LettingGo, moving, that_stayed};
+use output::{Output, Printed, Stays, expiry::ExpiryState, moving, that_stayed};
 pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
 pub use reads::{Reader, Reads};
 use rusqlite::{
@@ -397,7 +397,7 @@ pub struct Store {
     output: Output,
     home: Option<Home>,
     is_settled: bool,
-    letting_go: LettingGo,
+    output_expiry: ExpiryState,
     disk_reserve: Option<DiskReserve>,
     marks: search::Marks,
     #[cfg(test)]
@@ -424,7 +424,7 @@ impl Store {
             db,
             home: None,
             is_settled: false,
-            letting_go: LettingGo::default(),
+            output_expiry: ExpiryState::default(),
             disk_reserve: path.map(DiskReserve::beside),
             marks: search::Marks::default(),
             #[cfg(test)]
@@ -589,7 +589,7 @@ impl Store {
         let written = write(&tx, &self.output, thread, at_ms, change)?;
         tx.commit()?;
         if change.events.contains(&EventKind::Expired) {
-            self.letting_go.looks_again();
+            self.output_expiry.reset_scan();
         }
         Ok(written)
     }

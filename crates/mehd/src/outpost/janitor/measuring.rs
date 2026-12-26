@@ -2,7 +2,7 @@ use crate::{
     habitat::{LivesIn, measured, sandbox::room::Room},
     home::Home,
     outpost::Outpost,
-    store::{StoreError, output::letting_go::sizes_in},
+    store::{StoreError, output::expiry::output_sizes_in},
     worker::WorkerError,
 };
 use meh_link::disk::{Own, Taken, drop_the_smallest_records};
@@ -100,7 +100,7 @@ impl Outpost {
         };
         let measuring = move || {
             owners.extend(find());
-            records.output = sizes_in(&home.0).map_err(StoreError::Output)?;
+            records.output = output_sizes_in(&home.0).map_err(StoreError::Output)?;
             Ok::<_, StoreError>(measure(&home, &owners, &records))
         };
         let (each, own) = meh_telemetry::blocking(measuring).await??;
