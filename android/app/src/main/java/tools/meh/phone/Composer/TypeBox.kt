@@ -39,12 +39,6 @@ fun TypeBox(
     Layout(
         content = {
             MessageField(gateway, draft, project, prompt, most, drawn, skillsAbove, focus)
-            if (gateway.offersGoal(draft)) {
-                val isOn = gateway.goals[draft] == true
-                IconButton("target", if (isOn) "This is the goal" else "Make this the goal", isOn) {
-                    gateway.setGoal(draft, !isOn)
-                }
-            }
             AttachButton(gateway, draft)
             act()
         },

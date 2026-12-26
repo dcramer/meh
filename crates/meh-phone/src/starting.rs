@@ -87,7 +87,6 @@ impl Starting {
             "title": self.title(index, project, &lists),
             "lists": with_a_choice(lists),
             "notice": compose::notice(index, project, &self.start, now_ms()),
-            "offers_goal": compose::offers_a_goal(index, self.start.worker(index, project), None),
         })
     }
 

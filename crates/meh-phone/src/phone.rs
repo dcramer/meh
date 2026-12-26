@@ -95,6 +95,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     extension::Notes,
+    goal,
     id::{DeviceId, FileId, MessageId, ProfileId, ProjectId, ThreadId},
     thing::{At, Thing},
     words,
@@ -1579,12 +1580,6 @@ impl Actor {
                     None => self.reply(id, Err("That thread isn't there any more".into())),
                 };
             }
-            Ask::Goal { key, on } => {
-                if let Some(of) = Of::keyed(&key) {
-                    self.board.is_a_goal(&of, on);
-                    self.tell(writing::goal(&self.board, &of));
-                }
-            }
             Ask::Detach { key, file } => {
                 if let Some(of) = Of::keyed(&key) {
                     self.board.detaches(&of, file);
@@ -2513,8 +2508,8 @@ impl Actor {
         let listed = self.board.index.threads.get(&thread);
         let asks = listed.is_some_and(|listed| listed.summary.question.is_some());
         let of = Of::Thread(thread);
-        let is_command = self.board.drafts().would_set_a_goal(&of, text)
-            || self.offers.names_a_command(&Whose::Thread { thread }, text);
+        let is_command =
+            goal::is_command(text) || self.offers.names_a_command(&Whose::Thread { thread }, text);
         if files.is_empty() && asks && !is_command {
             let replied = self.page.reply(&self.board, text);
             self.you.is_written_in(thread);

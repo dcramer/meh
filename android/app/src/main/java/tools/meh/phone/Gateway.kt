@@ -147,7 +147,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val answered = mutableStateMapOf<String, Boolean>()
     val drafts = mutableStateMapOf<String, String>()
     val attached = mutableStateMapOf<String, List<JSONObject>>()
-    val goals = mutableStateMapOf<String, Boolean>()
     private val arriving = mutableStateMapOf<String, Int>()
     var loaded by mutableStateOf(false)
     val runPages = mutableMapOf<String, (String) -> Unit>()
@@ -379,16 +378,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         throw error
     }
 
-    fun offersGoal(key: String): Boolean {
-        val its = if (key == "new") start else info(key)
-        return goals[key] == true || its?.bool("offers_goal") == true
-    }
-
-    fun setGoal(key: String, on: Boolean) {
-        goals[key] = on
-        ask("goal", "key" to key, "on" to on)
-    }
-
     fun detach(key: String, file: JSONObject) {
         attached[key] = attached[key].orEmpty() - file
         ask("detach", "key" to key, "file" to file.str("id"))
@@ -565,8 +554,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 val files = event.obj("attached") ?: return
                 attached.clear()
                 for (id in files.keys()) attached[id] = files.rows(id)
-                goals.clear()
-                event.optJSONArray("goals")?.let { all -> repeat(all.length()) { goals[all.getString(it)] = true } }
             }
             "take", "put_back" -> {
                 val typed = drafts[key].orEmpty()
@@ -584,7 +571,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     keepDrafts()
                 }
             }
-            "goal" -> goals[key] = event.bool("on")
             "attached" -> attached[key] = event.rows("attached")
         }
     }

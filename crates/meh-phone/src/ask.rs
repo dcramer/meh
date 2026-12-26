@@ -186,10 +186,6 @@ pub enum Ask {
         path: PathBuf,
         set: u64,
     },
-    Goal {
-        key: String,
-        on: bool,
-    },
     Detach {
         key: String,
         file: FileId,
@@ -367,7 +363,6 @@ impl Ask {
                 | Self::PageSaid { .. }
                 | Self::PageCrashed { .. }
                 | Self::Draft { .. }
-                | Self::Goal { .. }
                 | Self::Attach { .. }
                 | Self::Detach { .. }
         )
@@ -389,7 +384,6 @@ impl Ask {
             | Self::Theme { .. }
             | Self::Zone { .. }
             | Self::Draft { .. }
-            | Self::Goal { .. }
             | Self::WriteNote { .. }
             | Self::Attach { .. }
             | Self::Detach { .. }

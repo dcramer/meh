@@ -265,7 +265,6 @@ pub fn build(
                     "archived": summary.archived.is_some(),
                     "expired": summary.has_expired(),
                     "stoppable": listed.status.can_stop,
-                    "offers_goal": compose::offers_a_goal(index, Some(listed.worker), Some(*id)),
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
                     "pr": Together::of(summary),

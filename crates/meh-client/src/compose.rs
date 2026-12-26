@@ -491,13 +491,6 @@ pub fn signs_in_on(
     }
 }
 
-pub fn offers_a_goal(index: &Index, worker: Option<DeviceId>, thread: Option<ThreadId>) -> bool {
-    let info = worker.and_then(|worker| index.workers.get(&worker));
-    let listed = thread.and_then(|thread| index.threads.get(&thread));
-    let has_one = listed.is_some_and(|listed| listed.summary.goal.is_some());
-    info.is_some_and(|info| info.threads.keeps_goals) && !has_one
-}
-
 pub fn prompt(index: &Index, listed: &Listed) -> String {
     let (summary, status) = (&listed.summary, &listed.status);
     if let Some(until) = status.your_message_goes_out_ms {

@@ -145,7 +145,7 @@ pub struct Draft {
     pub text: String,
     pub attached: Vec<Attached>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_goal: bool,
+    is_goal: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     going: Vec<Going>,
 }
@@ -168,20 +168,13 @@ impl Draft {
         }
     }
 
-    fn says(&self, text: &str) -> String {
-        match self.is_goal {
-            true => goal::put_to(text),
-            false => text.to_owned(),
-        }
-    }
-
     fn is_worth_keeping(&self) -> bool {
         !self.text.trim().is_empty() || !self.attached.is_empty() || !self.going.is_empty()
     }
 
     fn is_untouched(&self) -> bool {
         let has_nothing = self.text.is_empty() && self.attached.is_empty();
-        has_nothing && self.going.is_empty() && !self.is_goal
+        has_nothing && self.going.is_empty()
     }
 
     fn files(&self) -> impl Iterator<Item = &Attached> {
@@ -194,7 +187,7 @@ impl Draft {
         Self {
             text: sent.stays.clone(),
             attached: self.attached.iter().filter(stays).cloned().collect(),
-            is_goal: sent.leaves_the_goal,
+            is_goal: self.is_goal && !sent.stays.trim().is_empty(),
             going: self.going.clone(),
             ..Self::new(self.of.clone(), now_ms)
         }
@@ -206,10 +199,7 @@ impl Draft {
         let text = text.unwrap_or(&self.text).trim_end();
         Going {
             draft: self.id,
-            text: match sent.leaves_the_goal {
-                true => text.to_owned(),
-                false => self.says(text),
-            },
+            text: text.to_owned(),
             attached: self.attached.iter().filter(went).cloned().collect(),
         }
     }
@@ -226,8 +216,6 @@ pub struct Origin {
     draft: DraftId,
     stays: String,
     files: Vec<FileId>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    leaves_the_goal: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -319,6 +307,9 @@ impl Drafts {
                     draft.joins(went);
                 }
             }
+            if std::mem::take(&mut draft.is_goal) {
+                draft.text = goal::put_to(&draft.text);
+            }
             if draft != before {
                 shelf.save_soonest(
                     &draft.of,
@@ -350,14 +341,6 @@ impl Drafts {
 
     pub fn attached(&self, of: &Of) -> &[Attached] {
         self.of(of).map_or(&[], |draft| &draft.attached)
-    }
-
-    pub fn is_goal(&self, of: &Of) -> bool {
-        self.of(of).is_some_and(|draft| draft.is_goal)
-    }
-
-    pub fn would_set_a_goal(&self, of: &Of, text: &str) -> bool {
-        self.is_goal(of) || goal::is_command(text)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&Of, &Draft)> {
@@ -402,10 +385,6 @@ impl Drafts {
 
     pub fn types(&mut self, of: &Of, text: &str, now_ms: u64) -> bool {
         self.change(of, now_ms, |draft| text.clone_into(&mut draft.text))
-    }
-
-    pub fn is_a_goal(&mut self, of: &Of, on: bool, now_ms: u64) -> bool {
-        self.change(of, now_ms, |draft| draft.is_goal = on)
     }
 
     pub fn attaches(&mut self, of: &Of, brought: Arrived, now_ms: u64) {
@@ -472,7 +451,6 @@ impl Drafts {
             draft: draft.id,
             stays,
             files: vec![],
-            leaves_the_goal: draft.is_goal,
         })
     }
 
@@ -509,20 +487,13 @@ impl Drafts {
         if blocks.len() != files.len() {
             return Err("a file you attached isn't there any more".into());
         }
-        let said = self
-            .of(of)
-            .map_or(text.to_owned(), |draft| draft.says(text));
-        if self.is_goal(of) && goal::in_words(&said) == said {
-            return Err("say what the goal is first".into());
-        }
         Ok(Written {
-            content: attached::with_text(blocks, &said),
+            content: attached::with_text(blocks, text),
             origin: self.of(of).map(|draft| Origin {
                 of: of.clone(),
                 draft: draft.id,
                 stays: compose::without(text, &draft.text),
                 files: files.to_vec(),
-                leaves_the_goal: false,
             }),
         })
     }

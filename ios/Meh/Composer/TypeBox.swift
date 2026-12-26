@@ -13,7 +13,6 @@ struct TypeBox<Act: View>: View {
     var body: some View {
         OneOrMoreLines(line: MessageField.line(at: scale), talkSize: talkSize) {
             MessageField(draft: draft, prompt: prompt, most: most, skills: skills)
-            GoalButton(draft: draft)
             AttachButton(draft: draft)
             act
         }
@@ -21,33 +20,6 @@ struct TypeBox<Act: View>: View {
             RoundedRectangle(cornerRadius: talkSize.height / 2)
                 .fill(look.raise)
                 .onTapGesture { skills.focus() }
-        }
-    }
-}
-
-private struct GoalButton: View {
-    let draft: String
-    @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
-
-    private var isOn: Bool { gateway.goals.contains(draft) }
-    private var name: String { isOn ? "This is the goal" : "Make this the goal" }
-
-    var body: some View {
-        if gateway.offersGoal(draft) {
-            Button { gateway.setGoal(draft, !isOn) } label: {
-                Icon(name: "target", size: Size.iconAlone)
-                    .foregroundStyle(isOn ? look.text : look.quiet)
-                    .frame(width: Size.row, height: Size.row)
-                    .background {
-                        if isOn { RoundedRectangle(cornerRadius: Rounded.control).fill(look.pick).frame(width: 30, height: 30) }
-                    }
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(name)
-            .accessibilityAddTraits(isOn ? .isSelected : [])
-            .named(name)
         }
     }
 }

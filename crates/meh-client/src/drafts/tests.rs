@@ -533,55 +533,28 @@ fn a_note_on_a_screen_takes_its_words_and_brings_what_it_is_about() {
 }
 
 #[test]
-fn a_draft_thats_a_goal_goes_as_one_also_after_a_crash_and_only_once() {
+fn a_draft_from_before_that_was_marked_as_a_goal_says_so_in_its_text() {
     let home = Folder::new();
     let mut drafts = open(&home);
     let of = a_thread();
-    assert!(drafts.is_a_goal(&of, true, NOW));
-    drafts.types(&of, "All tests pass", NOW);
-    crashes(drafts);
-    let mut drafts = open(&home);
-    assert!(drafts.is_goal(&of));
-    for typed in ["All tests pass", "/goal All tests pass"] {
-        let written = drafts.written(&of, typed, &[]).unwrap();
-        assert_eq!(written.content, [Block::text("/goal All tests pass")]);
-    }
-    sends(&mut drafts, &of, "All tests pass", &[], true);
-    assert!(!drafts.is_goal(&of));
-    assert!(drafts.would_set_a_goal(&of, "/goal All tests pass"));
-    for text in ["/goal", "/goal clear"] {
-        assert!(drafts.would_set_a_goal(&of, text), "it's never an answer");
-    }
-    assert!(!drafts.would_set_a_goal(&of, "All tests pass"));
-}
-
-#[test]
-fn an_answer_that_comes_before_a_goal_leaves_it_one() {
-    let home = Folder::new();
-    let mut drafts = open(&home);
-    let of = a_thread();
-    drafts.is_a_goal(&of, true, NOW);
-    drafts.types(&of, "All tests pass", NOW);
-    drafts.puts_words_back(&of, "Yes", NOW);
+    drafts.types(&of, "Yes\n\nAll tests pass", NOW);
     let answer = drafts.typed(&of, "Yes");
-    drafts.takes(answer.clone(), false, NOW + 1);
-    assert_eq!(drafts.text(&of), "All tests pass");
-    assert!(drafts.is_goal(&of));
-    crashes(drafts);
-    let drafts = open_after(&home, None);
-    assert_eq!(drafts.text(&of), "Yes\n\nAll tests pass");
-    assert!(drafts.is_goal(&of));
-}
-
-#[test]
-fn a_file_alone_is_no_goal() {
-    let home = Folder::new();
-    let mut drafts = open(&home);
-    let of = a_thread();
-    let file = attach(&mut drafts, &of, "notes.md", b"# Notes");
-    assert!(drafts.written(&of, "", &[file]).is_ok());
-    drafts.is_a_goal(&of, true, NOW);
-    for nothing in ["", "/goal"] {
-        assert!(drafts.written(&of, nothing, &[file]).is_err());
+    let all = drafts.typed(&of, "Yes\n\nAll tests pass");
+    drafts.flush();
+    drop(drafts);
+    let file = its_file(&home);
+    let mut before: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    before["is_goal"] = true.into();
+    let left = [
+        (None, "/goal Yes\n\nAll tests pass"),
+        (answer, "/goal All tests pass"),
+        (all, ""),
+    ];
+    for (sent, text) in left {
+        fs::write(&file, before.to_string()).unwrap();
+        let drafts = open_after(&home, sent.as_ref());
+        assert_eq!(drafts.text(&of), text);
+        drop(drafts);
+        assert_eq!(open(&home).text(&of), text, "only once");
     }
 }

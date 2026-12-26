@@ -141,21 +141,12 @@ fn a_file_picked_before_the_words_were_replaced_never_gets_in() {
 
 #[test]
 fn a_goal_never_answers_a_question() {
-    for is_typed in [true, false] {
-        let mut bench = bench();
-        let thread = bench.thread(Some(QuestionId::made_at(1)));
-        bench.show(thread);
-        if is_typed {
-            bench.say(thread, "/goal All tests pass");
-        } else {
-            bench.ask(json!({"ask": "goal", "key": thread, "on": true}));
-            bench.say(thread, "All tests pass");
-        }
-        let message = bench.actor.board.unsent(thread)[0].id;
-        let sent = bench.actor.board.outbox().get(message).expect("it's sent");
-        let goal = meh_proto::content::Block::text("/goal All tests pass");
-        assert_eq!(sent.content, [goal]);
-        let of = Of::Thread(thread);
-        assert!(!bench.actor.board.drafts().is_goal(&of), "only once");
-    }
+    let mut bench = bench();
+    let thread = bench.thread(Some(QuestionId::made_at(1)));
+    bench.show(thread);
+    bench.say(thread, "/goal All tests pass");
+    let message = bench.actor.board.unsent(thread)[0].id;
+    let sent = bench.actor.board.outbox().get(message).expect("it's sent");
+    let goal = meh_proto::content::Block::text("/goal All tests pass");
+    assert_eq!(sent.content, [goal]);
 }
