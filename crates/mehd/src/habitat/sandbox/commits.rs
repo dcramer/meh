@@ -1,9 +1,12 @@
 use super::{
-    objects::{Packed, change_refs, exact, is_full_id, limited, pack, unpack, without_settings},
+    objects::{Packed, change_refs, pack, unpack},
     store::{ask_the_remote, tips},
 };
 use crate::{
-    git::{self, GitError, commit_at, git, git_within, run},
+    git::{
+        self, GitError, commit_at, exact, git, git_within, is_full_id, limited, run,
+        without_settings,
+    },
     git_proxy::GitProxy,
     habitat::worktree::{came_home, own_branch, where_it_ended},
     repository::{PUSHED, descends, fetch, one_at_a_time},

@@ -1,12 +1,11 @@
 use crate::{
-    git::{self, GitError, Result, run, run_within},
+    git::{GitError, Result, exact, fed, is_full_id, run},
     scratch::Scratch,
 };
 use meh_link::pairing::Bytes;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    ffi::OsStr,
     fs::{self, File},
     path::Path,
     process::Command,
@@ -14,71 +13,12 @@ use std::{
 };
 
 pub const MOST_PACKED: usize = 40 * 1024 * 1024;
-const LARGEST_IN_MEMORY: &str = "512m";
-const NOTHING: &str = "/dev/null";
-const NOT_A_FILE: &str = "/dev/null/none";
 const OBJECTS_AT: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Packed {
     pub commit: String,
     pub objects: Bytes,
-}
-
-pub fn exact() -> Command {
-    let mut git = git::command();
-    git.env("GIT_GRAFT_FILE", NOT_A_FILE)
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_NO_LAZY_FETCH", "1");
-    git
-}
-
-pub fn without_settings() -> Command {
-    let mut git = exact();
-    for name in [
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_DEFAULT_HASH",
-        "GIT_DEFAULT_REF_FORMAT",
-        "GIT_TEMPLATE_DIR",
-    ] {
-        git.env_remove(name);
-    }
-    for name in [
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_SYSTEM",
-        "HOME",
-        "XDG_CONFIG_HOME",
-    ] {
-        git.env(name, NOTHING);
-    }
-    git.env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_ATTR_NOSYSTEM", "1");
-    git
-}
-
-pub fn limited(mut git: Command) -> Command {
-    git.env("GIT_ALLOC_LIMIT", LARGEST_IN_MEMORY);
-    git
-}
-
-pub fn is_full_id(commit: &str) -> bool {
-    let is_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-    commit.len() == 40 && commit.bytes().all(is_hex)
-}
-
-pub fn fed<S: AsRef<OsStr>>(
-    limit: Duration,
-    mut git: Command,
-    dir: &Path,
-    input: &[u8],
-    args: impl IntoIterator<Item = S>,
-) -> Result<Vec<u8>> {
-    let scratch = Scratch::new()?;
-    let file = scratch.join("input");
-    fs::write(&file, input)?;
-    git.stdin(File::open(file)?);
-    run_within(limit, git, dir, args)
 }
 
 const ANSWERS_WITHIN: Duration = Duration::from_secs(60);

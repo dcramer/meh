@@ -275,29 +275,30 @@ async fn fetch(
             let provider = gateway.with(|core| core.view().mine::<State>().provider);
             (provider.fetch)(gateway.clone(), *whose, its.id.clone(), its.is.clone()).await
         }
-        SkillsFrom::Repository(repository) => from_its_commit(gateway, from, repository, its).await,
+        SkillsFrom::Repository(_) => from_its_commit(gateway, from, its).await,
     }
 }
 
 async fn from_its_commit(
     gateway: &Gateway,
     from: &SkillsFrom,
-    repository: &str,
     its: &Lacks,
 ) -> std::result::Result<Copy, Unhad> {
     let is = &its.is;
     let commit = is.commit.as_deref();
     let commit = commit.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))?;
-    let (github, root) = gateway.with(|core| {
+    let (github, root, at) = gateway.with(|core| {
         let view = core.view();
-        let root = view.mine::<State>().copies.root().to_owned();
-        (view.github().clone(), root)
+        let state = view.mine::<State>();
+        let at = state.sources.get(from).and_then(|its| its.at.clone());
+        (view.github().clone(), state.copies.root().to_owned(), at)
     });
-    let opened = match from_github::fetch(&github, &root, repository, commit).await {
+    let at = at.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))?;
+    let opened = match from_github::fetch(&github, (at.id, &at.name), commit).await {
         Ok(opened) => opened,
         Err(Unusable::HasNone(_)) => return Err(Unhad::IsAnother(NOT_IN_IT.into())),
         Err(Unusable::AsLongAsItsThis(why)) => return Err(Unhad::IsAnother(why)),
-        Err(Unusable::CantSee(_)) if from_github::head(&github, repository).await.is_ok() => {
+        Err(Unusable::CantSee(_)) if from_github::head(&github, &at.name).await.is_ok() => {
             return Err(Unhad::IsAnother(NOT_IN_IT.into()));
         }
         Err(Unusable::ForNow(trouble) | Unusable::CantSee(trouble)) => {

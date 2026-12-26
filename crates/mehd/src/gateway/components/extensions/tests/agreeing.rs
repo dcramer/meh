@@ -204,7 +204,7 @@ async fn one_that_replaces_another_is_asked_about_and_starts_as_a_new_one() {
     }
     assert_eq!((its.mark(), its.is_on()), (mark.clone(), true));
     assert_ne!(installation(), before);
-    assert_eq!(its.packages(), [mark.clone()]);
+    assert_eq!(its.packages(), std::slice::from_ref(&mark));
 
     let after = installation();
     its.keeps(mine.clone()).await.unwrap();

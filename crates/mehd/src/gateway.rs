@@ -215,7 +215,7 @@ impl Gateway {
         let this = Device::new(name.to_owned(), DeviceKind::Computer, key.public());
         let is_known = settings.knows_this_device(own, || this.clone());
         let certificate = GatewayCertificate::load_or_create(dir)?;
-        let github = GitHub::new(github);
+        let github = GitHub::new(github, dir.join("clones"));
         let openai = OpenAi::new(openai, key.public().thumbprint());
         let (parts, known) = {
             let tx = store.begin(Keep::Soon)?;

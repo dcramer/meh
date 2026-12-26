@@ -6,7 +6,7 @@ use axum::{
     Json, Router,
     body::{Bytes as Sent, to_bytes},
     extract::{Request, State as Shared},
-    http::{HeaderMap, Method, StatusCode, Uri},
+    http::{HeaderMap, HeaderName, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
@@ -26,13 +26,12 @@ use meh_proto::{
     known::Known,
     pr::{NewPr, PrCard, PrChange, PrId},
 };
+use meh_testing::{GitQuery, GitReply, GitServer};
 use mehd::{gateway::github, outpost::Opened};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::Write,
     net::SocketAddr,
-    process::Stdio,
 };
 use tokio::{net::TcpListener, sync::watch};
 
@@ -298,44 +297,29 @@ async fn serve_git(
         let to = format!("{}/acme/api.git/{rest}?{query}", github.at);
         return (StatusCode::MOVED_PERMANENTLY, [("location", to)]).into_response();
     }
-    let has = |name: &str| {
+    let header = |name: &str| {
         let value = headers.get(name).map(|value| value.to_str().unwrap());
         value.unwrap_or_default().to_owned()
     };
-    let mut backend = mehd::git::command()
-        .arg("http-backend")
-        .env("GIT_PROJECT_ROOT", &*github.repositories)
-        .env("GIT_HTTP_EXPORT_ALL", "1")
-        .env("REMOTE_USER", "dana")
-        .env("REQUEST_METHOD", method.as_str())
-        .env("PATH_INFO", path)
-        .env("QUERY_STRING", query)
-        .env("CONTENT_TYPE", has("content-type"))
-        .env("HTTP_CONTENT_ENCODING", has("content-encoding"))
-        .env("GIT_PROTOCOL", has("git-protocol"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = backend.stdin.take().unwrap();
-    let sending = std::thread::spawn(move || input.write_all(&body));
-    let said = backend.wait_with_output().unwrap().stdout;
-    let _ = sending.join().unwrap();
-    let end = said.windows(4).position(|four| four == b"\r\n\r\n");
-    let (head, body) = said.split_at(end.unwrap() + 4);
-    let mut status = StatusCode::OK;
-    let mut answer = HeaderMap::new();
-    for line in str::from_utf8(head).unwrap().trim().lines() {
-        let (name, value) = line.split_once(": ").unwrap();
-        match name {
-            "Status" => status = value[..3].parse().unwrap(),
-            _ => drop(answer.insert(
-                name.parse::<axum::http::HeaderName>().unwrap(),
-                value.parse().unwrap(),
-            )),
-        }
-    }
-    (status, answer, body.to_vec()).into_response()
+    let reply = GitServer::of(&*github.repositories).answer(GitQuery {
+        method: method.as_str(),
+        path,
+        query,
+        header: &header,
+        body: body.to_vec(),
+    });
+    as_response(reply)
+}
+
+pub fn as_response(reply: GitReply) -> Response {
+    let status = StatusCode::from_u16(reply.status).unwrap();
+    let headers = reply.headers.iter();
+    let headers = headers.map(|(name, value)| {
+        let name: HeaderName = name.parse().unwrap();
+        (name, value.parse().unwrap())
+    });
+    let headers: HeaderMap = headers.collect();
+    (status, headers, reply.body).into_response()
 }
 
 async fn page(

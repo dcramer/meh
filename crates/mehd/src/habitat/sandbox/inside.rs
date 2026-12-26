@@ -1,8 +1,8 @@
 pub mod parts;
 
-use super::objects::{Packed, exact, pack, unpack};
+use super::objects::{Packed, pack, unpack};
 use crate::{
-    git::{GitError, Result, git},
+    git::{GitError, Result, exact, git},
     habitat::worktree::{
         OnUnsaved, Within, Worktree, bring_back, is_on_its_own, is_saved, own_branch, uncommitted,
         why_not,

@@ -1,14 +1,14 @@
 use super::*;
 use crate::git;
 use axum::{
-    body::{Bytes, to_bytes},
-    http::{HeaderName, header::CONTENT_TYPE},
+    body::to_bytes,
+    http::{HeaderName, StatusCode},
     response::IntoResponse,
 };
-use meh_testing::Folder;
+use meh_testing::{Folder, GitQuery, GitServer};
 use std::{
     path::{Path, PathBuf},
-    process::{Output, Stdio},
+    process::Output,
     sync::MutexGuard,
 };
 use tokio::process::Command;
@@ -56,57 +56,31 @@ impl GitHub {
     pub async fn answers(&self, request: GitRequest) -> Response {
         let path = format!("{}.git/{}", request.repository, request.path);
         self.heard().push((path.clone(), request.headers.clone()));
-        let text = |name: &HeaderName| {
-            let value = request.headers.get(name);
+        let (parts, body) = (
+            (request.method, request.query, request.headers),
+            request.body,
+        );
+        let (method, query, headers) = parts;
+        let header = |name: &str| {
+            let value = headers.get(name);
             value.map_or("", |value| value.to_str().unwrap()).to_owned()
         };
-        let mut server = Command::from(git::command());
-        server
-            .arg("http-backend")
-            .env("GIT_PROJECT_ROOT", &*self.folder)
-            .env("GIT_HTTP_EXPORT_ALL", "1")
-            .env("REMOTE_USER", "meh")
-            .env("PATH_INFO", format!("/{path}"))
-            .env("REQUEST_METHOD", request.method.as_str())
-            .env("QUERY_STRING", request.query.clone().unwrap_or_default())
-            .env("CONTENT_TYPE", text(&CONTENT_TYPE))
-            .env(
-                "HTTP_CONTENT_ENCODING",
-                text(&axum::http::header::CONTENT_ENCODING),
-            )
-            .env(
-                "GIT_PROTOCOL",
-                text(&HeaderName::from_static("git-protocol")),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let mut server = server.spawn().unwrap();
-        let sent: Bytes = to_bytes(request.body, usize::MAX).await.unwrap();
-        let mut stdin = server.stdin.take().unwrap();
-        let writes = async move {
-            let _ = stdin.write_all(&sent).await;
-        };
-        let (ended, ()) = tokio::join!(server.wait_with_output(), writes);
-        let said = ended.unwrap().stdout;
-        let ends = said.windows(4).position(|it| it == b"\r\n\r\n").unwrap();
-        let (head, body) = (
-            String::from_utf8_lossy(&said[..ends]),
-            said[ends + 4..].to_vec(),
-        );
-        let mut answer = body.into_response();
-        for (name, value) in head.lines().filter_map(|line| line.split_once(": ")) {
-            match name {
-                "Status" => {
-                    let status = value.split(' ').next().unwrap();
-                    *answer.status_mut() = status.parse().unwrap();
-                }
-                _ => {
-                    let name: HeaderName = name.parse().unwrap();
-                    answer.headers_mut().insert(name, value.parse().unwrap());
-                }
-            }
-        }
-        answer
+        let body = to_bytes(body, usize::MAX).await.unwrap().to_vec();
+        let reply = GitServer::of(&*self.folder).answer(GitQuery {
+            method: method.as_str(),
+            path: &format!("/{path}"),
+            query: &query.unwrap_or_default(),
+            header: &header,
+            body,
+        });
+        let status = StatusCode::from_u16(reply.status).unwrap();
+        let headers = reply.headers.iter();
+        let headers = headers.map(|(name, value)| {
+            let name: HeaderName = name.parse().unwrap();
+            (name, value.parse().unwrap())
+        });
+        let headers: HeaderMap = headers.collect();
+        (status, headers, reply.body).into_response()
     }
 }
 

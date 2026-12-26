@@ -18,6 +18,7 @@ mod gateway_client;
 pub mod gateway_server;
 pub mod gateway_transfer;
 pub mod git;
+mod git_command;
 mod git_proxy;
 mod git_request;
 pub mod habitat;

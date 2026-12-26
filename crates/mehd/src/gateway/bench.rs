@@ -1,5 +1,6 @@
 pub(super) mod acme;
 mod in_github;
+pub(super) mod remote_repository;
 
 use super::{
     Components, Elsewhere, Gateway, GatewayError, Keep,

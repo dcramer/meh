@@ -1,6 +1,6 @@
-use super::objects::{change_refs, exact, existing, fed, is_full_id, without_settings};
+use super::objects::{change_refs, existing};
 use crate::{
-    git::{Result, git, git_within, run},
+    git::{Result, exact, fed, git, git_within, is_full_id, run, without_settings},
     git_proxy::GitProxy,
     private::remove_if_there,
     repository::{fetch, one_at_a_time},

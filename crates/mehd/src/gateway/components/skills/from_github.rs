@@ -1,25 +1,27 @@
-use super::{archive, model::mark};
-use crate::packs::listed::{Listed, Version};
+use super::{
+    model::mark,
+    repository_files::{self, Listing},
+};
 use crate::{
     gateway::{
         base::work::{Failed, Next, Then},
         shared::{
-            coming::Coming,
-            github::GitHub,
+            github::{CloneError, GitHub},
             trouble::{Result, Trouble},
         },
     },
-    packs::copy::{Copy, sum_of_all},
+    packs::{
+        MOST_BYTES,
+        copy::{Copy, sum_of_all},
+        listed::{Listed, Version},
+    },
 };
 use meh_link::api::github::GitHub as SignedIn;
 use meh_proto::skills::repository_of;
 use serde_json::Value;
-use std::{collections::BTreeMap, io, io::Write, path::Path, time::Duration};
-use tokio::time::timeout;
+use std::{collections::BTreeMap, io, time::Duration};
 
 pub(super) const LONGEST_LOOK: Duration = Duration::from_secs(15 * 60);
-const LARGEST_ARCHIVE: u64 = 200 * 1024 * 1024;
-const SILENT_AT_MOST: Duration = Duration::from_secs(60);
 const JSON: &str = "application/vnd.github+json";
 const ONLY_THE_COMMIT: &str = "application/vnd.github.sha";
 
@@ -77,7 +79,7 @@ fn is_a_commit(text: &str) -> bool {
 }
 
 pub(super) async fn head(github: &GitHub, repository: &str) -> Result<Head> {
-    if repository_of(repository).as_deref() != Some(repository) {
+    if repository_of(repository) != Some(repository.to_ascii_lowercase()) {
         return Err(Trouble::Refused("that isn't a GitHub repository".into()));
     }
     let unreachable = |_| Trouble::Unreachable("GitHub");
@@ -105,30 +107,53 @@ pub(super) async fn head(github: &GitHub, repository: &str) -> Result<Head> {
     })
 }
 
+impl From<CloneError> for Unusable {
+    fn from(error: CloneError) -> Self {
+        match error {
+            CloneError::TooBig | CloneError::TooManyFiles => {
+                Self::AsLongAsItsThis(error.to_string())
+            }
+            CloneError::NoSuchCommit => Self::CantSee(Trouble::NotFound(error.to_string())),
+            CloneError::ForNow(trouble) => Self::ForNow(trouble),
+        }
+    }
+}
+
+impl From<repository_files::Unusable> for Unusable {
+    fn from(why: repository_files::Unusable) -> Self {
+        match why {
+            repository_files::Unusable::NoSkills => Self::HasNone(why.to_string()),
+            why => Self::AsLongAsItsThis(why.to_string()),
+        }
+    }
+}
+
 pub(super) async fn fetch(
     github: &GitHub,
-    root: &Path,
-    repository: &str,
+    (id, name): (u64, &str),
     commit: &str,
 ) -> std::result::Result<Opened, Unusable> {
-    let archive = Coming::to(root).map_err(unsaved)?;
-    download(github, repository, commit, &archive).await?;
-    let (repository, commit) = (repository.to_owned(), commit.to_owned());
+    let clone = github.clone_of(id, name).await?;
+    let listing = Listing::of(clone.tree(commit).await?)?;
+    let sheets = clone
+        .contents(listing.needs_to_choose(), MOST_BYTES)
+        .await?;
+    let chosen = listing.choose(&sheets, name)?;
+    let contents = clone.contents(chosen.needs(), MOST_BYTES).await;
+    let contents = contents.map_err(|why| match why {
+        CloneError::TooBig => repository_files::Unusable::TooBig.into(),
+        why => Unusable::from(why),
+    })?;
+    let commit = commit.to_owned();
     let opened = meh_telemetry::blocking(move || {
-        let opened = archive::open(archive.path(), &repository).map_err(|why| match why {
-            archive::Unusable::Unreadable(error) if error.raw_os_error().is_some() => {
-                unsaved(error).into()
-            }
-            archive::Unusable::NoSkills => Unusable::HasNone(why.to_string()),
-            why => Unusable::AsLongAsItsThis(why.to_string()),
-        })?;
-        each(opened, &commit).map_err(|error| Unusable::AsLongAsItsThis(error.to_string()))
+        each(chosen.opened(&contents)?, &commit)
+            .map_err(|error| Unusable::AsLongAsItsThis(error.to_string()))
     });
     opened.await.map_err(|error| unsaved(error.into()))?
 }
 
-fn each(opened: archive::Opened, commit: &str) -> io::Result<Opened> {
-    let archive::Opened { pack, mut abouts } = opened;
+fn each(opened: repository_files::Opened, commit: &str) -> io::Result<Opened> {
+    let repository_files::Opened { pack, mut abouts } = opened;
     let mut all = Opened::default();
     for (name, files) in pack.skills {
         let copy = Copy::of(files)?;
@@ -144,35 +169,4 @@ fn each(opened: archive::Opened, commit: &str) -> io::Result<Opened> {
         all.copies.insert(name, copy);
     }
     Ok(all)
-}
-
-async fn download(
-    github: &GitHub,
-    repository: &str,
-    commit: &str,
-    to: &Coming,
-) -> std::result::Result<(), Unusable> {
-    let path = format!("/repos/{repository}/tarball/{commit}");
-    let ask = github.rest(&path).timeout(LONGEST_LOOK);
-    let coming = github.answered(ask.header("accept", JSON)).await;
-    let mut coming = coming.map_err(|why| match why {
-        Trouble::NotFound(_) => Unusable::CantSee(why),
-        why => Unusable::ForNow(why),
-    })?;
-    let mut file = std::fs::File::create(to.path()).map_err(unsaved)?;
-    let mut size = 0;
-    let unreachable = |_| Trouble::Unreachable("GitHub");
-    loop {
-        let part = timeout(SILENT_AT_MOST, coming.chunk()).await;
-        let part = part.map_err(|_| Trouble::Unreachable("GitHub"))?;
-        let Some(part) = part.map_err(unreachable)? else {
-            return Ok(());
-        };
-        size += part.len() as u64;
-        if size > LARGEST_ARCHIVE {
-            let why = "it's too big a repository";
-            return Err(Unusable::AsLongAsItsThis(why.into()));
-        }
-        file.write_all(&part).map_err(unsaved)?;
-    }
 }

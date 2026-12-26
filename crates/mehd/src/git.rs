@@ -1,40 +1,18 @@
-use crate::{git_proxy::GitProxy, patience::output_within, search_path};
-use std::{
-    ffi::OsStr,
-    io,
-    path::Path,
-    process::{Command, Output, Stdio},
-    time::Duration,
-};
+use crate::{git_command, git_proxy::GitProxy, search_path};
+use std::{ffi::OsStr, path::Path, process::Command, time::Duration};
 
-#[derive(Debug, thiserror::Error)]
-pub enum GitError {
-    #[error("couldn't run git: {0}")]
-    Spawn(#[from] std::io::Error),
-    #[error("{0}")]
-    Git(String),
-}
-
-pub type Result<T> = std::result::Result<T, GitError>;
-
-const SAYS_ANOTHER_REPOSITORY: [&str; 8] = [
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_PREFIX",
-    "GIT_SHALLOW_FILE",
-    "GIT_WORK_TREE",
-];
+pub use git_command::{GitError, Result, fed, is_full_id, limited, run, run_within};
 
 pub fn command() -> Command {
-    let mut git = search_path::command("git");
-    for name in SAYS_ANOTHER_REPOSITORY {
-        git.env_remove(name);
-    }
-    git.stdin(Stdio::null());
-    git
+    git_command::for_any_repository(search_path::command("git"))
+}
+
+pub fn exact() -> Command {
+    git_command::exact(command())
+}
+
+pub fn without_settings() -> Command {
+    git_command::without_settings(command())
 }
 
 pub fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result<String> {
@@ -76,117 +54,14 @@ fn command_with_proxy(git_proxy: Option<&GitProxy>) -> Command {
     git
 }
 
-pub fn run<S: AsRef<OsStr>>(
-    git: Command,
-    dir: &Path,
-    args: impl IntoIterator<Item = S>,
-) -> Result<Vec<u8>> {
-    run_for(None, git, dir, args)
-}
-
-pub fn run_within<S: AsRef<OsStr>>(
-    limit: Duration,
-    git: Command,
-    dir: &Path,
-    args: impl IntoIterator<Item = S>,
-) -> Result<Vec<u8>> {
-    run_for(Some(limit), git, dir, args)
-}
-
-fn run_for<S: AsRef<OsStr>>(
-    limit: Option<Duration>,
-    mut git: Command,
-    dir: &Path,
-    args: impl IntoIterator<Item = S>,
-) -> Result<Vec<u8>> {
-    let args: Vec<S> = args.into_iter().collect();
-    let verb = verb(&args);
-    let span = meh_telemetry::process("git", &verb);
-    git.arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_EDITOR", "true")
-        .env("GIT_SEQUENCE_EDITOR", "true")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LC_ALL", "C");
-    let out = output(&mut git, limit).inspect_err(|_| meh_telemetry::exited(&span, None))?;
-    let code = out.status.code();
-    if is_an_answer(&verb, code) {
-        meh_telemetry::answered(&span, code);
-    } else {
-        meh_telemetry::exited(&span, code);
-    }
-    if !out.status.success() {
-        return Err(GitError::Git(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(out.stdout)
-}
-
-fn is_an_answer(verb: &str, code: Option<i32>) -> bool {
-    match code {
-        Some(1) => [
-            "cat-file",
-            "config",
-            "diff",
-            "grep",
-            "ls-files",
-            "merge-base",
-            "rev-parse",
-        ]
-        .contains(&verb),
-        Some(2) => verb == "remote",
-        _ => false,
-    }
-}
-
-fn verb<S: AsRef<OsStr>>(args: &[S]) -> String {
-    let mut args = args.iter().map(|arg| arg.as_ref().to_string_lossy());
-    while let Some(arg) = args.next() {
-        if arg == "-c" {
-            args.next();
-        } else if !arg.starts_with('-') {
-            return arg.into_owned();
-        }
-    }
-    String::new()
-}
-
 pub fn commit_at(dir: &Path, name: &str) -> Option<String> {
     git(dir, ["rev-parse", "--verify", "--quiet", name]).ok()
-}
-
-fn output(git: &mut Command, limit: Option<Duration>) -> io::Result<Output> {
-    let Some(limit) = limit else {
-        return git.output();
-    };
-    output_within(limit, git).unwrap_or_else(|| {
-        let why = format!("it didn't finish in {} seconds", limit.as_secs());
-        Err(io::Error::new(io::ErrorKind::TimedOut, why))
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::repository::fixture::Repo;
-
-    #[test]
-    fn git_can_say_no_without_having_failed() {
-        for (verb, code, is_answer) in [
-            ("merge-base", Some(1), true),
-            ("merge-base", Some(128), false),
-            ("remote", Some(2), true),
-            ("remote", Some(1), false),
-            ("cat-file", Some(1), true),
-            ("push", Some(1), false),
-            ("diff", None, false),
-        ] {
-            assert_eq!(is_an_answer(verb, code), is_answer, "{verb} {code:?}");
-        }
-    }
 
     #[test]
     fn git_that_hangs_is_stopped_with_what_it_started() {
@@ -197,17 +72,6 @@ mod tests {
         let ends = ["-c", "alias.ends=!echo done; :", "ends"];
         let said = git_within(Duration::from_secs(60), &folder, ends, None);
         assert_eq!(said.unwrap(), b"done\n");
-    }
-
-    #[test]
-    fn a_trace_says_what_git_was_asked_for() {
-        assert_eq!(
-            verb(&["-c", "a=b", "-c", "c=d", "fetch", "origin"]),
-            "fetch"
-        );
-        assert_eq!(verb(&["worktree", "add"]), "worktree");
-        assert_eq!(verb(&["--git-dir=/a", "rev-list", "--all"]), "rev-list");
-        assert_eq!(verb::<&str>(&[]), "");
     }
 
     #[test]

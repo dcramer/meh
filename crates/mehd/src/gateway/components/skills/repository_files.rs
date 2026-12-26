@@ -1,23 +1,20 @@
-use crate::packs::{
-    MOST_BYTES, Pack, Packed,
-    about::{About, for_agents},
-    is_a_name,
+use crate::{
+    gateway::shared::github::{Contents, EntryKind, TreeEntry},
+    packs::{
+        MOST_BYTES, Pack, Packed,
+        about::{About, for_agents},
+        is_a_name,
+    },
 };
-use flate2::read::GzDecoder;
 use meh_link::pairing::Bytes;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::File,
-    io::{self, Read},
     path::{Component, Path},
 };
-use tar::{Archive, EntryType};
 
 const SHEET: &str = "SKILL.md";
-const LARGEST_SHEET: u64 = 1024 * 1024;
-const LARGEST_OPENED: u64 = 2 * 1024 * 1024 * 1024;
+const LARGEST_SHEET: usize = 1024 * 1024;
 const LONGEST_PATH: usize = 1024;
-const MOST_LISTED: usize = 500_000;
 const MOST_SHEETS: usize = 10_000;
 const MOST_SKILLS: usize = 1_000;
 const MOST_FILES: usize = 10_000;
@@ -40,10 +37,6 @@ pub enum Unusable {
     TooManySkills,
     #[error("its skills have more than {MOST_FILES} files")]
     TooManyFiles,
-    #[error("it has too many files")]
-    TooManyListed,
-    #[error("couldn't read what GitHub sent: {0}")]
-    Unreadable(#[from] io::Error),
 }
 
 pub struct Opened {
@@ -51,69 +44,122 @@ pub struct Opened {
     pub abouts: BTreeMap<String, String>,
 }
 
+struct File {
+    object: String,
+    is_program: bool,
+}
+
 #[derive(Default)]
-struct Listing {
-    files: BTreeSet<String>,
+pub struct Listing {
+    files: BTreeMap<String, File>,
+    link_objects: BTreeMap<String, String>,
     links: BTreeMap<String, String>,
-    sheets: BTreeMap<String, About>,
 }
 
-pub fn open(archive: &Path, repository: &str) -> Result<Opened, Unusable> {
-    let listing = list(archive)?;
-    let chosen = choose(&listing.sheets, repository);
-    if chosen.is_empty() {
-        return Err(Unusable::NoSkills);
-    }
-    if chosen.len() > MOST_SKILLS {
-        return Err(Unusable::TooManySkills);
-    }
-    let wanted = wanted(&listing, &chosen)?;
-    let mut pack = Pack::default();
-    let mut room = MOST_BYTES;
-    each(archive, |path, mut entry| {
-        let Some(places) = wanted.get(&path) else {
-            return Ok(());
-        };
-        let is_program = entry.header().mode()? & 0o111 != 0;
-        let mut content = vec![];
-        entry.by_ref().take(room + 1).read_to_end(&mut content)?;
-        for (skill, inside) in places {
-            room = room
-                .checked_sub(content.len() as u64)
-                .ok_or(Unusable::TooBig)?;
-            let content = Bytes(content.clone());
-            let file = Packed {
-                is_program,
-                content,
+pub struct Chosen {
+    listing: Listing,
+    places: Places,
+    abouts: BTreeMap<String, String>,
+}
+
+impl Listing {
+    pub fn of(entries: Vec<TreeEntry>) -> Result<Self, Unusable> {
+        let mut listing = Self::default();
+        for TreeEntry { path, kind, object } in entries {
+            let Some(path) = plain(Path::new(&path)).filter(|path| !path.is_empty()) else {
+                continue;
             };
-            let files = pack.skills.entry(skill.clone()).or_default();
-            files.insert(inside.clone(), file);
+            if kind == EntryKind::Link {
+                listing.link_objects.insert(path, object);
+                continue;
+            }
+            let is_program = kind == EntryKind::Program;
+            listing.files.insert(path, File { object, is_program });
         }
-        Ok(())
-    })?;
-    let abouts = chosen
-        .into_iter()
-        .map(|(name, folder)| (name, listing.sheets[&folder].description.clone()));
-    let abouts = abouts.collect();
-    Ok(Opened { pack, abouts })
+        if listing.sheets().nth(MOST_SHEETS).is_some() {
+            return Err(Unusable::TooManySkills);
+        }
+        Ok(listing)
+    }
+
+    fn sheets(&self) -> impl Iterator<Item = (&str, &File)> {
+        let files = self.files.iter();
+        let sheets = files.filter(|(path, _)| name_of(path) == SHEET);
+        sheets.map(|(path, file)| (folder_of(path), file))
+    }
+
+    pub fn needs_to_choose(&self) -> BTreeSet<String> {
+        let sheets = self.sheets().map(|(_, file)| &file.object);
+        sheets.chain(self.link_objects.values()).cloned().collect()
+    }
+
+    pub fn choose(mut self, contents: &Contents, repository: &str) -> Result<Chosen, Unusable> {
+        for (path, object) in std::mem::take(&mut self.link_objects) {
+            let to = contents.get(&object).and_then(|to| str::from_utf8(to).ok());
+            let to = to.and_then(|to| plain(&Path::new(folder_of(&path)).join(to)));
+            if let Some(to) = to {
+                self.links.insert(path, to);
+            }
+        }
+        let sheets = self.sheets().map(|(folder, file)| {
+            let sheet = contents.get(&file.object).map_or(&[][..], Vec::as_slice);
+            let sheet = &sheet[..sheet.len().min(LARGEST_SHEET)];
+            (
+                folder.to_owned(),
+                for_agents(&String::from_utf8_lossy(sheet)),
+            )
+        });
+        let sheets: BTreeMap<_, _> = sheets.collect();
+        let chosen = choose(&sheets, repository);
+        if chosen.is_empty() {
+            return Err(Unusable::NoSkills);
+        }
+        if chosen.len() > MOST_SKILLS {
+            return Err(Unusable::TooManySkills);
+        }
+        let places = wanted(&self, &chosen)?;
+        let abouts = chosen
+            .into_iter()
+            .map(|(name, folder)| (name, sheets[&folder].description.clone()));
+        Ok(Chosen {
+            places,
+            abouts: abouts.collect(),
+            listing: self,
+        })
+    }
 }
 
-fn each(
-    archive: &Path,
-    mut take: impl FnMut(String, tar::Entry<'_, io::Take<GzDecoder<File>>>) -> Result<(), Unusable>,
-) -> Result<(), Unusable> {
-    let opened = GzDecoder::new(File::open(archive)?).take(LARGEST_OPENED);
-    let mut archive = Archive::new(opened);
-    for entry in archive.entries()? {
-        let entry = entry?;
-        let path = entry.path()?.into_owned();
-        let mut parts = path.components();
-        parts.next();
-        if let Some(path) = plain(parts.as_path()).filter(|path| !path.is_empty()) {
-            take(path, entry)?;
-        }
+impl Chosen {
+    pub fn needs(&self) -> BTreeSet<String> {
+        let paths = self.places.keys();
+        paths
+            .map(|path| self.listing.files[path].object.clone())
+            .collect()
     }
-    Ok(())
+
+    pub fn opened(self, contents: &Contents) -> Result<Opened, Unusable> {
+        let mut pack = Pack::default();
+        let mut room = MOST_BYTES;
+        for (path, places) in &self.places {
+            let File { object, is_program } = &self.listing.files[path];
+            let content = contents.get(object).cloned().unwrap_or_default();
+            for (skill, inside) in places {
+                room = room
+                    .checked_sub(content.len() as u64)
+                    .ok_or(Unusable::TooBig)?;
+                let file = Packed {
+                    is_program: *is_program,
+                    content: Bytes(content.clone()),
+                };
+                let files = pack.skills.entry(skill.clone()).or_default();
+                files.insert(inside.clone(), file);
+            }
+        }
+        Ok(Opened {
+            pack,
+            abouts: self.abouts,
+        })
+    }
 }
 
 fn plain(path: &Path) -> Option<String> {
@@ -127,40 +173,6 @@ fn plain(path: &Path) -> Option<String> {
         }
     }
     Some(parts.join("/")).filter(|path| path.len() <= LONGEST_PATH)
-}
-
-fn list(archive: &Path) -> Result<Listing, Unusable> {
-    let mut listing = Listing::default();
-    each(archive, |path, mut entry| {
-        match entry.header().entry_type() {
-            EntryType::Regular | EntryType::Continuous => {
-                if name_of(&path) == SHEET {
-                    let mut sheet = vec![];
-                    entry.by_ref().take(LARGEST_SHEET).read_to_end(&mut sheet)?;
-                    let folder = folder_of(&path).to_owned();
-                    let about = for_agents(&String::from_utf8_lossy(&sheet));
-                    listing.sheets.insert(folder, about);
-                    if listing.sheets.len() > MOST_SHEETS {
-                        return Err(Unusable::TooManySkills);
-                    }
-                }
-                listing.files.insert(path);
-            }
-            EntryType::Symlink => {
-                let to = entry.link_name()?;
-                let to = to.and_then(|to| plain(&Path::new(folder_of(&path)).join(to)));
-                if let Some(to) = to {
-                    listing.links.insert(path, to);
-                }
-            }
-            _ => {}
-        }
-        match listing.files.len() + listing.links.len() > MOST_LISTED {
-            true => Err(Unusable::TooManyListed),
-            false => Ok(()),
-        }
-    })?;
-    Ok(listing)
 }
 
 fn name_of(path: &str) -> &str {
@@ -258,8 +270,8 @@ fn start_of(folder: &str) -> String {
 impl Listing {
     fn files_in(&self, folder: &str) -> impl Iterator<Item = (&str, &str)> {
         let start = start_of(folder);
-        let files = self.files.range(start.clone()..).map(String::as_str);
-        files.map_while(move |path| Some((path, path.strip_prefix(&start)?)))
+        let files = self.files.range(start.clone()..);
+        files.map_while(move |(path, _)| Some((&**path, path.strip_prefix(&start)?)))
     }
 
     fn links_in(&self, folder: &str) -> impl Iterator<Item = (&str, &str, &str)> {
@@ -276,7 +288,7 @@ fn wanted(listing: &Listing, chosen: &BTreeMap<String, String>) -> Result<Places
             wants.add(path, skill, to.to_owned())?;
         }
         for (link, to, target) in listing.links_in(folder) {
-            if listing.files.contains(target) {
+            if listing.files.contains_key(target) {
                 wants.add(target, skill, to.to_owned())?;
                 continue;
             }
@@ -292,45 +304,30 @@ fn wanted(listing: &Listing, chosen: &BTreeMap<String, String>) -> Result<Places
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
-    use flate2::{Compression, write::GzEncoder};
-
-    pub enum Item<'a> {
+    enum Item<'a> {
         File(&'a str, &'a str),
         Program(&'a str, &'a str),
         Link(&'a str, &'a str),
     }
     use Item::{File as Doc, Link, Program};
 
-    pub fn archive(items: &[Item<'_>]) -> Vec<u8> {
-        let mut builder = tar::Builder::new(GzEncoder::new(vec![], Compression::fast()));
-        for item in items {
-            let mut header = tar::Header::new_gnu();
-            let (path, content) = match item {
-                Doc(path, content) | Program(path, content) => (path, *content),
-                Link(path, _) => (path, ""),
-            };
-            let path = format!("acme-skills-0f/{path}");
-            header.set_mode(match item {
-                Program(..) => 0o755,
-                _ => 0o644,
-            });
-            header.set_size(content.len() as u64);
-            if let Link(_, to) = item {
-                header.set_entry_type(EntryType::Symlink);
-                builder.append_link(&mut header, path, to).unwrap();
-            } else {
-                let content = content.as_bytes();
-                builder.append_data(&mut header, path, content).unwrap();
-            }
-        }
-        builder.into_inner().unwrap().finish().unwrap()
-    }
-
     fn opened(items: &[Item<'_>]) -> Result<Opened, Unusable> {
-        let folder = meh_testing::Folder::new();
-        open(&folder.write("saved", archive(items)), "acme/skills")
+        let mut contents = Contents::new();
+        let entries = items.iter().enumerate().map(|(at, item)| {
+            let (kind, path, content) = match item {
+                Doc(path, content) => (EntryKind::File, path, content),
+                Program(path, content) => (EntryKind::Program, path, content),
+                Link(path, to) => (EntryKind::Link, path, to),
+            };
+            let object = at.to_string();
+            contents.insert(object.clone(), content.as_bytes().to_vec());
+            let path = (*path).to_owned();
+            TreeEntry { path, kind, object }
+        });
+        let listing = Listing::of(entries.collect())?;
+        listing.choose(&contents, "acme/skills")?.opened(&contents)
     }
 
     fn files(opened: &Opened, skill: &str) -> Vec<String> {

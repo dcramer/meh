@@ -168,7 +168,8 @@ async fn asks_github(gateway: &Gateway, repository: String) -> Did {
     let github = gateway.with(|core| core.view().github().clone());
     let from = SkillsFrom::Repository(repository.clone());
     let signed_in = gateway.with(|core| core.view().index().github.clone());
-    let head = from_github::head(&github, &repository).await?;
+    let name = gateway.with(|core| core.view().mine::<State>().name_at_github(&from));
+    let head = from_github::head(&github, name.as_deref().unwrap_or(&repository)).await?;
     let mark = head.mark(&signed_in).ok_or_else(|| github.why_not())?;
     let Known {
         at,
@@ -182,7 +183,7 @@ async fn asks_github(gateway: &Gateway, repository: String) -> Did {
     }
     let (found, why) = match same.is_some() && has_its_copies {
         true => (None, None),
-        false => match from_github::fetch(&github, &root, &repository, &head.commit).await {
+        false => match from_github::fetch(&github, (head.id, &head.name), &head.commit).await {
             Ok(opened) => (Some(written(&root, &from, &mark, opened).await?), None),
             Err(Unusable::HasNone(why)) => (Some(Found::default()), Some(why)),
             Err(Unusable::AsLongAsItsThis(why)) => (None, Some(why)),

@@ -3,11 +3,11 @@ use super::{
         clone::{discard, put_away},
         fixture::{Project, Room},
         inside::bring_in,
-        objects::{fed, pack_up_to},
+        objects::pack_up_to,
     },
     *,
 };
-use crate::repository::fixture::commit;
+use crate::{git::fed, repository::fixture::commit};
 use meh_link::pairing::Bytes;
 
 fn at_home(project: &Project, room: &Room) -> Option<String> {

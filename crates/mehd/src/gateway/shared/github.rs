@@ -1,3 +1,7 @@
+mod clones;
+
+pub use clones::{CloneError, Clones, Contents, EntryKind, TreeEntry};
+
 use crate::{
     gateway::shared::trouble::{Result, Trouble},
     now_ms,
@@ -15,6 +19,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fmt::Write,
+    path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -102,6 +107,7 @@ struct Inner {
     git: Sender,
     renamed: Mutex<BTreeMap<String, Called>>,
     places: Places,
+    clones: Clones,
     token: Mutex<Result<Hidden>>,
     points: Mutex<Option<Points>>,
     page_points: Mutex<Option<Points>>,
@@ -144,7 +150,7 @@ fn unreachable<E>(_: E) -> Trouble {
 }
 
 impl GitHub {
-    pub fn new(places: Places) -> Self {
+    pub fn new(places: Places, clones: PathBuf) -> Self {
         let http = downloads(&places.api)
             .timeout(Duration::from_secs(30))
             .user_agent("meh");
@@ -158,6 +164,7 @@ impl GitHub {
             renamed: Mutex::default(),
             http: http.expect("the client's settings are fixed"),
             places,
+            clones: Clones::new(clones),
             token: Mutex::new(Err(SIGNED_OUT)),
             points: Mutex::default(),
             page_points: Mutex::default(),
@@ -175,6 +182,10 @@ impl GitHub {
 
     pub fn git_sender(&self) -> &Sender {
         &self.0.git
+    }
+
+    pub fn clones(&self) -> &Clones {
+        &self.0.clones
     }
 
     pub fn site(&self) -> &str {
@@ -415,7 +426,7 @@ mod tests {
         });
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let site = at.clone();
-        let github = GitHub::new(Places { site, api: at });
+        let github = GitHub::new(Places { site, api: at }, "/dev/null".into());
         let told = Arc::new(Mutex::new(vec![]));
         let hears = told.clone();
         github.is_heard_by(Arc::new(move |said| {

@@ -1,4 +1,3 @@
-mod archive;
 mod brought;
 mod copies;
 mod fetching;
@@ -9,6 +8,7 @@ mod model;
 mod older;
 mod provider;
 mod reading;
+mod repository_files;
 mod requests;
 mod shown;
 mod store;
@@ -52,6 +52,13 @@ pub struct State {
     told: BTreeMap<DeviceId, Vec<GivenSkill>>,
     lists: there::Lists,
     brought: brought::Brought,
+}
+
+impl State {
+    fn name_at_github(&self, from: &SkillsFrom) -> Option<String> {
+        let at = self.sources.get(from)?.at.as_ref()?;
+        (!at.name.is_empty()).then(|| at.name.clone())
+    }
 }
 
 pub fn load(tx: &Tx, home: &Path, provider: Provider) -> Result<State> {

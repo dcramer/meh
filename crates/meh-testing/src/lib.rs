@@ -1,6 +1,7 @@
 mod alike;
 mod disk;
 mod folder;
+mod git_server;
 pub mod media;
 mod needs;
 mod pretend;
@@ -11,6 +12,7 @@ mod timeline;
 pub use alike::alike;
 pub use disk::{Disk, on_a_disk_that_stalls};
 pub use folder::{Folder, Within};
+pub use git_server::{Committed, GitQuery, GitReply, GitServer};
 pub use needs::{Need, needs};
 pub use pretend::{Pretend, created, summary};
 #[cfg(unix)]

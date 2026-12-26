@@ -3,12 +3,17 @@ use crate::{
         Gateway, Keep, View, While,
         base::work::{Did, Every, Job, Next},
         components::{notifications, threads},
+        shared::trouble::Trouble,
     },
     now_ms,
 };
 use meh_link::api::work::{Key, Kind};
-use std::time::Duration;
+use std::{
+    io,
+    time::{Duration, SystemTime},
+};
 
+const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const HOURLY: Duration = Duration::from_secs(60 * 60);
 const LONGEST: Duration = Duration::from_secs(60);
 const REST_MS: u64 = 1000;
@@ -21,7 +26,25 @@ pub fn follow(view: &mut View) {
         limit: LONGEST,
         is_shown: false,
     };
-    view.work(|work| work.want(job, |gateway, _| tidies(gateway)));
+    let clones = Job {
+        key: Key::new(Kind::Tidying, "clones"),
+        every: Every::always(DAILY),
+        ..job.clone()
+    };
+    view.work(|work| {
+        work.want(job, |gateway, _| tidies(gateway));
+        work.want(clones, |gateway, _| tidies_clones(gateway));
+    });
+}
+
+async fn tidies_clones(gateway: Gateway) -> Did {
+    let github = gateway.with(|core| core.view().github().clone());
+    let tidied = meh_telemetry::blocking(move || github.clones().tidy(SystemTime::now())).await;
+    tidied
+        .map_err(io::Error::from)
+        .flatten()
+        .map_err(|error| Trouble::Refused(format!("couldn't tidy the clones: {error}")))?;
+    Ok(Next::Usual)
 }
 
 pub async fn tidies(gateway: Gateway) -> Did {

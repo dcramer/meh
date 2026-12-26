@@ -1,9 +1,9 @@
 use super::{
-    objects::{change_refs, exact, existing, pack, unpack, without_settings},
+    objects::{change_refs, existing, pack, unpack},
     store::tips,
 };
 use crate::{
-    git::{GitError, Result, commit_at, git, git_bytes, run},
+    git::{GitError, Result, commit_at, exact, git, git_bytes, run, without_settings},
     habitat::worktree::{
         Leaving, Worktree, came_home, free_spot, keep, kept, move_aside, own_branch,
     },
