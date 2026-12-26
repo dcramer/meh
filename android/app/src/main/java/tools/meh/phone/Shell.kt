@@ -307,7 +307,7 @@ private fun MainPane(
         }
         Place.Empty -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             if (showSidebar != null) {
-                Box(Modifier.align(Alignment.Start)) { IconButton("panel-left", "Show the sidebar", action = showSidebar) }
+                Box(Modifier.align(Alignment.Start)) { ShowSidebarButton(backToThreads = false, showSidebar) }
             }
             Spacer(Modifier.weight(1f))
             val words = when {

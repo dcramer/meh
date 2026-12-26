@@ -53,7 +53,7 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
     BoxWithConstraints(Modifier.fillMaxSize().background(look.ink)) {
         val margin = ReadingColumn.within(maxWidth).margin
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            SettingsBar("Inbox", null, showSidebar = showSidebar) {
+            SettingsBar("Inbox", null, showSidebar = showSidebar, backToThreads = true) {
                 if (!security && readable.isNotEmpty()) {
                     IconButton("check-check", "Mark all as read") {
                         gateway.ask("read_notifications", "ids" to readable)

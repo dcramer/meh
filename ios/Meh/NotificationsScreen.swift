@@ -106,7 +106,7 @@ struct NotificationsScreen: View {
     var body: some View {
         let readable = shown.filter(\.canRead).map(\.id)
         VStack(spacing: 0) {
-            TopBar(title: "Inbox") {
+            TopBar(title: "Inbox", backToThreads: true) {
                 if !isSecurity, !readable.isEmpty {
                     IconButton(icon: "check-check", name: "Mark all as read") { gateway.read(readable) }
                 }

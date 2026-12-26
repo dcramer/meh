@@ -138,7 +138,7 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
             gateway, looking, pages, trail::looksInPage, trail::leave, back, trail::opensFromPage, column
         ) { shown, on, _ ->
             val name = shown?.str("title").orEmpty()
-            SettingsBar(name, back, shown?.str("subtitle").orEmpty(), showSidebar)
+            SettingsBar(name, back, shown?.str("subtitle").orEmpty(), showSidebar, backToThreads = true)
             val picks = shown?.rows("picks").orEmpty()
             if (picks.isNotEmpty()) {
                 PickRow(on, picks, column.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 8.dp))

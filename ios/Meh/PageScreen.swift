@@ -58,7 +58,7 @@ private struct PageScreen: View {
 
     var body: some View {
         LooksAt(looking: $looking, number: number, again: again, open: open, inset: column.margin) { _, shown, on in
-            TopBar(title: shown?.title ?? "", note: shown?.subtitle, back: back) {}
+            TopBar(title: shown?.title ?? "", note: shown?.subtitle, back: back, backToThreads: true) {}
             if let picks = shown?.picks, !picks.isEmpty {
                 PickRow(on: on, picks: picks)
                     .padding(.horizontal, column.margin)

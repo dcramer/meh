@@ -228,6 +228,7 @@ final class HtmlTests: PhoneTests {
 
     func testAProjectsPageStaysWhileThreadsOpenFromPanelsAboveIt() {
         let phone = opensPage("Graph")
+        if !phone.hasColumns { phone.shown(phone.named("Threads"), "the button back to the threads on a page") }
         let ways: [(String, () -> Void)] = [
             ("its button", { phone.tap("Back") }),
             ("a swipe from the edge", { if Phone.isPad { phone.tap("Back") } else { phone.swipeBack() } }),

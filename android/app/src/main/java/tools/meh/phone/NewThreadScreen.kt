@@ -93,7 +93,7 @@ private fun NewThread(
             Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = left, end = column.margin),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (showSidebar != null) IconButton("panel-left", "Show the sidebar", action = showSidebar)
+            if (showSidebar != null) ShowSidebarButton(backToThreads = false, showSidebar)
             if (project != null) StartingAt(project.str("name"), choices, choosing)
         }
         Column(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {

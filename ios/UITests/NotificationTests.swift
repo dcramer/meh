@@ -60,6 +60,7 @@ final class NotificationTests: PhoneTests {
             let phone = Phone(paired: true, look: look)
             Phone.letItNotify()
             phone.see(phone.bell, "the bell").tap()
+            if !phone.hasColumns { phone.shown(phone.named("Threads"), "the button back to the threads on inbox") }
             let row = phone.app.collectionViews.buttons["Deploy the docs"].firstMatch
             let read = phone.app.buttons["Mark as read"].firstMatch
             phone.see(row, "what failed").swipeLeft(velocity: .slow)
