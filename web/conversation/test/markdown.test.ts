@@ -172,6 +172,15 @@ test("a link to a heading of the text itself is only its words", () => {
   assert.equal(md("- [One](#one)\n- [](#two)"), "<ul><li><p>One</p><li><p></p></>");
 });
 
+test("file paths stay plain text when file links are off, while web links stay clickable", () => {
+  const withoutFiles = (source: string) => show(parse(source, { linkFiles: false }));
+  assert.equal(
+    withoutFiles("[Report and `31` sheets](~/.local/share/holdouts-models/critic/report.md), [](src/a.rs) and [PR](https://x.test/1)."),
+    "<p>Report and <code>31</code> sheets, src/a.rs and <a https://x.test/1>PR</a>.</p>",
+  );
+  assert.equal(withoutFiles("[a](file:///tmp/a.md) [b](mailto:a@x.test)"), "<p>a <a mailto:a@x.test>b</a></p>");
+});
+
 test("an image is a link, because loading it would tell someone you looked", () => {
   assert.equal(md("![chart](https://x.test/p.png)"), "<p><a https://x.test/p.png>chart</a></p>");
 });

@@ -173,8 +173,8 @@ export function drawInline(nodes: Inline[], send: Send): Node[] {
   });
 }
 
-export function drawSaid(text: string, send: Send): Node[] {
-  return drawInline(inline(text), send);
+export function drawSaid(text: string, send: Send, options: Options = {}): Node[] {
+  return drawInline(inline(text, options), send);
 }
 
 function link(to: Target, label: Node[], send: Send): HTMLElement {

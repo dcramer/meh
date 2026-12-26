@@ -78,11 +78,12 @@ export class MessageView implements ItemView {
     this.#said = this.el.hidden ? "" : texts.join("\n\n");
     this.#stamp?.show(what.at, this.#said);
     const plain = what.is === "message" && what.from === "you";
+    const linkFiles = this.#whose !== "theirs";
     const { opened, keep } = this.#context;
     texts.forEach((text, i) => {
       let view = this.#texts[i];
       if (!view) {
-        view = this.#texts[i] = new MarkdownView(this.#context.send, { plain }, { key: `${this.#key} ${i}`, opened, keep });
+        view = this.#texts[i] = new MarkdownView(this.#context.send, { plain, linkFiles }, { key: `${this.#key} ${i}`, opened, keep });
         this.#words.append(view.el);
       }
       if (!this.el.hidden) view.update(text, what.is === "said" && what.live);

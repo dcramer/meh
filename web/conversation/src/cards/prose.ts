@@ -5,7 +5,7 @@ import type { Component, Files } from "./component.ts";
 import { fromWords } from "./words.ts";
 
 function drawn(text: string, send: Send): HTMLElement {
-  const view = new MarkdownView(send);
+  const view = new MarkdownView(send, { linkFiles: false });
   view.update(text);
   return view.el;
 }

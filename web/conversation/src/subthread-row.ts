@@ -43,7 +43,7 @@ export class SubthreadRow {
       this.el.classList.toggle("is-away", isAway);
       this.#mark.replaceChildren(MARKS[mark]());
       this.#said.hidden = !said;
-      this.#said.replaceChildren(...drawSaid(said, this.#context.send));
+      this.#said.replaceChildren(...drawSaid(said, this.#context.send, { linkFiles: false }));
     }
     const known = `${project} ${device} ${facts} ${pr?.icon} ${pr?.says}`;
     if (known === this.#known) return;

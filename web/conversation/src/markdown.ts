@@ -22,6 +22,7 @@ export type Align = "left" | "center" | "right" | null;
 
 export interface Options {
   plain?: boolean;
+  linkFiles?: boolean;
 }
 
 const DEEPEST = 12;
@@ -463,9 +464,14 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
       if (link) {
         const to = target(decoded(link.to));
         const label = inline(link.label, options, depth + 1).flatMap(unlinked);
-        if (to) push({ is: "link", to, of: label.length ? label : [{ is: "text", text: link.to }] });
-        else if (link.to.startsWith("#")) label.forEach(push);
-        else push({ is: "text", text: source.slice(i, link.end) });
+        if (to && ("url" in to || options.linkFiles !== false)) {
+          push({ is: "link", to, of: label.length ? label : [{ is: "text", text: link.to }] });
+        } else if (to || link.to.startsWith("#")) {
+          if (label.length) label.forEach(push);
+          else if (to) push({ is: "text", text: link.to });
+        } else {
+          push({ is: "text", text: source.slice(i, link.end) });
+        }
         i = link.end;
         continue;
       }

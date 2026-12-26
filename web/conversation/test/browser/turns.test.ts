@@ -453,6 +453,32 @@ test("finished subthreads are rows under the reply, each of them once", async ()
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.detail), ["01JTHREADINSTALLMACOS00000"]);
 });
 
+test("file paths in subthread rows and messages from other threads stay plain text, while web links stay clickable", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  await tell({
+    kind: "subthread_finished",
+    thread: "01JCRITIC00000000000000000",
+    title: "Fresh critic",
+    summary: "[Report and 31 picture sheets](~/.local/share/holdouts-models/critic/report.md) and [PR](https://example.com/1) are ready.",
+    end: "finished",
+  });
+  await tell({
+    kind: "user_message",
+    id: "m-foreign-links",
+    device: null,
+    from: { thread: "01JCRITIC00000000000000000", title: "Fresh critic" },
+    content: [{ type: "text", text: "From the thread \"Fresh critic\", not the person:\n\nSee [report](~/.local/share/holdouts-models/critic/report.md) and [docs](https://example.com/docs)." }],
+  });
+  await tab.run(atRest);
+  const subthreadLinks = await tab.run<string[]>("return [...document.querySelectorAll('.subthread p .link')].map((node) => node.textContent)");
+  assert.deepEqual(subthreadLinks, ["PR"]);
+  assert.equal(await tab.run("return document.querySelector('.subthread p').textContent"), "Report and 31 picture sheets and PR are ready.");
+  const foreignLinks = await tab.run<string[]>("return [...document.querySelectorAll('.theirs .words .link')].map((node) => node.textContent)");
+  assert.deepEqual(foreignLinks, ["docs"]);
+  assert.equal(await tab.run("return document.querySelector('.theirs .words').textContent"), "See report and docs.");
+});
+
 test("a turn that had nothing for you is one quiet line, and nobody hears about it", async () => {
   const { tab } = await host.open("quiet");
   const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ').trim()");
