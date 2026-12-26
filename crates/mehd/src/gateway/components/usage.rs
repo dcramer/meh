@@ -3,7 +3,7 @@ mod requests;
 mod time;
 
 use crate::{
-    aside::Aside,
+    blocking_mutex::BlockingMutex,
     gateway::{
         Result, Step, StoreError,
         base::db::{self, Stored as Kept},
@@ -133,17 +133,17 @@ fn latest_parents(db: &Connection, now: &Parents) -> Kept<HashMap<ThreadId, Thre
 
 #[derive(Clone)]
 pub struct Book {
-    writes: Arc<Aside<Connection>>,
-    reads: Arc<Aside<Connection>>,
-    adds_up: Arc<Aside<Connection>>,
+    writes: Arc<BlockingMutex<Connection>>,
+    reads: Arc<BlockingMutex<Connection>>,
+    adds_up: Arc<BlockingMutex<Connection>>,
 }
 
 impl Book {
     pub fn open(path: &Path) -> Kept<Self> {
         Ok(Self {
-            writes: Arc::new(Aside::new(db::open(path, "NORMAL")?)),
-            reads: Arc::new(Aside::new(db::open(path, "NORMAL")?)),
-            adds_up: Arc::new(Aside::new(db::open(path, "NORMAL")?)),
+            writes: Arc::new(BlockingMutex::new(db::open(path, "NORMAL")?)),
+            reads: Arc::new(BlockingMutex::new(db::open(path, "NORMAL")?)),
+            adds_up: Arc::new(BlockingMutex::new(db::open(path, "NORMAL")?)),
         })
     }
 

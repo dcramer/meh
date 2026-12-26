@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     arriving::{self, Arriving, SentFile},
-    aside::aside,
+    blocking_mutex::block_in_place,
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::{
@@ -273,7 +273,7 @@ fn put(step: &mut Step, which: &'static str, held: Option<Held>) -> Result<()> {
                 state.sets.turned_down = None;
             }
         }
-        aside(|| state.sets.forget_the_rest());
+        block_in_place(|| state.sets.forget_the_rest());
     });
     Ok(())
 }
@@ -484,7 +484,7 @@ pub async fn take_part(
     if bytes.len() > PART {
         return Err(say("that's more than fits in a part"));
     }
-    let (at, whole) = aside(|| {
+    let (at, whole) = block_in_place(|| {
         let its = arriving.take().filter(|it| it.is_for(&build));
         let mut its = match its {
             Some(its) => its,
@@ -514,7 +514,7 @@ pub async fn take_part(
             let bringing = sets.bringing.as_mut();
             let it = bringing.filter(|it| it.held.set.has(&build));
             let it = it.ok_or_else(|| say("the gateway doesn't need that one any more"))?;
-            aside(|| std::fs::rename(file.path(), to))?;
+            block_in_place(|| std::fs::rename(file.path(), to))?;
             it.held.kept.files.insert(build.file.clone());
             (it.at, it.heard) = (0, Instant::now());
             Ok::<_, GatewayError>(())
@@ -553,7 +553,7 @@ pub async fn was_fetched(gateway: &Gateway, build: &Build, file: &SentFile) -> R
         view.still_works()?;
         let folder = view.mine::<State>().sets.folder.clone();
         let to = folder.join(on_disk(&build.file, &build.sum));
-        aside(|| std::fs::rename(file.path(), to))?;
+        block_in_place(|| std::fs::rename(file.path(), to))?;
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             each_with(step, build, |held| {
                 held.kept.files.insert(build.file.clone());

@@ -71,7 +71,7 @@ impl Previews {
     }
 
     fn with<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Option<T> {
-        crate::aside::aside(|| {
+        crate::blocking_mutex::block_in_place(|| {
             let db = self.db();
             log_error(
                 "couldn't use the previews that are kept",

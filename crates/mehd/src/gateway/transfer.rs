@@ -13,8 +13,8 @@ use super::{
     store,
 };
 use crate::{
-    aside::aside, config::Config, database_copy::DatabaseCopy, home::Home, log_error, now_ms,
-    update::rollback,
+    blocking_mutex::block_in_place, config::Config, database_copy::DatabaseCopy, home::Home,
+    log_error, now_ms, update::rollback,
 };
 use meh_link::{
     api::{
@@ -367,7 +367,7 @@ impl Gateway {
                 false => core.access.is_the_gateway(),
             };
         }
-        aside(|| Config::clear_transfer_target(&Home(self.0.folder.clone())))?;
+        block_in_place(|| Config::clear_transfer_target(&Home(self.0.folder.clone())))?;
         self.audit(&mut core, app, "cancelled moving the gateway", false);
         if let Some(cancel) = core.take_start_wait() {
             core.was_cancelled = true;

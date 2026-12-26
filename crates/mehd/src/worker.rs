@@ -11,7 +11,7 @@ pub use actor::cut_off::was_at_work;
 
 use crate::{
     adapter::Catalog,
-    aside::Aside,
+    blocking_mutex::BlockingMutex,
     files::Files,
     git::GitError,
     habitat::{
@@ -413,8 +413,8 @@ impl Running {
 type Threads = Mutex<Running>;
 
 struct Shared {
-    store: Aside<Store>,
-    reader: Option<Aside<Reader>>,
+    store: BlockingMutex<Store>,
+    reader: Option<BlockingMutex<Reader>>,
     slots: Slots,
     rests_after: Duration,
     advanced: Mutex<Advanced>,
@@ -670,9 +670,9 @@ impl Worker {
         let fixes_itself = store.setting(FIXES_ITSELF)?;
         let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
-            reader: store.reader()?.map(Aside::new),
+            reader: store.reader()?.map(BlockingMutex::new),
             media: Media::new(store.previews()),
-            store: Aside::new(store),
+            store: BlockingMutex::new(store),
             slots: Slots::new(limits.turns),
             rests_after: limits.rests_after,
             advanced: Mutex::new(advanced),
@@ -831,7 +831,11 @@ impl Worker {
 
     pub fn is_broken(&self) -> bool {
         self.shared.store.is_poisoned()
-            || self.shared.reader.as_ref().is_some_and(Aside::is_poisoned)
+            || self
+                .shared
+                .reader
+                .as_ref()
+                .is_some_and(BlockingMutex::is_poisoned)
     }
 
     pub fn threads(&self) -> Vec<ThreadId> {

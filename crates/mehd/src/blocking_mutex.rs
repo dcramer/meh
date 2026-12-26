@@ -1,34 +1,31 @@
 use std::sync::{Mutex, MutexGuard};
-use tokio::{
-    runtime::{Handle, RuntimeFlavor},
-    task::block_in_place,
-};
+use tokio::runtime::{Handle, RuntimeFlavor};
 
-pub fn aside<T>(work: impl FnOnce() -> T) -> T {
+pub fn block_in_place<T>(work: impl FnOnce() -> T) -> T {
     let flavor = Handle::try_current().map(|handle| handle.runtime_flavor());
     if matches!(flavor, Ok(RuntimeFlavor::MultiThread)) {
-        block_in_place(work)
+        tokio::task::block_in_place(work)
     } else {
         work()
     }
 }
 
-pub struct Aside<T>(Mutex<T>);
+pub struct BlockingMutex<T>(Mutex<T>);
 
-impl<T> Aside<T> {
-    pub fn new(held: T) -> Self {
-        Self(Mutex::new(held))
+impl<T> BlockingMutex<T> {
+    pub fn new(value: T) -> Self {
+        Self(Mutex::new(value))
     }
 
     pub fn with<R>(&self, work: impl FnOnce(&mut T) -> R) -> R {
-        aside(|| work(&mut self.0.lock().unwrap()))
+        block_in_place(|| work(&mut self.0.lock().unwrap()))
     }
 
     pub fn lock(&self) -> MutexGuard<'_, T> {
         let free = self.0.try_lock().ok();
         free.unwrap_or_else(|| {
             let _waits = meh_telemetry::step("wait for a lock").entered();
-            aside(|| self.0.lock().unwrap())
+            block_in_place(|| self.0.lock().unwrap())
         })
     }
 
@@ -43,17 +40,17 @@ pub mod tests {
     use rusqlite::Connection;
     use std::{path::Path, time::Duration};
 
-    pub fn locked(database: &Path) -> Connection {
+    pub fn lock_database(database: &Path) -> Connection {
         let other = Connection::open(database).unwrap();
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
         other
     }
 
-    pub async fn goes_on_while_locked<F>(database: &Path, works: Vec<F>)
+    pub async fn runs_while_locked<F>(database: &Path, works: Vec<F>)
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let other = locked(database);
+        let other = lock_database(database);
         let works: Vec<_> = works.into_iter().map(tokio::spawn).collect();
         for _ in 0..10 {
             tokio::spawn(pretend_it_takes(Duration::from_millis(1)))

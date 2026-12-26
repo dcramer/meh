@@ -1,6 +1,6 @@
 use super::{QUERIES_KEPT_READY, Result, StoreError, WAITS, exists, read_local, search::Marks};
 use crate::{
-    aside::Aside,
+    blocking_mutex::BlockingMutex,
     habitat::{LivesIn, Worktree, sandbox::Lodgers},
 };
 use meh_proto::{
@@ -131,7 +131,7 @@ impl Reads<'_> {
     }
 }
 
-impl Lodgers for Aside<Reader> {
+impl Lodgers for BlockingMutex<Reader> {
     fn lives_in(
         &self,
         thread: ThreadId,

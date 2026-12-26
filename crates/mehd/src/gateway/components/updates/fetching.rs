@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     arriving::Arriving,
-    aside::aside,
+    blocking_mutex::block_in_place,
     disk_reserve::describe_write_error,
     gateway::{
         Gateway, View,
@@ -121,7 +121,7 @@ async fn fetch_one(
         return Ok(());
     };
     let fetching = Fetching(gateway, &build);
-    let arriving = aside(|| Arriving::start(&folder, build.clone()));
+    let arriving = block_in_place(|| Arriving::start(&folder, build.clone()));
     let mut arriving = arriving.map_err(|error| describe_write_error(&error))?;
     let mut coming = itself.open(&build).await.map_err(why_not)?;
     let mut said: Option<(u8, Instant)> = None;
@@ -133,7 +133,7 @@ async fn fetch_one(
         if bytes.is_empty() {
             continue;
         }
-        is_whole = aside(|| arriving.take(arriving.at(), &bytes))?;
+        is_whole = block_in_place(|| arriving.take(arriving.at(), &bytes))?;
         let done = percent(arriving.at(), build.size);
         if said.is_none_or(|(said, at)| said != done || at.elapsed() >= SAYS_EVERY) {
             gateway.with(|core| {
@@ -148,7 +148,7 @@ async fn fetch_one(
     if !is_whole {
         return Err("the download broke off".into());
     }
-    let (build, file) = aside(|| arriving.finish())?;
+    let (build, file) = block_in_place(|| arriving.finish())?;
     was_fetched(gateway, &build, &file)
         .await
         .map_err(Failure::from)

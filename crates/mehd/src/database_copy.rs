@@ -1,5 +1,5 @@
 use crate::{
-    aside::aside,
+    blocking_mutex::block_in_place,
     disk_reserve::check_room,
     home::Home,
     private,
@@ -83,10 +83,10 @@ impl DatabaseCopy {
                 break;
             };
             let piece = piece.map_err(io::Error::other)?;
-            aside(|| file.write_all(&piece))?;
+            block_in_place(|| file.write_all(&piece))?;
             got += piece.len() as u64;
         }
-        aside(|| file.sync_all())?;
+        block_in_place(|| file.sync_all())?;
         match size.is_none_or(|size| got == size) {
             true => Ok(its),
             false => Err(io::ErrorKind::UnexpectedEof.into()),

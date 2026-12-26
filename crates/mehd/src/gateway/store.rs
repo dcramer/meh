@@ -22,7 +22,7 @@ use super::{
     },
 };
 use crate::{
-    aside::aside,
+    blocking_mutex::block_in_place,
     database_copy,
     home::Home,
     migrate::{self, Step, code, migrate},
@@ -260,7 +260,7 @@ impl Store {
         if !self.has_old_secrets.get() {
             return;
         }
-        match aside(|| empty_log(&self.durable.0)) {
+        match block_in_place(|| empty_log(&self.durable.0)) {
             Ok(is_empty) => self.has_old_secrets.set(!is_empty),
             Err(error) => {
                 meh_telemetry::report!(error, "couldn't empty the log beside the database");
@@ -269,12 +269,12 @@ impl Store {
     }
 
     pub fn copy(&self, to: &Path) -> Result<()> {
-        aside(|| copy(&self.durable.0, to))
+        block_in_place(|| copy(&self.durable.0, to))
     }
 
     pub fn copy_with(&self, to: &Path, settings: StagedSettings) -> Result<()> {
         self.copy(to)?;
-        aside(|| {
+        block_in_place(|| {
             let db = Connection::open(to)?;
             db.pragma_update(None, "journal_mode", "MEMORY")?;
             let tx = begin(&db)?;
@@ -327,7 +327,7 @@ impl Store {
         id: &impl ToString,
         held: Option<&impl serde::Serialize>,
     ) -> Result<()> {
-        aside(|| super::base::kept::keep(&self.fast.0, kind, id, held))
+        block_in_place(|| super::base::kept::keep(&self.fast.0, kind, id, held))
     }
 
     pub fn audit(&self, at_ms: u64, device: DeviceId, what: &str, goes_on: bool) -> Result<()> {
@@ -337,11 +337,11 @@ impl Store {
             what,
             goes_on,
         };
-        aside(|| log::add(&self.fast.0, line))
+        block_in_place(|| log::add(&self.fast.0, line))
     }
 
     pub fn read<T>(&self, what: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        aside(|| what(&self.fast.0))
+        block_in_place(|| what(&self.fast.0))
     }
 }
 

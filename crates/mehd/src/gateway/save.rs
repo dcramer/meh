@@ -25,7 +25,7 @@ use super::{
     store::Store,
     together::{fit, follow, threads::starts_what_waits},
 };
-use crate::{aside::aside, now_ms};
+use crate::{blocking_mutex::block_in_place, now_ms};
 use meh_link::{
     api::{
         Endpoint, Hidden, Index, News, Scope, Threads, What, mcp,
@@ -733,7 +733,7 @@ impl Core {
             ..
         } = self;
         let now_ms = now_ms();
-        let (answer, kept) = aside(|| {
+        let (answer, kept) = block_in_place(|| {
             let tx = store.begin(keep)?;
             let before = tx.total_changes();
             let mut step = Step {
@@ -842,7 +842,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aside::tests::goes_on_while_locked;
+    use crate::blocking_mutex::tests::runs_while_locked;
     use crate::gateway::{
         Gateway, GatewayError,
         base::secrets::{Given, SecretId},
@@ -1258,7 +1258,7 @@ mod tests {
                 gateway.set(project).unwrap();
             }
         };
-        goes_on_while_locked(&bench.database(), vec![adds(1), adds(2)]).await;
+        runs_while_locked(&bench.database(), vec![adds(1), adds(2)]).await;
         assert_eq!(bench.gateway.index().state.projects.len(), 2);
     }
 }

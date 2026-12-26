@@ -27,7 +27,9 @@ pub use store::{STEPS, StoreError, delete_unfinished_copies, empty_secrets};
 pub use together::for_agents::enclosed;
 pub use transfer::IncomingTransfer;
 
-use crate::{agent_releases::ReleaseSources, aside::Aside, internet::Internet, now_ms};
+use crate::{
+    agent_releases::ReleaseSources, blocking_mutex::BlockingMutex, internet::Internet, now_ms,
+};
 use base::{Board, Keep, Work, log, secrets::Secrets};
 use components::{agents::OpenAi, members};
 use links::Links;
@@ -142,7 +144,7 @@ struct Inner {
     folder: PathBuf,
     name: String,
     certificate: GatewayCertificate,
-    core: Aside<Core>,
+    core: BlockingMutex<Core>,
     github: GitHub,
     stops_answering: watch::Sender<bool>,
 }
@@ -277,7 +279,7 @@ impl Gateway {
             folder: dir.to_owned(),
             name,
             certificate,
-            core: Aside::new(core),
+            core: BlockingMutex::new(core),
             github,
             stops_answering: watch::Sender::new(false),
         });

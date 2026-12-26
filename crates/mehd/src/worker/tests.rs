@@ -12,7 +12,7 @@ use super::{
     *,
 };
 use crate::adapter::{Asks, Catalog, Inspected, Known, Launch, NotStarted, Prepared, Reply};
-use crate::aside::tests::{goes_on_while_locked, locked};
+use crate::blocking_mutex::tests::{lock_database, runs_while_locked};
 use crate::disk_reserve::DiskReserve;
 use crate::repository::fixture::{commit, give_identity};
 use crate::runner::{
@@ -1437,7 +1437,7 @@ async fn a_slow_database_holds_up_nothing_else() {
         async move { worker.set_setting(key, &1).unwrap() }
     };
     let database = bench.dir.join("threads.db");
-    goes_on_while_locked(&database, vec![writes("one"), writes("two")]).await;
+    runs_while_locked(&database, vec![writes("one"), writes("two")]).await;
     assert_eq!(bench.worker.setting::<u32>("two").unwrap(), 1);
 }
 
@@ -1448,7 +1448,7 @@ async fn looking_something_up_never_waits_for_what_is_being_saved() {
     bench.started().await;
     let worker = &bench.worker;
     let _saving = worker.shared.store.lock();
-    let _saves_too = locked(&bench.dir.join("threads.db"));
+    let _saves_too = lock_database(&bench.dir.join("threads.db"));
     let search = SearchThreads {
         words: "axe".into(),
         project: None,

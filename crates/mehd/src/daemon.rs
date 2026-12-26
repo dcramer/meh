@@ -1,7 +1,7 @@
 use crate::{
     adapter::agents::Agents,
     announcing::Announcing,
-    aside::Aside,
+    blocking_mutex::BlockingMutex,
     cli::with_itself,
     config::{Config, Hosted, Role},
     doctor,
@@ -96,7 +96,9 @@ impl Daemon {
             landlord: landlord.clone(),
             internet: switches,
         };
-        let lodgers = Arc::new(Aside::new(store.reader()?.ok_or("threads have no file")?));
+        let lodgers = Arc::new(BlockingMutex::new(
+            store.reader()?.ok_or("threads have no file")?,
+        ));
         let rooms = OnDevice::new(grounds, lodgers);
         let runners = Everywhere::new(on_host, Arc::new(rooms), host);
         let mut attached = runners.attach_all(threads_restored).await?;

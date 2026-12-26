@@ -2,7 +2,7 @@ pub mod adapter;
 pub mod agent_releases;
 mod announcing;
 mod arriving;
-mod aside;
+mod blocking_mutex;
 pub mod cli;
 pub mod commands;
 pub mod config;
