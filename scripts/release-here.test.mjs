@@ -128,7 +128,6 @@ test('every part of a release has the settings that GitHub has', async () => {
 
 test('only a pushed tag with everything people download becomes a draft', async () => {
   const notes = join(folder, 'notes.md');
-  await refuses(['draft', built, notes], /has to say what's new/);
   await writeFile(notes, 'The first one.\n');
   await refuses(['draft', built, notes], /a release is the commit with the tag v0\.1\.0/);
   git('commit', '-q', '--allow-empty', '-m', 'release');
@@ -136,6 +135,7 @@ test('only a pushed tag with everything people download becomes a draft', async 
   await writeFile(join(built, 'build'), '0.1.0 another\n');
   await refuses(['draft', built, notes], /is of 0\.1\.0 another, but this is 0\.1\.0 /);
   await writeFile(join(built, 'build'), `0.1.0 ${git('rev-parse', 'HEAD')}\n`);
+  await refuses(['draft', built, 'missing'], /has to say what's new/);
   await refuses(['draft', built, notes], /git push origin v0\.1\.0/);
   git('push', '-q', 'origin', 'v0.1.0');
   for (const name of ['meh-windows-x64.exe', 'meh-linux-arm64.tar.gz']) {
@@ -272,7 +272,7 @@ test('only what was verified and published goes on the site, and without the key
   await serves(`echo 'meh notice 1' > "$2"`);
   const tooLate = await release('offer', built);
   assert.equal(tooLate.status, 1);
-  assert.match(tooLate.stderr, /release-notice offers 0\.1\.0, but after 15 minutes meh\.tools still doesn't.*mise release verify .*built site/s);
+  assert.match(tooLate.stderr, /release-notice offers 0\.1\.0, but after 15 minutes meh\.tools still doesn't.*Run offer again/s);
   assert.equal(readFileSync(clock, 'utf8'), '1885\n', 'one more look could take longer than 15 minutes');
   assert.doesNotMatch(tooLate.calls, /^verify/m);
   assert.match(tooLate.calls, /^gh workflow run testflight\.yml --ref main -f ref=v0\.1\.0 -f to=beta$/m, 'phones get a release too, also if the site is late');
@@ -337,4 +337,60 @@ test('the notice offers only what is published, signed with a key every meh trus
   const here = await releaseWith('', ['notice', locked], {}, 'only you know\n');
   assert.equal(here.status, 0, here.stderr);
   assert.match(await readFile(signed, 'utf8'), /^meh notice \d+\nversion 0\.2\.0\n/);
+});
+
+test('Publish offers a checked release once and resumes the phone and site steps without a key', async () => {
+  const on = join(folder, 'current');
+  const text = join(repo, 'scripts/notice.txt');
+  await writeFile(text, 'version latest\n');
+  const head = git('rev-parse', 'HEAD');
+  await writeFile(join(built, 'build'), `0.4.1 ${head}\n`);
+  const signed = await releaseWith(key, ['sign', built], { MEH_VERSION: '0.4.1' });
+  assert.equal(signed.status, 0, signed.stderr);
+  assert.doesNotMatch(signed.calls, /release create/);
+  const notice = await readFile(join(built, 'notice'), 'utf8');
+  assert.match(notice, /^version 0.4.1$/m);
+  await writeFile(on, 'meh notice 1\nversion 0.4.0\nbuild 1\nsigned old\n');
+  await program('gh', `case "$*" in
+    *tagName*) echo v0.4.1 ;;
+    *assets*) [ -n "\${MANUAL:-}" ] || echo notice ;;
+    *download*) mkdir "$5"; cp '${built}'/* "$5"; [ -z "\${BROKEN:-}" ] || echo broken > "$5/mehd-linux-x64" ;;
+    'run list '*) [ ! -f '${folder}/iphone' ] || cat '${folder}/iphone' ;;
+    'workflow run '*) [ -z "\${NO_PHONE:-}" ] || exit 1; echo 'TestFlight v0.4.1 beta https://example.com/42' > '${folder}/iphone' ;;
+    *) exit 1 ;;
+  esac`);
+  await program('curl', `while [ "$1" != -o ]; do shift; done; cp '${on}' "$2"`);
+  await writeFile(join(repo, 'scripts/verify/verify.sh'), `#!/bin/sh
+echo "verify $*" >> '${folder}/calls'
+if [ "$2" = inspect ]; then
+  node --input-type=module -e "import {isAsListed,sumsIn} from './scripts/verify/record.mjs'; isAsListed(process.argv[1], sumsIn(process.argv[1]))" "$1"
+else
+  [ -z "\${NO_SITE:-}" ]
+fi
+`);
+  const publish = (env) => releaseWith('', ['published', 'v0.4.1'], env);
+  const manual = await publish({ MANUAL: 'yes' });
+  assert.equal(manual.status, 0, manual.stderr);
+  assert.doesNotMatch(manual.calls, /download|PUT|testflight/);
+  const local = await releaseWith('', ['offer'], { MANUAL: 'yes' });
+  assert.equal(local.status, 1);
+  assert.match(local.stderr, /local verification records/);
+  const wrong = await publish();
+  assert.match(wrong.stderr, /tag isn't the signed commit/);
+  git('push', '-q', 'origin', 'HEAD:refs/tags/v0.4.1');
+  const broken = await publish({ BROKEN: 'yes' });
+  assert.match(broken.stderr, /lists another mehd-linux-x64/);
+  assert.doesNotMatch(broken.calls, /PUT|testflight/);
+  const stopped = await publish({ NO_PHONE: 'yes' });
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /Beta has no iPhone app/);
+  assert.equal(await readFile(on, 'utf8'), notice);
+  const late = await publish({ NO_SITE: 'yes' });
+  assert.match(late.stderr, /site isn't right/);
+  assert.match(late.calls, /workflow run/);
+  assert.doesNotMatch(late.calls, /PUT/);
+  const finished = await releaseWith('', ['offer']);
+  assert.equal(finished.status, 0, finished.stderr);
+  assert.doesNotMatch(finished.calls, /PUT|workflow run/);
+  assert.match(finished.stdout, /example.com\/42/);
 });

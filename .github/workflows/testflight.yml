@@ -1,4 +1,5 @@
 name: TestFlight
+run-name: TestFlight ${{ inputs.ref }} ${{ inputs.to }}
 
 on:
   workflow_call:

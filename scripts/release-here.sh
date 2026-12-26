@@ -15,7 +15,7 @@ usage() {
 mise release verify nightly                   the same with the nightly on offer: use it, and update to it from the last release. Add
                                               app, update, windows, windows-update, mac, mac-x64 or mac-update to run only that
 mise release ready <folder>                   before you publish: do both records say that exactly this draft works?
-mise release offer <folder>                   once it's published, on main as GitHub has it: push the notice that was verified, have
+mise release offer [folder]                   offer the latest release, or a local draft with verification records. Have
                                               GitHub give the iPhone app to Beta, wait for meh.tools, and check the site. If it was
                                               stopped, run it again
 
@@ -31,7 +31,7 @@ Without <key>, the last two take the key from MEH_RELEASE_KEY, as they do on Git
 step=${1:-}
 to=${2:-}
 case "$step" in '' | help | --help | -h) usage; exit ;; esac
-case "$step-$#" in mac-2 | apps-2 | draft-[34] | verify-[23] | ready-2 | offer-2 | says-1 | notice-[12]) ;; *) usage >&2; exit 1 ;; esac
+case "$step-$#" in mac-2 | apps-2 | sign-2 | draft-[34] | verify-[23] | ready-2 | offer-[12] | published-2 | says-1 | notice-[12]) ;; *) usage >&2; exit 1 ;; esac
 
 MEH_BUILT_FOR=stable
 export MEH_BUILT_FOR
@@ -85,7 +85,7 @@ is_verified() {
   before=$(scripts/verify/previous.sh "$1") || fail "GitHub didn't say which release comes before $1"
   node scripts/verify/may-offer.mjs "$(cd "$to" && pwd).verified" "$1" "$work/notice" "$work/on-github" "$before" "$step"
 }
-if [ "$step" = ready ] || [ "$step" = offer ]; then
+if [ "$step" = ready ] || { [ "$step" = offer ] && [ -n "$to" ]; }; then
   [ -f "$to/notice" ] || fail "there's no $to/notice. What the Release workflow signed has it, and so does the folder that scripts/release-here.sh draft signed"
   cp "$to/notice" "$work/notice"
   version=$(sed -n 's/^version //p' "$work/notice")
@@ -98,17 +98,39 @@ if [ "$step" = ready ]; then
   exit 0
 fi
 
-if [ "$step" = offer ]; then
+if [ "$step" = offer ] || [ "$step" = published ]; then
   seconds_for_the_site=900
   seconds_between_looks=15
   seconds_for_a_look=10
+  latest=$(gh release view --json tagName --jq .tagName) || fail "GitHub didn't say what the latest release is"
+  if [ "$step" = published ]; then
+    version=${to#v}
+    [ "$to" = "v$version" ] || fail "expected a release tag"
+    to=''
+  fi
+  version=${version:-${latest#v}}
+  printf '%s' "$version" | tr '\n' ' ' | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || fail "expected a release version"
+  [ "$latest" = "v$version" ] || fail "GitHub's latest release is $latest, so the links on meh.tools don't lead to $version"
+  assets=$(gh release view "$latest" --json assets --jq '.assets[].name')
+  if printf '%s\n' "$assets" | grep -qxF notice; then
+    to="$work/release"
+    gh release download "$latest" --dir "$to"
+    [ -s "$to/notice" ] || fail "there is no signed notice"
+    commit=$(tag_on_github "$version")
+    [ -n "$commit" ] && [ "$(sed -n 's/^commit //p' "$to/release.txt")" = "$commit" ] || fail "the tag isn't the signed commit"
+    echo "$version $commit" > "$to/build"
+    scripts/verify/verify.sh "$to" inspect
+    cp "$to/notice" "$work/notice"
+  elif [ -n "$to" ]; then
+    is_verified "$version" || fail "so $version isn't offered to anybody"
+  else
+    [ "$step" = published ] || fail "there is no signed notice in $latest. Run mise release offer <folder> with the local verification records"
+    echo "There is no signed notice in $latest. Only a local offer with verification records can offer it"
+    exit 0
+  fi
   current_notice
   main_notice
-  latest=$(gh release view --json tagName --jq .tagName) || fail "GitHub didn't say what the latest release is"
-  [ "$latest" = "v$version" ] || fail "GitHub's latest release is $latest, so the links on meh.tools don't lead to $version. Publish it, and not as a pre-release"
-  is_verified "$version" || fail "so $version isn't offered to anybody"
-  may_be_offered "$version"
-
+  [ "$(gh release view --json tagName --jq .tagName)" = "$latest" ] || fail "the latest release changed"
   MEH_BUILD=$(sed -n 's/^build //p' "$work/notice")
   export MEH_BUILD
   wanted=$(scripts/release.sh --notice-says "$work/notice.txt" "$version")
@@ -119,13 +141,15 @@ if [ "$step" = offer ]; then
     [ "$MEH_BUILD" -gt "$(sed -n 's/^build //p' "$work/current")" ] || fail "build $MEH_BUILD isn't newer than the one on offer"
     put_notice "$version"
   fi
-  has_phones=yes
-  gh workflow run testflight.yml --ref main -f "ref=v$version" -f to=beta || {
-    has_phones=''
-    echo "GitHub didn't start making the iPhone app of $version for Beta. Run this again later" >&2
+  testflight() {
+    runs=$(gh run list --limit 100 --workflow testflight.yml --event workflow_dispatch --branch main --json displayTitle,url --jq '.[] | "\(.displayTitle) \(.url)"') || return 1
+    url=$(printf '%s\n' "$runs" | awk -v tag="$latest" '$1 == "TestFlight" && $2 == tag && $3 == "beta" { print $4; exit }')
+    [ -n "$url" ] || url=$(gh workflow run testflight.yml --ref main -f "ref=$latest" -f to=beta) || return 1
+    echo "TestFlight $url" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
   }
-
-  later="Later, check it with: mise release verify $to site"
+  has_phones=yes
+  testflight || has_phones=''
+  later="Run offer again to check the site."
   echo "waiting for meh.tools, at most $((seconds_for_the_site / 60)) minutes"
   end=$(($(date +%s) + seconds_for_the_site))
   until curl -fsSL --max-time "$seconds_for_a_look" -H 'Cache-Control: no-cache' -o "$work/served" https://meh.tools/releases/notice && cmp -s "$work/notice" "$work/served"; do
@@ -165,14 +189,18 @@ $text"
   exit 0
 fi
 
-version=$(scripts/version.sh)
+if [ "$step" = sign ]; then
+  version=$MEH_VERSION
+else
+  version=$(scripts/version.sh)
+fi
 case "$version" in *.changed) fail "commit first. A release is built from a commit" ;; esac
 MEH_VERSION=$version
 MEH_BUILD=$(scripts/version.sh --build)
 export MEH_VERSION MEH_BUILD
 build="$version $(git rev-parse HEAD)"
 is_release() { case "$version" in *-dev.*) return 1 ;; esac; }
-if [ "$step" != draft ]; then
+if [ "$step" != draft ] && [ "$step" != sign ]; then
   . scripts/built-in.sh
   scripts/release.sh --check "$MEH_RELEASE_KEYS"
   scripts/release.sh --built-in "$MEH_SENTRY_DSN" "$MEH_GITHUB_APP" "$MEH_SENTRY_APP"
@@ -220,23 +248,26 @@ case "$step" in
     send_symbols target/in-ubuntu/22.04/symbols
     [ "$chip" != x64 ] || send_symbols target/in-ubuntu/24.04/symbols
     ;;
-  draft)
-    notes=$3
-    [ -s "$notes" ] || fail "$notes has to say what's new"
+  draft | sign)
     is_release || fail "this is $version, and a release is the commit with the tag v${version%%-*}"
     is_of_this_commit
-    [ "$(tag_on_github "$version")" = "$(git rev-parse HEAD)" ] || fail "push the tag first: git push origin v$version"
+    if [ "$step" = draft ]; then
+      notes=$3
+      [ -s "$notes" ] || fail "$notes has to say what's new"
+      [ "$(tag_on_github "$version")" = "$(git rev-parse HEAD)" ] || fail "push the tag first: git push origin v$version"
+      ! gh release view "v$version" > /dev/null 2>&1 || fail "GitHub already has a release or a draft of $version"
+    fi
     for file in mehd-linux-x64 mehd-linux-arm64 mehd-darwin-x64 mehd-darwin-arm64 \
       meh-mac-arm64.dmg meh-mac-x64.dmg meh-windows-x64.exe meh-linux-x64.tar.gz meh-linux-arm64.tar.gz; do
       [ -f "$to/$file" ] || fail "there's no $to/$file, and people would miss it. mise release apps makes the Linux app of the computer it runs on, also on a Mac"
     done
     main_notice
     grep -qx 'version latest' "$work/notice.txt" || fail "scripts/notice.txt holds everybody at another version, so the notice wouldn't offer this one"
-    ! gh release view "v$version" > /dev/null 2>&1 || fail "GitHub already has a release or a draft of $version"
     unlock "${4:-}"
     MEH_NOTICE="$work/notice.txt" scripts/release.sh "$work/key.pem" "$work" "$to"/mehd-* "$to"/meh-*
     rm "$work/key.pem"
     cp "$work/notice" "$work/install" "$work/$version"/release.txt* "$to/"
+    [ "$step" = draft ] || exit 0
     gh release create "v$version" --verify-tag --draft --title "meh $version" --notes-file "$notes" "$work/install" "$work/$version"/*
     ;;
 esac

@@ -8,18 +8,12 @@ on:
         type: string
         required: true
       ref:
-        description: The commit, or a release's tag
+        description: The commit on main
         type: string
         required: true
       version:
         type: string
-      builds:
-        description: Also test and build everything. Without it, only what's set up is checked
-        type: boolean
         required: true
-    outputs:
-      commit:
-        value: ${{ jobs.commit.outputs.commit }}
 
 permissions:
   contents: read
@@ -105,7 +99,6 @@ jobs:
       - run: scripts/mac-check.sh
 
   check:
-    if: inputs.builds
     needs: [commit, apple]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -128,7 +121,6 @@ jobs:
       - run: scripts/release-check.sh
 
   mehd:
-    if: inputs.builds
     needs: [commit, apple]
     strategy:
       matrix:
@@ -312,7 +304,7 @@ jobs:
       - name: Say which commit it's of
         env:
           MEH_VERSION: ${{ inputs.version }}
-        run: echo "${MEH_VERSION:-$(scripts/version.sh)} $(git rev-parse HEAD)" > built/build
+        run: echo "$MEH_VERSION $(git rev-parse HEAD)" > built/build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: built

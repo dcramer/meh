@@ -9,6 +9,7 @@ from=$(cd "$1" && pwd)
 only=$2
 report=$3
 read -r version commit < "$from/build"
+printf '%s' "$version" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || fail "expected a release version"
 releases=$(mktemp -d)
 mkdir "$releases/$version"
 cp "$from"/* "$releases/$version/"

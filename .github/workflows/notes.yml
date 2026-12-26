@@ -1,0 +1,48 @@
+name: Notes
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      since:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  ask:
+    runs-on: ubuntu-24.04
+    environment:
+      name: nightly-notes
+      deployment: false
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Have a model write what's new
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          SINCE: ${{ inputs.since }}
+        run: node scripts/nightly-notes/ask.mjs "$SINCE" "$RUNNER_TEMP/answer.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          name: answer-${{ inputs.since }}-${{ inputs.commit }}
+          path: ${{ runner.temp }}/answer.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7

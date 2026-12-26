@@ -1,16 +1,14 @@
 name: Release
-run-name: Release ${{ inputs.tag || 'checks' }}
 
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: The release's tag, such as v0.2.0. Without one, it's of main
+      commit:
+        description: A full commit of main. Leave empty for the newest
         type: string
-      builds:
-        description: Also test and build main without a tag. Otherwise only what's set up is checked
-        type: boolean
-        default: false
+      version:
+        description: Leave empty for the next minor version, or enter a version such as 0.4.1
+        type: string
 
 permissions:
   contents: read
@@ -18,23 +16,95 @@ permissions:
 concurrency: release
 
 jobs:
+  look:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.look.outputs.commit }}
+      version: ${{ steps.look.outputs.version }}
+      since: ${{ steps.look.outputs.since }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ inputs.version }}
+        run: node scripts/release.mjs look
+
+  ask:
+    needs: look
+    uses: ./.github/workflows/notes.yml
+    with:
+      commit: ${{ needs.look.outputs.commit }}
+      since: ${{ needs.look.outputs.since }}
+    secrets: inherit
+
+  draft:
+    needs: [look, ask]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: release-draft
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.look.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - id: answer
+        name: Take the model's answer, if it's there by now
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: answer-${{ needs.look.outputs.since }}-${{ needs.look.outputs.commit }}
+          path: ${{ runner.temp }}/answer
+          merge-multiple: true
+      - id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.look.outputs.commit }}
+          SINCE: ${{ needs.look.outputs.since }}
+          VERSION: ${{ needs.look.outputs.version }}
+          ANSWER: ${{ steps.answer.outcome == 'success' && format('{0}/answer/answer.json', runner.temp) || '' }}
+        run: |
+          node scripts/nightly-notes.mjs "$SINCE" "v$VERSION" "$RUNNER_TEMP/notes.md" "$ANSWER"
+          node scripts/release.mjs draft "$RUNNER_TEMP/notes.md"
+
   build:
+    needs: [look, draft]
     uses: ./.github/workflows/build.yml
     with:
       for: stable
-      ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
-      builds: ${{ inputs.builds || inputs.tag != '' }}
+      ref: ${{ needs.look.outputs.commit }}
+      version: ${{ needs.look.outputs.version }}
     secrets: inherit
 
   inspect:
-    if: inputs.tag != ''
-    needs: build
+    needs: [look, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.build.outputs.commit }}
+          ref: ${{ needs.look.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -44,45 +114,46 @@ jobs:
         with:
           name: built
           path: ${{ runner.temp }}/built
-      - name: Read every file
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/release-here.sh verify "$RUNNER_TEMP/built" inspect
+      - run: scripts/release-here.sh verify "$RUNNER_TEMP/built" inspect
       - name: Show what the approval is for
         env:
-          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.look.outputs.version }}
         run: |
           {
-            printf '# %s\nMade from %s. Every file passed the inspection.\n' "$TAG" "$(git rev-parse HEAD)"
-            printf '## What the notice will say\n~~~\n%s\n~~~\n' "$(cat scripts/notice.txt)"
-            printf '## Files\n~~~\n%s\n~~~\n' "$(cd "$RUNNER_TEMP/built" && sha256sum mehd-* meh-*)"
-            printf '## Release notes\n%s\n' "$(cat "release-notes/${TAG#v}.md")"
+            printf '# meh %s\nMade from %s. Every file passed the inspection.\n' "$VERSION" "$(git rev-parse HEAD)"
+            printf '## What the notice will say\n~~~\n'
+            gh api 'repos/{owner}/{repo}/contents/scripts/notice.txt?ref=main' -H 'Accept: application/vnd.github.raw+json'
+            printf '\n~~~\n## Files\n~~~\n%s\n~~~\n' "$(cd "$RUNNER_TEMP/built" && sha256sum mehd-* meh-*)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  draft:
-    needs: [build, inspect]
+  sign:
+    needs: [look, draft, inspect]
     runs-on: ubuntu-24.04
     environment:
       name: release
       deployment: false
-    permissions:
-      contents: write
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.build.outputs.commit }}
+          ref: ${{ needs.look.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: built
           path: ${{ runner.temp }}/built
-      - name: Sign it, and make the draft
+      - name: Sign the files
         env:
           MEH_RELEASE_KEY: ${{ secrets.MEH_RELEASE_KEY }}
           GH_TOKEN: ${{ github.token }}
-        run: scripts/release-here.sh draft "$RUNNER_TEMP/built"
+          MEH_VERSION: ${{ needs.look.outputs.version }}
+          DRAFT: ${{ needs.draft.outputs.id }}
+          SINCE: ${{ needs.look.outputs.since }}
+        run: |
+          scripts/release-here.sh sign "$RUNNER_TEMP/built"
+          echo "$DRAFT $SINCE" >> "$RUNNER_TEMP/built/build"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed
@@ -92,10 +163,10 @@ jobs:
           retention-days: 14
 
   verify:
-    needs: [build, draft]
+    needs: [look, sign]
     permissions:
       actions: read
-      contents: read
+      contents: write
     uses: ./.github/workflows/verify.yml
     with:
-      ref: ${{ needs.build.outputs.commit }}
+      ref: ${{ needs.look.outputs.commit }}

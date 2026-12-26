@@ -59,15 +59,13 @@ else
   [ -f "$from/build" ] || fail "$from has no finished build"
   read -r version commit < "$from/build"
   name=$version
-  answer=$(gh release view "v$version" --json isDraft --jq .isDraft 2>&1) || {
-    [ "$answer" = 'release not found' ] || fail "GitHub didn't say if there's a draft of $version: $answer"
-    [ ! -f "$from/notice" ] || fail "$from is signed, but gh finds no draft of $version. Is it signed in as someone who may see it?"
-    [ -z "${2:-}" ] || [ "$only" = inspect ] || fail "there's no draft of $version yet, so there's nothing to run $only on"
-    ! is_mac || fail "there's no draft of $version yet. A Mac only installs what's signed, and Linux on x64 inspects the files"
-    answer=unsigned
+  if [ ! -f "$from/notice" ]; then
+    [ -z "${2:-}" ] || [ "$only" = inspect ] || fail "the files aren't signed yet"
+    ! is_mac || fail "Linux on x64 inspects the files before signing"
     only=inspect
-  }
-  [ "$answer" != false ] || is_mac || [ -n "${2:-}" ] || only=$only,site
+  elif ! is_mac && [ -z "${2:-}" ] && [ "$(gh release view "v$version" --json isDraft --jq .isDraft)" = false ]; then
+    only=$only,site
+  fi
 fi
 
 mkdir -p "$report"
@@ -80,12 +78,12 @@ if is_asked inspect || uses_vms; then
   is_nightly || git show "$commit:scripts/install.sh" > "$report/install.sh" || fail "git fetch --tags first, for $commit"
 fi
 if ! is_nightly; then
-  if [ "$answer" = unsigned ]; then
-    verify "$from" --unsigned --installer "$report/install.sh" --only inspect
-    echo "Only the files were read. Once there's a draft, run this again to install them"
-    exit 0
+  if [ "$only" = inspect ]; then
+    set --
+    [ -f "$from/notice" ] || set -- --unsigned
+    verify "$from" "$@" --installer "$report/install.sh" --only inspect
+    exit
   fi
-  [ -f "$from/notice" ] || fail "there's no $from/notice. What the Release workflow signed has it, and so does the folder that scripts/release-here.sh draft signed"
   if [ "$only" = site ]; then
     verify "$from" --only site ${3:+--site-until "$3"} ${4:+--site-notice "$4"}
     exit
