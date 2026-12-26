@@ -471,7 +471,7 @@ impl Runners {
         attached: &mut Attached,
     ) {
         if let Some(only) = self.only {
-            inv.keep_only(only);
+            inv.retain_thread(only);
         }
         let mut stale_runs = vec![];
         self.registers(&runner.id, |state| {

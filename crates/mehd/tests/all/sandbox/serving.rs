@@ -11,7 +11,7 @@ use mehd::{
     },
     home::Home,
     internet::Internet,
-    runner::{ScriptKind, StartScript, client::Runners, everywhere::ItsRoom},
+    runner::{ScriptKind, StartScript, client::Runners, multi_runtime::SandboxHandle},
 };
 use std::{fs, sync::Arc};
 
@@ -68,7 +68,7 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
         lodging,
         work.clone(),
     ));
-    assert_eq!(its.leads_in(), None, "nobody runs there yet");
+    assert_eq!(its.preview_host(), None, "nobody runs there yet");
     let runners = runners(&its);
     let spec = StartScript {
         thread,
@@ -87,16 +87,20 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     };
     let said = meh_testing::until(asks, Option::is_some).await;
     assert_eq!(said.as_deref(), Some("from inside"));
-    assert!(its.leads_in().is_some());
+    assert!(its.preview_host().is_some());
     {
         let _busy = does_nothing(&runners).await;
-        assert_eq!(its.serves(port), Ok(true));
+        assert_eq!(its.is_port_listening(port), Ok(true));
     }
 
     runners.runtime().stop_server(thread, port).await.unwrap();
     {
         let _busy = does_nothing(&runners).await;
-        assert_eq!(its.serves(port), Ok(false), "its runner can't say so");
+        assert_eq!(
+            its.is_port_listening(port),
+            Ok(false),
+            "its runner can't say so"
+        );
     }
     assert_eq!(asks().await, None);
     drop(script);
@@ -104,7 +108,7 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     let _again = runners.runtime().start_script(spec).await.unwrap();
     meh_testing::until(asks, Option::is_some).await;
     runners.shutdown_all().await;
-    let serves = async || its.serves(port).unwrap();
+    let serves = async || its.is_port_listening(port).unwrap();
     meh_testing::until(serves, |serves| !serves).await;
 }
 

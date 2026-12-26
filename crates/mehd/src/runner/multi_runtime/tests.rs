@@ -21,32 +21,32 @@ impl HostCall for Heard {
 
 struct CantStart(PathBuf);
 
-impl ItsRoom for CantStart {
-    fn sockets(&self) -> PathBuf {
+impl SandboxHandle for CantStart {
+    fn socket_dir(&self) -> PathBuf {
         self.0.clone()
     }
 
-    fn opens(&self) -> Result<(), String> {
+    fn ensure_proxy_open(&self) -> Result<(), String> {
         Ok(())
     }
 
-    fn leads_in(&self) -> Option<&'static str> {
+    fn preview_host(&self) -> Option<&'static str> {
         None
     }
 
-    fn serves(&self, _: u16) -> Result<bool, String> {
+    fn is_port_listening(&self, _: u16) -> Result<bool, String> {
         Ok(false)
     }
 
-    fn path(&self, given: String) -> String {
-        given
+    fn rewrite_path(&self, path: String) -> String {
+        path
     }
 
     fn is_signed_in(&self) -> bool {
         true
     }
 
-    fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
+    fn prepare_session(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
         Box::pin(async { Ok(spec) })
     }
 }
@@ -67,24 +67,24 @@ struct OneRoom {
     sockets: PathBuf,
 }
 
-impl Rooms for OneRoom {
-    fn check(&self) -> Reply<'_, (), WhyNot> {
+impl SandboxProvider for OneRoom {
+    fn check_available(&self) -> Reply<'_, (), WhyNot> {
         Box::pin(async { Ok(()) })
     }
 
-    fn made(&self) -> BTreeSet<ThreadId> {
+    fn existing_threads(&self) -> BTreeSet<ThreadId> {
         [self.thread].into()
     }
 
-    fn room_of(&self, thread: ThreadId) -> Result<Option<Arc<dyn ItsRoom>>, String> {
+    fn sandbox_for(&self, thread: ThreadId) -> Result<Option<Arc<dyn SandboxHandle>>, String> {
         if thread == self.lost {
             return Err("nobody knows where it lives".to_owned());
         }
-        let room = || Arc::new(CantStart(self.sockets.clone())) as Arc<dyn ItsRoom>;
-        Ok((thread == self.thread).then(room))
+        let sandbox = || Arc::new(CantStart(self.sockets.clone())) as Arc<dyn SandboxHandle>;
+        Ok((thread == self.thread).then(sandbox))
     }
 
-    fn leaves(&self, _: ThreadId) {}
+    fn forget_thread(&self, _: ThreadId) {}
 }
 
 type Asked = Arc<Mutex<Vec<Value>>>;
@@ -134,7 +134,7 @@ struct Setting {
     other: ThreadId,
     lost: ThreadId,
     heard: Arc<Heard>,
-    everywhere: Arc<Everywhere>,
+    multi_runtime: Arc<MultiRuntime>,
     attached: Attached,
     liar: Runner,
     host: Runner,
@@ -244,8 +244,8 @@ impl Setting {
             lost,
             sockets,
         });
-        let everywhere = Everywhere::new(on_host, rooms, heard.clone());
-        let attached = everywhere.attach_all(false).await.unwrap();
+        let multi_runtime = MultiRuntime::new(on_host, rooms, heard.clone());
+        let attached = multi_runtime.attach_all(false).await.unwrap();
         let (liar, host) = (liar.await, host.await);
         Self {
             _folder: folder,
@@ -253,7 +253,7 @@ impl Setting {
             other,
             lost,
             heard,
-            everywhere,
+            multi_runtime,
             attached,
             liar,
             host,
@@ -307,12 +307,12 @@ async fn a_room_cant_use_a_tool_as_another_thread() {
 async fn a_room_never_hears_a_token() {
     let it = Setting::new().await;
     let tokens = BTreeMap::from([("work".to_owned(), "a-real-token".to_owned())]);
-    it.everywhere
+    it.multi_runtime
         .begin_all(BTreeMap::new(), tokens.clone())
         .await;
     let more = BTreeMap::from([("work".to_owned(), "a-newer-token".to_owned())]);
-    it.everywhere.runtime().set_tokens(more);
-    it.everywhere.prepare_detach().await;
+    it.multi_runtime.runtime().set_tokens(more);
+    it.multi_runtime.prepare_detach().await;
     let asked = it.liar.asked.lock().unwrap();
     let asked = serde_json::to_string(&*asked).unwrap();
     assert!(asked.contains("begin"), "{asked}");
@@ -326,7 +326,7 @@ async fn a_room_hears_only_what_was_saved_of_its_own_thread() {
     let saved = [(it.its, "its", 3), (it.other, "not-its", 7)];
     let saved = saved.map(|(thread, run, seq)| (thread, (run.to_owned(), seq)));
     let saved = BTreeMap::from(saved);
-    it.everywhere.begin_all(saved, BTreeMap::new()).await;
+    it.multi_runtime.begin_all(saved, BTreeMap::new()).await;
     let asked = it.liar.asked.lock().unwrap();
     let begins = asked.iter().find(|asked| asked["op"] == "begin").unwrap();
     assert_eq!(begins["acked"], json!({ "its": 3 }));
@@ -336,12 +336,12 @@ async fn a_room_hears_only_what_was_saved_of_its_own_thread() {
 async fn a_thread_whose_place_is_unknown_runs_nowhere() {
     let it = Setting::new().await;
     let terminal = |thread| TerminalSpec {
-        id: terminal_of(thread),
+        id: thread_terminal_id(thread),
         command: vec!["true".to_owned()],
         folder: PathBuf::from("/"),
         environment: BTreeMap::new(),
     };
-    let runtime = it.everywhere.runtime();
+    let runtime = it.multi_runtime.runtime();
     let lost = runtime.start_terminal(terminal(it.lost)).await;
     assert_eq!(lost, Err("nobody knows where it lives".to_owned()));
     let _ = runtime.stop_server(it.its, 1).await;
@@ -352,7 +352,7 @@ async fn a_thread_whose_place_is_unknown_runs_nowhere() {
 #[tokio::test]
 async fn only_its_room_says_what_a_thread_serves() {
     let it = Setting::new().await;
-    let runtime = it.everywhere.runtime();
+    let runtime = it.multi_runtime.runtime();
     let here = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = here.local_addr().unwrap().port();
     assert_eq!(runtime.serves(it.its, port), Ok(false));
@@ -364,7 +364,7 @@ async fn only_its_room_says_what_a_thread_serves() {
 #[tokio::test]
 async fn a_thread_shows_what_runs_in_its_room_and_beside_it() {
     let it = Setting::new().await;
-    let runtime = it.everywhere.runtime();
+    let runtime = it.multi_runtime.runtime();
     let open = runtime.see_screens(it.its, 0).await.unwrap();
     let mut titles: Vec<_> = open.all.iter().map(|it| &*it.title).collect();
     titles.sort_unstable();
@@ -386,14 +386,14 @@ async fn a_thread_shows_what_runs_in_its_room_and_beside_it() {
 #[tokio::test]
 async fn what_a_thread_runs_ends_in_its_room_and_beside_it() {
     let it = Setting::new().await;
-    let runtime = it.everywhere.runtime();
+    let runtime = it.multi_runtime.runtime();
     runtime.stop_thread_servers(it.its).await.unwrap();
     for runner in [&it.host, &it.liar] {
         assert!(runner.was_asked("stop_thread_servers"));
     }
 
     let it = Setting::new().await;
-    let runtime = it.everywhere.runtime();
+    let runtime = it.multi_runtime.runtime();
     runtime.stop_processes(&[it.its], None).await.unwrap();
     assert!(it.host.was_asked("stop_thread_servers"), "archived");
 }
@@ -404,7 +404,7 @@ async fn a_room_from_before_an_update_says_what_it_cant_do() {
     let tree = json!({"path": "/work", "branch": "meh/one", "base": "main"});
     let asked = json!({"tree": tree, "what": {"ask": "look"}});
     let asked = serde_json::from_value(asked).unwrap();
-    let runtime = it.everywhere.runtime();
+    let runtime = it.multi_runtime.runtime();
     let why = runtime.ask_room(it.its, asked).await.unwrap_err();
     assert!(matches!(why, NoAnswer::IsOlder), "{why:?}");
 }

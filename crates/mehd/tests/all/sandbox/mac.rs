@@ -7,7 +7,7 @@ use mehd::{
     },
     home::Home,
     internet::Internet,
-    runner::{everywhere::ItsRoom, starting::Starts},
+    runner::{multi_runtime::SandboxHandle, starting::Starts},
 };
 use rustix::process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit};
 use std::{
@@ -126,7 +126,7 @@ async fn a_room_has_its_door_at_the_same_port_after_mehd_restarts() {
     assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
     its.its.closes();
     let again = its.again(Internet::nowhere());
-    again.opens().unwrap();
+    again.ensure_proxy_open().unwrap();
     assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
     let kept = its.room.wall().join("kept.json").display().to_string();
     assert!(its.runs(&format!("cat {kept}")).await.is_err());
@@ -138,7 +138,7 @@ async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
-    let guard = fs::read_dir(its.its.sockets()).unwrap().flatten();
+    let guard = fs::read_dir(its.its.socket_dir()).unwrap().flatten();
     let mut guard = guard.filter(|file| file.path().extension().is_some_and(|it| it == "pid"));
     let guard = fs::read_to_string(guard.next().unwrap().path()).unwrap();
     let guard = Pid::from_raw(guard.trim().parse().unwrap()).unwrap();
@@ -176,7 +176,7 @@ async fn a_folder_a_room_cant_read_isnt_where_it_looks_for_programs() {
     let hidden = its.folder.join("hidden");
     fs::create_dir(&hidden).unwrap();
     let given = format!("{}:/nowhere/bin:/usr/bin:/bin", hidden.display());
-    let path = its.its.path(given);
+    let path = its.its.rewrite_path(given);
     let (own, others) = path.split_once(':').unwrap();
     assert!(own.ends_with("on-a-mac/bin"), "{path}");
     assert!(others.ends_with("/usr/bin:/bin"), "{path}");

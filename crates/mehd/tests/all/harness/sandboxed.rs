@@ -30,7 +30,7 @@ use mehd::{
     },
     harness::Described,
     home::Home,
-    runner::{client::Runners, everywhere::Everywhere},
+    runner::{client::Runners, multi_runtime::MultiRuntime},
     store::Store,
     worker::{Limits, Worker},
 };
@@ -147,7 +147,7 @@ enum Pays {
 }
 
 struct Running {
-    everywhere: Arc<Everywhere>,
+    multi_runtime: Arc<MultiRuntime>,
     worker: Worker,
 }
 
@@ -222,8 +222,8 @@ impl Sandboxed {
         let on_host = Runners::new(self.home.clone(), program, bench.meh.clone());
         bench.runners.known.lock().unwrap().push(on_host.clone());
         let rooms = Arc::new(OnDevice::new(grounds, Arc::new(Saved(threads))));
-        let everywhere = Everywhere::new(on_host, rooms, bench.meh.clone());
-        let attached = everywhere.attach_all(false).await.unwrap();
+        let multi_runtime = MultiRuntime::new(on_host, rooms, bench.meh.clone());
+        let attached = multi_runtime.attach_all(false).await.unwrap();
         let programs = Programs {
             openai: String::new(),
             installer: Arc::new(bench.installer()),
@@ -233,7 +233,7 @@ impl Sandboxed {
             programs,
             meh,
             agent_socket,
-            everywhere.runtime(),
+            multi_runtime.runtime(),
         ));
         let mut sign_in = bench.sign_in.clone();
         sign_in.plan = bench
@@ -245,12 +245,12 @@ impl Sandboxed {
             let run = store.local(thread).unwrap().run;
             acked.extend(run.map(|run| (thread, (run.id, run.acked))));
         }
-        let runtime = everywhere.runtime();
+        let runtime = multi_runtime.runtime();
         let limits = Limits::default();
         let worker = Worker::start_with_attached(store, agents, runtime, limits, attached);
-        everywhere.begin_all(acked, BTreeMap::new()).await;
+        multi_runtime.begin_all(acked, BTreeMap::new()).await;
         Running {
-            everywhere,
+            multi_runtime,
             worker: worker.unwrap(),
         }
     }
@@ -322,9 +322,9 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     );
     assert_eq!(fix, "fixed");
 
-    first.everywhere.prepare_detach().await;
+    first.multi_runtime.prepare_detach().await;
     first.worker.detach().await;
-    first.everywhere.close_connections();
+    first.multi_runtime.close_connections();
     drop(first);
     let next = its.starts().await;
     let mut updates = next.worker.updates();
@@ -342,7 +342,7 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     );
     assert_eq!(paid_with.contains(RENEWED), on_a_plan);
     next.worker.stop().await;
-    next.everywhere.shutdown_all().await;
+    next.multi_runtime.shutdown_all().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

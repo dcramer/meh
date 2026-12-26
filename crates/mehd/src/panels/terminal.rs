@@ -4,7 +4,7 @@ use super::{Context, Panel, show};
 use crate::{
     adapter::Reply,
     formatting::error_string,
-    runner::{TerminalSpec, everywhere::terminal_of},
+    runner::{TerminalSpec, multi_runtime::thread_terminal_id},
 };
 use meh_link::answer::Failure;
 use meh_proto::ui::{Shown, TERMINAL_PANEL, View};
@@ -39,7 +39,7 @@ impl Panel for Terminal {
             if local.removed || has_expired {
                 return Ok(show(View::no_folder()));
             }
-            let id = terminal_of(thread);
+            let id = thread_terminal_id(thread);
             let environment = outpost.environment(thread, local.port);
             let habitat = outpost.worker().habitat_of(thread, &local);
             outpost
@@ -61,7 +61,7 @@ impl Panel for Terminal {
             if local.map_err(error_string)?.removed {
                 return Ok(View::no_folder().in_words());
             }
-            let id = terminal_of(context.thread);
+            let id = thread_terminal_id(context.thread);
             let replay = context.outpost.runtime().replay_terminal(&id).await?;
             let Some(replay) = replay else {
                 return Ok("No shell is running here".to_owned());

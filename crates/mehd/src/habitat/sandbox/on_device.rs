@@ -6,7 +6,7 @@ use super::{
 use crate::{
     adapter::Reply,
     habitat::{LivesIn, Worktree, measured},
-    runner::everywhere::{ItsRoom, Rooms},
+    runner::multi_runtime::{SandboxHandle, SandboxProvider},
 };
 use meh_link::habitat::WhyNot;
 use meh_proto::id::ThreadId;
@@ -65,21 +65,21 @@ impl OnDevice {
     }
 }
 
-impl Rooms for OnDevice {
-    fn check(&self) -> Reply<'_, (), WhyNot> {
+impl SandboxProvider for OnDevice {
+    fn check_available(&self) -> Reply<'_, (), WhyNot> {
         self.grounds.wall.check()
     }
 
-    fn made(&self) -> BTreeSet<ThreadId> {
+    fn existing_threads(&self) -> BTreeSet<ThreadId> {
         threads_in(&self.grounds.home.rooms())
     }
 
-    fn room_of(&self, thread: ThreadId) -> Result<Option<Arc<dyn ItsRoom>>, String> {
+    fn sandbox_for(&self, thread: ThreadId) -> Result<Option<Arc<dyn SandboxHandle>>, String> {
         let place = self.place_of(thread)?;
-        Ok(place.map(|room| room as Arc<dyn ItsRoom>))
+        Ok(place.map(|room| room as Arc<dyn SandboxHandle>))
     }
 
-    fn leaves(&self, thread: ThreadId) {
+    fn forget_thread(&self, thread: ThreadId) {
         self.known.lock().unwrap().remove(&thread);
     }
 }

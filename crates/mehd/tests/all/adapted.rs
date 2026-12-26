@@ -47,7 +47,7 @@ use mehd::{
     runner::{
         AdapterSpec, CallContext, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput,
         GivenBack, HostCall, InterruptOutcome, ProviderSpec, Runtime, Session, SessionOutput,
-        SignInSpec, StartResult, StartSession, client::Runners, everywhere::ItsRoom,
+        SignInSpec, StartResult, StartSession, client::Runners, multi_runtime::SandboxHandle,
     },
 };
 use serde_json::{Value, json};
@@ -414,7 +414,7 @@ impl<'a> Place<'a> {
         let room = has_a_sandbox.then(|| in_a_sandbox(&folder, agent, internet));
         let runners = match &room {
             Some(room) => {
-                Runners::started_by(room.clone(), room.sockets(), meh.clone(), Version::own())
+                Runners::started_by(room.clone(), room.socket_dir(), meh.clone(), Version::own())
             }
             None => Runners::new(home, mehd, meh.clone()),
         };
@@ -500,7 +500,7 @@ impl<'a> Place<'a> {
         });
         let mut spec: StartSession = serde_json::from_value(spec).unwrap();
         if let Some(room) = &self.room {
-            spec = room.clone().fits(spec).await.unwrap();
+            spec = room.clone().prepare_session(spec).await.unwrap();
             assert!(!format!("{:?}", spec.sign_in).contains(REAL));
         }
         self.runners.start_session(spec, None).await.unwrap()

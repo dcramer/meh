@@ -20,7 +20,7 @@ use crate::{
     outpost::{Outpost, landlord::Outposts, models::Retries},
     panics::{self, keep},
     ports,
-    runner::{client::Runners, everywhere::Everywhere},
+    runner::{client::Runners, multi_runtime::MultiRuntime},
     search_path,
     store::Store,
     system_load,
@@ -66,7 +66,7 @@ pub struct Daemon {
     pub gateway: Option<Gateway>,
     home: Home,
     updates: Updater,
-    runners: Arc<Everywhere>,
+    runners: Arc<MultiRuntime>,
 }
 
 impl Daemon {
@@ -103,7 +103,7 @@ impl Daemon {
             store.reader()?.ok_or("threads have no file")?,
         ));
         let rooms = OnDevice::new(grounds, lodgers);
-        let runners = Everywhere::new(on_host, Arc::new(rooms), host);
+        let runners = MultiRuntime::new(on_host, Arc::new(rooms), host);
         let mut attached = runners.attach_all(threads_restored).await?;
         if threads_restored {
             rollback::clear_threads_restored(&home);

@@ -30,7 +30,7 @@ use mehd::{
     internet::Internet,
     runner::{
         CallContext, HostCall, ProgramSpec, ScriptKind, SignInSpec, StartScript, StartSession,
-        client::Runners, everywhere::ItsRoom,
+        client::Runners, multi_runtime::SandboxHandle,
     },
 };
 use serde_json::Value;
@@ -195,7 +195,12 @@ fn in_room(
 }
 
 fn runners(its: &Arc<InRoom>) -> Arc<Runners> {
-    Runners::started_by(its.clone(), its.sockets(), Arc::new(Nobody), Version::own())
+    Runners::started_by(
+        its.clone(),
+        its.socket_dir(),
+        Arc::new(Nobody),
+        Version::own(),
+    )
 }
 
 impl Sandboxed {
@@ -562,7 +567,7 @@ async fn an_update_never_makes_a_second_one_for_the_same_room() {
 
     let newer: Version = "999.0.0".parse().unwrap();
     let again = its.again(Internet::nowhere());
-    let next = Runners::started_by(again.clone(), again.sockets(), Arc::new(Nobody), newer);
+    let next = Runners::started_by(again.clone(), again.socket_dir(), Arc::new(Nobody), newer);
     next.attach_all(false).await.unwrap();
     next.begin_all(BTreeMap::new(), BTreeMap::new()).await;
     let its = Sandboxed {
@@ -646,7 +651,12 @@ async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() 
     needs_a_sandbox().await;
     let (at, heard) = a_company().await;
     let its = Sandboxed::with(leads_to(at));
-    let fits = its.its.clone().fits(a_session(&its)).await.unwrap();
+    let fits = its
+        .its
+        .clone()
+        .prepare_session(a_session(&its))
+        .await
+        .unwrap();
     let placeholder = fits.sign_in.api_key.unwrap();
     assert!(!format!("{:?}", fits.told).contains(REAL));
     let ask = format!(
@@ -660,7 +670,7 @@ async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() 
 
     its.its.closes();
     let again = its.again(leads_to(at));
-    again.opens().unwrap();
+    again.ensure_proxy_open().unwrap();
     assert_eq!(its.says(&ask).await, "answered");
 }
 
@@ -711,7 +721,7 @@ async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
         on_plan: true,
         ..SignInSpec::default()
     };
-    let fits = its.its.clone().fits(asked).await.unwrap();
+    let fits = its.its.clone().prepare_session(asked).await.unwrap();
     assert_eq!(fits.sign_in.kept_in.as_ref(), Some(&kept));
     assert_eq!(fits.sign_in.who, Some(dana));
     assert_ne!(fits.sign_in.home, Some(its.folder.join("usual")));
@@ -724,7 +734,12 @@ async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
     assert!(its.runs(&reads).await.is_err());
 
     was_updated.store(true, Relaxed);
-    let refused = its.its.clone().fits(a_session(&its)).await.unwrap_err();
+    let refused = its
+        .its
+        .clone()
+        .prepare_session(a_session(&its))
+        .await
+        .unwrap_err();
     assert!(refused.contains("no plan for sandboxes"), "{refused}");
 }
 
@@ -794,7 +809,7 @@ async fn skills_are_given_as_copies_and_a_link_in_one_leads_nowhere_new() {
     std::os::unix::fs::symlink(&secret, pack.join("stolen")).unwrap();
     let mut session = a_session(&its);
     session.skills = vec![pack];
-    let fits = its.its.clone().fits(session).await.unwrap();
+    let fits = its.its.clone().prepare_session(session).await.unwrap();
     let given = fits.skills[0].display();
     let read = its.says(&format!("cat {given}/skills/ship/SKILL.md")).await;
     assert_eq!(read, "Ship it");

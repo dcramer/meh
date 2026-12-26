@@ -9,7 +9,7 @@ use mehd::{
     home::Home,
     internet::Internet,
     outpost::skills::skills_for,
-    runner::{client::Runners, everywhere::Everywhere},
+    runner::{client::Runners, multi_runtime::MultiRuntime},
     worker::WorkerError,
 };
 use std::{
@@ -51,7 +51,7 @@ fn git(at: &Path, args: &[&str]) -> String {
 struct Life {
     _folder: meh_testing::Folder,
     repo: PathBuf,
-    everywhere: Arc<Everywhere>,
+    multi_runtime: Arc<MultiRuntime>,
     sandbox: Sandbox,
 }
 
@@ -104,18 +104,18 @@ fn a_life() -> Life {
     let grounds = grounds(home.clone(), Internet::nowhere());
     let on_host = Runners::new(home.clone(), grounds.program.clone(), Arc::new(Nobody));
     let on_device = OnDevice::new(grounds, project.clone());
-    let everywhere = Everywhere::new(on_host, Arc::new(on_device), Arc::new(Nobody));
+    let multi_runtime = MultiRuntime::new(on_host, Arc::new(on_device), Arc::new(Nobody));
     let sandbox = Sandbox {
         thread,
         repos: project,
-        runtime: everywhere.runtime(),
+        runtime: multi_runtime.runtime(),
         tree,
         lodging,
     };
     Life {
         _folder: folder,
         repo,
-        everywhere,
+        multi_runtime,
         sandbox,
     }
 }
@@ -215,7 +215,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
         git(&its.repo, &["rev-parse", &home])
     });
 
-    let runtime = its.everywhere.runtime();
+    let runtime = its.multi_runtime.runtime();
     assert_eq!(runtime.rooms_awake(), [its.sandbox.thread]);
     let worked_in = habitat.last_worked_in_ms().await.unwrap();
     assert!(habitat.rests().await.unwrap());
@@ -260,5 +260,5 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     assert_eq!(left, "Last word", "its commits outlive it");
     assert!(!its.at().exists());
     assert_eq!(fs::read_dir(its._folder.join("rooms")).unwrap().count(), 0);
-    its.everywhere.shutdown_all().await;
+    its.multi_runtime.shutdown_all().await;
 }

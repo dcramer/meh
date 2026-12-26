@@ -16,7 +16,7 @@ use crate::{
     processes::Environment,
     runner::{
         LOCALHOST, ProviderSpec, SignInSpec, StartSession,
-        everywhere::ItsRoom,
+        multi_runtime::SandboxHandle,
         server::runner_pid_file,
         starting::{New, Starts},
     },
@@ -139,7 +139,7 @@ impl InRoom {
     fn environment(&self, opened: &Opened) -> Environment {
         let own = |path: &Path| path.display().to_string();
         let path = search_path::latest().map_or_else(|| PLAIN_PATH.to_owned(), |(_, path)| path);
-        let path = self.path(path);
+        let path = self.rewrite_path(path);
         let mut all = opened.door.environment(opened.port);
         let its = [
             ("PATH", path),
@@ -251,7 +251,7 @@ impl InRoom {
 
     fn fit_in(&self, mut spec: StartSession) -> Result<StartSession, String> {
         let opened = self.door()?;
-        spec.path = spec.path.map(|path| self.path(path));
+        spec.path = spec.path.map(|path| self.rewrite_path(path));
         spec.commands = None;
         spec.skills = self.gives_skills(&spec.skills).map_err(said)?;
         let models = self.gives_models(&spec).map_err(said)?;
@@ -323,24 +323,24 @@ impl Starts for InRoom {
     }
 }
 
-impl ItsRoom for InRoom {
-    fn sockets(&self) -> PathBuf {
+impl SandboxHandle for InRoom {
+    fn socket_dir(&self) -> PathBuf {
         self.room.sockets()
     }
 
-    fn opens(&self) -> Result<(), String> {
+    fn ensure_proxy_open(&self) -> Result<(), String> {
         self.door().map(drop)
     }
 
-    fn leads_in(&self) -> Option<&'static str> {
+    fn preview_host(&self) -> Option<&'static str> {
         self.opened.lock().unwrap().as_ref()?.leads_in
     }
 
-    fn serves(&self, port: u16) -> Result<bool, String> {
+    fn is_port_listening(&self, port: u16) -> Result<bool, String> {
         self.grounds.wall.serves(&self.room, port).map_err(said)
     }
 
-    fn path(&self, given: String) -> String {
+    fn rewrite_path(&self, given: String) -> String {
         self.grounds.wall.path(&self.room, &self.reads(), given)
     }
 
@@ -355,7 +355,7 @@ impl ItsRoom for InRoom {
         kept.is_ok_and(|kept| kept.is_file())
     }
 
-    fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
+    fn prepare_session(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
         Box::pin(async move {
             let fits = meh_telemetry::blocking(move || self.fit_in(spec)).await;
             fits.map_err(|error| error.to_string())?
