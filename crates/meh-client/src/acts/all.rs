@@ -125,6 +125,7 @@ acts! {
     AddExtension: |it, index| "add that extension",
         makes old GetExtensions and GetExtension;
     AddFromRepository: |it, index| "add that extension",
+        same by &it.extension,
         makes old GetExtensions and GetExtension;
     AddProfile: |it, index| "add that profile";
     AddProject: |it, index| "add that project";
@@ -148,6 +149,7 @@ acts! {
         same by it;
     MakeCode: |it, index| "make a code";
     RemoveRepository: |it, index| format!("remove {}", it.repository),
+        same by it.repository,
         makes old GetExtensions and GetExtension;
     SendAgentSignInCode: |it, index| "send that code";
     SetConnectorKey: |it, index| format!("save {}", it.name),

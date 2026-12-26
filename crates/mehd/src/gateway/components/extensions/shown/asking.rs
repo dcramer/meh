@@ -18,9 +18,11 @@ use meh_proto::{
     id::ThreadId,
     words,
 };
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
+const NOT_IN_A_PATH: AsciiSet = NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
 const WHAT_REPLACING_DOES: &str =
     "The one you have goes, with its sign-in, notes and settings. This one starts fresh.";
 
@@ -114,7 +116,7 @@ impl Shown {
         let (title, text, answer) = match replaces.is_empty() {
             true => (
                 format!("Add {name}?"),
-                format!("{}.", it.listed.about),
+                as_a_sentence(&it.listed.about),
                 "Add",
             ),
             false => (
@@ -224,6 +226,13 @@ pub(super) fn repository_url(name: &str) -> String {
     format!("{GITHUB}/{name}")
 }
 
+fn as_a_sentence(words: &str) -> String {
+    match words.is_empty() || words.ends_with(['.', '!', '?', '…']) {
+        true => words.to_owned(),
+        false => format!("{words}."),
+    }
+}
+
 pub(super) fn source_of(source: &GitSource) -> Source {
     let GitSource {
         repository,
@@ -231,6 +240,11 @@ pub(super) fn source_of(source: &GitSource) -> Source {
         folder,
         ..
     } = source;
+    let folder = folder.split('/').map(|part| {
+        let part = utf8_percent_encode(part, &NOT_IN_A_PATH);
+        part.to_string()
+    });
+    let folder = folder.collect::<Vec<_>>().join("/");
     let url = format!("{}/tree/{commit}/{folder}", repository_url(repository));
     Source {
         repository: repository.clone(),
@@ -387,9 +401,34 @@ pub fn asks_of_a_trial(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::{LONGEST_ABOUT, in_one_line},
+        *,
+    };
     use meh_proto::extension::{API, Package};
     use serde_json::Value;
+
+    #[test]
+    fn a_folder_with_any_name_has_a_link() {
+        let source = source_of(&GitSource {
+            id: 7,
+            repository: "acme/tools".to_owned(),
+            commit: "0a1b2c3d".to_owned(),
+            folder: "extensions/my c#".to_owned(),
+        });
+        let its = "https://github.com/acme/tools/tree/0a1b2c3d/extensions/my%20c%23";
+        assert_eq!(source.url, its);
+    }
+
+    #[test]
+    fn what_an_author_wrote_is_one_short_sentence() {
+        for (wrote, says) in [("", ""), ("A toy", "A toy."), ("A toy.", "A toy.")] {
+            assert_eq!(as_a_sentence(wrote), says);
+        }
+        let long = "Looks\n\n fine ".repeat(100);
+        let words = in_one_line(&long, LONGEST_ABOUT);
+        assert!(words.starts_with("Looks fine Looks") && words.chars().count() <= 201);
+    }
 
     #[test]
     fn counts_changed_files_only_when_both_packages_are_here() {

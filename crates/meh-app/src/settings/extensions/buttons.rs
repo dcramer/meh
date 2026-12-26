@@ -13,7 +13,7 @@ use meh_client::{
 };
 use meh_link::api::{
     extensions::{
-        AddFromRepository, CheckExtension, ExtensionFrom,
+        CheckExtension, ExtensionFrom,
         shown::{Adds, Another, Button, Does},
     },
     settings::Change,
@@ -66,6 +66,10 @@ impl State {
         self.going.get(id).is_some_and(|its| its.take == take)
     }
 
+    fn is_busy(&self, id: &str) -> bool {
+        self.going.contains_key(id)
+    }
+
     pub fn is_updating(&self, all: &[Adds]) -> bool {
         let mut all = all.iter();
         all.any(|it| self.is_going(&it.adds.extension(), Take::Update))
@@ -109,9 +113,7 @@ impl Shell {
             _ => ui::button_named(key, it.name.clone(), it.label.clone(), weight, cx),
         };
         let busy = match &it.does {
-            Does::AddsFromRepository(add) => {
-                self.is_doing(|other: &AddFromRepository| other == add, cx)
-            }
+            Does::AddsFromRepository(add) => self.fields.extensions.is_busy(&add.extension),
             Does::Adds { .. } => self.fields.extensions.is_going(of, Take::Add),
             _ => false,
         };
@@ -165,11 +167,21 @@ impl Shell {
                 });
             }
             Does::AddsFromRepository(adds) => {
+                let extension = adds.extension.clone();
                 let asked = button.asks.into_iter().flat_map(|asks| asks.extensions);
-                let names: Vec<_> = asked.map(|it| it.name).collect();
-                let what = format!("add {}", names.concat());
+                let state = &self.hub.read(cx).index.state;
+                let name = asked.map(|it| it.name).next();
+                let name = name.unwrap_or_else(|| state.extension_name(&extension));
+                let take = match button.label.as_str() {
+                    "Add" => Take::Add,
+                    _ => Take::Update,
+                };
+                let what = take.does(&name);
+                self.fields.extensions.begins(extension.clone(), take);
                 let adds = adds.said_as(what.clone());
                 self.does_then(adds, window, cx, move |shell, ended, window, cx| {
+                    let worked = matches!(&ended, Some(Ok(answer)) if answer.is_none());
+                    shell.fields.extensions.ends(&extension, worked);
                     if let Some(Some(another)) = ended.transpose()?.as_deref() {
                         shell.asks_again(&what, another, window, cx);
                     }

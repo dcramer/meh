@@ -82,6 +82,21 @@ impl Shell {
         content
     }
 
+    fn ask_to_remove_repository(
+        &mut self,
+        repository: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.extensions();
+        let all = shown.here().into_iter().flat_map(|all| &all.repositories);
+        let mut its = all.filter(|it| it.repository == repository);
+        let remove = its.next().and_then(|it| it.remove.clone());
+        if let Some(remove) = remove {
+            self.press(remove, window, cx);
+        }
+    }
+
     fn repository_row(
         &self,
         it: &Repository,
@@ -89,7 +104,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let key = SharedString::from(format!("more-{}", it.repository));
-        let (url, remove) = (it.url.clone(), it.remove.clone());
+        let (url, repository) = (it.url.clone(), it.repository.clone());
+        let removing = self.is_doing(
+            |removes: &RemoveRepository| removes.repository == it.repository,
+            cx,
+        );
+        let can_remove = it.remove.is_some() && !removing;
         let more = ui::more(key.clone(), &self.spots, &self.holes, cx)
             .named(format!("More for {}", it.name))
             .bg(button_ground(&look(cx)))
@@ -98,21 +118,18 @@ impl Shell {
                 let url = url.clone();
                 let open = Line::new("Open on GitHub", move |_, _, cx| cx.open_url(&url));
                 let mut items = vec![open];
-                if let Some(remove) = remove.clone() {
+                if can_remove {
+                    let repository = repository.clone();
                     items.push(Line {
                         danger: true,
                         ..Line::new("Remove…", move |shell, window, cx| {
-                            shell.press(remove.clone(), window, cx)
+                            shell.ask_to_remove_repository(&repository, window, cx)
                         })
                     });
                 }
                 shell.show_menu(at, items, window, cx);
             }));
         let says = it.says.as_ref();
-        let removing = self.is_doing(
-            |removes: &RemoveRepository| removes.repository == it.repository,
-            cx,
-        );
         let mark = match says.map(|it| it.tone) {
             _ if removing => Some(ui::spinner(&look(cx))),
             Some(Tone::NeedsYou | Tone::Failed) => Some(needs_you(cx).into_any_element()),

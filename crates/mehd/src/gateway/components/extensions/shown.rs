@@ -34,7 +34,9 @@ use meh_link::{
     shared::SkillsFrom,
 };
 use meh_proto::{
-    extension::{ExtensionId, Kept, Needs, Ours, is_experimental, is_own, name_of, ours_in},
+    extension::{
+        ExtensionId, Kept, Needs, Ours, is_experimental, is_own, name_of, ours_in, shortened,
+    },
     profile::Harness,
     words,
 };
@@ -43,6 +45,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 const NEEDS_A_NEWER_MEH: &str = "Update meh to use this";
+const LONGEST_NAME: usize = 60;
+const LONGEST_ABOUT: usize = 200;
 const HOW_TO_GET_ONE: &str = "Ask an agent for a panel, and keep it if you like it.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -134,12 +138,15 @@ impl Listed {
         let ours = ours_in(&kept.manifest);
         Self {
             id: id.to_owned(),
-            name: kept.name().unwrap_or_else(|| name_of(id).to_owned()),
+            name: in_one_line(
+                &kept.name().unwrap_or_else(|| name_of(id).to_owned()),
+                LONGEST_NAME,
+            ),
             icon: kept.icon().unwrap_or_else(|| "puzzle".to_owned()),
-            about: manifest["description"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
+            about: in_one_line(
+                manifest["description"].as_str().unwrap_or_default(),
+                LONGEST_ABOUT,
+            ),
             is_experimental: is_experimental(&kept.manifest),
             agent: kept.agent(id),
             kind: ours.as_ref().map_or(Kind::Tool, Kind::of),
@@ -162,6 +169,11 @@ impl Listed {
             ..Row::default()
         }
     }
+}
+
+fn in_one_line(words: &str, longest: usize) -> String {
+    let words: Vec<_> = words.split_whitespace().collect();
+    shortened(&words.join(" "), longest)
 }
 
 fn says(tone: Tone, words: impl Into<String>) -> Says {

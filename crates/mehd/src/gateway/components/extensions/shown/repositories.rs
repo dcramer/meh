@@ -1,8 +1,8 @@
 use super::{
     super::repositories::{Entry, trouble},
-    Listed, Shown,
+    LONGEST_NAME, Listed, Shown,
     asking::repository_url,
-    button, says,
+    button, in_one_line, says,
 };
 use meh_link::api::extensions::{
     RemoveRepository,
@@ -60,7 +60,7 @@ impl Shown {
                 let is_listed_already = is_kept() == Some(true);
                 (!is_listed_already).then(|| Row {
                     id: row_id(&catalog.name, &entry.folder),
-                    name: entry.title.clone(),
+                    name: in_one_line(&entry.title, LONGEST_NAME),
                     icon: entry.icon.clone().unwrap_or_else(|| "puzzle".to_owned()),
                     repository: Some(catalog.name.clone()),
                     says: if entry.needs_a_newer_meh {
