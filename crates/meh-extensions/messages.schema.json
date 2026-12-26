@@ -1,48 +1,175 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "The messages between a page and its host",
   "definitions": {
+    "OpenTarget": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "at": true,
+            "kind": {
+              "const": "at",
+              "type": "string"
+            },
+            "replace": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "thread",
+              "type": "string"
+            },
+            "thread": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "thread"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "link",
+              "type": "string"
+            },
+            "link": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "link"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PageEvent": {
+      "oneOf": [
+        {
+          "properties": {
+            "at": true,
+            "data": true,
+            "threads": true,
+            "type": {
+              "const": "render",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "style": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "theme": {
+              "$ref": "#/definitions/Theme"
+            },
+            "type": {
+              "const": "theme_changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "theme",
+            "style"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "result": true,
+            "type": {
+              "const": "resolved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "type": {
+              "const": "rejected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PageRequest": {
       "oneOf": [
         {
-          "type": "object",
           "additionalProperties": false,
           "properties": {
-            "type": {
-              "type": "string",
-              "const": "open"
-            },
             "id": {
-              "type": "integer",
               "format": "uint64",
-              "minimum": 0
+              "minimum": 0,
+              "type": "integer"
             },
             "target": {
               "$ref": "#/definitions/OpenTarget"
+            },
+            "type": {
+              "const": "open",
+              "type": "string"
             }
           },
           "required": [
             "type",
             "id",
             "target"
-          ]
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
           "additionalProperties": false,
           "properties": {
-            "type": {
-              "type": "string",
-              "const": "run_action"
-            },
-            "id": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "name": {
-              "type": "string"
-            },
             "about": true,
             "confirm": {
               "type": [
@@ -50,31 +177,43 @@
                 "null"
               ]
             },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "const": "run_action",
+              "type": "string"
+            },
             "user_activation": {
-              "type": "boolean",
-              "default": false
+              "default": false,
+              "type": "boolean"
             }
           },
           "required": [
             "type",
             "id",
             "name"
-          ]
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
           "additionalProperties": false,
           "properties": {
-            "type": {
-              "type": "string",
-              "const": "thread_details"
-            },
             "id": {
-              "type": "integer",
               "format": "uint64",
-              "minimum": 0
+              "minimum": 0,
+              "type": "integer"
             },
             "thread": {
+              "type": "string"
+            },
+            "type": {
+              "const": "thread_details",
               "type": "string"
             }
           },
@@ -82,44 +221,44 @@
             "type",
             "id",
             "thread"
-          ]
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
           "additionalProperties": false,
           "properties": {
             "type": {
-              "type": "string",
-              "const": "set_state"
+              "const": "set_state",
+              "type": "string"
             },
             "value": true
           },
           "required": [
             "type"
-          ]
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
           "additionalProperties": false,
           "properties": {
-            "type": {
-              "type": "string",
-              "const": "key_down"
-            },
-            "key": {
-              "type": "string"
+            "alt": {
+              "type": "boolean"
             },
             "ctrl": {
               "type": "boolean"
             },
-            "meta": {
-              "type": "boolean"
+            "key": {
+              "type": "string"
             },
-            "alt": {
+            "meta": {
               "type": "boolean"
             },
             "shift": {
               "type": "boolean"
+            },
+            "type": {
+              "const": "key_down",
+              "type": "string"
             }
           },
           "required": [
@@ -129,187 +268,48 @@
             "meta",
             "alt",
             "shift"
-          ]
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
           "additionalProperties": false,
           "properties": {
-            "type": {
-              "type": "string",
-              "const": "key_up"
-            },
             "key": {
+              "type": "string"
+            },
+            "type": {
+              "const": "key_up",
               "type": "string"
             }
           },
           "required": [
             "type",
             "key"
-          ]
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
+          "additionalProperties": false,
           "properties": {
             "type": {
-              "type": "string",
-              "const": "pointer_down"
+              "const": "pointer_down",
+              "type": "string"
             }
           },
           "required": [
             "type"
           ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "OpenTarget": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "at"
-            },
-            "at": true,
-            "replace": {
-              "type": "boolean",
-              "default": false
-            }
-          },
-          "required": [
-            "kind",
-            "at"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "thread"
-            },
-            "thread": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "thread"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "link"
-            },
-            "link": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "link"
-          ]
-        }
-      ]
-    },
-    "PageEvent": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "render"
-            },
-            "at": true,
-            "data": true,
-            "threads": true
-          },
-          "required": [
-            "type",
-            "data"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "theme_changed"
-            },
-            "theme": {
-              "$ref": "#/definitions/Theme"
-            },
-            "style": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
-            }
-          },
-          "required": [
-            "type",
-            "theme",
-            "style"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "resolved"
-            },
-            "id": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "result": true
-          },
-          "required": [
-            "type",
-            "id"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "rejected"
-            },
-            "id": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "reason": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "id",
-            "reason"
-          ]
+          "type": "object"
         }
       ]
     },
     "Theme": {
-      "type": "string",
       "enum": [
         "dark",
         "light"
-      ]
+      ],
+      "type": "string"
     }
-  }
+  },
+  "title": "The messages between a page and its host"
 }

@@ -24,12 +24,14 @@ fn folder() -> &'static Path {
 }
 
 fn now(name: &str) -> Value {
-    match name {
+    let mut schema = match name {
         PLUGIN => extension::schema(),
         VIEW => ui::schema(),
         MESSAGES => html_page::schema(),
         other => panic!("{other}"),
-    }
+    };
+    schema.sort_all_objects();
+    schema
 }
 
 #[test]

@@ -108,7 +108,9 @@ fn sample_pages_are_current() {
         json!({"name": name, "html": html, "code": code, "pages": pages})
     });
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("pages.json");
-    let text = format!("{:#}\n", json!(all));
+    let mut all = json!(all);
+    all.sort_all_objects();
+    let text = format!("{all:#}\n");
     if std::env::var_os("MEH_WRITE_TYPES").is_some() {
         fs::write(&file, &text).unwrap();
     }

@@ -1,18 +1,186 @@
 [
   {
-    "name": "graph",
-    "html": "<style>\n  html, body { height: 100%; overflow: hidden; }\n  body { display: flex; flex-direction: column; box-sizing: border-box; padding: 0 8px 8px; font-size: 13px; line-height: 18px; -webkit-text-size-adjust: none; text-size-adjust: none; }\n  button { margin: 0; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }\n  :focus { outline: none; }\n  :focus-visible { outline: 2px solid var(--meh-focus); outline-offset: 1px; }\n  svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }\n\n  #graph { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 8px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;\n    background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--meh-background), var(--meh-text) 13%) .6px, transparent 1.1px); }\n  #graph:focus-visible { outline-offset: -2px; }\n  #graph.is-dragging { cursor: grabbing; }\n  #lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }\n  #world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }\n\n  .box { position: absolute; display: block; box-sizing: border-box; width: 224px; padding: 10px; border-radius: 12px; contain: layout style; --ground: var(--meh-raised); background: var(--ground); }\n  .box.is-thread { width: 258px; }\n  .box.is-quiet { --ground: color-mix(in srgb, var(--meh-background), var(--meh-raised) 45%); }\n  .box.needs-you { --ground: color-mix(in srgb, var(--meh-background), var(--meh-needs-you) 22%); }\n  .box.is-selected { background: color-mix(in srgb, var(--ground), var(--meh-text) 16%); }\n  @media (hover: hover) { .box:not(.is-selected):hover { background: color-mix(in srgb, var(--ground), var(--meh-text) 5%); } }\n\n  .head { display: flex; align-items: flex-start; gap: 9px; }\n  .names { flex: 1; min-width: 0; min-height: 30px; display: flex; flex-direction: column; justify-content: center; }\n  .title, .detail, .body, .question, .choices { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }\n  .title { -webkit-line-clamp: 2; font-size: 13.5px; font-weight: 600; }\n  .is-quiet .title { font-weight: 400; color: var(--meh-quiet); }\n  .detail { -webkit-line-clamp: 1; word-break: break-all; font-size: 12px; line-height: 16px; color: var(--meh-quiet); }\n  .tile { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--its); background: color-mix(in srgb, var(--meh-raised), var(--its) 20%); }\n  .tile svg { width: 15px; height: 15px; }\n  .is-quiet .tile { opacity: .6; }\n  .thread { --its: var(--meh-blue); }\n  .edits { --its: var(--meh-yellow); }\n  .runs { --its: var(--meh-green); }\n  .reads { --its: var(--meh-cyan); }\n  .subagent { --its: var(--meh-magenta); }\n  .uses { --its: var(--meh-quiet); }\n  .mark { flex: none; display: grid; place-items: center; width: 12px; height: 12px; margin-top: 3px; color: var(--meh-quiet); }\n  .mark .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }\n  .mark.running { color: var(--meh-text); animation: flash 2.4s ease-in-out infinite alternate; }\n  .mark.running svg, .mark.waiting svg { stroke-width: 3.2; }\n  .mark.needs-you { color: var(--meh-needs-you); }\n  .mark.failed { color: var(--meh-failed); }\n  .mark.unread { color: var(--meh-news); }\n  @keyframes flash { to { opacity: .3; } }\n  .pr { flex: none; display: flex; align-items: center; gap: 4px; height: 12px; margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--meh-quiet); }\n  .pr svg { color: var(--tone); }\n\n  .question { -webkit-line-clamp: 7; margin-top: 9px; font-size: 13px; }\n  .choices { -webkit-line-clamp: 3; margin-top: 4px; color: var(--meh-quiet); font-size: 12px; line-height: 17px; }\n  .about .choices { display: block; }\n  .well { margin-top: 9px; padding: 7px 9px; border-radius: 8px; background: color-mix(in srgb, var(--meh-raised), var(--meh-text) 6%); }\n  .body { -webkit-line-clamp: 3; font-size: 12px; line-height: 17px; }\n  .file { display: flex; gap: 7px; font: 11px/17px var(--meh-mono); }\n  .file span { flex: 1; min-width: 0; overflow: hidden; color: var(--meh-quiet); white-space: nowrap; text-overflow: ellipsis; }\n  .added { color: var(--meh-added); }\n  .removed { color: var(--meh-removed); }\n  .plan { display: flex; gap: 3px; margin-top: 9px; }\n  .plan i { flex: 1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--meh-raised), var(--meh-quiet) 35%); }\n  .plan .done { background: var(--meh-quiet); }\n  .plan .in-progress { background: var(--meh-text); }\n\n  #tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--meh-raised-more); cursor: default; }\n  .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--meh-quiet); }\n  .tool svg { width: 16px; height: 16px; }\n  .tool[aria-pressed=\"true\"] { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 10%); }\n  @media (hover: hover) { .tool:hover { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 8%); } }\n  @media (pointer: coarse) { .tool { width: 40px; height: 40px; } }\n\n  #details { position: absolute; inset: 8px 8px 8px auto; width: 300px; box-sizing: border-box; display: flex; flex-direction: column; padding: 12px; border-radius: 12px; background: var(--meh-raised-more); cursor: auto; }\n  #details[hidden] { display: none; }\n  .is-narrow #details { inset: auto 8px 8px; width: auto; height: min(300px, 55%); }\n  #details .head { flex: none; }\n  #details .title { display: block; font-size: 14px; font-weight: 600; user-select: text; -webkit-user-select: text; }\n  #details .duration { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--meh-quiet); }\n  #details .mark { margin: 0; }\n  #details .tool { width: 24px; height: 24px; }\n  @media (pointer: coarse) { #details .tool { width: 40px; height: 40px; margin: -6px -4px; } }\n  .actions { display: flex; flex: none; }\n  .about { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; touch-action: pan-y; user-select: text; -webkit-user-select: text; }\n  .about > * { margin: 10px 0 0; overflow-wrap: anywhere; }\n  .about .text { white-space: pre-wrap; }\n  .about .quiet { color: var(--meh-quiet); }\n  .about .bubble { width: fit-content; max-width: 90%; box-sizing: border-box; margin-left: auto; padding: 7px 12px; border-radius: 14px; background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 12%); white-space: pre-wrap; }\n  .about .todo { padding: 0; list-style: none; font-size: 12.5px; color: var(--meh-quiet); }\n  .todo li { padding: 3px 0; }\n  .todo .in-progress { color: var(--meh-text); }\n  .todo .done { text-decoration: line-through; }\n  .step { display: flex; align-items: center; gap: 8px; height: 26px; font-size: 12.5px; }\n  .step svg { width: 13px; height: 13px; color: var(--its); }\n  .step.has-failed svg { color: var(--meh-failed); }\n  .step span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }\n  .step i { font-style: normal; color: var(--meh-quiet); }\n\n  #time { position: relative; flex: none; height: 34px; margin-top: 8px; border-radius: 6px; cursor: ew-resize; touch-action: none; user-select: none; -webkit-user-select: none; }\n  #time[hidden] { display: none; }\n  #time canvas { position: absolute; inset: 0; width: 100%; height: 100%; }\n  #time span { position: absolute; top: 8px; width: 60px; border-radius: 5px; background: var(--meh-raised-more); color: var(--meh-quiet); font-size: 12px; text-align: center; }\n  #time span:empty { display: none; }\n  @media (prefers-reduced-motion: reduce) { .mark.running { animation: none; } }\n</style>\n<div id=\"graph\" role=\"group\" aria-label=\"Graph\" tabindex=\"0\">\n  <canvas id=\"lines\" aria-hidden=\"true\"></canvas>\n  <div id=\"world\"></div>\n  <div id=\"tools\" role=\"toolbar\" aria-label=\"View\"></div>\n  <section id=\"details\" aria-label=\"Details\" hidden></section>\n</div>\n<div id=\"time\" role=\"slider\" aria-label=\"When\" aria-valuemin=\"0\" aria-valuemax=\"100\" tabindex=\"0\" hidden><canvas aria-hidden=\"true\"></canvas><span></span></div>\n",
     "code": ";                                                                                                                                                   \n                                   \n\n                             \n\n                                                                        \n                                                                                               \n                                                              \n                                    \n                                                           \n                                                                         \n                                      \n                                     \n                                             \n                                                                                                          \n            \n             \n                 \n                 \n             \n                  \n                   \n                \n                 \n               \n                  \n                                                     \n                                             \n                              \n                           \n                    \n                   \n  \n                                                                                 \n                                                                     \n                                                                                                                         \n\nconst [NO_PRIORITY, RUNNING, FAILED, NEEDS_YOU] = [0, 1, 2, 3];\nconst [COLUMN_GAP, ROW_GAP, TREE_GAP, GROUP_PADDING, MIN_GROUP_SIZE, GROUP_ASPECT] = [62, 14, 40, 12, 3, 1.5];\nconst [MAX_ZOOM, MIN_ZOOM, READABLE_ZOOM, ZOOM_STEP, PAN_STEP, WHEEL_DIVISOR, PINCH_DIVISOR] = [1.5, 0.02, 0.8, 1.3, 80, 300, 100];\nconst [MARGIN, MARGIN_TOP, MARGIN_BOTTOM, ANIMATION_MS] = [16, 44, 44, 260];\nconst [GRID_SIZE, MIN_GRID_SIZE, RENDER_MARGIN, DRAG_THRESHOLD, DOUBLE_CLICK_MS] = [22, 14, 160, 6, 400];\nconst [NARROW_WIDTH, DETAILS_WIDTH] = [460, 308];\nconst [LANE_HEIGHT, MAX_LANES, LANE_GAP_DIVISOR, HANDLE_SIZE, NOW_THRESHOLD] = [3.6, 8, 120, 10, 0.993];\nconst [MINUTE, HOUR, DAY] = [60_000, 3_600_000, 86_400_000];\n\nconst ICONS = {\n  thread: \"M12 5v14M18.065 8.496l-12.125 7M5.94 8.504l12.125 7\",\n  edits: \"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4\",\n  runs: \"M12 19h8M4 17l6-6-6-6\",\n  reads: \"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2zM14 2v5a1 1 0 0 0 1 1h5M10 9H8M16 13H8M16 17H8\",\n  subagent: \"M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM2 14h2M20 14h2M15 13v2M9 13v2\",\n  uses: \"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z\",\n  running: \"M1.6 12a10.4 10.4 0 1 0 20.8 0a10.4 10.4 0 1 0-20.8 0\",\n  waiting: \"M8.786 2.109A10.4 10.4 0 0 1 15.214 2.109M18.959 4.271A10.4 10.4 0 0 1 22.173 9.838M22.173 14.162A10.4 10.4 0 0 1 18.959 19.729M15.214 21.891A10.4 10.4 0 0 1 8.786 21.891M5.041 19.729A10.4 10.4 0 0 1 1.827 14.162M1.827 9.838A10.4 10.4 0 0 1 5.041 4.271\",\n  done: \"M20 6 9 17l-5-5\",\n  stopped: \"M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M10 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z\",\n  open: \"M7 7h10v10M7 17 17 7\",\n  close: \"M18 6 6 18M6 6l12 12\",\n  only: \"M2 5h20M6 12h12M9 19h6\",\n  find: \"M2 12h3M19 12h3M12 2v3M12 19v3M5 12a7 7 0 1 0 14 0a7 7 0 1 0-14 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0\",\n  whole: \"M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3\",\n  pr: \"M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M13 6h3a2 2 0 0 1 2 2v7M6 9v12\",\n  pr_draft: \"M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M18 6V5M18 11v-1M6 9v12\",\n  pr_merged: \"M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M6 21V9a9 9 0 0 0 9 9\",\n  pr_closed: \"M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15.5 3.5l5 5M15.5 8.5l5-5M18 11.62V15M6 9v12\",\n  pr_conflicts: \"M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 6h4a2 2 0 0 1 2 2v7M6 12v9M8.5 3.5l-5 5M8.5 8.5l-5-5\",\n  pr_queued: \"M2 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 9v12M16 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 9l-3-3 3-3M12 6h5a2 2 0 0 1 2 2v7\",\n};\nconst STATE_LABELS                           = { running: \"running\", \"needs-you\": \"needs you\", failed: \"failed\", waiting: \"waiting\", unread: \"unread\", done: \"done\", stopped: \"stopped\" };\nconst FAILING_STATUSES                          = [\"conflicts\", \"checks_failed\", \"changes_requested\", \"dequeued\"];\nconst KIND_OF_STEP                         = { read: \"reads\", search: \"reads\", edit: \"edits\", run: \"runs\", other: \"uses\" };\n\nconst byId =                         (id        ) => document.getElementById(id)      ;\nconst [graph, world, tools, details, time] = [byId(\"graph\"), byId(\"world\"), byId(\"tools\"), byId(\"details\"), byId(\"time\")];\nconst lines = byId                   (\"lines\");\nconst timelineCanvas = time.querySelector(\"canvas\") ;\nconst timelineLabel = time.querySelector(\"span\") ;\n\nconst make = (name        , className        , ...inside                   ) => {\n  const it = document.createElement(name);\n  it.className = className;\n  it.append(...inside);\n  return it;\n};\nconst icon = (name                    ) => {\n  const space = \"http://www.w3.org/2000/svg\";\n  const it = document.createElementNS(space, \"svg\");\n  const path = document.createElementNS(space, \"path\");\n  it.setAttribute(\"viewBox\", \"0 0 24 24\");\n  it.setAttribute(\"aria-hidden\", \"true\");\n  path.setAttribute(\"d\", ICONS[name]);\n  it.append(path);\n  return it;\n};\nconst button = (className        , name        , onClick            , ...inside                   ) => {\n  const it = make(\"button\", className, ...inside);\n  it.title = name;\n  it.setAttribute(\"aria-label\", name);\n  it.addEventListener(\"click\", onClick);\n  return it;\n};\n\nconst count = (many        , what        ) => `${many} ${what}${many === 1 ? \"\" : \"s\"}`;\nconst joinList = (all          ) => (all.length < 2 ? (all[0] ?? \"\") : `${all.slice(0, -1).join(\", \")} and ${all.at(-1)}`);\nconst capitalize = (text        ) => text.charAt(0).toUpperCase() + text.slice(1);\nconst fileName = (path        ) => path.split(/[/\\\\]/).at(-1) || path;\nconst formatTime = (ms        ) => new Date(ms).toLocaleTimeString([], { hour: \"numeric\", minute: \"2-digit\" });\nconst formatDuration = (ms        ) => {\n  if (ms < 90 * MINUTE) return count(Math.max(1, Math.floor(ms / MINUTE)), \"minute\");\n  return ms < 2 * DAY ? count(Math.round(ms / HOUR), \"hour\") : count(Math.round(ms / DAY), \"day\");\n};\nconst stepDuration = ({ started_ms, ended_ms }              ) => {\n  if (ended_ms === undefined || !hasEnded(ended_ms)) return \"now\";\n  const ms = ended_ms - started_ms;\n  if (ms < 1000) return \"\";\n  return ms < MINUTE ? `${Math.floor(ms / 1000)}s` : `${Math.floor(ms / MINUTE)}m`;\n};\n\nconst describeStep = ({ kind, target, description }             ) => {\n  if (description) return description;\n  if (kind === \"run\") return \"Running a command\";\n  if (kind === \"other\") return target;\n  return kind === \"search\" ? `Searching for ${target}` : `${kind === \"read\" ? \"Reading\" : \"Editing\"} ${fileName(target)}`;\n};\nconst fileCount = (it               ) => it.files.length + it.omitted_files;\nconst groupTitle = (it               ) => {\n  const of = (kind          ) => it.step_counts.find((step) => step.kind === kind);\n  const phrase = (verb        , amount        , one        , what        ) => {\n    if (it.omitted_steps) return `${verb} ${what}s`;\n    return amount === 1 ? `${verb} ${one}` : `${verb} ${count(amount, what)}`;\n  };\n  const [ran, read, searched, other] = [of(\"run\"), of(\"read\"), of(\"search\"), of(\"other\")];\n  const last = it.files.at(-1);\n  if (last) return phrase(\"Changed\", fileCount(it), fileName(last.path), \"file\");\n  if (ran) return ran.last.description ?? \"Ran commands\";\n  if (read) return phrase(\"Read\", read.count, fileName(read.last.target), \"file\");\n  if (searched) return phrase(\"Searched for\", searched.count, searched.last.target, \"thing\");\n  return other?.last.target ?? \"\";\n};\nconst groupSummary = (it               , isOver         ) => {\n  const amountOf = (kind          ) => it.step_counts.find((step) => step.kind === kind)?.count ?? 0;\n  const files = fileCount(it);\n  const changed = files === 0 ? Math.min(amountOf(\"edit\"), 1) : files <= 3 && !isOver ? 0 : files;\n  const phrase = (verb        , amount        , what        ) => (amount ? [`${verb} ${it.omitted_steps ? `${what}s` : count(amount, what)}`] : []);\n  const phrases = [phrase(\"read\", amountOf(\"read\"), \"file\"), amountOf(\"search\") ? [\"searched\"] : [], phrase(\"changed\", changed, \"file\"), phrase(\"ran\", amountOf(\"run\"), \"command\"), phrase(\"used\", amountOf(\"other\"), \"tool\")];\n  return capitalize(joinList(phrases.flat()));\n};\n\nconst currentState = (activity                )           => {\n  switch (activity.state) {\n    case \"needs_you\":\n      return \"needs-you\";\n    case \"failed\":\n      return \"failed\";\n    case \"working\":\n      return \"running\";\n    case \"later\":\n      return \"waiting\";\n    case \"unread\":\n      return activity.failed ? \"failed\" : \"unread\";\n    case \"quiet\":\n      return activity.failed ? \"failed\" : activity.stopped ? \"stopped\" : \"done\";\n  }\n};\nconst isOpen = (state          ) => state === \"running\" || state === \"needs-you\" || state === \"waiting\" || state === \"failed\";\nconst isActive = (state          ) => state === \"running\" || state === \"needs-you\";\nconst isQuiet = (state          ) => state === \"done\" || state === \"stopped\" || state === \"unread\";\n\nlet items                   = [];\nlet threadsById = new Map                        ();\nlet boxes        = [];\nlet rects         = [];\nlet groupRects         = [];\nlet edges         = [];\nlet cards = new Map              ();\nlet canvasSize = { width: 0, height: 0 };\nconst INITIAL_VIEW       = { x: MARGIN, y: MARGIN_TOP, zoom: 1 };\nconst savedState = meh.state                          ;\nlet view = savedState?.view ?? INITIAL_VIEW;\nlet follow = savedState?.follow ?? \"running\";\nlet selected = savedState?.selected;\nlet activeOnly = savedState?.activeOnly ?? false;\nlet selectedTime = savedState?.time;\nlet animation                                                         ;\n\nconst hasStarted = (from        ) => selectedTime === undefined || from <= selectedTime;\nconst hasEnded = (to                    ) => to !== undefined && (selectedTime === undefined || to <= selectedTime);\n\nconst stateAt = (activity                )           => {\n  const current = currentState(activity);\n  if (selectedTime === undefined) return current;\n  if (!activity.intervals.length) return hasEnded(activity.ended_ms) ? current : \"running\";\n  const interval = activity.intervals.find((it) => it.started_ms <= selectedTime  && (it.ended_ms === undefined || selectedTime  < it.ended_ms));\n  if (interval) return interval.state === \"asking\" ? \"needs-you\" : \"running\";\n  return activity.intervals.some((it) => it.started_ms > selectedTime ) ? \"waiting\" : current;\n};\n\nconst waitingText = ({ waiting_on, resumes_ms }                ) => {\n  for (const it of waiting_on) {\n    if (it.kind === \"checks\") return \"Waits for its checks\";\n    if (it.kind === \"review\") return \"Waits for a review\";\n    if (it.kind === \"other\") return `Waits for ${it.text}`;\n    if (it.kind !== \"threads\") continue;\n    const titles = it.threads.map((thread) => threadsById.get(thread)?.title ?? \"another thread\");\n    if (!titles.length) return \"Waits for other threads\";\n    return `Waits for ${titles.length <= 3 ? joinList(titles) : `${titles.slice(0, 2).join(\", \")} and ${titles.length - 2} more`}`;\n  }\n  if (resumes_ms !== undefined) return `Until ${formatTime(resumes_ms)}`;\n  return waiting_on[0]?.kind === \"queue\" ? \"Queued\" : waiting_on.length ? \"Paused\" : \"\";\n};\nconst detailText = (activity                , state          ) => {\n  if (selectedTime !== undefined) return \"\";\n  if (activity.offline) return \"Offline\";\n  if (state === \"needs-you\") {\n    if (activity.sign_in_to) return `Sign in to ${activity.sign_in_to}`;\n    return activity.needs === \"message\" ? \"Needs a message\" : \"\";\n  }\n  if (state === \"failed\") return activity.problem ?? \"\";\n  if (state === \"waiting\") return waitingText(activity);\n  return state === \"running\" ? (activity.groups.at(-1)?.title ?? \"\") : \"\";\n};\nconst countLabel = (all               , omitted        ) => (all.length + omitted > 1 ? `${all.length + omitted}` : \"\");\n\nconst threadBox = (activity                , parent        )      => {\n  const state = stateAt(activity);\n  const isNow = selectedTime === undefined;\n  return {\n    id: activity.thread,\n    parent,\n    thread: activity.thread,\n    kind: \"thread\",\n    state,\n    priority: NO_PRIORITY ,\n    title: activity.title,\n    detail: detailText(activity, state),\n    body: isNow && (state === \"done\" || state === \"unread\") ? (activity.answer ?? \"\") : \"\",\n    files: [],\n    pullRequests: isNow ? activity.pull_requests : [],\n    pullRequestCount: countLabel(activity.pull_requests, activity.omitted_pull_requests),\n    startedAt: activity.started_ms,\n    ...(isNow && activity.needs === \"answer\" && activity.question && { question: activity.question }),\n    ...(isNow && isOpen(state) && activity.plan && { plan: activity.plan }),\n    ...(activity.ended_ms !== undefined && { endedAt: activity.ended_ms }),\n  };\n};\nconst groupBox = (activity                , group               , parent        , threadState          )      => {\n  const has = (kind          ) => group.step_counts.some((step) => step.kind === kind);\n  const isUnfinished = group.state === \"running\" || !hasEnded(group.ended_ms);\n  const state           = isUnfinished ? (threadState === \"needs-you\" ? \"waiting\" : threadState === \"running\" ? \"running\" : \"stopped\") : threadState === \"failed\" && group.state === \"failed\" ? \"failed\" : \"done\";\n  const kind       = group.files.length || has(\"edit\") ? \"edits\" : has(\"run\") ? \"runs\" : has(\"read\") || has(\"search\") || group.subagents.length ? \"reads\" : \"uses\";\n  const step = state === \"running\" && selectedTime === undefined && group.current_step ? describeStep(group.current_step) : \"\";\n  const summary = state === \"running\" && selectedTime !== undefined ? \"\" : groupSummary(group, isQuiet(state));\n  const isToday = selectedTime === undefined || !isUnfinished;\n  const name = group.title ?? groupTitle(group);\n  const title = name || step || \"Started a helper\";\n  return {\n    id: `${activity.thread}/${group.id}`,\n    parent,\n    thread: activity.thread,\n    kind,\n    state,\n    priority: NO_PRIORITY ,\n    title,\n    detail: step && step !== title ? step : summary,\n    body: isToday ? (group.result ?? \"\") : \"\",\n    files: isToday ? group.files : [],\n    pullRequests: [],\n    pullRequestCount: \"\",\n    startedAt: group.started_ms,\n    ...(group.ended_ms !== undefined && { endedAt: group.ended_ms }),\n  };\n};\nconst subagentBox = (activity                , subagent          , parent        , groupState          )      => {\n  const isUnfinished = subagent.state === \"running\" || !hasEnded(subagent.ended_ms);\n  const state           = isUnfinished ? (groupState === \"running\" || groupState === \"waiting\" ? \"running\" : \"stopped\") : subagent.state === \"failed\" ? \"failed\" : \"done\";\n  return {\n    id: `${activity.thread}/${subagent.id}`,\n    parent,\n    thread: activity.thread,\n    kind: \"subagent\",\n    state,\n    priority: NO_PRIORITY ,\n    title: subagent.title || \"Helper\",\n    detail: state === \"running\" && selectedTime === undefined && subagent.current_step ? describeStep(subagent.current_step) : \"Helper\",\n    body: selectedTime === undefined || !isUnfinished ? (subagent.result ?? \"\") : \"\",\n    files: [],\n    pullRequests: [],\n    pullRequestCount: \"\",\n    startedAt: subagent.started_ms,\n    ...(subagent.ended_ms !== undefined && { endedAt: subagent.ended_ms }),\n  };\n};\n\nconst createBoxes = () => {\n  const all        = [];\n  const children = new Map                          ();\n  const roots                   = [];\n  const parentOf = (it                ) => threadsById.get(it.parent ?? \"\");\n  const isInCycle = (it                ) => {\n    let ancestor = parentOf(it);\n    for (let left = items.length; ancestor && left; left -= 1, ancestor = parentOf(ancestor)) if (ancestor === it) return true;\n    return false;\n  };\n  for (const it of items) {\n    const its = parentOf(it);\n    if (its && !isInCycle(it)) children.set(its.thread, [...(children.get(its.thread) ?? []), it]);\n    else roots.push(it);\n  }\n  const addThread = (activity                , parent        ) => {\n    if (!hasStarted(activity.started_ms)) return;\n    const index = all.length;\n    const box = threadBox(activity, parent);\n    all.push(box);\n    const steps = activity.groups\n      .filter((it) => hasStarted(it.started_ms))\n      .flatMap((it) => {\n        const its = groupBox(activity, it, index, box.state);\n        return [its, ...it.subagents.filter((it) => hasStarted(it.started_ms)).map((it) => subagentBox(activity, it, index, its.state))];\n      })\n      .sort((one, other) => one.startedAt - other.startedAt);\n    const threads = (children.get(activity.thread) ?? []).toSorted((one, other) => one.started_ms - other.started_ms);\n    for (const it of threads) {\n      while (steps[0] && steps[0].startedAt <= it.started_ms) all.push(steps.shift() );\n      addThread(it, index);\n    }\n    all.push(...steps);\n  };\n  for (const it of roots) addThread(it, -1);\n  return all;\n};\n\nconst prioritize = (all       ) => {\n  const isBusy = all.map((it) => isActive(it.state));\n  for (let index = all.length - 1; index >= 0; index -= 1) {\n    const it = all[index] ;\n    const own = it.state === \"needs-you\" ? NEEDS_YOU  : it.state === \"failed\" ? FAILED  : it.state === \"running\" ? RUNNING  : NO_PRIORITY ;\n    it.priority = Math.max(it.priority, own);\n    const parent = all[it.parent];\n    if (!parent) continue;\n    parent.priority = Math.max(parent.priority, it.priority);\n    if (isBusy[index]) isBusy[it.parent] = true;\n  }\n  if (!activeOnly) return all;\n  const newIndexes = new Map                ();\n  const active = all.filter((_, index) => isBusy[index] && newIndexes.set(index, newIndexes.size));\n  for (const it of active) it.parent = newIndexes.get(it.parent) ?? -1;\n  return active;\n};\n\nconst emptyLayout = (width = 0, height = 0)         => ({ width, height, centerY: 0, rects: [], groups: [], edges: [] });\nconst mergeLayout = (target        , source        , left        , top        ) => {\n  const moved = (it      ) => ({ ...it, left: it.left + left, top: it.top + top });\n  for (const [index, rect] of source.rects) target.rects.push([index, moved(rect)]);\n  for (const group of source.groups) target.groups.push(moved(group));\n  for (const edge of source.edges) target.edges.push({ ...edge, x: edge.x + left, y: edge.y + top });\n  target.width = Math.max(target.width, left + source.width);\n  target.height = Math.max(target.height, top + source.height);\n};\nconst gridLayout = (layouts          ) => {\n  const columnWidth = Math.max(...layouts.map((it) => it.width)) + ROW_GAP ;\n  const area = layouts.reduce((sum, it) => sum + columnWidth * (it.height + ROW_GAP ), 0);\n  const columns = Math.min(layouts.length, Math.max(1, Math.round(Math.sqrt(area * GROUP_ASPECT ) / columnWidth)));\n  const bottoms = Array        (columns).fill(GROUP_PADDING );\n  const group = emptyLayout();\n  for (const it of layouts) {\n    const column = bottoms.indexOf(Math.min(...bottoms));\n    const top = bottoms[column] ;\n    mergeLayout(group, it, GROUP_PADDING  + column * columnWidth, top);\n    bottoms[column] = top + it.height + ROW_GAP ;\n  }\n  group.width += GROUP_PADDING ;\n  group.height += GROUP_PADDING ;\n  group.centerY = group.height / 2;\n  group.groups.unshift({ left: 0, top: 0, width: group.width, height: group.height });\n  return group;\n};\nconst computeLayout = () => {\n  const children             = boxes.map(() => []);\n  const roots           = [];\n  boxes.forEach(({ parent }, index) => (children[parent] ?? roots).push(index));\n  const isIdle = (index        ) => boxes[index] .priority === NO_PRIORITY;\n  const layoutOf = (index        )         => {\n    const { width, height } = cards.get(boxes[index] .id) ;\n    const canGroup = boxes[index] .parent < 0 || !isIdle(index);\n    const runs             = [];\n    for (const it of children[index] ) {\n      const last = runs.at(-1);\n      if (last && isIdle(last[0] ) && isIdle(it)) last.push(it);\n      else runs.push([it]);\n    }\n    const childLayout = emptyLayout();\n    const ends                     = [];\n    let top = 0;\n    for (const run of runs) {\n      const each = run.map(layoutOf);\n      for (const it of canGroup && isIdle(run[0] ) && run.length >= MIN_GROUP_SIZE  ? [gridLayout(each)] : each) {\n        ends.push([boxes[run[0] ] .priority, top + it.centerY]);\n        mergeLayout(childLayout, it, 0, top);\n        top += it.height + ROW_GAP ;\n      }\n    }\n    const hasPriority = ends.some(([priority]) => priority !== NO_PRIORITY);\n    const relevant = ends.filter(([its]) => !hasPriority || its !== NO_PRIORITY).map(([, end]) => end);\n    const childCenter = relevant.length ? (relevant[0]  + relevant.at(-1) ) / 2 : 0;\n    const centerY = Math.max(childCenter, height / 2);\n    for (const [priority, end] of ends) childLayout.edges.push({ from: index, x: 0, y: end, priority });\n    const layout = emptyLayout(width, centerY + height / 2);\n    layout.centerY = centerY;\n    layout.rects.push([index, { left: 0, top: centerY - height / 2, width, height }]);\n    if (ends.length) mergeLayout(layout, childLayout, width + COLUMN_GAP , centerY - childCenter);\n    return layout;\n  };\n  const all = emptyLayout();\n  let top = 0;\n  for (const it of roots) {\n    const its = layoutOf(it);\n    mergeLayout(all, its, 0, top);\n    top += its.height + TREE_GAP ;\n  }\n  rects = [];\n  for (const [index, rect] of all.rects) rects[index] = rect;\n  groupRects = all.groups;\n  edges = all.edges.sort((one, other) => one.priority - other.priority);\n};\n\nconst stateIcon = (state          ) => make(\"span\", `mark ${state}`, state === \"running\" || state === \"waiting\" || state === \"done\" || state === \"stopped\" ? icon(state) : make(\"span\", \"dot\"));\nconst kindIcon = (kind      ) => make(\"span\", `tile ${kind}`, icon(kind));\nconst changeCount = (className        , sign        , amount        ) => (amount > 0 ? [make(\"b\", className, `${sign}${amount}`)] : []);\nconst fileRow = ({ path, added, removed }        , showPath = false) => {\n  const row = make(\"div\", \"file\", make(\"span\", \"\", showPath ? path : fileName(path)), ...changeCount(\"added\", \"+\", added), ...changeCount(\"removed\", \"−\", removed));\n  row.title = path;\n  return row;\n};\nconst planBar = ({ done, in_progress, total }                                     ) =>\n  make(\"div\", \"plan\", ...Array.from({ length: total }, (_, index) => make(\"i\", index < done ? \"done\" : index < done + in_progress ? \"in-progress\" : \"\")));\nconst choiceList = (choices          ) => (choices.length ? [make(\"div\", \"choices\", choices.join(\" · \"))] : []);\nconst isDraft = ({ state, status }             ) => state === \"draft\" && status !== \"conflicts\";\nconst pullRequestBadge = (all               , amount        ) => {\n  const first = all[0];\n  if (!first) return [];\n  const isPassing = !all.some((it) => FAILING_STATUSES.includes(it.status));\n  const status = !amount ? first.status : !isPassing ? \"checks_failed\" : first.state === \"merged\" ? \"merged\" : \"open\";\n  const name = !amount && isDraft(first) ? \"pr_draft\" : status === \"merged\" || status === \"closed\" || status === \"conflicts\" ? (`pr_${status}`         ) : status === \"queued\" || status === \"auto_merge\" ? \"pr_queued\" : \"pr\";\n  const tone = FAILING_STATUSES.includes(status) ? \"failed\" : status === \"merged\" ? \"magenta\" : status === \"queued\" ? \"needs-you\" : [\"ready\", \"behind\", \"auto_merge\"].includes(status) ? \"green\" : \"quiet\";\n  const badge = make(\"span\", \"pr\", icon(name), amount);\n  badge.style.setProperty(\"--tone\", `var(--meh-${tone})`);\n  return [badge];\n};\nconst subtitleOf = (it     ) => (isQuiet(it.state) && it.body ? it.body : it.detail);\nconst accessibleLabel = (it     ) => [it.title, STATE_LABELS[it.state], it.question?.text ?? it.detail].filter(Boolean).join(\", \");\n\nconst renderBox = (it     ) => {\n  const subtitle = it.question ? \"\" : subtitleOf(it);\n  const names = make(\"span\", \"names\", make(\"span\", \"title\", it.title), ...(subtitle ? [make(\"span\", \"detail\", subtitle)] : []));\n  const card = make(\"button\", `box ${it.kind === \"thread\" ? \"is-thread\" : \"\"} ${isQuiet(it.state) ? \"is-quiet\" : \"\"} ${it.question ? \"needs-you\" : \"\"}`, make(\"span\", \"head\", kindIcon(it.kind), names, ...pullRequestBadge(it.pullRequests, it.pullRequestCount), stateIcon(it.state)));\n  if (it.question) card.append(make(\"span\", \"question\", it.question.text), ...choiceList(it.question.choices));\n  else if (!isQuiet(it.state) && (it.files.length || it.body)) {\n    const files = it.files.toReversed().map((its) => fileRow(its));\n    card.append(make(\"div\", \"well\", ...files, ...(it.body ? [make(\"span\", \"body\", it.body)] : [])));\n  }\n  if (it.plan) card.append(planBar(it.plan));\n  card.setAttribute(\"aria-label\", accessibleLabel(it));\n  card.dataset[\"id\"] = it.id;\n  return card;\n};\n\nconst measureBoxes = () => {\n  const current = new Map              ();\n  const added         = [];\n  for (const it of boxes) {\n    const { parent: _, priority: __, startedAt: ___, endedAt: ____, ...content } = it;\n    const key = JSON.stringify(content);\n    const previous = cards.get(it.id);\n    const card = previous?.key === key ? previous : { key, element: renderBox(it), width: 0, height: 0 };\n    if (card !== previous) added.push(card);\n    current.set(it.id, card);\n  }\n  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset[\"id\"] : undefined;\n  const measuring = make(\"div\", \"\");\n  measuring.style.cssText = \"position: absolute; visibility: hidden\";\n  measuring.append(...added.map((it) => it.element));\n  world.append(measuring);\n  for (const it of added) [it.width, it.height] = [it.element.offsetWidth, it.element.offsetHeight];\n  measuring.remove();\n  for (const [id, it] of cards) if (current.get(id) !== it) it.element.remove();\n  cards = current;\n  return focused;\n};\n\nconst centerYOf = (it      ) => it.top + it.height / 2;\nconst boundingRect = (all        )       => {\n  const left = Math.min(...all.map((it) => it.left));\n  const top = Math.min(...all.map((it) => it.top));\n  return { left, top, width: Math.max(...all.map((it) => it.left + it.width)) - left, height: Math.max(...all.map((it) => it.top + it.height)) - top };\n};\nconst clamp = (value        , least        , most        ) => Math.min(most, Math.max(least, value));\nconst fitView = (all      , minZoom        )       => {\n  const wide = canvasSize.width - 2 * MARGIN ;\n  const tall = canvasSize.height - MARGIN_TOP  - MARGIN_BOTTOM ;\n  const zoom = clamp(Math.min(wide / Math.max(1, all.width), tall / Math.max(1, all.height)), minZoom, 1);\n  return { x: MARGIN  + wide / 2 - (all.left + all.width / 2) * zoom, y: MARGIN_TOP  + tall / 2 - centerYOf(all) * zoom, zoom };\n};\nconst zoomView = (from      , by        , { x, y }       )       => {\n  const zoom = clamp(from.zoom * by, MIN_ZOOM , MAX_ZOOM );\n  const its = zoom / from.zoom;\n  return { x: x - (x - from.x) * its, y: y - (y - from.y) * its, zoom };\n};\n\nconst focusCandidates = () => {\n  const indexesOf = (is                                     ) => boxes.flatMap((it, index) => (is(it, index) ? [index] : []));\n  const parentsOfRunning = new Set(boxes.filter((it) => it.state === \"running\").map((it) => it.parent));\n  const needsYou = boxes.findIndex((it) => it.state === \"needs-you\");\n  const running = indexesOf((it, index) => it.state === \"running\" && !parentsOfRunning.has(index));\n  const newest = needsYou >= 0 ? needsYou : running.length ? running.reduce((one, other) => (boxes[other] .startedAt >= boxes[one] .startedAt ? other : one)) : boxes.length - 1;\n  const last = boxes[newest] ;\n  const threadIndex = last.kind === \"thread\" ? newest : last.parent;\n  const isRelated = (it     , index        ) => index === threadIndex || it.parent === threadIndex;\n  return [\n    indexesOf(() => true),\n    indexesOf((it) => it.parent < 0 || isOpen(it.state)),\n    indexesOf((it) => it.parent >= 0 && isOpen(it.state)),\n    indexesOf(isRelated),\n    indexesOf((it, index) => isRelated(it, index) && isOpen(it.state)),\n    [newest],\n  ];\n};\n\nconst saveState = () => meh.set_state({ view, follow, ...(selected && { selected }), ...(activeOnly && { activeOnly }), ...(selectedTime !== undefined && { time: selectedTime }) });\nconst reducedMotion = matchMedia(\"(prefers-reduced-motion: reduce)\");\nconst animateTo = (to      ) => {\n  if (view === INITIAL_VIEW || reducedMotion.matches) {\n    [view, animation] = [to, undefined];\n  } else animation = { from: view, to, startedAt: performance.now() };\n  requestRender();\n};\nconst focusRunning = () => {\n  if (!boxes.length || !canvasSize.width) return;\n  const candidates = focusCandidates().filter((indexes) => indexes.length);\n  const all = candidates.map((indexes) => boundingRect(indexes.map((index) => rects[index] )));\n  const target = all.find((it) => fitView(it, MIN_ZOOM ).zoom >= READABLE_ZOOM ) ?? all.at(-1) ;\n  const to = fitView(target, READABLE_ZOOM );\n  const last = rects[candidates.at(-1) [0] ] ;\n  to.x -= Math.max(0, (last.left + last.width) * to.zoom + to.x - (canvasSize.width - MARGIN ));\n  animateTo(to);\n};\nconst fitAll = () => {\n  if (boxes.length && canvasSize.width) animateTo(fitView(boundingRect(rects), MIN_ZOOM ));\n};\n\n                                                          \nconst toScreen = ({ x, y }       )        => ({ x: x * view.zoom + view.x, y: y * view.zoom + view.y });\nconst findAnchor = ()         => {\n  const anchors = boxes.map(({ id }, index) => ({ id, position: toScreen({ x: rects[index] .left, y: centerYOf(rects[index] ) }) }));\n  const distance = ({ position }                     ) => Math.hypot(position.x - canvasSize.width / 2, position.y - canvasSize.height / 2);\n  return anchors.find((it) => it.id === selected) ?? anchors.reduce        ((one, other) => (one && distance(one) <= distance(other) ? one : other), undefined);\n};\nconst keepAnchor = (anchor        ) => {\n  const index = boxes.findIndex((it) => it.id === anchor?.id);\n  if (!anchor || index < 0) return requestRender();\n  const now = toScreen({ x: rects[index] .left, y: centerYOf(rects[index] ) });\n  const moved = (it      ) => ({ ...it, x: it.x + anchor.position.x - now.x, y: it.y + anchor.position.y - now.y });\n  view = moved(view);\n  if (animation) animation = { ...animation, from: moved(animation.from), to: moved(animation.to) };\n  requestRender();\n};\nconst updateView = (anchor         ) => {\n  if (follow === \"running\") focusRunning();\n  else if (follow === \"all\") fitAll();\n  else keepAnchor(anchor);\n};\n\nconst isNarrow = () => canvasSize.width < NARROW_WIDTH ;\nconst offsetIntoView = (id        )                    => {\n  const rect = rects[boxes.findIndex((it) => it.id === id)];\n  if (!rect || !canvasSize.width) return undefined;\n  const covered = selected === undefined ? 0 : isNarrow() ? details.offsetHeight + 8 : DETAILS_WIDTH ;\n  const [width, height] = isNarrow() ? [canvasSize.width, canvasSize.height - covered] : [canvasSize.width - covered, canvasSize.height];\n  const from = toScreen({ x: rect.left, y: rect.top });\n  const offsetInside = (from        , size        , min        , max        ) => {\n    if (from < min || size > max - min) return min - from;\n    return from + size > max ? max - from - size : 0;\n  };\n  const top = isNarrow() ? MARGIN  : MARGIN_TOP ;\n  return { x: offsetInside(from.x, rect.width * view.zoom, MARGIN , width - MARGIN ), y: offsetInside(from.y, rect.height * view.zoom, top, height - MARGIN ) };\n};\nconst scrollIntoView = (id        ) => {\n  const by = offsetIntoView(id);\n  if (by && (by.x || by.y)) animateTo({ x: view.x + by.x, y: view.y + by.y, zoom: view.zoom });\n};\nconst isInView = (id        ) => {\n  const by = offsetIntoView(id);\n  return !!by && Math.hypot(by.x, by.y) < 1;\n};\n\nlet colors = { text: \"\", line: \"\", quiet: \"\", failed: \"\", needsYou: \"\" };\nconst readColors = () => {\n  const style = getComputedStyle(document.documentElement);\n  const get = (name        ) => style.getPropertyValue(`--meh-${name}`).trim();\n  colors = { text: get(\"text\"), line: get(\"line\"), quiet: get(\"quiet\"), failed: get(\"failed\"), needsYou: get(\"needs-you\") };\n};\nconst prepareCanvas = (canvas                   , { width, height }                                   ) => {\n  const ratio = devicePixelRatio;\n  const [pixelWidth, pixelHeight] = [Math.round(width * ratio), Math.round(height * ratio)];\n  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) [canvas.width, canvas.height] = [pixelWidth, pixelHeight];\n  const context = canvas.getContext(\"2d\") ;\n  context.setTransform(ratio, 0, 0, ratio, 0, 0);\n  context.clearRect(0, 0, width, height);\n  return context;\n};\nconst drawEdges = () => {\n  const context = prepareCanvas(lines, canvasSize);\n  const { zoom } = view;\n  context.fillStyle = colors.text;\n  context.globalAlpha = 0.025;\n  for (const it of groupRects) {\n    const { x, y } = toScreen({ x: it.left, y: it.top });\n    context.beginPath();\n    context.roundRect(x, y, it.width * zoom, it.height * zoom, 16 * zoom);\n    context.fill();\n  }\n  context.globalAlpha = 1;\n  context.lineWidth = Math.max(0.6, 1.6 * zoom);\n  const dash = Math.max(2, 5 * zoom);\n  for (const edge of edges) {\n    const rect = rects[edge.from] ;\n    const from = toScreen({ x: rect.left + rect.width, y: centerYOf(rect) });\n    const to = toScreen(edge);\n    if (Math.max(from.y, to.y) < 0 || Math.min(from.y, to.y) > canvasSize.height || to.x < 0 || from.x > canvasSize.width) continue;\n    context.setLineDash(edge.priority === RUNNING ? [dash, dash] : []);\n    context.strokeStyle = [colors.line, colors.quiet, colors.failed, colors.needsYou][edge.priority] ;\n    const middle = from.x + (to.x - from.x) / 2;\n    context.beginPath();\n    context.moveTo(from.x, from.y);\n    context.bezierCurveTo(middle, from.y, middle, to.y, to.x, to.y);\n    context.stroke();\n  }\n};\nconst updateVisibleBoxes = () => {\n  const { x, y, zoom } = view;\n  const isNear = (it      ) =>\n    (it.left + it.width) * zoom + x > -RENDER_MARGIN  && it.left * zoom + x < canvasSize.width + RENDER_MARGIN  && (it.top + it.height) * zoom + y > -RENDER_MARGIN  && it.top * zoom + y < canvasSize.height + RENDER_MARGIN ;\n  const visible                = [];\n  boxes.forEach(({ id }, index) => {\n    const rect = rects[index] ;\n    const { element } = cards.get(id) ;\n    if (!isNear(rect) && element !== document.activeElement) return;\n    element.style.translate = `${rect.left}px ${rect.top}px`;\n    element.classList.toggle(\"is-selected\", id === selected);\n    visible.push(element);\n  });\n  const visibleSet = new Set(visible);\n  for (const it of [...world.children]) if (!visibleSet.has(it               )) it.remove();\n  let hasMoved = false;\n  visible.forEach((it, index) => {\n    if (world.children[index] === it) return;\n    world.insertBefore(it, world.children[index] ?? null);\n    hasMoved = true;\n  });\n  if (hasMoved) for (const it of world.getAnimations({ subtree: true })) it.startTime = 0;\n};\nconst easing = (fraction        ) => {\n  let [low, high] = [0, 1];\n  const curve = (at        , one        , two        ) => 3 * at * (1 - at) ** 2 * one + 3 * at * at * (1 - at) * two + at ** 3;\n  for (let left = 14; left; left -= 1) {\n    const middle = (low + high) / 2;\n    if (curve(middle, 0.2, 0.2) < fraction) low = middle;\n    else high = middle;\n  }\n  return curve(low, 0.8, 1);\n};\nlet isFrameRequested = false;\nconst requestRender = () => {\n  if (isFrameRequested) return;\n  isFrameRequested = true;\n  requestAnimationFrame((now) => {\n    isFrameRequested = false;\n    if (animation) {\n      const { from, to, startedAt } = animation;\n      const fraction = clamp((now - startedAt) / ANIMATION_MS , 0, 1);\n      const progress = easing(fraction);\n      const interpolate = (one        , other        ) => one + (other - one) * progress;\n      view = fraction === 1 ? to : { x: interpolate(from.x, to.x), y: interpolate(from.y, to.y), zoom: interpolate(from.zoom, to.zoom) };\n      if (fraction === 1) animation = undefined;\n    }\n    let gridSize = GRID_SIZE  * view.zoom;\n    while (gridSize < MIN_GRID_SIZE ) gridSize *= 2;\n    graph.style.backgroundSize = `${gridSize}px ${gridSize}px`;\n    graph.style.backgroundPosition = `${view.x}px ${view.y}px`;\n    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;\n    updateVisibleBoxes();\n    drawEdges();\n    if (animation) requestRender();\n    else saveState();\n  });\n};\n\nconst intervalsOf = (it                ) => (it.intervals.length ? it.intervals : [{ state: \"working\"         , started_ms: it.started_ms, ...(it.ended_ms !== undefined && { ended_ms: it.ended_ms }) }]);\nlet timelineStart = 0;\nlet timelineEnd = 1;\nconst timelineFraction = (ms        ) => clamp((ms - timelineStart) / Math.max(1, timelineEnd - timelineStart), 0, 1);\nconst drawTimeline = () => {\n  const all = items.map(intervalsOf).sort((one, other) => one[0] .started_ms - other[0] .started_ms);\n  const isEmpty = !all.length;\n  if (time.hidden !== isEmpty) time.hidden = isEmpty;\n  if (isEmpty) return;\n  timelineEnd = Date.now();\n  timelineStart = Math.min(timelineEnd, all[0] [0] .started_ms);\n  const [width, height] = [time.clientWidth, time.clientHeight];\n  const trackWidth = width - HANDLE_SIZE ;\n  const context = prepareCanvas(timelineCanvas, { width, height });\n  const lanes           = [];\n  const bar = (left        , top        , width        , height        , radius        ) => {\n    context.beginPath();\n    context.roundRect(left, top, width, height, radius);\n    context.fill();\n  };\n  for (const intervals of all) {\n    const free = lanes.findIndex((end) => end + (timelineEnd - timelineStart) / LANE_GAP_DIVISOR  <= intervals[0] .started_ms);\n    const lane = free >= 0 ? free : lanes.length < MAX_LANES  ? lanes.length : lanes.indexOf(Math.min(...lanes));\n    lanes[lane] = Math.max(lanes[lane] ?? 0, intervals.at(-1) .ended_ms ?? timelineEnd);\n    for (const { state, started_ms, ended_ms } of intervals) {\n      const from = timelineFraction(started_ms);\n      context.fillStyle = state === \"asking\" ? colors.needsYou : ended_ms === undefined ? colors.quiet : colors.line;\n      bar(HANDLE_SIZE  / 2 + from * trackWidth, 3 + lane * LANE_HEIGHT , Math.max(2, (timelineFraction(ended_ms ?? timelineEnd) - from) * trackWidth), 3, 1.5);\n    }\n  }\n  const fraction = selectedTime === undefined ? 1 : timelineFraction(selectedTime);\n  const x = HANDLE_SIZE  / 2 + fraction * trackWidth;\n  context.fillStyle = colors.text;\n  bar(x - 1, 0, 2, height, 1);\n  bar(x - HANDLE_SIZE  / 2, (height - HANDLE_SIZE ) / 2, HANDLE_SIZE , HANDLE_SIZE , HANDLE_SIZE  / 2);\n  timelineLabel.textContent = selectedTime === undefined ? \"\" : formatTime(selectedTime);\n  timelineLabel.style.left = fraction > 0.5 ? \"auto\" : `${x + HANDLE_SIZE }px`;\n  timelineLabel.style.right = fraction > 0.5 ? `${width - x + HANDLE_SIZE }px` : \"auto\";\n  time.setAttribute(\"aria-valuenow\", `${Math.round(fraction * 100)}`);\n  time.setAttribute(\"aria-valuetext\", selectedTime === undefined ? \"Now\" : formatTime(selectedTime));\n};\n\nconst durationText = (it     ) => {\n  if (it.state === \"running\") return `Running for ${formatDuration((selectedTime ?? Date.now()) - it.startedAt)}`;\n  if (it.state === \"needs-you\" || it.state === \"waiting\") return capitalize(STATE_LABELS[it.state]);\n  return it.endedAt !== undefined ? `Took ${formatDuration(it.endedAt - it.startedAt)}` : it.state === \"failed\" ? \"Failed\" : \"\";\n};\nlet loaded                                                                      ;\nlet lastRequest = 0;\nconst loadDetails = async (thread        ) => {\n  const activity = threadsById.get(thread);\n  if (!activity) return;\n  const key = JSON.stringify(activity);\n  const previous = loaded?.thread === thread ? loaded : undefined;\n  if (previous?.key === key) return;\n  const request = (lastRequest += 1);\n  loaded = { ...previous, thread, key };\n  const details = await meh.thread_details(thread).catch(() => undefined);\n  if (request !== lastRequest) return;\n  loaded = details && { thread, key, details };\n  renderDetails();\n};\nconst textBlock = (className        , text                    ) => (text ? [make(\"div\", className, text)] : []);\nconst stepList = (steps                , omitted = 0) => {\n  const rows = steps.map((it) => {\n    const kind = KIND_OF_STEP[it.kind];\n    const row = make(\"div\", `step ${kind} ${it.failed ? \"has-failed\" : \"\"}`, icon(kind), make(\"span\", \"\", it.description ?? it.target), make(\"i\", \"\", stepDuration(it)));\n    row.title = it.target;\n    return row;\n  });\n  return rows.length || omitted ? [make(\"div\", \"\", ...(omitted ? [make(\"div\", \"step quiet\", count(omitted, \"earlier step\"))] : []), ...rows)] : [];\n};\nconst groupDetails = (it     , its                                                    ) => {\n  const steps = its?.steps.filter((step) => hasStarted(step.started_ms)) ?? [];\n  const files = (it.files.length && its && \"files\" in its ? its.files : it.files).toReversed();\n  return [\n    ...textBlock(\"bubble\", its && \"prompt\" in its ? its.prompt : undefined),\n    ...textBlock(\"quiet\", steps.length ? \"\" : it.detail),\n    ...textBlock(\"text\", it.body),\n    ...(files.length ? [make(\"div\", \"\", ...files.map((its) => fileRow(its, true)))] : []),\n    ...stepList(steps, its?.omitted_steps),\n  ];\n};\nconst threadDetails = (it     , its                           ) => {\n  const plan = it.plan && its?.plan.length ? [make(\"ul\", \"todo\", ...its.plan.map(({ text, status }) => make(\"li\", status.replace(\"_\", \"-\"), text)))] : [];\n  const question = it.question && (its?.question ?? it.question);\n  const isNow = selectedTime === undefined;\n  const outcome = isNow && !question ? (its?.answer ?? its?.problem ?? it.body) : \"\";\n  return [\n    ...(it.plan ? [planBar(it.plan)] : []),\n    ...plan,\n    ...textBlock(\"quiet\", it.state === \"waiting\" || (it.state === \"failed\" && !outcome) ? it.detail : \"\"),\n    ...textBlock(\"bubble\", its?.prompt),\n    ...textBlock(\"text\", outcome),\n    ...textBlock(\"quiet\", its?.omitted_groups ? count(its.omitted_groups, \"earlier step\") : \"\"),\n    ...(question ? [make(\"div\", \"text\", question.text), ...choiceList(question.choices)] : []),\n  ];\n};\nlet renderedDetails = \"\";\nconst renderDetails = () => {\n  const it = boxes.find((it) => it.id === selected);\n  details.hidden = !it;\n  if (!it) {\n    renderedDetails = \"\";\n    return details.replaceChildren();\n  }\n  const threadsDetails = loaded?.thread === it.thread ? loaded.details : undefined;\n  const step = threadsDetails?.groups.flatMap((group)                                             => [group, ...group.subagents]).find((group) => `${it.thread}/${group.id}` === it.id);\n  const content = JSON.stringify([it, durationText(it), it.kind === \"thread\" ? threadsDetails : step]);\n  if (content === renderedDetails) return;\n  renderedDetails = content;\n  const previous = details.dataset[\"id\"] === it.id ? details.querySelector(\".about\") : null;\n  const scrollTop = previous?.scrollTop ?? 0;\n  const focusedLabel = document.activeElement?.getAttribute(\"aria-label\");\n  const hasFocus = details.contains(document.activeElement);\n  const about = make(\"div\", \"about\", ...(it.kind === \"thread\" ? threadDetails(it, threadsDetails) : groupDetails(it, step)));\n  const openButton = it.kind === \"thread\" ? [button(\"tool\", \"Open the thread\", () => void meh.open({ thread: it.thread }).catch(() => {}), icon(\"open\"))] : [];\n  const closeButton = button(\"tool\", \"Close\", () => select(undefined), icon(\"close\"));\n  const names = make(\"div\", \"names\", make(\"div\", \"title\", it.title), make(\"div\", \"duration\", stateIcon(it.state), durationText(it)));\n  details.replaceChildren(make(\"div\", \"head\", kindIcon(it.kind), names, make(\"div\", \"actions\", ...openButton, closeButton)), about);\n  details.dataset[\"id\"] = it.id;\n  about.tabIndex = 0;\n  about.scrollTop = scrollTop;\n  if (hasFocus) [...details.querySelectorAll             (\"button\")].find((it) => it.ariaLabel === focusedLabel)?.focus();\n};\nconst select = (id                    , isByKey = false) => {\n  const previous = selected;\n  const hadFocus = details.contains(document.activeElement);\n  selected = id === previous ? undefined : id;\n  const it = boxes.find((it) => it.id === selected);\n  if (it) void loadDetails(it.thread);\n  renderDetails();\n  if (it) {\n    follow = \"none\";\n    scrollIntoView(it.id);\n    if (isByKey) details.querySelector             (\".about\") .focus();\n  } else if (previous && hadFocus) cards.get(previous)?.element.focus({ preventScroll: true });\n  requestRender();\n};\n\nconst update = () => {\n  const anchor = canvasSize.width && boxes.length ? findAnchor() : undefined;\n  boxes = prioritize(createBoxes());\n  const focused = measureBoxes();\n  computeLayout();\n  if (selected && !boxes.some((it) => it.id === selected)) selected = undefined;\n  renderDetails();\n  drawTimeline();\n  updateView(anchor);\n  if (focused && document.activeElement === document.body) cards.get(focused)?.element.focus({ preventScroll: true });\n};\n\nconst TOOLS                                             = [\n  [\"only\", \"Only what runs\", () => ((activeOnly = !activeOnly), showRunning())],\n  [\"find\", \"Go to what runs (J)\", () => showRunning()],\n  [\"whole\", \"See it all (0)\", () => showAll()],\n];\nconst showRunning = () => {\n  [follow, selectedTime] = [\"running\", undefined];\n  tools.firstElementChild .setAttribute(\"aria-pressed\", `${activeOnly}`);\n  update();\n};\nconst showAll = () => {\n  follow = \"all\";\n  fitAll();\n};\nconst zoomBy = (by        , where        = { x: canvasSize.width / 2, y: canvasSize.height / 2 }) => {\n  [view, animation, follow] = [zoomView(view, by, where), undefined, \"none\"];\n  requestRender();\n};\nconst panBy = (x        , y        ) => {\n  [view, animation, follow] = [{ ...view, x: view.x + x, y: view.y + y }, undefined, \"none\"];\n  requestRender();\n};\nconst KEY_HANDLERS                             = {\n  j: showRunning,\n  \"0\": showAll,\n  \"+\": () => zoomBy(ZOOM_STEP ),\n  \"=\": () => zoomBy(ZOOM_STEP ),\n  \"-\": () => zoomBy(1 / ZOOM_STEP ),\n  ArrowLeft: () => panBy(PAN_STEP , 0),\n  ArrowRight: () => panBy(-PAN_STEP , 0),\n  ArrowUp: () => panBy(0, PAN_STEP ),\n  ArrowDown: () => panBy(0, -PAN_STEP ),\n};\nconst showTime = (fraction        ) => {\n  const newTime = fraction < NOW_THRESHOLD  ? Math.floor(timelineStart + (timelineEnd - timelineStart) * clamp(fraction, 0, 1)) : undefined;\n  if (newTime === selectedTime) return;\n  [selectedTime, follow] = [newTime, \"running\"];\n  update();\n};\n\ndocument.addEventListener(\"keydown\", (event) => {\n  if (event.ctrlKey || event.metaKey || event.altKey) return;\n  if (event.key === \"Escape\" && selected) {\n    event.preventDefault();\n    return select(undefined);\n  }\n  if (event.target instanceof Element && event.target.closest(\".about\")) return;\n  const by = { ArrowLeft: -0.01, ArrowDown: -0.01, ArrowRight: 0.01, ArrowUp: 0.01 }[event.key];\n  if (event.target === time && by) {\n    event.preventDefault();\n    return showTime((selectedTime === undefined ? 1 : timelineFraction(selectedTime)) + by);\n  }\n  const handler = KEY_HANDLERS[event.key === \"J\" ? \"j\" : event.key];\n  if (!handler) return;\n  event.preventDefault();\n  handler();\n});\n\nconst pointers = new Map               ();\nlet drag                                               ;\nlet isDragging = false;\nlet lastClick = { thread: \"\", time: -DOUBLE_CLICK_MS , x: 0, y: 0 };\nconst isOverControls = (event       ) => event.target instanceof Element && !!event.target.closest(\"#tools, #details\");\nconst pointerPosition = (event            )        => {\n  const { left, top } = graph.getBoundingClientRect();\n  return { x: event.clientX - left, y: event.clientY - top };\n};\nconst updateDrag = () => {\n  drag = pointers.size ? { pointers: [...pointers.values()], view } : undefined;\n  graph.classList.toggle(\"is-dragging\", !!drag && isDragging);\n};\ngraph.addEventListener(\"pointerdown\", (event) => {\n  if (event.button !== 0 || isOverControls(event)) return;\n  if (!pointers.size) isDragging = false;\n  pointers.set(event.pointerId, pointerPosition(event));\n  animation = undefined;\n  updateDrag();\n});\ngraph.addEventListener(\"pointermove\", (event) => {\n  if (!drag || !pointers.has(event.pointerId)) return;\n  pointers.set(event.pointerId, pointerPosition(event));\n  const [one, other] = [...pointers.values()];\n  const [from, also] = drag.pointers;\n  if (!one || !from) return;\n  if (!isDragging && !other && Math.hypot(one.x - from.x, one.y - from.y) < DRAG_THRESHOLD ) return;\n  if (!isDragging) {\n    isDragging = true;\n    for (const id of pointers.keys()) graph.setPointerCapture(id);\n    graph.classList.add(\"is-dragging\");\n  }\n  follow = \"none\";\n  if (other && also) {\n    const [near, before] = [midpoint(one, other), midpoint(from, also)];\n    const by = Math.hypot(one.x - other.x, one.y - other.y) / Math.max(1, Math.hypot(from.x - also.x, from.y - also.y));\n    const its = zoomView(drag.view, by, before);\n    view = { ...its, x: its.x + near.x - before.x, y: its.y + near.y - before.y };\n  } else view = { ...drag.view, x: drag.view.x + one.x - from.x, y: drag.view.y + one.y - from.y };\n  requestRender();\n});\nconst midpoint = (one       , other       )        => ({ x: (one.x + other.x) / 2, y: (one.y + other.y) / 2 });\nfor (const over of [\"pointerup\", \"pointercancel\"]         ) {\n  graph.addEventListener(over, (event) => {\n    if (!pointers.delete(event.pointerId)) return;\n    updateDrag();\n    if (!pointers.size) setTimeout(() => (isDragging = false));\n  });\n}\nworld.addEventListener(\"click\", (event) => {\n  if (isDragging && event.detail) return;\n  const id = event.target instanceof Element ? event.target.closest             (\".box\")?.dataset[\"id\"] : undefined;\n  const it = boxes.find((it) => it.id === id);\n  if (!it) return;\n  lastClick = { thread: it.kind === \"thread\" ? it.thread : \"\", time: event.timeStamp, x: event.clientX, y: event.clientY };\n  select(it.id, !event.detail);\n});\ngraph.addEventListener(\n  \"click\",\n  (event) => {\n    const { thread, time, x, y } = lastClick;\n    const isDoubleClick = event.timeStamp - time < DOUBLE_CLICK_MS  && Math.hypot(event.clientX - x, event.clientY - y) < DRAG_THRESHOLD ;\n    if (!thread || !event.detail || !isDoubleClick) return;\n    event.stopPropagation();\n    lastClick.thread = \"\";\n    void meh.open({ thread }).catch(() => {});\n  },\n  true,\n);\nworld.addEventListener(\"focusin\", ({ target }) => {\n  if (target instanceof HTMLElement && target.matches(\":focus-visible\")) scrollIntoView(target.dataset[\"id\"] ?? \"\");\n});\ngraph.addEventListener(\"scroll\", () => graph.scrollTo(0, 0));\ngraph.addEventListener(\n  \"wheel\",\n  (event) => {\n    if (isOverControls(event)) return;\n    event.preventDefault();\n    const by = event.deltaMode === event.DOM_DELTA_LINE ? event.deltaY * 20 : event.deltaY;\n    zoomBy(Math.exp(clamp(-by / (event.ctrlKey ? PINCH_DIVISOR  : WHEEL_DIVISOR ), -0.5, 0.5)), pointerPosition(event));\n  },\n  { passive: false },\n);\n                                                   \nlet gestureStartView                  ;\ngraph.addEventListener(\"gesturestart\", (event) => {\n  event.preventDefault();\n  if (!pointers.size) gestureStartView = view;\n});\ngraph.addEventListener(\"gesturechange\", (event) => {\n  event.preventDefault();\n  if (!gestureStartView || pointers.size) return;\n  view = gestureStartView;\n  zoomBy((event                ).scale, pointerPosition(event                ));\n});\ngraph.addEventListener(\"gestureend\", () => (gestureStartView = undefined));\n\nconst dragTimeline = (event              ) => {\n  const { left, width } = time.getBoundingClientRect();\n  showTime((event.clientX - left - HANDLE_SIZE  / 2) / Math.max(1, width - HANDLE_SIZE ));\n};\ntime.addEventListener(\"pointerdown\", (event) => {\n  if (event.button !== 0) return;\n  time.setPointerCapture(event.pointerId);\n  dragTimeline(event);\n});\ntime.addEventListener(\"pointermove\", (event) => time.hasPointerCapture(event.pointerId) && dragTimeline(event));\n\ntools.append(...TOOLS.map(([name, label, onClick]) => button(\"tool\", label, onClick, icon(name))));\ntools.firstElementChild .setAttribute(\"aria-pressed\", `${activeOnly}`);\nlet pageSize = { width: innerWidth, height: innerHeight };\nnew ResizeObserver(([entry]) => {\n  const { width, height } = entry .contentRect;\n  if (width === canvasSize.width && height === canvasSize.height) return;\n  const keepsInView = selected !== undefined && (innerWidth !== pageSize.width || innerHeight !== pageSize.height) && isInView(selected);\n  pageSize = { width: innerWidth, height: innerHeight };\n  canvasSize = { width, height };\n  document.body.classList.toggle(\"is-narrow\", isNarrow());\n  if (!items.length) return;\n  drawTimeline();\n  if (follow !== \"none\") view = INITIAL_VIEW;\n  updateView();\n  if (selected && keepsInView) scrollIntoView(selected);\n}).observe(graph);\n\nmeh.on_render(({ threads }) => {\n  items = threads?.items ?? [];\n  threadsById = new Map(items.map((it) => [it.thread, it]));\n  readColors();\n  const it = selected?.split(\"/\")[0];\n  if (it) void loadDetails(it);\n  update();\n});\n",
+    "html": "<style>\n  html, body { height: 100%; overflow: hidden; }\n  body { display: flex; flex-direction: column; box-sizing: border-box; padding: 0 8px 8px; font-size: 13px; line-height: 18px; -webkit-text-size-adjust: none; text-size-adjust: none; }\n  button { margin: 0; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }\n  :focus { outline: none; }\n  :focus-visible { outline: 2px solid var(--meh-focus); outline-offset: 1px; }\n  svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }\n\n  #graph { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 8px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;\n    background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--meh-background), var(--meh-text) 13%) .6px, transparent 1.1px); }\n  #graph:focus-visible { outline-offset: -2px; }\n  #graph.is-dragging { cursor: grabbing; }\n  #lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }\n  #world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }\n\n  .box { position: absolute; display: block; box-sizing: border-box; width: 224px; padding: 10px; border-radius: 12px; contain: layout style; --ground: var(--meh-raised); background: var(--ground); }\n  .box.is-thread { width: 258px; }\n  .box.is-quiet { --ground: color-mix(in srgb, var(--meh-background), var(--meh-raised) 45%); }\n  .box.needs-you { --ground: color-mix(in srgb, var(--meh-background), var(--meh-needs-you) 22%); }\n  .box.is-selected { background: color-mix(in srgb, var(--ground), var(--meh-text) 16%); }\n  @media (hover: hover) { .box:not(.is-selected):hover { background: color-mix(in srgb, var(--ground), var(--meh-text) 5%); } }\n\n  .head { display: flex; align-items: flex-start; gap: 9px; }\n  .names { flex: 1; min-width: 0; min-height: 30px; display: flex; flex-direction: column; justify-content: center; }\n  .title, .detail, .body, .question, .choices { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }\n  .title { -webkit-line-clamp: 2; font-size: 13.5px; font-weight: 600; }\n  .is-quiet .title { font-weight: 400; color: var(--meh-quiet); }\n  .detail { -webkit-line-clamp: 1; word-break: break-all; font-size: 12px; line-height: 16px; color: var(--meh-quiet); }\n  .tile { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--its); background: color-mix(in srgb, var(--meh-raised), var(--its) 20%); }\n  .tile svg { width: 15px; height: 15px; }\n  .is-quiet .tile { opacity: .6; }\n  .thread { --its: var(--meh-blue); }\n  .edits { --its: var(--meh-yellow); }\n  .runs { --its: var(--meh-green); }\n  .reads { --its: var(--meh-cyan); }\n  .subagent { --its: var(--meh-magenta); }\n  .uses { --its: var(--meh-quiet); }\n  .mark { flex: none; display: grid; place-items: center; width: 12px; height: 12px; margin-top: 3px; color: var(--meh-quiet); }\n  .mark .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }\n  .mark.running { color: var(--meh-text); animation: flash 2.4s ease-in-out infinite alternate; }\n  .mark.running svg, .mark.waiting svg { stroke-width: 3.2; }\n  .mark.needs-you { color: var(--meh-needs-you); }\n  .mark.failed { color: var(--meh-failed); }\n  .mark.unread { color: var(--meh-news); }\n  @keyframes flash { to { opacity: .3; } }\n  .pr { flex: none; display: flex; align-items: center; gap: 4px; height: 12px; margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--meh-quiet); }\n  .pr svg { color: var(--tone); }\n\n  .question { -webkit-line-clamp: 7; margin-top: 9px; font-size: 13px; }\n  .choices { -webkit-line-clamp: 3; margin-top: 4px; color: var(--meh-quiet); font-size: 12px; line-height: 17px; }\n  .about .choices { display: block; }\n  .well { margin-top: 9px; padding: 7px 9px; border-radius: 8px; background: color-mix(in srgb, var(--meh-raised), var(--meh-text) 6%); }\n  .body { -webkit-line-clamp: 3; font-size: 12px; line-height: 17px; }\n  .file { display: flex; gap: 7px; font: 11px/17px var(--meh-mono); }\n  .file span { flex: 1; min-width: 0; overflow: hidden; color: var(--meh-quiet); white-space: nowrap; text-overflow: ellipsis; }\n  .added { color: var(--meh-added); }\n  .removed { color: var(--meh-removed); }\n  .plan { display: flex; gap: 3px; margin-top: 9px; }\n  .plan i { flex: 1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--meh-raised), var(--meh-quiet) 35%); }\n  .plan .done { background: var(--meh-quiet); }\n  .plan .in-progress { background: var(--meh-text); }\n\n  #tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--meh-raised-more); cursor: default; }\n  .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--meh-quiet); }\n  .tool svg { width: 16px; height: 16px; }\n  .tool[aria-pressed=\"true\"] { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 10%); }\n  @media (hover: hover) { .tool:hover { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 8%); } }\n  @media (pointer: coarse) { .tool { width: 40px; height: 40px; } }\n\n  #details { position: absolute; inset: 8px 8px 8px auto; width: 300px; box-sizing: border-box; display: flex; flex-direction: column; padding: 12px; border-radius: 12px; background: var(--meh-raised-more); cursor: auto; }\n  #details[hidden] { display: none; }\n  .is-narrow #details { inset: auto 8px 8px; width: auto; height: min(300px, 55%); }\n  #details .head { flex: none; }\n  #details .title { display: block; font-size: 14px; font-weight: 600; user-select: text; -webkit-user-select: text; }\n  #details .duration { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--meh-quiet); }\n  #details .mark { margin: 0; }\n  #details .tool { width: 24px; height: 24px; }\n  @media (pointer: coarse) { #details .tool { width: 40px; height: 40px; margin: -6px -4px; } }\n  .actions { display: flex; flex: none; }\n  .about { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; touch-action: pan-y; user-select: text; -webkit-user-select: text; }\n  .about > * { margin: 10px 0 0; overflow-wrap: anywhere; }\n  .about .text { white-space: pre-wrap; }\n  .about .quiet { color: var(--meh-quiet); }\n  .about .bubble { width: fit-content; max-width: 90%; box-sizing: border-box; margin-left: auto; padding: 7px 12px; border-radius: 14px; background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 12%); white-space: pre-wrap; }\n  .about .todo { padding: 0; list-style: none; font-size: 12.5px; color: var(--meh-quiet); }\n  .todo li { padding: 3px 0; }\n  .todo .in-progress { color: var(--meh-text); }\n  .todo .done { text-decoration: line-through; }\n  .step { display: flex; align-items: center; gap: 8px; height: 26px; font-size: 12.5px; }\n  .step svg { width: 13px; height: 13px; color: var(--its); }\n  .step.has-failed svg { color: var(--meh-failed); }\n  .step span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }\n  .step i { font-style: normal; color: var(--meh-quiet); }\n\n  #time { position: relative; flex: none; height: 34px; margin-top: 8px; border-radius: 6px; cursor: ew-resize; touch-action: none; user-select: none; -webkit-user-select: none; }\n  #time[hidden] { display: none; }\n  #time canvas { position: absolute; inset: 0; width: 100%; height: 100%; }\n  #time span { position: absolute; top: 8px; width: 60px; border-radius: 5px; background: var(--meh-raised-more); color: var(--meh-quiet); font-size: 12px; text-align: center; }\n  #time span:empty { display: none; }\n  @media (prefers-reduced-motion: reduce) { .mark.running { animation: none; } }\n</style>\n<div id=\"graph\" role=\"group\" aria-label=\"Graph\" tabindex=\"0\">\n  <canvas id=\"lines\" aria-hidden=\"true\"></canvas>\n  <div id=\"world\"></div>\n  <div id=\"tools\" role=\"toolbar\" aria-label=\"View\"></div>\n  <section id=\"details\" aria-label=\"Details\" hidden></section>\n</div>\n<div id=\"time\" role=\"slider\" aria-label=\"When\" aria-valuemin=\"0\" aria-valuemax=\"100\" tabindex=\"0\" hidden><canvas aria-hidden=\"true\"></canvas><span></span></div>\n",
+    "name": "graph",
     "pages": [
       {
-        "place": "panel",
         "data": null,
+        "details": {
+          "00000000000000000000000001": {
+            "groups": [
+              {
+                "files": [
+                  {
+                    "added": 84,
+                    "path": "src/checkout.ts",
+                    "removed": 12
+                  },
+                  {
+                    "added": 9,
+                    "path": "src/order.ts",
+                    "removed": 2
+                  }
+                ],
+                "id": "3",
+                "omitted_steps": 0,
+                "prompt": "Build a checkout that works without an account.",
+                "started_ms": 1699999400000,
+                "state": "running",
+                "steps": [
+                  {
+                    "ended_ms": 1699999400000,
+                    "id": "a",
+                    "kind": "read",
+                    "started_ms": 1699999400000,
+                    "target": "src/checkout.ts"
+                  },
+                  {
+                    "ended_ms": 1699999640000,
+                    "id": "b",
+                    "kind": "edit",
+                    "started_ms": 1699999580000,
+                    "target": "src/checkout.ts"
+                  },
+                  {
+                    "ended_ms": 1699999820000,
+                    "id": "c",
+                    "kind": "edit",
+                    "started_ms": 1699999760000,
+                    "target": "src/order.ts"
+                  },
+                  {
+                    "description": "Running the shop's tests",
+                    "id": "d",
+                    "kind": "run",
+                    "started_ms": 1700000000000,
+                    "target": "npm test"
+                  }
+                ],
+                "subagents": [],
+                "title": "Put it together"
+              }
+            ],
+            "omitted_groups": 0,
+            "plan": [
+              {
+                "status": "done",
+                "text": "See how orders are made"
+              },
+              {
+                "status": "done",
+                "text": "Start a thread for each part"
+              },
+              {
+                "status": "in_progress",
+                "text": "Put it together"
+              },
+              {
+                "status": "pending",
+                "text": "Try it with a slow connection"
+              },
+              {
+                "status": "pending",
+                "text": "Open a pull request"
+              }
+            ],
+            "prompt": "Build a checkout that works without an account. Split it up, and tell me before you change how orders are stored.",
+            "thread": "00000000000000000000000001"
+          },
+          "00000000000000000000000002": {
+            "groups": [],
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000002"
+          },
+          "00000000000000000000000003": {
+            "groups": [],
+            "omitted_groups": 0,
+            "plan": [],
+            "prompt": "Build the page with the cart in it.",
+            "question": {
+              "choices": [
+                "Keep both",
+                "Take its place",
+                "Ask them"
+              ],
+              "text": "Should a cart stay when somebody signs in, or take the place of the one in their account?"
+            },
+            "thread": "00000000000000000000000003"
+          },
+          "00000000000000000000000004": {
+            "groups": [],
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000004"
+          },
+          "00000000000000000000000005": {
+            "groups": [],
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000005"
+          },
+          "00000000000000000000000006": {
+            "groups": [],
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000006"
+          },
+          "00000000000000000000000008": {
+            "groups": [],
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000008"
+          },
+          "00000000000000000000000010": {
+            "groups": [],
+            "omitted_groups": 0,
+            "plan": [],
+            "prompt": "Keep what somebody puts into the cart, also without an account.",
+            "thread": "00000000000000000000000010"
+          }
+        },
+        "place": "panel",
         "threads": {
           "items": [
             {
+              "groups": [
+                {
+                  "ended_ms": 1699995320000,
+                  "files": [],
+                  "id": "1",
+                  "omitted_files": 0,
+                  "omitted_steps": 0,
+                  "started_ms": 1699995140000,
+                  "state": "done",
+                  "step_counts": [
+                    {
+                      "count": 6,
+                      "kind": "read",
+                      "last": {
+                        "kind": "read",
+                        "target": ""
+                      }
+                    }
+                  ],
+                  "subagents": [],
+                  "title": "Split it in two"
+                }
+              ],
+              "intervals": [
+                {
+                  "ended_ms": 1699995320000,
+                  "started_ms": 1699995080000,
+                  "state": "working"
+                }
+              ],
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "pull_requests": [],
+              "started_ms": 1699995080000,
+              "state": "quiet",
               "thread": "00000000000000000000000010",
               "title": "Keep the cart",
-              "state": "quiet",
               "waiting_on": [
                 {
                   "kind": "threads",
@@ -21,727 +189,698 @@
                     "00000000000000000000000003"
                   ]
                 }
-              ],
-              "pull_requests": [],
-              "omitted_pull_requests": 0,
-              "started_ms": 1699995080000,
-              "intervals": [
-                {
-                  "state": "working",
-                  "started_ms": 1699995080000,
-                  "ended_ms": 1699995320000
-                }
-              ],
-              "groups": [
-                {
-                  "id": "1",
-                  "title": "Split it in two",
-                  "state": "done",
-                  "started_ms": 1699995140000,
-                  "ended_ms": 1699995320000,
-                  "step_counts": [
-                    {
-                      "kind": "read",
-                      "count": 6,
-                      "last": {
-                        "kind": "read",
-                        "target": ""
-                      }
-                    }
-                  ],
-                  "files": [],
-                  "omitted_files": 0,
-                  "omitted_steps": 0,
-                  "subagents": []
-                }
-              ],
-              "omitted_groups": 0
+              ]
             },
             {
-              "thread": "00000000000000000000000002",
-              "parent": "00000000000000000000000010",
-              "title": "Cart API",
-              "state": "working",
-              "waiting_on": [],
-              "pull_requests": [
-                {
-                  "number": 41,
-                  "url": "https://github.com/acme/shop/pull/41",
-                  "state": "open",
-                  "status": "checks_running"
-                }
-              ],
-              "omitted_pull_requests": 0,
-              "plan": {
-                "done": 3,
-                "in_progress": 1,
-                "total": 4
-              },
-              "started_ms": 1699995320000,
-              "intervals": [
-                {
-                  "state": "working",
-                  "started_ms": 1699995320000
-                }
-              ],
               "groups": [
                 {
-                  "id": "1",
-                  "title": "Keep a cart without an account",
-                  "state": "done",
-                  "started_ms": 1699995380000,
                   "ended_ms": 1699997720000,
+                  "files": [
+                    {
+                      "added": 120,
+                      "path": "src/cart.ts",
+                      "removed": 31
+                    }
+                  ],
+                  "id": "1",
+                  "omitted_files": 0,
+                  "omitted_steps": 0,
+                  "result": "41 passed",
+                  "started_ms": 1699995380000,
+                  "state": "done",
                   "step_counts": [
                     {
-                      "kind": "edit",
                       "count": 3,
+                      "kind": "edit",
                       "last": {
                         "kind": "edit",
                         "target": ""
                       }
                     },
                     {
-                      "kind": "run",
                       "count": 6,
+                      "kind": "run",
                       "last": {
                         "kind": "run",
                         "target": ""
                       }
                     }
                   ],
-                  "result": "41 passed",
-                  "files": [
-                    {
-                      "path": "src/cart.ts",
-                      "added": 120,
-                      "removed": 31
-                    }
-                  ],
-                  "omitted_files": 0,
-                  "omitted_steps": 0,
-                  "subagents": []
+                  "subagents": [],
+                  "title": "Keep a cart without an account"
                 },
                 {
+                  "current_step": {
+                    "kind": "read",
+                    "target": "src/jobs/clean.ts"
+                  },
+                  "files": [],
                   "id": "2",
-                  "title": "Remove old carts",
-                  "state": "running",
+                  "omitted_files": 0,
+                  "omitted_steps": 0,
                   "started_ms": 1699999580000,
+                  "state": "running",
                   "step_counts": [
                     {
-                      "kind": "read",
                       "count": 4,
+                      "kind": "read",
                       "last": {
                         "kind": "read",
                         "target": ""
                       }
                     }
                   ],
-                  "current_step": {
-                    "kind": "read",
-                    "target": "src/jobs/clean.ts"
-                  },
-                  "files": [],
-                  "omitted_files": 0,
-                  "omitted_steps": 0,
                   "subagents": [
                     {
-                      "id": "h1",
-                      "title": "See what else reads a cart",
-                      "state": "running",
-                      "started_ms": 1699999880000,
                       "current_step": {
                         "kind": "search",
                         "target": "getCart"
-                      }
+                      },
+                      "id": "h1",
+                      "started_ms": 1699999880000,
+                      "state": "running",
+                      "title": "See what else reads a cart"
                     }
-                  ]
+                  ],
+                  "title": "Remove old carts"
                 }
               ],
-              "omitted_groups": 0
-            },
-            {
-              "thread": "00000000000000000000000003",
-              "parent": "00000000000000000000000010",
-              "title": "Cart page",
-              "state": "needs_you",
-              "needs": "answer",
-              "question": {
-                "text": "Should a cart stay when somebody signs in, or take the place of the one in their account?",
-                "choices": [
-                  "Keep both",
-                  "Take its place",
-                  "Ask them"
-                ]
-              },
-              "waiting_on": [],
-              "pull_requests": [],
-              "omitted_pull_requests": 0,
-              "started_ms": 1699995440000,
               "intervals": [
                 {
-                  "state": "working",
-                  "started_ms": 1699995440000,
-                  "ended_ms": 1699998260000
-                },
-                {
-                  "state": "asking",
-                  "started_ms": 1699998260000
+                  "started_ms": 1699995320000,
+                  "state": "working"
                 }
               ],
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "parent": "00000000000000000000000010",
+              "plan": {
+                "done": 3,
+                "in_progress": 1,
+                "total": 4
+              },
+              "pull_requests": [
+                {
+                  "number": 41,
+                  "state": "open",
+                  "status": "checks_running",
+                  "url": "https://github.com/acme/shop/pull/41"
+                }
+              ],
+              "started_ms": 1699995320000,
+              "state": "working",
+              "thread": "00000000000000000000000002",
+              "title": "Cart API",
+              "waiting_on": []
+            },
+            {
               "groups": [
                 {
-                  "id": "1",
-                  "state": "done",
-                  "started_ms": 1699995500000,
                   "ended_ms": 1699998260000,
+                  "files": [
+                    {
+                      "added": 64,
+                      "path": "src/pages/cart.tsx",
+                      "removed": 8
+                    },
+                    {
+                      "added": 22,
+                      "path": "src/pages/cart.css",
+                      "removed": 0
+                    }
+                  ],
+                  "id": "1",
+                  "omitted_files": 0,
+                  "omitted_steps": 0,
+                  "started_ms": 1699995500000,
+                  "state": "done",
                   "step_counts": [
                     {
-                      "kind": "read",
                       "count": 5,
+                      "kind": "read",
                       "last": {
                         "kind": "read",
                         "target": ""
                       }
                     },
                     {
-                      "kind": "edit",
                       "count": 2,
+                      "kind": "edit",
                       "last": {
                         "kind": "edit",
                         "target": ""
                       }
                     }
                   ],
-                  "files": [
-                    {
-                      "path": "src/pages/cart.tsx",
-                      "added": 64,
-                      "removed": 8
-                    },
-                    {
-                      "path": "src/pages/cart.css",
-                      "added": 22,
-                      "removed": 0
-                    }
-                  ],
-                  "omitted_files": 0,
-                  "omitted_steps": 0,
                   "subagents": []
                 }
               ],
-              "omitted_groups": 0
+              "intervals": [
+                {
+                  "ended_ms": 1699998260000,
+                  "started_ms": 1699995440000,
+                  "state": "working"
+                },
+                {
+                  "started_ms": 1699998260000,
+                  "state": "asking"
+                }
+              ],
+              "needs": "answer",
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "parent": "00000000000000000000000010",
+              "pull_requests": [],
+              "question": {
+                "choices": [
+                  "Keep both",
+                  "Take its place",
+                  "Ask them"
+                ],
+                "text": "Should a cart stay when somebody signs in, or take the place of the one in their account?"
+              },
+              "started_ms": 1699995440000,
+              "state": "needs_you",
+              "thread": "00000000000000000000000003",
+              "title": "Cart page",
+              "waiting_on": []
             }
           ],
           "omitted": 0
-        },
+        }
+      },
+      {
+        "data": null,
         "details": {
-          "00000000000000000000000010": {
-            "thread": "00000000000000000000000010",
-            "plan": [],
-            "prompt": "Keep what somebody puts into the cart, also without an account.",
-            "groups": [],
-            "omitted_groups": 0
-          },
           "00000000000000000000000001": {
-            "thread": "00000000000000000000000001",
-            "plan": [
-              {
-                "text": "See how orders are made",
-                "status": "done"
-              },
-              {
-                "text": "Start a thread for each part",
-                "status": "done"
-              },
-              {
-                "text": "Put it together",
-                "status": "in_progress"
-              },
-              {
-                "text": "Try it with a slow connection",
-                "status": "pending"
-              },
-              {
-                "text": "Open a pull request",
-                "status": "pending"
-              }
-            ],
-            "prompt": "Build a checkout that works without an account. Split it up, and tell me before you change how orders are stored.",
             "groups": [
               {
-                "id": "3",
-                "title": "Put it together",
-                "prompt": "Build a checkout that works without an account.",
-                "state": "running",
-                "started_ms": 1699999400000,
-                "steps": [
-                  {
-                    "id": "a",
-                    "kind": "read",
-                    "target": "src/checkout.ts",
-                    "started_ms": 1699999400000,
-                    "ended_ms": 1699999400000
-                  },
-                  {
-                    "id": "b",
-                    "kind": "edit",
-                    "target": "src/checkout.ts",
-                    "started_ms": 1699999580000,
-                    "ended_ms": 1699999640000
-                  },
-                  {
-                    "id": "c",
-                    "kind": "edit",
-                    "target": "src/order.ts",
-                    "started_ms": 1699999760000,
-                    "ended_ms": 1699999820000
-                  },
-                  {
-                    "id": "d",
-                    "kind": "run",
-                    "target": "npm test",
-                    "description": "Running the shop's tests",
-                    "started_ms": 1700000000000
-                  }
-                ],
-                "omitted_steps": 0,
                 "files": [
                   {
-                    "path": "src/checkout.ts",
                     "added": 84,
+                    "path": "src/checkout.ts",
                     "removed": 12
                   },
                   {
-                    "path": "src/order.ts",
                     "added": 9,
+                    "path": "src/order.ts",
                     "removed": 2
                   }
                 ],
-                "subagents": []
+                "id": "3",
+                "omitted_steps": 0,
+                "prompt": "Build a checkout that works without an account.",
+                "started_ms": 1699999400000,
+                "state": "running",
+                "steps": [
+                  {
+                    "ended_ms": 1699999400000,
+                    "id": "a",
+                    "kind": "read",
+                    "started_ms": 1699999400000,
+                    "target": "src/checkout.ts"
+                  },
+                  {
+                    "ended_ms": 1699999640000,
+                    "id": "b",
+                    "kind": "edit",
+                    "started_ms": 1699999580000,
+                    "target": "src/checkout.ts"
+                  },
+                  {
+                    "ended_ms": 1699999820000,
+                    "id": "c",
+                    "kind": "edit",
+                    "started_ms": 1699999760000,
+                    "target": "src/order.ts"
+                  },
+                  {
+                    "description": "Running the shop's tests",
+                    "id": "d",
+                    "kind": "run",
+                    "started_ms": 1700000000000,
+                    "target": "npm test"
+                  }
+                ],
+                "subagents": [],
+                "title": "Put it together"
               }
             ],
-            "omitted_groups": 0
+            "omitted_groups": 0,
+            "plan": [
+              {
+                "status": "done",
+                "text": "See how orders are made"
+              },
+              {
+                "status": "done",
+                "text": "Start a thread for each part"
+              },
+              {
+                "status": "in_progress",
+                "text": "Put it together"
+              },
+              {
+                "status": "pending",
+                "text": "Try it with a slow connection"
+              },
+              {
+                "status": "pending",
+                "text": "Open a pull request"
+              }
+            ],
+            "prompt": "Build a checkout that works without an account. Split it up, and tell me before you change how orders are stored.",
+            "thread": "00000000000000000000000001"
           },
           "00000000000000000000000002": {
-            "thread": "00000000000000000000000002",
-            "plan": [],
             "groups": [],
-            "omitted_groups": 0
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000002"
           },
           "00000000000000000000000003": {
-            "thread": "00000000000000000000000003",
+            "groups": [],
+            "omitted_groups": 0,
             "plan": [],
             "prompt": "Build the page with the cart in it.",
             "question": {
-              "text": "Should a cart stay when somebody signs in, or take the place of the one in their account?",
               "choices": [
                 "Keep both",
                 "Take its place",
                 "Ask them"
-              ]
+              ],
+              "text": "Should a cart stay when somebody signs in, or take the place of the one in their account?"
             },
-            "groups": [],
-            "omitted_groups": 0
+            "thread": "00000000000000000000000003"
           },
           "00000000000000000000000004": {
-            "thread": "00000000000000000000000004",
-            "plan": [],
             "groups": [],
-            "omitted_groups": 0
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000004"
           },
           "00000000000000000000000005": {
-            "thread": "00000000000000000000000005",
-            "plan": [],
             "groups": [],
-            "omitted_groups": 0
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000005"
           },
           "00000000000000000000000006": {
-            "thread": "00000000000000000000000006",
-            "plan": [],
             "groups": [],
-            "omitted_groups": 0
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000006"
           },
           "00000000000000000000000008": {
-            "thread": "00000000000000000000000008",
-            "plan": [],
             "groups": [],
-            "omitted_groups": 0
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000000000000000000008"
           }
-        }
-      },
-      {
+        },
         "place": "page",
-        "data": null,
         "threads": {
           "items": [
             {
-              "thread": "00000000000000000000000001",
-              "title": "Build the checkout",
-              "state": "working",
-              "waiting_on": [],
-              "pull_requests": [],
-              "omitted_pull_requests": 0,
-              "plan": {
-                "done": 2,
-                "in_progress": 1,
-                "total": 5
-              },
-              "started_ms": 1699994480000,
-              "intervals": [
-                {
-                  "state": "working",
-                  "started_ms": 1699994480000,
-                  "ended_ms": 1699995920000
-                },
-                {
-                  "state": "working",
-                  "started_ms": 1699996400000
-                }
-              ],
               "groups": [
                 {
-                  "id": "1",
-                  "title": "Look at how orders are made",
-                  "state": "done",
-                  "started_ms": 1699994540000,
                   "ended_ms": 1699995080000,
+                  "files": [],
+                  "id": "1",
+                  "omitted_files": 0,
+                  "omitted_steps": 0,
+                  "started_ms": 1699994540000,
+                  "state": "done",
                   "step_counts": [
                     {
-                      "kind": "read",
                       "count": 11,
+                      "kind": "read",
                       "last": {
                         "kind": "read",
                         "target": ""
                       }
                     },
                     {
-                      "kind": "search",
                       "count": 3,
+                      "kind": "search",
                       "last": {
                         "kind": "search",
                         "target": ""
                       }
                     }
                   ],
-                  "files": [],
-                  "omitted_files": 0,
-                  "omitted_steps": 0,
                   "subagents": [
                     {
-                      "id": "h1",
-                      "title": "Find each place that makes an order",
-                      "state": "done",
-                      "started_ms": 1699994600000,
                       "ended_ms": 1699994840000,
-                      "result": "Three: the cart, the admin and the import."
+                      "id": "h1",
+                      "result": "Three: the cart, the admin and the import.",
+                      "started_ms": 1699994600000,
+                      "state": "done",
+                      "title": "Find each place that makes an order"
                     }
-                  ]
+                  ],
+                  "title": "Look at how orders are made"
                 },
                 {
-                  "id": "2",
-                  "title": "Split it into threads",
-                  "state": "done",
-                  "started_ms": 1699995140000,
                   "ended_ms": 1699995920000,
+                  "files": [],
+                  "id": "2",
+                  "omitted_files": 0,
+                  "omitted_steps": 0,
+                  "started_ms": 1699995140000,
+                  "state": "done",
                   "step_counts": [
                     {
-                      "kind": "other",
                       "count": 4,
+                      "kind": "other",
                       "last": {
                         "kind": "other",
                         "target": ""
                       }
                     }
                   ],
-                  "files": [],
-                  "omitted_files": 0,
-                  "omitted_steps": 0,
-                  "subagents": []
+                  "subagents": [],
+                  "title": "Split it into threads"
                 },
                 {
-                  "id": "3",
-                  "title": "Put it together",
-                  "state": "running",
-                  "started_ms": 1699999400000,
-                  "step_counts": [
-                    {
-                      "kind": "read",
-                      "count": 2,
-                      "last": {
-                        "kind": "read",
-                        "target": ""
-                      }
-                    },
-                    {
-                      "kind": "edit",
-                      "count": 2,
-                      "last": {
-                        "kind": "edit",
-                        "target": ""
-                      }
-                    },
-                    {
-                      "kind": "run",
-                      "count": 1,
-                      "last": {
-                        "kind": "run",
-                        "target": ""
-                      }
-                    }
-                  ],
                   "current_step": {
+                    "description": "Running the shop's tests",
                     "kind": "run",
-                    "target": "npm test",
-                    "description": "Running the shop's tests"
+                    "target": "npm test"
                   },
                   "files": [
                     {
-                      "path": "src/checkout.ts",
                       "added": 84,
+                      "path": "src/checkout.ts",
                       "removed": 12
                     },
                     {
-                      "path": "src/order.ts",
                       "added": 9,
+                      "path": "src/order.ts",
                       "removed": 2
                     }
                   ],
+                  "id": "3",
                   "omitted_files": 0,
                   "omitted_steps": 0,
-                  "subagents": []
-                }
-              ],
-              "omitted_groups": 0
-            },
-            {
-              "thread": "00000000000000000000000002",
-              "parent": "00000000000000000000000001",
-              "title": "Cart API",
-              "state": "working",
-              "waiting_on": [],
-              "pull_requests": [
-                {
-                  "number": 41,
-                  "url": "https://github.com/acme/shop/pull/41",
-                  "state": "open",
-                  "status": "checks_running"
-                }
-              ],
-              "omitted_pull_requests": 0,
-              "plan": {
-                "done": 3,
-                "in_progress": 1,
-                "total": 4
-              },
-              "started_ms": 1699995320000,
-              "intervals": [
-                {
-                  "state": "working",
-                  "started_ms": 1699995320000
-                }
-              ],
-              "groups": [
-                {
-                  "id": "1",
-                  "title": "Keep a cart without an account",
-                  "state": "done",
-                  "started_ms": 1699995380000,
-                  "ended_ms": 1699997720000,
+                  "started_ms": 1699999400000,
+                  "state": "running",
                   "step_counts": [
                     {
+                      "count": 2,
+                      "kind": "read",
+                      "last": {
+                        "kind": "read",
+                        "target": ""
+                      }
+                    },
+                    {
+                      "count": 2,
                       "kind": "edit",
-                      "count": 3,
                       "last": {
                         "kind": "edit",
                         "target": ""
                       }
                     },
                     {
+                      "count": 1,
                       "kind": "run",
-                      "count": 6,
                       "last": {
                         "kind": "run",
                         "target": ""
                       }
                     }
                   ],
-                  "result": "41 passed",
+                  "subagents": [],
+                  "title": "Put it together"
+                }
+              ],
+              "intervals": [
+                {
+                  "ended_ms": 1699995920000,
+                  "started_ms": 1699994480000,
+                  "state": "working"
+                },
+                {
+                  "started_ms": 1699996400000,
+                  "state": "working"
+                }
+              ],
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "plan": {
+                "done": 2,
+                "in_progress": 1,
+                "total": 5
+              },
+              "pull_requests": [],
+              "started_ms": 1699994480000,
+              "state": "working",
+              "thread": "00000000000000000000000001",
+              "title": "Build the checkout",
+              "waiting_on": []
+            },
+            {
+              "groups": [
+                {
+                  "ended_ms": 1699997720000,
                   "files": [
                     {
-                      "path": "src/cart.ts",
                       "added": 120,
+                      "path": "src/cart.ts",
                       "removed": 31
                     }
                   ],
+                  "id": "1",
                   "omitted_files": 0,
                   "omitted_steps": 0,
-                  "subagents": []
-                },
-                {
-                  "id": "2",
-                  "title": "Remove old carts",
-                  "state": "running",
-                  "started_ms": 1699999580000,
+                  "result": "41 passed",
+                  "started_ms": 1699995380000,
+                  "state": "done",
                   "step_counts": [
                     {
-                      "kind": "read",
-                      "count": 4,
+                      "count": 3,
+                      "kind": "edit",
                       "last": {
-                        "kind": "read",
+                        "kind": "edit",
+                        "target": ""
+                      }
+                    },
+                    {
+                      "count": 6,
+                      "kind": "run",
+                      "last": {
+                        "kind": "run",
                         "target": ""
                       }
                     }
                   ],
+                  "subagents": [],
+                  "title": "Keep a cart without an account"
+                },
+                {
                   "current_step": {
                     "kind": "read",
                     "target": "src/jobs/clean.ts"
                   },
                   "files": [],
+                  "id": "2",
                   "omitted_files": 0,
                   "omitted_steps": 0,
+                  "started_ms": 1699999580000,
+                  "state": "running",
+                  "step_counts": [
+                    {
+                      "count": 4,
+                      "kind": "read",
+                      "last": {
+                        "kind": "read",
+                        "target": ""
+                      }
+                    }
+                  ],
                   "subagents": [
                     {
-                      "id": "h1",
-                      "title": "See what else reads a cart",
-                      "state": "running",
-                      "started_ms": 1699999880000,
                       "current_step": {
                         "kind": "search",
                         "target": "getCart"
-                      }
+                      },
+                      "id": "h1",
+                      "started_ms": 1699999880000,
+                      "state": "running",
+                      "title": "See what else reads a cart"
                     }
-                  ]
+                  ],
+                  "title": "Remove old carts"
                 }
               ],
-              "omitted_groups": 0
-            },
-            {
-              "thread": "00000000000000000000000003",
-              "parent": "00000000000000000000000001",
-              "title": "Cart page",
-              "state": "needs_you",
-              "needs": "answer",
-              "question": {
-                "text": "Should a cart stay when somebody signs in, or take the place of the one in their account?",
-                "choices": [
-                  "Keep both",
-                  "Take its place",
-                  "Ask them"
-                ]
-              },
-              "waiting_on": [],
-              "pull_requests": [],
-              "omitted_pull_requests": 0,
-              "started_ms": 1699995440000,
               "intervals": [
                 {
-                  "state": "working",
-                  "started_ms": 1699995440000,
-                  "ended_ms": 1699998260000
-                },
-                {
-                  "state": "asking",
-                  "started_ms": 1699998260000
+                  "started_ms": 1699995320000,
+                  "state": "working"
                 }
               ],
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "parent": "00000000000000000000000001",
+              "plan": {
+                "done": 3,
+                "in_progress": 1,
+                "total": 4
+              },
+              "pull_requests": [
+                {
+                  "number": 41,
+                  "state": "open",
+                  "status": "checks_running",
+                  "url": "https://github.com/acme/shop/pull/41"
+                }
+              ],
+              "started_ms": 1699995320000,
+              "state": "working",
+              "thread": "00000000000000000000000002",
+              "title": "Cart API",
+              "waiting_on": []
+            },
+            {
               "groups": [
                 {
-                  "id": "1",
-                  "state": "done",
-                  "started_ms": 1699995500000,
                   "ended_ms": 1699998260000,
+                  "files": [
+                    {
+                      "added": 64,
+                      "path": "src/pages/cart.tsx",
+                      "removed": 8
+                    },
+                    {
+                      "added": 22,
+                      "path": "src/pages/cart.css",
+                      "removed": 0
+                    }
+                  ],
+                  "id": "1",
+                  "omitted_files": 0,
+                  "omitted_steps": 0,
+                  "started_ms": 1699995500000,
+                  "state": "done",
                   "step_counts": [
                     {
-                      "kind": "read",
                       "count": 5,
+                      "kind": "read",
                       "last": {
                         "kind": "read",
                         "target": ""
                       }
                     },
                     {
-                      "kind": "edit",
                       "count": 2,
+                      "kind": "edit",
                       "last": {
                         "kind": "edit",
                         "target": ""
                       }
                     }
                   ],
-                  "files": [
-                    {
-                      "path": "src/pages/cart.tsx",
-                      "added": 64,
-                      "removed": 8
-                    },
-                    {
-                      "path": "src/pages/cart.css",
-                      "added": 22,
-                      "removed": 0
-                    }
-                  ],
-                  "omitted_files": 0,
-                  "omitted_steps": 0,
                   "subagents": []
                 }
               ],
-              "omitted_groups": 0
+              "intervals": [
+                {
+                  "ended_ms": 1699998260000,
+                  "started_ms": 1699995440000,
+                  "state": "working"
+                },
+                {
+                  "started_ms": 1699998260000,
+                  "state": "asking"
+                }
+              ],
+              "needs": "answer",
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "parent": "00000000000000000000000001",
+              "pull_requests": [],
+              "question": {
+                "choices": [
+                  "Keep both",
+                  "Take its place",
+                  "Ask them"
+                ],
+                "text": "Should a cart stay when somebody signs in, or take the place of the one in their account?"
+              },
+              "started_ms": 1699995440000,
+              "state": "needs_you",
+              "thread": "00000000000000000000000003",
+              "title": "Cart page",
+              "waiting_on": []
             },
             {
-              "thread": "00000000000000000000000004",
-              "parent": "00000000000000000000000001",
-              "title": "Round prices in every currency the shop has",
-              "state": "quiet",
               "answer": "Prices are rounded once, when an order is made.",
-              "waiting_on": [],
+              "ended_ms": 1699996640000,
+              "groups": [],
+              "intervals": [
+                {
+                  "ended_ms": 1699996640000,
+                  "started_ms": 1699995560000,
+                  "state": "working"
+                }
+              ],
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "parent": "00000000000000000000000001",
               "pull_requests": [
                 {
                   "number": 40,
-                  "url": "https://github.com/acme/shop/pull/40",
                   "state": "merged",
-                  "status": "merged"
+                  "status": "merged",
+                  "url": "https://github.com/acme/shop/pull/40"
                 }
               ],
-              "omitted_pull_requests": 0,
               "started_ms": 1699995560000,
-              "ended_ms": 1699996640000,
-              "intervals": [
-                {
-                  "state": "working",
-                  "started_ms": 1699995560000,
-                  "ended_ms": 1699996640000
-                }
-              ],
-              "groups": [],
-              "omitted_groups": 0
+              "state": "quiet",
+              "thread": "00000000000000000000000004",
+              "title": "Round prices in every currency the shop has",
+              "waiting_on": []
             },
             {
-              "thread": "00000000000000000000000005",
-              "parent": "00000000000000000000000001",
-              "title": "Webhooks",
-              "state": "failed",
-              "failed": true,
-              "problem": "The payment service refused the key.",
-              "waiting_on": [],
-              "pull_requests": [],
-              "omitted_pull_requests": 0,
-              "started_ms": 1699996160000,
               "ended_ms": 1699998920000,
+              "failed": true,
+              "groups": [],
               "intervals": [
                 {
-                  "state": "working",
+                  "ended_ms": 1699998920000,
                   "started_ms": 1699996160000,
-                  "ended_ms": 1699998920000
+                  "state": "working"
                 }
               ],
-              "groups": [],
-              "omitted_groups": 0
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "parent": "00000000000000000000000001",
+              "problem": "The payment service refused the key.",
+              "pull_requests": [],
+              "started_ms": 1699996160000,
+              "state": "failed",
+              "thread": "00000000000000000000000005",
+              "title": "Webhooks",
+              "waiting_on": []
             },
             {
-              "thread": "00000000000000000000000006",
+              "groups": [],
+              "intervals": [
+                {
+                  "ended_ms": 1699998560000,
+                  "started_ms": 1699998320000,
+                  "state": "working"
+                }
+              ],
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
               "parent": "00000000000000000000000002",
-              "title": "Write the docs",
+              "pull_requests": [],
+              "started_ms": 1699998320000,
               "state": "later",
+              "thread": "00000000000000000000000006",
+              "title": "Write the docs",
               "waiting_on": [
                 {
                   "kind": "threads",
@@ -749,263 +888,122 @@
                     "00000000000000000000000003"
                   ]
                 }
-              ],
-              "pull_requests": [],
-              "omitted_pull_requests": 0,
-              "started_ms": 1699998320000,
-              "intervals": [
-                {
-                  "state": "working",
-                  "started_ms": 1699998320000,
-                  "ended_ms": 1699998560000
-                }
-              ],
-              "groups": [],
-              "omitted_groups": 0
+              ]
             },
             {
-              "thread": "00000000000000000000000008",
-              "parent": "00000000000000000000000009",
-              "title": "Update the packages",
-              "state": "unread",
               "answer": "Everything is up to date, and the tests pass.",
-              "waiting_on": [],
-              "pull_requests": [],
-              "omitted_pull_requests": 0,
-              "started_ms": 1699991720000,
               "ended_ms": 1699994060000,
+              "groups": [],
               "intervals": [
                 {
-                  "state": "working",
+                  "ended_ms": 1699994060000,
                   "started_ms": 1699991720000,
-                  "ended_ms": 1699994060000
+                  "state": "working"
                 }
               ],
-              "groups": [],
-              "omitted_groups": 0
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "parent": "00000000000000000000000009",
+              "pull_requests": [],
+              "started_ms": 1699991720000,
+              "state": "unread",
+              "thread": "00000000000000000000000008",
+              "title": "Update the packages",
+              "waiting_on": []
             }
           ],
           "omitted": 0
-        },
-        "details": {
-          "00000000000000000000000001": {
-            "thread": "00000000000000000000000001",
-            "plan": [
-              {
-                "text": "See how orders are made",
-                "status": "done"
-              },
-              {
-                "text": "Start a thread for each part",
-                "status": "done"
-              },
-              {
-                "text": "Put it together",
-                "status": "in_progress"
-              },
-              {
-                "text": "Try it with a slow connection",
-                "status": "pending"
-              },
-              {
-                "text": "Open a pull request",
-                "status": "pending"
-              }
-            ],
-            "prompt": "Build a checkout that works without an account. Split it up, and tell me before you change how orders are stored.",
-            "groups": [
-              {
-                "id": "3",
-                "title": "Put it together",
-                "prompt": "Build a checkout that works without an account.",
-                "state": "running",
-                "started_ms": 1699999400000,
-                "steps": [
-                  {
-                    "id": "a",
-                    "kind": "read",
-                    "target": "src/checkout.ts",
-                    "started_ms": 1699999400000,
-                    "ended_ms": 1699999400000
-                  },
-                  {
-                    "id": "b",
-                    "kind": "edit",
-                    "target": "src/checkout.ts",
-                    "started_ms": 1699999580000,
-                    "ended_ms": 1699999640000
-                  },
-                  {
-                    "id": "c",
-                    "kind": "edit",
-                    "target": "src/order.ts",
-                    "started_ms": 1699999760000,
-                    "ended_ms": 1699999820000
-                  },
-                  {
-                    "id": "d",
-                    "kind": "run",
-                    "target": "npm test",
-                    "description": "Running the shop's tests",
-                    "started_ms": 1700000000000
-                  }
-                ],
-                "omitted_steps": 0,
-                "files": [
-                  {
-                    "path": "src/checkout.ts",
-                    "added": 84,
-                    "removed": 12
-                  },
-                  {
-                    "path": "src/order.ts",
-                    "added": 9,
-                    "removed": 2
-                  }
-                ],
-                "subagents": []
-              }
-            ],
-            "omitted_groups": 0
-          },
-          "00000000000000000000000002": {
-            "thread": "00000000000000000000000002",
-            "plan": [],
-            "groups": [],
-            "omitted_groups": 0
-          },
-          "00000000000000000000000003": {
-            "thread": "00000000000000000000000003",
-            "plan": [],
-            "prompt": "Build the page with the cart in it.",
-            "question": {
-              "text": "Should a cart stay when somebody signs in, or take the place of the one in their account?",
-              "choices": [
-                "Keep both",
-                "Take its place",
-                "Ask them"
-              ]
-            },
-            "groups": [],
-            "omitted_groups": 0
-          },
-          "00000000000000000000000004": {
-            "thread": "00000000000000000000000004",
-            "plan": [],
-            "groups": [],
-            "omitted_groups": 0
-          },
-          "00000000000000000000000005": {
-            "thread": "00000000000000000000000005",
-            "plan": [],
-            "groups": [],
-            "omitted_groups": 0
-          },
-          "00000000000000000000000006": {
-            "thread": "00000000000000000000000006",
-            "plan": [],
-            "groups": [],
-            "omitted_groups": 0
-          },
-          "00000000000000000000000008": {
-            "thread": "00000000000000000000000008",
-            "plan": [],
-            "groups": [],
-            "omitted_groups": 0
-          }
         }
       }
     ]
   },
   {
-    "name": "progress",
-    "html": "<style>\n  body { padding: 16px; }\n  ul { margin: 12px 0; padding: 0; list-style: none; }\n  li { margin-bottom: 8px; padding: 10px 12px; border-radius: 8px; background: var(--meh-raised); }\n  button { padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }\n  li p ~ button { margin-right: 16px; color: var(--meh-blue); }\n  progress { width: 100%; height: 6px; accent-color: var(--meh-green); }\n  p { margin: 4px 0; color: var(--meh-quiet); }\n</style>\n<button id=\"filter\"></button>\n<ul></ul>\n<p id=\"status\" role=\"status\"></p>\n",
     "code": ";                                              \n                                   \n\n                             \n\nconst filter = document.querySelector                   (\"#filter\") ;\nconst list = document.querySelector(\"ul\") ;\nconst status = document.querySelector(\"#status\") ;\nlet activities                   = [];\n\nconst run = async (task                              ) => {\n  try {\n    status.textContent = (await task()) ?? \"\";\n  } catch (error) {\n    status.textContent = error instanceof Error ? error.message : `${error}`;\n  }\n};\n\nconst paragraph = (text        ) => Object.assign(document.createElement(\"p\"), { textContent: text });\n\nconst button = (text        , task                              ) => {\n  const it = Object.assign(document.createElement(\"button\"), { textContent: text });\n  it.addEventListener(\"click\", () => void run(task));\n  return it;\n};\n\nconst ask = async ({ title }                ) => {\n  const result = await meh.run_action(\"ask\", { about: title, confirm: `Ask how far \"${title}\" is?` });\n  if (result.status === \"done\") return \"It's asked\";\n  return \"reason\" in result ? result.reason : \"\";\n};\n\nconst renderDetails = (activity                ) => {\n  const steps = paragraph(\"\");\n  void run(async () => {\n    const { groups } = await meh.thread_details(activity.thread);\n    steps.textContent = groups.map((it) => `${it.title ?? it.prompt}: ${it.steps.length} steps`).join(\", \");\n  });\n  const links = activity.pull_requests.map(({ number, url }) => button(`#${number}`, () => meh.open({ link: url })));\n  return [steps, button(\"Open it\", () => meh.open({ thread: activity.thread })), button(\"Ask how far it is\", () => ask(activity)), ...links];\n};\n\nconst renderRow = (activity                ) => {\n  const { thread, title, state, plan } = activity;\n  const row = document.createElement(\"li\");\n  const isOpen = meh.state === thread;\n  const toggle = button(title, async () => {\n    meh.set_state(isOpen ? undefined : thread);\n    renderList();\n  });\n  toggle.setAttribute(\"aria-expanded\", `${isOpen}`);\n  row.append(toggle, paragraph(plan ? `${plan.done} of ${plan.total} steps` : state));\n  if (plan) row.append(Object.assign(document.createElement(\"progress\"), { max: plan.total, value: plan.done }));\n  if (isOpen) row.append(...renderDetails(activity));\n  return row;\n};\n\nconst renderList = () => list.replaceChildren(...activities.map(renderRow));\n\nmeh.on_render(({ data, threads }) => {\n  const isAll = data.only === \"all\";\n  filter.textContent = isAll ? \"Only what's working\" : \"Show all\";\n  filter.onclick = () => void run(() => meh.open({ at: isAll ? { only: \"working\" } : null, replace: true }));\n  activities = threads?.items ?? [];\n  renderList();\n});\n",
+    "html": "<style>\n  body { padding: 16px; }\n  ul { margin: 12px 0; padding: 0; list-style: none; }\n  li { margin-bottom: 8px; padding: 10px 12px; border-radius: 8px; background: var(--meh-raised); }\n  button { padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }\n  li p ~ button { margin-right: 16px; color: var(--meh-blue); }\n  progress { width: 100%; height: 6px; accent-color: var(--meh-green); }\n  p { margin: 4px 0; color: var(--meh-quiet); }\n</style>\n<button id=\"filter\"></button>\n<ul></ul>\n<p id=\"status\" role=\"status\"></p>\n",
+    "name": "progress",
     "pages": [
       {
-        "place": "panel",
         "data": {
           "only": "all"
         },
+        "details": {
+          "00000000020000000000000002": {
+            "groups": [
+              {
+                "files": [],
+                "id": "1",
+                "omitted_steps": 0,
+                "started_ms": 1700000000000,
+                "state": "running",
+                "steps": [
+                  {
+                    "id": "1",
+                    "kind": "edit",
+                    "started_ms": 1700000000000,
+                    "target": "src/cart.tsx"
+                  }
+                ],
+                "subagents": [],
+                "title": "Lay it out"
+              }
+            ],
+            "omitted_groups": 0,
+            "plan": [],
+            "thread": "00000000020000000000000002"
+          }
+        },
+        "place": "panel",
         "threads": {
           "items": [
             {
-              "thread": "00000000020000000000000002",
-              "title": "Cart page",
-              "state": "working",
-              "waiting_on": [],
-              "pull_requests": [
-                {
-                  "number": 12,
-                  "url": "https://github.com/acme/shop/pull/12",
-                  "state": "open",
-                  "status": "checks_running"
-                }
-              ],
+              "groups": [],
+              "intervals": [],
+              "omitted_groups": 0,
               "omitted_pull_requests": 0,
               "plan": {
                 "done": 2,
                 "in_progress": 1,
                 "total": 5
               },
+              "pull_requests": [
+                {
+                  "number": 12,
+                  "state": "open",
+                  "status": "checks_running",
+                  "url": "https://github.com/acme/shop/pull/12"
+                }
+              ],
               "started_ms": 1700000000000,
-              "intervals": [],
-              "groups": [],
-              "omitted_groups": 0
+              "state": "working",
+              "thread": "00000000020000000000000002",
+              "title": "Cart page",
+              "waiting_on": []
             },
             {
+              "groups": [],
+              "intervals": [],
+              "omitted_groups": 0,
+              "omitted_pull_requests": 0,
+              "pull_requests": [],
+              "started_ms": 1700000000000,
+              "state": "quiet",
               "thread": "00000000030000000000000003",
               "title": "Docs",
-              "state": "quiet",
-              "waiting_on": [],
-              "pull_requests": [],
-              "omitted_pull_requests": 0,
-              "started_ms": 1700000000000,
-              "intervals": [],
-              "groups": [],
-              "omitted_groups": 0
+              "waiting_on": []
             }
           ],
           "omitted": 0
-        },
-        "details": {
-          "00000000020000000000000002": {
-            "thread": "00000000020000000000000002",
-            "plan": [],
-            "groups": [
-              {
-                "id": "1",
-                "title": "Lay it out",
-                "state": "running",
-                "started_ms": 1700000000000,
-                "steps": [
-                  {
-                    "id": "1",
-                    "kind": "edit",
-                    "target": "src/cart.tsx",
-                    "started_ms": 1700000000000
-                  }
-                ],
-                "omitted_steps": 0,
-                "files": [],
-                "subagents": []
-              }
-            ],
-            "omitted_groups": 0
-          }
         }
       }
     ]
   },
   {
-    "name": "hours",
-    "html": "<style>\n  body { max-width: 720px; padding: 16px; }\n  header { display: flex; gap: 8px; margin-bottom: 16px; }\n  button { padding: 6px 12px; border: 0; border-radius: 8px; background: var(--meh-raised); color: inherit; font: inherit; }\n  button[aria-pressed=\"true\"] { background: var(--meh-raised-more); }\n  #open { margin-left: auto; }\n  #hours { display: grid; grid-template-columns: 36px repeat(24, 1fr); gap: 2px; align-items: center; }\n  #hours span { color: var(--meh-quiet); font-size: 12px; }\n  #hours button { height: 26px; padding: 0; border-radius: 4px; background: color-mix(in srgb, var(--meh-raised), var(--meh-blue) calc(var(--busy) * 100%)); }\n  #status { color: var(--meh-quiet); }\n</style>\n<header></header>\n<div id=\"hours\"></div>\n<p id=\"status\" role=\"status\">Tap an hour</p>\n",
     "code": ";                              \n                                   \n\n                             \n\nconst DAYS = [\"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\", \"Sunday\"];\nconst [header, grid, status] = [document.querySelector(\"header\") , document.querySelector(\"#hours\") , document.querySelector(\"#status\") ];\n\nconst button = (text        , label        , onClick            ) => {\n  const it = Object.assign(document.createElement(\"button\"), { textContent: text, ariaLabel: label });\n  it.addEventListener(\"click\", onClick);\n  return it;\n};\nconst opens = (target                                ) => () => void meh.open(target).catch((error       ) => (status.textContent = error.message));\n\nmeh.on_render(({ data }) => {\n  const periods = [1, 4].map((weeks) => {\n    const it = button(weeks === 1 ? \"A week\" : `${weeks} weeks`, \"\", opens({ at: { weeks }, replace: true }));\n    it.ariaPressed = `${weeks === data.weeks}`;\n    return it;\n  });\n  header.replaceChildren(...periods, Object.assign(button(\"Open the orders\", \"\", opens({ link: data.link })), { id: \"open\" }));\n\n  const most = Math.max(1, ...data.hours.map((it) => it.orders));\n  const days = DAYS.flatMap((name, day) => {\n    const hours = Array.from({ length: 24 }, (_, hour) => {\n      const orders = data.hours.find((it) => it.day === day && it.hour === hour)?.orders ?? 0;\n      const label = `${name}, ${hour}:00: ${orders === 1 ? \"1 order\" : `${orders} orders`}`;\n      const it = button(\"\", label, () => (status.textContent = label));\n      it.style.setProperty(\"--busy\", `${orders / most}`);\n      return it;\n    });\n    return [Object.assign(document.createElement(\"span\"), { textContent: name.slice(0, 3) }), ...hours];\n  });\n  grid.replaceChildren(...days);\n});\n",
+    "html": "<style>\n  body { max-width: 720px; padding: 16px; }\n  header { display: flex; gap: 8px; margin-bottom: 16px; }\n  button { padding: 6px 12px; border: 0; border-radius: 8px; background: var(--meh-raised); color: inherit; font: inherit; }\n  button[aria-pressed=\"true\"] { background: var(--meh-raised-more); }\n  #open { margin-left: auto; }\n  #hours { display: grid; grid-template-columns: 36px repeat(24, 1fr); gap: 2px; align-items: center; }\n  #hours span { color: var(--meh-quiet); font-size: 12px; }\n  #hours button { height: 26px; padding: 0; border-radius: 4px; background: color-mix(in srgb, var(--meh-raised), var(--meh-blue) calc(var(--busy) * 100%)); }\n  #status { color: var(--meh-quiet); }\n</style>\n<header></header>\n<div id=\"hours\"></div>\n<p id=\"status\" role=\"status\">Tap an hour</p>\n",
+    "name": "hours",
     "pages": [
       {
-        "place": "page of its account",
         "data": {
-          "weeks": 1,
           "hours": [
             {
               "day": 0,
@@ -1848,10 +1846,12 @@
               "orders": 3
             }
           ],
-          "link": "https://acme.dev/orders"
+          "link": "https://acme.dev/orders",
+          "weeks": 1
         },
-        "threads": null,
-        "details": {}
+        "details": {},
+        "place": "page of its account",
+        "threads": null
       }
     ]
   }

@@ -741,7 +741,7 @@ fn views() -> String {
     };
     let looks = [true, false].map(|is_dark| Look::of(Theme::System, is_dark));
     let options = looks.map(|look| (look.page_theme(), look.page_style()));
-    let documents = options.each_ref().map(|(theme, style)| {
+    let mut documents = json!(options.each_ref().map(|(theme, style)| {
         let document = files.document(&DocumentOptions {
             head: "%HEAD%<script>%BRIDGE%</script>",
             theme: *theme,
@@ -749,11 +749,11 @@ fn views() -> String {
             state: Some(&json!("%STATE%")),
         });
         json!([theme, {"policy": document.policy, "html": document.html}])
-    });
+    }));
+    documents.sort_all_objects();
     let themes = options.map(|(theme, style)| PageEvent::ThemeChanged { theme, style });
     format!(
-        "\nexport const documents = new Map<string, {{ policy: string; html: string }}>({});\n{}",
-        json!(documents),
+        "\nexport const documents = new Map<string, {{ policy: string; html: string }}>({documents});\n{}",
         listed("themes", &themes),
     )
 }

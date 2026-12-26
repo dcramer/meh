@@ -1,94 +1,400 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "What plugin.json of an extension has for meh",
   "definitions": {
-    "Ours": {
-      "type": "object",
+    "Account": {
+      "additionalProperties": false,
       "properties": {
-        "api": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 16,
-          "maximum": 17
+        "authorize": {
+          "maxLength": 500,
+          "pattern": "^https://(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?(/[!$->@-\\[\\]-~]*)?$",
+          "type": "string"
         },
-        "name": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
+        "client": {
+          "maxLength": 500,
+          "pattern": "^[!#-\\[\\]-~]+$",
+          "type": "string"
         },
-        "icon": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
+        "commands": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Command"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z0-9-]{1,40}$"
+          },
+          "type": "object"
+        },
+        "hosts": {
+          "additionalProperties": {
+            "pattern": "^(Basic )?(?![Bb][Aa][Ss][Ii][Cc]$)[A-Za-z0-9-]{1,40}$",
+            "type": "string"
+          },
+          "maxProperties": 16,
+          "minProperties": 1,
+          "propertyNames": {
+            "maxLength": 253,
+            "pattern": "^(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "type": "object"
         },
         "scopes": {
-          "$ref": "#/definitions/Scopes"
+          "default": [],
+          "items": {
+            "maxLength": 500,
+            "pattern": "^[!#-\\[\\]-~]+$",
+            "type": "string"
+          },
+          "maxItems": 100,
+          "type": "array",
+          "uniqueItems": false
         },
-        "panel": {
+        "token": {
+          "maxLength": 500,
+          "pattern": "^https://(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?(/[!$->@-\\[\\]-~]*)?$",
+          "type": "string"
+        },
+        "who": {
           "anyOf": [
             {
-              "$ref": "#/definitions/Panel"
+              "$ref": "#/definitions/Who"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "authorize",
+        "token",
+        "client",
+        "hosts"
+      ],
+      "type": "object"
+    },
+    "Command": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "else": {
+            "properties": {
+              "file": {
+                "type": "null"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "npm": {
+                "pattern": "\\$\\{SYSTEM\\}"
+              }
+            },
+            "required": [
+              "npm"
+            ]
+          },
+          "properties": {
+            "get": false,
+            "github": false,
+            "npm": {
+              "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "version": false
+          },
+          "required": [
+            "npm",
+            "since"
+          ],
+          "then": {
+            "properties": {
+              "file": {
+                "type": [
+                  "string",
+                  "object"
+                ]
+              }
+            },
+            "required": [
+              "file"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "file": {
+              "type": "object"
+            },
+            "get": false,
+            "github": {
+              "type": "string"
+            },
+            "npm": false,
+            "since": {
+              "type": "string"
+            },
+            "version": false
+          },
+          "required": [
+            "github",
+            "since",
+            "file"
+          ]
+        },
+        {
+          "properties": {
+            "file": false,
+            "get": {
+              "type": "object"
+            },
+            "github": false,
+            "npm": false,
+            "since": false,
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "version",
+            "get"
+          ]
+        }
+      ],
+      "properties": {
+        "env": {
+          "additionalProperties": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "default": {},
+          "propertyNames": {
+            "pattern": "^(?!MEH_|[Nn][Oo]_[Pp][Rr][Oo][Xx][Yy]$)[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "type": "object"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FileInside"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "propertyNames": {
+            "maxLength": 100,
+            "pattern": "^(?!(.*/)?\\.+(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+          },
+          "type": "object"
+        },
+        "get": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Download"
+          },
+          "default": null,
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^(linux|darwin)-(x64|arm64)$"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "git": {
+          "default": [],
+          "if": {
+            "minItems": 1
+          },
+          "items": {
+            "pattern": "^(\\*\\.)?(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "maxItems": 16,
+          "then": {
+            "contains": {
+              "pattern": "^[^*]"
+            }
+          },
+          "type": "array"
+        },
+        "github": {
+          "default": null,
+          "pattern": "^(?!\\.+/)[A-Za-z0-9._-]{1,100}/(?!\\.+$)[A-Za-z0-9._-]{1,100}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "npm": {
+          "default": null,
+          "maxLength": 200,
+          "pattern": "^(@[a-z0-9][a-z0-9._-]*/)?([a-z0-9]|\\$\\{SYSTEM\\})([a-z0-9._-]|\\$\\{SYSTEM\\})*(@.*)?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "since": {
+          "default": null,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][A-Za-z0-9.+-]*)?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "default": null,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][A-Za-z0-9.+-]*)?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Download": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "maxLength": 100,
+          "pattern": "^(?!(.*/)?\\.+(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "url": {
+          "maxLength": 500,
+          "pattern": "^https://(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?(/[!$->@-\\[\\]-~]*)?$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "FileInside": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^(linux|darwin)-(x64|arm64)$"
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "Named": {
+      "additionalProperties": false,
+      "properties": {
+        "icon": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Names": {
+      "anyOf": [
+        {
+          "pattern": "^ *[A-Za-z0-9_+][A-Za-z0-9 ._+-]*$",
+          "type": "string"
+        },
+        {
+          "items": {
+            "pattern": "^ *[A-Za-z0-9_+][A-Za-z0-9 ._+-]*$",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        }
+      ]
+    },
+    "Needed": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Names"
             },
             {
               "type": "null"
             }
           ]
         },
-        "page": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/Page"
-            },
-            {
-              "type": "null"
-            }
+        "from": {
+          "pattern": "^https://\\S*$",
+          "type": "string"
+        },
+        "name": {
+          "default": null,
+          "pattern": "^ *[A-Za-z0-9_+][A-Za-z0-9 ._+-]*$",
+          "type": [
+            "string",
+            "null"
           ]
         },
-        "settings": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/Settings"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "program": {
+          "$ref": "#/definitions/Names"
         },
-        "server": {
-          "$ref": "#/definitions/Server"
-        },
-        "account": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/Account"
-            },
-            {
-              "type": "null"
-            }
+        "version": {
+          "default": null,
+          "pattern": "^[0-9]+(\\.[0-9]+)*$",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
       "required": [
-        "api"
+        "program",
+        "from"
       ],
+      "type": "object"
+    },
+    "Ours": {
       "additionalProperties": false,
       "allOf": [
         {
           "anyOf": [
             {
-              "required": [
-                "name"
-              ],
               "properties": {
                 "name": {
-                  "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "\\S",
+                  "type": "string"
                 }
-              }
+              },
+              "required": [
+                "name"
+              ]
             },
             {
               "allOf": [
@@ -100,14 +406,14 @@
                           "type": "null"
                         },
                         {
-                          "required": [
-                            "name"
-                          ],
                           "properties": {
                             "name": {
                               "pattern": "\\S"
                             }
-                          }
+                          },
+                          "required": [
+                            "name"
+                          ]
                         }
                       ]
                     }
@@ -121,14 +427,14 @@
                           "type": "null"
                         },
                         {
-                          "required": [
-                            "name"
-                          ],
                           "properties": {
                             "name": {
                               "pattern": "\\S"
                             }
-                          }
+                          },
+                          "required": [
+                            "name"
+                          ]
                         }
                       ]
                     }
@@ -144,14 +450,14 @@
                               "type": "null"
                             },
                             {
-                              "required": [
-                                "name"
-                              ],
                               "properties": {
                                 "name": {
                                   "pattern": "\\S"
                                 }
-                              }
+                              },
+                              "required": [
+                                "name"
+                              ]
                             }
                           ]
                         }
@@ -162,41 +468,41 @@
                 {
                   "anyOf": [
                     {
-                      "required": [
-                        "panel"
-                      ],
                       "properties": {
                         "panel": {
                           "type": "object"
                         }
-                      }
+                      },
+                      "required": [
+                        "panel"
+                      ]
                     },
                     {
-                      "required": [
-                        "page"
-                      ],
                       "properties": {
                         "page": {
                           "type": "object"
                         }
-                      }
+                      },
+                      "required": [
+                        "page"
+                      ]
                     },
                     {
-                      "required": [
-                        "server"
-                      ],
                       "properties": {
                         "server": {
-                          "required": [
-                            "screens"
-                          ],
                           "properties": {
                             "screens": {
                               "type": "object"
                             }
-                          }
+                          },
+                          "required": [
+                            "screens"
+                          ]
                         }
-                      }
+                      },
+                      "required": [
+                        "server"
+                      ]
                     }
                   ]
                 }
@@ -206,85 +512,184 @@
         },
         {
           "if": {
-            "required": [
-              "settings"
-            ],
             "properties": {
               "settings": {
                 "type": "object"
               }
-            }
+            },
+            "required": [
+              "settings"
+            ]
           },
           "then": {
-            "required": [
-              "account"
-            ],
             "properties": {
               "account": {
                 "type": "object"
               }
-            }
+            },
+            "required": [
+              "account"
+            ]
           }
         },
         {
           "if": {
-            "required": [
-              "page"
-            ],
             "properties": {
               "page": {
-                "required": [
-                  "of"
-                ],
                 "properties": {
                   "of": {
                     "const": "account"
                   }
-                }
+                },
+                "required": [
+                  "of"
+                ]
               }
-            }
+            },
+            "required": [
+              "page"
+            ]
           },
           "then": {
-            "required": [
-              "account"
-            ],
             "properties": {
               "account": {
                 "type": "object"
               }
-            }
+            },
+            "required": [
+              "account"
+            ]
           }
         }
-      ]
+      ],
+      "properties": {
+        "account": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Account"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "api": {
+          "format": "uint32",
+          "maximum": 17,
+          "minimum": 16,
+          "type": "integer"
+        },
+        "icon": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Page"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "panel": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Panel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scopes": {
+          "$ref": "#/definitions/Scopes"
+        },
+        "server": {
+          "$ref": "#/definitions/Server"
+        },
+        "settings": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Settings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "api"
+      ],
+      "type": "object"
     },
-    "Scopes": {
-      "type": "object",
+    "Page": {
       "additionalProperties": false,
       "properties": {
-        "read": {
-          "$ref": "#/definitions/Reads"
+        "icon": {
+          "default": "",
+          "type": "string"
         },
-        "changes": {
-          "type": "boolean",
-          "default": false
+        "name": {
+          "default": "",
+          "type": "string"
         },
-        "threads": {
-          "type": "boolean",
-          "default": false
-        },
-        "say": {
-          "type": "boolean",
-          "default": false
-        },
-        "html": {
-          "type": "boolean",
-          "default": false
-        },
-        "thread_activity": {
-          "type": "boolean",
-          "default": false
+        "of": {
+          "$ref": "#/definitions/PageOf"
         }
-      }
+      },
+      "type": "object"
+    },
+    "PageOf": {
+      "enum": [
+        "project",
+        "account"
+      ],
+      "type": "string"
+    },
+    "Panel": {
+      "additionalProperties": false,
+      "properties": {
+        "icon": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "opens": {
+          "default": null,
+          "enum": [
+            "file",
+            "change",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Platform": {
+      "enum": [
+        "mac"
+      ],
+      "type": "string"
     },
     "Reads": {
       "anyOf": [
@@ -292,79 +697,51 @@
           "type": "boolean"
         },
         {
-          "type": "array",
           "items": {
-            "type": "string",
             "minLength": 1,
-            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
-          }
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+            "type": "string"
+          },
+          "type": "array"
         }
       ]
     },
-    "Panel": {
-      "type": "object",
+    "Scopes": {
       "additionalProperties": false,
       "properties": {
-        "name": {
-          "type": "string",
-          "default": ""
+        "changes": {
+          "default": false,
+          "type": "boolean"
         },
-        "icon": {
-          "type": "string",
-          "default": ""
+        "html": {
+          "default": false,
+          "type": "boolean"
         },
-        "opens": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "enum": [
-            "file",
-            "change",
-            null
-          ]
+        "read": {
+          "$ref": "#/definitions/Reads"
+        },
+        "say": {
+          "default": false,
+          "type": "boolean"
+        },
+        "thread_activity": {
+          "default": false,
+          "type": "boolean"
+        },
+        "threads": {
+          "default": false,
+          "type": "boolean"
         }
-      }
-    },
-    "Page": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "type": "string",
-          "default": ""
-        },
-        "icon": {
-          "type": "string",
-          "default": ""
-        },
-        "of": {
-          "$ref": "#/definitions/PageOf"
-        }
-      }
-    },
-    "PageOf": {
-      "type": "string",
-      "enum": [
-        "project",
-        "account"
-      ]
-    },
-    "Settings": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "writes": {
-          "type": "boolean",
-          "default": false
-        }
-      }
+      },
+      "type": "object"
     },
     "Server": {
-      "type": "object",
       "additionalProperties": false,
       "properties": {
+        "check": {
+          "default": false,
+          "type": "boolean"
+        },
         "platform": {
           "anyOf": [
             {
@@ -377,15 +754,11 @@
           "default": null
         },
         "requires": {
-          "type": "array",
           "items": {
             "$ref": "#/definitions/Needed"
           },
-          "maxItems": 8
-        },
-        "check": {
-          "type": "boolean",
-          "default": false
+          "maxItems": 8,
+          "type": "array"
         },
         "screens": {
           "anyOf": [
@@ -397,441 +770,68 @@
             }
           ]
         }
-      }
+      },
+      "type": "object"
     },
-    "Platform": {
-      "type": "string",
-      "enum": [
-        "mac"
-      ]
-    },
-    "Needed": {
-      "type": "object",
+    "Settings": {
       "additionalProperties": false,
       "properties": {
-        "program": {
-          "$ref": "#/definitions/Names"
-        },
-        "app": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/Names"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "name": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "pattern": "^ *[A-Za-z0-9_+][A-Za-z0-9 ._+-]*$"
-        },
-        "version": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "pattern": "^[0-9]+(\\.[0-9]+)*$"
-        },
-        "from": {
-          "type": "string",
-          "pattern": "^https://\\S*$"
+        "writes": {
+          "default": false,
+          "type": "boolean"
         }
       },
-      "required": [
-        "program",
-        "from"
-      ]
-    },
-    "Names": {
-      "anyOf": [
-        {
-          "type": "string",
-          "pattern": "^ *[A-Za-z0-9_+][A-Za-z0-9 ._+-]*$"
-        },
-        {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^ *[A-Za-z0-9_+][A-Za-z0-9 ._+-]*$"
-          },
-          "minItems": 1,
-          "maxItems": 16
-        }
-      ]
-    },
-    "Named": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "type": "string",
-          "default": ""
-        },
-        "icon": {
-          "type": "string",
-          "default": ""
-        }
-      }
-    },
-    "Account": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "authorize": {
-          "type": "string",
-          "pattern": "^https://(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?(/[!$->@-\\[\\]-~]*)?$",
-          "maxLength": 500
-        },
-        "token": {
-          "type": "string",
-          "pattern": "^https://(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?(/[!$->@-\\[\\]-~]*)?$",
-          "maxLength": 500
-        },
-        "client": {
-          "type": "string",
-          "pattern": "^[!#-\\[\\]-~]+$",
-          "maxLength": 500
-        },
-        "scopes": {
-          "type": "array",
-          "uniqueItems": false,
-          "items": {
-            "type": "string",
-            "pattern": "^[!#-\\[\\]-~]+$",
-            "maxLength": 500
-          },
-          "default": [],
-          "maxItems": 100
-        },
-        "who": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/Who"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "hosts": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string",
-            "pattern": "^(Basic )?(?![Bb][Aa][Ss][Ii][Cc]$)[A-Za-z0-9-]{1,40}$"
-          },
-          "propertyNames": {
-            "pattern": "^(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "maxLength": 253
-          },
-          "minProperties": 1,
-          "maxProperties": 16
-        },
-        "commands": {
-          "type": "object",
-          "propertyNames": {
-            "pattern": "^[a-z0-9-]{1,40}$"
-          },
-          "additionalProperties": {
-            "$ref": "#/definitions/Command"
-          }
-        }
-      },
-      "required": [
-        "authorize",
-        "token",
-        "client",
-        "hosts"
-      ]
+      "type": "object"
     },
     "Who": {
-      "type": "object",
       "additionalProperties": false,
       "properties": {
-        "url": {
-          "type": "string",
-          "pattern": "^https://(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?(/[!$->@-\\[\\]-~]*)?$",
-          "maxLength": 500
-        },
         "pointer": {
-          "type": "string",
+          "maxLength": 500,
           "pattern": "^/[!#-\\[\\]-~]*$",
-          "maxLength": 500
+          "type": "string"
+        },
+        "url": {
+          "maxLength": 500,
+          "pattern": "^https://(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?(/[!$->@-\\[\\]-~]*)?$",
+          "type": "string"
         }
       },
       "required": [
         "url",
         "pointer"
-      ]
-    },
-    "Command": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "npm": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "pattern": "^(@[a-z0-9][a-z0-9._-]*/)?([a-z0-9]|\\$\\{SYSTEM\\})([a-z0-9._-]|\\$\\{SYSTEM\\})*(@.*)?$",
-          "maxLength": 200
-        },
-        "github": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "pattern": "^(?!\\.+/)[A-Za-z0-9._-]{1,100}/(?!\\.+$)[A-Za-z0-9._-]{1,100}$"
-        },
-        "since": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][A-Za-z0-9.+-]*)?$"
-        },
-        "file": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/FileInside"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "version": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][A-Za-z0-9.+-]*)?$"
-        },
-        "get": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": {
-            "$ref": "#/definitions/Download"
-          },
-          "default": null,
-          "propertyNames": {
-            "pattern": "^(linux|darwin)-(x64|arm64)$"
-          },
-          "minProperties": 1
-        },
-        "git": {
-          "type": "array",
-          "items": {
-            "pattern": "^(\\*\\.)?(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
-          },
-          "default": [],
-          "maxItems": 16,
-          "if": {
-            "minItems": 1
-          },
-          "then": {
-            "contains": {
-              "pattern": "^[^*]"
-            }
-          }
-        },
-        "files": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "default": {},
-          "propertyNames": {
-            "pattern": "^(?!(.*/)?\\.+(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
-            "maxLength": 100
-          }
-        },
-        "env": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string",
-            "maxLength": 500
-          },
-          "default": {},
-          "propertyNames": {
-            "pattern": "^(?!MEH_|[Nn][Oo]_[Pp][Rr][Oo][Xx][Yy]$)[A-Za-z_][A-Za-z0-9_]*$"
-          }
-        }
-      },
-      "oneOf": [
-        {
-          "required": [
-            "npm",
-            "since"
-          ],
-          "properties": {
-            "npm": {
-              "type": "string"
-            },
-            "since": {
-              "type": "string"
-            },
-            "github": false,
-            "version": false,
-            "get": false
-          },
-          "if": {
-            "required": [
-              "npm"
-            ],
-            "properties": {
-              "npm": {
-                "pattern": "\\$\\{SYSTEM\\}"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "file"
-            ],
-            "properties": {
-              "file": {
-                "type": [
-                  "string",
-                  "object"
-                ]
-              }
-            }
-          },
-          "else": {
-            "properties": {
-              "file": {
-                "type": "null"
-              }
-            }
-          }
-        },
-        {
-          "required": [
-            "github",
-            "since",
-            "file"
-          ],
-          "properties": {
-            "github": {
-              "type": "string"
-            },
-            "since": {
-              "type": "string"
-            },
-            "npm": false,
-            "version": false,
-            "get": false,
-            "file": {
-              "type": "object"
-            }
-          }
-        },
-        {
-          "required": [
-            "version",
-            "get"
-          ],
-          "properties": {
-            "version": {
-              "type": "string"
-            },
-            "get": {
-              "type": "object"
-            },
-            "npm": false,
-            "github": false,
-            "since": false,
-            "file": false
-          }
-        }
-      ]
-    },
-    "FileInside": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "propertyNames": {
-            "pattern": "^(linux|darwin)-(x64|arm64)$"
-          },
-          "minProperties": 1
-        }
-      ]
-    },
-    "Download": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "url": {
-          "type": "string",
-          "pattern": "^https://(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?(/[!$->@-\\[\\]-~]*)?$",
-          "maxLength": 500
-        },
-        "sha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "file": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "pattern": "^(?!(.*/)?\\.+(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
-          "maxLength": 100
-        }
-      },
-      "required": [
-        "url",
-        "sha256"
-      ]
+      ],
+      "type": "object"
     }
   },
-  "type": "object",
-  "required": [
-    "name",
-    "description",
-    "extensions"
-  ],
   "properties": {
     "$schema": {
       "type": "string"
-    },
-    "name": {
-      "type": "string",
-      "pattern": "^[a-z0-9-]{1,40}$"
     },
     "description": {
       "type": "string"
     },
     "extensions": {
-      "type": "object",
-      "required": [
-        "tools.meh"
-      ],
       "properties": {
         "tools.meh": {
           "$ref": "#/definitions/Ours"
         }
-      }
+      },
+      "required": [
+        "tools.meh"
+      ],
+      "type": "object"
+    },
+    "name": {
+      "pattern": "^[a-z0-9-]{1,40}$",
+      "type": "string"
     }
-  }
+  },
+  "required": [
+    "name",
+    "description",
+    "extensions"
+  ],
+  "title": "What plugin.json of an extension has for meh",
+  "type": "object"
 }
