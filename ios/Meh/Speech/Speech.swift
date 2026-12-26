@@ -254,6 +254,7 @@ final class Speech {
     func front() {
         isInFront = true
         does(["does": "front"])
+        if neural != nil, !isNeuralLoaded { does(["does": "neural", "state": "loading"]) }
         warmUp()
         keepNeural(wanted: loadsNeural)
     }
