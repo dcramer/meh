@@ -61,12 +61,31 @@ fn words_can_be_read_on_every_ground() {
         for (words, ground) in [
             (its.added_text, its.added_row),
             (its.removed_text, its.removed_row),
+            (its.text, its.added_row),
+            (its.text, its.removed_row),
+            (its.text, its.added_word),
+            (its.text, its.removed_word),
             (its.ink, its.text),
             (its.code, its.raise),
         ] {
             let found = words.contrast(ground);
             assert!(found >= 4.5, "{name}: {words} on {ground} is {found}");
         }
+        let rows_apart = its.added_row.apart(its.removed_row);
+        assert!(
+            rows_apart >= 0.025,
+            "{name}: diff rows look alike ({rows_apart:.4})"
+        );
+        let added_word_apart = its.added_word.apart(its.added_row);
+        assert!(
+            added_word_apart >= 0.02,
+            "{name}: added word highlight blends into row ({added_word_apart:.4})"
+        );
+        let removed_word_apart = its.removed_word.apart(its.removed_row);
+        assert!(
+            removed_word_apart >= 0.02,
+            "{name}: removed word highlight blends into row ({removed_word_apart:.4})"
+        );
         let apart = its.thread.contrast(its.quiet);
         assert!(
             apart >= 1.15,

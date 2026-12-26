@@ -65,17 +65,18 @@ struct DiffLines: View {
             switch line.kind {
             case .within:
                 Text(line.text.isEmpty ? " " : line.text)
-                    .font(.mono(CodeLine.size))
+                    .font(.mono(11.5))
                     .foregroundStyle(look.faint)
                     .lineLimit(1)
-                    .padding(.leading, 12)
-                    .padding(.top, 4)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(look.raise)
             case .added:
-                CodeLine(number: line.number, sign: "+", text: line.text, colour: look.addedText)
+                CodeLine(number: line.number, sign: "+", text: line.text, colour: look.text, accent: look.added)
                     .background(look.addedRow)
             case .removed:
-                CodeLine(number: line.number, sign: "−", text: line.text, colour: look.removedText)
+                CodeLine(number: line.number, sign: "−", text: line.text, colour: look.text, accent: look.removed)
                     .background(look.removedRow)
             case .context:
                 CodeLine(number: line.number, sign: "", text: line.text, colour: look.code)
@@ -93,6 +94,7 @@ struct CodeLine: View {
     let sign: String?
     let text: String
     let colour: Color
+    var accent: Color? = nil
     @Environment(\.look) private var look
     @Environment(\.textScale) private var scale
 
@@ -102,13 +104,16 @@ struct CodeLine: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(number.map(String.init) ?? "")
                 .font(.mono(11))
-                .foregroundStyle(look.faint)
+                .foregroundStyle(accent ?? look.faint)
                 .lineLimit(1)
                 .padding(.trailing, 8)
                 .frame(width: max(Self.numbers, digits), alignment: .trailing)
                 .accessibilityHidden(true)
             if let sign {
-                Text(sign).font(.mono(Self.size)).foregroundStyle(colour).frame(width: scale.holds(14), alignment: .leading)
+                Text(sign)
+                    .font(.mono(Self.size))
+                    .foregroundStyle(accent ?? colour)
+                    .frame(width: scale.holds(14), alignment: .leading)
             }
             Text(text.isEmpty ? " " : text)
                 .font(.mono(Self.size))
@@ -118,8 +123,12 @@ struct CodeLine: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
+        .padding(.leading, sign != nil ? 3 : 0)
         .padding(.trailing, 10)
         .padding(.vertical, 2)
+        .overlay(alignment: .leading) {
+            if let accent { accent.frame(width: 3) }
+        }
     }
 }
 

@@ -322,11 +322,13 @@ th { font-weight: 600; color: var(--quiet); }
 .codebox { position: relative; min-width: 0; }
 .code { background: var(--ground); border-radius: var(--corner-card); padding: 10px var(--bleed); font: var(--control)/22px var(--mono); color: var(--code); overflow: auto; white-space: pre; tab-size: 4; overflow-wrap: normal; }
 .code code { font-size: inherit; line-height: inherit; color: inherit; }
-.diff { padding: 10px 0; font-size: 12px; line-height: 21px; display: grid; grid-template-columns: minmax(min-content, 1fr); }
+.diff { padding: 8px 0; font-size: 12px; line-height: 21px; display: grid; grid-template-columns: minmax(min-content, 1fr); }
 .diff span { padding: 0 var(--bleed); }
-.diff .at { color: var(--faint); }
-.diff .add { background: var(--added-row); color: var(--added-text); }
-.diff .del { background: var(--removed-row); color: var(--removed-text); }
+.diff .at { color: var(--faint); background: var(--raise); }
+.diff .add { background: var(--added-row); color: var(--text); box-shadow: inset 3px 0 0 var(--added); }
+.diff .del { background: var(--removed-row); color: var(--text); box-shadow: inset 3px 0 0 var(--removed); }
+.diff .add mark.word { background: var(--added-word); color: inherit; border-radius: 3px; }
+.diff .del mark.word { background: var(--removed-word); color: inherit; border-radius: 3px; }
 .codebox > .copy { position: absolute; top: 8px; right: 8px; width: 25px; height: 25px; background: var(--chip); box-shadow: 4px 0 0 4px var(--ground), 0 0 4px 4px var(--ground); opacity: 0; }
 .codebox:hover > .copy, .codebox > .copy:focus-visible { opacity: 1; }
 .stamp > .copy { width: 22px; height: 22px; margin-right: -4px; }

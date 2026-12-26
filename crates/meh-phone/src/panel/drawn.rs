@@ -9,6 +9,7 @@ use meh_client::{
     views::{
         CHANGE, FILE, Leads, Pick, Then, To, leads_to,
         numbers::{last_said, placed},
+        unfolding_rows,
     },
 };
 use meh_link::api::{Index, views::Place};
@@ -88,14 +89,7 @@ impl<'a> Around<'a> {
 }
 
 fn unfolds(view: &View) -> Option<&[Row]> {
-    let View::Rows { rows, .. } = view else {
-        return None;
-    };
-    let is_a_change = |row: &Row| {
-        let is_plain = row.trend.is_empty() && row.buttons.is_empty() && row.says.is_empty();
-        row.counts.is_some() && row.open.is_some() && row.thread.is_none() && is_plain
-    };
-    (!rows.is_empty() && rows.iter().all(is_a_change)).then_some(rows)
+    unfolding_rows(view)
 }
 
 fn parts(view: &View) -> &[View] {

@@ -229,5 +229,20 @@ export function copyButton(copy: () => void, label = "Copy"): HTMLButtonElement 
 }
 
 export function diff(text: string): HTMLPreElement {
-  return el("pre", { class: "code diff" }, ...linesOf(text).map((line) => el("span", { class: line.is }, line.text || " ")));
+  return el(
+    "pre",
+    { class: "code diff" },
+    ...linesOf(text).map((line) => {
+      if (!line.changed?.length) return el("span", { class: line.is }, line.text || " ");
+      const parts: (string | HTMLElement)[] = [];
+      let cursor = 0;
+      for (const [start, end] of line.changed) {
+        if (start > cursor) parts.push(line.text.slice(cursor, start));
+        parts.push(el("mark", { class: "word" }, line.text.slice(start, end)));
+        cursor = end;
+      }
+      if (cursor < line.text.length) parts.push(line.text.slice(cursor));
+      return el("span", { class: line.is }, ...parts);
+    }),
+  );
 }

@@ -23,6 +23,7 @@ mod terminal;
 mod things;
 mod trial;
 mod typed;
+mod unfolding;
 mod view;
 
 pub(crate) use self::{files::image_format, numbers::meter};
@@ -136,6 +137,11 @@ pub struct Side {
     is_brief: bool,
     scroll: ScrollHandle,
     strip: strip::Strip,
+    unfolded: Vec<Value>,
+    unfolded_initialized: bool,
+    unfolded_views: LiveQueries<LookAtPanel>,
+    diff_nowrap: bool,
+    diff_expanded: BTreeSet<String>,
 }
 
 impl Side {
@@ -239,6 +245,7 @@ impl Side {
         self.quiet = false;
         self.is_brief = false;
         self.scroll = ScrollHandle::new();
+        self.reset_unfolded();
     }
 }
 
@@ -296,6 +303,7 @@ impl Shell {
         if let Some(look) = &self.side.look {
             look.asks_again();
         }
+        self.side.unfolded_views.asks_again();
         self.side.following = None;
         self.follow_screens(window, cx);
         if self.is_terminal_shown() {
@@ -319,6 +327,7 @@ impl Shell {
         self.follow_screens(window, cx);
         self.follow_panels(window, cx);
         self.follow_look(window, cx);
+        self.follow_unfolded(cx);
         self.see_panel(window, cx);
     }
 

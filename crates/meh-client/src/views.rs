@@ -10,7 +10,10 @@ use meh_link::api::{
     Index,
     views::{Inside, Place},
 };
-use meh_proto::{id::ThreadId, ui::MEHS_PANELS};
+use meh_proto::{
+    id::ThreadId,
+    ui::{MEHS_PANELS, Row, View},
+};
 
 pub use clicks::{ClickIn, Clicks, SharedDid};
 pub use leads::{Leads, To, leads_to};
@@ -41,6 +44,17 @@ pub fn what_opens<'a>(index: &'a Index, what: &str) -> Option<&'a str> {
 pub fn is_being_tried(index: &Index, thread: ThreadId, panel: &str) -> bool {
     let its = index.threads.get(&thread);
     its.is_some_and(|its| its.summary.trying.is_some()) && meh_proto::extension::is_own(panel)
+}
+
+pub fn unfolding_rows(view: &View) -> Option<&[Row]> {
+    let View::Rows { rows, .. } = view else {
+        return None;
+    };
+    let is_a_change = |row: &Row| {
+        let is_plain = row.trend.is_empty() && row.buttons.is_empty() && row.says.is_empty();
+        row.counts.is_some() && row.open.is_some() && row.thread.is_none() && is_plain
+    };
+    (!rows.is_empty() && rows.iter().all(is_a_change)).then_some(rows)
 }
 
 pub(crate) fn is_still_there(index: &Index, tried: Option<&str>, panel: &str) -> bool {

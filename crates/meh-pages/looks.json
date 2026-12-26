@@ -2,9 +2,10 @@
   "looks": {
     "dark": {
       "colours": {
-        "added": "#7fb2ee",
-        "added_row": "#242a32",
-        "added_text": "#b3ceee",
+        "added": "#7fc08a",
+        "added_row": "#2a342f",
+        "added_text": "#b3d5b5",
+        "added_word": "#3a4d40",
         "bar": "#5c5d61",
         "branch": "#525357",
         "code": "#d0cfcc",
@@ -28,9 +29,10 @@
         "raise": "#28292c",
         "raise_2": "#36373a",
         "raise_3": "#3f4043",
-        "removed": "#f09855",
-        "removed_row": "#2f2825",
-        "removed_text": "#f3c09c",
+        "removed": "#ef7b62",
+        "removed_row": "#3b2b2a",
+        "removed_text": "#f4b1a0",
+        "removed_word": "#5b3a35",
         "ring": "#8e8e8e",
         "text": "#f1efeb",
         "thread": "#dddcd8",
@@ -41,9 +43,10 @@
     },
     "light": {
       "colours": {
-        "added": "#1c5fa8",
-        "added_row": "#e5edf6",
-        "added_text": "#214066",
+        "added": "#1f7a3f",
+        "added_row": "#deebe1",
+        "added_text": "#244e31",
+        "added_word": "#bed6c3",
         "bar": "#aeaca8",
         "branch": "#a7a5a1",
         "code": "#353537",
@@ -67,9 +70,10 @@
         "raise": "#f0eeea",
         "raise_2": "#d8d6d2",
         "raise_3": "#cdcbc7",
-        "removed": "#b04f06",
-        "removed_row": "#f8ebe5",
-        "removed_text": "#693920",
+        "removed": "#c13e27",
+        "removed_row": "#f9e3de",
+        "removed_text": "#733328",
+        "removed_word": "#f2c7be",
         "ring": "#6f7072",
         "text": "#1b1c1e",
         "thread": "#2a2b2d",
@@ -81,7 +85,7 @@
   },
   "styles": {
     "dark": {
-      "--meh-added": "#7fb2ee",
+      "--meh-added": "#7fc08a",
       "--meh-background": "#191a1d",
       "--meh-blue": "#7fb2ee",
       "--meh-cyan": "#7cc4dc",
@@ -98,12 +102,12 @@
       "--meh-raised": "#28292c",
       "--meh-raised-more": "#36373a",
       "--meh-red": "#ef7b62",
-      "--meh-removed": "#f09855",
+      "--meh-removed": "#ef7b62",
       "--meh-text": "#f1efeb",
       "--meh-yellow": "#f0b341"
     },
     "light": {
-      "--meh-added": "#1c5fa8",
+      "--meh-added": "#1f7a3f",
       "--meh-background": "#ffffff",
       "--meh-blue": "#1c5fa8",
       "--meh-cyan": "#1b7a99",
@@ -120,7 +124,7 @@
       "--meh-raised": "#f0eeea",
       "--meh-raised-more": "#d8d6d2",
       "--meh-red": "#c4412a",
-      "--meh-removed": "#b04f06",
+      "--meh-removed": "#c13e27",
       "--meh-text": "#1b1c1e",
       "--meh-yellow": "#a96700"
     }

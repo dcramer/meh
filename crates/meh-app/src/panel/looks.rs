@@ -69,6 +69,7 @@ impl Side {
                 self.scroll.set_offset(before);
             }
             self.line = super::Line::default();
+            self.reset_unfolded();
         }
         if let Saw::View(view) = &looked.is {
             self.line.show_in(view);
@@ -268,6 +269,7 @@ impl Shell {
         }
         self.search_came(window, cx);
         self.follow_files(window, cx);
+        self.follow_unfolded(cx);
         self.tell_whats_open(window, cx);
     }
 

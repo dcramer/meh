@@ -58,8 +58,10 @@ colours!(
     open,
     merged,
     added_row,
+    added_word,
     added_text,
     removed_row,
+    removed_word,
     removed_text,
     focus,
 );
@@ -107,6 +109,7 @@ struct Steps {
     hover_on_rail: f64,
     pick_on_rail: f64,
     row: f64,
+    word: f64,
     focus: f64,
     bright: f64,
 }
@@ -130,7 +133,8 @@ const DARK: Steps = Steps {
     yours: 0.812,
     hover_on_rail: 0.081,
     pick_on_rail: 0.2,
-    row: 0.12,
+    row: 0.18,
+    word: 0.34,
     focus: 0.516,
     bright: 0.3,
 };
@@ -153,7 +157,8 @@ const LIGHT: Steps = Steps {
     yours: 0.78,
     hover_on_rail: 0.042,
     pick_on_rail: 0.108,
-    row: 0.112,
+    row: 0.15,
+    word: 0.30,
     focus: 0.256,
     bright: 0.2,
 };
@@ -226,15 +231,28 @@ impl Look {
         let says = |colour: Colour| mark(colour).readable(WORDS, &[ink]);
         let counts = |colour: Colour| says(colour).readable(WORDS, &[raise]);
         let row = |colour: Colour| ink.towards(colour, steps.row);
+        let word = |colour: Colour| {
+            let mut mix = steps.word;
+            let mut highlight = ink.towards(colour, mix);
+            while text.contrast(highlight) < WORDS && mix > steps.row {
+                mix = (mix - 0.02).max(steps.row);
+                highlight = ink.towards(colour, mix);
+            }
+            highlight
+        };
         let row_text = |colour: Colour| {
             let words = colour.towards(text, ROW_TEXT);
             words.readable(WORDS, &[row(colour)])
         };
-        let (news, failed, added) = (says(palette.cyan), says(palette.red), counts(palette.blue));
-        let removed = counts(palette.red.towards(palette.yellow, 0.5));
-        let (open, merged) = (says(palette.green), says(palette.magenta));
+        let (news, failed) = (says(palette.cyan), says(palette.red));
+        let (added, removed) = (counts(palette.green), counts(palette.red));
+        let (open, merged, blue) = (
+            says(palette.green),
+            says(palette.magenta),
+            says(palette.blue),
+        );
         let bright = |colour: Colour| colour.towards(text, steps.bright);
-        let six = [failed, open, says(palette.yellow), added, merged, news];
+        let six = [failed, open, says(palette.yellow), blue, merged, news];
         let [red, green, yellow, blue, magenta, cyan] = six;
         let (white, grey) = (step(CODE), step(steps.ring).readable(MARK, &chosen));
         let (black, bright_white) = match is_dark {
@@ -276,8 +294,10 @@ impl Look {
                 open,
                 merged,
                 added_row: row(added),
+                added_word: word(added),
                 added_text: row_text(added),
                 removed_row: row(removed),
+                removed_word: word(removed),
                 removed_text: row_text(removed),
                 focus: news.towards(text, steps.focus),
             },

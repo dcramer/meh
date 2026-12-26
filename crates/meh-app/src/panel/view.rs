@@ -12,7 +12,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    views::{Leads, Pick, To, leads_to},
+    views::{FILE, Leads, Pick, To, leads_to, unfolding_rows},
     words,
 };
 use meh_link::find;
@@ -75,6 +75,12 @@ impl Shell {
                 }))
                 .into_any_element(),
             View::Rows { rows, find } => {
+                let is_in_side_panel =
+                    !matches!(self.at, At::Extension(..)) && !self.at.draws_in_an_account();
+                if is_in_side_panel && self.side.looking.is_null() && unfolding_rows(view).is_some()
+                {
+                    return self.render_unfolding_files(rows, find.as_deref(), &key, window, cx);
+                }
                 let field = find
                     .as_ref()
                     .map(|find| self.find_field(&key, find, window, cx));
@@ -112,7 +118,42 @@ impl Shell {
                     .when(none, |rows| rows.child(ui::quiet("Nothing matches.", cx)))
                     .into_any_element()
             }
-            View::Diff { path, text } => code::diff(path, text, &key, &look),
+            View::Diff { path, text } => {
+                let is_in_side_panel =
+                    !matches!(self.at, At::Extension(..)) && !self.at.draws_in_an_account();
+                let wrap = !self.side.diff_nowrap;
+                let expanded = self.side.diff_expanded.contains(&key);
+                let expand_key = key.clone();
+                let open_path = path.clone();
+                let on_open_file = (is_in_side_panel && self.that_opens(FILE, cx).is_some()).then(
+                    || -> code::ClickHandler {
+                        Box::new(cx.listener(move |shell, _, window, cx| {
+                            if let Some(thread) = shell.side.thread {
+                                shell.open_file(thread, open_path.clone(), window, cx);
+                            }
+                        }))
+                    },
+                );
+                code::diff(
+                    code::StandaloneDiff {
+                        path,
+                        text,
+                        key: &key,
+                        wrap,
+                        expanded,
+                        on_toggle_wrap: Box::new(cx.listener(|shell, _, _, cx| {
+                            shell.side.diff_nowrap = !shell.side.diff_nowrap;
+                            cx.notify();
+                        })),
+                        on_open_file,
+                        on_show_all: Box::new(cx.listener(move |shell, _, _, cx| {
+                            shell.side.diff_expanded.insert(expand_key.clone());
+                            cx.notify();
+                        })),
+                    },
+                    &look,
+                )
+            }
             View::Code {
                 path, text, line, ..
             } => {

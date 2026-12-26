@@ -15,3 +15,15 @@ test("the names of the files aren't marked as removed and added", () => {
   assert.deepEqual(kinds(names), ["at", "at", "at", "at", "at", "del", "add"]);
   assert.deepEqual(kinds("--- /dev/null\n+++ b/x\n+a\n--- a/y\n+++ /dev/null\n-b"), ["at", "at", "add", "at", "at", "del"]);
 });
+
+test("paired removed and added lines mark intraline changes", () => {
+  const lines = linesOf("@@ -1 +1 @@\n-const value = oldName;\n+const value = newName;");
+  assert.deepEqual(
+    lines[1]!.changed?.map(([s, e]) => lines[1]!.text.slice(s, e)),
+    ["oldName"],
+  );
+  assert.deepEqual(
+    lines[2]!.changed?.map(([s, e]) => lines[2]!.text.slice(s, e)),
+    ["newName"],
+  );
+});

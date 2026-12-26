@@ -24,8 +24,8 @@ colors:
     needs-you: "#f0b341"
     news: "#7cc4dc"
     failed: "#ef7b62"
-    added: "#7fb2ee"
-    removed: "#f09855"
+    added: "#7fc08a"
+    removed: "#ef7b62"
     focus: "#bbdbe4"
   light:
     ink: "#ffffff"
@@ -39,8 +39,8 @@ colors:
     needs-you: "#b87503"
     news: "#1b7a99"
     failed: "#c4412a"
-    added: "#1c5fa8"
-    removed: "#b04f06"
+    added: "#1f7a3f"
+    removed: "#c13e27"
     focus: "#236077"
 typography:
   name:
