@@ -234,7 +234,7 @@ const KEPT: &str = "connectors";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mcp::Cause, mcp_servers::ServerLifetime, no_agents::worker, now_ms};
+    use crate::{mcp::Cause, mcp_servers::ServerLifetime, now_ms, test_worker::worker};
     use meh_link::shared::McpServer;
     use serde_json::{Value, json};
 

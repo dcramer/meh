@@ -275,7 +275,7 @@ fn asked(order: &Order) -> Span {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::no_agents;
+    use crate::test_worker;
     use meh_link::api::order::Lend;
 
     #[tokio::test]
@@ -289,7 +289,7 @@ mod tests {
         ];
         for orders in both {
             let folder = meh_testing::Folder::new();
-            let outpost = no_agents::outpost(&folder);
+            let outpost = test_worker::outpost(&folder);
             let (session, _reports) = outpost.open(None).await;
             for (id, what) in (1..).zip(orders) {
                 assert!(!outpost.worker().has_heard_of_accounts());

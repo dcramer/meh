@@ -1,12 +1,12 @@
 use super::*;
-use crate::{no_agents, outpost::tests::with_a_thread};
+use crate::{outpost::tests::with_a_thread, test_worker};
 use meh_link::api::{Order, ThreadCommand, order};
 use serde_json::Value;
 
 #[tokio::test]
 async fn a_devices_answer_comes_after_what_it_changed() {
     let folder = meh_testing::Folder::new();
-    let outpost = no_agents::outpost(&folder);
+    let outpost = test_worker::outpost(&folder);
     let thread = with_a_thread(&outpost, &folder).await;
     let (session, mut reports) = outpost.open(None).await;
     for id in 1..=50 {
@@ -44,7 +44,7 @@ async fn a_devices_answer_comes_after_what_it_changed() {
 #[tokio::test(start_paused = true)]
 async fn a_device_that_falls_behind_pauses_before_it_says_all_it_has_again() {
     let folder = meh_testing::Folder::new();
-    let outpost = no_agents::outpost(&folder);
+    let outpost = test_worker::outpost(&folder);
     let (_session, mut reports) = outpost.open(None).await;
     let mut hellos = vec![];
     while hellos.len() < 3 {
@@ -67,7 +67,7 @@ async fn a_device_that_falls_behind_pauses_before_it_says_all_it_has_again() {
 #[tokio::test(start_paused = true)]
 async fn what_a_thread_was_in_a_pause_never_comes_after_what_it_is() {
     let folder = meh_testing::Folder::new();
-    let outpost = no_agents::outpost(&folder);
+    let outpost = test_worker::outpost(&folder);
     let thread = with_a_thread(&outpost, &folder).await;
     let (project, was) = outpost.0.worker.all().unwrap()[&thread].clone();
     let (session, mut reports) = outpost.open(None).await;
@@ -98,7 +98,7 @@ async fn what_a_thread_was_in_a_pause_never_comes_after_what_it_is() {
 #[tokio::test(start_paused = true)]
 async fn a_terminal_that_never_stops_holds_up_no_answers() {
     let folder = meh_testing::Folder::new();
-    let outpost = no_agents::outpost(&folder);
+    let outpost = test_worker::outpost(&folder);
     let (session, mut reports) = outpost.open(None).await;
     let says = |many: usize| {
         for at in 0..many {

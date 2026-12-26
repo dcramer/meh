@@ -53,8 +53,6 @@ pub mod ports;
 pub use meh_link::problem;
 #[cfg(test)]
 mod consistent_status_tests;
-#[cfg(test)]
-mod no_agents;
 mod private;
 mod program_lookup;
 mod proxied;
@@ -73,6 +71,8 @@ mod subthread_notifications;
 mod system_load;
 mod temp_dir;
 mod terminal;
+#[cfg(test)]
+mod test_worker;
 mod thread_validation;
 pub mod tools;
 mod traced;

@@ -1313,7 +1313,7 @@ fn didnt_work(outpost: &Outpost, serving: &ServerConfig, why: Refusal) -> Refusa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mcp::PAGE, no_agents};
+    use crate::{mcp::PAGE, test_worker};
     use meh_proto::id::ConnectorId;
 
     #[test]
@@ -1330,7 +1330,7 @@ mod tests {
     #[tokio::test]
     async fn a_connector_thats_removed_as_it_starts_doesnt_start() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let serving = ServerConfig {
             name: "notes".into(),
             source: ServerSource::Connector(ConnectorId::made_at(1)),

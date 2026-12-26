@@ -183,7 +183,7 @@ mod tests {
     use crate::{
         mcp::Cause,
         mcp_servers::{ServerConfig, ServerLifetime, ServerSource},
-        no_agents, process,
+        process, test_worker,
     };
     use meh_link::shared::McpServer;
     use meh_proto::id::ConnectorId;
@@ -205,7 +205,7 @@ mod tests {
 
         fn with_a_server_that(speaks: &str, wraps: impl FnOnce(&mut Vec<String>)) -> Self {
             let folder = meh_testing::Folder::new();
-            let outpost = no_agents::outpost(&folder);
+            let outpost = test_worker::outpost(&folder);
             let heard = folder.join("heard").display().to_string();
             let mut args = ["-c", PRETEND, "sh", speaks, &heard]
                 .map(str::to_owned)

@@ -65,8 +65,8 @@ mod tests {
     use super::*;
     use crate::{
         adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
-        no_agents,
         runner::SignInSpec,
+        test_worker,
     };
     use meh_proto::{profile::Harness, quota::Reading};
     use std::{path::Path, sync::Arc};
@@ -95,7 +95,7 @@ mod tests {
     async fn turns_that_end_together_ask_once_and_the_next_waits_its_turn() {
         let [asked, works_it_out] = [1, 2].map(ProfileId::made_at);
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost_with(&folder, Arc::new(SaysWhenAsked(asked)));
+        let outpost = test_worker::outpost_with_catalog(&folder, Arc::new(SaysWhenAsked(asked)));
         let mut reports = outpost.0.reporting.listen();
         let mut said = async || loop {
             if let Report::Quota { profile, .. } = reports.recv().await.unwrap() {

@@ -195,13 +195,13 @@ impl Outpost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mcp::Listed, no_agents, secrets::connector_secret};
+    use crate::{mcp::Listed, secrets::connector_secret, test_worker};
     use meh_link::shared::{Connector, McpServer, State, UsedIn};
 
     #[tokio::test]
     async fn saved_tools_are_described_once_their_keys_are_here_and_nothing_starts() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let (id, started) = (ConnectorId::made_at(1), folder.join("started"));
         let connector = Connector {
             name: "Notes".into(),

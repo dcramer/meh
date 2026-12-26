@@ -486,7 +486,7 @@ pub mod tests {
         use meh_proto::{known::Known, pr::PrDetail};
 
         let folder = meh_testing::Folder::new();
-        let outpost = crate::no_agents::outpost(&folder);
+        let outpost = crate::test_worker::outpost(&folder);
         let thread = crate::outpost::tests::with_a_thread(&outpost, &folder).await;
         let at_once = Archiving {
             completed_after_ms: Some(0),
@@ -515,7 +515,7 @@ pub mod tests {
     #[tokio::test]
     async fn whether_a_subthread_can_go_is_known_here_if_its_root_is() {
         let folder = meh_testing::Folder::new();
-        let outpost = crate::no_agents::outpost(&folder);
+        let outpost = crate::test_worker::outpost(&folder);
         let root = crate::outpost::tests::with_a_thread(&outpost, &folder).await;
         let below = |parent| {
             let mut its = thread(Some(PrState::Merged));

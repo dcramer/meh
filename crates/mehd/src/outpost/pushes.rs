@@ -194,7 +194,7 @@ mod tests {
     #[tokio::test]
     async fn looking_everywhere_also_clears_what_an_archived_thread_pushed() {
         let folder = meh_testing::Folder::new();
-        let outpost = crate::no_agents::outpost(&folder);
+        let outpost = crate::test_worker::outpost(&folder);
         let thread = crate::outpost::tests::with_a_thread(&outpost, &folder).await;
         outpost
             .worker()
@@ -211,7 +211,7 @@ mod tests {
     #[tokio::test]
     async fn a_branch_is_told_again_once_its_pull_request_is_over_but_never_another_threads() {
         let folder = meh_testing::Folder::new();
-        let outpost = crate::no_agents::outpost(&folder);
+        let outpost = crate::test_worker::outpost(&folder);
         let thread = crate::outpost::tests::with_a_thread(&outpost, &folder).await;
         let other = crate::outpost::tests::with_a_thread(&outpost, &folder).await;
         let worker = outpost.worker();
@@ -253,7 +253,7 @@ mod tests {
     #[tokio::test]
     async fn a_thread_that_waits_for_a_run_again_isnt_told_of_the_same_approval() {
         let folder = meh_testing::Folder::new();
-        let outpost = crate::no_agents::outpost(&folder);
+        let outpost = crate::test_worker::outpost(&folder);
         let thread = crate::outpost::tests::with_a_thread(&outpost, &folder).await;
         let worker = outpost.worker();
         let mut state = outpost.state();
@@ -316,7 +316,7 @@ mod tests {
     #[tokio::test]
     async fn a_wait_for_checks_without_a_pull_request_is_for_the_last_push() {
         let folder = meh_testing::Folder::new();
-        let outpost = crate::no_agents::outpost(&folder);
+        let outpost = crate::test_worker::outpost(&folder);
         let thread = crate::outpost::tests::with_a_thread(&outpost, &folder).await;
         let worker = outpost.worker();
         let mut state = outpost.state();

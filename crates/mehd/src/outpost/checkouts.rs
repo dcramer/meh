@@ -265,9 +265,9 @@ mod tests {
     use crate::{
         adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
         git::git,
-        no_agents,
         repository::fixture::give_identity,
         runner::SignInSpec,
+        test_worker,
     };
     use meh_link::shared::{Export, ExportTo, Project};
     use meh_proto::{
@@ -305,7 +305,7 @@ mod tests {
     impl Shop {
         async fn opens() -> Self {
             let folder = meh_testing::Folder::new();
-            let outpost = no_agents::outpost_with(&folder, Arc::new(NeverReady));
+            let outpost = test_worker::outpost_with_catalog(&folder, Arc::new(NeverReady));
             let thread = with_a_thread(&outpost, &folder).await;
             let worker = outpost.worker().clone();
             let place = async || worker.local(thread).unwrap().worktree.folder().to_owned();

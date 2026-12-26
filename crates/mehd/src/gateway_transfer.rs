@@ -724,7 +724,7 @@ mod tests {
     #[tokio::test]
     async fn a_device_that_cant_keep_what_it_was_given_stays_a_worker() {
         let folder = meh_testing::Folder::new();
-        let outpost = crate::no_agents::outpost(&folder);
+        let outpost = crate::test_worker::outpost(&folder);
         let home = outpost.home();
         let config = save(home, |device| Role::Worker {
             paired: Box::new(paired(device, "atlas")),

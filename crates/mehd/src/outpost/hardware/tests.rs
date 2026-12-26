@@ -1,5 +1,5 @@
 use super::*;
-use crate::{no_agents, outpost::Outpost};
+use crate::{outpost::Outpost, test_worker};
 use meh_link::api::Report;
 use meh_testing::{Folder, until};
 use serde_json::{Value, json};
@@ -441,7 +441,7 @@ async fn in_wsl_its_windows_own_tool_or_else_the_one_on_path() {
 }
 
 fn on(its: &Computer, folder: &Folder) -> Outpost {
-    let outpost = no_agents::outpost(folder);
+    let outpost = test_worker::outpost(folder);
     *outpost.0.hardware.0.lock().unwrap() = its.finder();
     outpost
 }

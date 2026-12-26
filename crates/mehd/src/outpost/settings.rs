@@ -250,13 +250,13 @@ impl Outpost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{no_agents, outpost::tests::with_a_thread};
+    use crate::{outpost::tests::with_a_thread, test_worker};
     use meh_proto::profile::{Account, Harness};
 
     #[tokio::test]
     async fn a_removed_profile_stops_its_threads_but_not_one_the_gateway_hasnt_heard_of() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let thread = with_a_thread(&outpost, &folder).await;
         let its = outpost.worker().summary(thread).unwrap().profile;
         let own = Account::Subscription {

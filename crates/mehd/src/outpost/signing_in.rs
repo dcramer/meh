@@ -621,7 +621,7 @@ async fn closes_in_the_end(outpost: Weak<Inner>, id: u64, after: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::no_agents;
+    use crate::test_worker;
     use meh_link::{api::TerminalAction, shared::State};
     use meh_proto::profile::Account;
 
@@ -677,7 +677,7 @@ mod tests {
     #[tokio::test]
     async fn who_signed_in_is_only_said_of_a_sign_in_that_ended_well() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let id = ProfileId::made_at(1);
         has(&outpost, id);
         let who = async || outpost.who_signed_in(1).await;
@@ -706,7 +706,7 @@ mod tests {
     #[tokio::test]
     async fn who_was_there_before_isnt_taken_for_who_signed_in() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let own = folder.join("claude-1");
         let mut place = Place::new(CLAUDE, Some(own.clone()));
         place.account = Some(person("dana@acme.dev"));
@@ -719,7 +719,7 @@ mod tests {
     #[tokio::test]
     async fn one_thats_still_opening_hasnt_ended() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let own = folder.join("claude-1");
         let place = Place::new(CLAUDE, Some(own.clone()));
         std::fs::create_dir_all(&own).unwrap();
@@ -739,14 +739,14 @@ mod tests {
     #[tokio::test]
     async fn a_restart_keeps_the_sign_ins_that_were_open() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let id = ProfileId::made_at(1);
         let ids = |outpost: &Outpost| -> Vec<u64> {
             let held = outpost.0.held.lock().unwrap();
             held.signing_in.iter().map(|its| its.id).collect()
         };
         signs_in(&outpost, None, id, Is::Open);
-        let again = no_agents::after_a_restart(&outpost);
+        let again = test_worker::restart_outpost(&outpost);
         assert_eq!(ids(&again), [1]);
         let asked = BeginAgentSignIn {
             id: 1,
@@ -758,11 +758,11 @@ mod tests {
         let begun = again.begin_agent_sign_in(asked).await;
         assert_eq!(begun, Ok(Began::Opened), "it isn't opened twice");
         again.forgets_sign_in(1);
-        assert_eq!(ids(&no_agents::after_a_restart(&again)), [0; 0]);
+        assert_eq!(ids(&test_worker::restart_outpost(&again)), [0; 0]);
 
         signs_in(&outpost, None, id, Is::Opening);
         assert_eq!(
-            ids(&no_agents::after_a_restart(&outpost)),
+            ids(&test_worker::restart_outpost(&outpost)),
             [0; 0],
             "never opened"
         );
@@ -771,7 +771,7 @@ mod tests {
     #[tokio::test]
     async fn one_for_sandboxes_waits_until_a_restarted_device_knows_its_profiles() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let id = ProfileId::made_at(1);
         let own = folder.join("signs-in");
         std::fs::create_dir_all(&own).unwrap();
@@ -780,7 +780,7 @@ mod tests {
             std::fs::create_dir_all(&own).unwrap();
             signs_in_for_sandboxes(&outpost, Some(own.clone()), id, was.clone());
             outpost.keeps_sign_ins(&outpost.0.held.lock().unwrap());
-            let again = no_agents::after_a_restart(&outpost);
+            let again = test_worker::restart_outpost(&outpost);
             again.look_at(vec![]).await;
             assert_eq!(is(&again), was);
             assert!(own.exists(), "{was:?}");
@@ -794,7 +794,7 @@ mod tests {
     #[tokio::test]
     async fn one_thats_given_up_while_its_checked_isnt_kept() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let id = ProfileId::made_at(1);
         has(&outpost, id);
         let own = folder.join("signs-in");
@@ -812,7 +812,7 @@ mod tests {
     #[test]
     fn a_sign_in_isnt_answered_with_another_way_to_pay_that_was_there() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let id = ProfileId::made_at(1);
         let is_wanted = |account: Account| {
             let found = FoundAccount {
@@ -837,7 +837,7 @@ mod tests {
     #[test]
     fn an_empty_folder_is_used_again_and_nobody_elses() {
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = test_worker::outpost(&folder);
         let accounts = outpost.0.home.accounts();
         let at = |name: &str| Place::new(CLAUDE, Some(accounts.join(name)));
         let is = |name: &str, change: fn(&mut Place)| {

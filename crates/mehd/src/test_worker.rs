@@ -22,22 +22,22 @@ use std::{
 use tokio::sync::watch;
 
 #[derive(Default)]
-pub struct NoAgents {
-    open: Mutex<BTreeMap<ThreadId, BTreeSet<ScreenRef>>>,
-    said: watch::Sender<()>,
+pub struct StubRuntime {
+    screens: Mutex<BTreeMap<ThreadId, BTreeSet<ScreenRef>>>,
+    screens_changed: watch::Sender<()>,
 }
 
-impl NoAgents {
-    pub fn has_open(&self, thread: ThreadId, all: impl IntoIterator<Item = ScreenRef>) {
-        self.open
+impl StubRuntime {
+    pub fn set_open_screens(&self, thread: ThreadId, all: impl IntoIterator<Item = ScreenRef>) {
+        self.screens
             .lock()
             .unwrap()
             .insert(thread, all.into_iter().collect());
-        self.said.send_replace(());
+        self.screens_changed.send_replace(());
     }
 }
 
-impl Catalog for NoAgents {
+impl Catalog for StubRuntime {
     fn prepare(&self, _: Launch) -> Reply<'_, Prepared, NotStarted> {
         unreachable!()
     }
@@ -50,7 +50,7 @@ impl Catalog for NoAgents {
     }
 }
 
-impl Runtime for NoAgents {
+impl Runtime for StubRuntime {
     fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
         unreachable!()
     }
@@ -69,38 +69,42 @@ impl Runtime for NoAgents {
     }
 
     fn all_screens(&self) -> BTreeMap<ThreadId, BTreeSet<ScreenRef>> {
-        self.open.lock().unwrap().clone()
+        self.screens.lock().unwrap().clone()
     }
 
     fn screens_change(&self) -> Option<watch::Receiver<()>> {
-        Some(self.said.subscribe())
+        Some(self.screens_changed.subscribe())
     }
 }
 
 pub fn worker() -> Worker {
-    let none = Arc::new(NoAgents::default());
-    Worker::start(Store::in_memory().unwrap(), none.clone(), none).unwrap()
+    let runtime = Arc::new(StubRuntime::default());
+    Worker::start(Store::in_memory().unwrap(), runtime.clone(), runtime).unwrap()
 }
 
 pub fn outpost(folder: &Path) -> Outpost {
-    outpost_with(folder, Arc::new(NoAgents::default()))
+    outpost_with_catalog(folder, Arc::new(StubRuntime::default()))
 }
 
-pub fn outpost_with(folder: &Path, catalog: Arc<dyn Catalog>) -> Outpost {
-    outpost_on(folder, catalog, Arc::new(NoAgents::default()))
+pub fn outpost_with_catalog(folder: &Path, catalog: Arc<dyn Catalog>) -> Outpost {
+    outpost_with_runtime(folder, catalog, Arc::new(StubRuntime::default()))
 }
 
-pub fn outpost_on(folder: &Path, catalog: Arc<dyn Catalog>, runtime: Arc<NoAgents>) -> Outpost {
+pub fn outpost_with_runtime(
+    folder: &Path,
+    catalog: Arc<dyn Catalog>,
+    runtime: Arc<StubRuntime>,
+) -> Outpost {
     let (home, user) = (Home(folder.join("home")), folder.join("user"));
     std::fs::create_dir_all(&user).unwrap();
     Outpost::new(DeviceId::made_at(1), home, user, worker(), catalog, runtime).unwrap()
 }
 
-pub fn after_a_restart(before: &Outpost) -> Outpost {
-    after_a_restart_on(before, Arc::new(NoAgents::default()))
+pub fn restart_outpost(before: &Outpost) -> Outpost {
+    restart_outpost_with_runtime(before, Arc::new(StubRuntime::default()))
 }
 
-pub fn after_a_restart_on(before: &Outpost, runtime: Arc<NoAgents>) -> Outpost {
+pub fn restart_outpost_with_runtime(before: &Outpost, runtime: Arc<StubRuntime>) -> Outpost {
     let (home, worker) = (before.home().clone(), before.worker().clone());
     let user = home.0.with_file_name("user");
     Outpost::new(before.own(), home, user, worker, runtime.clone(), runtime).unwrap()

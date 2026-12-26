@@ -4,8 +4,8 @@ use crate::{
     gateway::bench::{Bench, Laptop, Worker},
     gateway_server,
     gateway_transfer::{check, transfer},
-    no_agents,
     operation_lock::OperationLock,
+    test_worker,
 };
 use axum::{body::Body, extract::Request};
 use meh_link::{
@@ -131,7 +131,7 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
     let (app, mut gpu) = (Laptop::joins(gateway).id, Worker::joins(gateway, 2));
-    let worker = no_agents::worker();
+    let worker = test_worker::worker();
     let home = Home(gateway.folder().to_owned());
     let config = Config {
         role: Role::Gateway {

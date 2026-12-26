@@ -310,14 +310,14 @@ impl Outpost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::no_agents;
+    use crate::test_worker;
     use serde_json::Value;
 
     #[test]
     fn an_answer_to_a_question_from_before_a_restart_answers_no_other() {
         let folder = meh_testing::Folder::new();
         let asks = || {
-            let outpost = no_agents::outpost(&folder);
+            let outpost = test_worker::outpost(&folder);
             let (reply, answer) = oneshot::channel();
             (outpost.expect(reply), answer, outpost)
         };
