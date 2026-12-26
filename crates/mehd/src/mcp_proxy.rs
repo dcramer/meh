@@ -52,12 +52,12 @@ mod checks;
 mod file_arguments;
 mod instructions;
 mod legacy_skills;
+mod merged_server;
 pub mod names;
 mod result_card;
 mod server_connection;
 pub mod skills;
 mod structured_output;
-mod together;
 
 const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings, under Connectors";
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -285,7 +285,7 @@ pub struct McpProxy {
     reported_errors: Mutex<HashMap<(ThreadId, String), String>>,
     reported_auth_errors: Mutex<HashSet<(ThreadId, String)>>,
     advertised: Mutex<HashMap<(ThreadId, String), Arc<AdvertisedServer>>>,
-    together: Mutex<HashMap<(ThreadId, String), together::Started>>,
+    merged: Mutex<HashMap<(ThreadId, String), merged_server::SharedMergedServer>>,
     background_tasks: Mutex<Vec<(ThreadId, AbortHandle)>>,
     checks: Checks,
 }
@@ -556,7 +556,7 @@ impl McpProxy {
     }
 
     pub fn on_agent_start(&self, thread: ThreadId) {
-        self.together
+        self.merged
             .lock()
             .unwrap()
             .retain(|(entry_thread, _), _| *entry_thread != thread);
@@ -791,7 +791,7 @@ impl McpProxy {
         if [CONNECTORS, CONNECTORS_BEFORE].contains(&name) {
             let called = (call_id, name);
             return self
-                .connectors(outpost, thread, called, method, params)
+                .handle_merged_request(outpost, thread, called, method, params)
                 .await;
         }
         let target = &ServerTarget::by_name(name);
