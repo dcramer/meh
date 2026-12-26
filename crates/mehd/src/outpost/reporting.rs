@@ -497,7 +497,7 @@ impl Session {
         *self.outpost.0.reporting.heard.lock().unwrap() = Arc::downgrade(&self.watched);
     }
 
-    pub(super) fn watches(&self, thread: ThreadId, is_open: bool) {
+    pub(super) async fn watches(&self, thread: ThreadId, is_open: bool) {
         {
             let mut watched = self.watched.lock().unwrap();
             match is_open {
@@ -506,7 +506,7 @@ impl Session {
             };
         }
         if is_open && let Some(live) = self.outpost.0.worker.live_status(thread) {
-            let _ = self.out.try_send(Report::Live { thread, live });
+            let _ = self.out.send(Report::Live { thread, live }).await;
         }
     }
 

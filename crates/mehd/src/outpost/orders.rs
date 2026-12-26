@@ -219,10 +219,13 @@ impl Session {
                 })
                 .await
             }
-            What::Watch(watch) => answer_now(watch, |its| {
-                self.watches(its.thread, its.watch);
-                fine(())
-            }),
+            What::Watch(watch) => {
+                answer(watch, |its| async move {
+                    self.watches(its.thread, its.watch).await;
+                    fine(())
+                })
+                .await
+            }
         }
     }
 }

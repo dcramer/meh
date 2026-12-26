@@ -905,6 +905,105 @@ async fn catch_up_does_not_resurrect_obsolete_live_status_or_duplicate_current_o
 }
 
 #[tokio::test]
+async fn buffered_live_text_from_before_catch_up_does_not_erase_current_thought() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    let asked = FollowThread {
+        thread,
+        after: 0,
+        turns: None,
+    };
+    let (_until_out, session) = watch::channel(());
+    let headers = HeaderMap::new();
+    let open = listens(
+        (home.gateway.clone(), home.someone(), asked),
+        session,
+        &headers,
+        threads::follow_thread,
+    )
+    .await
+    .unwrap();
+    home.near
+        .is_asked(|what| matches!(what, What::Watch(_)))
+        .await;
+    let read = home.near.is_asked(is_reading).await;
+
+    home.near.reports(
+        &home.gateway,
+        Report::Live {
+            thread,
+            live: Live::Text {
+                message: MessageId::made_at(1),
+                append: "Old streamed text".into(),
+            },
+        },
+    );
+    let completion = Event {
+        seq: 1,
+        at_ms: 1,
+        kind: EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text("Old streamed text")],
+        },
+    };
+    home.near.reports(
+        &home.gateway,
+        Report::Event {
+            thread,
+            event: completion.clone(),
+        },
+    );
+    home.near.reports(
+        &home.gateway,
+        Report::Live {
+            thread,
+            live: Live::Thinking {
+                summary: Some("Next step thought".into()),
+            },
+        },
+    );
+    home.near.answers(&home.gateway, read, &json!([completion]));
+    let read = home.near.is_asked(is_reading).await;
+    home.near.answers(&home.gateway, read, &json!([]));
+
+    let mut body = open.into_body().into_data_stream();
+    let mut seen = String::new();
+    while !seen.contains("Next step thought") {
+        let bytes = soon(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut body).poll_next(cx)
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    home.near.reports(
+        &home.gateway,
+        Report::Live {
+            thread,
+            live: Live::Thinking {
+                summary: Some("Follow up thought".into()),
+            },
+        },
+    );
+    while !seen.contains("Follow up thought") {
+        let bytes = soon(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut body).poll_next(cx)
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    let caught = seen.find(r#""type":"caught_up""#).unwrap();
+    let after = &seen[caught..];
+    assert!(!after.contains("Old streamed text"), "{after}");
+    assert_eq!(after.matches("Next step thought").count(), 1, "{after}");
+    assert_eq!(after.matches("Follow up thought").count(), 1, "{after}");
+}
+
+#[tokio::test]
 async fn what_you_read_while_its_device_is_off_stays_read_and_it_hears_so() {
     let mut home = Home::new();
     home.lists_as(Some(5));

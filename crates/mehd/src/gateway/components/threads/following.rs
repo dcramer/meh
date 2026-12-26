@@ -29,6 +29,7 @@ pub enum Wake<T> {
 enum ThreadWake {
     News(ThreadNews),
     LiveStatus { revision: u64, live: Live },
+    LiveText { revision: u64, live: Live },
 }
 
 struct Watched {
@@ -46,32 +47,35 @@ pub fn has_news(view: &mut View, thread: ThreadId, news: ThreadNews) {
     if let Some(watched) = view.mine_mut::<State>().followed.0.get_mut(&thread) {
         let wake = match news {
             ThreadNews::Live { live } => {
-                let is_status = matches!(live, Live::Thinking { .. } | Live::Trouble { .. });
-                let had_live = watched.live.is_some();
                 live.apply_status(&mut watched.live);
-                if is_status {
-                    watched.live_revision += 1;
-                    ThreadWake::LiveStatus {
-                        revision: watched.live_revision,
-                        live,
-                    }
-                } else {
-                    if had_live && watched.live.is_none() {
+                match &live {
+                    Live::Thinking { .. } | Live::Trouble { .. } => {
                         watched.live_revision += 1;
+                        ThreadWake::LiveStatus {
+                            revision: watched.live_revision,
+                            live,
+                        }
                     }
-                    ThreadWake::News(ThreadNews::Live { live })
+                    Live::Text { .. } => {
+                        watched.live_revision += 1;
+                        ThreadWake::LiveText {
+                            revision: watched.live_revision,
+                            live,
+                        }
+                    }
+                    _ => ThreadWake::News(ThreadNews::Live { live }),
                 }
             }
             ThreadNews::Event { event } => {
-                if event.kind.clears_live_status() && watched.live.take().is_some() {
+                if event.kind.clears_live_status() {
+                    watched.live = None;
                     watched.live_revision += 1;
                 }
                 ThreadWake::News(ThreadNews::Event { event })
             }
             ThreadNews::Gone => {
-                if watched.live.take().is_some() {
-                    watched.live_revision += 1;
-                }
+                watched.live = None;
+                watched.live_revision += 1;
                 ThreadWake::News(ThreadNews::Gone)
             }
             other => ThreadWake::News(other),
@@ -251,6 +255,13 @@ impl Following {
                 }
                 Ok(Wake::News(ThreadWake::LiveStatus { revision, live })) => {
                     if revision <= self.live_revision {
+                        continue;
+                    }
+                    self.live_revision = revision;
+                    ThreadNews::Live { live }
+                }
+                Ok(Wake::News(ThreadWake::LiveText { revision, live })) => {
+                    if revision < self.live_revision {
                         continue;
                     }
                     self.live_revision = revision;

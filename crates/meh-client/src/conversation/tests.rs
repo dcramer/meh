@@ -885,6 +885,31 @@ async fn live_status_replayed_before_page_is_ready_still_shows_on_load() {
 }
 
 #[tokio::test]
+async fn reconnecting_with_turns_clears_stale_live_status() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![]);
+    bench.comes(What::News(ThreadNews::Live {
+        live: Live::Trouble {
+            text: "Retrying".into(),
+        },
+    }));
+    bench.told_all();
+    bench.comes(What::News(ThreadNews::Offline));
+    let page = bench.page_of(thread, vec![], None);
+    bench.comes(What::News(ThreadNews::Turns { page: page.into() }));
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    let told = bench.told_all();
+    assert!(told.iter().any(|it| it["tell"] == "load"), "{told:?}");
+    assert!(
+        told.iter().all(|it| it["tell"] != "live"),
+        "stale warning must not return: {told:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_new_page_hears_that_no_page_can_run() {
     let mut threads = Threads::new();
     threads.thread("a", |_| {});

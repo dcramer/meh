@@ -1556,6 +1556,7 @@ impl<V: View> Conversation<V> {
         self.asking = self.asking.take().and_then(|asking| asking.hears(&news));
         match news {
             ThreadNews::Turns { page } => {
+                self.live_status = None;
                 self.lock().copy = Some(Copy::from(*page));
                 self.saves(Saves::starts_over);
                 self.goes_by_the_list();
@@ -1600,6 +1601,7 @@ impl<V: View> Conversation<V> {
                 self.bring_older();
             }
             ThreadNews::Offline => {
+                self.live_status = None;
                 self.waiting = Waiting::Offline;
                 if !self.shown && self.lock().copy.is_some() {
                     self.load();
@@ -1608,6 +1610,7 @@ impl<V: View> Conversation<V> {
                 }
             }
             ThreadNews::Gone => {
+                self.live_status = None;
                 self.waiting = Waiting::Gone;
                 self.opening_failed("gone");
                 self.shown = false;

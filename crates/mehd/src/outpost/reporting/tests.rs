@@ -175,3 +175,45 @@ async fn watching_a_thread_replays_its_current_live_status() {
         }
     }
 }
+
+#[tokio::test]
+async fn watching_a_thread_replays_live_status_under_backpressure() {
+    let folder = meh_testing::Folder::new();
+    let outpost = test_worker::outpost(&folder);
+    let thread = with_a_thread(&outpost, &folder).await;
+    let live = meh_proto::event::Live::Thinking {
+        summary: Some("Under backpressure".into()),
+    };
+    outpost.worker().set_live_status(thread, &live);
+    let (session, mut reports) = outpost.open(None).await;
+    while session
+        .out
+        .try_send(Report::Load {
+            load: Default::default(),
+        })
+        .is_ok()
+    {}
+    let order = Order {
+        id: 1,
+        device: None,
+        traceparent: None,
+        what: order::Watch {
+            thread,
+            watch: true,
+        }
+        .into(),
+    };
+    session.take(order).await;
+    loop {
+        match meh_testing::soon(reports.recv()).await.unwrap() {
+            Report::Live {
+                thread: its,
+                live: heard,
+            } if its == thread => {
+                assert_eq!(heard, live);
+                break;
+            }
+            _ => {}
+        }
+    }
+}
