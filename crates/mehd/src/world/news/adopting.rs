@@ -26,17 +26,18 @@ async fn a_thread_that_already_asks_something_tells_the_one_that_adopts_it() {
 }
 
 #[tokio::test]
-async fn only_what_ends_after_an_adoption_is_news() {
+async fn a_thread_that_finished_before_its_device_heard_who_adopted_it_tells_them() {
     let its = Family::new().await;
     its.belongs_to(None).await;
     its.ends().await;
     let is_unread = || its.worker().summary(its.child).unwrap().unread.is_some();
     assert!(is_unread(), "the person hears of it");
+    assert_eq!(its.told(), 0, "nobody coordinates it");
     its.belongs_to(Some(its.parent)).await;
-    assert_eq!(its.told(), 0);
+    assert_eq!(its.hears(1).await, [finished("result of Child")]);
     its.world.tell(HERE, its.child, "carry on").await;
     its.ends().await;
-    its.hears(1).await;
+    its.hears(2).await;
 }
 
 #[tokio::test]

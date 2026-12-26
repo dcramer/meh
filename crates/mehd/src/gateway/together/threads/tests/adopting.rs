@@ -4,7 +4,7 @@ use crate::gateway::together::{
     threads::{archive_thread, detach_thread},
 };
 use meh_link::api::{
-    Ask, ask,
+    Ask, Finished, ask,
     threads::{ArchiveThread, DetachThread},
 };
 use meh_proto::event::{Archived, Sender};
@@ -284,4 +284,38 @@ async fn a_thread_made_top_level_isnt_archived_with_the_one_that_was_above_it() 
     assert!(its.home.far.wasnt_asked(&is_archived));
     its.home.far.answers(&gateway, order.id, &());
     its.home.far.is_asked(is_archived).await;
+}
+
+#[tokio::test]
+async fn only_the_one_that_coordinates_a_thread_now_hears_from_it() {
+    let mut its = Adopting::new();
+    let gateway = its.home.gateway.clone();
+    let far = its.home.far.id;
+    let news = || {
+        let finished = Finished {
+            thread: adopted(),
+            parent: coordinator(),
+            title: "Child".into(),
+            summary: "Done".into(),
+            end: Default::default(),
+            waits_for_you: false,
+            line: Some(5),
+            question: None,
+            from_project: None,
+        };
+        for_agents::answers(&gateway, far, order::Finished { finished }.into())
+    };
+    let is_news = |what: &What| matches!(what, What::Finished(_));
+    its.adopts(adopted()).await.unwrap();
+    let hears = async {
+        let order = its.home.near.is_asked(is_news).await;
+        its.home.near.answers(&gateway, order, &());
+    };
+    let (told, ()) = tokio::join!(soon(news()), hears);
+    told.unwrap();
+
+    its.detaches(adopted(), coordinator()).unwrap();
+    let refused = soon(news()).await.unwrap_err();
+    assert_eq!(refused.kind, FailureKind::NoThread);
+    assert!(its.home.near.wasnt_asked(is_news));
 }

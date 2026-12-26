@@ -138,7 +138,9 @@ impl Rights<'_> {
                 let said_where = both.is_none_or(|(from, parent)| {
                     place::may_reach(&index.state, from, parent.project)
                 });
-                if !said_where || !self.are_in_reach(news.thread, news.parent) {
+                let its = index.threads.get(&news.thread);
+                let is_below = its.is_none_or(|its| its.summary.parent == Some(news.parent));
+                if !is_below || !said_where || !self.are_in_reach(news.thread, news.parent) {
                     return Err(GatewayError::NoThread);
                 }
                 self.may_reach(news.parent)

@@ -584,3 +584,33 @@ async fn a_subthread_that_waits_for_the_person_needs_them_only_once() {
     });
     assert_eq!(needs.count(), 1, "it needed the person all along");
 }
+
+#[tokio::test]
+async fn a_thread_that_is_held_isnt_said_to_have_finished_once_its_adopted() {
+    let mut bench = Bench::new();
+    let parent = bench.idle_thread().await;
+    let child = bench.idle_thread().await;
+    let held = bench.was_held_by_an_older_mehd(child, WaitsForYou::OutOfTurns);
+    held.await;
+    let woken = bench.worker.wake(child, "The checks failed.".into());
+    woken.await.unwrap();
+    bench.worker.settled().await;
+    let coordinator = Sender {
+        thread: parent,
+        title: "Parent".into(),
+    };
+    let moved = bench.worker.set_parent(child, Some(coordinator));
+    moved.await.unwrap();
+    bench.worker.settled().await;
+    let log = bench.worker.after(parent, 0, 1000).unwrap();
+    let news = log.into_iter().filter_map(|event| match event.kind {
+        EventKind::SubthreadFinished {
+            summary,
+            waits_for_you,
+            ..
+        } => Some((summary, waits_for_you)),
+        _ => None,
+    });
+    let words = "It used up its turns without the person, and it goes on once they write to it.";
+    assert_eq!(news.collect::<Vec<_>>(), [(words.to_owned(), true)]);
+}

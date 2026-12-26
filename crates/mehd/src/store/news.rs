@@ -84,19 +84,6 @@ pub fn changes_its_parent(kind: &EventKind) -> bool {
     matches!(kind, EventKind::ParentChanged { .. })
 }
 
-pub fn was_adopted_while_it_waits(
-    db: &Connection,
-    thread: ThreadId,
-    summary: &Summary,
-    why: &[EventKind],
-) -> Result<bool> {
-    if !why.iter().any(changes_its_parent) {
-        return Ok(false);
-    }
-    let question = what_it_asks(db, thread, summary)?;
-    Ok(what_it_needs(summary, question.as_ref(), why).is_some())
-}
-
 fn says_it_waits(kind: &EventKind) -> bool {
     matches!(
         kind,
@@ -155,7 +142,11 @@ fn what_it_needs(summary: &Summary, asks: Option<&Asks>, why: &[EventKind]) -> O
     if let Some(stuck) = summary.stuck() {
         return Some(format!("It's stuck on its goal: {}", stuck.words()));
     }
-    let waits = why.iter().any(says_it_waits);
+    let is_held = summary
+        .waits_for_you
+        .is_some_and(|why| why != WaitsForYou::Failed);
+    let has_moved = why.iter().any(changes_its_parent);
+    let waits = why.iter().any(says_it_waits) || has_moved && is_held;
     waits.then(|| what_holds(summary.waits_for_you))
 }
 
