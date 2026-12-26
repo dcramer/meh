@@ -119,6 +119,13 @@ impl Sight {
         left
     }
 
+    pub fn scrolls(&mut self, by: Side, reaches_its_content: bool) -> Option<Side> {
+        let left = self.moves(by);
+        let zoom = self.view?.zoom;
+        let goes_on = reaches_its_content && left != (0., 0.);
+        goes_on.then_some((-left.0 / zoom, -left.1 / zoom))
+    }
+
     pub fn zooms(&mut self, by: f32, at: Option<Side>, lasts: Duration) -> bool {
         let Some((fits, view)) = self.fits().zip(self.aim()) else {
             return false;
@@ -335,6 +342,22 @@ mod tests {
         assert_eq!(sight.keeps, Keeps::Still);
         sight.goes_on_the_map((0., 0.), Duration::ZERO);
         assert_eq!(sight.finds((0., 50.)), Some((0., 0.)));
+    }
+
+    #[test]
+    fn scrolling_moves_the_picture_and_then_what_it_shows() {
+        let mut sight = page_in_a_panel();
+        sight.jumps(sight.fits().unwrap().whole());
+        assert_eq!(sight.scrolls((0., -30.), false), None);
+        let page = sight.scrolls((0., -30.), true);
+        assert_eq!(page, Some((0., 60.)), "as far as your fingers went");
+
+        sight.jumps(sight.fits().unwrap().on((640., 400.), 2.));
+        let top = sight.view().unwrap().y;
+        assert_eq!(sight.scrolls((0., -300.), true), None);
+        assert_eq!(sight.view().unwrap().y, top - 300.);
+        let page = sight.scrolls((0., -100.), true);
+        assert_eq!(page, Some((0., 25.)), "only what the picture left");
     }
 
     #[test]

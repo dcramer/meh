@@ -46,6 +46,7 @@ pub(super) fn open(log: &ThreadLog) -> Open {
             buttons: buttons(),
             points: true,
             hovers: true,
+            scrolls: true,
             takes_turns: true,
             ..OnScreen::default()
         }),

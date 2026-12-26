@@ -196,8 +196,8 @@ impl Screen {
         };
         self.is_over_nothing(cx);
         if !self.its.looks {
-            self.moves_by((by.x.as_f32(), by.y.as_f32()), cx);
-            return;
+            let by = (by.x.as_f32(), by.y.as_f32());
+            return self.scrolls_by(by, Some(asked.at), event.modifiers, window, cx);
         }
         if self.note.is_some() {
             return;
@@ -313,12 +313,9 @@ impl Screen {
         }
     }
 
-    fn moves_by(&mut self, by: Side, cx: &mut Context<Self>) -> Side {
-        let left = self.sight.moves(by);
-        if left != by {
-            cx.notify();
-        }
-        left
+    fn moves_by(&mut self, by: Side, cx: &mut Context<Self>) {
+        self.sight.moves(by);
+        cx.notify();
     }
 
     fn zooms(&mut self, by: f32, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
@@ -360,15 +357,31 @@ impl Screen {
         if self.its.looks {
             return self.turns_the_wheel(event.position, by, event.modifiers, window, cx);
         }
-        if self.mode != Mode::Interact {
+        let interacts = self.mode == Mode::Interact;
+        if !interacts && (event.modifiers.control || event.modifiers.platform) {
             return self.zooms(by_wheel(by.1), Some(event.position), cx);
         }
-        let left = match event.modifiers.control {
-            true => by,
-            false => self.moves_by(by, cx),
-        };
-        if left != (0., 0.) {
-            self.turns_the_wheel(event.position, left, event.modifiers, window, cx);
+        if interacts && event.modifiers.control {
+            return self.turns_the_wheel(event.position, by, event.modifiers, window, cx);
+        }
+        self.is_over_nothing(cx);
+        let on = self.sight.finds_at(event.position);
+        self.scrolls_by(by, on, event.modifiers, window, cx);
+    }
+
+    fn scrolls_by(
+        &mut self,
+        by: Side,
+        on: Option<Side>,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let reaches = self.mode.scrolls(&self.its) && self.note.is_none();
+        let left = self.sight.scrolls(by, reaches);
+        cx.notify();
+        if let Some((on, by)) = on.zip(left) {
+            self.wheel(on, by, modifiers, window, cx);
         }
     }
 
@@ -380,14 +393,24 @@ impl Screen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((x, y)) = self.sight.finds_at(at).filter(|_| self.note.is_none()) else {
-            return;
-        };
+        if let Some(on) = self.sight.finds_at(at).filter(|_| self.note.is_none()) {
+            self.wheel(on, (-dx, -dy), modifiers, window, cx);
+        }
+    }
+
+    fn wheel(
+        &mut self,
+        (x, y): Side,
+        (dx, dy): Side,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = Input::Wheel {
             x,
             y,
-            dx: -dx,
-            dy: -dy,
+            dx,
+            dy,
             held: held(modifiers),
             on: self.shows_size(),
         };
@@ -461,10 +484,10 @@ impl Screen {
             "0" => self.keeps(Keeps::All, window, cx),
             "+" | "=" => self.zooms(STEP, None, cx),
             "-" => self.zooms(1. / STEP, None, cx),
-            "left" => drop(self.moves_by((NUDGE, 0.), cx)),
-            "right" => drop(self.moves_by((-NUDGE, 0.), cx)),
-            "up" => drop(self.moves_by((0., NUDGE), cx)),
-            "down" => drop(self.moves_by((0., -NUDGE), cx)),
+            "left" => self.moves_by((NUDGE, 0.), cx),
+            "right" => self.moves_by((-NUDGE, 0.), cx),
+            "up" => self.moves_by((0., NUDGE), cx),
+            "down" => self.moves_by((0., -NUDGE), cx),
             _ => return false,
         }
         true

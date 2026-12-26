@@ -14,6 +14,7 @@ const COPIES_WITHIN_MS = 300;
 const POINTS_WITHIN_MS = 1500;
 const MOVES_EVERY_MS = 30;
 const TOLD_WITHIN_MS = 300;
+const DRAGS_WITHIN_MS = 10_000;
 const LONGEST_NAME = 40;
 const LONGEST_FACT = 1000;
 const IS_MAC = process.platform === "darwin";
@@ -431,6 +432,7 @@ let shown = "[]";
 let copying;
 let lastUsed = Date.now();
 let lastTouched = 0;
+let lastScrolled = 0;
 let lastCalled = 0;
 
 const devtools = (url) =>
@@ -489,6 +491,7 @@ const tell = () => {
     video: chrome?.films ?? false,
     points: true,
     hovers: true,
+    scrolls: true,
     agent,
     used,
   }));
@@ -573,6 +576,7 @@ const pageOf = (session) => [...pages.values()].find((page) => page.session === 
 const agentIsAt = (page, { at, clicks }) => {
   const isAtWork = calls.size > 0 || Date.now() - lastCalled < TOLD_WITHIN_MS;
   if (!page || !isAtWork || Date.now() - lastTouched < TOLD_WITHIN_MS) return;
+  if (!clicks && Date.now() - lastScrolled < TOLD_WITHIN_MS) return;
   const { agent } = page;
   page.agent = { ...at, clicks: (agent?.clicks ?? 0) + (clicks ? 1 : 0) };
   if (clicks) return tell();
@@ -836,6 +840,8 @@ const presses = {
 };
 const isWeb = (url) => ["http:", "https:"].includes(URL.parse(url)?.protocol);
 
+const isDragging = () => [...calls.values()].some(({ name, began }) => name === "browser_drag" && Date.now() - began < DRAGS_WITHIN_MS);
+
 const inputs = {
   mouse: ({ is, x, y, button, clicks, held }) => {
     const buttons = is === "up" ? 0 : (BUTTONS[button] ?? 0);
@@ -888,7 +894,9 @@ createInterface({ input: screen }).on("line", (line) => {
   } else if (page.isReady && what === "go") {
     if (isWeb(about.to)) quietly(link.ask("Page.navigate", { url: about.to }, page.session));
   } else if (page.isReady) {
-    if (inputs[what]) lastTouched = Date.now();
+    if (what === "wheel" && isDragging()) return;
+    if (what === "wheel") lastScrolled = Date.now();
+    else if (inputs[what]) lastTouched = Date.now();
     for (const [method, params] of inputs[what]?.(about) ?? []) quietly(link.ask(method, params, page.session));
   }
 });
@@ -960,15 +968,17 @@ createInterface({ input: process.stdin })
     const { id, method, params } = JSON.parse(line);
     if (method === "tools/call") {
       lastUsed = Date.now();
+      calls.set(id, { ...params, began: Date.now() });
       try {
         await ready();
         await closeLists();
       } catch ({ message }) {
+        calls.delete(id);
         const result = { content: [{ type: "text", text: message }], isError: true };
         return process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
       }
     }
-    if (method === "tools/call") calls.set(id, params);
+    if (method === "tools/call" && !calls.has(id)) return;
     if (method === "notifications/cancelled" && calls.delete(params.requestId)) lastUsed = lastCalled = Date.now();
     tools.stdin.write(`${line}\n`);
   })

@@ -63,11 +63,17 @@ const from = (endpoint) => {
 };
 
 const pretendTools = (endpoint) => {
+  let letsGo;
   const ask = async (path, method) => (await fetch(`${endpoint}/json/${path}`, { method })).text();
   const { sends, touch } = from(endpoint);
   const does = {
     touch,
     never: () => new Promise(() => {}),
+    browser_drag: () => new Promise((done) => (letsGo = () => done("dragged"))),
+    drop: () => {
+      letsGo();
+      return "dropped";
+    },
     endpoint: () => endpoint,
     fill: async ({ id }) => {
       const expression = `document.querySelector("textarea").dispatchEvent(new Event("input", { bubbles: true }))`;
@@ -272,6 +278,21 @@ const tests = ({ name, path }) => {
     await until(() => pointsAt(310), (it) => it.startsWith('link "Far down"'));
   });
 
+  test("a page scrolls under you, but not while the agent drags something", async () => {
+    const page = await open("points");
+    assert.equal(onScreen().find(({ id }) => id === page).scrolls, true);
+    const scrolls = () => use({ do: "wheel", x: 20, y: 700, dx: 0, dy: 2000, held: {} });
+    const dragged = call("browser_drag");
+    await call("list");
+    scrolls();
+    await new Promise((done) => setTimeout(done, 400));
+    assert.doesNotMatch(await pointsAt(310), /^link "Far down"/);
+    await call("drop");
+    await dragged;
+    scrolls();
+    await until(() => pointsAt(310), (it) => it.startsWith('link "Far down"'));
+  });
+
   test("hovering names a thing and says where it is, also in a frame", async () => {
     const page = await open("points");
     assert.equal(onScreen().find(({ id }) => id === page).hovers, true);
@@ -304,6 +325,14 @@ const tests = ({ name, path }) => {
     assert.deepEqual(await until(agent, (it) => it?.clicks === 2), { x: 30, y: 170, clicks: 2 });
     await call("fill", { id: page });
     assert.deepEqual(await until(agent, (it) => it.y === 135), { x: 40, y: 135, clicks: 2 });
+  });
+
+  test("a click of the agent shows also while you scroll", async () => {
+    const page = await open("points");
+    use({ do: "wheel", x: 20, y: 700, dx: 0, dy: 1, held: {} });
+    await call("touch", { id: page, y: 55 });
+    const agent = () => onScreen().find(({ id }) => id === page).agent;
+    assert.deepEqual(await until(agent, Boolean), { x: 30, y: 55, clicks: 1 });
   });
 
   test("a call that was given up on isn't the agent at work", async () => {
@@ -447,6 +476,17 @@ const tests = ({ name, path }) => {
     await lists((all) => all.length === 0);
     looksAt = undefined;
     await open("again");
+  });
+
+  test("a drag given up on before the browser started doesn't stop you from scrolling", async () => {
+    await call("browser_close");
+    await lists((all) => all.length === 0);
+    looksAt = undefined;
+    call("browser_drag");
+    server.stdin.write(`${JSON.stringify({ method: "notifications/cancelled", params: { requestId: last } })}\n`);
+    await open("points");
+    use({ do: "wheel", x: 20, y: 700, dx: 0, dy: 2000, held: {} });
+    await until(() => pointsAt(310), (it) => it.startsWith('link "Far down"'));
   });
 
   test("it ends once its browser has, so nothing writes in the profile any more", async () => {
