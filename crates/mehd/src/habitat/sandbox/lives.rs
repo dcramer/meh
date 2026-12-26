@@ -1,8 +1,8 @@
 use super::{
     asked::{Asked, Inside, Saved},
     clone, commits,
+    layout::{CachedStatus, SandboxLayout},
     objects::Packed,
-    room::{LastSaid, Room},
     store,
 };
 use crate::{
@@ -36,7 +36,7 @@ use tokio::time::timeout;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Lodging {
-    pub room: Room,
+    pub room: SandboxLayout,
     pub store: PathBuf,
     pub repository: String,
 }
@@ -61,7 +61,7 @@ fn agent(error: impl ToString) -> WorkerError {
 }
 
 pub struct NewSandbox {
-    pub room: Room,
+    pub room: SandboxLayout,
     pub stores: PathBuf,
     pub git_proxy: Option<GitProxy>,
 }
@@ -82,12 +82,14 @@ impl NewSandbox {
             }
             tracing::warn!("exception.message" = %error, "a sandbox starts from what's known");
         }
-        room.remove().and_then(|()| room.make()).map_err(agent)?;
+        room.remove()
+            .and_then(|()| room.create_dirs())
+            .map_err(agent)?;
         let made = clone::create(&clone::New {
             store: &store,
             repo: &new.repo,
             root: &new.root,
-            git: &room.git(),
+            git: &room.git_dir(),
             title: &new.title,
             from: &new.from,
         });
@@ -120,14 +122,14 @@ impl Sandbox {
         self.runtime.rooms_awake().contains(&self.thread)
     }
 
-    fn has_last_said(&self) -> Option<LastSaid> {
+    fn has_last_said(&self) -> Option<CachedStatus> {
         match self.is_awake() {
             true => None,
-            false => self.lodging.room.has_last_said(),
+            false => self.lodging.room.read_cached_status(),
         }
     }
 
-    async fn says_its_last(&self) -> Outcome<LastSaid> {
+    async fn says_its_last(&self) -> Outcome<CachedStatus> {
         let look = self.inside(Inside::Look).await?;
         let mut answers = vec![];
         for question in ASKED_WHILE_IT_RESTS {
@@ -136,7 +138,7 @@ impl Sandbox {
             };
             answers.push((question, self.inside(asked).await?));
         }
-        Ok(LastSaid { answers, look })
+        Ok(CachedStatus { answers, look })
     }
 
     async fn in_repo<T, E>(
@@ -182,10 +184,10 @@ impl Sandbox {
     }
 
     async fn brings_home_whats_left(&self, has_folder: bool) -> Outcome<()> {
-        let git = self.lodging.room.git();
+        let git = self.lodging.room.git_dir();
         let mut its = self.clone();
         if !has_folder || !self.is_there() {
-            if !git.exists() || self.lodging.room.has_nothing_else().exists() {
+            if !git.exists() || self.lodging.room.no_extra_work_marker().exists() {
                 return Ok(());
             }
             its.tree.path = git;
@@ -274,7 +276,7 @@ impl Sandbox {
     }
 
     async fn save(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
-        let nothing_else = self.lodging.room.has_nothing_else();
+        let nothing_else = self.lodging.room.no_extra_work_marker();
         let saved: Outcome<Saved> = self.inside(Inside::Save { on_unsaved }).await;
         let saved = match saved {
             Err(error) if on_unsaved == OnUnsaved::GoAnyway => {
@@ -356,7 +358,7 @@ impl Habitat for Sandbox {
 
     fn has_nothing_saved(&self) -> Reply<'_, bool> {
         Box::pin(self.in_repo(|repo, its| -> Done<bool> {
-            let has_nothing_else = its.lodging.room.has_nothing_else().exists();
+            let has_nothing_else = its.lodging.room.no_extra_work_marker().exists();
             Ok(has_nothing_else && worktree::has_nothing_saved(repo, &its.tree)?)
         }))
     }
@@ -456,11 +458,11 @@ impl Habitat for Sandbox {
 
     fn copy_in(&self) -> Reply<'_, ()> {
         Box::pin(async move {
-            let from = self.lodging.room.given_files();
+            let from = self.lodging.room.shared_files_dir();
             let files = self.in_repo(|repo, its| {
                 let files =
                     worktree_include_files(repo, &its.tree.base).map_err(WorkerError::from)?;
-                let given = its.lodging.room.given_files();
+                let given = its.lodging.room.shared_files_dir();
                 fs::create_dir_all(&given)
                     .and_then(|()| repository::copy(repo, &given, &files))
                     .map_err(|error| {
@@ -480,11 +482,14 @@ impl Habitat for Sandbox {
             }
             if self.is_there() {
                 let said = self.says_its_last().await?;
-                self.lodging.room.keeps_what_it_said(&said).map_err(agent)?;
+                self.lodging
+                    .room
+                    .write_cached_status(&said)
+                    .map_err(agent)?;
             }
             let rests = self.runtime.rest_room(self.thread).await;
             if !matches!(rests, Ok(true)) {
-                self.lodging.room.wakes().map_err(agent)?;
+                self.lodging.room.clear_cached_status().map_err(agent)?;
             }
             let rests = rests.map_err(WorkerError::Agent)?;
             Ok(rests)
@@ -500,7 +505,7 @@ impl Habitat for Sandbox {
             ended.map_err(WorkerError::Agent)?;
             self.in_repo(move |repo, its| {
                 let staged = clone::put_away(repo, &its.tree)?;
-                its.lodging.room.rests();
+                its.lodging.room.cleanup_ephemeral();
                 Ok::<_, WorkerError>(Some(staged))
             })
             .await
@@ -509,9 +514,9 @@ impl Habitat for Sandbox {
 
     fn restore(&self) -> Reply<'_, Restored> {
         Box::pin(async move {
-            self.lodging.room.make().map_err(agent)?;
-            remove(&self.lodging.room.has_nothing_else()).map_err(agent)?;
-            let git = self.lodging.room.git();
+            self.lodging.room.create_dirs().map_err(agent)?;
+            remove(&self.lodging.room.no_extra_work_marker()).map_err(agent)?;
+            let git = self.lodging.room.git_dir();
             let () = self.inside(Inside::Restore { git }).await?;
             let is_back = self.in_repo(|repo, its| clone::is_back(repo, &its.tree));
             if let Err(error) = is_back.await {

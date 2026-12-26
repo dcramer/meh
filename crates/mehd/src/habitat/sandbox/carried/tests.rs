@@ -2,7 +2,7 @@ use super::{
     super::fixture::{Inhabited, Project},
     *,
 };
-use crate::habitat::{Habitat as _, Lodging, Repo, Repos, sandbox::room::Room};
+use crate::habitat::{Habitat as _, Lodging, Repo, Repos, sandbox::layout::SandboxLayout};
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt as _, sync::Arc};
@@ -37,7 +37,7 @@ impl Life {
             runtime: Arc::new(Inhabited { is_older, lies }),
             tree,
             lodging: Lodging {
-                room: Room::of(&project.fixture.dir.join("rooms"), thread),
+                room: SandboxLayout::for_thread(&project.fixture.dir.join("rooms"), thread),
                 store: project.store.clone(),
                 repository: "acme/api".to_owned(),
             },
@@ -60,8 +60,8 @@ impl Life {
     }
 
     fn left(&self) -> usize {
-        let taken = fs::read_dir(self.sandbox.lodging.room.taken());
-        taken.map_or(0, Iterator::count)
+        let exported = fs::read_dir(self.sandbox.lodging.room.exports_dir());
+        exported.map_or(0, Iterator::count)
     }
 }
 

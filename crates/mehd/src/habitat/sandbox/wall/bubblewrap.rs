@@ -2,7 +2,7 @@ use super::{Behind, Raised, Runs, Wall, WayOut};
 use crate::{
     adapter::Reply,
     agent_socket::bind_unix,
-    habitat::sandbox::{door::Listens, room::Room},
+    habitat::sandbox::{door::Listens, layout::SandboxLayout},
     host_environment,
     patience::output_within,
     private,
@@ -179,19 +179,19 @@ fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
     }
     its.add(["--hostname".as_ref(), "sandbox".as_ref()]);
     its.system();
-    let temporary = behind.room.temporary();
+    let temporary = behind.room.tmp_dir();
     its.add(["--bind".as_ref(), temporary.as_ref(), TEMPORARY.as_ref()]);
     its.empty(home);
     for path in &behind.reads {
         its.reads(path);
     }
-    let room = &behind.room;
+    let layout = &behind.room;
     its.writes(&behind.work);
-    its.writes(&room.inside());
+    its.writes(&layout.inside_dir());
     for path in &behind.writes {
         its.writes(path);
     }
-    for path in [room.doors(), room.given()] {
+    for path in [layout.proxy_dir(), layout.shared_dir()] {
         its.add(["--ro-bind".as_ref(), path.as_ref(), path.as_ref()]);
     }
     for (key, value) in &behind.environment {
@@ -231,9 +231,9 @@ fn first_behind(file: &Path) -> io::Result<Option<Pid>> {
     Ok(Pid::from_raw(pid).filter(|_| is_it))
 }
 
-fn left_in(room: &Room) -> io::Result<Vec<Pid>> {
+fn left_in(layout: &SandboxLayout) -> io::Result<Vec<Pid>> {
     let mut left = vec![];
-    for entry in unless_gone(fs::read_dir(room.sockets()))?
+    for entry in unless_gone(fs::read_dir(layout.sockets_dir()))?
         .into_iter()
         .flatten()
     {
@@ -267,7 +267,7 @@ async fn info_from(said: &fs::File, starter: &mut Child) -> Option<Info> {
 
 impl Bubblewrap {
     async fn raises(&self, behind: &Behind, runs: Runs) -> Result<Raised, String> {
-        let complaints = behind.room.complaints();
+        let complaints = behind.room.stderr_log();
         let complains = fs::File::create(&complaints).map_err(|error| error.to_string())?;
         let info = takes_info_also_once_nobody_reads_it().map_err(|error| error.to_string())?;
         let says = info.try_clone().map_err(|error| error.to_string())?;
@@ -297,9 +297,9 @@ impl Bubblewrap {
 }
 
 fn nothing_behind(folder: &Path) -> io::Result<Behind> {
-    let room = Room::of(folder, ThreadId::made_at(1));
+    let room = SandboxLayout::for_thread(folder, ThreadId::made_at(1));
     let work = folder.join("work");
-    room.make()?;
+    room.create_dirs()?;
     fs::create_dir(&work)?;
     Ok(Behind {
         room,
@@ -351,9 +351,9 @@ impl Wall for Bubblewrap {
         })
     }
 
-    fn opens(&self, room: &Room) -> io::Result<WayOut> {
-        let at = room.doors().join("out.sock");
-        let dialled_at = room.doors().join(relay::DIALLED);
+    fn opens(&self, layout: &SandboxLayout) -> io::Result<WayOut> {
+        let at = layout.proxy_dir().join("out.sock");
+        let dialled_at = layout.proxy_dir().join(relay::DIALLED);
         for socket in [&at, &dialled_at] {
             private::remove(socket)?;
         }
@@ -365,11 +365,11 @@ impl Wall for Bubblewrap {
         })
     }
 
-    fn path(&self, _: &Room, _: &[PathBuf], given: String) -> String {
+    fn path(&self, _: &SandboxLayout, _: &[PathBuf], given: String) -> String {
         given
     }
 
-    fn temporary(&self, _: &Room) -> PathBuf {
+    fn temporary(&self, _: &SandboxLayout) -> PathBuf {
         TEMPORARY.into()
     }
 
@@ -377,9 +377,9 @@ impl Wall for Bubblewrap {
         Box::pin(self.raises(behind, runs))
     }
 
-    fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()> {
+    fn ends<'a>(&'a self, layout: &'a SandboxLayout) -> Reply<'a, ()> {
         Box::pin(async {
-            let left = left_in(room).map_err(|error| error.to_string())?;
+            let left = left_in(layout).map_err(|error| error.to_string())?;
             for pid in &left {
                 let _ = kill_process(*pid, Signal::KILL);
             }
@@ -393,10 +393,10 @@ impl Wall for Bubblewrap {
         })
     }
 
-    fn serves(&self, room: &Room, port: u16) -> io::Result<bool> {
-        for first in left_in(room)? {
+    fn serves(&self, layout: &SandboxLayout, port: u16) -> io::Result<bool> {
+        for first in left_in(layout)? {
             let is_served = is_served_beside(first.as_raw_pid(), port);
-            if left_in(room)?.contains(&first) && is_served? {
+            if left_in(layout)?.contains(&first) && is_served? {
                 return Ok(true);
             }
         }

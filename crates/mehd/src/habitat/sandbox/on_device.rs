@@ -1,6 +1,6 @@
 use super::{
     door::{Keeper, Lodger},
-    room::{Room, threads_in},
+    layout::{SandboxLayout, list_sandbox_threads},
     starting::{Grounds, InRoom},
 };
 use crate::{
@@ -48,7 +48,7 @@ impl OnDevice {
             return Ok(known.clone());
         }
         let Some((tree, lives_in)) = self.lodgers.lives_in(thread)? else {
-            return match Room::of(&self.grounds.home.rooms(), thread).is_made() {
+            return match SandboxLayout::for_thread(&self.grounds.home.rooms(), thread).exists() {
                 true => Err("a sandbox has no thread".to_owned()),
                 false => Ok(None),
             };
@@ -71,7 +71,7 @@ impl SandboxProvider for OnDevice {
     }
 
     fn existing_threads(&self) -> BTreeSet<ThreadId> {
-        threads_in(&self.grounds.home.rooms())
+        list_sandbox_threads(&self.grounds.home.rooms())
     }
 
     fn sandbox_for(&self, thread: ThreadId) -> Result<Option<Arc<dyn SandboxHandle>>, String> {

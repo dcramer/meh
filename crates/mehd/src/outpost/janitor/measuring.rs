@@ -1,5 +1,5 @@
 use crate::{
-    habitat::{LivesIn, measured, sandbox::room::Room},
+    habitat::{LivesIn, measured, sandbox::layout::SandboxLayout},
     home::Home,
     outpost::Outpost,
     store::{StoreError, output::expiry::output_sizes_in},
@@ -87,9 +87,9 @@ impl Outpost {
                 owners.insert(measured(&tree), (thread, Part::Worktree));
             }
             owners.insert(files.of(thread), (thread, Part::Files));
-            let room = Room::of(&rooms, thread);
-            owners.insert(room.folder(), (thread, Part::Worktree));
-            owners.insert(room.agent(), (thread, Part::Sessions));
+            let layout = SandboxLayout::for_thread(&rooms, thread);
+            owners.insert(layout.root(), (thread, Part::Worktree));
+            owners.insert(layout.agent_dir(), (thread, Part::Sessions));
         }
         let find = self.finds_what_extensions_leave();
         let home = self.home().clone();

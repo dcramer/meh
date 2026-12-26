@@ -10,13 +10,13 @@ pub use opens::{rusts_own, toolchains};
 #[cfg(target_os = "macos")]
 pub use seatbelt::Seatbelt;
 
-use super::{door::Listens, room::Room};
+use super::{door::Listens, layout::SandboxLayout};
 use crate::{adapter::Reply, processes::Environment};
 use meh_link::habitat::WhyNot;
 use std::{ffi::OsString, io, os::fd::OwnedFd, path::PathBuf, sync::Arc};
 
 pub struct Behind {
-    pub room: Room,
+    pub room: SandboxLayout,
     pub work: PathBuf,
     pub reads: Vec<PathBuf>,
     pub writes: Vec<PathBuf>,
@@ -58,12 +58,12 @@ pub fn away_from_the_keychain(command: Vec<String>) -> Vec<String> {
 pub trait Wall: Send + Sync {
     fn first_part(&self) -> &'static str;
     fn check(&self) -> Reply<'_, (), WhyNot>;
-    fn opens(&self, room: &Room) -> io::Result<WayOut>;
-    fn path(&self, room: &Room, reads: &[PathBuf], given: String) -> String;
-    fn temporary(&self, room: &Room) -> PathBuf;
+    fn opens(&self, layout: &SandboxLayout) -> io::Result<WayOut>;
+    fn path(&self, layout: &SandboxLayout, reads: &[PathBuf], given: String) -> String;
+    fn temporary(&self, layout: &SandboxLayout) -> PathBuf;
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised>;
-    fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()>;
-    fn serves(&self, room: &Room, port: u16) -> io::Result<bool>;
+    fn ends<'a>(&'a self, layout: &'a SandboxLayout) -> Reply<'a, ()>;
+    fn serves(&self, layout: &SandboxLayout, port: u16) -> io::Result<bool>;
 
     fn runner_behind(&self, first: u32) -> u32 {
         first

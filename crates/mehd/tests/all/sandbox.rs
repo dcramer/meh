@@ -22,7 +22,7 @@ use mehd::{
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
         door::{Keeper, Lodger, Refused},
-        room::Room,
+        layout::SandboxLayout,
         wall::of_this_system,
     },
     harness::{model_service::GetsToItsModels, on_device},
@@ -58,7 +58,7 @@ impl HostCall for Nobody {
 struct Sandboxed {
     folder: Arc<meh_testing::Folder>,
     thread: ThreadId,
-    room: Room,
+    room: SandboxLayout,
     work: PathBuf,
     its: Arc<InRoom>,
     runners: Arc<Runners>,
@@ -181,7 +181,7 @@ pub fn grounds(home: Home, internet: Internet) -> Grounds {
 fn in_room(
     folder: &Path,
     thread: ThreadId,
-    room: &Room,
+    room: &SandboxLayout,
     work: &Path,
     internet: Internet,
 ) -> Arc<InRoom> {
@@ -211,8 +211,8 @@ impl Sandboxed {
     fn with(internet: Internet) -> Self {
         let folder = Arc::new(meh_testing::Folder::new());
         let thread = ThreadId::made_at(1);
-        let room = Room::of(&folder.join("rooms"), thread);
-        room.make().unwrap();
+        let room = SandboxLayout::for_thread(&folder.join("rooms"), thread);
+        room.create_dirs().unwrap();
         let work = folder.join("work");
         fs::create_dir_all(&work).unwrap();
         let its = in_room(&folder, thread, &room, &work, internet);
@@ -258,7 +258,7 @@ impl Sandboxed {
     }
 
     fn runners_there(&self) -> Vec<String> {
-        let all = fs::read_dir(self.room.sockets()).into_iter().flatten();
+        let all = fs::read_dir(self.room.sockets_dir()).into_iter().flatten();
         let names = all.map(|entry| entry.unwrap().file_name().into_string().unwrap());
         names
             .filter(|name| name.starts_with("r-") && name.ends_with(".sock"))
@@ -404,7 +404,7 @@ async fn a_thread_works_behind_the_wall() {
     assert_eq!(fs::read_to_string(its.work.join("here")).unwrap(), "made\n");
     let kept = "echo kept > \"$HOME/kept\"; cat \"$HOME/kept\"";
     assert_eq!(its.says(kept).await, "kept\n");
-    assert!(its.room.home().join("kept").exists());
+    assert!(its.room.home_dir().join("kept").exists());
     assert_eq!(its.runs("exit 3").await, Err("exit status: 3".to_owned()));
 }
 
@@ -415,7 +415,7 @@ async fn whats_outside_cant_be_read_written_or_reached() {
     let secret = its.folder.join("secret");
     fs::write(&secret, "a secret").unwrap();
     let real_home = std::env::var("HOME").unwrap();
-    let (secret, doors) = (secret.display(), its.room.doors());
+    let (secret, doors) = (secret.display(), its.room.proxy_dir());
     let other = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = other.local_addr().unwrap().port();
 
@@ -829,7 +829,7 @@ async fn a_key_you_gave_can_be_read_before_and_after_a_sandbox_rests() {
     let read = format!("cat {}", path.display());
     assert_eq!(its.says(&read).await, value.0);
     meh_testing::until(async || its.runners.rests().await, |rests| *rests).await;
-    its.room.rests();
+    its.room.cleanup_ephemeral();
     assert_eq!(its.says(&read).await, value.0);
     let changes = format!("echo x > {}", path.display());
     assert!(its.runs(&changes).await.is_err());

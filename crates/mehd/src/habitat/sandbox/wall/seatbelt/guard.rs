@@ -1,5 +1,5 @@
 use super::{block, kept::Kept, names, of_apple::UserFolders};
-use crate::habitat::{sandbox::room::Room, worktree::delete};
+use crate::habitat::{sandbox::layout::SandboxLayout, worktree::delete};
 use rustix::{
     process::{Pid, Signal, kill_process},
     stdio::dup2_stdin,
@@ -55,13 +55,13 @@ impl Guarded {
     pub fn new(
         name: String,
         kept: &Kept,
-        room: &Room,
+        layout: &SandboxLayout,
         leads_in_from: Option<UserFolders>,
         block: u16,
     ) -> Self {
         Self {
             leads_in_from,
-            folder: room.wall().join(&name),
+            folder: layout.isolation_dir().join(&name),
             name,
             room: kept.name.clone(),
             block,
@@ -88,8 +88,11 @@ impl Guarded {
         delete(&self.folder).map_err(|error| error.to_string())
     }
 
-    pub fn left_in(room: &Room) -> Vec<Self> {
-        let all = fs::read_dir(room.wall()).into_iter().flatten().flatten();
+    pub fn left_in(layout: &SandboxLayout) -> Vec<Self> {
+        let all = fs::read_dir(layout.isolation_dir())
+            .into_iter()
+            .flatten()
+            .flatten();
         let all = all.filter_map(|entry| fs::read(entry.path().join("guarded.json")).ok());
         all.filter_map(|its| serde_json::from_slice(&its).ok())
             .collect()

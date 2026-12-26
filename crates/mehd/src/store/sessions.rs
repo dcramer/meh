@@ -101,7 +101,7 @@ mod tests {
     use super::super::{Change, STEPS, tests::with_thread};
     use super::*;
     use crate::{
-        habitat::{Lodging, sandbox::room::Room},
+        habitat::{Lodging, sandbox::layout::SandboxLayout},
         migrate::migrate,
     };
 
@@ -189,7 +189,7 @@ mod tests {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
         let lodging = Lodging {
-            room: Room::of("/rooms".as_ref(), thread),
+            room: SandboxLayout::for_thread("/rooms".as_ref(), thread),
             store: "/stores/acme/api.git".into(),
             repository: "acme/api".to_owned(),
         };

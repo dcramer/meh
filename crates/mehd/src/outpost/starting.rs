@@ -2,7 +2,7 @@ use super::Outpost;
 use crate::{
     files::CanSee,
     formatting::error_string,
-    habitat::{self, LivesIn, NewSandbox, sandbox::room::Room},
+    habitat::{self, LivesIn, NewSandbox, sandbox::layout::SandboxLayout},
     repository::{self, Toward},
     search_path,
     worker::{NewThread, WorkerError},
@@ -211,7 +211,7 @@ impl Outpost {
         can.map_err(|its| its.why)?;
         let home = &self.0.home;
         Ok(NewSandbox {
-            room: Room::of(&home.rooms(), thread),
+            room: SandboxLayout::for_thread(&home.rooms(), thread),
             stores: home.stores(),
             git_proxy: self.git_proxy(repo, Toward::Fetching).await,
         })

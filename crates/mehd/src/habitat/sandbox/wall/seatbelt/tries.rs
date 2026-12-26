@@ -1,7 +1,7 @@
 use super::{Seatbelt, Started, block::PORTS, given::place, guard::PUTS_IT_BEHIND, names};
 use crate::{
     habitat::sandbox::{
-        room::Room,
+        layout::SandboxLayout,
         wall::{Behind, Listens, Wall as _},
     },
     patience::answer_within,
@@ -29,8 +29,8 @@ impl Seatbelt {
     pub(super) async fn tries_to_get_out(&self) -> Result<(), String> {
         let temp_dir = TempDir::new().map_err(say)?;
         let folder = temp_dir.canonicalize().map_err(say)?;
-        let room = Room::of(&folder, ThreadId::made_at(0));
-        room.make().map_err(say)?;
+        let room = SandboxLayout::for_thread(&folder, ThreadId::made_at(0));
+        room.create_dirs().map_err(say)?;
         let (work, hidden) = (folder.join("work"), folder.join("hidden"));
         fs::create_dir_all(&work).map_err(say)?;
         fs::write(&hidden, "hidden").map_err(say)?;
@@ -55,7 +55,7 @@ impl Seatbelt {
             environment,
             ..
         } = &started;
-        let program = behind.room.given().join("tries");
+        let program = behind.room.shared_dir().join("tries");
         place(&program, meh_mac_room::TRIES_TO_GET_OUT, 0o755).map_err(say)?;
         let job = format!("{}.job", guarded.name);
         let mut tries = Command::new(PUTS_IT_BEHIND);

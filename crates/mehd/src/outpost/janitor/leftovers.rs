@@ -1,5 +1,5 @@
 use crate::{
-    habitat::{delete, sandbox::room::threads_in},
+    habitat::{delete, sandbox::layout::list_sandbox_threads},
     outpost::Outpost,
     worker::WorkerError,
 };
@@ -65,7 +65,7 @@ impl Outpost {
     pub async fn clean_rooms(&self) -> Result<(), WorkerError> {
         let rooms = self.home().rooms();
         let there = rooms.clone();
-        let there = meh_telemetry::blocking(move || threads_in(&there)).await?;
+        let there = meh_telemetry::blocking(move || list_sandbox_threads(&there)).await?;
         let known = self.worker().look_up(|reads| reads.these(&there))?;
         let used: HashSet<_> = known
             .into_iter()

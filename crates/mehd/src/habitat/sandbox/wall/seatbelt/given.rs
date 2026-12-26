@@ -4,7 +4,7 @@ use super::{
     profile::of_everyone,
 };
 use crate::{
-    habitat::sandbox::{room::Room, wall::Behind},
+    habitat::sandbox::{layout::SandboxLayout, wall::Behind},
     ports::{BLOCK, Block},
     processes::Environment,
     search_path::all_in,
@@ -34,8 +34,8 @@ const NOHUP_WITHOUT_LAUNCHD: &str = r#"trap '' HUP
 exec "$@"
 "#;
 
-fn programs(room: &Room) -> PathBuf {
-    room.on_a_mac().join("bin")
+fn programs(layout: &SandboxLayout) -> PathBuf {
+    layout.macos_dir().join("bin")
 }
 
 pub fn place(file: &Path, content: &[u8], mode: u32) -> io::Result<()> {
@@ -51,14 +51,14 @@ fn for_a_shell(path: &Path) -> io::Result<String> {
     Ok(quoted.into_owned())
 }
 
-pub fn path(room: &Room, reads: &[PathBuf], given: &str, apple: &Apple) -> String {
+pub fn path(layout: &SandboxLayout, reads: &[PathBuf], given: &str, apple: &Apple) -> String {
     let reads = reads.iter().cloned().chain(of_everyone(apple));
     let reads: Vec<_> = reads.filter_map(|path| path.canonicalize().ok()).collect();
     let may_read = |folder: &PathBuf| {
         let really = folder.canonicalize();
         really.is_ok_and(|really| reads.iter().any(|path| really.starts_with(path)))
     };
-    let first = programs(room);
+    let first = programs(layout);
     let mut all = vec![first];
     for folder in split_paths(given).filter(may_read) {
         let before = match folder == Path::new(SHIMMED_BY_APPLE) {
@@ -75,8 +75,8 @@ pub fn path(room: &Room, reads: &[PathBuf], given: &str, apple: &Apple) -> Strin
     joined.unwrap_or_else(|| given.to_owned())
 }
 
-fn wrap(room: &Room, path: &str, loads: &str) -> io::Result<()> {
-    let own = programs(room);
+fn wrap(layout: &SandboxLayout, path: &str, loads: &str) -> io::Result<()> {
+    let own = programs(layout);
     fs::create_dir_all(&own)?;
     for name in DROPPED_BY_A_SHELL {
         let mut found = all_in(path, name).filter(|found| !found.starts_with(&own));
@@ -93,8 +93,8 @@ fn wrap(room: &Room, path: &str, loads: &str) -> io::Result<()> {
     place(&own.join("nohup"), nohup.as_bytes(), 0o755)
 }
 
-fn finds_tools(room: &Room, folders: &UserFolders) -> io::Result<PathBuf> {
-    let cache = room.cache();
+fn finds_tools(layout: &SandboxLayout, folders: &UserFolders) -> io::Result<PathBuf> {
+    let cache = layout.cache_dir();
     if !cache.symlink_metadata()?.is_dir() {
         return Err(io::ErrorKind::NotADirectory.into());
     }
@@ -108,19 +108,23 @@ fn finds_tools(room: &Room, folders: &UserFolders) -> io::Result<PathBuf> {
     Ok(own)
 }
 
-fn builds_with_xcode(room: &Room, name: &str, path: &str) -> io::Result<Option<PathBuf>> {
-    let own = programs(room);
+fn builds_with_xcode(
+    layout: &SandboxLayout,
+    name: &str,
+    path: &str,
+) -> io::Result<Option<PathBuf>> {
+    let own = programs(layout);
     let mut found = all_in(path, SWIFT).filter(|found| !found.starts_with(&own));
     let Some(swift) = found.next() else {
         return Ok(None);
     };
-    let (swift, temporary) = (for_a_shell(&swift)?, for_a_shell(&room.temporary())?);
+    let (swift, temporary) = (for_a_shell(&swift)?, for_a_shell(&layout.tmp_dir())?);
     let script = format!(
         "#!/bin/sh\nexport TMPDIR={temporary} {FOLDERS_OF_ITS_OWN}={name}\nexec {swift} {WITHOUT_ITS_OWN_SANDBOX} \"$@\"\n"
     );
     let wrapped = own.join(SWIFT);
     place(&wrapped, script.as_bytes(), 0o755)?;
-    let settings = room.on_a_mac().join("room.xcconfig");
+    let settings = layout.macos_dir().join("room.xcconfig");
     let says = format!(
         "OTHER_SWIFT_FLAGS = $(inherited) {WITHOUT_ITS_OWN_SANDBOX}\n\
          ENABLE_USER_SCRIPT_SANDBOXING = NO\n\
@@ -138,15 +142,15 @@ pub fn give(
     apple: &Apple,
     roots: Option<&str>,
 ) -> io::Result<Environment> {
-    let room = &behind.room;
-    let own = room.on_a_mac();
+    let layout = &behind.room;
+    let own = layout.macos_dir();
     fs::create_dir_all(&own)?;
     let library = own.join(LIBRARY);
     place(&library, meh_mac_room::PORTS_FROM_THE_BLOCK, 0o755)?;
     let loads = format!("export {LOADS}={}\n", for_a_shell(&library)?);
     let mut environment = behind.environment.clone();
     let path = environment.get("PATH").cloned().unwrap_or_default();
-    wrap(room, &path, &loads)?;
+    wrap(layout, &path, &loads)?;
     let bash = own.join("bash");
     place(&bash, loads.as_bytes(), 0o644)?;
     let zsh = format!("{loads}[ ! -r ~/.zshenv ] || . ~/.zshenv\n");
@@ -157,7 +161,7 @@ pub fn give(
     }
 
     let text = |path: &Path| path.display().to_string();
-    let turn = room.inside().join("next-port");
+    let turn = layout.inside_dir().join("next-port");
     let its = [
         ("BASH_ENV", text(&bash)),
         ("ZDOTDIR", text(&own)),
@@ -176,9 +180,9 @@ pub fn give(
         place(&file, roots.as_bytes(), 0o644)?;
         environment.extend(READ_ROOTS_FROM.map(|name| (name.to_owned(), text(&file))));
     }
-    let settings = builds_with_xcode(room, name, &path)?;
+    let settings = builds_with_xcode(layout, name, &path)?;
     let tools = apple.folders.as_ref();
-    let tools = tools.and_then(|folders| finds_tools(room, folders).ok());
+    let tools = tools.and_then(|folders| finds_tools(layout, folders).ok());
     let developer = [
         (TOOLS, tools),
         ("XCODE_XCCONFIG_FILE", settings),

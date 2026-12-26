@@ -4,7 +4,7 @@ use mehd::{
     git::command,
     habitat::{
         ExportError, ExportLimits, Habitat, LivesIn, NewTree, OnUnsaved, Repo, Repos, Worktree,
-        sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, room::Room},
+        sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, layout::SandboxLayout},
     },
     home::Home,
     internet::Internet,
@@ -82,7 +82,7 @@ fn a_life() -> Life {
     fs::write(local.join("SKILL.md"), "Only here.").unwrap();
 
     let thread = ThreadId::made_at(1);
-    let room = Room::of(&home.rooms(), thread);
+    let room = SandboxLayout::for_thread(&home.rooms(), thread);
     let new = NewTree {
         repo: repo.clone(),
         root: home.worktrees(),

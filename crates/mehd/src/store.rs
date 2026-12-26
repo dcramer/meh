@@ -1261,7 +1261,7 @@ fn said(query: &mut rusqlite::CachedStatement, thread: ThreadId) -> Result<Optio
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::habitat::{Lodging, sandbox::room::Room};
+    use crate::habitat::{Lodging, sandbox::layout::SandboxLayout};
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use meh_proto::{
         content::Looks,
@@ -1365,7 +1365,7 @@ pub mod tests {
         assert_eq!(local.lives_in, LivesIn::Host);
         assert_eq!(local.repo, PathBuf::from("/r"));
         let lodging = Lodging {
-            room: Room::of(&folder.join("rooms"), thread),
+            room: SandboxLayout::for_thread(&folder.join("rooms"), thread),
             store: folder.join("stores/acme/api.git"),
             repository: "acme/api".to_owned(),
         };

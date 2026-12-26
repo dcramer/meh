@@ -11,7 +11,7 @@ mod tries;
 use super::{Behind, Raised, Runs, Wall, WayOut};
 use crate::{
     adapter::Reply,
-    habitat::sandbox::{door::Listens, room::Room},
+    habitat::sandbox::{door::Listens, layout::SandboxLayout},
     ports::takes_connections,
     processes::Environment,
 };
@@ -92,8 +92,8 @@ impl Started {
 
 impl Seatbelt {
     async fn starts(&self, behind: &Behind) -> Result<Started, String> {
-        let room = &behind.room;
-        let kept = Kept::of(room).map_err(say)?.ok_or(HAS_NO_DOOR)?;
+        let layout = &behind.room;
+        let kept = Kept::of(layout).map_err(say)?.ok_or(HAS_NO_DOOR)?;
         let held = aside(Block::take).await?;
         let name = format!("{}.{:08x}", kept.name, rand::random::<u32>());
         let apple = Apple::here();
@@ -101,8 +101,8 @@ impl Seatbelt {
         let environment = given::give(behind, &name, held.first, &apple, roots).map_err(say)?;
         let links = match &apple.folders {
             Some(folders) => {
-                let cache = room.cache().join("of-macos");
-                folders.lead_into(&name, &room.temporary(), &cache)
+                let cache = layout.cache_dir().join("of-macos");
+                folders.lead_into(&name, &layout.tmp_dir(), &cache)
             }
             None => Ok(vec![]),
         };
@@ -117,7 +117,7 @@ impl Seatbelt {
             },
             &apple,
         );
-        let guarded = Guarded::new(name, &kept, room, apple.folders, held.first);
+        let guarded = Guarded::new(name, &kept, layout, apple.folders, held.first);
         Ok(Started {
             file: guarded.keep(&profile).map_err(say)?,
             guarded,
@@ -128,7 +128,7 @@ impl Seatbelt {
 
     async fn raises(&self, behind: &Behind, runs: Runs) -> Result<Raised, String> {
         let started = self.starts(behind).await?;
-        let complaints = behind.room.complaints();
+        let complaints = behind.room.stderr_log();
         let program = runs.command.first().ok_or("a sandbox runs nothing")?;
         let mut command = Command::new(program);
         command
@@ -175,8 +175,8 @@ impl Wall for Seatbelt {
         Box::pin(async { Ok(self.tries_to_get_out().await?) })
     }
 
-    fn opens(&self, room: &Room) -> io::Result<WayOut> {
-        let (kept, listener) = Kept::open(room)?;
+    fn opens(&self, layout: &SandboxLayout) -> io::Result<WayOut> {
+        let (kept, listener) = Kept::open(layout)?;
         listener.set_nonblocking(true)?;
         Ok(WayOut {
             listens: Listens::OnAPort(TcpListener::from_std(listener)?),
@@ -186,25 +186,25 @@ impl Wall for Seatbelt {
         })
     }
 
-    fn path(&self, room: &Room, reads: &[PathBuf], given: String) -> String {
-        given::path(room, reads, &given, &Apple::here())
+    fn path(&self, layout: &SandboxLayout, reads: &[PathBuf], given: String) -> String {
+        given::path(layout, reads, &given, &Apple::here())
     }
 
-    fn temporary(&self, room: &Room) -> PathBuf {
-        room.temporary()
+    fn temporary(&self, layout: &SandboxLayout) -> PathBuf {
+        layout.tmp_dir()
     }
 
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised> {
         Box::pin(self.raises(behind, runs))
     }
 
-    fn serves(&self, _: &Room, port: u16) -> io::Result<bool> {
+    fn serves(&self, _: &SandboxLayout, port: u16) -> io::Result<bool> {
         Ok(takes_connections(port))
     }
 
-    fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()> {
+    fn ends<'a>(&'a self, layout: &'a SandboxLayout) -> Reply<'a, ()> {
         Box::pin(async move {
-            let left = Guarded::left_in(room);
+            let left = Guarded::left_in(layout);
             aside(move || left.iter().try_for_each(Guarded::ends)).await
         })
     }

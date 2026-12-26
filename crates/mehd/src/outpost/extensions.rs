@@ -235,9 +235,11 @@ impl Outpost {
             .join(mark);
         let (data, cache, opens) = match self.worker().local(thread).map_err(error_string)?.lives_in
         {
-            LivesIn::Sandbox(Lodging { room, .. }) if !package.runs_on_the_device() => {
-                (room.data_of(&folder), room.cache_of(&folder), None)
-            }
+            LivesIn::Sandbox(Lodging { room, .. }) if !package.runs_on_the_device() => (
+                room.extension_data_dir(&folder),
+                room.extension_cache_dir(&folder),
+                None,
+            ),
             LivesIn::Host | LivesIn::Folder | LivesIn::Sandbox(_) => {
                 let data = all.join(DATA).join(thread.to_string()).join(&folder);
                 (data, all.join(CACHE).join(folder), opens)

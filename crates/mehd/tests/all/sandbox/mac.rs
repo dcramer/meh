@@ -34,7 +34,7 @@ fn links_into(its: &Sandboxed) -> Vec<PathBuf> {
         .iter()
         .flat_map(|folder| fs::read_dir(folder).unwrap());
     let all = all.flatten().map(|entry| entry.path());
-    let room = its.room.inside().canonicalize().unwrap();
+    let room = its.room.inside_dir().canonicalize().unwrap();
     all.filter(|path| fs::read_link(path).is_ok_and(|to| to.starts_with(&room)))
         .collect()
 }
@@ -128,7 +128,12 @@ async fn a_room_has_its_door_at_the_same_port_after_mehd_restarts() {
     let again = its.again(Internet::nowhere());
     again.ensure_proxy_open().unwrap();
     assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
-    let kept = its.room.wall().join("kept.json").display().to_string();
+    let kept = its
+        .room
+        .isolation_dir()
+        .join("kept.json")
+        .display()
+        .to_string();
     assert!(its.runs(&format!("cat {kept}")).await.is_err());
     assert!(its.runs(&format!("echo x > {kept}")).await.is_err());
 }
@@ -150,7 +155,7 @@ async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
     next.clears().await.unwrap();
     all_end(&left).await;
     assert!(links_into(&its).is_empty());
-    let kept = fs::read_dir(its.room.wall()).unwrap().flatten();
+    let kept = fs::read_dir(its.room.isolation_dir()).unwrap().flatten();
     let kept: Vec<_> = kept.map(|entry| entry.file_name()).collect();
     assert_eq!(kept, ["kept.json"]);
 }

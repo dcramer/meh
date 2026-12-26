@@ -2,8 +2,8 @@ use super::{
     Lodging,
     dialled::DialledIn,
     door::{Keys, RoomDoor},
+    layout::SandboxLayout,
     on_device::Landlord,
-    room::Room,
     wall::{Behind, Runs, Wall, rusts_own, toolchains},
 };
 use crate::{
@@ -56,7 +56,7 @@ struct Opened {
 pub struct InRoom {
     grounds: Arc<Grounds>,
     thread: ThreadId,
-    room: Room,
+    layout: SandboxLayout,
     store: PathBuf,
     work: PathBuf,
     opened: Mutex<Option<Arc<Opened>>>,
@@ -77,7 +77,7 @@ impl InRoom {
         Self {
             grounds,
             thread,
-            room: its.room,
+            layout: its.room,
             store: its.store,
             work,
             opened: Mutex::default(),
@@ -91,9 +91,9 @@ impl InRoom {
         }
         let landlord = &self.grounds.landlord;
         let lodger = landlord.lodger(self.thread)?;
-        self.room.make().map_err(said)?;
-        let keys = Keys::kept_in(&self.room.keys()).map_err(said)?;
-        let way = self.grounds.wall.opens(&self.room).map_err(said)?;
+        self.layout.create_dirs().map_err(said)?;
+        let keys = Keys::kept_in(&self.layout.keys_file()).map_err(said)?;
+        let way = self.grounds.wall.opens(&self.layout).map_err(said)?;
         let binds_it_itself = way.dialled_at.is_none();
         let dialled = way.dialled_at.zip(lodger.port).and_then(|(at, port)| {
             let opened = DialledIn::open(port, &at);
@@ -143,9 +143,9 @@ impl InRoom {
         let mut all = opened.door.environment(opened.port);
         let its = [
             ("PATH", path),
-            ("HOME", own(&self.room.home())),
-            ("TMPDIR", own(&self.grounds.wall.temporary(&self.room))),
-            ("XDG_CACHE_HOME", own(&self.room.cache())),
+            ("HOME", own(&self.layout.home_dir())),
+            ("TMPDIR", own(&self.grounds.wall.temporary(&self.layout))),
+            ("XDG_CACHE_HOME", own(&self.layout.cache_dir())),
             ("LANG", LANGUAGE.to_owned()),
         ];
         all.extend(its.map(|(name, value)| (name.to_owned(), value)));
@@ -181,7 +181,7 @@ impl InRoom {
             writes.push(folder);
         }
         Ok(Behind {
-            room: self.room.clone(),
+            room: self.layout.clone(),
             work: self.work.clone(),
             reads: self.reads(),
             writes,
@@ -192,8 +192,8 @@ impl InRoom {
 
     async fn starts(&self, new: New<'_>) -> Result<u32, String> {
         let opened = self.door()?;
-        self.room.make().map_err(said)?;
-        self.room.wakes().map_err(said)?;
+        self.layout.create_dirs().map_err(said)?;
+        self.layout.clear_cached_status().map_err(said)?;
         fs::create_dir_all(&self.work).map_err(said)?;
         let behind = self.behind(&opened).map_err(said)?;
         let listener = UnixListener::bind(&new.socket).map_err(said)?;
@@ -202,7 +202,7 @@ impl InRoom {
             program.clone().into(),
             "runner".into(),
             "--home".into(),
-            self.room.inside().into(),
+            self.layout.inside_dir().into(),
             "--id".into(),
             new.id.into(),
             "--program".into(),
@@ -217,13 +217,13 @@ impl InRoom {
             listens_on: listener.into(),
         };
         let raised = wall.raise(&behind, runs).await?;
-        let file = runner_pid_file(&self.room.sockets(), new.id);
+        let file = runner_pid_file(&self.layout.sockets_dir(), new.id);
         fs::write(file, raised.first.to_string()).map_err(said)?;
         Ok(raised.first)
     }
 
     fn gives_skills(&self, packs: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
-        let given = self.room.skills();
+        let given = self.layout.skills_dir();
         delete(&given)?;
         let mut all = vec![];
         for (at, pack) in packs.iter().enumerate() {
@@ -241,7 +241,7 @@ impl InRoom {
         let Some(known) = its.models_file(&spec.sign_in, spec.program.version) else {
             return Ok(None);
         };
-        let to = self.room.models();
+        let to = self.layout.models_file();
         match fs::copy(known, &to) {
             Ok(_) => Ok(Some(to)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -265,12 +265,12 @@ impl InRoom {
         }
         let kept_in = own.and_then(|own| own.told_in.is_none().then_some(own.folder));
         if let Some(name) = on_device(spec.harness).temporary_variable() {
-            let folder = self.grounds.wall.temporary(&self.room);
+            let folder = self.grounds.wall.temporary(&self.layout);
             let folder = folder.display().to_string();
             spec.told.environment.insert(name.to_owned(), folder);
         }
         if let Some(adapter) = &mut spec.adapter {
-            adapter.keeps_in = self.room.agent();
+            adapter.keeps_in = self.layout.agent_dir();
             adapter.in_a_sandbox = true;
         }
         let has_a_key = spec.sign_in.api_key.is_some();
@@ -281,7 +281,7 @@ impl InRoom {
             ..its
         });
         spec.sign_in = SignInSpec {
-            home: Some(self.room.agent()),
+            home: Some(self.layout.agent_dir()),
             api_key: has_a_key.then(|| opened.door.placeholder().to_owned()),
             plan: spec.sign_in.plan,
             provider,
@@ -302,7 +302,7 @@ impl Starts for InRoom {
     }
 
     fn pid_of(&self, id: &str, _said: u32, _peer: Option<u32>) -> Option<u32> {
-        let file = runner_pid_file(&self.room.sockets(), id);
+        let file = runner_pid_file(&self.layout.sockets_dir(), id);
         fs::read_to_string(file).ok()?.trim().parse().ok()
     }
 
@@ -316,16 +316,16 @@ impl Starts for InRoom {
 
     fn clears(&self) -> Reply<'_, ()> {
         Box::pin(async {
-            self.grounds.wall.ends(&self.room).await?;
+            self.grounds.wall.ends(&self.layout).await?;
             self.closes();
-            delete(&self.room.sockets()).map_err(said)
+            delete(&self.layout.sockets_dir()).map_err(said)
         })
     }
 }
 
 impl SandboxHandle for InRoom {
     fn socket_dir(&self) -> PathBuf {
-        self.room.sockets()
+        self.layout.sockets_dir()
     }
 
     fn ensure_proxy_open(&self) -> Result<(), String> {
@@ -337,11 +337,11 @@ impl SandboxHandle for InRoom {
     }
 
     fn is_port_listening(&self, port: u16) -> Result<bool, String> {
-        self.grounds.wall.serves(&self.room, port).map_err(said)
+        self.grounds.wall.serves(&self.layout, port).map_err(said)
     }
 
     fn rewrite_path(&self, given: String) -> String {
-        self.grounds.wall.path(&self.room, &self.reads(), given)
+        self.grounds.wall.path(&self.layout, &self.reads(), given)
     }
 
     fn is_signed_in(&self) -> bool {

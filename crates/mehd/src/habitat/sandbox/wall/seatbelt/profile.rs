@@ -155,11 +155,11 @@ pub fn of(behind: &Behind, its: &Its, apple: &Apple) -> String {
     if let Some(app) = &apple.xcode {
         rules.folder(READ, &app.join("Contents"));
     }
-    let room = &behind.room;
-    for path in behind.reads.iter().chain([&room.given()]) {
+    let layout = &behind.room;
+    for path in behind.reads.iter().chain([&layout.shared_dir()]) {
         rules.folder(READ, path);
     }
-    let own = [behind.work.clone(), room.inside()];
+    let own = [behind.work.clone(), layout.inside_dir()];
     for path in own.iter().chain(&behind.writes) {
         rules.folder(WRITE, path);
     }

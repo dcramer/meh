@@ -7,12 +7,12 @@ pub mod door;
 #[cfg(test)]
 mod fixture;
 mod inside;
+pub mod layout;
 mod lives;
 mod objects;
 mod older;
 mod on_device;
 mod refused;
-pub mod room;
 mod starting;
 mod store;
 pub mod wall;

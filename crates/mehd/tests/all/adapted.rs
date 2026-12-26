@@ -34,7 +34,7 @@ use mehd::{
         sandbox::{
             Grounds, InRoom, Landlord,
             door::{Keeper, Lodger, Refused},
-            room::Room,
+            layout::SandboxLayout,
             wall::of_this_system,
         },
     },
@@ -368,11 +368,11 @@ fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<InRoo
     };
     let thread = ThreadId::made_at(1);
     let lodging = Lodging {
-        room: Room::of(&folder.join("rooms"), thread),
+        room: SandboxLayout::for_thread(&folder.join("rooms"), thread),
         store: folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
     };
-    lodging.room.make().unwrap();
+    lodging.room.create_dirs().unwrap();
     let work = folder.join("work");
     Arc::new(InRoom::new(Arc::new(grounds), thread, lodging, work))
 }

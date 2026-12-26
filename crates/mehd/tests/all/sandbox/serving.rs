@@ -7,7 +7,7 @@ use mehd::{
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
         door::{Keeper, Lodger, Refused},
-        room::Room,
+        layout::SandboxLayout,
     },
     home::Home,
     internet::Internet,
@@ -48,8 +48,8 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     let held = crate::Port::reserve();
     let port = held.number;
     let thread = ThreadId::made_at(1);
-    let room = Room::of(&folder.join("rooms"), thread);
-    room.make().unwrap();
+    let room = SandboxLayout::for_thread(&folder.join("rooms"), thread);
+    room.create_dirs().unwrap();
     let work = folder.join("work");
     fs::create_dir_all(&work).unwrap();
     fs::write(work.join("hello"), "from inside").unwrap();

@@ -178,10 +178,10 @@ impl Sandbox {
     }
 
     async fn makes_a_place(&self, bytes: u64) -> Result<TempDir, Stops> {
-        let room = self.lodging.room.clone();
+        let layout = self.lodging.room.clone();
         let makes = move || {
-            room.sweeps_what_was_taken();
-            let place = TempDir::new_in(&room.taken())?;
+            layout.cleanup_stale_exports();
+            let place = TempDir::new_in(&layout.exports_dir())?;
             check_room(&place, bytes)?;
             Ok(place)
         };
