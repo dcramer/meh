@@ -1,6 +1,6 @@
 use super::{super::Outpost, NotChecked, locked};
 use crate::{
-    let_in, log_error,
+    group_access, log_error,
     mcp_servers::{self, ServerConfig, ServerSource},
     search_path,
     worker::{Worker, WorkerError},
@@ -388,7 +388,9 @@ impl Outpost {
         let lets_in = match &locked {
             Some(path) => {
                 let environment = search_path::now().await.into_iter().collect();
-                let_in::through(path, &environment).await.is_some()
+                group_access::launcher_for(path, &environment)
+                    .await
+                    .is_some()
             }
             None => false,
         };

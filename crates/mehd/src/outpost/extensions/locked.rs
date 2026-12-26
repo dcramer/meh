@@ -1,4 +1,4 @@
-use crate::let_in::{WayIn, way_into};
+use crate::group_access::{GroupAccess, check_path};
 use meh_proto::extension::{Fix, Lack, Works};
 use std::path::Path;
 
@@ -17,16 +17,16 @@ pub fn with_a_way_in(works: Works) -> Works {
 
 fn opened(mut lack: Lack, once_joined: &str) -> Lack {
     match lack.fix.locked.take() {
-        Some(path) => says(lack, &way_into(&path), &path, once_joined),
+        Some(path) => says(lack, &check_path(&path), &path, once_joined),
         None => lack,
     }
 }
 
-fn says(lack: Lack, way: &WayIn, path: &Path, once_joined: &str) -> Lack {
+fn says(lack: Lack, access: &GroupAccess, path: &Path, once_joined: &str) -> Lack {
     let Lack { what, fix } = lack;
     let path = path.display();
-    match way {
-        WayIn::Join(group) => Lack {
+    match access {
+        GroupAccess::NeedsGroup(group) => Lack {
             what,
             fix: Fix {
                 setup: Some(format!("This user can't open {path}. The command lets it.")),
@@ -34,11 +34,11 @@ fn says(lack: Lack, way: &WayIn, path: &Path, once_joined: &str) -> Lack {
                 locked: None,
             },
         },
-        WayIn::Joined(_) => Lack {
+        GroupAccess::InGroup(_) => Lack {
             what: once_joined.to_owned(),
             fix: Fix::default(),
         },
-        WayIn::Unknown => {
+        GroupAccess::Unknown => {
             let setup = format!("This user can't open {path}. Find out what would let it.");
             let setup = Some(fix.setup.unwrap_or(setup));
             Lack {
@@ -61,14 +61,16 @@ mod tests {
         };
         let path = Path::new("/dev/dri/renderD128");
         let says = |way| says(slow(), &way, path, "Better after a restart");
-        let join = says(WayIn::Join("render".to_owned())).fix.for_an_agent();
+        let join = says(GroupAccess::NeedsGroup("render".to_owned()))
+            .fix
+            .for_an_agent();
         assert!(join.unwrap().contains("`sudo usermod -aG render $USER`"));
 
-        let restart = says(WayIn::Joined("render".to_owned()));
+        let restart = says(GroupAccess::InGroup("render".to_owned()));
         assert_eq!(restart.what, "Better after a restart");
         assert_eq!(restart.fix.for_an_agent(), None, "an agent can't do it");
 
-        let unknown = says(WayIn::Unknown).fix;
+        let unknown = says(GroupAccess::Unknown).fix;
         assert_eq!(unknown.command, None);
         assert!(unknown.setup.unwrap().contains("/dev/dri/renderD128"));
     }

@@ -4,7 +4,7 @@ use super::{
     values,
 };
 use crate::{
-    let_in,
+    group_access,
     process::{Process, Programs},
     processes::{self, Environment},
     rpc::{self, Incoming, Peer, RpcError},
@@ -33,13 +33,13 @@ pub struct Start {
 
 impl Start {
     pub async fn command(&self) -> Command {
-        let through = match &self.opens {
-            Some(path) => let_in::through(path, &self.environment).await,
+        let launcher = match &self.opens {
+            Some(path) => group_access::launcher_for(path, &self.environment).await,
             None => None,
         };
-        let mut command = match through {
-            Some(through) => through
-                .starts(&self.command, &self.args, &self.environment)
+        let mut command = match launcher {
+            Some(launcher) => launcher
+                .command(&self.command, &self.args, &self.environment)
                 .into(),
             None => {
                 let mut command = Command::new(&self.command);

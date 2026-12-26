@@ -8,8 +8,8 @@ pub use tidying::Leftover;
 
 use super::Outpost;
 use crate::{
+    group_access::{GroupAccess, check_path},
     habitat::{LivesIn, Lodging},
-    let_in::{WayIn, way_into},
     mcp::{self, Start},
     process::Process,
     processes::{self, Environment},
@@ -321,7 +321,7 @@ impl Outpost {
         let locked = checked.works.locked();
         let is_news = |path: &&Path| opens.as_deref() != Some(*path);
         if let Some(path) = locked.filter(is_news).map(Path::to_owned)
-            && matches!(way_into(&path), WayIn::Joined(_))
+            && matches!(check_path(&path), GroupAccess::InGroup(_))
         {
             ready.opens = Some(path);
             if let Ok(again) = ready.check(name, &ours).await
