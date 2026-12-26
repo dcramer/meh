@@ -15,12 +15,13 @@ use meh_link::{
 use meh_proto::id::{DeviceId, ProfileId};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, slice};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "snake_case")]
 pub enum ShownBy {
     Page,
+    Profile,
     Sheet,
     Menu,
 }
@@ -63,42 +64,61 @@ fn said(index: &Index, shown: &Shows<UsageKept>, now: u64) -> Value {
         .iter()
         .filter_map(|(id, _)| Some(usage::used(index, known?, *id, now)))
         .collect();
-    let cards: Vec<_> = profiles
-        .iter()
-        .enumerate()
-        .map(|(at, (id, profile))| card(index, known, *id, profile, used.get(at), now))
-        .collect();
-    let uncounted: BTreeSet<DeviceId> = profiles
-        .iter()
-        .filter_map(|(id, _)| Some(usage::uncounted(index, known?, *id)))
-        .flatten()
-        .collect();
-    let uncounted: Vec<_> = uncounted
-        .iter()
-        .filter_map(|id| Some(index.state.devices.get(id)?.name.clone()))
-        .collect();
-    let says = match (known, shown.why_not()) {
+    let in_all = |tokens: String, uncounted: &BTreeSet<DeviceId>| match (known, shown.why_not()) {
         (Some(_), _) => {
-            let total = total(used.iter().map(|its| its.tokens).sum());
-            let without = usage::without(&uncounted);
-            let all = without.map_or(total.clone(), |it| format!("{total}, without {it}"));
-            shown
-                .as_of()
-                .map_or(all.clone(), |as_of| format!("{as_of}: {all}"))
+            let all = match usage::without(&names(index, uncounted)) {
+                Some(without) => format!("{tokens}, without {without}"),
+                None => tokens,
+            };
+            match shown.as_of() {
+                Some(as_of) => format!("{as_of}: {all}"),
+                None => all,
+            }
         }
         (None, Some(why)) => why,
         (None, None) => "Asking your gateway".to_owned(),
     };
-    let no_profiles = known.map_or(says.as_str(), |_| "There are no profiles yet.");
+    let uncounted = |id: ProfileId| -> BTreeSet<DeviceId> {
+        let its = known.map(|known| usage::uncounted(index, known, id));
+        its.into_iter().flatten().collect()
+    };
+    let cards: Vec<_> = profiles
+        .iter()
+        .enumerate()
+        .map(|(at, (id, profile))| {
+            let its = used.get(at);
+            let says = in_all(
+                its.map(cost_and_tokens).unwrap_or_default(),
+                &uncounted(*id),
+            );
+            let days = days(its.map_or(&[], slice::from_ref));
+            card(index, known, *id, profile, &says, &days, now)
+        })
+        .collect();
+    let everywhere = profiles.iter().flat_map(|(id, _)| uncounted(*id)).collect();
+    let tokens = total(used.iter().map(|its| its.tokens).sum());
     json!({
         "heard": "usage",
         "period": format!("Last {DAYS_SHOWN} days"),
         "profiles": cards,
-        "no_profiles": no_profiles,
-        "says": says,
+        "says": in_all(tokens, &everywhere),
         "is_known": known.is_some(),
         "days": days(&used),
     })
+}
+
+fn names(index: &Index, devices: &BTreeSet<DeviceId>) -> Vec<String> {
+    let devices = devices.iter();
+    let named = devices.filter_map(|id| index.state.devices.get(id));
+    named.map(|device| device.name.clone()).collect()
+}
+
+fn cost_and_tokens(used: &Used) -> String {
+    let tokens = total(used.tokens);
+    match &used.billed {
+        Some(cost) => format!("{cost}, {tokens}"),
+        None => tokens,
+    }
 }
 
 fn card(
@@ -106,7 +126,8 @@ fn card(
     known: Option<&UsageKept>,
     id: ProfileId,
     profile: &Profile,
-    used: Option<&Used>,
+    says: &str,
+    days: &[Value],
     now: u64,
 ) -> Value {
     let past = known.and_then(|known| known.readings.get(&id));
@@ -121,13 +142,6 @@ fn card(
     } else {
         limits.pace
     };
-    let used = used.filter(|used| used.tokens > 0).map(|used| {
-        let tokens = total(used.tokens);
-        match &used.billed {
-            Some(cost) => format!("{cost}, {tokens} in {DAYS_SHOWN} days"),
-            None => format!("{tokens} in {DAYS_SHOWN} days"),
-        }
-    });
     json!({
         "id": id,
         "name": profile.name,
@@ -139,7 +153,8 @@ fn card(
         "left": if waits { String::new() } else { limits::in_short(&its.room, now) },
         "windows": windows,
         "note": note,
-        "used": used,
+        "says": says,
+        "days": days,
     })
 }
 
@@ -291,6 +306,11 @@ mod tests {
 
         let before = said(&index, &Shows::NotYet { is_slow: false }, NOW);
         assert_eq!(before["says"], "Asking your gateway");
+        let of_home = &before["profiles"][0];
+        assert_eq!(
+            (&of_home["says"], &of_home["days"]),
+            (&json!("Asking your gateway"), &json!([]))
+        );
         assert_eq!(before["profiles"][0]["name"], "Home");
         let left = [0, 1].map(|at| &before["profiles"][at]["left"]);
         assert_eq!(left, ["", "10%"]);
@@ -312,20 +332,15 @@ mod tests {
         };
         let after = said(&index, &here(kept), NOW);
         assert_eq!(after["says"], total(3000));
-        let of_work = format!("{} in {DAYS_SHOWN} days", total(2000));
-        assert_eq!(after["profiles"][1]["used"], of_work);
+        let of_work = &after["profiles"][1];
+        assert_eq!(of_work["says"], total(2000));
+        assert_eq!(
+            of_work["days"].as_array().unwrap().last().unwrap()["tokens"],
+            2000
+        );
         let days = after["days"].as_array().unwrap();
         assert_eq!(days.len() as u64, DAYS_SHOWN);
         assert_eq!(days.last().unwrap()["tokens"], 3000);
-    }
-
-    #[test]
-    fn it_only_says_there_are_no_profiles_once_it_knows() {
-        let index = Index::default();
-        let before = said(&index, &away(), NOW);
-        assert_eq!(before["no_profiles"], "Can't reach atlas.");
-        let after = said(&index, &here(UsageKept::default()), NOW);
-        assert_eq!(after["no_profiles"], "There are no profiles yet.");
     }
 
     #[test]

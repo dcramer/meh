@@ -9,7 +9,8 @@ struct Usage: Codable, Sendable {
         let left: String
         let windows: [Window]
         let note: String?
-        let used: String?
+        let says: String
+        let days: [Day]
     }
 
     struct Window: Codable, Equatable, Sendable {
@@ -27,96 +28,9 @@ struct Usage: Codable, Sendable {
 
     let period: String
     let profiles: [Profile]
-    let noProfiles: String
     let says: String
     let isKnown: Bool
     let days: [Day]
-}
-
-struct UsageScreen: View {
-    let back: () -> Void
-    let openProfile: (String) -> Void
-    @State private var addingProfile = false
-    @Environment(\.column) private var column
-    @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TopBar(title: "Usage", back: back) { EmptyView() }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    if let usage = gateway.usage {
-                        if usage.profiles.isEmpty {
-                            VStack(alignment: .leading, spacing: 14) {
-                                Text(usage.noProfiles)
-                                    .font(.reading)
-                                    .foregroundStyle(look.quiet)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if gateway.manages {
-                                    PlainButton(words: "Add profile") { addingProfile = true }
-                                        .disabled(!gateway.devices.contains { $0.worker && $0.online })
-                                } else {
-                                    Text("Add one in the desktop app.")
-                                        .font(.control)
-                                        .foregroundStyle(look.quiet)
-                                }
-                            }
-                        } else {
-                            RowGroup(title: "Profiles") {
-                                ForEach(usage.profiles) { profile in
-                                    Button { openProfile(profile.id) } label: {
-                                        ProfileCard(profile: profile)
-                                    }
-                                    .buttonStyle(Press())
-                                }
-                            }
-                            RowGroup(title: usage.period) {
-                                Panel { Total(usage: usage) }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, column.margin)
-                .padding(.vertical, Layout.margin)
-                .frame(maxWidth: Layout.form, alignment: .leading)
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .background(look.ink)
-        .sheet(isPresented: $addingProfile) {
-            AddProfileSheet { added in openProfile(added) }
-        }
-        .onAppear { gateway.tell(["ask": "usage", "by": "page", "on": true]) }
-        .onDisappear { gateway.tell(["ask": "usage", "by": "page", "on": false]) }
-    }
-}
-
-private struct ProfileCard: View {
-    let profile: Usage.Profile
-    @Environment(\.look) private var look
-
-    var body: some View {
-        Panel {
-            VStack(alignment: .leading, spacing: 14) {
-                ProfileHead(profile: profile)
-                    .accessibilityElement(children: .combine)
-                if !profile.windows.isEmpty { Meters(windows: profile.windows) }
-                if let note = profile.note { quiet(note) }
-                if let used = profile.used { quiet(used) }
-            }
-            .padding(.vertical, 6)
-        }
-        .accessibilityElement(children: .contain)
-        .named(profile.name)
-    }
-
-    private func quiet(_ words: String) -> some View {
-        Text(words)
-            .font(.control)
-            .foregroundStyle(look.quiet)
-            .fixedSize(horizontal: false, vertical: true)
-    }
 }
 
 struct ProfileHead: View {
@@ -143,12 +57,12 @@ struct Meters: View {
             columns: [GridItem(.adaptive(minimum: scale.holds(130)), spacing: 20, alignment: .top)],
             alignment: .leading, spacing: 14
         ) {
-            ForEach(windows, id: \.name) { Meter(window: $0) }
+            ForEach(windows, id: \.name) { LimitMeter(window: $0) }
         }
     }
 }
 
-private struct Meter: View {
+struct LimitMeter: View {
     let window: Usage.Window
     @Environment(\.look) private var look
 
@@ -187,8 +101,32 @@ private struct Meter: View {
     }
 }
 
+struct FollowsUsage: ViewModifier {
+    let by: String
+    @Environment(Gateway.self) private var gateway
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { gateway.tell(["ask": "usage", "by": by, "on": true]) }
+            .onDisappear { gateway.tell(["ask": "usage", "by": by, "on": false]) }
+    }
+}
+
+struct UsedByDay: View {
+    let period: String
+    let says: String
+    let days: [Usage.Day]
+
+    var body: some View {
+        RowGroup(title: period) {
+            Panel { Total(says: says, days: days) }
+        }
+    }
+}
+
 private struct Total: View {
-    let usage: Usage
+    let says: String
+    let days: [Usage.Day]
     @Environment(\.look) private var look
     @Environment(\.textScale) private var scale
 
@@ -196,7 +134,7 @@ private struct Total: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(usage.says)
+            Text(says)
                 .font(.control)
                 .foregroundStyle(look.text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -206,14 +144,14 @@ private struct Total: View {
         .named("Total")
     }
 
-    private var most: Double { usage.days.map(\.tokens).max() ?? 0 }
+    private var most: Double { days.map(\.tokens).max() ?? 0 }
 
     private var chart: some View {
-        let peak = usage.days.firstIndex { $0.tokens == most }
-        let edge: HorizontalAlignment = !scale.isLarge ? .center : peak.map { $0 * 2 < usage.days.count } == true ? .leading : .trailing
+        let peak = days.firstIndex { $0.tokens == most }
+        let edge: HorizontalAlignment = !scale.isLarge ? .center : peak.map { $0 * 2 < days.count } == true ? .leading : .trailing
         return VStack(spacing: 6) {
             HStack(alignment: .bottom, spacing: 4) {
-                ForEach(Array(usage.days.enumerated()), id: \.offset) { at, day in
+                ForEach(Array(days.enumerated()), id: \.offset) { at, day in
                     VStack(alignment: edge, spacing: 2) {
                         if at == peak {
                             Text(day.said).font(.note).foregroundStyle(look.quiet).fixedSize()
@@ -226,15 +164,15 @@ private struct Total: View {
                 }
             }
             HStack {
-                Text(usage.days.first?.name ?? "")
+                Text(days.first?.name ?? "")
                 Spacer()
-                Text(usage.days.last?.name ?? "")
+                Text(days.last?.name ?? "")
             }
             .font(.note)
             .foregroundStyle(look.quiet)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "Tokens per day: " + usage.days.map { "\($0.said) on \($0.name)" }.joined(separator: ", "))
+            "Tokens per day: " + days.map { "\($0.said) on \($0.name)" }.joined(separator: ", "))
     }
 }

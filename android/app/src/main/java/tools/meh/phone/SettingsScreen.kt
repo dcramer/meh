@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -19,6 +18,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -60,7 +60,6 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
     BackHandler(path.size > 1, ::back)
     pages.SaveableStateProvider(page) {
         when (page.substringBefore(':')) {
-            "usage" -> UsageScreen(gateway, ::back, ::openProfile)
             "profiles" -> ProfilesScreen(gateway, ::back, ::openProfile)
             "profile" -> {
                 val id = page.substringAfter(':', profiles.firstOrNull()?.str("id").orEmpty())
@@ -153,6 +152,8 @@ internal fun Setting(
     title: String,
     detail: String = "",
     isFaint: Boolean = false,
+    isEmphasized: Boolean = false,
+    tag: String = "",
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     open: () -> Unit
@@ -167,13 +168,22 @@ internal fun Setting(
             ) {
                 if (leading != null) Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { leading() }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        title, style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            title, Modifier.weight(1f, fill = false),
+                            style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        if (tag.isNotEmpty()) Text(
+                            tag,
+                            Modifier.background(look.raise2, RoundedCornerShape(Rounded.control)).padding(horizontal = 6.dp),
+                            style = Type.note, color = look.quiet, maxLines = 1
+                        )
+                    }
                     if (detail.isNotEmpty()) {
                         Text(
-                            detail, Modifier.alpha(if (isFaint) 0.6f else 1f), style = Type.control, color = look.quiet,
+                            detail, Modifier.alpha(if (isFaint) 0.6f else 1f), style = Type.control,
+                            color = if (isEmphasized) look.text else look.quiet,
                             maxLines = if (leading == null) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -203,7 +213,6 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
             HubRow("plug", "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString()) {
                 open("profiles")
             }
-            HubRow("gauge", "Usage") { open("usage") }
             HubRow("laptop", "Devices", gateway.state.str("devices_say")) { open("devices") }
         }
         RowGroup("This $device") {
@@ -254,29 +263,21 @@ private fun DevicesScreen(
     back: () -> Unit,
     open: (String) -> Unit
 ) {
-    val look = LocalLook.current
     val areOld = gateway.state.bool("devices_are_old")
     val (computers, clients) = devices.partition { it.bool("gateway") || it.bool("worker") }
-    SettingsPage("Devices", back, gateway.state.str("devices_say")) {
-        for ((name, group) in listOf("Computers" to computers, "Clients" to clients)) {
-            if (group.isEmpty()) continue
-            RowGroup(name) {
-                for (one in group) {
-                    val detail = when {
-                        !one.isNull("reason") -> one.str("reason")
-                        one.bool("you") -> "This $device"
-                        one.bool("gateway") -> "Gateway, ${one.str("state").replaceFirstChar { it.lowercase() }}"
-                        else -> one.str("state")
-                    }
-                    val icon = if (one.bool("you")) "smartphone" else one.str("icon")
-                    val isFaint = areOld && !one.bool("you")
-                    Setting(one.str("name"), detail, isFaint, leading = { Icon(icon) }, trailing = {
-                        if (!one.isNull("mark")) StateMark(one.str("mark"))
-                        else if (one.bool("online") && !areOld) Spacer(Modifier.padding(4.dp).size(8.dp).background(look.open, CircleShape))
-                    }) { open(one.str("id")) }
-                }
-            }
-        }
+    val row = @Composable { one: JSONObject ->
+        val isThis = one.bool("you")
+        Setting(
+            one.str("name"), if (isThis && one.isNull("mark")) "This $device" else one.str("says"),
+            isFaint = areOld && !isThis, isEmphasized = one.bool("is_short") && !areOld,
+            tag = if (one.bool("gateway")) "Gateway" else "",
+            leading = { Icon(if (isThis) "smartphone" else one.str("icon")) },
+            trailing = { if (!one.isNull("mark")) StateMark(one.str("mark")) }
+        ) { open(one.str("id")) }
+    }
+    SettingsPage("Devices", back, if (areOld) gateway.state.str("devices_say") else "") {
+        if (computers.isNotEmpty()) SettingsGroup { for (one in computers) row(one) }
+        if (clients.isNotEmpty()) RowGroup("Clients") { for (one in clients) row(one) }
     }
 }
 
@@ -299,10 +300,21 @@ private fun DeviceScreen(
     DisposableEffect(id) {
         onDispose { gateway.ask("device_load", "device" to JSONObject.NULL) }
     }
-    val status = if (one?.bool("you") == true) "This $device" else one?.str("state").orEmpty()
+    val state = one?.str("state").orEmpty()
+    val status = when {
+        one?.bool("you") == true -> "This $device"
+        one?.bool("gateway") == true -> "Gateway, ${state.replaceFirstChar { it.lowercase() }}"
+        else -> state
+    }
     val load = gateway.deviceLoad?.takeIf { it.str("device") == id }
     val areOld = gateway.state.bool("devices_are_old")
-    SettingsPage(one?.str("name") ?: "Device", back, if (areOld) gateway.state.str("devices_say") else status) {
+    val asOf = if (areOld) gateway.state.str("devices_say") else ""
+    val note = when {
+        asOf.isEmpty() -> status
+        status.isEmpty() -> asOf
+        else -> "$asOf: ${status.replaceFirstChar { it.lowercase() }}"
+    }
+    SettingsPage(one?.str("name") ?: "Device", back, note) {
         if (one == null) return@SettingsPage
         val needs = one.rows("needs")
         if (needs.isNotEmpty()) SettingsGroup {
@@ -311,26 +323,12 @@ private fun DeviceScreen(
         if (one.bool("worker") && load != null) {
             DeviceLoadSection(load, openThread)
         }
-        val role = when {
-            one.bool("gateway") && one.bool("worker") -> "Gateway and worker"
-            one.bool("gateway") -> "Gateway"
-            one.bool("worker") -> "Worker"
-            else -> "Client"
-        }
-        RowGroup("Details") {
-            Fact("Status", status)
-            Fact("Role", role)
-            if (one.str("system").isNotEmpty()) Fact("System", one.str("system"))
-            if (one.str("graphics").isNotEmpty()) Fact("Graphics", one.str("graphics"))
-            if (one.str("release").isNotEmpty()) Fact("Version", one.str("release"))
-        }
-        val agents = one.rows("agent_facts")
-        if (agents.isNotEmpty()) RowGroup("Agents") {
-            for (agent in agents) Fact(agent.str("name"), agent.str("says"))
-        }
-        val tags = one.strings("tags")
-        if (tags.isNotEmpty()) RowGroup("Tags") {
-            for (tag in tags) Panel { Text(tag, style = Type.code, color = LocalLook.current.text) }
+        val facts = listOf(
+            "System" to one.str("system"), "Graphics" to one.str("graphics"), "Version" to one.str("release"),
+            "Agents" to one.str("agent_names"), "Tags" to one.strings("tags").joinToString(", ")
+        ).filter { it.second.isNotEmpty() }
+        if (facts.isNotEmpty()) RowGroup("Details") {
+            for ((label, value) in facts) Fact(label, value)
         }
         if (one.bool("worker")) {
             load?.obj("cleaned")?.let { DeviceCleanedSection(it, openThread) }
@@ -355,11 +353,13 @@ private fun NeedRow(gateway: Gateway, need: JSONObject, isOld: Boolean) {
 @Composable
 internal fun Fact(label: String, value: String) {
     val look = LocalLook.current
-    Panel {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Panel(isSlim = true) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End)
+        ) {
             Text(label, style = Type.sans(Size.control, FontWeight.Medium), color = look.quiet)
-            Spacer(Modifier.weight(1f))
-            Text(value, style = Type.control, color = look.text, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Text(value, Modifier.weight(1f), style = Type.control, color = look.text, textAlign = TextAlign.End)
         }
     }
 }

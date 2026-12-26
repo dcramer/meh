@@ -286,11 +286,12 @@ fun RowGroup(title: String, rows: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun Panel(isChosen: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+fun Panel(isChosen: Boolean = false, isSlim: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     val look = LocalLook.current
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).background(if (isChosen) look.raise2 else look.panel)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (isSlim) Size.row else 60.dp)
+            .background(if (isChosen) look.raise2 else look.panel)
+            .padding(horizontal = 16.dp, vertical = if (isSlim) 0.dp else 10.dp),
         contentAlignment = Alignment.CenterStart,
         content = content
     )

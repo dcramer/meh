@@ -19,42 +19,6 @@ import kotlin.math.roundToInt
 import org.json.JSONObject
 
 @Composable
-internal fun UsageScreen(gateway: Gateway, back: () -> Unit, open: (String) -> Unit) {
-    FollowUsage(gateway, "page")
-    SettingsPage("Usage", back, spacing = 28.dp) {
-        val usage = gateway.usage ?: return@SettingsPage
-        val profiles = usage.rows("profiles")
-        if (profiles.isEmpty()) {
-            NoProfiles(gateway, usage.str("no_profiles"), open)
-        } else {
-            RowGroup("Profiles") {
-                for (profile in profiles) {
-                    Box(Modifier.press { open(profile.str("id")) }) {
-                        Panel { ProfileCard(profile) }
-                    }
-                }
-            }
-            RowGroup(usage.str("period")) {
-                Panel { Total(usage) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProfileCard(profile: JSONObject) {
-    val look = LocalLook.current
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ProfileHead(profile)
-        val windows = profile.rows("windows")
-        if (windows.isNotEmpty()) Meters(windows)
-        for (field in listOf("note", "used")) {
-            if (!profile.isNull(field)) Text(profile.str(field), style = Type.control, color = look.quiet)
-        }
-    }
-}
-
-@Composable
 fun FollowUsage(gateway: Gateway, by: String) {
     DisposableEffect(gateway) {
         gateway.ask("usage", "by" to by, "on" to true)
@@ -91,7 +55,7 @@ fun Meters(windows: List<JSONObject>) {
 }
 
 @Composable
-private fun Meter(window: JSONObject, modifier: Modifier) {
+internal fun Meter(window: JSONObject, modifier: Modifier) {
     val look = LocalLook.current
     val left = window.optDouble("left").takeIf { it.isFinite() }?.toFloat()
     val label = left?.let { "${it.roundToInt()}% left" }
@@ -119,6 +83,11 @@ private fun Meter(window: JSONObject, modifier: Modifier) {
         }
         if (resets.isNotEmpty()) Text(resets, style = Type.note, color = look.quiet)
     }
+}
+
+@Composable
+internal fun UsedByDay(period: String, usage: JSONObject) {
+    RowGroup(period) { Panel { Total(usage) } }
 }
 
 @Composable

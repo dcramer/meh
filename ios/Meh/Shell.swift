@@ -206,7 +206,6 @@ struct Shell: View {
                 gateway.tell(["ask": "close"])
             }
             switch now {
-            case .usage: show([.usage])
             case .profiles: show([.profiles])
             case .profile(let id): show([.profiles, .profile(id)])
             case .devices: show([.devices])
@@ -223,7 +222,7 @@ struct Shell: View {
         .onChange(of: navPath.count) { _, count in
             guard count == 0 else { return }
             switch trail.place {
-            case .usage, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses: trail.place = .settings
+            case .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses: trail.place = .settings
             default: break
             }
         }
@@ -348,7 +347,7 @@ struct Shell: View {
                     screen(of: thread, back: toPanel)
                 case .newThread:
                     NewThreadScreen { trail.go(to: .thread($0)) }
-                case .settings, .usage, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses:
+                case .settings, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses:
                     SettingsScreen { navPath.append($0) }
                 case .notifications:
                     NotificationsScreen { trail.go(to: .thread($0)) }
@@ -366,10 +365,6 @@ struct Shell: View {
                         }
                     case .profile(let id):
                         ProfileScreen(id: id, back: popNav)
-                    case .usage:
-                        UsageScreen(back: popNav) { id in
-                            navPath.append(SettingsRoute.profile(id))
-                        }
                     case .devices:
                         DevicesScreen(back: popNav) { id in
                             navPath.append(SettingsRoute.device(id))

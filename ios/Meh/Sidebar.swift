@@ -78,7 +78,7 @@ struct Sidebar: View {
     private var hasTyped: Bool { !looking.trimmingCharacters(in: .whitespaces).isEmpty }
     private var isInSettings: Bool {
         switch place {
-        case .settings, .usage, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses: true
+        case .settings, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses: true
         default: false
         }
     }
@@ -255,7 +255,6 @@ struct Sidebar: View {
             if place["page"] != nil { .page(Where(place)) }
             else if let thread = place["thread"] as? String { .thread(thread) }
             else if place["new_thread"] != nil || place["project"] != nil { .newThread }
-            else if place["usage"] != nil { .usage }
             else if let profile = place["profile"] as? String { .profile(profile) }
             else if let settings = place["settings"] as? String {
                 switch settings {

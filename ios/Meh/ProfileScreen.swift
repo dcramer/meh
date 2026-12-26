@@ -10,7 +10,7 @@ struct ProfileScreen: View {
     @State private var removing = false
     @State private var signInDevice: String?
     @State private var signingInAgain = false
-    @State private var updatingAgent = false
+    @State private var isAskingAgent = false
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -76,146 +76,17 @@ struct ProfileScreen: View {
                             }
                             .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                         }
-                        if !profile.devices.isEmpty {
-                            RowGroup(title: "Devices") {
-                                ForEach(profile.devices) { device in
-                                    Panel {
-                                        HStack(spacing: 14) {
-                                            Icon(name: device.icon)
-                                                .foregroundStyle(look.quiet)
-                                                .frame(width: 20)
-                                            BesideOrBelow(spacing: 14) {
-                                                VStack(alignment: .leading, spacing: 1) {
-                                                    Text(device.name)
-                                                        .font(.sans(Size.control, .semibold))
-                                                        .foregroundStyle(look.text)
-                                                    Text(device.detail)
-                                                        .font(.control)
-                                                        .foregroundStyle(look.quiet)
-                                                }
-                                            } second: {
-                                                if device.signedIn {
-                                                    Icon(name: "check")
-                                                        .foregroundStyle(look.open)
-                                                } else if device.canSignIn {
-                                                    PlainButton(words: "Sign in", name: "Sign in on \(device.name)") {
-                                                        signInDevice = device.id
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        let used = gateway.usage?.profiles.first { $0.id == id }
+                        let pace = used?.windows.isEmpty == false ? used?.note : nil
+                        if let key = profile.key { KeyLimits(key: key, pace: pace) }
+                        if let limits = profile.limits { LimitsGroup(limits: limits, pace: pace) }
+                        if let used, let period = gateway.usage?.period {
+                            UsedByDay(period: period, says: used.says, days: used.days)
+                        }
+                        if gateway.manages || !profile.devices.isEmpty || profile.agentUpdate != nil {
+                            RowGroup(title: "Setup") { setup(of: profile) }
                         }
                         if let key = profile.key { KeySections(key: key, name: profile.name) }
-                        if gateway.manages {
-                            RowGroup(title: "Group") {
-                                Panel {
-                                    HStack(spacing: 16) {
-                                        Text("Group")
-                                            .font(.sans(Size.control, .medium))
-                                            .foregroundStyle(look.text)
-                                        Spacer(minLength: 0)
-                                        Menu {
-                                            Button {
-                                                setGroup(nil)
-                                            } label: {
-                                                if profile.group == nil {
-                                                    Label("None", systemImage: "checkmark")
-                                                } else {
-                                                    Text("None")
-                                                }
-                                            }
-                                            ForEach(gateway.groups, id: \.self) { group in
-                                                Button {
-                                                    setGroup(group)
-                                                } label: {
-                                                    if profile.group == group {
-                                                        Label(group, systemImage: "checkmark")
-                                                    } else {
-                                                        Text(group)
-                                                    }
-                                                }
-                                            }
-                                            Divider()
-                                            Button("New group…") {
-                                                newGroup = ""
-                                                namingGroup = true
-                                            }
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                Text(profile.group ?? "None")
-                                                    .font(.control)
-                                                    .foregroundStyle(look.quiet)
-                                                Icon(name: "chevron-down", size: 12)
-                                                    .foregroundStyle(look.quiet)
-                                            }
-                                            .holdsText()
-                                            .contentShape(Rectangle())
-                                        }
-                                        .named("Group")
-                                    }
-                                }
-                            }
-                        }
-                        if let limits = profile.limits { LimitsGroup(limits: limits) }
-                        if let update = profile.agentUpdate {
-                            RowGroup(title: update.name) {
-                                Panel {
-                                    BesideOrBelow(spacing: 12) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(update.title)
-                                                .font(.sans(Size.control, .semibold))
-                                                .foregroundStyle(look.text)
-                                            if !update.checked.isEmpty {
-                                                Text(update.checked)
-                                                    .font(.control)
-                                                    .foregroundStyle(look.quiet)
-                                                    .fixedSize(horizontal: false, vertical: true)
-                                            }
-                                        }
-                                    } second: {
-                                        if let act = update.act {
-                                            HStack(spacing: 8) {
-                                                if updatingAgent {
-                                                    ProgressView().controlSize(.small)
-                                                }
-                                                PlainButton(
-                                                    words: act == "update" ? "Update now" : "Check now"
-                                                ) {
-                                                    actOnAgent(act, harness: profile.harness)
-                                                }
-                                                .disabled(updatingAgent)
-                                            }
-                                        }
-                                    }
-                                }
-                                ForEach(update.behind) { behind in
-                                    Panel {
-                                        BesideOrBelow(spacing: 12) {
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(behind.name)
-                                                    .font(.sans(Size.control, .semibold))
-                                                    .foregroundStyle(look.text)
-                                                if !behind.words.isEmpty {
-                                                    Text(behind.words)
-                                                        .font(.control)
-                                                        .foregroundStyle(behind.wentWrong ? look.failed : look.quiet)
-                                                        .fixedSize(horizontal: false, vertical: true)
-                                                }
-                                            }
-                                        } second: {
-                                            if !behind.version.isEmpty {
-                                                Text(behind.version)
-                                                    .font(.code)
-                                                    .foregroundStyle(look.quiet)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
                         if let trouble = gateway.trouble { FailedLine(words: trouble) }
                     }
                     .padding(.horizontal, column.margin)
@@ -278,6 +149,7 @@ struct ProfileScreen: View {
             }
         }
         .background(look.ink)
+        .modifier(FollowsUsage(by: "profile"))
         .onAppear { gateway.trouble = nil }
         .onDisappear { gateway.trouble = nil }
     }
@@ -288,18 +160,218 @@ struct ProfileScreen: View {
         gateway.tell(ask)
     }
 
-    private func actOnAgent(_ act: String, harness: String) {
-        guard !updatingAgent else { return }
-        updatingAgent = true
+    @ViewBuilder
+    private func setup(of profile: ProfileInfo) -> some View {
+        if gateway.manages { groupRow(profile) }
+        if !profile.devices.isEmpty {
+            FoldingRow(label: "Devices", value: profile.devicesSay) {
+                ForEach(profile.devices) { device in
+                    ProfileDeviceRow(device: device) { signInDevice = device.id }
+                }
+            }
+        }
+        if let update = profile.agentUpdate {
+            if update.checked.isEmpty, update.act == nil, update.behind.isEmpty {
+                Panel(isSlim: true) { LabelAndValue(label: update.name, value: update.title) }
+                    .accessibilityElement(children: .combine)
+            } else {
+                FoldingRow(label: update.name, value: update.title, isOpen: !update.behind.isEmpty) {
+                    AgentUpdateRows(harness: profile.harness, update: update, isAsking: $isAskingAgent)
+                }
+            }
+        }
+    }
+
+    private func groupRow(_ profile: ProfileInfo) -> some View {
+        Panel(isSlim: true) {
+            HStack(spacing: 16) {
+                Text("Group")
+                    .font(.sans(Size.control, .medium))
+                    .foregroundStyle(look.text)
+                Spacer(minLength: 0)
+                Menu {
+                    groupChoice("None", nil, isOn: profile.group == nil)
+                    ForEach(gateway.groups, id: \.self) { group in
+                        groupChoice(group, group, isOn: profile.group == group)
+                    }
+                    Divider()
+                    Button("New group…") {
+                        newGroup = ""
+                        namingGroup = true
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(profile.group ?? "None").font(.control)
+                        Icon(name: "chevron-down", size: 12)
+                    }
+                    .foregroundStyle(look.quiet)
+                    .holdsText()
+                    .contentShape(Rectangle())
+                }
+                .menuIndicator(.hidden)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .named("Group")
+            }
+        }
+    }
+
+    private func groupChoice(_ words: String, _ group: String?, isOn: Bool) -> some View {
+        Button {
+            setGroup(group)
+        } label: {
+            if isOn { Label(words, systemImage: "checkmark") } else { Text(words) }
+        }
+    }
+}
+
+private struct LabelAndValue: View {
+    let label: String
+    let value: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        BesideOrBelow(spacing: 12) {
+            Text(label)
+                .font(.sans(Size.control, .medium))
+                .foregroundStyle(look.text)
+        } second: {
+            Text(value)
+                .font(.control)
+                .foregroundStyle(look.quiet)
+        }
+        .multilineTextAlignment(.leading)
+    }
+}
+
+private struct FoldingRow<Rows: View>: View {
+    let label: String
+    let value: String
+    @State private var isOpen: Bool
+    @ViewBuilder let rows: Rows
+    @Environment(\.look) private var look
+
+    init(label: String, value: String, isOpen: Bool = false, @ViewBuilder rows: () -> Rows) {
+        self.label = label
+        self.value = value
+        _isOpen = State(initialValue: isOpen)
+        self.rows = rows()
+    }
+
+    var body: some View {
+        Button { isOpen.toggle() } label: {
+            Panel(isSlim: true) {
+                HStack(spacing: 6) {
+                    LabelAndValue(label: label, value: value)
+                    Icon(name: "chevron-down", size: 12)
+                        .foregroundStyle(look.quiet)
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                }
+            }
+        }
+        .buttonStyle(Press())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
+        .accessibilityValue("\(value), \(isOpen ? "expanded" : "collapsed")")
+        .named(label)
+        if isOpen { rows }
+    }
+}
+
+private struct ProfileDeviceRow: View {
+    let device: ProfileDevice
+    let signIn: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Panel {
+            HStack(spacing: 14) {
+                Icon(name: device.icon)
+                    .foregroundStyle(look.quiet)
+                    .frame(width: 20)
+                BesideOrBelow(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(device.name)
+                            .font(.sans(Size.control, .semibold))
+                            .foregroundStyle(look.text)
+                        Text(device.detail)
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
+                    }
+                } second: {
+                    if device.signedIn {
+                        Icon(name: "check").foregroundStyle(look.open)
+                    } else if device.canSignIn {
+                        PlainButton(words: "Sign in", name: "Sign in on \(device.name)", action: signIn)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct AgentUpdateRows: View {
+    let harness: String
+    let update: AgentUpdateInfo
+    @Binding var isAsking: Bool
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if !update.checked.isEmpty || update.act != nil {
+            Panel {
+                BesideOrBelow(spacing: 12) {
+                    Text(update.checked)
+                        .font(.control)
+                        .foregroundStyle(look.quiet)
+                        .fixedSize(horizontal: false, vertical: true)
+                } second: {
+                    if let act = update.act {
+                        HStack(spacing: 8) {
+                            if isAsking { ProgressView().controlSize(.small) }
+                            PlainButton(words: act == "update" ? "Update now" : "Check now") { ask(act) }
+                                .disabled(isAsking)
+                        }
+                    }
+                }
+            }
+        }
+        ForEach(update.behind) { behind in
+            Panel {
+                BesideOrBelow(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(behind.name)
+                            .font(.sans(Size.control, .semibold))
+                            .foregroundStyle(look.text)
+                        if !behind.words.isEmpty {
+                            Text(behind.words)
+                                .font(.control)
+                                .foregroundStyle(behind.wentWrong ? look.failed : look.quiet)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } second: {
+                    if !behind.version.isEmpty {
+                        Text(behind.version)
+                            .font(.code)
+                            .foregroundStyle(look.quiet)
+                    }
+                }
+            }
+        }
+    }
+
+    private func ask(_ act: String) {
+        guard !isAsking else { return }
+        isAsking = true
         gateway.trouble = nil
-        let ask = act == "update" ? "update_agent" : "check_agent"
         Task {
             do {
-                try await gateway.ask(["ask": ask, "harness": harness])
+                try await gateway.ask(["ask": act == "update" ? "update_agent" : "check_agent", "harness": harness])
             } catch {
                 gateway.trouble = error.localizedDescription
             }
-            updatingAgent = false
+            isAsking = false
         }
     }
 }

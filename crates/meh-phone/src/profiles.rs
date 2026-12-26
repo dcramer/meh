@@ -141,6 +141,14 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         }
         None => None,
     };
+    let left = limits::summary(&index.profile(id, now), None, now);
+    let account = words::pays_with(state, profile);
+    let says = match (&needs, left.in_full()) {
+        (Some(needs), _) => needs.clone(),
+        (None, left) if left.is_empty() => account.clone(),
+        (None, left) => left,
+    };
+    let signed_in = devices.iter().filter(|device| device.signed_in).count();
     let lacks_a_model = key.is_some_and(|key| provider_keys::no_agent_has_a_model(index, key));
     let can_sign_in = key.is_some() || sign_in_on.is_some();
     let icon = match profile.account.provider() {
@@ -159,9 +167,11 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "key": key,
         "provider": profile.account.provider(),
         "same": state.with_the_same_key(id),
-        "account": words::pays_with(&index.state, profile),
+        "account": account,
         "group": profile.group,
         "needs": needs,
+        "says": says,
+        "is_low": left.is_low && needs.is_none(),
         "needs_you": needs.is_some() || lacks_a_model,
         "sign_in_button": can_sign_in.then(|| sign_ins::button(&profile.account)),
         "sign_in_on": sign_in_on.map(|device| device.id),
@@ -172,6 +182,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
             None => method.map(PaidBy::name),
         },
         "devices": devices,
+        "devices_say": crate::devices::share_of(signed_in, devices.len(), "signed in"),
         "remove_summary": remove_summary(index, id, profile),
         "limits": limits_of(index, id, profile, now),
         "agent_update": agent_update.flatten(),
@@ -375,6 +386,7 @@ mod tests {
         assert_eq!(devices[1]["signed_in"], true);
         assert_eq!(devices[1]["can_sign_in"], false);
         assert_eq!(all[0]["sign_in_on"], devices[0]["id"]);
+        assert_eq!(all[0]["devices_say"], "1 of 2 signed in");
 
         let info = index.workers.get_mut(&workstation).unwrap();
         info.habitats.sandboxes = Some(Sandboxes::Ready);
@@ -420,6 +432,11 @@ mod tests {
         let limits = |index: &Index| list(index)[0]["limits"].clone();
         let before = json!({"windows": [], "note": "Shown after its first reply."});
         assert_eq!(limits(&index), before);
+        let says = |index: &Index| {
+            let its = &list(index)[0];
+            [&its["says"], &its["is_low"]].map(Clone::clone)
+        };
+        assert_eq!(says(&index), [json!("Subscription"), json!(false)]);
 
         let reading = Reading {
             name: None,
@@ -432,6 +449,7 @@ mod tests {
         index.quotas.insert(id, vec![reading]);
         let window = json!({"name": "Weekly", "left": 62.0, "low": false, "resets": ""});
         assert_eq!(limits(&index), json!({"windows": [window], "note": null}));
+        assert_eq!(says(&index), [json!("62% of weekly left"), json!(false)]);
     }
 
     #[test]

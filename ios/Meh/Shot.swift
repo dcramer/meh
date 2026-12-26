@@ -11,9 +11,9 @@ enum Screen: String, CaseIterable, Sendable {
     case live
     case panel
     case new
-    case usage
     case limits
     case settings
+    case profiles
     case profile
     case devices
     case device

@@ -10,11 +10,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -32,6 +34,7 @@ internal val Gateway.onlineWorkers: List<JSONObject>
 internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -> Unit) {
     val profiles = gateway.state.rows("profiles")
     val look = LocalLook.current
+    FollowUsage(gateway, "page")
     var adding by rememberSaveable { mutableStateOf(false) }
     SettingsPage("Profiles", back, trailing = {
         when {
@@ -42,26 +45,22 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
     }) {
         if (profiles.isEmpty()) {
             NoProfiles(gateway, "A profile is a plan or a key, and the agents that use it.", open)
-        } else SettingsGroup {
+            return@SettingsPage
+        }
+        SettingsGroup {
             for (profile in profiles) {
                 Setting(
-                    profile.str("name"), profile.str("account"),
+                    profile.str("name"), profile.str("says"),
+                    isEmphasized = profile.bool("is_low"), tag = profile.str("group"),
                     leading = { Icon(profile.str("icon"), 22.dp, look.code) },
                     trailing = {
-                        if (!profile.isNull("group")) {
-                            Text(
-                                profile.str("group"),
-                                Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                                style = Type.note, color = look.quiet
-                            )
-                        }
                         if (profile.bool("needs_you")) StateMark("needs_you")
                         else if (profile.bool("has_update")) Icon("arrow-up", 14.dp, look.quiet)
                     }
                 ) { open(profile.str("id")) }
             }
         }
+        gateway.usage?.let { UsedByDay(it.str("period"), it) }
     }
     if (adding) AddProfileSheet(gateway, dismiss = { adding = false }, done = open)
 }
@@ -97,8 +96,25 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
     var signingIn by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
-    var updatingAgent by rememberSaveable(id) { mutableStateOf(false) }
+
+    var isAskingAgent by rememberSaveable(id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    FollowUsage(gateway, "profile")
+
+    fun askAgent(ask: String) {
+        if (isAskingAgent) return
+        isAskingAgent = true
+        gateway.trouble = null
+        scope.launch {
+            try {
+                gateway.request(json("ask" to ask, "harness" to profile.str("harness")))
+            } catch (error: Exception) {
+                gateway.trouble = error.message ?: "Couldn't reach your gateway."
+            } finally {
+                isAskingAgent = false
+            }
+        }
+    }
 
     fun group(value: String?) {
         gateway.ask("group_profile", "profile" to id, "group" to value)
@@ -145,89 +161,28 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
                 }
             }
         }
+        val usage = gateway.usage
+        val used = usage?.rows("profiles")?.find { it.str("id") == id }
+        val pace = used?.takeIf { it.rows("windows").isNotEmpty() }?.str("note").orEmpty()
+        if (key != null) KeyLimits(gateway, key, pace)
+        profile.obj("limits")?.let { LimitsGroup(it, pace) }
+        if (used != null) UsedByDay(usage.str("period"), used)
         val devices = profile.rows("devices")
-        if (devices.isNotEmpty()) {
-            RowGroup("Devices") {
-                for (device in devices) {
-                    Panel {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.width(20.dp), Alignment.Center) { Icon(device.str("icon")) }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(device.str("name"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
-                                Text(device.str("detail"), style = Type.control, color = look.quiet)
-                            }
-                            if (device.bool("signed_in")) Icon("check", color = look.open)
-                            else if (device.bool("can_sign_in")) PlainButton("Sign in") { signingIn = device.str("id") }
-                        }
-                    }
+        val update = profile.obj("agent_update")
+        if (gateway.manages || devices.isNotEmpty() || update != null) RowGroup("Setup") {
+            if (gateway.manages) GroupRow(gateway, profile.str("group"), { dialog = "group" }, ::group)
+            if (devices.isNotEmpty()) FoldingRow("Devices", profile.str("devices_say")) {
+                for (device in devices) DeviceRow(device) { signingIn = device.str("id") }
+            }
+            if (update != null) {
+                val isBehind = update.rows("behind").isNotEmpty()
+                val opens = isBehind || update.wasChecked
+                FoldingRow(update.str("name"), update.str("title"), startsOpen = isBehind, opens = opens) {
+                    AgentUpdate(update, isAskingAgent, ::askAgent)
                 }
             }
         }
         if (key != null) KeySections(gateway, key, name)
-        if (gateway.manages) GroupPicker(gateway, profile.str("group"), { dialog = "group" }, ::group)
-        profile.obj("limits")?.let { LimitsGroup(it) }
-        profile.obj("agent_update")?.let { update ->
-            val act = update.str("act")
-            val behind = update.rows("behind")
-            RowGroup(update.str("name")) {
-                Panel {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(update.str("title"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
-                            val checked = update.str("checked")
-                            if (checked.isNotEmpty()) Text(checked, style = Type.control, color = look.quiet)
-                        }
-                        if (act.isNotEmpty()) {
-                            val label = if (updatingAgent) {
-                                if (act == "update") "Updating…" else "Checking…"
-                            } else {
-                                if (act == "update") "Update now" else "Check now"
-                            }
-                            PlainButton(label) {
-                                if (!updatingAgent) {
-                                    updatingAgent = true
-                                    gateway.trouble = null
-                                    val ask = if (act == "update") "update_agent" else "check_agent"
-                                    scope.launch {
-                                        try {
-                                            gateway.request(json("ask" to ask, "harness" to profile.str("harness")))
-                                        } catch (error: Exception) {
-                                            gateway.trouble = error.message ?: "Couldn't reach your gateway."
-                                        } finally {
-                                            updatingAgent = false
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                for (row in behind) {
-                    Panel {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(row.str("name"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
-                                val words = row.str("words")
-                                if (words.isNotEmpty()) {
-                                    Text(words, style = Type.control, color = if (row.bool("went_wrong")) look.failed else look.quiet)
-                                }
-                            }
-                            val version = row.str("version")
-                            if (version.isNotEmpty()) Text(version, style = Type.code, color = look.quiet)
-                        }
-                    }
-                }
-            }
-        }
         gateway.trouble?.let { FailedLine(it) }
     }
     when (dialog) {
@@ -248,27 +203,102 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
 }
 
 @Composable
-internal fun GroupPicker(gateway: Gateway, chosen: String, new: (() -> Unit)? = null, choose: (String?) -> Unit) {
+private fun DeviceRow(device: JSONObject, signIn: () -> Unit) {
     val look = LocalLook.current
-    RowGroup("Group") {
+    Panel {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(20.dp), Alignment.Center) { Icon(device.str("icon")) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(device.str("name"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
+                Text(device.str("detail"), style = Type.control, color = look.quiet)
+            }
+            if (device.bool("signed_in")) Icon("check", color = look.open)
+            else if (device.bool("can_sign_in")) PlainButton("Sign in", action = signIn)
+        }
+    }
+}
+
+private val JSONObject.wasChecked get() = str("checked").isNotEmpty() || str("act").isNotEmpty()
+
+@Composable
+private fun AgentUpdate(update: JSONObject, isAsking: Boolean, ask: (String) -> Unit) {
+    val look = LocalLook.current
+    val act = update.str("act")
+    if (update.wasChecked) Panel {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(update.str("checked"), Modifier.weight(1f), style = Type.control, color = look.quiet)
+            if (act.isNotEmpty()) {
+                val label = when {
+                    act == "update" -> if (isAsking) "Updating…" else "Update now"
+                    else -> if (isAsking) "Checking…" else "Check now"
+                }
+                PlainButton(label) { ask(if (act == "update") "update_agent" else "check_agent") }
+            }
+        }
+    }
+    for (row in update.rows("behind")) {
         Panel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Group", Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
-                MenuButton(chosen.ifEmpty { "None" }) { close ->
-                    MenuChoice("None", isOn = chosen.isEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(row.str("name"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
+                    val words = row.str("words")
+                    if (words.isNotEmpty()) {
+                        Text(words, style = Type.control, color = if (row.bool("went_wrong")) look.failed else look.quiet)
+                    }
+                }
+                val version = row.str("version")
+                if (version.isNotEmpty()) Text(version, style = Type.code, color = look.quiet)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoldingRow(
+    label: String, value: String, startsOpen: Boolean = false, opens: Boolean = true, content: @Composable () -> Unit
+) {
+    var isOpen by rememberSaveable(label) { mutableStateOf(startsOpen) }
+    val look = LocalLook.current
+    val folds = Modifier.press { isOpen = !isOpen }.semantics(mergeDescendants = true) {
+        stateDescription = if (isOpen) "Expanded" else "Collapsed"
+    }
+    Box(if (opens) folds else Modifier) {
+        Panel(isSlim = true) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
+                Text(value, style = Type.control, color = look.quiet)
+                if (opens) Icon("chevron-down", 12.dp, modifier = Modifier.rotate(if (isOpen) 180f else 0f))
+            }
+        }
+    }
+    if (opens && isOpen) content()
+}
+
+@Composable
+internal fun GroupPicker(gateway: Gateway, chosen: String, choose: (String?) -> Unit) {
+    RowGroup("Group") { GroupRow(gateway, chosen, choose = choose) }
+}
+
+@Composable
+private fun GroupRow(gateway: Gateway, chosen: String, new: (() -> Unit)? = null, choose: (String?) -> Unit) {
+    val look = LocalLook.current
+    Panel(isSlim = true) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Group", Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
+            MenuButton(chosen.ifEmpty { "None" }) { close ->
+                MenuChoice("None", isOn = chosen.isEmpty()) {
+                    close()
+                    choose(null)
+                }
+                for (group in gateway.state.strings("groups")) {
+                    MenuChoice(group, isOn = group == chosen) {
                         close()
-                        choose(null)
+                        choose(group)
                     }
-                    for (group in gateway.state.strings("groups")) {
-                        MenuChoice(group, isOn = group == chosen) {
-                            close()
-                            choose(group)
-                        }
-                    }
-                    if (new != null) MenuChoice("New group…") {
-                        close()
-                        new()
-                    }
+                }
+                if (new != null) MenuChoice("New group…") {
+                    close()
+                    new()
                 }
             }
         }

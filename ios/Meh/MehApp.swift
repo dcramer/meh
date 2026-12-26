@@ -203,7 +203,7 @@ struct Root: View {
         let first = named ?? (last == nil ? gateway.needsYou.first ?? rows.first?.thread : last?.thread)
         switch shot?.screen {
         case .new: trail.place = .newThread
-        case .usage: trail.place = .usage
+        case .profiles: trail.place = .profiles
         case .settings: trail.place = .settings
         case .devices: trail.place = .devices
         case .speech: trail.place = .speech
@@ -251,12 +251,12 @@ struct Root: View {
             return gateway.standing == .online && gateway.lock.isOffered
         case .locked:
             return gateway.lock.isUp && !gateway.lock.isChecking
-        case .usage:
+        case .profiles:
             return gateway.usage?.isKnown == true
         case .limits:
             return gateway.usage?.isKnown == true && gateway.showsUsage != nil
         case .profile:
-            if case .profile = trail.place { return gateway.standing == .online && placed }
+            if case .profile = trail.place { return gateway.usage?.isKnown == true && placed }
             return false
         case .device:
             if case .device(let id) = trail.place {

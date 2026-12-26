@@ -134,10 +134,31 @@ pub fn online(index: &Index) -> String {
     let all = index.state.devices.iter();
     let computers: Vec<_> = all.filter(|(_, device)| is_computer(device)).collect();
     let is_online = |(id, _): &&(&DeviceId, &Device)| index.device(**id).is_online();
-    match (computers.iter().filter(is_online).count(), computers.len()) {
-        (_, 0) => String::new(),
-        (online, all) if online == all => format!("{all} online"),
-        (online, all) => format!("{online} of {all} online"),
+    share_of(
+        computers.iter().filter(is_online).count(),
+        computers.len(),
+        "online",
+    )
+}
+
+pub fn share_of(some: usize, all: usize, are: &str) -> String {
+    match all {
+        0 => String::new(),
+        _ if some == all => format!("{all} {are}"),
+        _ => format!("{some} of {all} {are}"),
+    }
+}
+
+fn activity(index: &Index, id: DeviceId, device: &Device) -> String {
+    let running = match index.running_on(id) {
+        0 if device.no_threads => "doesn't run threads".to_owned(),
+        0 => "nothing running".to_owned(),
+        1 => "1 thread running".to_owned(),
+        running => format!("{running} threads running"),
+    };
+    match index.device(id).short_of.first() {
+        Some(short) => format!("{}, {running}", short.words()),
+        None => capital(&running),
     }
 }
 
@@ -163,10 +184,18 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
     };
     let here = agents(|is| is == Presence::Here);
     let coming = agents(Presence::is_on_its_way);
+    let state = state(index, id, device, now);
+    let says = match reason {
+        Some(first) => first.words.clone(),
+        None if is_computer(device) && its.is_online() => activity(index, id, device),
+        None => state.clone(),
+    };
     let slugs = |of: &[Harness]| of.iter().map(|it| it.slug()).collect::<Vec<_>>();
-    let fact = |says: &'static str| move |of: &Harness| json!({"name": of.name(), "says": says});
-    let facts = here.iter().map(fact("Installed"));
-    let facts = facts.chain(coming.iter().map(fact("Installing")));
+    let coming_names = coming
+        .iter()
+        .map(|of| format!("{} (installing)", of.name()));
+    let agent_names = here.iter().map(|of| of.name().to_owned());
+    let agent_names: Vec<_> = agent_names.chain(coming_names).collect();
     let system = worker.map(|it| &it.system).or(app.map(|it| &it.system));
     let system = system.map(|system| system_name(system));
     let system = worker.and_then(hardware::system).or(system);
@@ -183,14 +212,15 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
         "you": id == own,
         "online": its.is_online() || id == own,
         "worker": is_computer(device),
-        "state": state(index, id, device, now),
+        "state": state,
+        "says": says,
+        "is_short": its.is_online() && !its.short_of.is_empty(),
         "mark": needs.first.as_ref().map(|first| first.state).or(needs_you),
-        "reason": reason.map(|first| &first.words),
         "needs": needs.all,
         "tags": index.tags_of(id),
         "agents": slugs(&here),
         "installing_agents": slugs(&coming),
-        "agent_facts": facts.collect::<Vec<_>>(),
+        "agent_names": agent_names.join(", "),
         "system": system.unwrap_or_default(),
         "graphics": graphics,
         "release": release.map(|release| capital(&version_name(release))).unwrap_or_default(),
@@ -295,7 +325,7 @@ mod tests {
         let all = list(&index, DeviceId::made_at(9), NOW);
         let studio = all.iter().find(|its| its["name"] == "studio").unwrap();
         assert_eq!(studio["mark"], "needs_you");
-        assert_eq!(studio["reason"], "Work Claude is signed out");
+        assert_eq!(studio["says"], "Work Claude is signed out");
         let needs = studio["needs"].as_array().unwrap();
         assert_eq!(needs.len(), 2);
         assert_eq!(needs[0]["button"], "Sign in");
@@ -310,8 +340,37 @@ mod tests {
         let rest = all.iter().filter(|its| its["name"] != "studio");
         assert!(rest.clone().count() > 0);
         for its in rest {
-            assert_eq!((&its["mark"], &its["reason"]), (&Value::Null, &Value::Null));
+            assert_eq!(its["mark"], Value::Null);
         }
+    }
+
+    #[test]
+    fn a_computer_says_what_its_doing_and_what_its_short_of() {
+        let mut bench = bench();
+        let says = |bench: &Bench| {
+            let laptop = its(bench, bench.laptop);
+            (laptop["says"].clone(), laptop["is_short"].clone())
+        };
+        assert_eq!(says(&bench), (json!("Nothing running"), json!(false)));
+        let gigabytes = |left: u64| Room {
+            left_bytes: left * 1_000_000_000,
+            all_bytes: 1_000_000_000_000,
+        };
+        let load = Load {
+            cores: 8,
+            cpu_percent: 1,
+            average: 0.1,
+            memory: gigabytes(1),
+            disk: gigabytes(900),
+            most_turns: 4,
+        };
+        bench.index.loads.insert(bench.laptop, load);
+        let low = json!("Low memory, nothing running");
+        assert_eq!(says(&bench), (low, json!(true)));
+        bench.index.loads.clear();
+        let laptop = bench.index.state.devices.get_mut(&bench.laptop).unwrap();
+        laptop.no_threads = true;
+        assert_eq!(says(&bench).0, "Doesn't run threads");
     }
 
     #[test]
@@ -332,7 +391,7 @@ mod tests {
         bench.index.loads.insert(bench.laptop, load);
         let laptop = its(&bench, bench.laptop);
         assert_eq!(
-            (&laptop["mark"], &laptop["reason"]),
+            (&laptop["mark"], &laptop["says"]),
             (&json!("needs_you"), &json!("Low disk"))
         );
         assert_eq!(laptop["needs"], json!([]));
@@ -353,13 +412,13 @@ mod tests {
             });
         }
         assert_eq!(
-            its(&bench, bench.script)["reason"],
+            its(&bench, bench.script)["says"],
             "Its key is in two places"
         );
         let phone = its(&bench, bench.phone);
         assert_eq!(
-            (&phone["mark"], &phone["reason"]),
-            (&Value::Null, &Value::Null)
+            (&phone["mark"], &phone["says"]),
+            (&Value::Null, &json!("Connected"))
         );
     }
 
@@ -375,10 +434,9 @@ mod tests {
             answers: vec![],
         });
         let laptop = its(&bench, bench.laptop);
-        assert_eq!(
-            (&laptop["mark"], &laptop["reason"]),
-            (&json!("needs_you"), &Value::Null)
-        );
+        assert_eq!(laptop["mark"], "needs_you");
+        assert_eq!(laptop["says"], laptop["state"]);
+        assert!(laptop["says"].as_str().unwrap().starts_with("Offline"));
         assert_eq!(laptop["needs"][0]["words"], "Needs an update");
     }
 
@@ -389,8 +447,7 @@ mod tests {
         assert_eq!(laptop["system"], "macOS");
         assert_eq!(laptop["release"], "Build 1538");
         assert_eq!(laptop["agents"], json!(["claude"]));
-        let facts = json!([{"name": "Claude Code", "says": "Installed"}]);
-        assert_eq!(laptop["agent_facts"], facts);
+        assert_eq!(laptop["agent_names"], "Claude Code");
         assert_eq!(laptop["graphics"], "Not known");
         assert_eq!(its(&bench, bench.phone)["system"], "iOS");
         assert_eq!(its(&bench, bench.phone)["graphics"], Value::Null);

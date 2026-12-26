@@ -91,76 +91,86 @@ private struct TurningOff {
     let says: String
 }
 
-struct KeySections: View {
+struct KeyLimits: View {
     let key: String
-    let name: String
-    @State private var picking = false
-    @State private var turningOff: TurningOff?
+    let pace: String?
     @Environment(\.openURL) private var openURL
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
+        if let page = gateway.keyPage, page.key == key {
+            if let credit = page.credit {
+                RowGroup(title: "Credit") {
+                    Panel {
+                        BesideOrBelow(spacing: 12) {
+                            Text(credit)
+                                .font(.sans(Size.control, .medium))
+                                .foregroundStyle(look.text)
+                        } second: {
+                            if let url = page.addCredit.flatMap(URL.init(string:)) {
+                                PlainButton(words: "Add credit") { openURL(url) }
+                            }
+                        }
+                    }
+                }
+            }
+            if let limits = page.limits { LimitsGroup(limits: limits, pace: pace) }
+        }
+    }
+}
+
+struct KeySections: View {
+    let key: String
+    let name: String
+    @State private var picking = false
+    @State private var turningOff: TurningOff?
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if let page = gateway.keyPage, page.key == key {
-                if let credit = page.credit {
-                    RowGroup(title: "Credit") {
-                        Panel {
+            if gateway.manages, let page = gateway.keyPage, page.key == key {
+                RowGroup(title: "Agents that may use it") {
+                    ForEach(page.agents) { agent in
+                        let isOn = agent.isOn ?? false
+                        AgentRow(agent: agent, isOn: isOn) { turn(agent.harness, on: !isOn) }
+                            .confirmationDialog(
+                                turningOff.map { "\($0.asks) \($0.says)" } ?? "",
+                                isPresented: Binding(
+                                    get: { turningOff?.agent == agent.harness },
+                                    set: { if !$0 { turningOff = nil } }
+                                ),
+                                titleVisibility: .visible,
+                                presenting: turningOff
+                            ) { its in
+                                Button("Turn off", role: .destructive) { turn(its.agent, on: false, sure: true) }
+                            }
+                    }
+                }
+                Button {
+                    picking = true
+                } label: {
+                    Panel {
+                        HStack(spacing: 12) {
                             BesideOrBelow(spacing: 12) {
-                                Text(credit)
-                                    .font(.sans(Size.control, .medium))
+                                Text("Models")
+                                    .font(.sans(Size.control, .semibold))
                                     .foregroundStyle(look.text)
                             } second: {
-                                if let url = page.addCredit.flatMap(URL.init(string:)) {
-                                    PlainButton(words: "Add credit") { openURL(url) }
-                                }
-                            }
-                        }
-                    }
-                }
-                if let limits = page.limits { LimitsGroup(limits: limits) }
-                if gateway.manages {
-                    RowGroup(title: "Agents that may use it") {
-                        ForEach(page.agents) { agent in
-                            let isOn = agent.isOn ?? false
-                            AgentRow(agent: agent, isOn: isOn) { turn(agent.harness, on: !isOn) }
-                                .confirmationDialog(
-                                    turningOff.map { "\($0.asks) \($0.says)" } ?? "",
-                                    isPresented: Binding(
-                                        get: { turningOff?.agent == agent.harness },
-                                        set: { if !$0 { turningOff = nil } }
-                                    ),
-                                    titleVisibility: .visible,
-                                    presenting: turningOff
-                                ) { its in
-                                    Button("Turn off", role: .destructive) { turn(its.agent, on: false, sure: true) }
-                                }
-                        }
-                    }
-                    Button {
-                        picking = true
-                    } label: {
-                        Panel {
-                            HStack(spacing: 12) {
-                                BesideOrBelow(spacing: 12) {
-                                    Text("Models")
-                                        .font(.sans(Size.control, .semibold))
-                                        .foregroundStyle(look.text)
-                                } second: {
-                                    Text(page.on)
-                                        .font(.control)
-                                        .foregroundStyle(look.quiet)
-                                }
-                                if page.needsAModel { StateMark(state: .needsYou) }
-                                Icon(name: "chevron-right", size: 14)
+                                Text(page.on)
+                                    .font(.control)
                                     .foregroundStyle(look.quiet)
                             }
+                            if page.needsAModel { StateMark(state: .needsYou) }
+                            Icon(name: "chevron-right", size: 14)
+                                .foregroundStyle(look.quiet)
                         }
                     }
-                    .buttonStyle(Press())
-                    .named("Models")
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                 }
+                .buttonStyle(Press())
+                .named("Models")
+                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
             }
         }
         .onAppear { gateway.tell(["ask": "look_at_key", "key": key]) }
@@ -185,19 +195,19 @@ struct KeySections: View {
 
 struct LimitsGroup: View {
     let limits: ProfileLimits
+    var pace: String?
     @Environment(\.look) private var look
 
     var body: some View {
         RowGroup(title: "Limits") {
             Panel {
-                Group {
-                    if let note = limits.note {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(limits.windows, id: \.name) { LimitMeter(window: $0) }
+                    if let note = limits.note ?? pace {
                         Text(note)
                             .font(.control)
                             .foregroundStyle(look.quiet)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Meters(windows: limits.windows)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

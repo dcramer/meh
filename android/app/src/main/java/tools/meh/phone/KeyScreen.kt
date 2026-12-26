@@ -36,12 +36,31 @@ private fun Gateway.pageOf(key: String) = keyPage?.takeIf { it.str("key") == key
 private class TurningOff(val agent: String, val asks: String, val says: String)
 
 @Composable
-internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String) {
+internal fun ColumnScope.KeyLimits(gateway: Gateway, key: String, pace: String) {
     val look = LocalLook.current
-    var picking by rememberSaveable(key) { mutableStateOf(false) }
     LaunchedEffect(key) { gateway.ask("look_at_key", "key" to key) }
     DisposableEffect(key) { onDispose { gateway.ask("look_at_key", "key" to JSONObject.NULL) } }
     val page = gateway.pageOf(key) ?: return
+    if (!page.isNull("credit")) {
+        RowGroup("Credit") {
+            Panel {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(page.str("credit"), Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
+                    if (!page.isNull("add_credit")) PlainButton("Add credit") {
+                        gateway.ask("open_link", "url" to page.str("add_credit"))
+                    }
+                }
+            }
+        }
+    }
+    page.obj("limits")?.let { LimitsGroup(it, pace) }
+}
+
+@Composable
+internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String) {
+    val look = LocalLook.current
+    var picking by rememberSaveable(key) { mutableStateOf(false) }
+    val page = gateway.pageOf(key)?.takeIf { gateway.manages } ?: return
     val scope = rememberCoroutineScope()
     var turningOff by remember(key) { mutableStateOf<TurningOff?>(null) }
     suspend fun turn(agent: String, on: Boolean, sure: Boolean) {
@@ -55,20 +74,6 @@ internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String
             scope.launch { turn(its.agent, on = false, sure = true) }
         }) { Text(its.says, style = Type.reading, color = look.quiet) }
     }
-    if (!page.isNull("credit")) {
-        RowGroup("Credit") {
-            Panel {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(page.str("credit"), Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
-                    if (!page.isNull("add_credit")) PlainButton("Add credit") {
-                        gateway.ask("open_link", "url" to page.str("add_credit"))
-                    }
-                }
-            }
-        }
-    }
-    page.obj("limits")?.let { LimitsGroup(it) }
-    if (!gateway.manages) return
     RowGroup("Agents that may use it") {
         for (agent in page.rows("agents")) {
             val on = agent.bool("is_on")
@@ -87,12 +92,14 @@ internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String
 }
 
 @Composable
-internal fun LimitsGroup(limits: JSONObject) {
+internal fun LimitsGroup(limits: JSONObject, pace: String) {
+    val windows = limits.rows("windows")
+    val note = limits.str("note").ifEmpty { pace }
     RowGroup("Limits") {
         Panel {
-            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                if (limits.isNull("note")) Meters(limits.rows("windows"))
-                else Text(limits.str("note"), style = Type.control, color = LocalLook.current.quiet)
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                for (window in windows) Meter(window, Modifier.fillMaxWidth())
+                if (note.isNotEmpty()) Text(note, style = Type.control, color = LocalLook.current.quiet)
             }
         }
     }

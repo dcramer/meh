@@ -3,7 +3,6 @@ import SwiftUI
 enum Place: Hashable {
     case thread(String)
     case newThread
-    case usage
     case settings
     case profiles
     case profile(String)

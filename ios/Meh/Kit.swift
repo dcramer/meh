@@ -468,14 +468,15 @@ struct Ring: View {
 
 struct Panel<Content: View>: View {
     var isChosen = false
+    var isSlim = false
     @ViewBuilder var content: Content
     @Environment(\.look) private var look
 
     var body: some View {
         content
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .padding(.vertical, isSlim ? 0 : 10)
+            .frame(maxWidth: .infinity, minHeight: isSlim ? Size.row : 60, alignment: .leading)
             .background(isChosen ? look.raise2 : look.panel)
     }
 }

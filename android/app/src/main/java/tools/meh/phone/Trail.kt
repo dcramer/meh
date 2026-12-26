@@ -30,7 +30,7 @@ sealed interface Place {
         fun first(gateway: Gateway): Place {
             when (val shot = gateway.shot) {
                 "new" -> return New
-                "settings", "themes", "usage", "profiles", "profile", "devices", "device", "about", "credits", "licenses", "speech", "words" ->
+                "settings", "themes", "profiles", "profile", "devices", "device", "about", "credits", "licenses", "speech", "words" ->
                     return Settings(shot)
                 "notifications" -> return Notifications
                 "page" -> {

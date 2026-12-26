@@ -137,13 +137,14 @@ struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
     let gateway: Bool
     let you: Bool
     let state: String
+    let says: String
+    let isShort: Bool
     let mark: RowState?
-    let reason: String?
     let needs: [DeviceNeed]
     let online: Bool
     let worker: Bool
     let agents: [String]
-    let agentFacts: [AgentFact]
+    let agentNames: String
     let tags: [String]?
     let system: String
     let graphics: String?
@@ -155,11 +156,6 @@ struct DeviceNeed: Codable, Hashable, Sendable {
     let state: RowState
     let signIn: String?
     let button: String?
-}
-
-struct AgentFact: Codable, Hashable, Sendable {
-    let name: String
-    let says: String
 }
 
 struct ProfileDevice: Codable, Identifiable, Equatable, Sendable {
@@ -198,6 +194,8 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let account: String
     let group: String?
     let needs: String?
+    let says: String
+    let isLow: Bool
     let needsYou: Bool
     let key: String?
     let provider: String?
@@ -208,6 +206,7 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let canSignInAgain: Bool
     let signInMethod: String?
     let devices: [ProfileDevice]
+    let devicesSay: String
     let removeSummary: String
     let limits: ProfileLimits?
     let agentUpdate: AgentUpdateInfo?

@@ -3,7 +3,6 @@ import SwiftUI
 enum SettingsRoute: Hashable {
     case profiles
     case profile(String)
-    case usage
     case devices
     case device(String)
     case speech
@@ -47,7 +46,6 @@ struct SettingsScreen: View {
                 VStack(alignment: .leading, spacing: 24) {
                     RowGroup(title: "Gateway") {
                         HubRow(icon: "plug", title: "Profiles", value: profileSummary) { open(.profiles) }
-                        HubRow(icon: "gauge", title: "Usage") { open(.usage) }
                         HubRow(icon: "laptop", title: "Devices", value: gateway.devicesSay) {
                             open(.devices)
                         }
@@ -148,6 +146,9 @@ struct ProfilesScreen: View {
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        if let usage = gateway.usage {
+                            UsedByDay(period: usage.period, says: usage.says, days: usage.days)
+                        }
                     }
                 }
                 .padding(.horizontal, column.margin)
@@ -157,6 +158,7 @@ struct ProfilesScreen: View {
             }
         }
         .background(look.ink)
+        .modifier(FollowsUsage(by: "page"))
         .sheet(isPresented: $addingProfile) {
             AddProfileSheet { added in openProfile(added) }
         }
@@ -180,15 +182,16 @@ struct DevicesScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Devices", note: gateway.devicesSay, back: back) { EmptyView() }
+            TopBar(title: "Devices", note: gateway.devicesAreOld ? gateway.devicesSay : nil, back: back) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if !computers.isEmpty {
-                        RowGroup(title: "Computers") {
+                        VStack(spacing: 2) {
                             ForEach(computers) { device in
                                 DeviceRow(device: device) { openDevice(device.id) }
                             }
                         }
+                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                     }
                     if !clients.isEmpty {
                         RowGroup(title: "Clients") {
@@ -227,7 +230,7 @@ struct DeviceScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             if let device {
-                TopBar(title: device.name, note: gateway.devicesAreOld ? gateway.devicesSay : status(of: device), back: back) {
+                TopBar(title: device.name, note: note(of: device), back: back) {
                     EmptyView()
                 }
                 ScrollView {
@@ -241,31 +244,10 @@ struct DeviceScreen: View {
                         if device.worker, let load {
                             DeviceLoadSection(load: load, openThread: openThread)
                         }
-                        RowGroup(title: "Details") {
-                            FactRow(label: "Status", value: status(of: device))
-                            FactRow(label: "Role", value: role(of: device))
-                            if !device.system.isEmpty {
-                                FactRow(label: "System", value: device.system)
-                            }
-                            if let graphics = device.graphics {
-                                FactRow(label: "Graphics", value: graphics)
-                            }
-                            if !device.release.isEmpty {
-                                FactRow(label: "Version", value: device.release)
-                            }
-                        }
-                        if !device.agentFacts.isEmpty {
-                            RowGroup(title: "Agents") {
-                                ForEach(device.agentFacts, id: \.self) { agent in
-                                    FactRow(label: agent.name, value: agent.says)
-                                }
-                            }
-                        }
-                        if let tags = device.tags, !tags.isEmpty {
-                            RowGroup(title: "Tags") {
-                                ForEach(tags, id: \.self) { tag in
-                                    Panel { Text(tag).font(.code).foregroundStyle(look.text) }
-                                }
+                        let facts = self.facts(of: device)
+                        if !facts.isEmpty {
+                            RowGroup(title: "Details") {
+                                ForEach(facts, id: \.label) { FactRow(label: $0.label, value: $0.value) }
                             }
                         }
                         if device.worker, let cleaned = load?.cleaned {
@@ -292,16 +274,27 @@ struct DeviceScreen: View {
         .onDisappear { gateway.tell(["ask": "device_load", "device": NSNull()]) }
     }
 
-    private func status(of device: DeviceInfo) -> String {
-        if device.you { return "This \(Platform.device)" }
-        return device.state
+    private func note(of device: DeviceInfo) -> String {
+        let status = status(of: device)
+        guard gateway.devicesAreOld else { return status }
+        if status.isEmpty { return gateway.devicesSay }
+        return "\(gateway.devicesSay): \(status.prefix(1).lowercased() + status.dropFirst())"
     }
 
-    private func role(of device: DeviceInfo) -> String {
-        if device.gateway && device.worker { return "Gateway and worker" }
-        if device.gateway { return "Gateway" }
-        if device.worker { return "Worker" }
-        return "Client"
+    private func status(of device: DeviceInfo) -> String {
+        if device.you { return "This \(Platform.device)" }
+        guard device.gateway else { return device.state }
+        return "Gateway, \(device.state.prefix(1).lowercased() + device.state.dropFirst())"
+    }
+
+    private func facts(of device: DeviceInfo) -> [(label: String, value: String)] {
+        [
+            ("System", device.system),
+            ("Graphics", device.graphics ?? ""),
+            ("Version", device.release),
+            ("Agents", device.agentNames),
+            ("Tags", (device.tags ?? []).joined(separator: ", ")),
+        ].filter { !$0.1.isEmpty }
     }
 }
 
@@ -392,8 +385,8 @@ struct FactRow: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        Panel {
-            BesideOrBelow(spacing: 12, least: 8) {
+        Panel(isSlim: true) {
+            BesideOrBelow(alignment: .firstTextBaseline, spacing: 16) {
                 Text(label)
                     .font(.sans(Size.control, .medium))
                     .foregroundStyle(look.quiet)
@@ -401,11 +394,48 @@ struct FactRow: View {
                 Text(value)
                     .font(.control)
                     .foregroundStyle(look.text)
-                    .lineLimitIfUsual()
-                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.trailing)
             }
+            .padding(.vertical, 10)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct NameAndDetail: View {
+    let name: String
+    var tag: String?
+    let detail: String
+    var isEmphasized = false
+    var isFaint = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 8) {
+                Text(name)
+                    .font(.sans(Size.control, .semibold))
+                    .foregroundStyle(look.text)
+                    .lineLimitIfUsual()
+                if let tag {
+                    Text(tag)
+                        .font(.note)
+                        .foregroundStyle(look.quiet)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 6)
+                        .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                }
+            }
+            Text(detail)
+                .font(.control)
+                .foregroundStyle(isEmphasized ? look.text : look.quiet)
+                .lineLimitIfUsual()
+                .opacity(isFaint ? 0.6 : 1)
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -421,28 +451,8 @@ private struct ProfileRow: View {
                     Icon(name: profile.icon, size: 22)
                         .foregroundStyle(look.code)
                         .frame(width: 24)
-                    BesideOrBelow(spacing: 14) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(profile.name)
-                                .font(.sans(Size.control, .semibold))
-                                .foregroundStyle(look.text)
-                                .lineLimitIfUsual()
-                            Text(profile.account)
-                                .font(.control)
-                                .foregroundStyle(look.quiet)
-                                .lineLimitIfUsual()
-                        }
-                        .multilineTextAlignment(.leading)
-                    } second: {
-                        if let group = profile.group {
-                            Text(group)
-                                .font(.note)
-                                .foregroundStyle(look.quiet)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
-                        }
-                    }
+                    NameAndDetail(
+                        name: profile.name, tag: profile.group, detail: profile.says, isEmphasized: profile.isLow)
                     if profile.needsYou {
                         StateMark(state: .needsYou)
                     } else if profile.hasUpdate == true {
@@ -499,28 +509,13 @@ private struct DeviceRow: View {
                     Icon(name: device.icon)
                         .foregroundStyle(look.quiet)
                         .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(device.name)
-                            .font(.sans(Size.control, .semibold))
-                            .foregroundStyle(look.text)
-                            .lineLimitIfUsual()
-                        Text(detail)
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .lineLimitIfUsual()
-                            .opacity(gateway.devicesAreOld && !device.you ? 0.6 : 1)
-                    }
-                    .multilineTextAlignment(.leading)
-                    Spacer(minLength: 8)
-                    if let mark = device.mark {
-                        StateMark(state: mark)
-                    } else if device.online, !gateway.devicesAreOld {
-                        Circle()
-                            .fill(look.open)
-                            .frame(width: 8, height: 8)
-                            .frame(width: 16, height: 16)
-                            .accessibilityHidden(true)
-                    }
+                    NameAndDetail(
+                        name: device.name,
+                        tag: device.gateway ? "Gateway" : nil,
+                        detail: device.you && device.mark == nil ? "This \(Platform.device)" : device.says,
+                        isEmphasized: device.isShort && !gateway.devicesAreOld,
+                        isFaint: gateway.devicesAreOld && !device.you)
+                    if let mark = device.mark { StateMark(state: mark) }
                     Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
                 }
@@ -529,11 +524,5 @@ private struct DeviceRow: View {
         .buttonStyle(Press())
         .accessibilityElement(children: .combine)
         .named(device.name)
-    }
-
-    private var detail: String {
-        if let reason = device.reason { return reason }
-        if device.you { return "This \(Platform.device)" }
-        return device.gateway ? "Gateway, \(device.state.prefix(1).lowercased() + device.state.dropFirst())" : device.state
     }
 }
