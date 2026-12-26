@@ -1,7 +1,7 @@
 use crate::{
     git::{self as program, Result, git},
     patience::answer_within,
-    scratch::Scratch,
+    temp_dir::TempDir,
 };
 use meh_link::{
     api::{LooseFile, LooseFiles},
@@ -72,8 +72,8 @@ pub fn make_the_first_commit(repo: &Path, with_files: bool) -> Result<()> {
     git(repo, ["update-ref", "HEAD", &commit, ""]).map(drop)
 }
 
-fn empty_repository() -> Result<Scratch> {
-    let scratch = Scratch::new()?;
+fn empty_repository() -> Result<TempDir> {
+    let scratch = TempDir::new()?;
     git(&scratch, ["init", "--quiet"])?;
     Ok(scratch)
 }

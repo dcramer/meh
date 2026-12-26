@@ -1,4 +1,4 @@
-use crate::scratch::Scratch;
+use crate::temp_dir::TempDir;
 use meh_link::size::words;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,7 +32,7 @@ impl Wants {
 #[derive(Debug)]
 pub struct Taken {
     path: PathBuf,
-    copy: Option<Scratch>,
+    copy: Option<TempDir>,
 }
 
 impl Taken {
@@ -40,7 +40,7 @@ impl Taken {
         Self { path, copy: None }
     }
 
-    pub fn copied(path: PathBuf, within: Scratch) -> Self {
+    pub fn copied(path: PathBuf, within: TempDir) -> Self {
         Self {
             path,
             copy: Some(within),

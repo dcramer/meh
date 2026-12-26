@@ -5,7 +5,7 @@ use crate::{
     },
     log_error,
     private::remove,
-    scratch::sweep,
+    temp_dir::remove_stale,
 };
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
@@ -161,7 +161,7 @@ impl Room {
     pub fn sweeps_what_was_taken(&self) {
         log_error(
             "couldn't delete what was copied out of a sandbox",
-            sweep(&self.taken(), LEFT_BY_A_CRASH),
+            remove_stale(&self.taken(), LEFT_BY_A_CRASH),
         );
     }
 

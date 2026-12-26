@@ -6,7 +6,7 @@ use crate::{
     },
     patience::answer_within,
     processes::Environment,
-    scratch::Scratch,
+    temp_dir::TempDir,
 };
 use meh_proto::id::ThreadId;
 use std::{
@@ -27,7 +27,7 @@ fn say(error: impl ToString) -> String {
 
 impl Seatbelt {
     pub(super) async fn tries_to_get_out(&self) -> Result<(), String> {
-        let scratch = Scratch::new().map_err(say)?;
+        let scratch = TempDir::new().map_err(say)?;
         let folder = scratch.canonicalize().map_err(say)?;
         let room = Room::of(&folder, ThreadId::made_at(0));
         room.make().map_err(say)?;

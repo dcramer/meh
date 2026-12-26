@@ -9,7 +9,7 @@ use crate::{
     process::Process,
     processes::{Environment, is_served_beside},
     runner::relay,
-    scratch::Scratch,
+    temp_dir::TempDir,
 };
 use meh_link::habitat::WhyNot;
 use meh_proto::id::ThreadId;
@@ -322,7 +322,7 @@ impl Wall for Bubblewrap {
                 return Err("Sandboxes don't work in WSL yet".into());
             }
             let said = |error: io::Error| WhyNot::from(error.to_string());
-            let scratch = Scratch::new().map_err(said)?;
+            let scratch = TempDir::new().map_err(said)?;
             let behind = nothing_behind(&scratch).map_err(said)?;
             let mut command = std::process::Command::new(PROGRAM);
             command

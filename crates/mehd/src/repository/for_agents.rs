@@ -2,7 +2,7 @@ use super::{SKILL, copy};
 use crate::{
     git::{self as program, Result, git_bytes, run},
     harness::on_device,
-    scratch::Scratch,
+    temp_dir::TempDir,
 };
 use meh_link::build::sum_of;
 use meh_proto::profile::Harness;
@@ -137,7 +137,7 @@ impl ForAgents {
         if self.listed.is_empty() && self.copied.is_empty() {
             return Ok(());
         }
-        let scratch = Scratch::new()?;
+        let scratch = TempDir::new()?;
         let list = scratch.join("list");
         write(&list, &self.listed)?;
         let index = |args: &[OsString]| {

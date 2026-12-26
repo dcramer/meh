@@ -10,7 +10,7 @@ use crate::{
     git_proxy::GitProxy,
     habitat::worktree::{came_home, own_branch, where_it_ended},
     repository::{PUSHED, descends, fetch, one_at_a_time},
-    scratch::Scratch,
+    temp_dir::TempDir,
 };
 use std::{
     fs,
@@ -89,7 +89,7 @@ fn check_and_bring_over(store: &Path, repo: &Path, branch: &str, packed: &Packed
     if objects.0.len() > MOST_PACKED {
         return Err(NotTaken::TooBig(branch.to_owned()));
     }
-    let scratch = Scratch::new().map_err(GitError::from)?;
+    let scratch = TempDir::new().map_err(GitError::from)?;
     let private = private_beside(store, &scratch)?;
     unpack(
         CHECKED_WITHIN,
@@ -107,7 +107,7 @@ fn check_and_bring_over(store: &Path, repo: &Path, branch: &str, packed: &Packed
     bring_over(repo, &private)
 }
 
-fn private_beside(store: &Path, scratch: &Scratch) -> git::Result<PathBuf> {
+fn private_beside(store: &Path, scratch: &TempDir) -> git::Result<PathBuf> {
     let private = scratch.join("private");
     fs::create_dir(&private)?;
     let init = ["init", "--quiet", "--bare", "--template="];

@@ -4,10 +4,10 @@ severity: error
 message: >-
   A test's own folder is a meh_testing::Folder. It has a name nobody else uses, and it's removed also when the test
   fails. For something made of a folder, such as a Home, use Folder::new().holds(Home), and for a repository
-  folder.repository("repo"). What mehd itself needs for a moment goes in a Scratch.
+  folder.repository("repo"). What mehd itself needs for a moment goes in a TempDir.
 ignores:
   - 'crates/meh-testing/src/folder.rs'
-  - 'crates/mehd/src/scratch.rs'
+  - 'crates/mehd/src/temp_dir.rs'
 rule:
   any:
     - pattern: std::env::temp_dir().join($$$)

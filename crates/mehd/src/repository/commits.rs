@@ -3,7 +3,7 @@ use crate::{
     git::{GitError, Result, git, git_bytes},
     git_proxy::GitProxy,
     habitat::where_it_ended,
-    scratch::Scratch,
+    temp_dir::TempDir,
 };
 use meh_link::{api::Commits, pairing::Bytes};
 use std::{ffi::OsStr, path::Path};
@@ -80,7 +80,7 @@ pub fn receive(
 }
 
 fn take_in(repo: &Path, commit: &str, bundle: &[u8]) -> Result<()> {
-    let scratch = Scratch::new()?;
+    let scratch = TempDir::new()?;
     let file = scratch.join("commits.bundle");
     std::fs::write(&file, bundle)?;
     let only_that = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"];

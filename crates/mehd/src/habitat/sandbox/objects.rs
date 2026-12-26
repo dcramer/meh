@@ -1,6 +1,6 @@
 use crate::{
     git::{GitError, Result, exact, fed, is_full_id, run},
-    scratch::Scratch,
+    temp_dir::TempDir,
 };
 use meh_link::pairing::Bytes;
 use serde::{Deserialize, Serialize};
@@ -53,7 +53,7 @@ pub fn pack(dir: &Path, commit: String, known: &[String]) -> Result<Packed> {
 }
 
 pub fn pack_up_to(most: usize, dir: &Path, commit: String, known: &[String]) -> Result<Packed> {
-    let scratch = Scratch::new()?;
+    let scratch = TempDir::new()?;
     let (which, packed) = (scratch.join("which"), scratch.join("packed"));
     let known = existing(dir, known)?;
     let known = known.iter().map(|known| format!("^{known}\n"));

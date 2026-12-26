@@ -1,9 +1,8 @@
 use crate::{
     problem::{self, Exit, Problem},
     process::{Process, pipes},
-    program_lookup,
-    scratch::Scratch,
-    search_path,
+    program_lookup, search_path,
+    temp_dir::TempDir,
     words::say,
 };
 use meh_proto::{
@@ -129,7 +128,7 @@ pub async fn within_chrome<T>(
     does: impl AsyncFnOnce(&mut Chrome) -> Result<T, String>,
 ) -> problem::Result<T> {
     let turn = DRAWING.acquire().await.map_err(say)?;
-    let profile = Profile(Scratch::new().map_err(say)?);
+    let profile = Profile(TempDir::new().map_err(say)?);
     let errors = File::create(profile.0.join(ERRORS)).map_err(say)?;
     let mut child = Command::new("sh")
         .args(["-c", WITH_ITS_PIPES])
@@ -215,7 +214,7 @@ fn last_words(scratch: &Path) -> Option<String> {
     Some(last.chars().take(LONGEST_SAID).collect())
 }
 
-struct Profile(Scratch);
+struct Profile(TempDir);
 
 impl Drop for Profile {
     fn drop(&mut self) {
@@ -604,7 +603,7 @@ mod tests {
         let folder = meh_testing::Folder::new();
         let beside = folder.join("com.google.Chrome.LoNfM5");
         std::fs::create_dir(&beside).unwrap();
-        let profile = Profile(Scratch::within(&folder).unwrap());
+        let profile = Profile(TempDir::new_in(&folder).unwrap());
         for name in [SOCKET, COOKIE] {
             std::fs::write(beside.join(name), "").unwrap();
             std::os::unix::fs::symlink(beside.join(name), profile.0.join(name)).unwrap();

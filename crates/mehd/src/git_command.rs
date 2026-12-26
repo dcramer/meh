@@ -1,4 +1,4 @@
-use crate::{patience::output_within, scratch::Scratch};
+use crate::{patience::output_within, temp_dir::TempDir};
 use std::{
     ffi::OsStr,
     fs::{self, File},
@@ -93,7 +93,7 @@ pub fn fed<S: AsRef<OsStr>>(
     input: &[u8],
     args: impl IntoIterator<Item = S>,
 ) -> Result<Vec<u8>> {
-    let scratch = Scratch::new()?;
+    let scratch = TempDir::new()?;
     let file = scratch.join("input");
     fs::write(&file, input)?;
     git.stdin(File::open(file)?);

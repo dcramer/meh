@@ -8,7 +8,7 @@ use crate::{
     disk_reserve::{check_room, describe_write_error},
     habitat::taken::{NotTaken, Taken, Wants},
     runner::NoAnswer,
-    scratch::Scratch,
+    temp_dir::TempDir,
     worker::WorkerError,
 };
 use meh_link::pairing::Bytes;
@@ -177,11 +177,11 @@ impl Sandbox {
         Ok(Taken::copied(at, copy))
     }
 
-    async fn makes_a_place(&self, bytes: u64) -> Result<Scratch, Stops> {
+    async fn makes_a_place(&self, bytes: u64) -> Result<TempDir, Stops> {
         let room = self.lodging.room.clone();
         let makes = move || {
             room.sweeps_what_was_taken();
-            let place = Scratch::within(&room.taken())?;
+            let place = TempDir::new_in(&room.taken())?;
             check_room(&place, bytes)?;
             Ok(place)
         };
