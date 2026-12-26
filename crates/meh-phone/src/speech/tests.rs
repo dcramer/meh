@@ -514,6 +514,13 @@ async fn a_neural_one_that_took_the_app_down_isnt_loaded_again_by_itself() {
         it.choice_after(&neural_is("on")).await,
         [OFF, &in_use(NEMOTRON), failed]
     );
+    let mut it = it.restarts().await;
+    it.next_choice().await;
+    assert_eq!(
+        it.choice_after(&neural_is("on")).await,
+        [OFF, &in_use(NEMOTRON), NEURAL],
+        "nor at any later start"
+    );
     let again = it.choice_after(&picks).await;
     assert_eq!(again[2], "Nemotron, Neural Engine | Getting ready");
 }

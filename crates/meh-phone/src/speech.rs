@@ -387,9 +387,12 @@ impl Actor {
     }
 
     fn remember(&self) {
+        let couldnt_load =
+            |wish: &&Wish| matches!(wish.fetch, Fetch::Failed(_)) && self.has(wish.engine);
+        let wish = self.wish.as_ref().filter(|wish| !couldnt_load(wish));
         let choice = Choice {
             uses: self.uses,
-            wants: self.wish.as_ref().map(|wish| wish.engine),
+            wants: wish.map(|wish| wish.engine),
             loads_neural: self.loads_neural,
         };
         if let Err(error) = choice.save(&self.file) {
