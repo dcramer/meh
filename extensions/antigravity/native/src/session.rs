@@ -1,3 +1,5 @@
+mod steer_read_point;
+
 use super::{
     terms,
     translator::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
@@ -24,6 +26,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
+use steer_read_point::SteerReadPoint;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::{Child, Command},
@@ -332,6 +335,8 @@ struct Asked {
 #[derive(Default)]
 struct State {
     asked: Vec<Asked>,
+    deferred_steers: Vec<String>,
+    read_point: SteerReadPoint,
     asked_ms: u64,
     takes_no_more: bool,
     was_stopped: bool,
@@ -365,10 +370,47 @@ impl State {
         self.has_had_a_turn && self.asked.is_empty() && !goes_on
     }
 
-    fn hears_the_next(&mut self) -> Option<Output> {
-        let oldest = self.asked.first_mut().filter(|asked| !asked.is_heard)?;
-        oldest.is_heard = true;
-        Some(heard(oldest.handover.clone()))
+    fn has_waiting_steer(&self) -> bool {
+        !self.deferred_steers.is_empty()
+            || self
+                .asked
+                .iter()
+                .any(|asked| !asked.is_first && !asked.is_heard)
+    }
+
+    fn observe(&mut self, update: &Value) -> Vec<Output> {
+        let mut settled = vec![];
+        if works(update)
+            && let Some(first) = self
+                .asked
+                .first_mut()
+                .filter(|asked| asked.is_first && !asked.is_heard)
+        {
+            first.is_heard = true;
+            settled.push(heard(first.handover.clone()));
+        }
+        let reached = self.read_point.observe(update);
+        let ready = reached || (self.read_point.is_reached() && works(update));
+        let first_settled = self
+            .asked
+            .first()
+            .is_none_or(|asked| !asked.is_first || asked.is_heard);
+        if ready && first_settled && self.has_waiting_steer() {
+            settled.extend(self.release_waiting_steers());
+        }
+        settled
+    }
+
+    fn release_waiting_steers(&mut self) -> Vec<Output> {
+        let mut settled: Vec<_> = self.deferred_steers.drain(..).map(heard).collect();
+        for asked in &mut self.asked {
+            if !asked.is_first && !asked.is_heard {
+                asked.is_heard = true;
+                settled.push(heard(asked.handover.clone()));
+            }
+        }
+        self.read_point.cleared();
+        settled
     }
 }
 
@@ -500,6 +542,13 @@ impl Session {
     fn ask(&self, state: &mut State, handover: &str, prompt: Value, is_first: bool) -> Result<()> {
         let asked = json!({"sessionId": self.id, "prompt": prompt});
         let id = self.peer.request_in_order("session/prompt", asked)?;
+        if is_first {
+            state.deferred_steers.clear();
+            state.read_point.prompt_started();
+        } else {
+            let first = !state.has_waiting_steer();
+            state.read_point.steer_sent(first);
+        }
         state.asked.push(Asked {
             id,
             handover: handover.to_owned(),
@@ -539,12 +588,12 @@ impl Pump {
                             let mut state = self.state.lock().unwrap();
                             state.sees(update);
                             let is_asked = !state.asked.is_empty();
-                            let heard = works(update).then(|| state.hears_the_next());
-                            (heard.flatten(), is_asked.then_some(state.asked_ms))
+                            let heard = state.observe(update);
+                            (heard, is_asked.then_some(state.asked_ms))
                         };
-                        if let Some(heard) = heard {
+                        if !heard.is_empty() {
                             let mut outputs = self.translator.finish_message();
-                            outputs.push(heard);
+                            outputs.extend(heard);
                             self.tell(outputs);
                         }
                         if let Some(asked_ms) = asked_ms {
@@ -600,22 +649,53 @@ impl Pump {
                 ..CAPABILITIES
             }));
         }
-        let settled = (!asked.is_heard).then(|| match &result {
-            Ok(_) => heard(asked.handover),
-            Err(_) => Output::Dropped(asked.handover),
-        });
+        let was_cancelled = matches!(&result, Ok(reply) if reply["stopReason"] == "cancelled");
+        if asked.is_first && result.is_ok() && !was_cancelled {
+            state.read_point.prompt_ended();
+        }
+        let mut settled = vec![];
+        if !asked.is_heard {
+            match &result {
+                Err(_) => settled.push(Output::Dropped(asked.handover)),
+                Ok(_) if !asked.is_first && (state.was_stopped || was_cancelled) => {
+                    settled.push(Output::Dropped(asked.handover));
+                }
+                Ok(_)
+                    if !asked.is_first
+                        && !state.asked.is_empty()
+                        && !state.read_point.is_reached() =>
+                {
+                    state.deferred_steers.push(asked.handover);
+                }
+                Ok(_) => settled.push(heard(asked.handover)),
+            }
+        }
+        if !state.has_waiting_steer() {
+            state.read_point.cleared();
+        }
         if !is_busy {
             self.translator.reply(result);
         }
         if state.asked.is_empty() {
+            let deferred = std::mem::take(&mut state.deferred_steers);
+            let deferred_outputs = deferred.into_iter().map(|handover| {
+                if state.was_stopped || was_cancelled {
+                    Output::Dropped(handover)
+                } else {
+                    heard(handover)
+                }
+            });
+            let mut end_settled: Vec<_> = deferred_outputs.collect();
+            end_settled.extend(settled);
+            state.read_point.cleared();
             state.has_had_a_turn = true;
             if std::mem::take(&mut state.takes_no_more) {
                 outputs.push(Output::Capabilities(CAPABILITIES));
             }
             let mut end = self.translator.finish(state.was_stopped, now_ms());
-            if let Some(settled) = settled {
+            if !end_settled.is_empty() {
                 let at = end.len().saturating_sub(1);
-                end.insert(at, settled);
+                end.splice(at..at, end_settled);
             }
             outputs.extend(end);
         } else {
@@ -670,7 +750,7 @@ impl LiveAgent for Antigravity {
 
     fn may_begin_what_it_hasnt_read(&self) -> bool {
         let state = self.session.state.lock().unwrap();
-        state.asked.iter().any(|asked| !asked.is_heard)
+        state.asked.iter().any(|asked| !asked.is_heard) || !state.deferred_steers.is_empty()
     }
 
     fn send<'a>(
@@ -837,11 +917,15 @@ mod tests {
                 .await;
         }
 
-        async fn writes(&mut self, text: &str) {
-            let update = json!({"sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": text}});
+        async fn update(&mut self, update: Value) {
             let params = json!({"sessionId": SESSION, "update": update});
             self.say(json!({"jsonrpc": "2.0", "method": "session/update", "params": params}))
+                .await;
+        }
+
+        async fn writes(&mut self, text: &str) {
+            self.update(json!({"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": text}}))
                 .await;
         }
 
@@ -1210,9 +1294,149 @@ mod tests {
                 .any(|asked| !asked.is_heard)
         );
         agy.answer(&first, json!({"stopReason": "cancelled"})).await;
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}))
+            .await;
         agy.writes("Testing.").await;
         assert_eq!(hears_next(&mut outputs).await, heard(LATER.to_owned()));
         agy.answer(&second, json!({"stopReason": "end_turn"})).await;
+    }
+
+    #[tokio::test]
+    async fn a_steer_waits_past_the_in_flight_steps_tool_calls_until_the_next_step() {
+        let (session, mut outputs, mut agy) = started().await;
+        let (fix, any) = (says("Build v4."), choice("", None));
+        session.send(HANDOVER, &fix, &any).await.unwrap();
+        let first = agy.hears("session/prompt").await;
+        agy.update(json!({"sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": "Checking Phase 1."}}))
+            .await;
+        assert_eq!(hears_next(&mut outputs).await, heard(HANDOVER.to_owned()));
+        session
+            .steer(LATER, &says("Redo the detail page."))
+            .unwrap();
+        let second = agy.hears("session/prompt").await;
+        agy.answer(&first, json!({"stopReason": "cancelled"})).await;
+        agy.update(json!({"sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": "Still writing v4."}}))
+            .await;
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}))
+            .await;
+        agy.update(
+            json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "write_file",
+            "status": "in_progress", "rawInput": {"TargetFile": "/work/api/detail-v4.html"}}),
+        )
+        .await;
+        agy.update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1",
+            "status": "completed"}),
+        )
+        .await;
+        loop {
+            let output = meh_testing::soon(outputs.recv()).await.unwrap();
+            assert_ne!(output, heard(LATER.to_owned()));
+            if matches!(
+                output,
+                Output::Event(EventKind::Step(step))
+                    if step.status == meh_proto::event::StepStatus::Done
+            ) {
+                break;
+            }
+        }
+        agy.update(json!({"sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": "**Redoing the detail page**\n"}}))
+            .await;
+        assert_eq!(hears_next(&mut outputs).await, heard(LATER.to_owned()));
+        let mut saw_thought = false;
+        while let Some(output) = meh_testing::soon(outputs.recv()).await {
+            if output
+                == Output::Live(Live::Thinking {
+                    summary: Some("Redoing the detail page".to_owned()),
+                })
+            {
+                saw_thought = true;
+                break;
+            }
+        }
+        assert!(saw_thought);
+        agy.answer(&second, json!({"stopReason": "end_turn"})).await;
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_early_steer_reply_stays_deferred_until_the_next_step_and_drops_if_cancelled() {
+        let (session, mut outputs, mut agy) = started().await;
+        let (fix, any) = (says("Fix it."), choice("", None));
+        session.send(HANDOVER, &fix, &any).await.unwrap();
+        let first = agy.hears("session/prompt").await;
+        agy.writes("Fixing.").await;
+        assert_eq!(hears_next(&mut outputs).await, heard(HANDOVER.to_owned()));
+        session.steer(LATER, &says("And test it.")).unwrap();
+        let second = agy.hears("session/prompt").await;
+        agy.answer(&second, json!({"stopReason": "end_turn"})).await;
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}))
+            .await;
+        agy.update(json!({"sessionUpdate": "session_info_update", "title": "Synced"}))
+            .await;
+        loop {
+            let output = meh_testing::soon(outputs.recv()).await.unwrap();
+            assert_ne!(output, heard(LATER.to_owned()));
+            if output == Output::Title("Synced".to_owned()) {
+                break;
+            }
+        }
+        assert_eq!(
+            session.state.lock().unwrap().deferred_steers,
+            vec![LATER.to_owned()]
+        );
+        agy.update(json!({"sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": "Running tests."}}))
+            .await;
+        assert_eq!(hears_next(&mut outputs).await, heard(LATER.to_owned()));
+        agy.answer(&first, json!({"stopReason": "end_turn"})).await;
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
+
+        let (session, mut outputs, mut agy) = started().await;
+        session.send(HANDOVER, &fix, &any).await.unwrap();
+        let first = agy.hears("session/prompt").await;
+        agy.writes("Fixing.").await;
+        assert_eq!(hears_next(&mut outputs).await, heard(HANDOVER.to_owned()));
+        session.steer(LATER, &says("Wait.")).unwrap();
+        let second = agy.hears("session/prompt").await;
+        session.interrupt().unwrap();
+        let _ = agy.hears("session/cancel").await;
+        agy.answer(&first, json!({"stopReason": "cancelled"})).await;
+        agy.answer(&second, json!({"stopReason": "cancelled"}))
+            .await;
+        let mut dropped = false;
+        loop {
+            let output = meh_testing::soon(outputs.recv()).await.unwrap();
+            assert_ne!(output, heard(LATER.to_owned()));
+            if output == Output::Dropped(LATER.to_owned()) {
+                dropped = true;
+            }
+            if matches!(
+                output,
+                Output::Event(EventKind::TurnFinished {
+                    end: TurnEnd::Interrupted,
+                    ..
+                })
+            ) {
+                break;
+            }
+        }
+        assert!(dropped);
     }
 
     #[tokio::test]
