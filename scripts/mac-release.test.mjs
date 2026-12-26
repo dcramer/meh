@@ -634,7 +634,7 @@ echo "signed $(basename "$last") $how with $(tr -d '\\n\\t' < "$2")" >> "${logFi
     const calls = await readFile(logFile, 'utf8');
     const [, oldest] = (await readFile(join(root, 'ios/project.yml'), 'utf8')).match(/^    iOS: "(.*)"$/m);
     assert.ok(calls.split('\n').includes(`cargo for iOS ${oldest} with --cfg=oldest_ios="${oldest}"`), "without the flag, Cargo and mbx reuse what was built for another iOS");
-    assert.match(calls, /^xcodegen for \d+\.\d+\.\d+ \(42\)$/m);
+    assert.match(calls, /^node scripts\/phone-icons\.mjs ios .*^xcodegen for \d+\.\d+\.\d+ \(42\)$/ms);
     const [, name] = calls.match(/^xcodegen for (\S+) /m);
     const offered = new RegExp(`^node scripts/ios-testflight\\.mjs offer ${name.replaceAll('.', '\\.')} 42 beta for nightly with IOSKEY1234$`, 'm');
     assert.match(calls, offered);

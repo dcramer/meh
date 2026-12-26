@@ -343,6 +343,27 @@ pub unsafe extern "C" fn meh_phone_credits(asked: *const c_char, hear: Hear, con
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{collections::HashSet, process::Command, sync::LazyLock};
+
+    pub(super) fn assert_drawing(icon: &str) {
+        static ICONS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+            let output = Command::new("node")
+                .args(["../../scripts/phone-icons.mjs", "list"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        });
+        assert!(ICONS.contains(icon), "{icon} isn't in the phone's icons");
+    }
 
     #[test]
     fn newline_ffi_continues_and_exits_bullets() {

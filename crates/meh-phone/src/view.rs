@@ -359,19 +359,12 @@ mod tests {
         profile::Harness,
     };
     use meh_testing::Pretend as _;
-    use std::{collections::BTreeMap, path::Path};
-
-    const ICONS: &str = "../../ios/Meh/Assets.xcassets/Icons";
+    use std::collections::BTreeMap;
 
     fn board(index: &Index) -> Board {
         let (mut board, _) = Board::new(Stores::memory());
         board.index.beneath(|its| its.clone_from(index));
         board
-    }
-
-    fn has_drawing(icon: &str) -> bool {
-        let at = format!("{ICONS}/{icon}.imageset/{icon}.svg");
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(at).exists()
     }
 
     #[test]
@@ -642,7 +635,7 @@ mod tests {
             .collect();
         assert!(all.len() > systems.len() + devices.len());
         for icon in all {
-            assert!(has_drawing(icon), "{icon} isn't in the phone's icons");
+            crate::tests::assert_drawing(icon);
         }
     }
 
@@ -661,7 +654,7 @@ mod tests {
         let icons: Vec<_> = views.map(|its| its.icon).collect();
         assert!(!icons.is_empty());
         for icon in icons {
-            assert!(has_drawing(&icon), "{icon} isn't in the phone's icons");
+            crate::tests::assert_drawing(&icon);
         }
     }
 
@@ -675,7 +668,7 @@ mod tests {
         for program in programs {
             for icon in program.split("icon: \"").skip(1) {
                 let icon = icon.split('"').next().unwrap_or_default();
-                assert!(has_drawing(icon), "{icon} isn't in the phone's icons");
+                crate::tests::assert_drawing(icon);
                 drawn += 1;
             }
         }

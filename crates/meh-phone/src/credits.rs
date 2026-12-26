@@ -76,8 +76,7 @@ mod tests {
         let all = ask(json!({"for": "credits", "theme": "system", "dark": true}));
         for star in all["starring"].as_array().unwrap() {
             let icon = star["icon"].as_str().unwrap();
-            let at = format!("../../ios/Meh/Assets.xcassets/Icons/{icon}.imageset/{icon}.svg");
-            assert!(std::path::Path::new(&at).exists(), "{icon}");
+            crate::tests::assert_drawing(icon);
         }
     }
 }

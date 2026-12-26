@@ -78,7 +78,6 @@ pub fn whats(index: &Index, own: DeviceId, key: &str) -> Vec<What> {
 mod tests {
     use super::*;
     use meh_client::mock::{Mock, Pacing, Scenario};
-    use std::path::Path;
 
     #[tokio::test]
     async fn a_phone_has_a_button_for_what_it_can_do_and_says_the_rest() {
@@ -114,11 +113,8 @@ mod tests {
 
     #[test]
     fn the_phone_has_every_mark_it_names() {
-        let icons = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let icons = icons.join("../../ios/Meh/Assets.xcassets/Icons");
         for icon in [A_SERVICE, EXTENSIONS, WARNING, KEY, "server", "key"] {
-            let drawing = icons.join(format!("{icon}.imageset/{icon}.svg"));
-            assert!(drawing.exists(), "{icon} isn't in the phone's icons");
+            crate::tests::assert_drawing(icon);
         }
     }
 }

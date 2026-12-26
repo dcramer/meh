@@ -182,6 +182,7 @@ rust_for() {
 }
 
 make_project() {
+  node scripts/phone-icons.mjs ios
   scripts/pages.sh >&2
   MEH_NAME=${MEH_NAME:-$(scripts/version.sh --name)}
   MEH_BUILD=$(scripts/version.sh --build)

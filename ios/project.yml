@@ -15,6 +15,7 @@ settings:
     INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
     INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: NO
     INFOPLIST_KEY_NSCameraUsageDescription: meh scans the code that Add device shows on your computer, to pair.
     INFOPLIST_KEY_NSFaceIDUsageDescription: meh checks that it's you before it opens.
     INFOPLIST_KEY_NSLocalNetworkUsageDescription: meh looks for your gateway on your network.
@@ -41,6 +42,7 @@ targetTemplates:
       - package: FluidAudio
     sources:
       - path: Meh
+      - path: ../target/Lucide.xcassets
       - path: Platform
       - path: Shared
       - path: ../web/conversation/dist/conversation.html

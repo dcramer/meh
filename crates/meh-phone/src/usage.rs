@@ -209,7 +209,6 @@ mod tests {
         profile::{Account, Harness},
         quota::Reading,
     };
-    use std::path::Path;
 
     const NOW: u64 = 1_797_300_000_000;
 
@@ -347,9 +346,7 @@ mod tests {
     fn the_phone_has_every_agents_logo() {
         for agent in Harness::IN_MEH {
             let icon = agent_icon(agent);
-            let at = format!("../../ios/Meh/Assets.xcassets/Icons/{icon}.imageset/{icon}.svg");
-            let at = Path::new(env!("CARGO_MANIFEST_DIR")).join(at);
-            assert!(at.exists(), "{icon} isn't in the phone's icons");
+            crate::tests::assert_drawing(&icon);
         }
     }
 }

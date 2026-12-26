@@ -9,6 +9,16 @@ fun fromVersionScript(about: String) = providers.exec {
     commandLine(repo.resolve("scripts/version.sh"), about)
 }.standardOutput.asText.get().trim()
 
+val drawings = repo.resolve("ios/Meh/Assets.xcassets/Icons")
+val lucide by tasks.registering(Exec::class) {
+    val icons = layout.buildDirectory.dir("generated/lucide")
+    val script = repo.resolve("scripts/phone-icons.mjs")
+    inputs.files(script, repo.resolve("Cargo.lock"))
+    inputs.dir(drawings)
+    outputs.dir(icons)
+    commandLine("node", script, "android", icons.get().asFile.parentFile)
+}
+
 val mobileFiles = layout.buildDirectory.dir("generated/mobile")
 val phoneResources by tasks.registering(Sync::class) {
     into(mobileFiles)
@@ -17,7 +27,7 @@ val phoneResources by tasks.registering(Sync::class) {
         rename { it.lowercase().replace('-', '_') }
         into("res/font")
     }
-    from(repo.resolve("ios/Meh/Assets.xcassets/Icons")) {
+    from(listOf(drawings, lucide)) {
         include("**/*.svg")
         eachFile { path = "assets/icons/$name" }
         includeEmptyDirs = false
