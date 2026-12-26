@@ -20,8 +20,8 @@ pub fn are_hosts(hosts: &[String]) -> bool {
 }
 
 pub fn are_of(hosts: &[String], account: &Account) -> bool {
-    let mut through_the_door = hosts.iter().filter(|host| !is_below(host));
-    through_the_door.all(|host| account.word_for(host).is_some())
+    let mut proxied_hosts = hosts.iter().filter(|host| !is_below(host));
+    proxied_hosts.all(|host| account.word_for(host).is_some())
 }
 
 fn sends_no_sign_in(config: &mut String, url: &str) {
@@ -56,11 +56,11 @@ pub fn file(hosts: &[String]) -> String {
     config
 }
 
-pub fn env(hosts: &[String], door: &str, files: &str) -> BTreeMap<String, String> {
-    let mut settings = vec![(format!("credential.{door}.helper"), String::new())];
+pub fn env(hosts: &[String], proxy_url: &str, files: &str) -> BTreeMap<String, String> {
+    let mut settings = vec![(format!("credential.{proxy_url}.helper"), String::new())];
     for host in hosts.iter().filter(|host| !is_below(host)) {
         let at = format!("http.http://{host}/");
-        settings.push((format!("{at}.proxy"), door.to_owned()));
+        settings.push((format!("{at}.proxy"), proxy_url.to_owned()));
         settings.push((format!("{at}.proxyAuthMethod"), "basic".to_owned()));
     }
     let named = |what: &str| format!("{VARIABLES}{what}");

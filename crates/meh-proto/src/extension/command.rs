@@ -19,7 +19,7 @@ const FILES: &str = "${FILES}";
 const LONGEST: usize = 500;
 const LONGEST_FILE: usize = 100;
 const MEHS_OWN: &str = "MEH_";
-const PAST_THE_DOOR: &str = "no_proxy";
+const NO_PROXY_VAR: &str = "no_proxy";
 const RESERVED: [&str; 18] = [
     "bash", "dash", "env", "fish", "git", "ksh", "meh", "node", "npm", "npx", "pwsh", "python",
     "python3", "scp", "sh", "ssh", "sudo", "zsh",
@@ -103,7 +103,7 @@ fn is_a_tar(url: &str) -> bool {
 }
 
 pub struct FilledIn<'a> {
-    pub door: &'a str,
+    pub proxy_url: &'a str,
     pub socket: &'a str,
     pub key: &'a str,
     pub files: &'a str,
@@ -329,7 +329,7 @@ impl Command {
     pub fn env(&self, with: &FilledIn) -> BTreeMap<String, String> {
         let mut env = with.fills_in(&self.env);
         if !self.git.is_empty() {
-            env.extend(git::env(&self.git, with.door, with.files));
+            env.extend(git::env(&self.git, with.proxy_url, with.files));
         }
         env
     }
@@ -360,7 +360,9 @@ impl Command {
 impl FilledIn<'_> {
     fn fills_in(&self, all: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         let filled = all.iter().map(|(name, text)| {
-            let text = text.replace(DOOR, self.door).replace(SOCKET, self.socket);
+            let text = text
+                .replace(DOOR, self.proxy_url)
+                .replace(SOCKET, self.socket);
             let text = text.replace(KEY, self.key).replace(FILES, self.files);
             (name.clone(), text)
         });
@@ -417,7 +419,7 @@ pub(super) fn is_a_path(path: &str) -> bool {
 
 fn is_variable(name: &str) -> bool {
     let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-    let is_mehs = name.starts_with(MEHS_OWN) || name.eq_ignore_ascii_case(PAST_THE_DOOR);
+    let is_mehs = name.starts_with(MEHS_OWN) || name.eq_ignore_ascii_case(NO_PROXY_VAR);
     !is_mehs && name.starts_with(|c: char| !c.is_ascii_digit()) && name.bytes().all(is_fine)
 }
 
@@ -446,7 +448,7 @@ mod tests {
     }
 
     const FILLED_IN: FilledIn = FilledIn {
-        door: "http://meh:k@127.0.0.1:1",
+        proxy_url: "http://meh:k@127.0.0.1:1",
         socket: "/s",
         key: "k",
         files: "/f",

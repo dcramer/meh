@@ -124,7 +124,7 @@ fn the_real_one_reads_changes_and_uploads_and_never_has_the_token() {
 
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
-fn somebodys_own_settings_dont_lead_the_real_one_past_the_door() {
+fn somebodys_own_settings_dont_bypass_the_command_proxy() {
     without_the_internet(async {
         let runs = Runs::begins(fetched(SENTRY)).await;
         let (proxy, asked) = records_who_asks().await;
@@ -203,8 +203,8 @@ async fn a_stream_goes_through_as_it_comes_and_ends_when_its_turned_off() {
         .await
         .unwrap()
         .unwrap();
-    let door = run.environment["http_proxy"].clone();
-    let http = tls::internet().proxy(reqwest::Proxy::http(door).unwrap());
+    let proxy_url = run.environment["http_proxy"].clone();
+    let http = tls::internet().proxy(reqwest::Proxy::http(proxy_url).unwrap());
     let http = http.build().unwrap();
     let asks = http
         .get(format!("http://us.sentry.io{}", api::STREAMS))

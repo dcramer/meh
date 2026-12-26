@@ -472,7 +472,7 @@ async fn a_request_that_names_two_hosts_goes_nowhere() {
 }
 
 #[tokio::test]
-async fn a_run_thats_interrupted_before_it_has_the_door_closes_it() {
+async fn a_run_thats_interrupted_before_keepalive_closes_proxy() {
     let proxy = test_proxy();
     let target = Target {
         host: KEEPALIVE_HOST.to_owned(),

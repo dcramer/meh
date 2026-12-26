@@ -314,8 +314,8 @@ impl McpProxy {
                     Ok(caps) => Ok((target, caps)),
                     Err(why) => {
                         let is_locked_out = config.is_sign_in_error(&why);
-                        let proxy = outpost.mcp_proxy();
-                        proxy
+                        let mcp_proxy = outpost.mcp_proxy();
+                        mcp_proxy
                             .report_server_error(&outpost, thread, &target, why)
                             .await;
                         Err(is_locked_out.then_some(target.name))

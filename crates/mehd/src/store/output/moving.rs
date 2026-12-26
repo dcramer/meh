@@ -216,17 +216,17 @@ impl Store {
                 steps,
             } => {
                 self.move_events(since, *thread, *down_to, steps)?;
-                self.may_let_go_at_once(*thread)
+                self.reset_output_scan_if_expired(*thread)
             }
             Moves::Files(files) => {
                 self.move_files(files)?;
                 let mut threads = files.iter().map(|(thread, _)| *thread);
-                threads.try_for_each(|thread| self.may_let_go_at_once(thread))
+                threads.try_for_each(|thread| self.reset_output_scan_if_expired(thread))
             }
         }
     }
 
-    fn may_let_go_at_once(&mut self, thread: ThreadId) -> Result<()> {
+    fn reset_output_scan_if_expired(&mut self, thread: ThreadId) -> Result<()> {
         if has_expired(&self.db, thread)? {
             self.output_expiry.reset_scan();
         }

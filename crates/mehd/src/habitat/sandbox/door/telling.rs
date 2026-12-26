@@ -1,6 +1,6 @@
 use super::{RoomDoor, decisions::GITHUB};
 use crate::{
-    commands::{PAST_THE_DOOR, proxies},
+    commands::{NO_PROXY_VARS, proxies},
     harness::model_service::{GetsToItsModels, ToTell, Told},
     processes::Environment,
 };
@@ -59,7 +59,7 @@ impl RoomDoor {
         let mut environment = Environment::new();
         let proxy = self.proxy(port);
         let all = proxies().map(|name| (name, &*proxy));
-        let all = all.chain(PAST_THE_DOOR.map(|name| (name, ITSELF)));
+        let all = all.chain(NO_PROXY_VARS.map(|name| (name, ITSELF)));
         for (name, value) in all.chain(USED_BY_SOME) {
             environment.insert(name.to_owned(), value.to_owned());
         }

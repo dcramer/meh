@@ -41,10 +41,17 @@ impl Outpost {
             }
             ForThread::App(app) => {
                 answer(app, async |app| {
-                    let at = (app.seq, app.index);
+                    let block_ref = (app.seq, app.index);
                     let mcp_proxy = &self.0.mcp_proxy;
                     mcp_proxy
-                        .handle_app_request(self, thread, at, &app.method, app.params, device)
+                        .handle_app_request(
+                            self,
+                            thread,
+                            block_ref,
+                            &app.method,
+                            app.params,
+                            device,
+                        )
                         .await
                 })
                 .await

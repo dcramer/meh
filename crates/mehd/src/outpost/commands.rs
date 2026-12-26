@@ -465,7 +465,7 @@ impl Outpost {
         let StartedProxy { port, key } = proxy::start(config, socket.as_deref(), runs).await?;
         let socket = socket.unwrap_or_default();
         let filled_in = FilledIn {
-            door: &format!("http://meh:{key}@127.0.0.1:{port}"),
+            proxy_url: &format!("http://meh:{key}@127.0.0.1:{port}"),
             socket: &socket.to_string_lossy(),
             key: &key,
             files: &files.to_string_lossy(),

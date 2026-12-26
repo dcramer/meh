@@ -1,7 +1,7 @@
 use super::plumbing::{Thread, outside};
 use crate::{
     commands::{
-        Around, AskToRun, METHOD, PAST_THE_DOOR, Run, proxies, proxy::connect_keepalive, shim,
+        Around, AskToRun, METHOD, NO_PROXY_VARS, Run, proxies, proxy::connect_keepalive, shim,
     },
     problem::{Problem, Result},
 };
@@ -57,7 +57,7 @@ fn started(run: Run, args: Vec<OsString>) -> Command {
         program.env_remove(name);
     }
     program.args(args).envs(run.environment);
-    program.envs(PAST_THE_DOOR.map(|name| (name, "")));
+    program.envs(NO_PROXY_VARS.map(|name| (name, "")));
     program
 }
 
@@ -67,11 +67,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn no_proxy_of_somebodys_own_leads_past_the_door() {
-        let door = "http://meh:key@127.0.0.1:1";
+    fn no_proxy_of_somebodys_own_never_bypasses_command_proxy() {
+        let proxy_url = "http://meh:key@127.0.0.1:1";
         let run = Run {
             program: "acme".to_owned(),
-            environment: [("https_proxy".to_owned(), door.to_owned())].into(),
+            environment: [("https_proxy".to_owned(), proxy_url.to_owned())].into(),
             port: 1,
             key: "key".to_owned(),
         };
@@ -87,7 +87,7 @@ mod tests {
             ("NO_PROXY", Some("")),
             ("all_proxy", None),
             ("http_proxy", None),
-            ("https_proxy", Some(door)),
+            ("https_proxy", Some(proxy_url)),
             ("no_proxy", Some("")),
         ];
         assert_eq!(set, expected.into());

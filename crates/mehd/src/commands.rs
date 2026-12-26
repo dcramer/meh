@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const METHOD: &str = "command";
-pub const PAST_THE_DOOR: [&str; 2] = ["no_proxy", "NO_PROXY"];
+pub const NO_PROXY_VARS: [&str; 2] = ["no_proxy", "NO_PROXY"];
 const OVER_HTTP: [&str; 2] = ["http_proxy", "HTTP_PROXY"];
 const OVER_HTTPS: [&str; 2] = ["https_proxy", "HTTPS_PROXY"];
 const FOR_ALL: [&str; 2] = ["all_proxy", "ALL_PROXY"];
@@ -49,7 +49,7 @@ impl Around {
         Self {
             http: first(OVER_HTTP).or_else(|| any.clone()),
             https: first(OVER_HTTPS).or(any),
-            no: first(PAST_THE_DOOR),
+            no: first(NO_PROXY_VARS),
         }
     }
 }

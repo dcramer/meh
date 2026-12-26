@@ -968,8 +968,8 @@ impl McpProxy {
     ) -> Result<Value, String> {
         let (outpost, method) = (outpost.clone(), method.to_owned());
         let task = async move {
-            let proxy = outpost.mcp_proxy();
-            proxy
+            let mcp_proxy = outpost.mcp_proxy();
+            mcp_proxy
                 .dispatch_app_request(&outpost, thread, block_ref, &method, params, device)
                 .await
         };

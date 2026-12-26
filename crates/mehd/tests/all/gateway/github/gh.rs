@@ -314,7 +314,7 @@ fn the_real_ones_git_clones_fetches_and_pushes_by_the_same_way() {
 
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
-fn nothing_leads_the_real_one_past_the_door_with_its_key() {
+fn nothing_bypasses_the_command_proxy_with_its_key() {
     without_the_internet(async {
         let runs = Runs::begins(fetched(GH)).await;
         let (proxy, went) = a_proxy_to(runs.github.site).await;
@@ -342,7 +342,11 @@ fn nothing_leads_the_real_one_past_the_door_with_its_key() {
         assert!(went_well && out.contains("dana"), "{out}{error}");
         let (_, key, _) = runs.tells(&["auth", "token"], &own).await;
         assert_ne!(key.trim(), "own");
-        assert_eq!(went.lock().unwrap().len(), 0, "all of it went to the door");
+        assert_eq!(
+            went.lock().unwrap().len(),
+            0,
+            "all of it went to the command_proxy"
+        );
         runs.asked();
 
         runs.brings_an_extension(
@@ -454,7 +458,7 @@ fn git_outside_a_run_signs_in_with_the_devices_own() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn somebodys_own_git_settings_never_take_its_key_past_the_door() {
+async fn somebodys_own_git_settings_never_bypass_the_command_proxy() {
     let runs = Runs::begins("/usr/bin/true".into()).await;
     let run = runs.asks_to_run().await.unwrap();
     let (port, key) = (run.port, run.key.clone());

@@ -96,7 +96,7 @@ impl Check {
                 programs: programs.clone(),
                 ..its.run_context()
             };
-            let _ = tell.send(Some(look(&outpost, &its, &run).await));
+            let _ = tell.send(Some(probe_connector(&outpost, &its, &run).await));
         };
         Self {
             setup,
@@ -117,21 +117,21 @@ impl Check {
     }
 }
 
-async fn look(outpost: &Outpost, setup: &ServerSetup, run: &Run) -> Checked {
-    let looking = async {
+async fn probe_connector(outpost: &Outpost, setup: &ServerSetup, run: &Run) -> Checked {
+    let discovery = async {
         let thread = crate::new_thread();
         let server = Server::start_direct(outpost, thread, setup, run).await?;
         server.discover(outpost, thread).await
     };
-    let looked = timeout(LONGEST, looking).await;
-    let looked = looked.unwrap_or_else(|_| {
+    let result = timeout(LONGEST, discovery).await;
+    let result = result.unwrap_or_else(|_| {
         let why = Refusal::took_too_long(run.words.so_far());
         Err(record_server_failure(outpost, &setup.config, why))
     });
-    if let (Ok(_), Some(id), Some(token)) = (&looked, setup.config.connector_id(), &setup.token) {
+    if let (Ok(_), Some(id), Some(token)) = (&result, setup.config.connector_id(), &setup.token) {
         outpost.hears_of_a_sign_in(id)(heard(&token.value, true));
     }
-    match looked {
+    match result {
         Err(why) if !setup.config.is_sign_in_error(&why) => Err(why.into()),
         _ => Ok(outpost.connectors().use_of(&setup.config)),
     }

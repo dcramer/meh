@@ -475,7 +475,7 @@ fn it_goes_in_small_pieces_and_the_file_gets_smaller() {
 }
 
 #[test]
-fn what_an_older_mehd_let_go_of_before_a_thread_expired_still_reads_well() {
+fn output_pruned_by_an_older_mehd_remains_readable_after_restore() {
     let (old, mut store) = archived();
     let before = old.reads(&mut store);
     expires(&mut store, old.thread);
