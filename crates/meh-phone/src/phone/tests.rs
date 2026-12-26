@@ -1651,6 +1651,65 @@ fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
     assert!(bench.actor.standing == Standing::Unpaired);
 }
 
+#[test]
+fn speech_words_change_at_once_sort_and_report_invalid_ones() {
+    let mut bench = bench();
+    let _ = showing(&mut bench, &json!([]));
+    bench.heard();
+
+    bench.ask(json!({"ask": "set_word", "word": "Sentry", "on": true}));
+    bench.ask(json!({"ask": "set_word", "word": "cramer", "on": true}));
+    bench.ask(json!({"ask": "set_heard_as", "word": "cramer", "heard": "Kramer", "on": true}));
+    let view = viewed(&mut bench);
+    assert_eq!(
+        view["words"],
+        json!([
+            {"word": "cramer", "heard_as": ["Kramer"]},
+            {"word": "Sentry", "heard_as": []}
+        ])
+    );
+
+    bench.heard();
+    bench.ask(json!({"ask": "set_word", "word": "CRAMER", "on": true}));
+    let replies = bench.heard();
+    let refused = replies
+        .iter()
+        .find(|said| said["heard"] == "reply")
+        .expect("a reply");
+    assert_eq!(refused["error"], "Cramer is already there.");
+
+    bench.ask(json!({"ask": "set_heard_as", "word": "cramer", "heard": "Kramer", "on": false}));
+    bench.ask(json!({"ask": "set_word", "word": "Sentry", "on": false}));
+    let view = viewed(&mut bench);
+    assert_eq!(view["words"], json!([{"word": "cramer", "heard_as": []}]));
+
+    let own = bench.actor.own().expect("paired");
+    bench.actor.board.index.beneath(|index| {
+        let mut device = meh_link::shared::Device::new(
+            "phone".into(),
+            meh_link::pairing::DeviceKind::Phone,
+            DeviceKey::generate().public(),
+        );
+        device.turn(meh_link::api::Scope::Manage, false);
+        index.state.devices.insert(own, device);
+    });
+    bench.heard();
+    bench.ask(json!({"ask": "set_word", "word": "Rust", "on": true}));
+    let replies = bench.heard();
+    let refused = replies
+        .iter()
+        .find(|said| said["heard"] == "reply")
+        .expect("a reply");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|why| why.contains("turned off")),
+        "{refused:?}"
+    );
+    let view = viewed(&mut bench);
+    assert_eq!(view["words"], json!([{"word": "cramer", "heard_as": []}]));
+}
+
 mod lock;
 mod notifications;
 mod outside;

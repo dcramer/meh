@@ -212,6 +212,7 @@ struct Shell: View {
             case .devices: show([.devices])
             case .device(let id): show([.devices, .device(id)])
             case .speech: show([.speech])
+            case .words: show([.speech, .words])
             case .about: show([.about])
             case .credits: show([.about, .credits])
             case .licenses: show([.about, .credits, .licenses])
@@ -222,7 +223,7 @@ struct Shell: View {
         .onChange(of: navPath.count) { _, count in
             guard count == 0 else { return }
             switch trail.place {
-            case .usage, .profiles, .profile, .devices, .device, .speech, .about, .credits, .licenses: trail.place = .settings
+            case .usage, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses: trail.place = .settings
             default: break
             }
         }
@@ -347,7 +348,7 @@ struct Shell: View {
                     screen(of: thread, back: toPanel)
                 case .newThread:
                     NewThreadScreen { trail.go(to: .thread($0)) }
-                case .settings, .usage, .profiles, .profile, .devices, .device, .speech, .about, .credits, .licenses:
+                case .settings, .usage, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses:
                     SettingsScreen { navPath.append($0) }
                 case .notifications:
                     NotificationsScreen { trail.go(to: .thread($0)) }
@@ -379,7 +380,9 @@ struct Shell: View {
                             trail.go(to: .thread(thread))
                         }
                     case .speech:
-                        SpeechScreen(back: popNav)
+                        SpeechScreen(back: popNav) { navPath.append(SettingsRoute.words) }
+                    case .words:
+                        WordsScreen(back: popNav)
                     case .about:
                         AboutScreen(back: popNav) { navPath.append(SettingsRoute.credits) }
                     case .credits:

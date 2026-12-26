@@ -7,6 +7,7 @@ enum SettingsRoute: Hashable {
     case devices
     case device(String)
     case speech
+    case words
     case about
     case credits
     case licenses
@@ -306,23 +307,33 @@ struct DeviceScreen: View {
 
 struct SpeechScreen: View {
     let back: () -> Void
+    let openWords: () -> Void
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+
+    private var wordSummary: String {
+        gateway.words.isEmpty ? "" : "\(gateway.words.count)"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             TopBar(title: "Speech to text", back: back) { EmptyView() }
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(spacing: 2) {
-                        ForEach(gateway.speech.engines) { EngineRow(engine: $0) }
+                VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(spacing: 2) {
+                            ForEach(gateway.speech.engines) { EngineRow(engine: $0) }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        Text("Your voice never leaves this \(Platform.device).")
+                            .font(.besideTitle)
+                            .foregroundStyle(look.quiet)
+                            .padding(.horizontal, 16)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                    Text("Your voice never leaves this \(Platform.device).")
-                        .font(.besideTitle)
-                        .foregroundStyle(look.quiet)
-                        .padding(.horizontal, 16)
+                    RowGroup(title: "Shared on gateway") {
+                        HubRow(icon: "book-open", title: "Names and words", value: wordSummary, action: openWords)
+                    }
                 }
                 .padding(.horizontal, column.margin)
                 .padding(.vertical, Layout.margin)

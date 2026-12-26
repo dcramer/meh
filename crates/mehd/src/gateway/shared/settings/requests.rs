@@ -6,12 +6,18 @@ use crate::gateway::{
     shared::{access::Caller, api::Routes},
 };
 use meh_link::{
-    api::{Endpoint, settings::ChangeSettings},
+    api::{
+        Endpoint,
+        settings::{ChangeSettings, SetHeardAs, SetWord},
+    },
     shared::setting::Setting,
 };
 
 pub fn routes() -> Routes {
-    Routes::default().on(change_settings)
+    Routes::default()
+        .on(change_settings)
+        .on(set::<SetWord>)
+        .on(set::<SetHeardAs>)
 }
 
 pub async fn change_settings(

@@ -207,6 +207,7 @@ struct Root: View {
         case .settings: trail.place = .settings
         case .devices: trail.place = .devices
         case .speech: trail.place = .speech
+        case .words: trail.place = .words
         case .about: trail.place = .about
         case .credits: trail.place = .credits
         case .licenses: trail.place = .licenses
@@ -267,7 +268,7 @@ struct Root: View {
             return (gateway.standing == .online || gateway.devicesAreOld) && placed
         case .licenses:
             return ShotMarks.showsLicenses
-        case .new, .speech, .about, .credits, .notifications:
+        case .new, .speech, .words, .about, .credits, .notifications:
             return gateway.standing == .online && placed
         }
     }

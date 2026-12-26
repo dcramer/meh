@@ -78,7 +78,7 @@ struct Sidebar: View {
     private var hasTyped: Bool { !looking.trimmingCharacters(in: .whitespaces).isEmpty }
     private var isInSettings: Bool {
         switch place {
-        case .settings, .usage, .profiles, .profile, .devices, .device, .speech, .about, .credits, .licenses: true
+        case .settings, .usage, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses: true
         default: false
         }
     }

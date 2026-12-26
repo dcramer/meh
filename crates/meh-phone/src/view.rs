@@ -296,6 +296,12 @@ pub fn build(
     });
     let [profiles, todos, devices] = [json!(profiles), todos, json!(devices)]
         .map(|all| if manages { all } else { only_to_read(all) });
+    let mut words: Vec<_> = index.state.words.iter().collect();
+    words.sort_by_key(|(word, _)| word.to_lowercase());
+    let words: Vec<Value> = words
+        .into_iter()
+        .map(|(word, of)| json!({"word": word, "heard_as": of.heard_as}))
+        .collect();
     json!({
         "heard": "view",
         "synced": synced,
@@ -311,6 +317,7 @@ pub fn build(
         "devices_say": as_of.clone().unwrap_or_else(|| crate::devices::online(index)),
         "devices_are_old": as_of.is_some(),
         "manages": manages,
+        "words": words,
         "profiles": profiles,
         "todos": todos,
         "sign_ins": meh_client::sign_ins::wanted(index)

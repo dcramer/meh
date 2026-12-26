@@ -32,6 +32,7 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
             "settings" -> listOf(initial)
             "profile" -> listOf("settings", "profiles", initial)
             "device" -> listOf("settings", "devices", initial)
+            "words" -> listOf("settings", "speech", initial)
             "credits" -> listOf("settings", "about", initial)
             "licenses" -> listOf("settings", "about", "credits", initial)
             else -> listOf("settings", initial)
@@ -72,7 +73,8 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
                 val id = page.substringAfter(':', shown?.str("id").orEmpty())
                 DeviceScreen(gateway, devices.find { it.str("id") == id }, device, ::back, openThread)
             }
-            "speech" -> SpeechScreen(gateway, ::back)
+            "speech" -> SpeechScreen(gateway, ::back) { open("words") }
+            "words" -> WordsScreen(gateway, ::back)
             "about" -> AboutScreen(gateway, ::back) { open("credits") }
             "credits" -> CreditsScreen(gateway.theme, ::back) { open("licenses") }
             "licenses" -> LicensesScreen(::back)
