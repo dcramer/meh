@@ -90,6 +90,9 @@ test('the button fills only its own draft, through interruptions, with the notic
   ask('look', { VERSION: '0.3.9' }, /after v0.4.0/);
   ask('look', { VERSION: '0.5.0\nid=7' }, /Use a version/);
   ask('look', { LATEST: 'v0.4.1' }, /no tag/);
+  git('tag', 'v0.4.1');
+  ask('look', { LATEST: 'v0.4.1' }, /no newer commit/);
+  git('tag', '-d', 'v0.4.1');
   git('tag', 'v0.5.0', last);
   ask('look', { VERSION: '0.5.0' }, /taken/);
   git('tag', '-d', 'v0.5.0');

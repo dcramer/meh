@@ -16,9 +16,9 @@ const numbers = (version) => {
 function check(commit, version, since) {
   const latest = api(`${releases}/latest`).tag_name;
   if (since && latest !== since) throw new Error(`The latest release changed from ${since} to ${latest}`);
-  if (!latest.startsWith('v') || !isNewer(numbers(version), numbers(latest.slice(1)))) throw new Error(`Choose a version after ${latest}`);
   const previous = run('scripts/from-main.sh', latest);
-  if (previous === commit || run('git', 'merge-base', previous, commit) !== previous) throw new Error(`Choose a commit after ${latest}`);
+  if (previous === commit || run('git', 'merge-base', previous, commit) !== previous) throw new Error(`There is no newer commit here. Choose a commit after ${latest}`);
+  if (!isNewer(numbers(version), numbers(latest.slice(1)))) throw new Error(`Choose a version after ${latest}`);
   if (run('git', 'tag', '--list', `v${version}`)) throw new Error(`v${version} is taken`);
   return latest;
 }
