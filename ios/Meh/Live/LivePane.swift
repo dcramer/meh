@@ -254,8 +254,6 @@ private struct LiveButton: View {
     let presses: (OnScreen.Button, OnScreen.Choice?) -> Void
     @Environment(\.look) private var look
 
-    private var icon: String { UIImage(named: button.icon) == nil ? "circle" : button.icon }
-
     var body: some View {
         if let choices = button.choices, !choices.isEmpty {
             Menu {
@@ -263,7 +261,7 @@ private struct LiveButton: View {
                     SwiftUI.Button(choice.name) { presses(button, choice) }
                 }
             } label: {
-                Icon(name: icon, size: Size.iconAlone)
+                Icon(name: button.icon, size: Size.iconAlone)
                     .foregroundStyle(look.quiet)
                     .frame(width: Size.row, height: Size.row)
                     .contentShape(Rectangle())
@@ -274,7 +272,7 @@ private struct LiveButton: View {
             .accessibilityLabel(button.name)
             .named(button.name)
         } else {
-            IconButton(icon: icon, name: button.name, isOn: button.on == true) { presses(button, nil) }
+            IconButton(icon: button.icon, name: button.name, isOn: button.on == true) { presses(button, nil) }
         }
     }
 }

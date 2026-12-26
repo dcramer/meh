@@ -244,12 +244,9 @@ private fun WhatItLacks(words: String) {
 
 @Composable
 private fun LiveButton(button: JSONObject, press: (JSONObject, JSONObject?) -> Unit) {
-    val assets = LocalContext.current.assets
-    val name = button.str("icon")
-    val icon = remember(name) { if (assets.list("icons")?.contains("$name.svg") == true) name else "circle" }
     var expanded by remember { mutableStateOf(false) }
     Box {
-        IconButton(icon, button.str("name"), button.bool("on")) {
+        IconButton(button.str("icon"), button.str("name"), button.bool("on")) {
             if (button.rows("choices").isEmpty()) press(button, null) else expanded = true
         }
         Menu(expanded, { expanded = false }) {
