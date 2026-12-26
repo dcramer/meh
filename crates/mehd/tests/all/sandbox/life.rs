@@ -3,7 +3,7 @@ use meh_proto::{id::ThreadId, profile::Harness};
 use mehd::{
     git::command,
     habitat::{
-        Habitat, LivesIn, NewTree, NotTaken, OnUnsaved, Repo, Repos, Wants, Worktree,
+        ExportError, ExportLimits, Habitat, LivesIn, NewTree, OnUnsaved, Repo, Repos, Worktree,
         sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, room::Room},
     },
     home::Home,
@@ -174,22 +174,26 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     fs::write(&secret, "s").unwrap();
     symlink(&secret, its.at().join("planted")).unwrap();
     fs::create_dir(its.at().join("some")).unwrap();
-    let taken = async |file: &str| {
-        let wants = Wants::a_file(1024);
-        let taken = habitat.take_out(file.to_owned(), wants).await.unwrap();
-        taken.map(|taken| {
-            assert!(taken.is_a_copy());
-            fs::read_to_string(taken.path()).unwrap()
+    let exported = async |file: &str| {
+        let limits = ExportLimits::file(1024);
+        let exported = habitat.take_out(file.to_owned(), limits).await.unwrap();
+        exported.map(|exported| {
+            assert!(exported.is_copy());
+            fs::read_to_string(exported.path()).unwrap()
         })
     };
-    assert_eq!(taken("fix").await.unwrap(), "fixed\n");
-    assert_eq!(taken("some").await, Err(NotTaken::IsAFolder));
+    assert_eq!(exported("fix").await.unwrap(), "fixed\n");
+    assert_eq!(exported("some").await, Err(ExportError::IsAFolder));
     for hidden in ["planted", secret.to_str().unwrap(), "none"] {
-        assert_eq!(taken(hidden).await, Err(NotTaken::IsMissing), "{hidden}");
+        assert_eq!(
+            exported(hidden).await,
+            Err(ExportError::IsMissing),
+            "{hidden}"
+        );
     }
     fs::remove_file(its.at().join("planted")).unwrap();
     meh_testing::pretend(&its.at().join("some"), "tool", "echo runs");
-    let app = habitat.take_out("some".to_owned(), Wants::AN_APP).await;
+    let app = habitat.take_out("some".to_owned(), ExportLimits::APP).await;
     let app = app.unwrap().unwrap();
     let ran = std::process::Command::new(app.path().join("tool")).output();
     assert_eq!(ran.unwrap().stdout, b"runs\n");

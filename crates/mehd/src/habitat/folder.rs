@@ -1,6 +1,6 @@
 use super::{
-    Habitat, NotTaken, OnUnsaved, Pushed, Question, Reply, Restored, Taken, Wants,
-    taken::find,
+    ExportError, ExportLimits, ExportedFile, Habitat, OnUnsaved, Pushed, Question, Reply, Restored,
+    exported_file::resolve_path,
     worktree::{Leaving, Look},
 };
 use crate::{
@@ -62,10 +62,14 @@ impl Habitat for Folder {
         self.does(move |path| question.answer_in_folder(path))
     }
 
-    fn take_out(&self, given: String, wants: Wants) -> Reply<'_, Result<Taken, NotTaken>> {
-        self.does(move |path| {
-            let found = find(path, &given, wants.may_be_a_folder);
-            Ok::<_, WorkerError>(found.map(Taken::at))
+    fn take_out(
+        &self,
+        path: String,
+        limits: ExportLimits,
+    ) -> Reply<'_, Result<ExportedFile, ExportError>> {
+        self.does(move |root| {
+            let resolved = resolve_path(root, &path, limits.allow_directory);
+            Ok::<_, WorkerError>(resolved.map(ExportedFile::in_place))
         })
     }
 

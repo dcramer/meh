@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     disk_reserve::{check_room, describe_write_error},
-    habitat::taken::{NotTaken, Taken, Wants},
+    habitat::exported_file::{ExportError, ExportLimits, ExportedFile},
     runner::NoAnswer,
     temp_dir::TempDir,
     worker::WorkerError,
@@ -24,12 +24,12 @@ const ONLY_YOU: u32 = 0o600;
 const ONLY_YOU_EXECUTE: u32 = 0o700;
 
 pub enum Stops {
-    Refused(NotTaken),
+    Refused(ExportError),
     Failed(WorkerError),
 }
 
-impl From<NotTaken> for Stops {
-    fn from(why: NotTaken) -> Self {
+impl From<ExportError> for Stops {
+    fn from(why: ExportError) -> Self {
         Self::Refused(why)
     }
 }
@@ -53,7 +53,7 @@ async fn blocking<T: Send + 'static>(
     Ok(done.map_err(WorkerError::from)??)
 }
 
-fn checked(listing: &Listing, wants: Wants) -> Result<u64, NotTaken> {
+fn checked(listing: &Listing, limits: ExportLimits) -> Result<u64, ExportError> {
     let Listing { entries, .. } = listing;
     let is_one = matches!(
         entries.as_slice(),
@@ -62,30 +62,30 @@ fn checked(listing: &Listing, wants: Wants) -> Result<u64, NotTaken> {
             ..
         }]
     );
-    if entries.is_empty() || !(is_one || wants.may_be_a_folder) {
-        return Err(NotTaken::IsNoFile);
+    if entries.is_empty() || !(is_one || limits.allow_directory) {
+        return Err(ExportError::IsNoFile);
     }
     if entries.len() > MOST_ENTRIES {
-        return Err(NotTaken::HasTooMany);
+        return Err(ExportError::HasTooMany);
     }
     let mut seen = HashSet::new();
-    let (mut bytes, most) = (0_u64, wants.most_bytes);
+    let (mut bytes, most) = (0_u64, limits.max_bytes);
     for Entry { name, kind } in entries {
         let parts: Vec<_> = Path::new(name).components().collect();
         let is_plain = |part: &Component| matches!(part, Component::Normal(_));
         let is_within = !parts.is_empty() && parts.iter().all(is_plain);
         if !is_within || !seen.insert(name.to_lowercase()) {
-            return Err(NotTaken::Holds { name: name.clone() });
+            return Err(ExportError::Holds { name: name.clone() });
         }
         if parts.len() > DEEPEST + 1 {
-            return Err(NotTaken::HasTooMany);
+            return Err(ExportError::HasTooMany);
         }
         if let Kind::File { mark, .. } = kind {
             bytes = bytes.saturating_add(mark.bytes);
         }
     }
     match bytes > most {
-        true => Err(NotTaken::IsTooBig { bytes, most }),
+        true => Err(ExportError::IsTooBig { bytes, most }),
         false => Ok(bytes),
     }
 }
@@ -103,29 +103,29 @@ impl Sandbox {
     pub(super) async fn carries_out(
         &self,
         path: String,
-        wants: Wants,
-    ) -> Outcome<Result<Taken, NotTaken>> {
-        match self.copies(path, wants).await {
-            Ok(taken) => Ok(Ok(taken)),
+        limits: ExportLimits,
+    ) -> Outcome<Result<ExportedFile, ExportError>> {
+        match self.copies(path, limits).await {
+            Ok(exported) => Ok(Ok(exported)),
             Err(Stops::Refused(why)) => Ok(Err(why)),
             Err(Stops::Failed(error)) => Err(error),
         }
     }
 
-    async fn copies(&self, path: String, wants: Wants) -> Result<Taken, Stops> {
+    async fn copies(&self, path: String, limits: ExportLimits) -> Result<ExportedFile, Stops> {
         let asked = Inside::List {
             path: path.clone(),
-            may_be_a_folder: wants.may_be_a_folder,
+            may_be_a_folder: limits.allow_directory,
         };
-        let listed: Result<Listing, NotTaken> = match self.asks(asked).await {
+        let listed: Result<Listing, ExportError> = match self.asks(asked).await {
             Err(NoAnswer::IsOlder) => {
-                let bytes = older::take_out(self, path.clone(), wants).await?;
+                let bytes = older::take_out(self, path.clone(), limits).await?;
                 return self.keeps(path, bytes).await;
             }
             said => said.map_err(WorkerError::from)?,
         };
         let listing = listed?;
-        let bytes = checked(&listing, wants)?;
+        let bytes = checked(&listing, limits)?;
         let copy = self.makes_a_place(bytes).await?;
         let Listing { within, entries } = listing;
         let first = copy.join(&entries[0].name);
@@ -146,7 +146,7 @@ impl Sandbox {
                 }
             }
         }
-        Ok(Taken::copied(first, copy))
+        Ok(ExportedFile::copied(first, copy))
     }
 
     async fn fills(&self, mut to: File, file: PathBuf, mark: Mark) -> Result<(), Stops> {
@@ -157,10 +157,10 @@ impl Sandbox {
                 mark,
                 from,
             };
-            let read: Result<Bytes, NotTaken> = self.inside(asked).await?;
+            let read: Result<Bytes, ExportError> = self.inside(asked).await?;
             let Bytes(part) = read?;
             if part.len() as u64 != (mark.bytes - from).min(PART) {
-                return Err(NotTaken::Changed.into());
+                return Err(ExportError::Changed.into());
             }
             from += part.len() as u64;
             to = blocking(move || to.write_all(&part).map(|()| to)).await?;
@@ -168,13 +168,13 @@ impl Sandbox {
         Ok(())
     }
 
-    async fn keeps(&self, path: String, bytes: Vec<u8>) -> Result<Taken, Stops> {
+    async fn keeps(&self, path: String, bytes: Vec<u8>) -> Result<ExportedFile, Stops> {
         let copy = self.makes_a_place(bytes.len() as u64).await?;
-        let name = Path::new(&path).file_name().ok_or(NotTaken::IsNoFile)?;
+        let name = Path::new(&path).file_name().ok_or(ExportError::IsNoFile)?;
         let to = copy.join(name);
         let at = to.clone();
         blocking(move || makes(&to, false)?.write_all(&bytes)).await?;
-        Ok(Taken::copied(at, copy))
+        Ok(ExportedFile::copied(at, copy))
     }
 
     async fn makes_a_place(&self, bytes: u64) -> Result<TempDir, Stops> {

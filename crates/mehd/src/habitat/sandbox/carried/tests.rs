@@ -52,8 +52,11 @@ impl Life {
         Self::with(false, |_| {})
     }
 
-    async fn takes(&self, path: &str, wants: Wants) -> Result<Taken, NotTaken> {
-        self.sandbox.take_out(path.to_owned(), wants).await.unwrap()
+    async fn takes(&self, path: &str, limits: ExportLimits) -> Result<ExportedFile, ExportError> {
+        self.sandbox
+            .take_out(path.to_owned(), limits)
+            .await
+            .unwrap()
     }
 
     fn left(&self) -> usize {
@@ -62,21 +65,21 @@ impl Life {
     }
 }
 
-const A_FILE: Wants = Wants::a_file(100);
+const A_FILE: ExportLimits = ExportLimits::file(100);
 
 #[tokio::test]
 async fn an_app_is_copied_out_whole_and_goes_when_its_been_used() {
     let its = Life::new();
-    let taken = its.takes("Toy.app", Wants::AN_APP).await.unwrap();
-    let app = taken.path().to_owned();
-    assert!(taken.is_a_copy() && app.ends_with("Toy.app"));
+    let exported = its.takes("Toy.app", ExportLimits::APP).await.unwrap();
+    let app = exported.path().to_owned();
+    assert!(exported.is_copy() && app.ends_with("Toy.app"));
     assert!(!app.starts_with(&its.sandbox.tree.path));
     let mode = |name: &str| app.join(name).metadata().unwrap().permissions().mode() & 0o777;
     assert_eq!(fs::read(app.join("Toy")).unwrap(), b"runs");
     assert_eq!(fs::read(app.join("Frameworks/Kit")).unwrap(), b"helps");
     let modes = ["Toy", "Frameworks/Kit"].map(mode);
     assert_eq!(modes, [ONLY_YOU_EXECUTE, ONLY_YOU]);
-    drop(taken);
+    drop(exported);
     assert!(!app.exists());
     assert_eq!(its.left(), 0);
 }
@@ -84,17 +87,17 @@ async fn an_app_is_copied_out_whole_and_goes_when_its_been_used() {
 #[tokio::test]
 async fn what_cant_be_taken_says_why_and_leaves_nothing() {
     let its = Life::new();
-    let small = |may_be_a_folder| Wants {
-        may_be_a_folder,
-        most_bytes: 8,
+    let small = |allow_directory| ExportLimits {
+        allow_directory,
+        max_bytes: 8,
     };
-    let too_big = NotTaken::IsTooBig { bytes: 9, most: 8 };
-    for (path, wants, why) in [
-        ("none", Wants::AN_APP, NotTaken::IsMissing),
-        ("Toy.app", A_FILE, NotTaken::IsAFolder),
+    let too_big = ExportError::IsTooBig { bytes: 9, most: 8 };
+    for (path, limits, why) in [
+        ("none", ExportLimits::APP, ExportError::IsMissing),
+        ("Toy.app", A_FILE, ExportError::IsAFolder),
         ("Toy.app", small(true), too_big),
     ] {
-        assert_eq!(its.takes(path, wants).await.unwrap_err(), why, "{path}");
+        assert_eq!(its.takes(path, limits).await.unwrap_err(), why, "{path}");
     }
     assert_eq!(its.left(), 0);
 }
@@ -105,9 +108,9 @@ async fn a_room_cant_make_mehd_write_anywhere_else() {
         |name: &'static str| move |said: &mut Value| said["Ok"]["entries"][1]["name"] = json!(name);
     for name in ["../out", "/tmp/out", "Toy.app/../../out", "", "toy.APP"] {
         let its = Life::with(false, named(name));
-        let why = its.takes("Toy.app", Wants::AN_APP).await.unwrap_err();
+        let why = its.takes("Toy.app", ExportLimits::APP).await.unwrap_err();
         let name = name.to_owned();
-        assert_eq!(why, NotTaken::Holds { name });
+        assert_eq!(why, ExportError::Holds { name });
         assert_eq!(its.left(), 0);
     }
 }
@@ -121,31 +124,34 @@ async fn a_room_cant_send_more_or_other_than_it_listed() {
     };
     let its = Life::with(false, is_one_file);
     let why = its.takes("Toy.app/Toy", A_FILE).await.unwrap_err();
-    assert_eq!(why, NotTaken::IsNoFile);
+    assert_eq!(why, ExportError::IsNoFile);
 
     let its = Life::with(false, |said| {
         said["Ok"]["entries"][0]["kind"]["file"]["mark"]["bytes"] = json!(3);
     });
     let why = its.takes("Toy.app/Toy", A_FILE).await.unwrap_err();
-    assert_eq!(why, NotTaken::Changed);
+    assert_eq!(why, ExportError::Changed);
     assert_eq!(its.left(), 0);
 }
 
 #[tokio::test]
 async fn an_older_room_gives_a_file_and_an_app_waits_until_it_rests() {
     let its = Life::with(true, |_| {});
-    let taken = its.takes("Toy.app/Toy", A_FILE).await.unwrap();
-    assert!(taken.is_a_copy());
-    assert_eq!(fs::read(taken.path()).unwrap(), b"runs");
-    drop(taken);
-    for (path, wants, why) in [
-        ("Toy.app", Wants::AN_APP, NotTaken::WaitsForRest),
-        ("Toy.app", A_FILE, NotTaken::IsAFolder),
-        ("none", A_FILE, NotTaken::IsMissing),
+    let exported = its.takes("Toy.app/Toy", A_FILE).await.unwrap();
+    assert!(exported.is_copy());
+    assert_eq!(fs::read(exported.path()).unwrap(), b"runs");
+    drop(exported);
+    for (path, limits, why) in [
+        ("Toy.app", ExportLimits::APP, ExportError::WaitsForRest),
+        ("Toy.app", A_FILE, ExportError::IsAFolder),
+        ("none", A_FILE, ExportError::IsMissing),
     ] {
-        assert_eq!(its.takes(path, wants).await.unwrap_err(), why, "{path}");
+        assert_eq!(its.takes(path, limits).await.unwrap_err(), why, "{path}");
     }
-    let tiny = its.takes("Toy.app/Toy", Wants::a_file(3)).await;
-    assert_eq!(tiny.unwrap_err(), NotTaken::IsTooBig { bytes: 4, most: 3 });
+    let tiny = its.takes("Toy.app/Toy", ExportLimits::file(3)).await;
+    assert_eq!(
+        tiny.unwrap_err(),
+        ExportError::IsTooBig { bytes: 4, most: 3 }
+    );
     assert_eq!(its.left(), 0);
 }

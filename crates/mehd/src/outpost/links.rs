@@ -5,8 +5,8 @@ use super::{
 use crate::{
     formatting::error_string,
     habitat::{
-        LARGEST_SHOWN, NotTaken, Question, Taken, Wants, cant_show, in_wsl, read_file, sniff_mime,
-        without_line,
+        ExportError, ExportLimits, ExportedFile, LARGEST_SHOWN, Question, cant_show, in_wsl,
+        read_file, sniff_mime, without_line,
     },
 };
 use meh_link::answer::{Failure, FailureKind};
@@ -35,22 +35,22 @@ pub(super) struct Linked {
     is: Is,
 }
 
-pub(super) fn why_not(why: NotTaken) -> Failure {
+pub(super) fn why_not(why: ExportError) -> Failure {
     match why {
-        NotTaken::IsMissing => Failure::new(FailureKind::Gone, GONE),
-        NotTaken::IsAFolder => "that's a folder".into(),
-        NotTaken::IsNoFile => "that isn't a file".into(),
-        NotTaken::IsASecret => SECRET.into(),
-        why => why.about("that").into(),
+        ExportError::IsMissing => Failure::new(FailureKind::Gone, GONE),
+        ExportError::IsAFolder => "that's a folder".into(),
+        ExportError::IsNoFile => "that isn't a file".into(),
+        ExportError::IsASecret => SECRET.into(),
+        why => why.describe("that").into(),
     }
 }
 
-fn is_a_file(path: PathBuf) -> Result<Taken, Failure> {
+fn is_a_file(path: PathBuf) -> Result<ExportedFile, Failure> {
     match path.metadata() {
-        Ok(is) if is.is_file() => Ok(Taken::at(path)),
-        Ok(is) if is.is_dir() => Err(why_not(NotTaken::IsAFolder)),
-        Ok(_) => Err(why_not(NotTaken::IsNoFile)),
-        Err(_) => Err(why_not(NotTaken::IsMissing)),
+        Ok(is) if is.is_file() => Ok(ExportedFile::in_place(path)),
+        Ok(is) if is.is_dir() => Err(why_not(ExportError::IsAFolder)),
+        Ok(_) => Err(why_not(ExportError::IsNoFile)),
+        Err(_) => Err(why_not(ExportError::IsMissing)),
     }
 }
 
@@ -61,7 +61,7 @@ fn openable(user: &Path, path: &Path) -> Result<PathBuf, Failure> {
     match Guard::of(user).way_to(path, &Chosen::NOTHING) {
         Way::Open(path) => Ok(path),
         Way::Guarded => Err(GUARDED.into()),
-        Way::Nowhere => Err(why_not(NotTaken::IsMissing)),
+        Way::Nowhere => Err(why_not(ExportError::IsMissing)),
     }
 }
 
@@ -110,9 +110,9 @@ impl Outpost {
         })
     }
 
-    fn file_at(&self, path: PathBuf) -> Result<Taken, Failure> {
+    fn file_at(&self, path: PathBuf) -> Result<ExportedFile, Failure> {
         match self.holds_a_secret_at(&path) {
-            true => Err(why_not(NotTaken::IsASecret)),
+            true => Err(why_not(ExportError::IsASecret)),
             false => is_a_file(path),
         }
     }
@@ -137,7 +137,7 @@ impl Outpost {
         thread: ThreadId,
         linked: &Linked,
         most_bytes: u64,
-    ) -> Result<Result<Taken, NotTaken>, Failure> {
+    ) -> Result<Result<ExportedFile, ExportError>, Failure> {
         let path = &linked.place.path;
         let on_it = in_wsl(path).unwrap_or_else(|| path.clone());
         if linked.is == Is::Given {
@@ -160,8 +160,8 @@ impl Outpost {
                 .map_err(error_string)?
                 .map(Ok);
         }
-        let wants = Wants::a_file(most_bytes);
-        Ok(self.take_out(thread, &on_it, wants).await?)
+        let limits = ExportLimits::file(most_bytes);
+        Ok(self.take_out(thread, &on_it, limits).await?)
     }
 
     pub(super) async fn finds(&self, thread: ThreadId, link: &str) -> Result<Place, Failure> {
@@ -170,11 +170,11 @@ impl Outpost {
             return Ok(linked.place);
         }
         let (saves, mime) = match self.take(thread, &linked, LARGEST_SHOWN).await? {
-            Ok(taken) => {
-                let looks = move || (cant_show(taken.path()), sniff_mime(taken.path()));
+            Ok(exported) => {
+                let looks = move || (cant_show(exported.path()), sniff_mime(exported.path()));
                 meh_telemetry::blocking(looks).await.map_err(error_string)?
             }
-            Err(NotTaken::IsTooBig { bytes, .. }) => {
+            Err(ExportError::IsTooBig { bytes, .. }) => {
                 let mime = mime_of(&linked.place.path).map(str::to_owned);
                 (Some(bytes), mime)
             }
@@ -198,11 +198,11 @@ impl Outpost {
         }
         Ok(Some(
             match self.take(thread, &linked, LARGEST_SHOWN).await? {
-                Ok(taken) => {
-                    let read = meh_telemetry::blocking(move || read_file(taken.path()));
+                Ok(exported) => {
+                    let read = meh_telemetry::blocking(move || read_file(exported.path()));
                     read.await.map_err(error_string)??
                 }
-                Err(NotTaken::IsTooBig { .. }) => File::TooBig(true),
+                Err(ExportError::IsTooBig { .. }) => File::TooBig(true),
                 Err(why) => return Err(why_not(why)),
             },
         ))

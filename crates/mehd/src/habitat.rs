@@ -1,14 +1,15 @@
+mod exported_file;
 mod folder;
 mod host;
 mod question;
 pub mod sandbox;
 mod search;
-mod taken;
 #[cfg(test)]
 mod tests;
 mod worktree;
 
 use crate::{adapter, gateway_client::GatewayClient, repository::ForAgents, worker::WorkerError};
+pub use exported_file::{ExportError, ExportLimits, ExportedFile, read_up_to};
 pub use folder::Folder;
 pub use host::Host;
 use meh_link::api::Commits;
@@ -24,7 +25,6 @@ use std::{
     path::{Path, PathBuf},
     sync::RwLockReadGuard,
 };
-pub use taken::{NotTaken, Taken, Wants, read_up_to};
 pub use worktree::{
     Counted, Leaving, Look, MadeSince, OnUnsaved, PutAwayTree, Worktree, delete, delete_whats_left,
     drop_merged, has_any_of, slug, start_chat, where_it_ended,
@@ -44,7 +44,11 @@ pub trait Habitat: Send + Sync {
     fn runs_in(&self) -> PathBuf;
     fn opened(&self) -> Result<PathBuf, WorkerError>;
     fn ask(&self, question: Question) -> Reply<'_, Value>;
-    fn take_out(&self, path: String, wants: Wants) -> Reply<'_, Result<Taken, NotTaken>>;
+    fn take_out(
+        &self,
+        path: String,
+        limits: ExportLimits,
+    ) -> Reply<'_, Result<ExportedFile, ExportError>>;
 
     fn look(&self) -> Reply<'_, Look>;
     fn has_nothing_saved(&self) -> Reply<'_, bool>;

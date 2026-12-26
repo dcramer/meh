@@ -1,4 +1,4 @@
-use crate::habitat::taken::{NotTaken, find};
+use crate::habitat::exported_file::{ExportError, resolve_path};
 use meh_link::pairing::Bytes;
 use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
@@ -49,7 +49,7 @@ pub struct Listing {
     pub entries: Vec<Entry>,
 }
 
-fn entry(name: &Path, is: &Metadata) -> Result<Entry, NotTaken> {
+fn entry(name: &Path, is: &Metadata) -> Result<Entry, ExportError> {
     let shown = name.to_string_lossy().into_owned();
     let kind = match (name.to_str(), is.is_dir(), is.is_file()) {
         (Some(_), true, _) => Kind::Folder,
@@ -57,16 +57,16 @@ fn entry(name: &Path, is: &Metadata) -> Result<Entry, NotTaken> {
             mark: Mark::of(is),
             is_executable: is.mode() & ANY_EXECUTES != 0,
         },
-        _ => return Err(NotTaken::Holds { name: shown }),
+        _ => return Err(ExportError::Holds { name: shown }),
     };
     Ok(Entry { name: shown, kind })
 }
 
-pub fn list(root: &Path, given: &str, may_be_a_folder: bool) -> Result<Listing, NotTaken> {
-    let gone = |_| NotTaken::Changed;
-    let found = find(root, given, may_be_a_folder)?;
+pub fn list(root: &Path, given: &str, may_be_a_folder: bool) -> Result<Listing, ExportError> {
+    let gone = |_| ExportError::Changed;
+    let found = resolve_path(root, given, may_be_a_folder)?;
     let (Some(within), Some(name)) = (found.parent(), found.file_name()) else {
-        return Err(NotTaken::IsNoFile);
+        return Err(ExportError::IsNoFile);
     };
     let is = found.symlink_metadata().map_err(gone)?;
     let mut entries = vec![entry(Path::new(name), &is)?];
@@ -78,14 +78,14 @@ pub fn list(root: &Path, given: &str, may_be_a_folder: bool) -> Result<Listing, 
         }
         let folder = PathBuf::from(&one.name);
         if folder.components().count() > DEEPEST {
-            return Err(NotTaken::HasTooMany);
+            return Err(ExportError::HasTooMany);
         }
         for its in fs::read_dir(within.join(&folder)).map_err(gone)? {
             let its = its.map_err(gone)?;
             let is = its.metadata().map_err(gone)?;
             entries.push(entry(&folder.join(its.file_name()), &is)?);
             if entries.len() > MOST_ENTRIES {
-                return Err(NotTaken::HasTooMany);
+                return Err(ExportError::HasTooMany);
             }
         }
     }
@@ -95,8 +95,8 @@ pub fn list(root: &Path, given: &str, may_be_a_folder: bool) -> Result<Listing, 
     })
 }
 
-pub fn read(file: &Path, mark: Mark, from: u64) -> Result<Bytes, NotTaken> {
-    let gone = |_| NotTaken::Changed;
+pub fn read(file: &Path, mark: Mark, from: u64) -> Result<Bytes, ExportError> {
+    let gone = |_| ExportError::Changed;
     let never_waits = OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let file = fs::OpenOptions::new()
         .read(true)
@@ -105,7 +105,7 @@ pub fn read(file: &Path, mark: Mark, from: u64) -> Result<Bytes, NotTaken> {
         .map_err(gone)?;
     let is = file.metadata().map_err(gone)?;
     if !is.is_file() || Mark::of(&is) != mark {
-        return Err(NotTaken::Changed);
+        return Err(ExportError::Changed);
     }
     let most = mark.bytes.saturating_sub(from).min(PART);
     let mut part = vec![0; most as usize];
@@ -142,7 +142,7 @@ mod tests {
         ];
         assert_eq!(names, all);
         let refused = list(&folder, "build/Toy.app", false);
-        assert_eq!(refused, Err(NotTaken::IsAFolder));
+        assert_eq!(refused, Err(ExportError::IsAFolder));
     }
 
     #[test]
@@ -156,7 +156,7 @@ mod tests {
             };
             let name = format!("Toy.app/Frameworks/{name}");
             let refused = list(&folder, "build/Toy.app", true);
-            assert_eq!(refused, Err(NotTaken::Holds { name }));
+            assert_eq!(refused, Err(ExportError::Holds { name }));
         }
     }
 
@@ -182,9 +182,9 @@ mod tests {
         assert!(all.concat() == bytes);
 
         fs::write(&file, "smaller").unwrap();
-        assert_eq!(part(0), Err(NotTaken::Changed));
+        assert_eq!(part(0), Err(ExportError::Changed));
         fs::remove_file(&file).unwrap();
         symlink("/etc/hosts", &file).unwrap();
-        assert_eq!(part(0), Err(NotTaken::Changed));
+        assert_eq!(part(0), Err(ExportError::Changed));
     }
 }

@@ -1,7 +1,7 @@
 use super::{NO_GATEWAY, Outpost, links::why_not};
 use crate::{
     formatting::error_string,
-    habitat::{Taken, sniff_mime},
+    habitat::{ExportedFile, sniff_mime},
     http_stream::file_range_body,
 };
 use axum::body::{Body, Bytes};
@@ -50,15 +50,15 @@ fn name_of(path: &str) -> String {
 }
 
 impl Outgoing {
-    fn file(taken: &Taken) -> io::Result<Self> {
-        let path = taken.path();
+    fn file(exported: &ExportedFile) -> io::Result<Self> {
+        let path = exported.path();
         let file = File::open(path)?;
         let is = file.metadata()?;
         Ok(Self {
             name: name_of(&path.to_string_lossy()),
             mime: sniff_mime(path).unwrap_or_else(|| UNKNOWN_KIND.to_owned()),
             size: is.len(),
-            mark: match taken.is_a_copy() {
+            mark: match exported.is_copy() {
                 true => sum_of(path)?,
                 false => mark_of(&is),
             },
@@ -122,11 +122,11 @@ impl Outpost {
         match file {
             Wanted::Linked { thread, link } => {
                 let linked = self.linked(thread, &link).await?;
-                let taken = self
+                let exported = self
                     .take(thread, &linked, LARGEST_COPIED)
                     .await?
                     .map_err(why_not)?;
-                let opened = meh_telemetry::blocking(move || Outgoing::file(&taken));
+                let opened = meh_telemetry::blocking(move || Outgoing::file(&exported));
                 Ok(opened.await.map_err(error_string)?.map_err(error_string)?)
             }
             Wanted::Attached { thread, blob } => {

@@ -7,7 +7,7 @@ use crate::{
     files::{CanSee, Names, link},
     formatting::error_string,
     gateway_client::DownloadError,
-    habitat::{NotTaken, Taken, Wants, read_up_to},
+    habitat::{ExportError, ExportLimits, ExportedFile, read_up_to},
     incoming_file::IncomingFile,
 };
 use axum::body::Body;
@@ -74,11 +74,11 @@ pub struct Contents {
     pub bytes: Vec<u8>,
 }
 
-fn why_not(given: &str, why: NotTaken) -> Problem {
-    let problem = Problem::usage(why.about(given));
+fn why_not(given: &str, why: ExportError) -> Problem {
+    let problem = Problem::usage(why.describe(given));
     match why {
-        NotTaken::IsAFolder => problem.hint("an archive of it"),
-        NotTaken::IsASecret => Problem::refused(problem.text),
+        ExportError::IsAFolder => problem.hint("an archive of it"),
+        ExportError::IsASecret => Problem::refused(problem.text),
         _ => problem,
     }
 }
@@ -143,14 +143,14 @@ impl Outpost {
         &self,
         thread: ThreadId,
         given: &str,
-        wants: Wants,
-    ) -> Result<Result<Taken, NotTaken>, String> {
+        limits: ExportLimits,
+    ) -> Result<Result<ExportedFile, ExportError>, String> {
         let habitat = self.worker().habitat(thread).map_err(error_string)?;
         if self.holds_a_secret_at(&habitat.runs_in().join(given)) {
-            return Ok(Err(NotTaken::IsASecret));
+            return Ok(Err(ExportError::IsASecret));
         }
         habitat
-            .take_out(given.to_owned(), wants)
+            .take_out(given.to_owned(), limits)
             .await
             .map_err(error_string)
     }
@@ -160,9 +160,11 @@ impl Outpost {
         thread: ThreadId,
         given: &str,
         most: u64,
-    ) -> Result<Taken, Problem> {
-        let taken = self.take_out(thread, given, Wants::a_file(most)).await?;
-        taken.map_err(|why| why_not(given, why))
+    ) -> Result<ExportedFile, Problem> {
+        let exported = self
+            .take_out(thread, given, ExportLimits::file(most))
+            .await?;
+        exported.map_err(|why| why_not(given, why))
     }
 
     pub async fn find_files(
@@ -174,13 +176,13 @@ impl Outpost {
         let mut left = self.worker().advanced().parcel_bytes;
         for given in paths {
             let name = name_of(given);
-            let taken = self.take_a_file(thread, given, left).await?;
-            let mut path = taken.path().to_owned();
-            if taken.is_a_copy() {
+            let exported = self.take_a_file(thread, given, left).await?;
+            let mut path = exported.path().to_owned();
+            if exported.is_copy() {
                 let (files, name) = (self.home().files(), name.clone());
                 let keep = move || {
-                    let size = taken.path().metadata()?.len();
-                    Ok((files.keep(thread, &name, taken.path())?, size))
+                    let size = exported.path().metadata()?.len();
+                    Ok((files.keep(thread, &name, exported.path())?, size))
                 };
                 let kept: io::Result<_> =
                     meh_telemetry::blocking(keep).await.map_err(error_string)?;
@@ -199,8 +201,8 @@ impl Outpost {
         given: &str,
         most: u64,
     ) -> Result<Contents, Problem> {
-        let taken = self.take_a_file(thread, given, most).await?;
-        let read = meh_telemetry::blocking(move || read_up_to(most, taken.path()));
+        let exported = self.take_a_file(thread, given, most).await?;
+        let read = meh_telemetry::blocking(move || read_up_to(most, exported.path()));
         let (name, bytes) = (name_of(given), read.await.map_err(error_string)?);
         let bytes = bytes.map_err(|why| why_not(given, why))?;
         Ok(Contents { name, bytes })

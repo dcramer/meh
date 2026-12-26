@@ -10,8 +10,8 @@ use crate::{
     git::Result as Done,
     git_proxy::GitProxy,
     habitat::{
-        Habitat, Leaving, Look, NewTree, NotTaken, OnUnsaved, Pushed, Question, Reply, Repos,
-        Restored, Taken, Wants,
+        ExportError, ExportLimits, ExportedFile, Habitat, Leaving, Look, NewTree, OnUnsaved,
+        Pushed, Question, Reply, Repos, Restored,
         worktree::{self, Within, Worktree, why_off_its_own},
     },
     private::remove,
@@ -334,8 +334,12 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn take_out(&self, path: String, wants: Wants) -> Reply<'_, Result<Taken, NotTaken>> {
-        Box::pin(self.carries_out(path, wants))
+    fn take_out(
+        &self,
+        path: String,
+        limits: ExportLimits,
+    ) -> Reply<'_, Result<ExportedFile, ExportError>> {
+        Box::pin(self.carries_out(path, limits))
     }
 
     fn look(&self) -> Reply<'_, Look> {

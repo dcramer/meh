@@ -1,6 +1,6 @@
 use crate::{
     formatting::error_string,
-    habitat::{Taken, Wants},
+    habitat::{ExportLimits, ExportedFile},
     mcp::Refusal,
     mcp_servers::{ServerConfig, ServerLifetime},
     outpost::Outpost,
@@ -20,7 +20,7 @@ struct TakesMeta {
 
 pub struct PreparedArguments {
     pub params: Value,
-    _staged_files: Vec<Taken>,
+    _staged_files: Vec<ExportedFile>,
 }
 
 fn extract_string_arg<'a>(
@@ -49,8 +49,8 @@ pub async fn prepare_tool_arguments(
             let Some(path) = extract_string_arg(&mut params, &name)? else {
                 continue;
             };
-            let staged = outpost.take_out(thread, path, Wants::AN_APP).await?;
-            let staged = staged.map_err(|why| why.about(path))?;
+            let staged = outpost.take_out(thread, path, ExportLimits::APP).await?;
+            let staged = staged.map_err(|why| why.describe(path))?;
             *path = staged.path().to_string_lossy().into_owned();
             staged_files.push(staged);
         }
