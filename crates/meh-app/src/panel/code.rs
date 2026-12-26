@@ -2,21 +2,72 @@ use super::line::{self, Line};
 use crate::{
     look::{Look, MONO, mix},
     names::Named as _,
-    ui::{self, Ring as _, mono},
+    ui::{self, Holes, Ring as _, mono},
 };
 use gpui_kit::{
-    base::SelectableText, component::scroll::ScrollableElement as _, prelude::FluentBuilder as _, *,
+    base::{ElementExt as _, SelectableText},
+    component::scroll::ScrollableElement as _,
+    prelude::FluentBuilder as _,
+    *,
 };
 use meh_client::{
-    diff::{self, LineKind, Span},
+    diff::{self, LineKind, ParsedDiff, Span},
     syntax::{self, Language, Token, TokenKind},
 };
-use std::{ops::Range, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash as _, Hasher as _},
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
 
 const CANT_SHOW: &str = "Can't show this one. It may be a binary file.";
 const NO_CHANGES: &str = "No changes to show.";
-const INITIAL_LINES: usize = 400;
+pub(super) const INITIAL_LINES: usize = 400;
+pub(super) const LINE_CHUNK: usize = 1000;
 const DIFF_LINE_HEIGHT: f32 = 21.;
+const DIFF_CACHE_LIMIT: usize = 64;
+
+struct CachedDiff {
+    path: String,
+    text: String,
+    parsed: Arc<ParsedDiff>,
+}
+
+thread_local! {
+    static PARSED_DIFFS: RefCell<HashMap<u64, CachedDiff>> = RefCell::new(HashMap::new());
+}
+
+fn parsed_diff(path: &str, text: &str) -> Arc<ParsedDiff> {
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    text.hash(&mut hasher);
+    let key = hasher.finish();
+    PARSED_DIFFS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.get(&key)
+            && entry.path == path
+            && entry.text == text
+        {
+            return entry.parsed.clone();
+        }
+        if cache.len() >= DIFF_CACHE_LIMIT {
+            cache.clear();
+        }
+        let parsed = Arc::new(diff::parse(text));
+        cache.insert(
+            key,
+            CachedDiff {
+                path: path.to_owned(),
+                text: text.to_owned(),
+                parsed: parsed.clone(),
+            },
+        );
+        parsed
+    })
+}
 
 pub(super) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -28,6 +79,7 @@ pub(super) struct FileHeader<'a> {
     pub wrap: Option<(bool, ClickHandler)>,
     pub on_open_file: Option<ClickHandler>,
     pub on_toggle: Option<ClickHandler>,
+    pub holes: &'a Holes,
 }
 
 pub(super) struct DiffBody<'a> {
@@ -35,8 +87,9 @@ pub(super) struct DiffBody<'a> {
     pub text: &'a str,
     pub key: &'a str,
     pub wrap: bool,
-    pub expanded: bool,
-    pub on_show_all: ClickHandler,
+    pub limit: usize,
+    pub on_show_more: ClickHandler,
+    pub holes: &'a Holes,
 }
 
 pub(super) struct StandaloneDiff<'a> {
@@ -44,15 +97,17 @@ pub(super) struct StandaloneDiff<'a> {
     pub text: &'a str,
     pub key: &'a str,
     pub wrap: bool,
-    pub expanded: bool,
+    pub limit: usize,
     pub on_toggle_wrap: ClickHandler,
     pub on_open_file: Option<ClickHandler>,
-    pub on_show_all: ClickHandler,
+    pub on_show_more: ClickHandler,
+    pub holes: &'a Holes,
 }
 
 pub(super) fn tool_pill(
     id: SharedString,
     label: &'static str,
+    name: impl Into<SharedString>,
     active: bool,
     look: &Look,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -60,7 +115,7 @@ pub(super) fn tool_pill(
     div()
         .id(id)
         .role(Role::Button)
-        .named(label)
+        .named(name)
         .tab_index(0)
         .cursor_pointer()
         .flex_none()
@@ -90,8 +145,39 @@ pub(super) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<
         wrap,
         on_open_file,
         on_toggle,
+        holes,
     } = header;
-    let path_label = path_styled(path, look);
+    let (dir, name) = split_path(path);
+    let path_label = div()
+        .id(SharedString::from(format!("{id}-path")))
+        .flex()
+        .items_center()
+        .flex_1()
+        .min_w_0()
+        .font_family(MONO)
+        .text_size(px(12.5))
+        .line_height(px(18.))
+        .tooltip(ui::tip(path.to_owned(), holes))
+        .when(!dir.is_empty(), |row| {
+            row.child(
+                div()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .truncate()
+                    .text_color(look.quiet)
+                    .child(dir.to_owned()),
+            )
+        })
+        .child(
+            div()
+                .flex_none()
+                .max_w_full()
+                .truncate()
+                .text_color(look.text)
+                .font_weight(FontWeight::MEDIUM)
+                .child(name.to_owned()),
+        );
+    let open_name = format!("Open {path}");
     let head = div()
         .id(id.clone())
         .flex()
@@ -111,16 +197,7 @@ pub(super) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<
                 .flex_none()
                 .text_color(look.quiet)
         }))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .font_family(MONO)
-                .text_size(px(12.5))
-                .line_height(px(18.))
-                .truncate()
-                .child(path_label),
-        )
+        .child(path_label)
         .when_some(counts, |head, (added, removed)| {
             head.child(
                 div()
@@ -139,6 +216,7 @@ pub(super) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<
             head.child(tool_pill(
                 SharedString::from(format!("{id}-wrap")),
                 "Wrap",
+                "Wrap",
                 is_wrapped,
                 look,
                 move |event, window, cx| {
@@ -151,6 +229,7 @@ pub(super) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<
             head.child(tool_pill(
                 SharedString::from(format!("{id}-open")),
                 "Open",
+                open_name.clone(),
                 false,
                 look,
                 move |event, window, cx| {
@@ -164,6 +243,7 @@ pub(super) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<
         Some(on_toggle) => head
             .role(Role::Button)
             .named(path.to_owned())
+            .when_some(unfolded, |head, is_open| head.aria_expanded(is_open))
             .tab_index(0)
             .cursor_pointer()
             .hover(|style| style.bg(look.raise_2))
@@ -179,12 +259,13 @@ pub(super) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
         text,
         key,
         wrap,
-        expanded,
+        limit,
         on_toggle_wrap,
         on_open_file,
-        on_show_all,
+        on_show_more,
+        holes,
     } = spec;
-    let parsed = diff::parse(text);
+    let parsed = parsed_diff(path, text);
     let counts = (!parsed.is_empty()).then_some((parsed.added, parsed.removed));
     let header = file_card_header(
         FileHeader {
@@ -195,6 +276,7 @@ pub(super) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
             wrap: Some((wrap, on_toggle_wrap)),
             on_open_file,
             on_toggle: None,
+            holes,
         },
         look,
     );
@@ -205,8 +287,9 @@ pub(super) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
             text,
             key,
             wrap,
-            expanded,
-            on_show_all,
+            limit,
+            on_show_more,
+            holes,
         },
         look,
     );
@@ -223,18 +306,36 @@ pub(super) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
 }
 
 pub(super) fn diff_body(body: DiffBody<'_>, look: &Look) -> AnyElement {
-    let parsed = diff::parse(body.text);
+    let parsed = parsed_diff(body.path, body.text);
     render_parsed_diff(&parsed, body, look)
 }
 
-fn render_parsed_diff(parsed: &diff::ParsedDiff, body: DiffBody<'_>, look: &Look) -> AnyElement {
+fn highlight_hunk_lines(language: Language, lines: &[diff::DiffLine]) -> Vec<Vec<Token>> {
+    let mut old_state = syntax::State::default();
+    let mut new_state = syntax::State::default();
+    lines
+        .iter()
+        .map(|line| match line.kind {
+            LineKind::Removed => syntax::highlight_line(language, &line.text, &mut old_state),
+            LineKind::Added => syntax::highlight_line(language, &line.text, &mut new_state),
+            LineKind::Context => {
+                let tokens = syntax::highlight_line(language, &line.text, &mut new_state);
+                old_state = new_state;
+                tokens
+            }
+        })
+        .collect()
+}
+
+fn render_parsed_diff(parsed: &ParsedDiff, body: DiffBody<'_>, look: &Look) -> AnyElement {
     let DiffBody {
         path,
         text: raw_text,
         key,
         wrap,
-        expanded,
-        on_show_all,
+        limit,
+        on_show_more,
+        holes,
     } = body;
     if parsed.is_empty() {
         let message = if parsed.is_binary || !raw_text.trim().is_empty() {
@@ -254,19 +355,18 @@ fn render_parsed_diff(parsed: &diff::ParsedDiff, body: DiffBody<'_>, look: &Look
     let language = Language::from_path(path);
     let digits = parsed.max_line_number().max(99).to_string().len();
     let num_width = px((digits as f32 * 7. + 10.).max(34.));
-    let limit = if expanded { usize::MAX } else { INITIAL_LINES };
     let total_lines: usize = parsed.hunks.iter().map(|hunk| hunk.lines.len()).sum();
 
     let mut shown = 0_usize;
     let mut order = 0_u64;
     let mut hunks = Vec::new();
+    let hunk_bg = mix(look.panel, look.raise, 0.45);
 
     for (hunk_idx, hunk) in parsed.hunks.iter().enumerate() {
         if shown >= limit {
             break;
         }
-        let mut syntax_state = syntax::State::default();
-        let hunk_bg = mix(look.panel, look.raise, 0.45);
+        let hunk_tokens = highlight_hunk_lines(language, &hunk.lines);
         let hunk_header = div()
             .flex()
             .items_center()
@@ -287,22 +387,23 @@ fn render_parsed_diff(parsed: &diff::ParsedDiff, body: DiffBody<'_>, look: &Look
             .when(!hunk.context.is_empty(), |bar| {
                 bar.child(
                     div()
+                        .id(SharedString::from(format!("hunk-ctx-{key}-{hunk_idx}")))
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_color(look.faint)
+                        .tooltip(ui::tip(hunk.context.clone(), holes))
                         .child(hunk.context.clone()),
                 )
             });
 
         let mut line_rows = Vec::new();
-        for (line_idx, line) in hunk.lines.iter().enumerate() {
+        for (line_idx, (line, tokens)) in hunk.lines.iter().zip(hunk_tokens.iter()).enumerate() {
             if shown >= limit {
                 break;
             }
             shown += 1;
             order += 1;
-            let tokens = syntax::highlight_line(language, &line.text, &mut syntax_state);
             let (row_bg, word_bg, accent, sign, base_color) = match line.kind {
                 LineKind::Added => (
                     Some(look.added_row),
@@ -321,7 +422,7 @@ fn render_parsed_diff(parsed: &diff::ParsedDiff, body: DiffBody<'_>, look: &Look
                 LineKind::Context => (None, None, None, "", look.code),
             };
             let highlights =
-                merge_highlights(line.text.len(), &tokens, &line.changed, word_bg, look);
+                merge_highlights(line.text.len(), tokens, &line.changed, word_bg, look);
             let display = if line.text.is_empty() {
                 SharedString::new_static(" ")
             } else {
@@ -446,6 +547,11 @@ fn render_parsed_diff(parsed: &diff::ParsedDiff, body: DiffBody<'_>, look: &Look
     }
 
     let remaining = total_lines.saturating_sub(shown);
+    let more_label = if remaining > LINE_CHUNK {
+        format!("Show {LINE_CHUNK} more lines ({remaining} left)")
+    } else {
+        format!("Show {remaining} more lines")
+    };
     div()
         .flex()
         .flex_col()
@@ -455,6 +561,7 @@ fn render_parsed_diff(parsed: &diff::ParsedDiff, body: DiffBody<'_>, look: &Look
                 div()
                     .id(SharedString::from(format!("diff-more-{key}")))
                     .role(Role::Button)
+                    .named(more_label.clone())
                     .tab_index(0)
                     .cursor_pointer()
                     .px(px(12.))
@@ -465,51 +572,28 @@ fn render_parsed_diff(parsed: &diff::ParsedDiff, body: DiffBody<'_>, look: &Look
                     .text_size(px(12.))
                     .text_color(look.quiet)
                     .text_center()
-                    .child(format!("Show {remaining} more lines"))
-                    .on_click(move |event, window, cx| on_show_all(event, window, cx)),
+                    .child(more_label)
+                    .on_click(move |event, window, cx| on_show_more(event, window, cx)),
             )
         })
+        .contain_text_selection(SharedString::from(format!("diff-sel-{key}")))
         .into_any_element()
 }
 
-fn path_styled(path: &str, look: &Look) -> StyledText {
-    let text = SharedString::from(path.to_owned());
+fn split_path(path: &str) -> (&str, &str) {
     match path.rfind('/') {
-        Some(slash) => {
-            let dir_end = slash + 1;
-            let mut highlights = vec![(0..dir_end, HighlightStyle::color(look.quiet.into()))];
-            if dir_end < path.len() {
-                highlights.push((
-                    dir_end..path.len(),
-                    HighlightStyle {
-                        color: Some(look.text.into()),
-                        font_weight: Some(FontWeight::MEDIUM),
-                        ..Default::default()
-                    },
-                ));
-            }
-            StyledText::new(text).with_highlights(highlights)
-        }
-        None => StyledText::new(text).with_highlights([(
-            0..path.len(),
-            HighlightStyle {
-                color: Some(look.text.into()),
-                font_weight: Some(FontWeight::MEDIUM),
-                ..Default::default()
-            },
-        )]),
+        Some(slash) => (&path[..=slash], &path[slash + 1..]),
+        None => ("", path),
     }
 }
 
 fn token_color(kind: TokenKind, look: &Look) -> Rgba {
     match kind {
-        TokenKind::Keyword => look.terminal[5],
-        TokenKind::String => look.terminal[3],
-        TokenKind::Comment => look.faint,
-        TokenKind::Number => look.terminal[6],
-        TokenKind::Type => look.terminal[4],
-        TokenKind::Key => look.terminal[6],
-        TokenKind::Code => look.terminal[4],
+        TokenKind::Keyword => look.syntax.keyword,
+        TokenKind::String => look.syntax.string,
+        TokenKind::Comment => look.syntax.comment,
+        TokenKind::Number | TokenKind::Key => look.syntax.number,
+        TokenKind::Type | TokenKind::Code => look.syntax.type_name,
     }
 }
 
@@ -654,12 +738,12 @@ fn longest<'a>(lines: impl Iterator<Item = &'a str>) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{longest, merge_highlights};
+    use super::{highlight_hunk_lines, longest, merge_highlights, split_path};
     use crate::look::Look;
     use meh_client::{
-        diff::Span,
+        diff::{self, Span},
         look::{self, Theme},
-        syntax::{Token, TokenKind},
+        syntax::{Language, Token, TokenKind},
     };
 
     #[test]
@@ -697,5 +781,24 @@ mod tests {
         assert_eq!(merged[2].0, 12..18);
         assert!(merged[2].1.background_color.is_some());
         assert_eq!(merged[3].0, 18..20);
+    }
+
+    #[test]
+    fn removed_markdown_fence_does_not_invert_added_fence_state() {
+        let raw = "@@ -1,3 +1,3 @@\n-```js\n+```ts\n const x = 1;\n ```\n";
+        let parsed = diff::parse(raw);
+        let tokens = highlight_hunk_lines(Language::Markdown, &parsed.hunks[0].lines);
+        assert!(
+            tokens[2]
+                .iter()
+                .any(|token| token.kind == TokenKind::Keyword),
+            "code inside fence must stay highlighted as TypeScript"
+        );
+    }
+
+    #[test]
+    fn split_path_keeps_filename_apart_from_directory() {
+        assert_eq!(split_path("docs/adapters.md"), ("docs/", "adapters.md"));
+        assert_eq!(split_path("calc.py"), ("", "calc.py"));
     }
 }

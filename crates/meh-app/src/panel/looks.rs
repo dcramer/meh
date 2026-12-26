@@ -218,6 +218,7 @@ impl Shell {
             self.side.opening = Some(opening);
         }
         self.follow_view(window, cx);
+        self.follow_unfolded(cx);
     }
 
     pub(super) fn side_trouble(&self, cx: &App) -> Option<String> {

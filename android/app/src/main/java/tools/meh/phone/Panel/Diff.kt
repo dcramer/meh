@@ -8,6 +8,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -82,11 +84,15 @@ fun CodeLine(
     val width = maxOf(34.dp, (label.length * 6.6 + 8).dp)
     val style = Type.mono(12.5.sp)
     Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(ground).padding(end = 10.dp)
+        Modifier.fillMaxWidth()
+            .background(ground)
+            .drawBehind {
+                if (accent != null) {
+                    drawRect(color = accent, size = Size(3.dp.toPx(), size.height))
+                }
+            }
+            .padding(start = if (sign != null) 3.dp else 0.dp, end = 10.dp)
     ) {
-        if (sign != null) {
-            Box(Modifier.width(3.dp).fillMaxHeight().background(accent ?: Color.Transparent))
-        }
         Text(
             label, Modifier.width(width).padding(top = 2.dp, bottom = 2.dp, end = 8.dp).alignByBaseline().clearAndSetSemantics {},
             style = Type.mono(11.sp), maxLines = 1, color = accent ?: LocalLook.current.faint, textAlign = TextAlign.End

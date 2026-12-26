@@ -169,6 +169,27 @@ fn a_terminal_can_be_read() {
 }
 
 #[test]
+fn syntax_tokens_can_be_read_on_every_diff_ground() {
+    for (name, look) in all() {
+        let its = look.colours;
+        let grounds = [its.ink, its.panel, its.added_row, its.removed_row];
+        let tokens = [
+            look.syntax.keyword,
+            look.syntax.string,
+            look.syntax.number,
+            look.syntax.type_name,
+            look.syntax.comment,
+        ];
+        for ground in grounds {
+            for token in tokens {
+                let found = token.contrast(ground);
+                assert!(found >= 4.5, "{name}: {token} on {ground} is {found}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_moon_is_drawn_in_light_and_the_sun_in_dark() {
     for (name, Look { moon, sun, .. }) in all() {
         assert!(moon.ground.is_dark() && !moon.ink.is_dark(), "{name}");

@@ -85,6 +85,7 @@ impl Shell {
             && self.is_beside(thread, panel)
         {
             look.asks_again();
+            self.side.unfolded_views.asks_again();
         }
     }
 

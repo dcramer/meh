@@ -8,7 +8,7 @@ export interface DiffLine {
 
 const MAX_INTRALINE_CHARS = 2000;
 const MAX_INTRALINE_BLOCK = 64;
-const TOKEN = /[A-Za-z0-9_]+|\s+|[^\sA-Za-z0-9_]/g;
+const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
 
 interface Piece {
   start: number;

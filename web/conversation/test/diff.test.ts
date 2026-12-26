@@ -27,3 +27,25 @@ test("paired removed and added lines mark intraline changes", () => {
     ["newName"],
   );
 });
+
+test("intraline diff preserves UTF-16 surrogate pairs and Unicode words", () => {
+  const emoji = linesOf('@@ -1 +1 @@\n-const icon = "🚀";\n+const icon = "🛸";');
+  assert.deepEqual(
+    emoji[1]!.changed?.map(([s, e]) => emoji[1]!.text.slice(s, e)),
+    ["🚀"],
+  );
+  assert.deepEqual(
+    emoji[2]!.changed?.map(([s, e]) => emoji[2]!.text.slice(s, e)),
+    ["🛸"],
+  );
+
+  const unicode = linesOf("@@ -1 +1 @@\n-let place = café;\n+let place = bistro;");
+  assert.deepEqual(
+    unicode[1]!.changed?.map(([s, e]) => unicode[1]!.text.slice(s, e)),
+    ["café"],
+  );
+  assert.deepEqual(
+    unicode[2]!.changed?.map(([s, e]) => unicode[2]!.text.slice(s, e)),
+    ["bistro"],
+  );
+});

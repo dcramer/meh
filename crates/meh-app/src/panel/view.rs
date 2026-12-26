@@ -77,7 +77,11 @@ impl Shell {
             View::Rows { rows, find } => {
                 let is_in_side_panel =
                     !matches!(self.at, At::Extension(..)) && !self.at.draws_in_an_account();
-                if is_in_side_panel && self.side.looking.is_null() && unfolding_rows(view).is_some()
+                if is_in_side_panel
+                    && self.side.shown_at.is_null()
+                    && self.side.around.search.is_none()
+                    && self.side.unfolded_seen.is_none()
+                    && unfolding_rows(view).is_some()
                 {
                     return self.render_unfolding_files(rows, find.as_deref(), &key, window, cx);
                 }
@@ -122,8 +126,25 @@ impl Shell {
                 let is_in_side_panel =
                     !matches!(self.at, At::Extension(..)) && !self.at.draws_in_an_account();
                 let wrap = !self.side.diff_nowrap;
-                let expanded = self.side.diff_expanded.contains(&key);
+                let limit = self.side.diff_limit_for(&key);
                 let expand_key = key.clone();
+                if self.side.unfolded_seen.is_some() {
+                    return code::diff_body(
+                        code::DiffBody {
+                            path,
+                            text,
+                            key: &key,
+                            wrap,
+                            limit,
+                            on_show_more: Box::new(cx.listener(move |shell, _, _, cx| {
+                                shell.side.show_more_diff_lines(expand_key.clone());
+                                cx.notify();
+                            })),
+                            holes: &self.holes,
+                        },
+                        &look,
+                    );
+                }
                 let open_path = path.clone();
                 let on_open_file = (is_in_side_panel && self.that_opens(FILE, cx).is_some()).then(
                     || -> code::ClickHandler {
@@ -140,16 +161,17 @@ impl Shell {
                         text,
                         key: &key,
                         wrap,
-                        expanded,
+                        limit,
                         on_toggle_wrap: Box::new(cx.listener(|shell, _, _, cx| {
                             shell.side.diff_nowrap = !shell.side.diff_nowrap;
                             cx.notify();
                         })),
                         on_open_file,
-                        on_show_all: Box::new(cx.listener(move |shell, _, _, cx| {
-                            shell.side.diff_expanded.insert(expand_key.clone());
+                        on_show_more: Box::new(cx.listener(move |shell, _, _, cx| {
+                            shell.side.show_more_diff_lines(expand_key.clone());
                             cx.notify();
                         })),
+                        holes: &self.holes,
                     },
                     &look,
                 )

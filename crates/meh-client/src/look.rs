@@ -72,6 +72,27 @@ pub struct Engraved {
     pub ink: Colour,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Syntax<C = Colour> {
+    pub keyword: C,
+    pub string: C,
+    pub number: C,
+    pub type_name: C,
+    pub comment: C,
+}
+
+impl Syntax {
+    pub fn each<C>(&self, to: impl Fn(Colour) -> C) -> Syntax<C> {
+        Syntax {
+            keyword: to(self.keyword),
+            string: to(self.string),
+            number: to(self.number),
+            type_name: to(self.type_name),
+            comment: to(self.comment),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +102,8 @@ pub struct Look {
     pub colours: Colours,
     #[serde(skip)]
     pub terminal: [Colour; 16],
+    #[serde(skip)]
+    pub syntax: Syntax,
     #[serde(skip)]
     pub moon: Engraved,
     #[serde(skip)]
@@ -246,6 +269,16 @@ impl Look {
         };
         let (news, failed) = (says(palette.cyan), says(palette.red));
         let (added, removed) = (counts(palette.green), counts(palette.red));
+        let (added_row, removed_row) = (row(added), row(removed));
+        let diff_grounds = [ink, panel, added_row, removed_row];
+        let syntax_colour = |colour: Colour| colour.readable(WORDS, &diff_grounds);
+        let syntax = Syntax {
+            keyword: syntax_colour(palette.magenta),
+            string: syntax_colour(palette.yellow),
+            number: syntax_colour(palette.cyan),
+            type_name: syntax_colour(palette.blue),
+            comment: step(steps.faint).readable(WORDS, &diff_grounds),
+        };
         let (open, merged, blue) = (
             says(palette.green),
             says(palette.magenta),
@@ -293,10 +326,10 @@ impl Look {
                 removed,
                 open,
                 merged,
-                added_row: row(added),
+                added_row,
                 added_word: word(added),
                 added_text: row_text(added),
-                removed_row: row(removed),
+                removed_row,
                 removed_word: word(removed),
                 removed_text: row_text(removed),
                 focus: news.towards(text, steps.focus),
@@ -319,6 +352,7 @@ impl Look {
                 bright(cyan),
                 bright_white,
             ],
+            syntax,
             moon: Engraved {
                 ground: night,
                 ink: day,

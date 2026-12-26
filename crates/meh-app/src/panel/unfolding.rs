@@ -1,7 +1,7 @@
-use super::{Side, code};
+use super::{Side, code, surface::Seen};
 use crate::{
     look::{MONO, look},
-    names,
+    names::{self, Named as _},
     shell::Shell,
     ui::{self, Ring as _},
 };
@@ -51,7 +51,7 @@ impl Side {
         self.unfolded.clear();
         self.unfolded_initialized = false;
         self.unfolded_views = Default::default();
-        self.diff_expanded.clear();
+        self.diff_limit.clear();
     }
 
     pub(super) fn toggle_unfolded(&mut self, open: Value) {
@@ -64,6 +64,18 @@ impl Side {
             }
         }
     }
+
+    pub(super) fn diff_limit_for(&self, key: &str) -> usize {
+        self.diff_limit
+            .get(key)
+            .copied()
+            .unwrap_or(code::INITIAL_LINES)
+    }
+
+    pub(super) fn show_more_diff_lines(&mut self, key: String) {
+        let next = self.diff_limit_for(&key).saturating_add(code::LINE_CHUNK);
+        self.diff_limit.insert(key, next);
+    }
 }
 
 impl Shell {
@@ -74,7 +86,8 @@ impl Shell {
                 .are(&self.hub.read(cx).board, None::<LookAtPanel>);
             return;
         };
-        if !self.is_side_open() || !self.side.looking.is_null() {
+        if !self.is_side_open() || !self.side.looking.is_null() || self.side.around.search.is_some()
+        {
             self.side
                 .unfolded_views
                 .are(&self.hub.read(cx).board, None::<LookAtPanel>);
@@ -195,6 +208,7 @@ impl Shell {
             .child(code::tool_pill(
                 SharedString::from(format!("wrap-{key}")),
                 "Wrap",
+                "Wrap",
                 wrap,
                 &look,
                 cx.listener(|shell, _, _, cx| {
@@ -212,13 +226,22 @@ impl Shell {
                 bar.child(code::tool_pill(
                     SharedString::from(format!("toggle-all-{key}")),
                     label,
+                    label,
                     false,
                     &look,
                     cx.listener(move |shell, _, _, cx| {
                         if all_open {
-                            shell.side.unfolded.clear();
+                            shell.side.unfolded.retain(|it| !targets.contains(it));
                         } else {
-                            shell.side.unfolded = targets.clone();
+                            for target in &targets {
+                                if !shell.side.unfolded.contains(target) {
+                                    shell.side.unfolded.push(target.clone());
+                                }
+                            }
+                            if shell.side.unfolded.len() > MOST_UNFOLDED {
+                                let drop_count = shell.side.unfolded.len() - MOST_UNFOLDED;
+                                shell.side.unfolded.drain(0..drop_count);
+                            }
                         }
                         shell.follow_unfolded(cx);
                         cx.notify();
@@ -262,6 +285,7 @@ impl Shell {
                         wrap: None,
                         on_open_file,
                         on_toggle: Some(on_toggle),
+                        holes: &self.holes,
                     },
                     &look,
                 );
@@ -331,11 +355,11 @@ impl Shell {
                 Saw::View(view) => match view.as_ref() {
                     View::Diff { path, text } => {
                         let expand_key = card_key.to_owned();
-                        let expanded = self.side.diff_expanded.contains(&expand_key);
+                        let limit = self.side.diff_limit_for(&expand_key);
                         let wrap = !self.side.diff_nowrap;
-                        let on_show_all: code::ClickHandler =
+                        let on_show_more: code::ClickHandler =
                             Box::new(cx.listener(move |shell, _, _, cx| {
-                                shell.side.diff_expanded.insert(expand_key.clone());
+                                shell.side.show_more_diff_lines(expand_key.clone());
                                 cx.notify();
                             }));
                         return code::diff_body(
@@ -344,18 +368,24 @@ impl Shell {
                                 text,
                                 key: card_key,
                                 wrap,
-                                expanded,
-                                on_show_all,
+                                limit,
+                                on_show_more,
+                                holes: &self.holes,
                             },
                             &look,
                         );
                     }
                     other => {
                         let other = other.clone();
-                        return div()
-                            .p(px(12.))
-                            .child(self.render_view(&other, format!("{card_key}.view"), window, cx))
-                            .into_any_element();
+                        let nested = Seen {
+                            from: looked.from.clone(),
+                            at: Some(open.clone()),
+                        };
+                        let previous = self.side.unfolded_seen.replace(nested);
+                        let rendered =
+                            self.render_view(&other, format!("{card_key}.view"), window, cx);
+                        self.side.unfolded_seen = previous;
+                        return div().p(px(12.)).child(rendered).into_any_element();
                     }
                 },
                 Saw::Failed(why) => {
@@ -401,6 +431,7 @@ impl Shell {
                 div()
                     .id(SharedString::from(format!("retry-{card_key}")))
                     .role(Role::Button)
+                    .named("Try again")
                     .tab_index(0)
                     .cursor_pointer()
                     .px(px(8.))

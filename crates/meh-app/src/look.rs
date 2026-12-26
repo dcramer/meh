@@ -1,6 +1,6 @@
 use crate::engraving::Sky;
 use gpui_kit::{component::Theme as Component, *};
-use meh_client::look::{self, Colour, Colours, Engraved, Theme};
+use meh_client::look::{self, Colour, Colours, Engraved, Syntax, Theme};
 use meh_proto::pr::drawn::Tone;
 use std::ops::Deref;
 
@@ -9,6 +9,7 @@ pub struct Look {
     pub dark: bool,
     pub its: look::Look,
     pub terminal: [Rgba; 16],
+    pub syntax: Syntax<Rgba>,
     pub moon: Sky,
     pub sun: Sky,
     colours: Colours<Rgba>,
@@ -42,6 +43,7 @@ impl From<look::Look> for Look {
             dark: its.is_dark,
             its,
             terminal: its.terminal.map(drawn),
+            syntax: its.syntax.each(drawn),
             moon: sky(its.moon),
             sun: sky(its.sun),
             colours: its.colours.each(drawn),

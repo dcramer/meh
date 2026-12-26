@@ -140,8 +140,9 @@ pub struct Side {
     unfolded: Vec<Value>,
     unfolded_initialized: bool,
     unfolded_views: LiveQueries<LookAtPanel>,
+    unfolded_seen: Option<Seen>,
     diff_nowrap: bool,
-    diff_expanded: BTreeSet<String>,
+    diff_limit: BTreeMap<String, usize>,
 }
 
 impl Side {
@@ -194,6 +195,9 @@ impl Side {
     }
 
     fn seen(&self) -> Option<Seen> {
+        if let Some(seen) = &self.unfolded_seen {
+            return Some(seen.clone());
+        }
         let shown = self.view.as_ref()?;
         Some(Seen {
             from: shown.from.clone(),
