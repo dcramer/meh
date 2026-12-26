@@ -205,6 +205,11 @@ final class Phone {
 
     static func mayCome(_ element: XCUIElement) -> Bool { element.waitForExistence(timeout: foretold) }
 
+    static func letItNotify() {
+        let allow = system.buttons["Allow"]
+        if mayCome(allow) { allow.tap() }
+    }
+
     static func never(_ what: String, file: StaticString = #filePath, line: UInt = #line, when isSo: () -> Bool) {
         let by = Date(timeIntervalSinceNow: foretold)
         repeat {

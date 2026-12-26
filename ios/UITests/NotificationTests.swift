@@ -58,7 +58,7 @@ final class NotificationTests: PhoneTests {
     func testARowOffersWhatItCanDoWhenSwipedOrHeld() {
         for look in ["light", "dark"] {
             let phone = Phone(paired: true, look: look)
-            letItNotify()
+            Phone.letItNotify()
             phone.see(phone.bell, "the bell").tap()
             let row = phone.app.collectionViews.buttons["Deploy the docs"].firstMatch
             let read = phone.app.buttons["Mark as read"].firstMatch
@@ -78,7 +78,7 @@ final class NotificationTests: PhoneTests {
     func testWhatComesWhileAPanelHidesTheConversationStaysUnread() {
         if Phone.isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         var phone = Phone(paired: true)
-        letItNotify()
+        Phone.letItNotify()
         phone.tap("New thread")
         let sign = String(Int.random(in: 1000...9999))
         phone.send("background until \(sign)")
@@ -120,15 +120,10 @@ final class NotificationTests: PhoneTests {
         return home.buttons.matching(its).firstMatch
     }
 
-    private func letItNotify() {
-        let allow = home.buttons["Allow"]
-        if Phone.mayCome(allow) { allow.tap() }
-    }
-
     private func startOneThatAsks(_ words: String, on given: Phone? = nil) -> Phone {
         let phone = given ?? Phone(paired: true)
         if given != nil { phone.tap("Use Face ID") }
-        letItNotify()
+        Phone.letItNotify()
         phone.tap("New thread")
         phone.send(words)
         return phone

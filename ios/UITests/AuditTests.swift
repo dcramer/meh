@@ -63,6 +63,7 @@ final class AuditTests: PhoneTests {
         unpaired.app.terminate()
         for look in ["light", "dark"] {
             let phone = Phone(paired: true, look: look)
+            Phone.letItNotify()
             audit("sidebar", in: look, of: phone)
             phone.openThread("Explain what calc does")
             audit("thread", in: look, of: phone)
