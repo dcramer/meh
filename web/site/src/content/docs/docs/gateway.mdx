@@ -65,10 +65,10 @@ wait on the gateway until the worker reconnects. Threads on other workers aren't
 
 ### The gateway is off
 
-Threads already running on **other** workers keep running, and those workers keep trying to reconnect. Threads on the gateway's
+Agents on **other** workers finish the turn they're on, then wait while those workers keep trying to reconnect. Threads on the gateway's
 own computer stop if that computer is off.
 
-Apps still show cached threads and hold [new messages on disk](/docs/conversation/#while-it-works) until the gateway returns.
+Apps still show cached threads and hold [new messages on disk](/docs/conversation/#if-a-device-is-offline) until the gateway returns.
 While the gateway is unreachable, anything that passes through it pauses: starting new threads, remote connectors, `gh`, meh's
 own Git fetches and pushes, pull request updates, ChatGPT sign-in renewals (once a worker's current pass expires), and lent API
 or local connector keys on any worker whose [mehd](/docs/mehd/) restarts.

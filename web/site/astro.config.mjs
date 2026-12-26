@@ -9,17 +9,15 @@ const page = (name) => `docs/${name}`;
 const sidebar = [
   { label: "Overview", items: ["docs", ...["compare", "design", "roadmap"].map(page)] },
   { label: "Getting started", items: ["setup", "security"].map(page) },
-  {
-    label: "Architecture",
-    items: ["gateway", "worker", "mehd", "placement", "pairing", "moving", "updates"].map(page),
-  },
-  { label: "Applications", items: ["desktop", "mobile"].map(page) },
-  { label: "Threads", items: ["new-thread", "speech", "threads", "conversation", "search", "projects", "pull-requests"].map(page) },
-  { label: "Habitats", items: ["habitats", "worktrees", "sandbox", "janitor"].map(page) },
-  { label: "Agents", items: ["agents", "profiles", "mcp", "skills", "agent-tools"].map(page) },
-  { label: "Extensions", items: ["extensions", ...["building", "browser", "ios-simulator", "android-emulator", "blender", "sentry"].map((name) => `extensions/${name}`)].map(page) },
-  { label: "Reference", items: ["command", "api", "trouble"].map(page) },
-  { label: "The fine print", items: ["privacy", "terms", "support"] },
+  { label: "Architecture", items: ["gateway", "worker", "mehd"].map(page) },
+  { label: "Devices", items: ["pairing", "moving", "updates"].map(page) },
+  { label: "Apps", items: ["desktop", "mobile", "speech"].map(page) },
+  { label: "Threads", items: ["threads", "new-thread", "placement", "conversation", "search", "janitor"].map(page) },
+  { label: "Projects and code", items: ["projects", "habitats", "worktrees", "sandbox", "pull-requests"].map(page) },
+  { label: "Agents", items: ["agents", "profiles", "mcp", "skills"].map(page) },
+  { label: "Extensions", items: ["extensions", ...["browser", "ios-simulator", "android-emulator", "blender", "sentry", "building"].map((name) => `extensions/${name}`)].map(page) },
+  { label: "Reference", items: ["command", "agent-tools", "api"].map(page) },
+  { label: "Help and legal", items: [page("trouble"), "support", "privacy", "terms"] },
 ];
 
 export default defineConfig({

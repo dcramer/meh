@@ -1,12 +1,12 @@
 ---
-title: Janitor
-description: Agents leave a lot behind. The janitor cleans up after them, so you don't have to.
+title: Archiving and cleanup
+description: When threads are archived, when their worktrees and saved data go, and what is never removed.
 plate: broom
 ---
 
 Threads accumulate build artifacts, dependencies, test data, and extension state such as simulators. On every
-[worker](/docs/worker/), a janitor archives finished threads, removes idle worktrees, and prunes old saved data so disks don't
-fill up.
+[worker](/docs/worker/), a background job we call the **janitor** archives finished threads, removes idle
+worktrees, and prunes old saved data so disks don't fill up.
 
 ## When a thread is archived
 
