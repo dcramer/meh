@@ -43,6 +43,7 @@ export class Viewer {
     );
     this.el.append(bar, this.#stage.el, this.#stage.line, this.#stage.strip.el);
     this.el.addEventListener("close", () => {
+      if (this.open) return;
       this.#stage.clear();
       if (this.#from?.isConnected) this.#from.focus({ preventScroll: true });
       this.#changed();

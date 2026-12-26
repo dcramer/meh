@@ -1534,7 +1534,6 @@ test("relative markdown images request their relative path, unsized image chips 
   assert.equal(await tab.run("return document.querySelector('.viewer').open"), true);
   assert.equal(await tab.run("return document.querySelectorAll('.viewer-strip button').length"), 2);
   await tab.run("document.querySelector('.viewer [aria-label=Close]').click()");
-  await tab.run(atRest);
 
   await tab.run("document.querySelectorAll('.turn:last-child .file')[1].click()");
   assert.equal(await tab.run("return document.querySelector('.viewer').open"), true);
