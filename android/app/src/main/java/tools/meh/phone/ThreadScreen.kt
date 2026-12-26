@@ -149,7 +149,7 @@ private fun TopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (back != null) IconButton("chevron-left", "Back", action = back)
-        else if (showSidebar != null) IconButton("panel-left", "Show the sidebar", action = showSidebar)
+        else if (showSidebar != null) ShowSidebarButton(backToThreads = true, showSidebar)
         val info = gateway.info(thread) ?: return@Row
         val parent = info.str("parent")
         val within = info.str("parent_title")

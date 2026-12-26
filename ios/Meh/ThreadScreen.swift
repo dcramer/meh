@@ -37,7 +37,7 @@ struct ThreadScreen: View {
         VStack(spacing: 0) {
             TopBar(
                 title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
-                profile: profile, device: device, pr: info?.pr, back: back
+                profile: profile, device: device, pr: info?.pr, back: back, backToThreads: true
             ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
                 ZStack {

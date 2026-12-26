@@ -89,6 +89,7 @@ fun SettingsBar(
     back: (() -> Unit)?,
     note: String = "",
     showSidebar: (() -> Unit)? = null,
+    backToThreads: Boolean = false,
     trailing: @Composable () -> Unit = {}
 ) {
     val look = LocalLook.current
@@ -101,7 +102,7 @@ fun SettingsBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (back != null) IconButton("chevron-left", "Back", action = back)
-            else if (showSidebar != null) IconButton("panel-left", "Show the sidebar", action = showSidebar)
+            else if (showSidebar != null) ShowSidebarButton(backToThreads, showSidebar)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(title, Modifier.semantics { heading() }, style = Type.barTitle, color = look.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -120,6 +121,7 @@ fun SettingsPage(
     back: (() -> Unit)?,
     note: String = "",
     showSidebar: (() -> Unit)? = null,
+    backToThreads: Boolean = false,
     spacing: Dp = 24.dp,
     trailing: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
@@ -127,7 +129,7 @@ fun SettingsPage(
     BoxWithConstraints(Modifier.fillMaxSize().background(LocalLook.current.ink)) {
         val margin = ReadingColumn.within(maxWidth).margin
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            SettingsBar(title, back, note, showSidebar, trailing)
+            SettingsBar(title, back, note, showSidebar, backToThreads, trailing)
             Column(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(horizontal = margin, vertical = 16.dp),
@@ -208,7 +210,7 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
     val look = LocalLook.current
     val profiles = gateway.state.rows("profiles")
     var unpairing by remember { mutableStateOf(false) }
-    SettingsPage("Settings", null, showSidebar = showSidebar) {
+    SettingsPage("Settings", null, showSidebar = showSidebar, backToThreads = true) {
         RowGroup("Gateway") {
             HubRow("plug", "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString()) {
                 open("profiles")

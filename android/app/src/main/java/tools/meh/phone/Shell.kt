@@ -27,6 +27,13 @@ import kotlin.math.roundToInt
 
 val LocalCovered = staticCompositionLocalOf { false }
 val LocalBehindMenu = staticCompositionLocalOf { false }
+private val LocalInDrawer = staticCompositionLocalOf { false }
+
+@Composable
+fun ShowSidebarButton(backToThreads: Boolean, show: () -> Unit) {
+    if (backToThreads && LocalInDrawer.current) IconButton("chevron-left", "Back to threads", action = show)
+    else IconButton("panel-left", "Show the sidebar", action = show)
+}
 
 @Composable
 fun Shell(gateway: Gateway) {
@@ -210,7 +217,9 @@ private fun Drawer(
         )
         val hidden = if (out || trail.panel != null) Modifier.clearAndSetSemantics {} else Modifier
         Box(hidden.fillMaxSize().safeDrawingPadding()) {
-            MainPane(gateway, choosing, card, trail, kept) { trail.atThreads = true }
+            CompositionLocalProvider(LocalInDrawer provides true) {
+                MainPane(gateway, choosing, card, trail, kept) { trail.atThreads = true }
+            }
         }
         if (shown > 0f) {
             Spacer(Modifier.fillMaxSize().background(look.deep.copy(alpha = shown * if (look.isDark) 0.6f else 0.4f)))
