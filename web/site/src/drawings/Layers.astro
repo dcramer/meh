@@ -1,0 +1,35 @@
+---
+const { outer, inner, caption } = Astro.props;
+---
+
+<figure class="drawing not-content">
+  <div class="layer whole">
+    <p><b>{outer.name}</b><span>{outer.text}</span></p>
+    <ul>
+      {inner.map(({ name, text, core }) => (
+        <li class="layer">
+          <p><b>{name}</b><span>{text}</span></p>
+          <p class="core"><b>{core.name}</b><span>{core.text}</span></p>
+        </li>
+      ))}
+    </ul>
+  </div>
+  {caption && <figcaption set:html={caption} />}
+</figure>
+
+<style>
+  .layer { padding: 14px; border-radius: 12px; }
+  .whole { background: var(--band); color: var(--on-band); }
+  ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
+  li { display: grid; grid-template-rows: 1fr auto; gap: 14px; background: color-mix(in srgb, var(--on-band) 12%, transparent); }
+  p { margin: 0; font-size: var(--sl-text-sm); line-height: 1.4; }
+  :is(b, span) { display: block; color: inherit; }
+  .layer b { font-size: 1rem; font-weight: 600; color: inherit; }
+  .core { padding: 12px 14px; border-radius: 9px; background: var(--on-band); color: var(--band); }
+  :root[data-theme="dark"] .core { color: var(--sl-color-black); }
+  @media (max-width: 40rem) {
+    .layer { padding: 12px 10px 10px; }
+    .core { padding: 10px; }
+    ul { gap: 8px; }
+  }
+</style>
