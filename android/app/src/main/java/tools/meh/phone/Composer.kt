@@ -69,6 +69,13 @@ fun Composer(
         tap()
     }
 
+    LaunchedEffect(gateway.typesIn) {
+        if (gateway.typesIn != draft) return@LaunchedEffect
+        gateway.typesIn = null
+        speech.keep(draft)
+        type()
+    }
+
     DisposableEffect(Unit) { onDispose { speech.leave(draft) } }
     if (gateway.shot != null && gateway.says != null) LaunchedEffect(Unit) { tap() }
     if (asksForSpeech) OfferSpeech(speech) { asksForSpeech = false }

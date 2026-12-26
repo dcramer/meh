@@ -97,6 +97,7 @@ final class Acts {
 
     struct About: Equatable, Sendable {
         let canStop: Bool
+        let canSetGoal: Bool
         let pinned: Bool
         let marks: Marks?
         let archived: Bool
@@ -105,7 +106,7 @@ final class Acts {
         let isBelow: Bool
 
         init(_ info: ThreadInfo) {
-            (canStop, pinned, marks) = (info.stoppable, info.pinned, info.marks)
+            (canStop, canSetGoal, pinned, marks) = (info.stoppable, info.canSetGoal, info.pinned, info.marks)
             (archived, expired, asksToArchive) = (info.archived, info.expired, info.asksToArchive != nil)
             isBelow = info.parentTitle != nil
         }
@@ -131,6 +132,7 @@ final class Acts {
         often.append(Act(name: its.pinned ? "Unpin" : "Pin", icon: "pin") { self.pin(thread, !its.pinned) })
         if let marks = its.marks { often.append(Act(name: marks.words, icon: marks.icon) { self.mark(thread, marks) }) }
         often.append(Act(name: "Rename", icon: "pencil") { self.askToRename(thread) })
+        if its.canSetGoal { often.append(Act(name: "Set a goal", icon: "target") { self.gateway.setGoal(in: thread) }) }
         if its.expired { return [often] }
         if its.isBelow { often.append(Act(name: "Make top-level", icon: "corner-left-up") { self.detach(thread) }) }
         if its.archived { return [often, [Act(name: "Restore", icon: "archive-restore") { self.restore(thread) }]] }

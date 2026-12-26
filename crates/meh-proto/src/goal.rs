@@ -174,11 +174,9 @@ pub fn in_words(text: &str) -> &str {
     goal.unwrap_or(text)
 }
 
-pub fn put_to(text: &str) -> String {
-    match after_the_command(text) {
-        None if !text.trim().is_empty() => format!("{COMMAND} {}", text.trim()),
-        _ => text.to_owned(),
-    }
+pub fn to_command(text: &str) -> String {
+    let goal = after_the_command(text).unwrap_or(text);
+    format!("{COMMAND} {}", goal.trim())
 }
 
 pub fn without_the_command(content: &mut [Block]) {
@@ -197,6 +195,20 @@ pub fn without_the_command(content: &mut [Block]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_draft_becomes_a_command_once() {
+        for (draft, command) in [
+            ("", "/goal "),
+            ("/goal", "/goal "),
+            (" all tests pass\n", "/goal all tests pass"),
+            ("/goal all tests pass", "/goal all tests pass"),
+            ("/goals", "/goal /goals"),
+        ] {
+            assert_eq!(to_command(draft), command);
+            assert_eq!(to_command(command), command);
+        }
+    }
 
     #[test]
     fn a_goal_is_what_follows_the_command_at_the_start() {

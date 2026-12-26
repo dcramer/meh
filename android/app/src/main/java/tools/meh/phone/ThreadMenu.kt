@@ -38,6 +38,7 @@ class Acts(private val gateway: Gateway) {
             Act(if (pinned) "Unpin" else "Pin", "pin") { gateway.act(thread, "pin", "pinned" to !pinned) },
             marks?.let { Act(it.str("words"), it.str("icon")) { gateway.act(thread, it.str("do")) } },
             Act("Rename", "pencil") { renaming = thread },
+            if (info.bool("can_set_goal")) Act("Set a goal", "target") { gateway.setGoal(thread) } else null,
             if (isBelow) Act("Make top-level", "corner-left-up") { gateway.act(thread, "detach") } else null
         )
         val away = when {

@@ -128,6 +128,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val saves = mutableStateListOf<File>()
     var invited by mutableStateOf(extras?.getString("MehPair"))
     var goTo by mutableStateOf<String?>(null)
+    var typesIn by mutableStateOf<String?>(null)
     var wentOn by mutableStateOf<JSONObject?>(null)
     var startOver by mutableStateOf<String?>(null)
     var left by mutableStateOf<String?>(null)
@@ -402,6 +403,15 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             delay(400)
             keepDrafts()
         }
+    }
+
+    fun setGoal(thread: String) {
+        val typed = drafts[thread].orEmpty().trim()
+        val isCommand = typed.split(Regex("\\s"), limit = 2).first() == "/goal"
+        val goal = if (isCommand) typed.removePrefix("/goal").trim() else typed
+        type(thread, "/goal $goal")
+        goTo = thread
+        typesIn = thread
     }
 
     fun say(key: String, words: String) {

@@ -16,7 +16,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    extensions, questions,
+    compose, extensions, questions,
     sidebar::{self, Group, Marks, Page, Row, Section},
     skills, words,
 };
@@ -712,6 +712,7 @@ impl Shell {
             listed.summary.archived.is_some(),
             listed.summary.has_expired(),
         );
+        let can_set_a_goal = compose::can_set_a_goal(&hub.index, listed);
         let online = hub.index.device(listed.worker).is_online();
         let worker = hub.device_name(listed.worker);
         let rename = title.clone();
@@ -766,6 +767,12 @@ impl Shell {
                 shell.tell(DetachThread { thread, was: None }, cx)
             });
             lines.insert(2, detach.by_key('m'));
+        }
+        if can_set_a_goal {
+            let sets = Line::new("Set a goal", move |shell: &mut Self, window, cx| {
+                shell.set_goal(thread, window, cx)
+            });
+            lines.insert(2, sets.by_key('g'));
         }
         if let Some(marks) = marks {
             lines.insert(1, marks.by_key('u'));

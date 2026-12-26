@@ -308,7 +308,7 @@ impl Drafts {
                 }
             }
             if std::mem::take(&mut draft.is_goal) {
-                draft.text = goal::put_to(&draft.text);
+                draft.text = goal::to_command(&draft.text);
             }
             if draft != before {
                 shelf.save_soonest(

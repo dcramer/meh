@@ -491,6 +491,13 @@ pub fn signs_in_on(
     }
 }
 
+pub fn can_set_a_goal(index: &Index, listed: &Listed) -> bool {
+    let summary = &listed.summary;
+    let keeps_goals = |worker: &WorkerInfo| worker.threads.keeps_goals;
+    let is_possible = index.workers.get(&listed.worker).is_some_and(keeps_goals);
+    is_possible && summary.goal.is_none() && summary.archived.is_none()
+}
+
 pub fn prompt(index: &Index, listed: &Listed) -> String {
     let (summary, status) = (&listed.summary, &listed.status);
     if let Some(until) = status.your_message_goes_out_ms {
@@ -746,8 +753,10 @@ mod tests {
         stops::would_stop,
     };
     use meh_proto::{
+        event::Archived,
         extension::{Kept, Package, Works},
-        id::KeyId,
+        goal::Goal,
+        id::{KeyId, MessageId},
         profile::Account,
         quota::Reading,
     };
@@ -759,6 +768,24 @@ mod tests {
 
     fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {
         super::notice(index, project, start, NOW)
+    }
+
+    #[test]
+    fn a_goal_can_be_set_where_there_is_none_and_the_device_keeps_them() {
+        let mut bench = Bench::new();
+        let plain = bench.thread("Plain", |_| {});
+        let has_one = bench.thread("Has one", |summary| {
+            let id = MessageId::made_at(1);
+            summary.goal = Some(Goal::new(id, "all tests pass".into(), NOW));
+        });
+        let archived = bench.thread("Archived", |summary| {
+            summary.archived = Some(Archived::ByHand);
+        });
+        let can = |bench: &Bench, id| can_set_a_goal(&bench.index, &bench.index.threads[&id]);
+        assert!(!can(&bench, plain), "its mehd is older");
+        bench.device_is(|worker| worker.threads.keeps_goals = true);
+        assert!(can(&bench, plain));
+        assert!(!can(&bench, has_one) && !can(&bench, archived));
     }
 
     #[test]

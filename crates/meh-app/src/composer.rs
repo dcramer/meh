@@ -751,8 +751,18 @@ impl Shell {
     }
 
     pub fn say_below(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = compose::below(&self.composer.field.read(cx).value(), words);
+        self.write_on(text, window, cx);
+    }
+
+    pub fn set_goal(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(At::Thread(thread), window, cx);
+        let text = goal::to_command(&self.composer.field.read(cx).value());
+        self.write_on(text, window, cx);
+    }
+
+    fn write_on(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.field.update(cx, |field, cx| {
-            let text = compose::below(&field.value(), words);
             let end = text.len();
             field.set_value(lists::content(text), window, cx);
             field.set_selected_range(end..end, cx);

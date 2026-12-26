@@ -71,6 +71,11 @@ struct Composer: View {
         .offersSpeech($asksForSpeech)
         .onChange(of: draft) { left, _ in speech.leave(left) }
         .onChange(of: speech.cursor) { putCursor() }
+        .onChange(of: gateway.typesIn == draft, initial: true) { _, types in
+            guard types else { return }
+            gateway.typesIn = nil
+            correct()
+        }
         .onDisappear { speech.leave(draft) }
     }
 

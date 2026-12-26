@@ -92,6 +92,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let archived: Bool
     let expired: Bool
     let stoppable: Bool
+    let canSetGoal: Bool
     let marks: Marks?
     let asksToArchive: Question?
     let pr: PullRequests?
@@ -434,6 +435,7 @@ final class Gateway {
     var invited: String?
     var open: String?
     var goTo: String?
+    var typesIn: String?
     var wentOn: WentOn?
     var found: HeardFound?
     var startOver: String?
@@ -663,6 +665,15 @@ final class Gateway {
             guard !Task.isCancelled else { return }
             self?.keepDrafts()
         }
+    }
+
+    func setGoal(in thread: String) {
+        var goal = (drafts[thread] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if goal.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "/goal" {
+            goal = goal.dropFirst("/goal".count).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        type("/goal \(goal)", in: thread)
+        (goTo, typesIn) = (thread, thread)
     }
 
     func say(_ words: String, in key: String) {
