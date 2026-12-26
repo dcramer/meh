@@ -241,6 +241,9 @@ fn what_removing_does(index: &Index, id: ExtensionId, now_ms: u64) -> String {
     let extension = id.to_string();
     let stops = what_turning_off_stops(index, &Change::RemoveExtension { extension }, now_ms);
     let what = match kind {
+        _ if kept.is_some_and(|it| it.source.is_some()) => {
+            "This removes it from all your devices, with its sign-in, notes and settings."
+        }
         _ if !is_offered => "It goes for good, with its notes, from all your devices.",
         Some(Kind::Agent) if stops.is_some() => "Your profiles stay.",
         Some(Kind::Agent) => "Your profiles stay, and you can add it back.",

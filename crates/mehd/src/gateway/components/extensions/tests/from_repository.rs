@@ -336,6 +336,8 @@ async fn a_push_changes_only_the_one_it_changed_and_a_program_waits() {
     let review = page.buttons.remove(0);
     let remove = page.buttons[0].asks.as_ref().unwrap();
     assert_eq!(remove.source, page.source);
+    assert!(!remove.text.contains("for good"));
+    assert!(remove.text.contains("notes"));
     assert_eq!(remove.extensions[0].runs, page.runs);
     assert!(review.notice.is_some());
     let list = home.list().await;
