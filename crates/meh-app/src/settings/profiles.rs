@@ -193,7 +193,7 @@ impl Shell {
             icon: self.key_logo(&profile, cx).size(px(18.)),
             beside: beside.collect(),
             cells: iter::once(left.into_any_element()).chain(last).collect(),
-            chevron: "chevron-right",
+            chevron: Some("chevron-right"),
             is_nested: false,
             is_faint: false,
         };

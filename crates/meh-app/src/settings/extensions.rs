@@ -2,23 +2,25 @@ mod buttons;
 mod dialog;
 mod lines;
 mod page;
+mod repositories;
 mod runs_on;
 
 pub use buttons::{State as Shown, Take};
 pub use lines::asked;
 
 use crate::{
-    look::look,
+    look::{button_ground, look},
     names::Named as _,
     over::then,
-    rows::{Head, Row, needs_you, section},
-    settings::warnings::{self, Warnings},
+    rows::{Head, group, needs_you, section, section_of},
+    settings::search::Search,
     shell::{At, Shell},
+    table::{Table, TableRow, small},
     ui::{self, Weight},
     update_ring,
 };
-use gpui_kit::*;
-use meh_client::{devices::Shows as Ring, query::Shows};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use meh_client::{acts::LooksForUpdates, devices::Shows as Ring, query::Shows, sidebar::Page};
 use meh_link::{
     api::{
         extensions::shown::{Extensions, Row as Listed, Says, Tone, Update, UpdateAll},
@@ -42,88 +44,235 @@ fn why_not<T>(shown: &Shows<T>, cx: &App) -> Option<AnyElement> {
     Some(ui::quiet(why, cx).into_any_element())
 }
 
+#[derive(Clone, Copy)]
+struct Columns {
+    table: Table,
+    width: f32,
+}
+
+impl Columns {
+    fn new(width: f32) -> Self {
+        Self {
+            table: Table::for_width(width).single_line(),
+            width,
+        }
+    }
+
+    fn details(self, opens: bool) -> Div {
+        let width = if self.table.is_wide {
+            self.width - 250. - if opens { 36. } else { 0. }
+        } else {
+            self.width * 0.54
+        };
+        div()
+            .flex()
+            .flex_none()
+            .w(px(width))
+            .items_center()
+            .gap(px(12.))
+    }
+}
+
+fn matches_search(it: &Listed, search: &Search) -> bool {
+    let says = it.says.as_ref().map(|it| it.words.as_str());
+    search.finds(
+        &it.name,
+        &[
+            Some(&it.kind),
+            Some(&it.about),
+            it.repository.as_deref(),
+            says,
+        ],
+    )
+}
+
 impl Shell {
-    pub fn render_extensions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_extensions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let shown = self.extensions();
         let trouble = why_not(&shown, cx);
         let head = Head::new("Extensions");
         let Some(all) = shown.here() else {
             return [head.render()].into_iter().chain(trouble).collect();
         };
-        let head = head.beside(all.is_experimental.then(|| ui::experimental(cx)));
-        let head = match self.updates_all(all, cx) {
-            Some(updates) => head.action(updates),
-            None => head,
-        };
-        let state = &self.hub.read(cx).index.state;
-        let sections = all.sections.iter().map(|its| {
-            let rows = its.rows.iter().filter(|row| is_there(state, row));
-            let rows: Vec<_> = rows.collect();
-            (its.title.clone(), rows)
-        });
-        let sections: Vec<_> = sections.filter(|(_, rows)| !rows.is_empty()).collect();
-        let sections = sections.into_iter().map(|(title, rows)| {
-            let rows = rows.into_iter().map(|it| self.render_extension(it, cx));
-            section(title, rows.collect::<Vec<_>>())
-        });
-        let sections: Vec<_> = sections.collect();
-        let hint = all.hint.clone();
-        let hint = hint.map(|how| ui::quiet(how, cx).into_any_element());
-        let all = [head.render()].into_iter().chain(sections);
-        all.chain(trouble).chain(hint).collect()
+        let mut head = head.beside(all.is_experimental.then(|| ui::experimental(cx)));
+        if let Some(updates) = self.updates_all(all, cx) {
+            head = head.action(updates);
+        }
+        if all.can_add_repository {
+            head = head.action(self.check_extensions(cx));
+        }
+        let mut content = vec![head.render()];
+        if all.can_add_repository || !all.repositories.is_empty() {
+            content.push(self.repositories_row(all, cx));
+        }
+        let search = self.search_in_heading(Page::Extensions, window, cx);
+        let columns = Columns::new(self.room_on_a_page(window));
+        let mut added = Vec::new();
+        let mut more = Vec::new();
+        let mut more_title = String::new();
+        for section in &all.sections {
+            let mut labelled = false;
+            for it in &section.rows {
+                if !is_there(&self.hub.read(cx).index.state, it) || !matches_search(it, &search) {
+                    continue;
+                }
+                let row = self.render_extension(it, columns, cx);
+                if it.opens {
+                    if !labelled {
+                        added.push(columns.table.label(&section.title, cx));
+                        labelled = true;
+                    }
+                    added.push(row);
+                } else {
+                    more_title.clone_from(&section.title);
+                    more.push(row);
+                }
+            }
+        }
+        let search = div().w(px(220.)).max_w_full().children(search.field);
+        if added.is_empty() && !more.is_empty() {
+            content.push(section_of(more_title, search, group(more)));
+        } else {
+            let rows = if added.is_empty() {
+                ui::nothing_found(cx)
+            } else {
+                group(added)
+            };
+            content.push(section_of("Added", search, rows));
+            if !more.is_empty() {
+                content.push(section(more_title, more));
+            }
+        }
+        content.extend(trouble);
+        content
     }
 
-    fn render_extension(&self, it: &Listed, cx: &mut Context<Self>) -> Stateful<Div> {
-        let row = Row::new(it.name.clone());
-        let row = match it.opens {
-            true => row.in_brief(),
-            false => row.slim(),
-        };
-        let row = row
-            .a_thing()
-            .lead(ui::icon(&it.icon).text_color(look(cx).quiet))
-            .detail(it.about.clone())
-            .beside(
-                it.is_experimental
-                    .then(|| self.experimental_sign(&it.id, cx)),
-            )
-            .show_some(self.update_sign(it, cx))
-            .show_some(self.how_it_stands(it, cx));
-        if !it.opens && self.fields.extensions.is_going(&it.id, Take::Add) {
-            return row.show(ui::busy("Adding", cx)).render(cx);
-        }
-        let button = it.button.as_ref();
-        let button = button.and_then(|its| self.drawn_button(its, &it.id, Weight::Plain, cx));
-        let row = match button {
-            Some(button) => row.control(button),
-            None => row,
-        };
+    fn check_extensions(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let busy = self.is_doing(|_: &LooksForUpdates| true, cx);
+        let icon = ui::working(busy, Weight::Plain, cx).unwrap_or_else(|| {
+            ui::icon("refresh-cw")
+                .text_color(look(cx).quiet)
+                .into_any_element()
+        });
+        ui::icon_button_with(
+            icon,
+            "check-extensions",
+            "Check for updates",
+            &self.holes,
+            cx,
+        )
+        .bg(button_ground(&look(cx)))
+        .on_click(cx.listener(|shell, _, _, cx| shell.does(LooksForUpdates, cx)))
+    }
+
+    fn detail_cell(&self, id: &str, about: &str, says: Option<&Says>, cx: &App) -> Stateful<Div> {
+        let words = says.map_or(about, |says| &says.words).to_owned();
+        let loud = says.is_some_and(|it| matches!(it.tone, Tone::NeedsYou | Tone::Failed));
+        ui::quiet(words.clone(), cx)
+            .id(SharedString::from(format!("about-{id}")))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .when(loud, |cell| cell.text_color(look(cx).text))
+            .tooltip(ui::tip(words, &self.holes))
+    }
+
+    fn render_extension(
+        &self,
+        it: &Listed,
+        columns: Columns,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let id: Option<ExtensionId> = it.id.parse().ok().filter(|_| it.opens);
-        let row = match id {
-            Some(id) => row.opens(
-                SharedString::from(format!("extension-{}", it.id)),
-                cx.listener(move |shell, _, window, cx| {
-                    shell.go(At::ExtensionSettings(id), window, cx);
-                }),
-            ),
-            None => row,
+        let notice = it.button.as_ref().and_then(|button| button.notice.as_ref());
+        let says = notice.or(it.says.as_ref());
+        let mut beside = Vec::new();
+        if it.is_experimental {
+            beside.push(self.experimental_sign(&it.id, cx).into_any_element());
+        }
+        let mut details = columns.details(id.is_some());
+        let repository = it.repository.as_ref().filter(|_| notice.is_none());
+        let show_detail = columns.table.is_wide || repository.is_none() || says.is_some();
+        if show_detail {
+            details = details.child(self.detail_cell(&it.id, &it.about, says, cx));
+        }
+        if let Some(name) = repository {
+            let source = small(name.clone(), cx)
+                .id(SharedString::from(format!("from-{}", it.id)))
+                .min_w_0()
+                .truncate()
+                .tooltip(ui::tip(name.clone(), &self.holes));
+            let source = if columns.table.is_wide {
+                source.flex_none().w(px(if it.opens { 124. } else { 104. }))
+            } else {
+                source.flex_1()
+            };
+            details = details.child(source);
+        }
+        let sign = if notice.is_some() {
+            None
+        } else {
+            self.how_it_stands(it, cx)
+                .or_else(|| self.update_sign(it, cx))
         };
-        row.render(cx)
+        let button = it
+            .button
+            .as_ref()
+            .and_then(|button| self.drawn_button(button, &it.id, Weight::Plain, cx));
+        let button = button.map(|button| {
+            button
+                .when(notice.is_some(), |button| button.child(needs_you(cx)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        });
+        let has_action = sign.is_some() || button.is_some();
+        let action = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_end()
+            .gap(px(6.))
+            .when(!it.opens && columns.table.is_wide, |cell| {
+                cell.min_w(px(50.))
+            })
+            .children(sign)
+            .children(button);
+        if has_action {
+            details = details.child(action);
+        }
+        let row = TableRow {
+            id: SharedString::from(format!("extension-{}", it.id)),
+            name: it.name.clone(),
+            icon: ui::icon(&it.icon).text_color(look(cx).quiet),
+            beside,
+            cells: vec![details.into_any_element()],
+            chevron: id.map(|_| "chevron-right"),
+            is_nested: false,
+            is_faint: false,
+        };
+        columns
+            .table
+            .row(row, &self.holes, cx)
+            .when_some(id, |row, id| {
+                row.role(Role::Link)
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.go(At::ExtensionSettings(id), window, cx);
+                    }))
+            })
     }
 
     fn how_it_stands(&self, it: &Listed, cx: &App) -> Option<Stateful<Div>> {
         let Says { tone, words } = it.says.clone()?;
-        let tone = match tone {
-            Tone::Working => {
-                return Some(self.sign_of(&it.id, words, ui::spinner(&look(cx))));
-            }
-            Tone::NeedsYou => return Some(self.sign_of(&it.id, words, needs_you(cx))),
-            Tone::Failed => warnings::Tone::Failed,
-            Tone::Note | Tone::Done => warnings::Tone::Note,
+        let sign = match tone {
+            Tone::Working => ui::spinner(&look(cx)),
+            Tone::NeedsYou => needs_you(cx).into_any_element(),
+            Tone::Failed => needs_you(cx).bg(look(cx).failed).into_any_element(),
+            Tone::Note | Tone::Done => return None,
         };
-        let mut warnings = Warnings::default();
-        warnings.add(tone, words);
-        self.warning(&it.id, warnings, cx)
+        Some(self.sign_of(&it.id, words, sign))
     }
 
     fn sign_of(&self, id: &str, words: String, sign: impl IntoElement) -> Stateful<Div> {
@@ -207,6 +356,36 @@ mod tests {
     use super::*;
     use meh_proto::extension::{Kept, Package};
     use std::prelude::v1::test;
+
+    #[test]
+    fn search_includes_the_source_and_reason_even_for_an_unusable_extension() {
+        let mut row = Listed {
+            name: "Coverage".into(),
+            kind: "Panel".into(),
+            repository: Some("acme/tools".into()),
+            says: Some(Says {
+                tone: Tone::Failed,
+                words: "Update meh".into(),
+            }),
+            ..Listed::default()
+        };
+        let finds = |row: &Listed, typed: &str| {
+            matches_search(
+                row,
+                &Search {
+                    typed: typed.into(),
+                    field: None,
+                },
+            )
+        };
+        for opens in [true, false] {
+            row.opens = opens;
+            for text in ["coverage", "Panel", "Acme", "update"] {
+                assert!(finds(&row, text), "{text}");
+            }
+            assert!(!finds(&row, "unrelated"));
+        }
+    }
 
     #[test]
     fn one_you_removed_is_gone_before_the_gateway_says_so() {

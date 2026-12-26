@@ -96,6 +96,7 @@ pub enum At {
     Project(ProjectId),
     Extension(ProjectId, ExtensionId),
     ExtensionSettings(ExtensionId),
+    ExtensionRepositories,
     PageOfAccount(ExtensionId),
     Notifications,
     Activity,
@@ -147,9 +148,9 @@ impl At {
             Self::Settings(page) => Some(page),
             Self::Profile(_) | Self::KeyModels(_) => Some(Page::Profiles),
             Self::Project(_) | Self::AddConnector(_) => Some(Page::Projects),
-            Self::ExtensionSettings(_) | Self::ConnectorTools(Whose::Extension(_)) => {
-                Some(Page::Extensions)
-            }
+            Self::ExtensionRepositories
+            | Self::ExtensionSettings(_)
+            | Self::ConnectorTools(Whose::Extension(_)) => Some(Page::Extensions),
             Self::Connector(_) | Self::ConnectorTools(_) | Self::FoundConnectors => {
                 Some(Page::Connectors)
             }

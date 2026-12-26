@@ -1,6 +1,7 @@
 use super::dialog::Dialog;
 use crate::{
     look::look,
+    names,
     over::then,
     shell::{At, Shell},
     ui::{self, Weight},
@@ -12,7 +13,7 @@ use meh_client::{
 };
 use meh_link::api::{
     extensions::{
-        CheckExtension, ExtensionFrom,
+        AddFromRepository, CheckExtension, ExtensionFrom,
         shown::{Adds, Another, Button, Does},
     },
     settings::Change,
@@ -107,8 +108,23 @@ impl Shell {
             }
             _ => ui::button_named(key, it.name.clone(), it.label.clone(), weight, cx),
         };
+        let busy = match &it.does {
+            Does::AddsFromRepository(add) => {
+                self.is_doing(|other: &AddFromRepository| other == add, cx)
+            }
+            Does::Adds { .. } => self.fields.extensions.is_going(of, Take::Add),
+            _ => false,
+        };
+        if busy {
+            return Some(
+                ui::button_progress(drawn, weight, cx)
+                    .opacity(0.5)
+                    .children(names::off(true)),
+            );
+        }
         let it = it.clone();
         Some(drawn.on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
             shell.press(it.clone(), window, cx);
         })))
     }

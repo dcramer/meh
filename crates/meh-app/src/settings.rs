@@ -15,6 +15,7 @@ mod page;
 mod profiles;
 
 mod projects;
+mod repository;
 mod search;
 mod shown;
 mod skills;
@@ -256,12 +257,13 @@ impl Shell {
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
+            At::ExtensionRepositories => self.render_repositories(window, cx),
             At::ExtensionSettings(id) => self.render_extension_page(id, window, cx),
             At::FoundConnectors => self.render_found_connectors(window, cx),
             At::AddConnector(project) => self.render_add_connector_for(project, window, cx),
             At::Settings(Page::Skills) => self.render_skills(window, cx),
             At::Skills(mark) => self.render_skills_of(mark, window, cx),
-            At::Settings(Page::Extensions) => self.render_extensions(cx),
+            At::Settings(Page::Extensions) => self.render_extensions(window, cx),
             At::Settings(Page::Advanced) => self.render_advanced(window, cx),
             At::Settings(Page::Devices) => self.render_devices(window, cx),
             At::Device(id) => self.render_device(id, cx),

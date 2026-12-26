@@ -349,7 +349,7 @@ impl Shell {
             cells: iter::once(running.into_any_element())
                 .chain(gauges)
                 .collect(),
-            chevron: line.chevron,
+            chevron: Some(line.chevron),
             is_nested: line.is_nested,
             is_faint: line.is_faint,
         };

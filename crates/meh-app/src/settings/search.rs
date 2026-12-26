@@ -1,4 +1,4 @@
-use crate::{names, shell::Shell, ui};
+use crate::{look::look, names, shell::Shell, ui};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
@@ -53,10 +53,35 @@ impl Shell {
         if !is_many(count) {
             return Search::default();
         }
-        let words = words.into();
+        self.search_field(what, words.into(), false, window, cx)
+    }
+
+    pub(super) fn search_in_heading(
+        &mut self,
+        page: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Search {
+        let words = format!("Search {}", page.name().to_lowercase());
+        self.search_field(page.name(), words.into(), true, window, cx)
+    }
+
+    fn search_field(
+        &mut self,
+        what: &'static str,
+        words: SharedString,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Search {
         let searches = &mut self.fields.searches;
         let field = searches.entry(what).or_insert_with(|| {
-            let field = cx.new(|cx| InputState::new(window, cx).placeholder(words.clone()));
+            let placeholder = if compact {
+                "Search".into()
+            } else {
+                words.clone()
+            };
+            let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             cx.subscribe(&field, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -66,6 +91,11 @@ impl Shell {
             field
         });
         let input = ui::input(field).cleanable().aria_label(words.clone());
+        let input = if compact {
+            input.starts_with(ui::icon("search").size(px(14.)).text_color(look(cx).quiet))
+        } else {
+            input
+        };
         Search {
             typed: field.read(cx).value().trim().to_owned(),
             field: Some(names::field(words, input).into_any_element()),

@@ -97,6 +97,7 @@ mod tests {
         for at in [At::of(sentry.into()), At::ConnectorTools(sentry.into())] {
             assert_eq!(names(at), ["Extensions"]);
         }
+        assert_eq!(names(At::ExtensionRepositories), ["Extensions"]);
         assert_eq!(names(At::FoundConnectors), ["Connectors"]);
         let adding = At::AddConnector(ProjectId::made_at(1));
         assert_eq!(names(adding), ["Projects"]);

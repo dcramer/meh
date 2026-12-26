@@ -6,10 +6,10 @@ use crate::{
     names,
     over::{Line, then},
     rows::{Head, Row, failed, group, needs_you},
-    setup::Setup,
+    setup::RepositoryFor,
     shell::{At, Shell},
     switch_list::SwitchList,
-    ui::{self, Weight, field, sentence},
+    ui::{self, Weight, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -28,7 +28,6 @@ use meh_link::{
     },
     shared::{SkillsFrom, SourceMark, Whose},
 };
-use meh_proto::skills::repository_of;
 use std::{cmp::Reverse, iter};
 
 pub const SEARCH: &str = "skills";
@@ -44,8 +43,10 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let all = skills::sources(&self.hub.read(cx).index);
         let is_empty = all.is_empty();
-        let add = ui::button("add-skills", "Add repository", Weight::Main, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.add_skills(window, cx)));
+        let add =
+            ui::button("add-skills", "Add repository", Weight::Main, cx).on_click(cx.listener(
+                |shell, _, window, cx| shell.add_repository(RepositoryFor::Skills, window, cx),
+            ));
         let mut head = Head::new("Skills");
         if !is_empty {
             head = head.action(self.check_all_button(&all, cx));
@@ -501,50 +502,5 @@ impl Shell {
             })
         };
         self.show_menu(at, vec![open, remove], window, cx);
-    }
-
-    fn add_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let setup = Setup::skills(window, cx);
-        setup.field.update(cx, |field, cx| field.focus(window, cx));
-        (self.setup, self.over) = (Some(setup), None);
-        cx.notify();
-    }
-
-    pub fn render_add_skills(
-        &self,
-        setup: &Setup,
-        cx: &mut Context<Self>,
-    ) -> (String, Vec<AnyElement>) {
-        let is_ready = !setup.field.read(cx).value().trim().is_empty();
-        let mut content = vec![field("Repository on GitHub", &setup.field, cx)];
-        content.extend(self.group_of_new(cx));
-        let add = self.next_button("Add", is_ready, cx);
-        content.push(self.foot(None, vec![add], cx));
-        ("Add skills".into(), content)
-    }
-
-    pub fn skills_next(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.setup else { return };
-        if typed.is_empty() {
-            return;
-        }
-        let Some(repository) = repository_of(typed) else {
-            setup.trouble = Some("That isn't a repository on GitHub.".into());
-            return cx.notify();
-        };
-        let group = setup.group.take();
-        self.close_setup(window, cx);
-        let mark = SkillsFrom::Repository(repository.clone()).as_mark();
-        if !self
-            .hub
-            .read(cx)
-            .index
-            .state
-            .skills
-            .contains_key(&repository)
-        {
-            self.change(vec![Change::AddSkills { repository, group }], cx);
-        }
-        self.go(At::Skills(mark), window, cx);
     }
 }

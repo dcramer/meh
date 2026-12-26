@@ -794,6 +794,11 @@ impl Field {
         Self { input, ..self }
     }
 
+    pub fn starts_with(self, its: impl IntoElement) -> Self {
+        let input = self.input.prefix(its);
+        Self { input, ..self }
+    }
+
     pub fn ends_with(self, its: impl IntoElement) -> Self {
         let input = self.input.suffix(its);
         Self { input, ..self }
@@ -885,6 +890,20 @@ pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
     };
     let ring = icon("loader-circle").size(px(13.));
     is.then(|| turning(ring, colour))
+}
+
+pub fn button_progress(button: Stateful<Div>, weight: Weight, cx: &App) -> Stateful<Div> {
+    let progress = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .children(working(true, weight, cx));
+    button
+        .relative()
+        .text_color(transparent_black())
+        .child(progress)
 }
 
 pub fn busy(words: impl Into<SharedString>, cx: &App) -> AnyElement {
