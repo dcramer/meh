@@ -9,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -88,7 +87,7 @@ fun CodeLine(
             .background(ground)
             .drawBehind {
                 if (accent != null) {
-                    drawRect(color = accent, size = Size(3.dp.toPx(), size.height))
+                    drawRect(color = accent, size = size.copy(width = 3.dp.toPx()))
                 }
             }
             .padding(start = if (sign != null) 3.dp else 0.dp, end = 10.dp)
