@@ -261,7 +261,7 @@ const KEYS = {
 
 async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: isOnGitHub, connectors: hasConnectors, browser: hasNpm }) {
   const its = hasConnectors || isOnGitHub ? await connectors.serve(base, hasConnectors) : undefined;
-  const itsGitHub = isOnGitHub ? await github.serve() : nowhere;
+  const itsGitHub = isOnGitHub ? await github.serve(join(base, 'skills-git')) : nowhere;
   const [width, height] = size;
   const log = (name) => fs.openSync(join(base, `${name}.log`), 'a');
   const neverTheRealScreen = `:${100 + (process.pid % 50_000)}`;

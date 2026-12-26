@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { hosts } from './connectors.mjs';
+import * as github from './github.mjs';
 import { sites } from './icons.mjs';
 import { carrying, furtherOn, pick, removeAll } from './look.mjs';
+import * as skills from './skills.mjs';
+
+const run = promisify(execFile);
 
 test('stopping one copy finds only what that copy started', { skip: process.platform !== 'linux' }, async () => {
   const marks = ['one', 'one-more'].map((name) => `MEH_LOOK=/nowhere/${process.pid}/${name}`);
@@ -60,4 +65,42 @@ test('a tab of the side panel tells two of the same name apart', () => {
   assert.deepEqual(pick(all, 'Copy#1'), [inThread]);
   const below = { ...inPanel, beyond: [] };
   assert.equal(furtherOn([inThread, below], 'Copy in plan.png'), below);
+});
+
+test('the pretend GitHub serves skill repositories as partial git clones', async () => {
+  const server = await github.open();
+  const clone = fs.mkdtempSync(join(tmpdir(), 'meh-look-clone-'));
+  try {
+    const meta = await fetch(`${server.url}/repos/acme/skills`).then((r) => r.json());
+    assert.equal(meta.full_name, 'acme/skills');
+    assert.equal(meta.default_branch, 'main');
+    const v1 = await fetch(`${server.url}/repos/acme/skills/commits/main`).then((r) => r.text());
+    const v2 = await skills.answer('/repos/acme/skills/commits/main', true);
+    assert.match(v1, /^[0-9a-f]{40}$/);
+    assert.match(v2, /^[0-9a-f]{40}$/);
+    assert.notEqual(v1, v2);
+    const git = async (args) => (await run('git', ['-C', clone, ...args], { encoding: 'utf8' })).stdout;
+    await git(['init', '-q', '--bare']);
+    await git(['config', 'remote.origin.url', `${server.url}/acme/skills.git`]);
+    await git(['config', 'remote.origin.promisor', 'true']);
+    await git(['config', 'remote.origin.partialclonefilter', 'blob:none']);
+    await git(['fetch', '--depth=1', '--filter=blob:none', '--no-tags', '--quiet', 'origin', `+${v1}:refs/meh/newest`]);
+    const tree = await git(['ls-tree', '-r', '--full-tree', v1]);
+    assert.match(tree, /skills\/ship-it\/SKILL\.md/);
+    const blob = tree.split('\n').find((line) => line.endsWith('\tskills/ship-it/SKILL.md')).split(/\s+/)[2];
+    await git(['-c', 'fetch.negotiationAlgorithm=noop', 'fetch', '--filter=blob:none', '--no-tags', '--quiet', 'origin', blob]);
+    assert.match(await git(['cat-file', '-p', blob]), /Version 1\./);
+    await git(['fetch', '--depth=1', '--filter=blob:none', '--no-tags', '--quiet', 'origin', `+${v2}:refs/meh/newest`]);
+    const v2Tree = await git(['ls-tree', '-r', '--full-tree', v2]);
+    const v2Blob = v2Tree.split('\n').find((line) => line.endsWith('\tskills/ship-it/SKILL.md')).split(/\s+/)[2];
+    await git(['-c', 'fetch.negotiationAlgorithm=noop', 'fetch', '--filter=blob:none', '--no-tags', '--quiet', 'origin', v2Blob]);
+    assert.match(await git(['cat-file', '-p', v2Blob]), /Version 2\./);
+    const dotfiles = await fetch(`${server.url}/repos/dana/dotfiles/commits/main`).then((r) => r.text());
+    assert.match(dotfiles, /^[0-9a-f]{40}$/);
+    const big = await fetch(`${server.url}/repos/acme/monorepo/commits/main`).then((r) => r.text());
+    assert.match(big, /^[0-9a-f]{40}$/);
+  } finally {
+    await server.close();
+    fs.rmSync(clone, { recursive: true, force: true });
+  }
 });

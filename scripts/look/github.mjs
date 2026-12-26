@@ -101,7 +101,8 @@ const SAID = [
 
 const MORE = ['Round what add gives', 'Test numbers below zero', 'Say in the docs what add takes, and what it gives back when one of them is missing', 'Drop the old parser', 'Speed up the tests'];
 
-export async function serve() {
+export async function open(folder) {
+  skills.setRoot(folder);
   const prs = new Map();
 
   const seconds = (pr) => (Date.now() - pr.opened) / 1000;
@@ -185,12 +186,14 @@ export async function serve() {
   }
 
   const server = createServer(async (request, response) => {
-    const { pathname } = new URL(request.url, 'http://github');
+    const url = new URL(request.url, 'http://github');
+    const { pathname } = url;
     if (pathname === '/graphql' && process.env.LOOK_GITHUB === 'down') return response.writeHead(502).end();
     if (pathname.startsWith('/repos/') && !pathname.startsWith(`/repos/${repository}/`)) {
       const said = await skills.answer(pathname, isLive(request.headers.authorization));
       return response.writeHead(said === undefined ? 404 : 200).end(said);
     }
+    if (skills.isGit(pathname)) return skills.serveGit(request, response, url);
     if (pathname !== '/graphql') return response.writeHead(404).end();
     let body = '';
     for await (const part of request.setEncoding('utf8')) body += part;
@@ -199,5 +202,12 @@ export async function serve() {
     response.end(JSON.stringify(graphql(JSON.parse(body))));
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  return `http://127.0.0.1:${server.address().port}`;
+  const close = () => {
+    server.closeAllConnections();
+    skills.clean();
+    return new Promise((done) => server.close(done));
+  };
+  return { url: `http://127.0.0.1:${server.address().port}`, close };
 }
+
+export const serve = async (folder) => (await open(folder)).url;

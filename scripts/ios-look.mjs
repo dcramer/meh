@@ -112,7 +112,7 @@ async function startGitHub() {
 }
 
 async function serveGitHub() {
-  put(`${itsGitHub}.part`, await github.serve());
+  put(`${itsGitHub}.part`, await github.serve(join(base, 'skills-git')));
   fs.renameSync(`${itsGitHub}.part`, itsGitHub);
 }
 
