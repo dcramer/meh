@@ -1,35 +1,56 @@
 ---
 title: Principles and trade-offs
-description: What meh is for, and the architectural choices and trade-offs that follow from it.
+description: What we want meh to be, and what those choices cost you.
 plate: scales
 ---
 
-meh exists so you can stop babysitting agents. Hand them work, go do something else, and hear from them only when a task finishes
-or when only you can decide.
+meh exists so you can stop babysitting agents. Give them work and go do something else. You hear back when a task finishes or
+needs you.
 
 ## Principles
 
-1. **Few ideas.** You think in projects, threads, and profiles. Worktrees and syncing look after themselves.
-2. **The conversation comes first.** Everything else stays beside it.
-3. **Interrupt rarely.** A question or failure rings once, on the device you're using.
-4. **Private by default.** No meh account is required, and your code and conversations stay on your own devices. meh contacts
-   `meh.tools` only to check for [updates](/docs/updates/) (which you can point at your own mirror) and relay encrypted phone push
-   alerts (which you can turn off), and sends minimal version-rollout telemetry to Sentry (which you can turn off under
-   [Share with the meh team](/docs/security/#telemetry), alongside opt-in diagnostics).
-5. **Light.** The agents are heavy enough on their own.
-6. **Good on unreliable internet.** What you've seen stays cached locally, and replies you queue deliver when you reconnect.
-7. **Simple beats complete.** Every feature and setting has to earn its place.
+**Minimal on purpose.** You deal with projects and threads; meh handles branches and keeps your apps in sync. We leave out
+features and settings unless we're sure they belong.
+
+**The conversation comes first.** Changed files and terminals stay beside it until you open them.
+
+**Interrupt rarely.** Only one device rings when something needs you: the app you used last, or a reachable phone if you step
+away.
+
+**Private by default.** There's no meh account, and none of your code or conversations go to our servers.
+[What goes online](/docs/security/#what-goes-online) lists what leaves your devices.
+
+**Good on unreliable internet.** What you've already opened stays readable offline, and what you write is sent once you reconnect.
 
 ## Trade-offs
 
-| We chose | Because | The trade-off |
-| --- | --- | --- |
-| **Agents never ask for permission** | Approving every step puts you back to babysitting | Outside a [sandbox](/docs/sandbox/), nothing holds a tricked agent back |
-| **Real, unmodified agents** | Your subscriptions, prompt caches, and repo instructions keep working as makers improve them | We track changes across four agents (Claude Code, Codex, Antigravity, Pi) and [turn off a few local features](/docs/agents/#what-meh-changes) |
-| **[Only the gateway listens](/docs/gateway/)** | One door to guard, and workers connect out from behind any router | When the gateway is offline, you see only cached copies; whoever controls the gateway controls every worker |
-| **[A thread stays where it started](/docs/worker/)** | Its files stay local with no conflicting copies to merge | When that worker is offline, its threads pause |
-| **[An append-only thread log](/docs/threads/)** | Every client renders the exact same state from one log | Messages stay until you delete the thread (command output and attachments go when a thread [expires](/docs/janitor/#when-a-thread-expires)), secrets included |
-| **[A worktree or sandbox per thread](/docs/worktrees/)** | Ten threads never collide with each other or your own checkout | Extra disk space, plus a setup script if your repo needs build prep |
-| **[Agents wait instead of polling](/docs/agent-tools/#waiting)** | Every poll forces an agent to re-read its entire conversation | `mehd` has to track watches and wake threads itself |
-| **[Groups](/docs/profiles/#keeping-work-and-personal-apart) instead of ACLs** | One word on a profile, device, project, connector, or skill keeps work separate from personal | Prevents mix-ups, not compromised devices |
-| **[A web view for conversations](/docs/conversation/#none-of-it-is-trusted)** | Agents produce interactive HTML and diagrams that need a real browser engine | Extra care to keep it looking and feeling native |
+[Where meh fits](/docs/compare/#what-the-hub-costs-you) covers the single gateway. Here are the other choices you'll feel.
+
+### Agents never ask for permission
+
+Approving every step puts you back to babysitting, so agents in meh never ask. Outside the experimental
+[sandbox](/docs/sandbox/), a tricked agent can do anything your user can. Even inside one, it can still upload files it can
+read.
+
+### Agents run unmodified
+
+meh runs Claude Code, Codex, Antigravity, and Pi as published, so your accounts and repository instructions keep working. In
+return, you give up personal settings such as local hooks, and [a few built-in features](/docs/agents/#what-meh-changes) like
+Claude Code's plan mode.
+
+### A thread stays on its computer
+
+A thread's files and history stay on the [worker](/docs/worker/) where it started, so there are never two copies to merge. You
+can't move it to another machine yet, and it pauses whenever that computer sleeps or goes offline.
+
+### Every thread gets its own copy of the code
+
+In a Git project, ten agents can work at once without touching each other's files or yours. You pay in disk space until meh's
+[janitor](/docs/janitor/) removes idle copies, and a project that needs build prep or ignored files like `.env` takes a setup
+script or an include list. See [Worktrees](/docs/worktrees/).
+
+### Conversations are kept
+
+By default, a thread's messages stay until you delete the thread, so you can always see what happened. Messages can't be edited
+out, so any secret that ends up in one stays on disk until then. Command output and most attachments are cleared sooner, once
+an archived thread [expires](/docs/janitor/#when-a-thread-expires).
