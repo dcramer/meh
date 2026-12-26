@@ -11,7 +11,7 @@ mod who;
 
 use super::{LiveEnv, LiveStart};
 use crate::{
-    habitat::sandbox::away_from_the_keychain,
+    habitat::sandbox::wrap_without_keychain,
     internet::Internet,
     ports::Block,
     process::{Process, pipes},
@@ -233,7 +233,7 @@ pub async fn speaks(
 fn away(adapter: &AdapterSpec) -> Result<AdapterSpec, String> {
     let command = adapter.command.display().to_string();
     let all = [command].into_iter().chain(adapter.args.iter().cloned());
-    let mut all = away_from_the_keychain(all.collect()).into_iter();
+    let mut all = wrap_without_keychain(all.collect()).into_iter();
     let command = all.next().ok_or("its adapter has no command")?;
     Ok(AdapterSpec {
         command: command.into(),

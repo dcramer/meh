@@ -1,0 +1,101 @@
+use super::{port_block, processes};
+use crate::{habitat::sandbox::layout::SandboxLayout, ports};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs, io,
+    net::{Ipv4Addr, TcpListener},
+    ops::Range,
+    path::PathBuf,
+};
+
+const PROXY_PORT_RANGE: Range<u16> = 10_000..20_000;
+const MAX_BIND_ATTEMPTS: usize = 1000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatbeltState {
+    pub name: String,
+    pub door: u16,
+}
+
+fn state_file(layout: &SandboxLayout) -> PathBuf {
+    layout.isolation_dir().join("kept.json")
+}
+
+fn bind_loopback_port(port: u16) -> io::Result<TcpListener> {
+    ports::kept_to_itself(TcpListener::bind((Ipv4Addr::LOCALHOST, port))?)
+}
+
+fn bind_random_proxy_port() -> io::Result<(u16, TcpListener)> {
+    let candidates =
+        std::iter::repeat_with(|| rand::random_range(PROXY_PORT_RANGE)).take(MAX_BIND_ATTEMPTS);
+    candidates
+        .filter(|port| port_block::is_port_free(*port))
+        .find_map(|port| Some((port, bind_loopback_port(port).ok()?)))
+        .ok_or_else(|| io::ErrorKind::AddrInUse.into())
+}
+
+impl SeatbeltState {
+    pub fn load(layout: &SandboxLayout) -> io::Result<Option<Self>> {
+        match fs::read(state_file(layout)) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn save(self, layout: &SandboxLayout) -> io::Result<Self> {
+        let (path, tmp) = (state_file(layout), state_file(layout).with_extension("new"));
+        fs::create_dir_all(layout.isolation_dir())?;
+        fs::write(&tmp, serde_json::to_vec(&self)?)?;
+        fs::rename(tmp, path)?;
+        Ok(self)
+    }
+
+    pub fn open_or_create(layout: &SandboxLayout) -> io::Result<(Self, TcpListener)> {
+        let existing = Self::load(layout)?;
+        if let Some(existing) = &existing {
+            match bind_loopback_port(existing.door) {
+                Ok(listener) => return Ok((existing.clone(), listener)),
+                Err(error) if error.kind() != io::ErrorKind::AddrInUse => return Err(error),
+                Err(error) => {
+                    let running =
+                        processes::pids_with_tag(&existing.name).map_err(io::Error::other)?;
+                    if !running.is_empty() {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        let new_tag = || {
+            format!(
+                "{}.{:032x}",
+                processes::SANDBOX_TAG_PREFIX,
+                rand::random::<u128>()
+            )
+        };
+        let name = existing.map_or_else(new_tag, |existing| existing.name);
+        let (door, listener) = bind_random_proxy_port()?;
+        Ok((Self { name, door }.save(layout)?, listener))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::id::ThreadId;
+
+    #[test]
+    fn a_room_keeps_its_name_and_its_port_unless_nothing_runs_and_the_port_is_taken() {
+        let folder = meh_testing::Folder::new();
+        let layout = SandboxLayout::for_thread(&folder, ThreadId::made_at(1));
+        let (state, listener) = SeatbeltState::open_or_create(&layout).unwrap();
+        drop(listener);
+        let (reopened, listener) = SeatbeltState::open_or_create(&layout).unwrap();
+        assert_eq!(reopened, state);
+        let (moved, _new) = SeatbeltState::open_or_create(&layout).unwrap();
+        assert_eq!(moved.name, state.name);
+        assert_ne!(moved.door, state.door);
+        drop(listener);
+        assert_eq!(SeatbeltState::load(&layout).unwrap(), Some(moved));
+    }
+}

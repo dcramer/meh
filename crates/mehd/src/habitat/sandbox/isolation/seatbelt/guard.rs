@@ -1,0 +1,140 @@
+use super::{macos_paths::UserFolders, port_block, processes, state::SeatbeltState};
+use crate::habitat::{sandbox::layout::SandboxLayout, worktree::delete};
+use rustix::{
+    process::{Pid, Signal, kill_process},
+    stdio::dup2_stdin,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    fs, io,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    process::{Child, Command},
+    signal::unix::{SignalKind, signal},
+    time::{sleep, timeout},
+};
+
+pub const SANDBOX_EXEC_BIN: &str = "/usr/bin/sandbox-exec";
+const TERM_GRACE_PERIOD: Duration = Duration::from_millis(1500);
+const PORT_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+const PORT_RECHECK_DELAY: Duration = Duration::from_secs(1);
+
+#[derive(Serialize, Deserialize)]
+pub struct GuardState {
+    pub name: String,
+    pub room: String,
+    folder: PathBuf,
+    leads_in_from: Option<UserFolders>,
+    pub block: u16,
+}
+
+pub fn run_guard(file: &Path, command: &[OsString]) -> io::Result<()> {
+    let guard: GuardState = serde_json::from_slice(&fs::read(file)?)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let result = runtime.block_on(guard.supervise(command));
+    let cleaned = guard.cleanup().map_err(io::Error::other);
+    result.and(cleaned)
+}
+
+async fn terminate_child(child: &mut Child) {
+    let pid = child.id().map(u32::cast_signed).and_then(Pid::from_raw);
+    if let Some(pid) = pid {
+        let _ = kill_process(pid, Signal::TERM);
+    }
+    let _ = timeout(TERM_GRACE_PERIOD, child.wait()).await;
+}
+
+impl GuardState {
+    pub fn new(
+        name: String,
+        state: &SeatbeltState,
+        layout: &SandboxLayout,
+        leads_in_from: Option<UserFolders>,
+        block: u16,
+    ) -> Self {
+        Self {
+            leads_in_from,
+            folder: layout.isolation_dir().join(&name),
+            name,
+            room: state.name.clone(),
+            block,
+        }
+    }
+
+    pub fn profile_path(&self) -> PathBuf {
+        self.folder.join("profile.sb")
+    }
+
+    pub fn write_files(&self, profile: &str) -> io::Result<PathBuf> {
+        fs::create_dir_all(&self.folder)?;
+        fs::write(self.profile_path(), profile)?;
+        let file = self.folder.join("guarded.json");
+        fs::write(&file, serde_json::to_vec(self)?)?;
+        Ok(file)
+    }
+
+    pub fn cleanup(&self) -> Result<(), String> {
+        processes::kill_all_with_tag(&self.name)?;
+        if let Some(folders) = &self.leads_in_from {
+            folders.remove_symlinks(&self.name);
+        }
+        delete(&self.folder).map_err(|error| error.to_string())
+    }
+
+    pub fn load_existing(layout: &SandboxLayout) -> Vec<Self> {
+        let entries = fs::read_dir(layout.isolation_dir())
+            .into_iter()
+            .flatten()
+            .flatten();
+        let files = entries.filter_map(|entry| fs::read(entry.path().join("guarded.json")).ok());
+        files
+            .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+            .collect()
+    }
+
+    async fn check_external_listeners(&self) -> io::Result<BTreeSet<u32>> {
+        let (start_port, sandbox_tag) = (self.block, self.room.clone());
+        let scan = move || port_block::external_listeners_in_block(start_port, &sandbox_tag);
+        Ok(meh_telemetry::blocking(scan).await?)
+    }
+
+    async fn supervise(&self, command: &[OsString]) -> io::Result<()> {
+        let mut sigterm = signal(SignalKind::terminate())?;
+        let mut sigint = signal(SignalKind::interrupt())?;
+        let mut runner = Command::new(SANDBOX_EXEC_BIN)
+            .arg("-f")
+            .arg(self.profile_path())
+            .args(command)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        dup2_stdin(fs::File::open("/dev/null")?)?;
+        loop {
+            tokio::select! {
+                _ = runner.wait() => return Ok(()),
+                _ = sigterm.recv() => break,
+                _ = sigint.recv() => break,
+                () = sleep(PORT_CHECK_INTERVAL) => {
+                    let others = self.check_external_listeners().await?;
+                    if !others.is_empty() {
+                        sleep(PORT_RECHECK_DELAY).await;
+                        if !self.check_external_listeners().await?.is_disjoint(&others) {
+                            eprintln!("a program outside listens on a port of this sandbox");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        terminate_child(&mut runner).await;
+        Ok(())
+    }
+}

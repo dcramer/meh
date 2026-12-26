@@ -8,7 +8,7 @@ use crate::{
     gateway::{Elsewhere, Gateway, programs, updates},
     gateway_server,
     gateway_transfer::{self, join, move_out},
-    habitat::sandbox::{Grounds, OnDevice, wall},
+    habitat::sandbox::{Grounds, OnDevice, isolation},
     harness::on_device,
     home::{Home, home_folder},
     host_environment,
@@ -95,7 +95,7 @@ impl Daemon {
             person: home_folder(),
             program,
             agents: installer.where_they_are(),
-            wall: wall::of_this_system(home_folder()),
+            isolation: isolation::platform_backend(home_folder()),
             landlord: landlord.clone(),
             internet: switches,
         };

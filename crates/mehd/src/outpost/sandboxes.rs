@@ -2,7 +2,7 @@ use super::{Held, Outpost};
 use crate::{
     files::ONLY_YOU,
     formatting::error_string,
-    habitat::{delete, sandbox::away_from_the_keychain},
+    habitat::{delete, sandbox::wrap_without_keychain},
     harness::{Described, model_service::GetsToItsModels},
     log_error,
     native_agents::uses_adapter,
@@ -168,7 +168,7 @@ impl Outpost {
         let mut makes = DirBuilder::new();
         makes.mode(ONLY_YOU).create(folder).map_err(error_string)?;
         let (command, environment) = self.0.catalog.sign_in(harness, Some(folder))?;
-        Ok((away_from_the_keychain(command), environment))
+        Ok((wrap_without_keychain(command), environment))
     }
 
     pub(super) fn habitats(&self, held: &Held) -> HabitatsThere {

@@ -24,8 +24,8 @@ use mehd::{
         sandbox::{
             Grounds, Landlord, Lodgers, OnDevice,
             egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
+            isolation::platform_backend,
             layout::SandboxLayout,
-            wall::of_this_system,
         },
     },
     harness::Described,
@@ -208,7 +208,7 @@ impl Sandboxed {
             home: self.home.clone(),
             program: program.clone(),
             agents: vec![agents, packages, bench.node.parent().unwrap().to_owned()],
-            wall: of_this_system(person.clone()),
+            isolation: platform_backend(person.clone()),
             person,
             landlord: Arc::new(Owner {
                 harness: bench.harness,

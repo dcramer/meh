@@ -34,8 +34,8 @@ use mehd::{
         sandbox::{
             Grounds, InRoom, Landlord,
             egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
+            isolation::platform_backend,
             layout::SandboxLayout,
-            wall::of_this_system,
         },
     },
     harness::{
@@ -361,7 +361,7 @@ fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<InRoo
         agents: [&agent.adapter, &agent.program, &node]
             .map(|file| file.canonicalize().unwrap().parent().unwrap().to_owned())
             .into(),
-        wall: of_this_system(person.clone()),
+        isolation: platform_backend(person.clone()),
         person,
         landlord: Arc::new(Owner { api: agent.api }),
         internet: leads_to(internet),

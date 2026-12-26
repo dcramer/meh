@@ -22,8 +22,8 @@ use mehd::{
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
         egress_proxy::{BlockedRequest, ProxyConfig, ProxyHost},
+        isolation::platform_backend,
         layout::SandboxLayout,
-        wall::of_this_system,
     },
     harness::{model_service::GetsToItsModels, on_device},
     home::Home,
@@ -171,7 +171,7 @@ pub fn grounds(home: Home, internet: Internet) -> Grounds {
         home,
         program: PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
         agents: vec![],
-        wall: of_this_system(person.clone()),
+        isolation: platform_backend(person.clone()),
         person,
         landlord: Arc::new(Owner),
         internet,
@@ -343,7 +343,7 @@ async fn all_end(pids: &[u32]) {
 pub async fn needs_a_sandbox() {
     needs(Need::Sandboxes);
     let person = PathBuf::from(std::env::var("HOME").unwrap());
-    of_this_system(person).check().await.unwrap();
+    platform_backend(person).check_available().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

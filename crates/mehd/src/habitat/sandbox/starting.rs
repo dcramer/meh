@@ -1,10 +1,12 @@
 use super::{
     SandboxInstance,
     egress_proxy::{EgressProxy, ProxyKeys},
+    isolation::{
+        IsolationBackend, LaunchCommand, SandboxSpec, host_toolchain_dirs, rustup_home_env,
+    },
     layout::SandboxLayout,
     on_device::Landlord,
     port_forward::PortForwarder,
-    wall::{Behind, Runs, Wall, rusts_own, toolchains},
 };
 use crate::{
     adapter::{Reply, sessions::copy_all},
@@ -40,7 +42,7 @@ pub struct Grounds {
     pub person: PathBuf,
     pub program: PathBuf,
     pub agents: Vec<PathBuf>,
-    pub wall: Arc<dyn Wall>,
+    pub isolation: Arc<dyn IsolationBackend>,
     pub landlord: Arc<dyn Landlord>,
     pub internet: Internet,
 }
@@ -98,18 +100,25 @@ impl InRoom {
         let config = landlord.proxy_config(self.thread)?;
         self.layout.create_dirs().map_err(said)?;
         let keys = ProxyKeys::load_or_create(&self.layout.keys_file()).map_err(said)?;
-        let way = self.grounds.wall.opens(&self.layout).map_err(said)?;
-        let binds_it_itself = way.dialled_at.is_none();
-        let forwarder = way.dialled_at.zip(config.port).and_then(|(at, port)| {
-            let opened = PortForwarder::bind(port, &at);
-            log_error("couldn't lead to what a sandbox serves", opened)
-        });
+        let binding = self
+            .grounds
+            .isolation
+            .bind_proxy(&self.layout)
+            .map_err(said)?;
+        let binds_it_itself = binding.forward_socket.is_none();
+        let forwarder = binding
+            .forward_socket
+            .zip(config.port)
+            .and_then(|(at, port)| {
+                let opened = PortForwarder::bind(port, &at);
+                log_error("couldn't lead to what a sandbox serves", opened)
+            });
         let internet = self.grounds.internet.clone();
-        let proxy = EgressProxy::start(way.listens, config, keys, landlord.clone(), internet);
+        let proxy = EgressProxy::start(binding.listener, config, keys, landlord.clone(), internet);
         let its = Arc::new(Opened {
             proxy,
-            port: way.port,
-            relays_to: way.relays_to,
+            port: binding.port,
+            relays_to: binding.relay_socket,
             leads_in: match &forwarder {
                 Some(_) => Some(ONLY_THIS_ONE),
                 None => binds_it_itself.then_some(LOCALHOST),
@@ -149,19 +158,22 @@ impl InRoom {
         let its = [
             ("PATH", path),
             ("HOME", own(&self.layout.home_dir())),
-            ("TMPDIR", own(&self.grounds.wall.temporary(&self.layout))),
+            (
+                "TMPDIR",
+                own(&self.grounds.isolation.temp_dir(&self.layout)),
+            ),
             ("XDG_CACHE_HOME", own(&self.layout.cache_dir())),
             ("LANG", LANGUAGE.to_owned()),
         ];
         all.extend(its.map(|(name, value)| (name.to_owned(), value)));
-        all.extend(rusts_own(&self.grounds.person));
+        all.extend(rustup_home_env(&self.grounds.person));
         all
     }
 
     fn reads(&self) -> Vec<PathBuf> {
         let grounds = &self.grounds;
         let files = grounds.home.files().of(self.thread);
-        let mut reads = toolchains(&grounds.person);
+        let mut reads = host_toolchain_dirs(&grounds.person);
         reads.extend([grounds.program.clone(), self.store.clone(), files]);
         reads.push(grounds.home.code_of_extensions());
         reads.extend(grounds.agents.iter().cloned());
@@ -177,20 +189,20 @@ impl InRoom {
         reads
     }
 
-    fn behind(&self, opened: &Opened) -> io::Result<Behind> {
+    fn sandbox_spec(&self, opened: &Opened) -> io::Result<SandboxSpec> {
         fs::create_dir_all(self.grounds.home.files().of(self.thread))?;
-        let mut writes = vec![];
+        let mut write_paths = vec![];
         if let Ok(Some(OwnSignIn { folder, .. })) = self.own_sign_in(opened) {
             fs::create_dir_all(&folder)?;
             fs::set_permissions(&folder, fs::Permissions::from_mode(ONLY_YOU))?;
-            writes.push(folder);
+            write_paths.push(folder);
         }
-        Ok(Behind {
-            room: self.layout.clone(),
-            work: self.work.clone(),
-            reads: self.reads(),
-            writes,
-            port: opened.proxy.config().port,
+        Ok(SandboxSpec {
+            layout: self.layout.clone(),
+            work_dir: self.work.clone(),
+            read_paths: self.reads(),
+            write_paths,
+            dev_port: opened.proxy.config().port,
             environment: self.environment(opened),
         })
     }
@@ -200,9 +212,9 @@ impl InRoom {
         self.layout.create_dirs().map_err(said)?;
         self.layout.clear_cached_status().map_err(said)?;
         fs::create_dir_all(&self.work).map_err(said)?;
-        let behind = self.behind(&opened).map_err(said)?;
+        let spec = self.sandbox_spec(&opened).map_err(said)?;
         let listener = UnixListener::bind(&new.socket).map_err(said)?;
-        let (wall, program) = (&self.grounds.wall, &self.grounds.program);
+        let (isolation, program) = (&self.grounds.isolation, &self.grounds.program);
         let mut command = vec![
             program.clone().into(),
             "runner".into(),
@@ -212,19 +224,19 @@ impl InRoom {
             new.id.into(),
             "--program".into(),
             program.clone().into(),
-            wall.first_part().into(),
+            isolation.runner_mode_flag().into(),
         ];
         if let Some(door) = &opened.relays_to {
             command.extend(["--door".into(), door.into()]);
         }
-        let runs = Runs {
+        let launch = LaunchCommand {
             command,
-            listens_on: listener.into(),
+            listener_fd: listener.into(),
         };
-        let raised = wall.raise(&behind, runs).await?;
+        let spawned = isolation.spawn(&spec, launch).await?;
         let file = runner_pid_file(&self.layout.sockets_dir(), new.id);
-        fs::write(file, raised.first.to_string()).map_err(said)?;
-        Ok(raised.first)
+        fs::write(file, spawned.init_pid.to_string()).map_err(said)?;
+        Ok(spawned.init_pid)
     }
 
     fn gives_skills(&self, packs: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
@@ -270,7 +282,7 @@ impl InRoom {
         }
         let kept_in = own.and_then(|own| own.told_in.is_none().then_some(own.folder));
         if let Some(name) = on_device(spec.harness).temporary_variable() {
-            let folder = self.grounds.wall.temporary(&self.layout);
+            let folder = self.grounds.isolation.temp_dir(&self.layout);
             let folder = folder.display().to_string();
             spec.told.environment.insert(name.to_owned(), folder);
         }
@@ -312,7 +324,7 @@ impl Starts for InRoom {
     }
 
     fn runner_behind(&self, first: u32) -> u32 {
-        self.grounds.wall.runner_behind(first)
+        self.grounds.isolation.runner_pid(first)
     }
 
     fn is_for_one(&self) -> bool {
@@ -321,7 +333,7 @@ impl Starts for InRoom {
 
     fn clears(&self) -> Reply<'_, ()> {
         Box::pin(async {
-            self.grounds.wall.ends(&self.layout).await?;
+            self.grounds.isolation.terminate(&self.layout).await?;
             self.closes();
             delete(&self.layout.sockets_dir()).map_err(said)
         })
@@ -342,11 +354,16 @@ impl SandboxHandle for InRoom {
     }
 
     fn is_port_listening(&self, port: u16) -> Result<bool, String> {
-        self.grounds.wall.serves(&self.layout, port).map_err(said)
+        self.grounds
+            .isolation
+            .is_port_listening(&self.layout, port)
+            .map_err(said)
     }
 
     fn rewrite_path(&self, given: String) -> String {
-        self.grounds.wall.path(&self.layout, &self.reads(), given)
+        self.grounds
+            .isolation
+            .rewrite_path(&self.layout, &self.reads(), given)
     }
 
     fn is_signed_in(&self) -> bool {

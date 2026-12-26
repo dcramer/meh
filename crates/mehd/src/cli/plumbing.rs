@@ -1,6 +1,6 @@
 use super::{commanded, reach, runtime};
 #[cfg(target_os = "macos")]
-use crate::habitat::sandbox::wall::seatbelt;
+use crate::habitat::sandbox::isolation::seatbelt;
 use crate::{
     agent_socket,
     problem::{Problem, Result},
@@ -76,7 +76,7 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
             name: text(3)?,
         },
         #[cfg(target_os = "macos")]
-        (seatbelt::GUARDS, 4..) => Plumbing::Guard {
+        (seatbelt::GUARD_SUBCOMMAND, 4..) => Plumbing::Guard {
             file: args[2].clone().into(),
             command: args[3..].to_vec(),
         },
@@ -95,7 +95,7 @@ pub fn run(command: Plumbing) -> Result<()> {
         Plumbing::Command { name, args } => commanded::run(name, args),
         Plumbing::Token { socket, name } => token(&socket, &name),
         #[cfg(target_os = "macos")]
-        Plumbing::Guard { file, command } => Ok(seatbelt::guard::holds(&file, &command)?),
+        Plumbing::Guard { file, command } => Ok(seatbelt::guard::run_guard(&file, &command)?),
         Plumbing::AskForPath => Ok(shell::answer()?),
         Plumbing::SayPath { word } => Ok(shell::say(&word)?),
         Plumbing::Steps => {

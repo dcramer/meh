@@ -67,7 +67,7 @@ impl OnDevice {
 
 impl SandboxProvider for OnDevice {
     fn check_available(&self) -> Reply<'_, (), WhyNot> {
-        self.grounds.wall.check()
+        self.grounds.isolation.check_available()
     }
 
     fn existing_threads(&self) -> BTreeSet<ThreadId> {
