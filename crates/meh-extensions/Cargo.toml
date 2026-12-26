@@ -26,6 +26,7 @@ wasmtime = { version = "51", default-features = false, features = ["runtime", "s
 wasmtime = { version = "51", default-features = false, features = ["all-arch", "cranelift", "parallel-compilation", "runtime", "std", "pulley"] }
 
 [dev-dependencies]
+serde_json = { workspace = true, features = ["preserve_order"] }
 wasmtime = { version = "51", default-features = false, features = ["runtime", "std", "pulley"] }
 jsonschema = { version = "0.67", default-features = false }
 meh-bundle.workspace = true

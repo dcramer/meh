@@ -32,6 +32,7 @@ tokio.workspace = true
 flate2.workspace = true
 
 [dev-dependencies]
+serde_json = { workspace = true, features = ["preserve_order"] }
 meh-bundle.workspace = true
 meh-testing.workspace = true
 proptest.workspace = true
