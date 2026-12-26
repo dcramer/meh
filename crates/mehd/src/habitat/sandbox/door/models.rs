@@ -2,8 +2,8 @@ use super::{After, Inside, Next, QUIET_FOR, Why};
 use crate::{
     harness::model_service::ModelService,
     http_response::text_response,
+    http_stream::ActivityTracker,
     proxied::{ENCRYPTED, is_key},
-    streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
 };
 use axum::{
@@ -66,7 +66,7 @@ impl Inside {
             wants_a_websocket(request.headers()).then(|| hyper::upgrade::on(&mut request));
         let (mut parts, body) = request.into_parts();
         parts.headers.remove(service.shown_in.header());
-        let moved = Moved::now();
+        let moved = ActivityTracker::new();
         let asks = Asks {
             method: parts.method,
             headers: &parts.headers,
@@ -75,7 +75,7 @@ impl Inside {
         };
         let answer = tokio::select! {
             answer = real.sends(asks) => answer,
-            () = moved.stops_for(QUIET_FOR) => return failed(TOO_QUIET),
+            () = moved.wait_idle(QUIET_FOR) => return failed(TOO_QUIET),
         };
         let answer = match answer {
             Ok(answer) => answer,
@@ -100,7 +100,7 @@ impl Inside {
         }
         let goes_quiet = moved.clone();
         let ends = async move {
-            goes_quiet.stops_for(QUIET_FOR).await;
+            goes_quiet.wait_idle(QUIET_FOR).await;
             TOO_QUIET.to_owned()
         };
         real.back(answer, ends, moved)

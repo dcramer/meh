@@ -1,5 +1,5 @@
 use super::{NO_GATEWAY, Outpost, links::why_not};
-use crate::{habitat::Taken, streamed::of_file, words::say};
+use crate::{habitat::Taken, http_stream::file_range_body, words::say};
 use axum::body::{Body, Bytes};
 use meh_link::{
     answer::{Failure, FailureKind},
@@ -76,7 +76,7 @@ impl Outgoing {
 
     fn from(self, from: u64) -> Body {
         match self.is {
-            Is::AFile(file) => of_file(file, from..self.size),
+            Is::AFile(file) => file_range_body(file, from..self.size),
             Is::InMemory(bytes) => bytes.slice(from as usize..).into(),
         }
     }

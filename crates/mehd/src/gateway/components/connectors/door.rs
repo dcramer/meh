@@ -11,9 +11,9 @@ use crate::{
         },
     },
     http_response::text_response,
+    http_stream::ActivityTracker,
     mcp::Token,
     service_request::ServiceRequest,
-    streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
 };
 use axum::{
@@ -117,7 +117,7 @@ pub async fn carry(
     let Some(real) = real else {
         return no("meh can't send that sign-in");
     };
-    let moved = Moved::now();
+    let moved = ActivityTracker::new();
     let still_may = {
         let target = target.clone();
         move |view: &View| may(view, worker, &target).map(drop)

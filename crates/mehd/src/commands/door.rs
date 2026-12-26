@@ -5,9 +5,9 @@ use super::{Around, outside::Outside};
 use crate::{
     door::bind_unix,
     gateway_client::GatewayClient,
+    http_stream::{ActivityTracker, StreamRewriter, rewrite_stream},
     proxied::{self, Asked, Target, is_key, key_for},
     service_request::ServiceRequest,
-    streamed::{Moved, Replacing, passed_on},
 };
 use axum::{
     body::Body,
@@ -85,7 +85,7 @@ struct Door {
     key: String,
     leads: Leads,
     outside: Outside,
-    over_http: Replacing,
+    over_http: StreamRewriter,
     held: watch::Sender<Held>,
 }
 
@@ -124,7 +124,7 @@ pub async fn open(
     let listener = listener.map_err(|why| why.to_string())?;
     let port = listener.local_addr().map_err(|why| why.to_string())?.port();
     let key = format!("{:032x}", rand::random::<u128>());
-    let over_http = Replacing::over_http(leads.hosts.iter().cloned());
+    let over_http = StreamRewriter::downgrade_https_hosts(leads.hosts.iter().cloned());
     let door = Arc::new(Door {
         key: key.clone(),
         leads,
@@ -341,7 +341,7 @@ impl Door {
     fn leads_back_here(&self, headers: &mut HeaderMap) {
         for (name, value) in headers {
             if [LINK, LOCATION].contains(name)
-                && let Ok(over_http) = self.over_http.whole(value.as_bytes()).try_into()
+                && let Ok(over_http) = self.over_http.rewrite_all(value.as_bytes()).try_into()
             {
                 *value = over_http;
             }
@@ -358,10 +358,10 @@ impl Door {
             return Response::from_parts(parts, body);
         }
         parts.headers.remove(CONTENT_LENGTH);
-        let body = passed_on(
+        let body = rewrite_stream(
             body.into_data_stream(),
             self.over_http.clone(),
-            Moved::now(),
+            ActivityTracker::new(),
         );
         Response::from_parts(parts, body)
     }

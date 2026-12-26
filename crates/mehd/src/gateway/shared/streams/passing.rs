@@ -1,7 +1,7 @@
 use super::{State, comes};
 use crate::{
     gateway::{Gateway, Result, shared::access::Caller},
-    streamed::{Moved, Replacing, passed_on, until},
+    http_stream::{ActivityTracker, StreamRewriter, cancel_on, rewrite_stream},
 };
 use axum::body::{Body, BodyDataStream, Bytes};
 use futures_core::Stream;
@@ -92,13 +92,13 @@ pub async fn passes(
         rest: body.into_data_stream(),
         _room: room,
     };
-    let moved = Moved::now();
-    let body = passed_on(holds, Replacing::default(), moved.clone());
+    let moved = ActivityTracker::new();
+    let body = rewrite_stream(holds, StreamRewriter::default(), moved.clone());
     let stalls = async move {
-        moved.stops_for(STALLS_FOR).await;
+        moved.wait_idle(STALLS_FOR).await;
         "nothing of it moved any more".to_owned()
     };
-    Ok((about, until(stalls, body)))
+    Ok((about, cancel_on(stalls, body)))
 }
 
 #[cfg(test)]

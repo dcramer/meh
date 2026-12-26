@@ -88,8 +88,8 @@ message: >-
   Both the gateway and a worker use this module, so it uses neither of them, nor what is built on them. Take what it needs as
   an argument, or put it in a module beside this one.
 files:
-  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,incoming_file,internet,keyed_lock,machine_id,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,secrets,service_request,stored_secrets,streamed,swapping,thread_validation,update,words}.rs'
-  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,incoming_file,internet,keyed_lock,machine_id,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,secrets,service_request,stored_secrets,streamed,swapping,thread_validation,update,words}/**'
+  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,http_stream,incoming_file,internet,keyed_lock,machine_id,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,secrets,service_request,stored_secrets,swapping,thread_validation,update,words}.rs'
+  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,http_stream,incoming_file,internet,keyed_lock,machine_id,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,secrets,service_request,stored_secrets,swapping,thread_validation,update,words}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 utils:
   is-above:

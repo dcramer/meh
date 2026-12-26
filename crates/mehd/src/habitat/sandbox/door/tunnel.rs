@@ -1,5 +1,5 @@
 use super::QUIET_FOR;
-use crate::streamed::Moved;
+use crate::http_stream::ActivityTracker;
 use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -8,7 +8,7 @@ const AT_ONCE: usize = 16 * 1024;
 async fn one_way(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
-    moved: &Moved,
+    moved: &ActivityTracker,
 ) -> io::Result<()> {
     let mut some = vec![0; AT_ONCE];
     loop {
@@ -18,7 +18,7 @@ async fn one_way(
         }
         to.write_all(&some[..read]).await?;
         to.flush().await?;
-        moved.again();
+        moved.record();
     }
 }
 
@@ -26,7 +26,7 @@ pub async fn joins(
     here: impl AsyncRead + AsyncWrite + Unpin,
     there: impl AsyncRead + AsyncWrite + Unpin,
 ) {
-    let moved = Moved::now();
+    let moved = ActivityTracker::new();
     let (from_here, to_here) = tokio::io::split(here);
     let (from_there, to_there) = tokio::io::split(there);
     let both = async {
@@ -37,6 +37,6 @@ pub async fn joins(
     };
     tokio::select! {
         _ = both => {}
-        () = moved.stops_for(QUIET_FOR) => {}
+        () = moved.wait_idle(QUIET_FOR) => {}
     }
 }

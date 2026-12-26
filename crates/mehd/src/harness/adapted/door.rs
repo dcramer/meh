@@ -1,10 +1,10 @@
 use crate::{
     harness::model_service::paths_of,
     http_response::text_response,
+    http_stream::ActivityTracker,
     internet::Internet,
     ports::Block,
     runner::ProviderSpec,
-    streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
 };
 use aws_lc_rs::constant_time::verify_slices_are_equal;
@@ -183,7 +183,7 @@ impl Inside {
         SHOWN_IN
             .iter()
             .for_each(|name| drop(parts.headers.remove(name)));
-        let moved = Moved::now();
+        let moved = ActivityTracker::new();
         let asks = Asks {
             method: parts.method,
             headers: &parts.headers,
@@ -192,7 +192,7 @@ impl Inside {
         };
         let answer = tokio::select! {
             answer = real.sends(asks) => answer,
-            () = moved.stops_for(QUIET_FOR) => return failed(TOO_QUIET),
+            () = moved.wait_idle(QUIET_FOR) => return failed(TOO_QUIET),
         };
         match answer {
             Err(why) => failed(&why),
@@ -205,7 +205,7 @@ impl Inside {
             Ok(answer) => {
                 let goes_quiet = moved.clone();
                 let ends = async move {
-                    goes_quiet.stops_for(QUIET_FOR).await;
+                    goes_quiet.wait_idle(QUIET_FOR).await;
                     TOO_QUIET.to_owned()
                 };
                 real.back(answer, ends, moved)

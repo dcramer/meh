@@ -1,6 +1,6 @@
 use crate::{
     gateway::{Gateway, View},
-    streamed::Moved,
+    http_stream::ActivityTracker,
 };
 use meh_proto::id::DeviceId;
 use std::time::Duration;
@@ -13,7 +13,7 @@ pub async fn once_it_may_not(
     gateway: Gateway,
     worker: DeviceId,
     mut until_out: Option<watch::Receiver<()>>,
-    moved: Moved,
+    moved: ActivityTracker,
     may: impl Fn(&View) -> Result<(), String>,
 ) -> String {
     let mut who_may = gateway.with(|core| core.view().hears_who_may());
@@ -37,6 +37,6 @@ pub async fn once_it_may_not(
     tokio::select! {
         why = may_not => why,
         why = is_out => why,
-        () = moved.stops_for(QUIET_FOR) => "nothing came through for too long".to_owned(),
+        () = moved.wait_idle(QUIET_FOR) => "nothing came through for too long".to_owned(),
     }
 }

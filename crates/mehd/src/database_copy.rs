@@ -2,8 +2,8 @@ use crate::{
     blocking_mutex::block_in_place,
     disk_reserve::check_room,
     home::Home,
+    http_stream::{ActivityTracker, cancel_on},
     private,
-    streamed::{Moved, until},
 };
 use axum::body::{Body, Bytes};
 use futures_core::Stream;
@@ -69,7 +69,7 @@ impl DatabaseCopy {
             given_up.await;
             "the move was called off".to_owned()
         };
-        Ok(until(why, Body::from_stream(pieces)))
+        Ok(cancel_on(why, Body::from_stream(pieces)))
     }
 
     pub async fn receive(home: &Path, size: Option<u64>, from: Body) -> io::Result<Self> {
@@ -107,22 +107,22 @@ pub fn delete_all(home: &Home) {
 
 #[derive(Clone)]
 pub struct SendProgress {
-    moved: Moved,
+    moved: ActivityTracker,
     is_whole: Arc<AtomicBool>,
 }
 
 impl SendProgress {
     pub fn new() -> Self {
         Self {
-            moved: Moved::now(),
+            moved: ActivityTracker::new(),
             is_whole: Arc::default(),
         }
     }
 
     pub async fn stalls(&self) {
-        self.moved.stops_for(STALLS_AFTER).await;
+        self.moved.wait_idle(STALLS_AFTER).await;
         if self.is_whole.load(Ordering::Relaxed) {
-            self.moved.stops_for(KEPT_WITHIN).await;
+            self.moved.wait_idle(KEPT_WITHIN).await;
         }
     }
 }
@@ -143,7 +143,7 @@ impl Stream for Chunks {
         ready!(Pin::new(&mut its.file).poll_read(context, &mut piece))?;
         let is_whole = piece.filled().is_empty();
         its.progress.is_whole.store(is_whole, Ordering::Relaxed);
-        its.progress.moved.again();
+        its.progress.moved.record();
         let piece = Bytes::copy_from_slice(piece.filled());
         Poll::Ready((!is_whole).then_some(Ok(piece)))
     }
@@ -202,7 +202,7 @@ mod tests {
         let goes_on = async {
             for _ in 0..10 {
                 tokio::time::sleep(STALLS_AFTER / 2).await;
-                progress.moved.again();
+                progress.moved.record();
             }
         };
         tokio::join!(goes_on, progress.stalls());

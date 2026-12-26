@@ -14,7 +14,7 @@ use crate::{
     },
     git_request::{GitRequest, NOT_ALLOWED, UNREADABLE_PUSH, forward_response, request_headers},
     http_response::text_response,
-    streamed::{Moved, Replacing, passed_on, until},
+    http_stream::{ActivityTracker, StreamRewriter, cancel_on, rewrite_stream},
 };
 use axum::{
     body::Body,
@@ -64,9 +64,14 @@ pub async fn carry(
         let is_the_same = account(view) == began_as;
         is_the_same.then_some(()).ok_or_else(|| CHANGED.to_owned())
     };
-    let moved = Moved::now();
-    let passes =
-        |body: Body| passed_on(body.into_data_stream(), Replacing::default(), moved.clone());
+    let moved = ActivityTracker::new();
+    let passes = |body: Body| {
+        rewrite_stream(
+            body.into_data_stream(),
+            StreamRewriter::default(),
+            moved.clone(),
+        )
+    };
     request.body = passes(request.body);
     let ends = once_it_may_not(
         gateway.clone(),
@@ -86,7 +91,7 @@ pub async fn carry(
         },
     };
     let (parts, body) = answer.into_parts();
-    Ok(Response::from_parts(parts, until(ends, passes(body))))
+    Ok(Response::from_parts(parts, cancel_on(ends, passes(body))))
 }
 
 fn no(words: &str) -> Response {

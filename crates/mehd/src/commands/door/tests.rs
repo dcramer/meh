@@ -370,7 +370,7 @@ fn door() -> Door {
         key: String::new(),
         outside: Outside::new(&around).unwrap(),
         leads: leads(around),
-        over_http: Replacing::over_http(["acme.dev".to_owned()]),
+        over_http: StreamRewriter::downgrade_https_hosts(["acme.dev".to_owned()]),
         held: watch::Sender::new(Held::NotYet),
     }
 }

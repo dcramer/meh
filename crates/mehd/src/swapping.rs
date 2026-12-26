@@ -1,4 +1,4 @@
-use crate::streamed::{Moved, Replacing, passed_on, until};
+use crate::http_stream::{ActivityTracker, StreamRewriter, cancel_on, rewrite_stream};
 use axum::{
     body::Body,
     http::{
@@ -47,7 +47,7 @@ pub struct RealOne<'a> {
     sender: &'a Sender,
     at: &'a Url,
     keyed: Keyed,
-    hides: Replacing,
+    hides: StreamRewriter,
 }
 
 fn without(headers: &HeaderMap, never: &[HeaderName]) -> HeaderMap {
@@ -71,10 +71,14 @@ pub fn is_plain(headers: &HeaderMap) -> bool {
     all.all(|it| it.as_bytes().eq_ignore_ascii_case(PLAIN.as_bytes()))
 }
 
-pub fn passed_on_if_any(body: Body, moved: &Moved) -> Option<reqwest::Body> {
+pub fn passed_on_if_any(body: Body, moved: &ActivityTracker) -> Option<reqwest::Body> {
     let has_a_body = !axum::body::HttpBody::is_end_stream(&body);
     has_a_body.then(|| {
-        let body = passed_on(body.into_data_stream(), Replacing::default(), moved.clone());
+        let body = rewrite_stream(
+            body.into_data_stream(),
+            StreamRewriter::default(),
+            moved.clone(),
+        );
         reqwest::Body::wrap_stream(body.into_data_stream())
     })
 }
@@ -97,7 +101,7 @@ impl<'a> RealOne<'a> {
             keyed: sender.with(at, headers).ok()?,
             sender,
             at,
-            hides: Replacing::secrets(secrets),
+            hides: StreamRewriter::redact_secrets(secrets),
         })
     }
 
@@ -124,7 +128,7 @@ impl<'a> RealOne<'a> {
     pub fn back_headers(&self, answer: &reqwest::Response) -> HeaderMap {
         let mut headers = without(answer.headers(), &NEVER_BACK);
         for value in headers.values_mut() {
-            if let Ok(clean) = HeaderValue::from_bytes(&self.hides.whole(value.as_bytes())) {
+            if let Ok(clean) = HeaderValue::from_bytes(&self.hides.rewrite_all(value.as_bytes())) {
                 *value = clean;
             }
         }
@@ -135,10 +139,13 @@ impl<'a> RealOne<'a> {
         self,
         answer: reqwest::Response,
         ends: impl Future<Output = String> + Send + 'static,
-        moved: Moved,
+        moved: ActivityTracker,
     ) -> Response {
         let (status, headers) = (answer.status(), self.back_headers(&answer));
-        let body = until(ends, passed_on(answer.bytes_stream(), self.hides, moved));
+        let body = cancel_on(
+            ends,
+            rewrite_stream(answer.bytes_stream(), self.hides, moved),
+        );
         (status, headers, body).into_response()
     }
 }
