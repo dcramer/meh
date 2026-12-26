@@ -18,7 +18,7 @@ use crate::{
         together::devices::COMES_BACK_WITHIN,
     },
     now_ms,
-    refuses::{ThreadRefuses, goal_action, may_be_said},
+    thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
 };
 use meh_link::{
     answer::{Failure, FailureKind, read},
@@ -95,7 +95,7 @@ pub fn can_run_goal_command(
     let can = index.workers.get(&device).map(|info| &info.threads);
     let (is_able, what) = match command {
         None => return Ok(()),
-        Some(GoalCommand::Empty) => return Err(ThreadRefuses::GoalIsMissing.into()),
+        Some(GoalCommand::Empty) => return Err(ThreadValidationError::MissingGoal.into()),
         Some(GoalCommand::Set(_)) => (
             can.is_none_or(|can| can.keeps_goals),
             "keep a goal".to_owned(),
@@ -122,11 +122,11 @@ fn can_act_on_goal(
     content: &[Block],
     sender: Option<&Sender>,
 ) -> std::result::Result<(), Failure> {
-    let action = goal_action(content, sender.is_none())?;
+    let action = parse_goal_action(content, sender.is_none())?;
     let listed = index.threads.get(&thread);
     let is_archived = listed.is_some_and(|its| its.summary.archived.is_some());
     match action.filter(|_| is_archived) {
-        Some(action) => Err(ThreadRefuses::NoGoalTo(action).into()),
+        Some(action) => Err(ThreadValidationError::NoGoalTo(action).into()),
         None => Ok(()),
     }
 }
@@ -249,7 +249,7 @@ async fn is_settled_already(
     });
     let still_asks = |kind: &EventKind| summary.as_ref().is_some_and(|its| its.still_asks(kind));
     match meh_thread::too_late(&since, writer.device(), &BTreeSet::new(), still_asks) {
-        Some(why) => Err(Failure::from(ThreadRefuses::TooLate(why)).into()),
+        Some(why) => Err(Failure::from(ThreadValidationError::TooLate(why)).into()),
         None => Ok(false),
     }
 }
@@ -555,7 +555,7 @@ where
                 ThreadCommand::Remove { .. } | ThreadCommand::LeaveEdit { .. } => {
                     Ok(Some(T::default()))
                 }
-                _ => Err(Failure::from(ThreadRefuses::NoMessage).into()),
+                _ => Err(Failure::from(ThreadValidationError::NoMessage).into()),
             };
         }
         if threads::held(&view, thread, message).is_none() {
@@ -635,7 +635,7 @@ pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) ->
 pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) -> Result<()> {
     let (thread, message, by) = (asked.thread, asked.message, caller.device());
     let content = asked.content.clone();
-    may_be_said(&content, true).map_err(Failure::from)?;
+    validate_message(&content, true).map_err(Failure::from)?;
     gateway.with(|core| {
         let view = core.view();
         let index = view.index();

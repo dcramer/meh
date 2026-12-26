@@ -3,7 +3,7 @@ language: rust
 severity: error
 message: >-
   The gateway uses nothing of what a worker or the command line is made of, since the device may be another one.
-  Ask it with ask_device. What both sides say goes beside them, such as refuses.rs.
+  Ask it with ask_device. What both sides say goes beside them, such as thread_validation.rs.
 files:
   - 'crates/mehd/src/gateway.rs'
   - 'crates/mehd/src/gateway/**'
@@ -39,7 +39,7 @@ language: rust
 severity: error
 message: >-
   A worker may run where no gateway is, so it uses nothing of it. It asks through its link, and reports what it knows. What
-  both sides say goes beside them, such as refuses.rs.
+  both sides say goes beside them, such as thread_validation.rs.
 files:
   - 'crates/mehd/src/{adapter,cli,commands,connector_cache,doctor,door,git,git_proxy,habitat,harness,install,names,open_files,outpost,panels,program_lookup,proxied,proxy,repository,runner,scratch,search_path,service,subthread_notifications,system_load,terminal,tools,traced,worker}.rs'
   - 'crates/mehd/src/{adapter,cli,commands,connector_cache,doctor,door,git,git_proxy,habitat,harness,install,names,open_files,outpost,panels,program_lookup,proxied,proxy,repository,runner,scratch,search_path,service,subthread_notifications,system_load,terminal,tools,traced,worker}/**'
@@ -88,8 +88,8 @@ message: >-
   Both the gateway and a worker use this module, so it uses neither of them, nor what is built on them. Take what it needs as
   an argument, or put it in a module beside this one.
 files:
-  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,incoming_file,internet,keyed_lock,machine_id,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}.rs'
-  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,incoming_file,internet,keyed_lock,machine_id,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,refuses,secrets,service_request,stored_secrets,streamed,swapping,update,words}/**'
+  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,incoming_file,internet,keyed_lock,machine_id,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,secrets,service_request,stored_secrets,streamed,swapping,thread_validation,update,words}.rs'
+  - 'crates/mehd/src/{agent_releases,blob_extraction,blocking_mutex,config,database_copy,disk_reserve,files,git_command,git_request,group_access,home,host_environment,http_response,incoming_file,internet,keyed_lock,machine_id,mcp,mcp_servers,media,migrate,native_agents,operation_lock,packs,ports,private,random_token,secrets,service_request,stored_secrets,streamed,swapping,thread_validation,update,words}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 utils:
   is-above:

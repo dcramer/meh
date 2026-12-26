@@ -12,7 +12,7 @@ use crate::{
         },
     },
     now_ms,
-    refuses::ThreadRefuses,
+    thread_validation::ThreadValidationError,
 };
 use meh_link::{
     answer::Failure,
@@ -86,7 +86,7 @@ fn is_held(view: &View, asked: &AnswerQuestion) -> Result<bool> {
     let held = all.find(|its| its.question == asked.question && threads::may_go(index, its));
     match held {
         Some(its) if its.answer.trim() == asked.answer.trim() => Ok(true),
-        Some(_) => Err(Failure::from(ThreadRefuses::NoQuestion).into()),
+        Some(_) => Err(Failure::from(ThreadValidationError::NoQuestion).into()),
         None => Ok(false),
     }
 }
@@ -110,7 +110,7 @@ fn holds(
     where_it_runs(&view, thread)?;
     let summary = &view.index().threads[&thread].summary;
     if summary.question != Some(question) && !may_be_there {
-        return Err(Failure::from(ThreadRefuses::NoQuestion).into());
+        return Err(Failure::from(ThreadValidationError::NoQuestion).into());
     }
     let held = HeldAnswer {
         question,

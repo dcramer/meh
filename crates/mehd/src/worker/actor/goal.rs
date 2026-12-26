@@ -1,11 +1,11 @@
 use super::{Actor, handing::Going};
 use crate::{
     adapter::new_uuid,
-    refuses::{ThreadRefuses, is_a_goal},
     store::{
         Change, Local, SavedToolCall,
         inbox::{Body, GOAL, GOAL_TURN, Id, Item, ItemChange, NewItem},
     },
+    thread_validation::{ThreadValidationError, validate_goal},
     worker::{Result, WorkerError},
 };
 use meh_link::api::ThreadCommand;
@@ -220,7 +220,7 @@ impl Actor {
     pub(super) fn act_on_goal(&mut self, by: Option<MessageId>, action: GoalAction) -> Result<()> {
         self.write_unsaved()?;
         let goal = self.summary.goal.as_ref();
-        let goal = goal.ok_or(ThreadRefuses::NoGoalTo(action))?;
+        let goal = goal.ok_or(ThreadValidationError::NoGoalTo(action))?;
         let id = goal.id;
         let is_held = goal.stuck.is_some() || self.next_local().hold.why().is_some();
         let kind = match action {
@@ -230,14 +230,14 @@ impl Actor {
                 note: String::new(),
             },
             GoalAction::Pause if goal.is_paused() => {
-                return Err(ThreadRefuses::PausedAlready.into());
+                return Err(ThreadValidationError::AlreadyPaused.into());
             }
             GoalAction::Pause => EventKind::GoalStuck {
                 id,
                 why: StuckBy::Paused,
                 note: Stuck::PAUSED.to_owned(),
             },
-            GoalAction::Resume if !is_held => return Err(ThreadRefuses::NotStuck.into()),
+            GoalAction::Resume if !is_held => return Err(ThreadValidationError::NotStuck.into()),
             GoalAction::Resume => EventKind::GoalResumed { id },
         };
         self.write_goal_change(kind, by)
@@ -246,7 +246,7 @@ impl Actor {
     pub(super) fn change_goal(&mut self, asked: &ThreadCommand) -> Result<()> {
         self.write_unsaved()?;
         if let ThreadCommand::EditGoal { text, .. } = asked {
-            is_a_goal(text)?;
+            validate_goal(text)?;
         }
         match asked.changes(&self.summary) {
             Some(kind) => self.write_goal_change(kind, None),

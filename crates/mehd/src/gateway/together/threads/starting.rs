@@ -17,7 +17,7 @@ use crate::{
         },
     },
     log_error, now_ms,
-    refuses::may_start_with,
+    thread_validation::validate_initial_message,
 };
 use meh_link::{
     answer::{Failure, FailureKind, read},
@@ -215,7 +215,7 @@ pub async fn start_thread(
             ..start
         },
     );
-    may_start_with(&start.content, true).map_err(Failure::from)?;
+    validate_initial_message(&start.content, true).map_err(Failure::from)?;
     gateway.with(|core| {
         let view = core.view();
         let above = start.parent.map(|parent| view.index().threads.get(&parent));

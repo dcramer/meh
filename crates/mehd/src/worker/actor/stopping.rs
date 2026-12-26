@@ -3,12 +3,12 @@ use super::{
     writing::{ends_the_turn, stopped},
 };
 use crate::{
-    refuses::ThreadRefuses,
     runner::{CloseWhen, InterruptOutcome},
     store::{
         Change, Local, StoreError,
         inbox::{GO_ON, GOAL, Item, ItemChange},
     },
+    thread_validation::ThreadValidationError,
     worker::{Result, WorkerError},
 };
 use meh_link::api::ThreadCommand;
@@ -190,13 +190,13 @@ impl Actor {
             return Ok(());
         }
         if let Some(why) = self.stays_open()? {
-            return Err(ThreadRefuses::StaysOpen(why).into());
+            return Err(ThreadValidationError::StaysOpen(why).into());
         }
         if !self.closes_if_idle().await {
-            return Err(ThreadRefuses::StaysOpen(StaysOpen::Works).into());
+            return Err(ThreadValidationError::StaysOpen(StaysOpen::Works).into());
         }
         if let Some(why) = self.stays_open()? {
-            return Err(ThreadRefuses::StaysOpen(why).into());
+            return Err(ThreadValidationError::StaysOpen(why).into());
         }
         self.archive(Archived::ByThread, Some(from)).await
     }

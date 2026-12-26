@@ -7,7 +7,7 @@ use crate::store::{
     Change, Local,
     inbox::{Body, Id, Item, ItemChange, NewItem},
 };
-use crate::{refuses::ThreadRefuses, runner::NotSent};
+use crate::{runner::NotSent, thread_validation::ThreadValidationError};
 use meh_proto::{
     event::{EventKind, Offer, SecretRequest},
     id::QuestionId,
@@ -82,7 +82,7 @@ impl Actor {
 
     pub(super) fn may_ask(&self) -> Result<()> {
         match self.summary.archived {
-            Some(_) => Err(ThreadRefuses::TooLate(TooLate::Archived).into()),
+            Some(_) => Err(ThreadValidationError::TooLate(TooLate::Archived).into()),
             None if self.is_asking() => Err(WorkerError::AlreadyAsking),
             None => Ok(()),
         }

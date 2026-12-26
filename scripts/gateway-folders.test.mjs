@@ -288,7 +288,7 @@ test('the gateway and a worker use nothing of each other', () => {
   );
   each(
     [
-      [COMPONENT, 'mod store; use store::Kept; use crate::{gateway::shared::devices::store, refuses::ThreadRefuses};'],
+      [COMPONENT, 'mod store; use store::Kept; use crate::{gateway::shared::devices::store, thread_validation::ThreadValidationError};'],
       [COMPONENT, 'fn a(worker: DeviceId) { let store = store::open(worker); }'],
       [COMPONENT, '#[cfg(test)] mod tests { use crate::worker::Worker; }'],
       ['components/agents/tests.rs', 'use crate::proxy::names;'],
@@ -304,7 +304,7 @@ test('the gateway and a worker use nothing of each other', () => {
 test('what the gateway and a worker share uses neither of them', () => {
   each(
     [
-      ['../refuses.rs', 'use crate::gateway::Gateway;'],
+      ['../thread_validation.rs', 'use crate::gateway::Gateway;'],
       ['../database_copy.rs', 'use crate::gateway::Gateway;'],
       ['../operation_lock.rs', 'use crate::{gateway::GatewayError, now_ms};'],
       ['../git_request.rs', 'use crate::{git_proxy, now_ms};'],

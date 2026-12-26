@@ -25,7 +25,7 @@ use crate::{
         },
     },
     log_error, now_ms,
-    refuses::ThreadRefuses,
+    thread_validation::ThreadValidationError,
 };
 use axum::body::Body;
 use meh_link::{
@@ -128,14 +128,14 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                         held.any(|its| its.question == question && threads::may_go(index, its))
                     };
                     if gateway.with(|core| is_answered(&core.view())) {
-                        return Err(Failure::from(ThreadRefuses::NoQuestion).into());
+                        return Err(Failure::from(ThreadValidationError::NoQuestion).into());
                     }
                     passes(gateway, thread, command).await
                 }
                 ThreadCommand::ArchiveAsThread { .. } => {
                     let why = gateway.with(|core| stays_open_at_the_gateway(&core.view(), thread));
                     if let Some(why) = why {
-                        return Err(Failure::from(ThreadRefuses::StaysOpen(why)).into());
+                        return Err(Failure::from(ThreadValidationError::StaysOpen(why)).into());
                     }
                     passes(gateway, thread, command).await
                 }

@@ -73,7 +73,7 @@ async fn a_thread_with_a_message_being_edited_isnt_archived_by_another() {
     let is_it = |why| {
         matches!(
             why,
-            WorkerError::Refuses(ThreadRefuses::StaysOpen(StaysOpen::HasMore))
+            WorkerError::Refuses(ThreadValidationError::StaysOpen(StaysOpen::HasMore))
         )
     };
     assert!(refused.is_err_and(is_it));
@@ -399,7 +399,7 @@ async fn one_taken_back_before_it_came_has_nothing_to_reword() {
     let edited = bench.worker.edit(thread, id(), words("two"), None).await;
     assert!(matches!(
         edited,
-        Err(WorkerError::Refuses(ThreadRefuses::NoMessage))
+        Err(WorkerError::Refuses(ThreadValidationError::NoMessage))
     ));
 }
 

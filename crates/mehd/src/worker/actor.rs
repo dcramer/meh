@@ -22,7 +22,6 @@ use crate::{
     habitat::LivesIn,
     log_error, now_ms,
     panics::{Panics, panicked},
-    refuses::{ThreadRefuses, goal_action, may_be_said},
     runner::{
         AttachedSession, DurableOutput, EphemeralOutput, NotSent, NumberedOutput, RunId, ScriptId,
         SessionOutput,
@@ -31,6 +30,7 @@ use crate::{
         Change, Local, SavedRun, Store, StoreError,
         inbox::{self as items, Body, GoesOn, Id, ItemChange, Kept, Known, NewItem},
     },
+    thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
     traced::Traced,
 };
 use asking::{Asking, its_answer};
@@ -573,11 +573,11 @@ impl Actor {
                 seen,
                 traceparent,
             } => {
-                if let Some(action) = goal_action(&content, device.is_some())? {
+                if let Some(action) = parse_goal_action(&content, device.is_some())? {
                     self.is_in_time(device, seen, false)?;
                     return self.act_on_goal(id, action);
                 }
-                may_be_said(&content, device.is_some())?;
+                validate_message(&content, device.is_some())?;
                 self.is_in_time(device, seen, true)?;
                 self.hear(id, content, device, from, traceparent)?;
             }
@@ -617,11 +617,11 @@ impl Actor {
             }
             Command::Choose(_) => {}
             Command::Rename(title) => {
-                let title = gist::given(&title).ok_or(ThreadRefuses::Empty)?;
+                let title = gist::given(&title).ok_or(ThreadValidationError::EmptyMessage)?;
                 self.rename(title, false)?;
             }
             Command::RenameAsThread(title) => {
-                let title = gist::given(&title).ok_or(ThreadRefuses::Empty)?;
+                let title = gist::given(&title).ok_or(ThreadValidationError::EmptyMessage)?;
                 if !self.next_local().agents_may_rename {
                     return Err(WorkerError::NamedByThePerson);
                 }
@@ -802,20 +802,23 @@ impl Actor {
         let still_asks = |kind: &EventKind| may_answer && self.summary.still_asks(kind);
         let store = &self.shared.store;
         let why = store.with(|store| store.too_late(self.thread, &seen, writer, still_asks))?;
-        why.map_or(Ok(()), |why| Err(ThreadRefuses::TooLate(why).into()))
+        why.map_or(
+            Ok(()),
+            |why| Err(ThreadValidationError::TooLate(why).into()),
+        )
     }
 
     fn reword(&mut self, id: MessageId, content: Vec<Block>, edit: Option<EditId>) -> Result<()> {
         let store = &self.shared.store;
         let known = store.with(|store| store.message(self.thread, id))?;
-        if known == Known::TakenBack && goal_action(&content, true)?.is_some() {
+        if known == Known::TakenBack && parse_goal_action(&content, true)?.is_some() {
             return Ok(());
         }
         let said = store.with(|store| store.said(self.thread, id))?;
-        let said = said.ok_or(ThreadRefuses::NoMessage)?;
+        let said = said.ok_or(ThreadValidationError::NoMessage)?;
         let (before, now) = (words(&said), words(&content));
         let content = reworded(&said, &now);
-        may_be_said(&content, true)?;
+        validate_message(&content, true)?;
         if edit.is_some_and(|edit| self.next_local().edits.has_ended(edit)) {
             return Ok(());
         }
@@ -825,7 +828,7 @@ impl Actor {
 
     fn send_paused(&mut self, id: MessageId) -> Result<()> {
         if !self.knows(Some(id))? {
-            return Err(ThreadRefuses::NoMessage.into());
+            return Err(ThreadValidationError::NoMessage.into());
         }
         self.send_again(id, None, None)
     }
@@ -994,7 +997,7 @@ impl Actor {
         if self.summary.question != Some(question) {
             return match self.was_answered_so(question, &answer, from.as_ref())? {
                 true => Ok(()),
-                false => Err(ThreadRefuses::NoQuestion.into()),
+                false => Err(ThreadValidationError::NoQuestion.into()),
             };
         }
         let is_native = self.holds_its_turn(question);
@@ -1089,7 +1092,7 @@ impl Actor {
             };
         };
         if value.as_ref().is_some_and(|value| value.0.is_empty()) {
-            return Err(ThreadRefuses::Empty.into());
+            return Err(ThreadValidationError::EmptyMessage.into());
         }
         let until_ms = now_ms() + u64::from(minutes) * MINUTE_MS;
         let kept = match value {

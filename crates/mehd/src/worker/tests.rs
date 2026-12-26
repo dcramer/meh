@@ -3770,7 +3770,7 @@ async fn a_question_is_answered_once() {
     same.unwrap();
     assert!(matches!(
         another,
-        Err(WorkerError::Refuses(ThreadRefuses::NoQuestion))
+        Err(WorkerError::Refuses(ThreadValidationError::NoQuestion))
     ));
     assert_eq!(bench.fake.heard(), ["send one", "answer A"]);
     assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Running);

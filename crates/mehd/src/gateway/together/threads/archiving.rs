@@ -14,7 +14,7 @@ use crate::{
         },
     },
     log_error, now_ms,
-    refuses::ThreadRefuses,
+    thread_validation::ThreadValidationError,
 };
 use meh_link::{
     answer::{Failure, read},
@@ -227,7 +227,7 @@ pub fn comes_back_for(
     let is_wanted_so = wanted.is_some_and(|wanted| wanted.archived.is_some());
     match seen {
         Some(_) if is_wanted_so => {
-            Err(Failure::from(ThreadRefuses::TooLate(TooLate::Archived)).into())
+            Err(Failure::from(ThreadValidationError::TooLate(TooLate::Archived)).into())
         }
         None if is_archived && (is_wanted_so || has_to_wait) => {
             wants(core, While::ItsTheGateway, vec![(thread, since_now(None))])

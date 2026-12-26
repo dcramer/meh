@@ -9,7 +9,7 @@ use crate::{
     blob_extraction::{ExtractedBlob, blob_ids},
     gateway::{Result, Step, View},
     log_error,
-    refuses::ThreadRefuses,
+    thread_validation::ThreadValidationError,
 };
 use meh_link::{
     answer::Failure,
@@ -324,7 +324,7 @@ pub fn edit(
     let before = before.map_or(&[][..], |its| &its.content);
     let content = reworded(before, &words(&content));
     if content.is_empty() {
-        return Err(Failure::from(ThreadRefuses::Empty).into());
+        return Err(Failure::from(ThreadValidationError::EmptyMessage).into());
     }
     is_sent_anew(step, thread, id, by, Some(content))
 }

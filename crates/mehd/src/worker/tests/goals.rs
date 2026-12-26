@@ -568,7 +568,7 @@ async fn a_goal_too_long_to_show_is_refused() {
     };
     bench.worker.create(of(Goal::LONGEST)).await.unwrap();
     let refused = bench.worker.create(of(Goal::LONGEST + 1)).await;
-    let why = crate::refuses::ThreadRefuses::GoalTooLong;
+    let why = crate::thread_validation::ThreadValidationError::GoalTooLong;
     assert!(matches!(refused, Err(WorkerError::Refuses(its)) if its == why));
 }
 

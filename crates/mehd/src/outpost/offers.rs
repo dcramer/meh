@@ -1,6 +1,6 @@
 use super::Outpost;
 use crate::{
-    refuses::ThreadRefuses,
+    thread_validation::ThreadValidationError,
     words::say,
     worker::{Said, WorkerError},
 };
@@ -57,7 +57,7 @@ impl Outpost {
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
         if worker.summary(thread).map_err(say)?.has_expired() {
-            return Err(ThreadRefuses::Expired.to_string());
+            return Err(ThreadValidationError::Expired.to_string());
         }
         let open = worker.suggestions(thread).map_err(say)?;
         let suggestion = open.into_iter().find(|suggestion| suggestion.id == id);

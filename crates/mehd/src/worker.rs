@@ -21,9 +21,7 @@ use crate::{
     keyed_lock::KeyedLock,
     log_error,
     media::{Found, Media},
-    now_ms,
-    refuses::{ThreadRefuses, may_start_with},
-    repository,
+    now_ms, repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
         Local, Reader, Reads, SavedToolCall, Store, StoreError,
@@ -31,6 +29,7 @@ use crate::{
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
         sessions::Left,
     },
+    thread_validation::{ThreadValidationError, validate_initial_message},
 };
 use meh_link::{
     api::{
@@ -76,7 +75,7 @@ use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
     #[error(transparent)]
-    Refuses(#[from] ThreadRefuses),
+    Refuses(#[from] ThreadValidationError),
     #[error(transparent)]
     Store(StoreError),
     #[error(transparent)]
@@ -384,7 +383,7 @@ impl Command {
             Self::Know(_) | Self::ToolDone | Self::Ready | Self::Renew | Self::Expire { .. } => {
                 Some(Ok(()))
             }
-            _ => Some(Err(ThreadRefuses::Expired.into())),
+            _ => Some(Err(ThreadValidationError::Expired.into())),
         }
     }
 }
@@ -1166,7 +1165,7 @@ impl Worker {
     }
 
     pub async fn create(&self, new: NewThread) -> Result<ThreadId> {
-        may_start_with(&new.content, new.device.is_some())?;
+        validate_initial_message(&new.content, new.device.is_some())?;
         let only = self.only_start(new.id).await;
         self.create_alone(new, &only).await
     }
@@ -1185,7 +1184,7 @@ impl Worker {
     }
 
     pub async fn create_alone(&self, new: NewThread, _: &OnlyStart) -> Result<ThreadId> {
-        may_start_with(&new.content, new.device.is_some())?;
+        validate_initial_message(&new.content, new.device.is_some())?;
         let thread = new.id;
         if self.summary(thread).is_ok() {
             let was_told = self

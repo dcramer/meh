@@ -84,7 +84,7 @@ async fn a_key_you_give_is_in_a_file_only_you_can_read_and_the_agent_hears_where
     let give = |value: &str| bench.gives(thread, request, typed(value));
     assert!(matches!(
         give(" \n").await,
-        Err(WorkerError::Refuses(ThreadRefuses::Empty))
+        Err(WorkerError::Refuses(ThreadValidationError::EmptyMessage))
     ));
     let pasted = format!(" {VALUE}\n");
     let (first, same, other) = tokio::join!(give(&pasted), give(VALUE), give("sk_other"));
@@ -388,7 +388,7 @@ async fn an_archived_thread_asks_for_nothing() {
     let late = bench.needs_a_key(thread).await;
     assert!(matches!(
         late,
-        Err(WorkerError::Refuses(ThreadRefuses::TooLate(
+        Err(WorkerError::Refuses(ThreadValidationError::TooLate(
             TooLate::Archived
         )))
     ));

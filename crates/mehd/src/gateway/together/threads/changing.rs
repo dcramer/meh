@@ -13,7 +13,7 @@ use crate::{
         },
     },
     now_ms,
-    refuses::{ThreadRefuses, is_a_goal},
+    thread_validation::{ThreadValidationError, validate_goal},
 };
 use meh_link::{
     answer::Failure,
@@ -43,7 +43,7 @@ pub async fn pin_thread(gateway: Gateway, caller: Caller, asked: PinThread) -> R
 
 pub async fn rename_thread(gateway: Gateway, caller: Caller, asked: RenameThread) -> Result<()> {
     if gist::given(&asked.title).is_none() {
-        return Err(Failure::from(ThreadRefuses::Empty).into());
+        return Err(Failure::from(ThreadValidationError::EmptyMessage).into());
     }
     gateway.with(|core| {
         let title = asked.title.trim();
@@ -116,7 +116,7 @@ pub async fn cancel_wait(gateway: Gateway, caller: Caller, asked: CancelWait) ->
 }
 
 pub async fn edit_goal(gateway: Gateway, caller: Caller, asked: EditGoal) -> Result<()> {
-    is_a_goal(&asked.text).map_err(Failure::from)?;
+    validate_goal(&asked.text).map_err(Failure::from)?;
     changes(gateway, caller, asked.thread, asked.command()).await
 }
 

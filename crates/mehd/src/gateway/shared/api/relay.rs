@@ -1,6 +1,6 @@
 use crate::{
     gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
-    refuses::ThreadRefuses,
+    thread_validation::ThreadValidationError,
 };
 use meh_link::{
     answer::{Failure, Request as Asks, read},
@@ -233,7 +233,7 @@ pub fn agent_is_on(view: &View, on: Option<DeviceId>, profile: ProfileId) -> Res
 pub fn isnt_expired(view: &View, thread: ThreadId) -> Result<()> {
     let its = view.index().threads.get(&thread);
     match its.is_some_and(|its| its.summary.has_expired()) {
-        true => Err(Failure::from(ThreadRefuses::Expired).into()),
+        true => Err(Failure::from(ThreadValidationError::Expired).into()),
         false => Ok(()),
     }
 }

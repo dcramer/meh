@@ -12,7 +12,10 @@ impl Bench {
 
 fn is_refused<T: std::fmt::Debug>(asked: Result<T>) {
     assert!(
-        matches!(asked, Err(WorkerError::Refuses(ThreadRefuses::Expired))),
+        matches!(
+            asked,
+            Err(WorkerError::Refuses(ThreadValidationError::Expired))
+        ),
         "{asked:?}"
     );
 }
