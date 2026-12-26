@@ -104,7 +104,7 @@ actor NeuralModel {
                 encoderPrecision: .int8)
             let began = ContinuousClock.now
             try await stream.loadModels(from: folder)
-            Timings.loaded(.nemotronNeural, in: .now - began)
+            Timings.loaded(.nemotron, in: .now - began)
             return stream
         }
         self.loading = loading

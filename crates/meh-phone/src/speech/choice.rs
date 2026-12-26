@@ -1,4 +1,4 @@
-use meh_client::{speech::Listener, words};
+use meh_client::words;
 use meh_link::keys::replace_private;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,19 +11,18 @@ use std::{
 pub enum Pick {
     Off,
     Apple,
+    #[serde(alias = "nemotron_neural")]
     Nemotron,
-    NemotronNeural,
 }
 
 impl Pick {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Apple, Self::Nemotron, Self::NemotronNeural];
+    pub const ALL: [Self; 3] = [Self::Off, Self::Apple, Self::Nemotron];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Off => "Off",
             Self::Apple => "Apple",
             Self::Nemotron => "Nemotron",
-            Self::NemotronNeural => Listener::NemotronNeural.name(),
         }
     }
 
@@ -32,20 +31,7 @@ impl Pick {
             Self::Off => "Takes the Talk button away.",
             Self::Apple => "Comes with iOS.",
             Self::Nemotron => "Gets more code words right.",
-            Self::NemotronNeural => Listener::NemotronNeural.about(),
         }
-    }
-
-    pub fn listener(self) -> Option<Listener> {
-        match self {
-            Self::Off | Self::Apple => None,
-            Self::Nemotron => Some(Listener::NemotronUnified),
-            Self::NemotronNeural => Some(Listener::NemotronNeural),
-        }
-    }
-
-    pub fn size(self) -> Option<String> {
-        self.listener().map(|it| words::bytes(it.bytes()))
     }
 }
 
@@ -129,12 +115,12 @@ pub struct Row {
 }
 
 impl Row {
-    pub fn new(engine: Pick, is_used: bool, is_here: bool, fetch: Option<&Fetch>) -> Self {
+    pub fn new(engine: Pick, is_used: bool, size: Option<String>, fetch: Option<&Fetch>) -> Self {
         Self {
             engine,
             name: engine.name(),
             line: fetch.map_or_else(|| engine.about().to_owned(), Fetch::line),
-            size: engine.size().filter(|_| !is_here),
+            size,
             is_used,
             state: fetch.map(Fetch::state),
             percent: fetch.and_then(Fetch::percent),

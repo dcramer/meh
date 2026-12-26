@@ -11,7 +11,6 @@ final class Speech {
         case off
         case apple
         case nemotron
-        case nemotronNeural = "nemotron_neural"
     }
 
     struct Listed: Identifiable, Equatable {
@@ -229,7 +228,7 @@ final class Speech {
             } catch {
                 guard neural === model else { return }
                 neural = nil
-                Timings.failed(.nemotronNeural, error)
+                Timings.failed(.nemotron, error)
                 does(["does": "neural", "state": "failed", "why": error.localizedDescription])
             }
         }
@@ -354,7 +353,7 @@ final class Speech {
         getApple()
         if used != before { warmUp() }
         neuralFolder = (said["neural_folder"] as? String).map { URL(fileURLWithPath: $0) }
-        loadsNeural = used == .nemotronNeural || said["loads_neural"] as? Bool ?? false
+        loadsNeural = said["loads_neural"] as? Bool ?? false
         keepNeural(wanted: loadsNeural)
     }
 
@@ -420,7 +419,7 @@ final class Speech {
         let talk: any Listening
         if used == .apple, let listening = apple?.listen(level: level) {
             talk = listening
-        } else if used == .nemotronNeural {
+        } else if used == .nemotron, loadsNeural {
             keepNeural(wanted: true)
             guard let neural else { return nil }
             talk = NeuralTalk(neural, level: level)
