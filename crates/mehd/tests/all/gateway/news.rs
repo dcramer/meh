@@ -29,7 +29,7 @@ impl Apart {
         let here = net.own_outpost();
         meh_testing::until(async || here.reaches_gateway(), |is_there| *is_there).await;
         for outpost in [&here, &there] {
-            tokio::spawn(outpost.clone().post());
+            tokio::spawn(outpost.clone().deliver_subthread_notifications());
         }
         net.repository();
         Self {
@@ -170,7 +170,11 @@ async fn news_waits_for_a_device_thats_off_and_comes_once_and_in_order() {
     apart.hears(&apart.there, parent, &titles).await;
     letters(&apart.here, <[_]>::is_empty).await;
 
-    apart.there.take_news(first.finished).await.unwrap();
+    apart
+        .there
+        .receive_subthread_notification(first.finished)
+        .await
+        .unwrap();
     apart.hears(&apart.there, parent, &titles).await;
 }
 

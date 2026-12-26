@@ -1907,7 +1907,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         remote.net.gateway.clone(),
     );
     tokio::spawn(there.clone().follow());
-    tokio::spawn(there.clone().post());
+    tokio::spawn(there.clone().deliver_subthread_notifications());
     let its = async || gateway.index().workers.get(&here.own()).cloned();
     meh_testing::until(its, |its| its.as_ref().is_some_and(|its| its.online)).await;
     finds_accounts(&remote.app, here.own()).await;

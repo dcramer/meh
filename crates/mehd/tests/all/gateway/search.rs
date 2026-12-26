@@ -297,7 +297,7 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         let has_it = |index: &Index| index.workers[&device].projects.has.contains(&web);
         until(&mut two.news, &mut two.index, has_it).await;
     }
-    let post = |outpost: &Outpost| tokio::spawn(outpost.clone().post());
+    let post = |outpost: &Outpost| tokio::spawn(outpost.clone().deliver_subthread_notifications());
     post(&two.remote.outpost);
     let its_post = post(&two.own);
     let parent = two.start(near, "Parent").await;

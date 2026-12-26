@@ -324,7 +324,7 @@ test('what the gateway and a worker share uses neither of them', () => {
       ['../packs.rs', 'fn a(from: &crate::repository::Head) {}'],
       ['../words.rs', 'fn a() { vec![crate::cli::devices::say()] }'],
       ['../agent_releases.rs', 'use crate::link::Here;'],
-      ['../words.rs', 'use crate::{now_ms, post::Post};'],
+      ['../words.rs', 'use crate::{now_ms, subthread_notifications::Post};'],
       ['../migrate.rs', 'use super::steps::list;'],
       ['../mcp_servers/server_names.rs', 'use super::super::store::connector_names::Names;'],
       ['../update.rs', 'use self::super::gateway_client::GatewayClient;'],

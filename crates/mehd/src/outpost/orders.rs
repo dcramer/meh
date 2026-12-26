@@ -203,7 +203,10 @@ impl Session {
             What::Search(search) => answer_now(search, |its| worker.search(&its.search)),
             What::Commits(commits) => answer(commits, |its| outpost.commits(its.thread)).await,
             What::Finished(finished) => {
-                pin!(answer(finished, |its| outpost.take_news(its.finished))).await
+                pin!(answer(finished, |its| {
+                    outpost.receive_subthread_notification(its.finished)
+                }))
+                .await
             }
             What::ArchiveWithParent(archive) => {
                 answer(archive, |its| {

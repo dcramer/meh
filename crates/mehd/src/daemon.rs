@@ -405,7 +405,9 @@ impl Daemon {
             its.clone().follow_limits()
         });
         let its = outpost.clone();
-        keep("telling other devices", move || its.clone().post());
+        keep("telling other devices", move || {
+            its.clone().deliver_subthread_notifications()
+        });
         let its = outpost.clone();
         keep("showing which threads wait for room", move || {
             its.clone().follow_room()

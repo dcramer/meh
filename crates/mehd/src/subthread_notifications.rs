@@ -15,16 +15,16 @@ use meh_proto::{
 use std::{collections::BTreeSet, time::Duration};
 use tokio::task::JoinSet;
 
-const FIRST_RETRY: Duration = Duration::from_secs(2);
-const SLOWEST_RETRY: Duration = Duration::from_secs(60);
+const INITIAL_RETRY_DELAY: Duration = Duration::from_secs(2);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 
-fn next_try(tries: u32) -> Duration {
-    let wait = FIRST_RETRY.saturating_mul(2_u32.saturating_pow(tries));
-    wait.min(SLOWEST_RETRY)
+fn retry_delay(attempts: u32) -> Duration {
+    let wait = INITIAL_RETRY_DELAY.saturating_mul(2_u32.saturating_pow(attempts));
+    wait.min(MAX_RETRY_DELAY)
 }
 
 impl Outpost {
-    pub async fn post(self) {
+    pub async fn deliver_subthread_notifications(self) {
         let mut sending = JoinSet::new();
         let mut busy = BTreeSet::<ThreadId>::new();
         let mut unreadable = BTreeSet::new();
@@ -34,7 +34,7 @@ impl Outpost {
                 self.worker().letters(),
             );
             let is_broken = letters.is_none();
-            let mut next = is_broken.then_some(FIRST_RETRY);
+            let mut next = is_broken.then_some(INITIAL_RETRY_DELAY);
             let letters = letters.unwrap_or_default();
             for n in letters.unreadable {
                 if unreadable.insert(n) {
@@ -55,7 +55,7 @@ impl Outpost {
                 let outpost = self.clone();
                 sending.spawn(async move {
                     let to = letter.to;
-                    outpost.send_letter(letter).await;
+                    outpost.send_subthread_notification(letter).await;
                     to
                 });
             }
@@ -70,21 +70,21 @@ impl Outpost {
         }
     }
 
-    async fn send_letter(&self, letter: Letter) {
+    async fn send_subthread_notification(&self, letter: Letter) {
         let finished = letter.finished.clone();
         let thread = finished.thread;
-        let is_for_you = self.is_for_you(&finished).await;
+        let mark_unread = self.should_mark_unread(&finished).await;
         let finished_by_itself = finished.end != SubthreadEnd::Stopped && !finished.waits_for_you;
         let sent = self.ask(order::Finished { finished }).await;
-        let is_for_you = match &sent {
-            Ok(()) => is_for_you,
+        let mark_unread = match &sent {
+            Ok(()) => mark_unread,
             Err(why) => {
                 why.kind == FailureKind::NoThread
                     && finished_by_itself
                     && self.worker().summary(thread).is_ok()
             }
         };
-        if is_for_you {
+        if mark_unread {
             let marked = self.worker().unread(thread).await;
             log_error("couldn't mark a subthread as unread", marked);
         }
@@ -95,30 +95,30 @@ impl Outpost {
                 self.worker().letter_arrived(&letter)
             }
             Err(error) => {
-                let wait = next_try(letter.tries);
+                let wait = retry_delay(letter.tries);
                 tracing::debug!("exception.message" = %error, ?wait, "couldn't tell another device yet");
                 let at_ms = now_ms() + u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
                 self.worker().try_letter_again(&letter, at_ms)
             }
         };
         if log_error("couldn't note what another device was told", noted).is_none() {
-            tokio::time::sleep(FIRST_RETRY).await;
+            tokio::time::sleep(INITIAL_RETRY_DELAY).await;
         }
     }
 
-    async fn is_for_you(&self, finished: &Finished) -> bool {
+    async fn should_mark_unread(&self, finished: &Finished) -> bool {
         let thread = finished.thread;
         let (Ok(project), Ok(own)) = (self.worker().project(thread), self.worker().summary(thread))
         else {
             return false;
         };
-        let parent = self.known_in(project, finished.parent).await;
+        let parent = self.find_thread(project, finished.parent).await;
         let parent = parent.ok().flatten();
         !own.goes_on_by_itself()
             && parent.is_some_and(|parent| news::is_for_you(finished, &parent.summary))
     }
 
-    async fn known_in(
+    async fn find_thread(
         &self,
         project: ProjectId,
         thread: ThreadId,
@@ -131,13 +131,13 @@ impl Outpost {
         Ok(known.map(|known| known.listed))
     }
 
-    pub async fn take_news(&self, finished: Finished) -> Result<(), Failure> {
+    pub async fn receive_subthread_notification(&self, finished: Finished) -> Result<(), Failure> {
         let worker = self.worker();
         let project = worker.project(finished.parent)?;
         if worker.summary(finished.parent)?.has_expired() || worker.has_news(&finished)? {
             return Ok(());
         }
-        let listed = self.known_in(project, finished.thread).await?;
+        let listed = self.find_thread(project, finished.thread).await?;
         let work = match &listed {
             Some(listed) if listed.project != project => Some(in_another(self, listed)),
             Some(listed) => Some(
@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn it_tries_less_often_but_never_stops() {
-        let waits = [0, 1, 4, 5, 40].map(|tries| next_try(tries).as_secs());
+        let waits = [0, 1, 4, 5, 40].map(|attempts| retry_delay(attempts).as_secs());
         assert_eq!(waits, [2, 4, 32, 60, 60]);
     }
 }

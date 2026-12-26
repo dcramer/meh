@@ -47,7 +47,6 @@ mod packs;
 mod panels;
 mod panics;
 pub mod ports;
-mod post;
 pub use meh_link::problem;
 #[cfg(test)]
 mod consistent_status_tests;
@@ -70,6 +69,7 @@ mod steps;
 pub mod store;
 mod stored_secrets;
 mod streamed;
+mod subthread_notifications;
 mod swapping;
 mod system_load;
 mod terminal;
