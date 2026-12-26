@@ -1,6 +1,5 @@
 pub mod adapter;
 pub mod agent_releases;
-mod announcing;
 mod arriving;
 mod blocking_mutex;
 pub mod cli;
@@ -36,6 +35,7 @@ pub mod log;
 mod machine;
 mod mcp;
 mod mcp_servers;
+mod mdns_advertiser;
 mod media;
 mod migrate;
 mod names;

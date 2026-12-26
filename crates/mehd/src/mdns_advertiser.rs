@@ -6,50 +6,50 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use std::net::{IpAddr, SocketAddr};
 
-const LOOKS_AT_NETWORKS_S: u32 = 60;
+const IP_CHECK_INTERVAL_SECS: u32 = 60;
 
-pub struct Announcing {
+pub struct MdnsAdvertiser {
     gateway: DeviceId,
-    at: Vec<SocketAddr>,
-    by: Option<ServiceDaemon>,
+    addresses: Vec<SocketAddr>,
+    daemon: Option<ServiceDaemon>,
 }
 
-impl Announcing {
+impl MdnsAdvertiser {
     pub fn new(gateway: DeviceId) -> Self {
         Self {
             gateway,
-            at: vec![],
-            by: None,
+            addresses: vec![],
+            daemon: None,
         }
     }
 
-    pub fn keep_at(&mut self, entrances: &[Entrance]) {
-        let addresses = on_the_local_network(entrances);
-        if self.at == addresses {
+    pub fn update(&mut self, entrances: &[Entrance]) {
+        let addresses = local_network_addresses(entrances);
+        if self.addresses == addresses {
             return;
         }
         self.stop();
-        match announce(self.gateway, &addresses) {
-            Ok(by) => self.by = by,
+        match register_service(self.gateway, &addresses) {
+            Ok(daemon) => self.daemon = daemon,
             Err(error) => tracing::warn!("exception.message" = %error, "couldn't be announced"),
         }
-        self.at = addresses;
+        self.addresses = addresses;
     }
 
     fn stop(&mut self) {
-        if let Some(by) = self.by.take() {
-            let _ = by.shutdown();
+        if let Some(daemon) = self.daemon.take() {
+            let _ = daemon.shutdown();
         }
     }
 }
 
-impl Drop for Announcing {
+impl Drop for MdnsAdvertiser {
     fn drop(&mut self) {
         self.stop();
     }
 }
 
-fn on_the_local_network(entrances: &[Entrance]) -> Vec<SocketAddr> {
+fn local_network_addresses(entrances: &[Entrance]) -> Vec<SocketAddr> {
     let is_local = |entrance: &&Entrance| {
         let ip = entrance.at.ip();
         entrance.through == Through::Network && !ip.is_unspecified() && !listen::is_public(ip)
@@ -61,7 +61,7 @@ fn on_the_local_network(entrances: &[Entrance]) -> Vec<SocketAddr> {
         .collect()
 }
 
-fn announce(
+fn register_service(
     gateway: DeviceId,
     addresses: &[SocketAddr],
 ) -> Result<Option<ServiceDaemon>, mdns_sd::Error> {
@@ -69,14 +69,14 @@ fn announce(
         return Ok(None);
     };
     let ips: Vec<IpAddr> = addresses.iter().map(SocketAddr::ip).collect();
-    let by = ServiceDaemon::new()?;
-    by.set_ip_check_interval(LOOKS_AT_NETWORKS_S)?;
-    by.disable_interface(IfKind::All)?;
-    by.enable_interface(ips.iter().map(|ip| IfKind::Addr(*ip)).collect::<Vec<_>>())?;
+    let daemon = ServiceDaemon::new()?;
+    daemon.set_ip_check_interval(IP_CHECK_INTERVAL_SECS)?;
+    daemon.disable_interface(IfKind::All)?;
+    daemon.enable_interface(ips.iter().map(|ip| IfKind::Addr(*ip)).collect::<Vec<_>>())?;
     let (name, host) = (gateway.to_string(), format!("{gateway}.local."));
     let service = ServiceInfo::new(ANNOUNCED_AS, &name, &host, &ips[..], first.port(), None)?;
-    by.register(service)?;
-    Ok(Some(by))
+    daemon.register(service)?;
+    Ok(Some(daemon))
 }
 
 #[cfg(test)]
@@ -97,8 +97,8 @@ mod tests {
             entrance(Through::Network, "0.0.0.0:7433"),
             entrance(Through::Network, "8.8.8.8:7433"),
         ];
-        assert_eq!(on_the_local_network(&others), []);
+        assert_eq!(local_network_addresses(&others), []);
         let all = [&others[..], &[home]].concat();
-        assert_eq!(on_the_local_network(&all), [home.at]);
+        assert_eq!(local_network_addresses(&all), [home.at]);
     }
 }

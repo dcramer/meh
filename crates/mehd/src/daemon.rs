@@ -1,6 +1,5 @@
 use crate::{
     adapter::agents::Agents,
-    announcing::Announcing,
     blocking_mutex::BlockingMutex,
     cli::with_itself,
     config::{Config, Hosted, Role},
@@ -14,7 +13,9 @@ use crate::{
     home::{Home, home_folder},
     install::{self, Installer},
     internet::Internet,
-    link, load, log_error, now_ms,
+    link, load, log_error,
+    mdns_advertiser::MdnsAdvertiser,
+    now_ms,
     outpost::{Outpost, landlord::Outposts, models::Retries},
     panics::{self, keep},
     pc, ports,
@@ -302,12 +303,12 @@ impl Daemon {
                     let (here, listen) = (here.clone(), listen.clone());
                     let (listening, say) = (listening.clone(), say_who_can_reach_it.clone());
                     async move {
-                        let mut announcing = Announcing::new(here.gateway.id());
-                        announcing.keep_at(&listen::entrances(&listen, port));
+                        let mut advertiser = MdnsAdvertiser::new(here.gateway.id());
+                        advertiser.update(&listen::entrances(&listen, port));
                         loop {
                             tokio::time::sleep(NETWORK).await;
                             let now = listen::entrances(&listen, port);
-                            announcing.keep_at(&now);
+                            advertiser.update(&now);
                             say(&listen, &now);
                             let moved = listen_on(&here, &now, &listening).await;
                             log_error("couldn't listen on a new network", moved);
